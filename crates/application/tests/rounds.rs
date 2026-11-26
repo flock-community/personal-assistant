@@ -270,6 +270,7 @@ async fn with_the_mail_source_on_the_inbox_is_read_with_a_fixed_query_and_the_st
             kind: MailAssistKind::Summary,
             body: "Anna moves the viewing to 15:00.".into(),
             model: None,
+            origin: None,
             created_at: at,
             updated_at: at,
         })

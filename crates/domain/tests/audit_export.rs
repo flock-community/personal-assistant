@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, TimeZone, Utc};
 use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
 use pa_domain::context::{Place, SessionState};
-use pa_domain::mail::{MailAssistEntry, MailAssistKind};
+use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailRunOutcome};
 use pa_domain::model::{
     AssistantMessage, Fact, FactId, Message, MessageId, Mode, Provenance, Relation, RelationId, RoundId,
     Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
@@ -140,6 +140,7 @@ fn render(records: &Records) -> Vec<AuditPage> {
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: &[],
+        mail_runs: &[],
         briefs: &[],
         place: &place(),
     })
@@ -298,6 +299,7 @@ fn a_thread_page_without_a_thread_summary_says_so() {
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: &[],
+        mail_runs: &[],
         briefs: &[],
         place: &place(),
     });
@@ -364,6 +366,7 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: &[],
+        mail_runs: &[],
         briefs: &[],
         place: &place(),
     });
@@ -419,6 +422,7 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
         exchanges: &exchanges,
         relations: &HashMap::new(),
         mail_assist: &[],
+        mail_runs: &[],
         briefs: &[],
         place: &place(),
     });
@@ -463,6 +467,7 @@ fn a_disclosure_of_a_sync_has_no_session_and_no_reply_and_shows_on_the_disclosur
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: &[],
+        mail_runs: &[],
         briefs: &[],
         place: &place(),
     });
@@ -496,6 +501,7 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         exchanges: &HashMap::new(),
         relations: &[(al.id, al.clone()), (alice.id, alice.clone())].into_iter().collect(),
         mail_assist: &[],
+        mail_runs: &[],
         briefs: &[],
         place: &place(),
     });
@@ -516,12 +522,13 @@ fn mail_assist_row(mail: &str, kind: MailAssistKind, model: Option<&str>, body: 
         kind,
         body: body.into(),
         model: model.map(str::to_string),
+        origin: Some(MailAssistOrigin::Prefetch),
         created_at: at(16, 1),
         updated_at: at(16, 5),
     }
 }
 
-fn render_mail_assist(rows: &[MailAssistEntry]) -> Vec<AuditPage> {
+fn render_mail_assist(rows: &[MailAssistEntry], runs: &[MailAssistRun]) -> Vec<AuditPage> {
     audit_export(&AuditRecords {
         sessions: &[],
         facts: &[],
@@ -532,6 +539,7 @@ fn render_mail_assist(rows: &[MailAssistEntry]) -> Vec<AuditPage> {
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: rows,
+        mail_runs: runs,
         briefs: &[],
         place: &place(),
     })
@@ -539,29 +547,67 @@ fn render_mail_assist(rows: &[MailAssistEntry]) -> Vec<AuditPage> {
 
 #[test]
 fn the_mail_assist_page_lists_every_row_with_its_mail_thread_kind_model_dates_and_body() {
-    let pages = render_mail_assist(&[
-        mail_assist_row("m1", MailAssistKind::Summary, Some("test-model"), "Anna asks\nfor a viewing."),
-        mail_assist_row("m2", MailAssistKind::Draft, None, "Dear Anna"),
-    ]);
+    let pages = render_mail_assist(
+        &[
+            mail_assist_row("m1", MailAssistKind::Summary, Some("test-model"), "Anna asks\nfor a viewing."),
+            MailAssistEntry {
+                origin: Some(MailAssistOrigin::User),
+                ..mail_assist_row("m2", MailAssistKind::Draft, None, "Dear Anna")
+            },
+            MailAssistEntry { origin: None, ..mail_assist_row("m3", MailAssistKind::Verdict, None, "{}") },
+        ],
+        &[],
+    );
 
     assert_eq!(
         page(&pages, "Mail assist"),
         "# Mail assist\n\n\
-         m1 · thread t-m1 · summary · test-model · created 2026-09-16 08:01 · updated 2026-09-16 08:05\n\n\
+         m1 · thread t-m1 · summary · asked by the prefetch · test-model · created 2026-09-16 08:01 · updated 2026-09-16 08:05\n\n\
          > Anna asks\n> for a viewing.\n\n\
-         m2 · thread t-m2 · draft · no model · created 2026-09-16 08:01 · updated 2026-09-16 08:05\n\n\
-         > Dear Anna\n"
+         m2 · thread t-m2 · draft · asked by the user · no model · created 2026-09-16 08:01 · updated 2026-09-16 08:05\n\n\
+         > Dear Anna\n\n\
+         m3 · thread t-m3 · verdict · origin unknown · no model · created 2026-09-16 08:01 · updated 2026-09-16 08:05\n\n\
+         > {}\n"
     );
     assert_eq!(pages.iter().find(|p| p.title == "Mail assist").unwrap().path, "Mail assist.md");
-    assert!(page(&pages, "Index").contains("## Mail assist (2)\n\n- [[Mail assist]]"));
+    assert!(page(&pages, "Index").contains("## Mail assist (3)\n\n- [[Mail assist]] · Runs: 0\n"));
 }
 
 #[test]
 fn without_mail_assist_rows_there_is_no_mail_assist_page() {
-    let pages = render_mail_assist(&[]);
+    let pages = render_mail_assist(&[], &[]);
 
     assert!(pages.iter().all(|p| p.title != "Mail assist"));
     assert!(!page(&pages, "Index").contains("Mail assist"));
+}
+
+#[test]
+fn the_mail_assist_page_lists_the_runs_oldest_first_also_without_rows() {
+    let run = |task: &str, start: u32, outcome, counts: [usize; 4]| MailAssistRun {
+        task: task.into(),
+        started_at: at(16, start),
+        ended_at: at(16, start + 1),
+        outcome,
+        handled: counts[0],
+        skipped: counts[1],
+        deleted: counts[2],
+        blanked: counts[3],
+    };
+    let pages = render_mail_assist(
+        &[],
+        &[
+            run("prefetch", 10, MailRunOutcome::Stopped, [2, 1, 0, 0]),
+            run("sweep", 5, MailRunOutcome::Done, [0, 0, 4, 1]),
+        ],
+    );
+
+    assert_eq!(
+        page(&pages, "Mail assist"),
+        "# Mail assist\n\n## Runs\n\n\
+         - sweep · started 2026-09-16 08:05 · ended 2026-09-16 08:06 · done · deleted 4 · blanked 1\n\
+         - prefetch · started 2026-09-16 08:10 · ended 2026-09-16 08:11 · stopped · handled 2 · skipped 1\n"
+    );
+    assert!(page(&pages, "Index").contains("## Mail assist (0)\n\n- [[Mail assist]] · Runs: 2\n"));
 }
 
 fn render_briefs(briefs: &[RoundBrief]) -> Vec<AuditPage> {
@@ -575,6 +621,7 @@ fn render_briefs(briefs: &[RoundBrief]) -> Vec<AuditPage> {
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: &[],
+        mail_runs: &[],
         briefs,
         place: &place(),
     })
@@ -639,6 +686,7 @@ fn render_sessions(
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
         mail_assist: &[],
+        mail_runs: &[],
         briefs: &[],
         place: &place(),
     })

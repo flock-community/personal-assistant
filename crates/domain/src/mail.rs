@@ -329,7 +329,27 @@ impl MailAssistKind {
     }
 }
 
-/// One row of `mail_assist`. Personal Data.
+/// Who asked for a row of `mail_assist`: the prefetch, or the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MailAssistOrigin {
+    Prefetch,
+    User,
+}
+
+impl MailAssistOrigin {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Prefetch => "prefetch",
+            Self::User => "user",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Prefetch, Self::User].into_iter().find(|o| o.name() == name)
+    }
+}
+
+/// One row of `mail_assist`. Personal Data. `origin` is None for a row stored before origins were recorded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailAssistEntry {
     pub mail_id: String,
@@ -337,8 +357,56 @@ pub struct MailAssistEntry {
     pub kind: MailAssistKind,
     pub body: String,
     pub model: Option<String>,
+    pub origin: Option<MailAssistOrigin>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// How a run of the sweeper or the prefetch ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MailRunOutcome {
+    /// It reached its end.
+    Done,
+    /// The prefetch gave way to a turn, or Mail assist was switched off while it ran.
+    Stopped,
+    /// The prefetch stopped because the model server refused for memory.
+    Refused,
+    /// The prefetch could not list the inbox.
+    MailboxError,
+    /// The sweep could not change the database.
+    Failed,
+}
+
+impl MailRunOutcome {
+    const ALL: [Self; 5] = [Self::Done, Self::Stopped, Self::Refused, Self::MailboxError, Self::Failed];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Stopped => "stopped",
+            Self::Refused => "refused",
+            Self::MailboxError => "mailbox_error",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|o| o.name() == name)
+    }
+}
+
+/// One row of `mail_assist_run_log`: counts and times only, no mail id, subject or sender. `task` is "sweep" or
+/// "prefetch". The sweep fills `deleted` and `blanked`, the prefetch `handled` and `skipped`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailAssistRun {
+    pub task: String,
+    pub started_at: DateTime<Utc>,
+    pub ended_at: DateTime<Utc>,
+    pub outcome: MailRunOutcome,
+    pub handled: usize,
+    pub skipped: usize,
+    pub deleted: usize,
+    pub blanked: usize,
 }
 
 #[cfg(test)]

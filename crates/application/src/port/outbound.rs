@@ -16,7 +16,9 @@ use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
-use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, MailVerdict, VerdictReply};
+use pa_domain::mail::{
+    MailAssistEntry, MailAssistKind, MailAssistRun, MailPrompt, MailVerdict, VerdictReply,
+};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
     FactId, Message, MessageId, ProjectId, Relation, RelationId, Session, SessionId, SubtaskId, TaskId,
@@ -677,6 +679,15 @@ pub trait MailAssistStore: Send + Sync {
     fn last_run(&self, task: &str) -> Result<Option<DateTime<Utc>>, StoreError>;
 
     fn record_run(&self, task: &str, at: DateTime<Utc>) -> Result<(), StoreError>;
+
+    /// Adds one row to the run log. It does not move the gate: that is `record_run`.
+    fn log_run(&self, run: &MailAssistRun) -> Result<(), StoreError>;
+
+    /// The run log, oldest start first, and in the order written at the same start.
+    fn run_log(&self) -> Result<Vec<MailAssistRun>, StoreError>;
+
+    /// Deletes the oldest runs by start until `keep` are left, and returns how many it deleted.
+    fn trim_run_log(&self, keep: usize) -> Result<usize, StoreError>;
 }
 
 /// The Rounds that ran and the Watermark of each source (ADR 0040).

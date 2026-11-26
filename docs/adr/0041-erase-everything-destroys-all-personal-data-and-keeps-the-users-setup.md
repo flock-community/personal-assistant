@@ -72,6 +72,8 @@ Erase Everything does not reach, so a summary it stores after is what a new user
 - The next Round reads the Vault as if for the first time: it has no Watermark left. The mail prefetch, when switched
   on, runs at its next wake, because it has no last run left, unless a prefetch ended while the erase ran. That one
   may leave its last-run time, a timestamp without mail content, and the next prefetch then runs at its usual interval.
+  It, or a sweep that ended while the erase ran, may also leave its row in the run log, with times and counts but no
+  mail content.
 - A new table of Personal Data must be added to the statements of `persistence/personal_data.rs`. The adapter test
   fills every table and fails when one is not emptied.
 - The Audit Export shows the focus of each day, the whole session state and the part of each Fact, so the user can see
