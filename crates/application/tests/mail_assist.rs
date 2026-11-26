@@ -13,7 +13,10 @@ use pa_application::settings::Settings;
 use pa_application::testing::{Answer, Fakes, StubConnector};
 use pa_domain::connector::ToolExchange;
 use pa_domain::context::TokenCounter;
-use pa_domain::mail::{AuthResult, MailAssistEntry, MailAssistKind, VerdictReply};
+use pa_domain::mail::{
+    AuthResult, MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailRunOutcome,
+    VerdictReply,
+};
 use pa_domain::model::{MessageId, SessionId, UserMessage};
 
 fn estimate(text: &str) -> usize {
@@ -288,6 +291,7 @@ fn row(mail: &str, kind: MailAssistKind, updated: DateTime<Utc>) -> MailAssistEn
         kind,
         body: format!("{kind:?} of {mail}", kind = kind.name()),
         model: None,
+        origin: Some(MailAssistOrigin::User),
         created_at: updated,
         updated_at: updated,
     }
@@ -651,7 +655,7 @@ async fn the_audit_export_contains_the_mail_assist_rows() {
     let pages = services.sessions.audit().await.unwrap();
 
     let page = pages.iter().find(|p| p.title == "Mail assist").expect("a Mail assist page");
-    assert!(page.markdown.contains("m1 · thread t-m1 · summary · test-model"));
+    assert!(page.markdown.contains("m1 · thread t-m1 · summary · asked by the user · test-model"));
     assert!(page.markdown.contains("> Mail summary."));
 }
 
@@ -868,5 +872,254 @@ async fn switched_off_while_a_prefetch_runs_the_prefetch_stops_and_summarises_no
     assert!(
         !summarised.iter().any(|id| id == "m2" || id == "m3"),
         "summarised after the switch went off: {summarised:?}"
+    );
+    let [run] = runs(&fakes, "prefetch").try_into().unwrap();
+    assert_eq!((run.outcome, run.handled, run.skipped), (MailRunOutcome::Stopped, 1, 0));
+}
+
+fn runs(fakes: &Fakes, task: &str) -> Vec<MailAssistRun> {
+    fakes.store.run_log().unwrap().into_iter().filter(|r| r.task == task).collect()
+}
+
+#[tokio::test]
+async fn a_sweep_logs_one_done_run_with_the_rows_it_deleted_and_the_sessions_it_blanked() {
+    let fakes = Fakes::new().with_gmail();
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    services.mail_assist.discuss("m1").await.unwrap().unwrap();
+    clock.advance(24 * 15);
+    let now = clock.now();
+    fakes.store.save(&row("old", MailAssistKind::Summary, now - Duration::days(15))).unwrap();
+    fakes.store.save(&row("old", MailAssistKind::Verdict, now - Duration::days(31))).unwrap();
+
+    services.mail_assist.wake().await;
+
+    assert_eq!(
+        runs(&fakes, "sweep"),
+        [MailAssistRun {
+            task: "sweep".into(),
+            started_at: now,
+            ended_at: now,
+            outcome: MailRunOutcome::Done,
+            handled: 0,
+            skipped: 0,
+            deleted: 2,
+            blanked: 1,
+        }]
+    );
+    assert!(runs(&fakes, "prefetch").is_empty(), "the prefetch is off");
+}
+
+#[tokio::test]
+async fn a_wake_inside_both_gates_logs_no_run() {
+    let fakes = Fakes::new().with_gmail_mails(3);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    save_settings(&services, &[("mail_assist.prefetch", "true")]).await;
+    services.mail_assist.wake().await;
+
+    services.mail_assist.wake().await;
+
+    assert_eq!((runs(&fakes, "sweep").len(), runs(&fakes, "prefetch").len()), (1, 1));
+}
+
+#[tokio::test]
+async fn a_prefetch_that_reaches_its_end_logs_a_done_run_with_the_mails_handled_and_skipped() {
+    let fakes = Fakes::new().with_gmail_mails(3);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    save_settings(&services, &[("mail_assist.prefetch", "true")]).await;
+    fakes.model.mail_summary(Err(ModelError::Failed("down".into())));
+
+    services.mail_assist.wake().await;
+
+    let [run] = runs(&fakes, "prefetch").try_into().unwrap();
+    assert_eq!(
+        (run.outcome, run.handled, run.skipped, run.started_at, run.ended_at),
+        (MailRunOutcome::Done, 2, 1, clock.now(), clock.now())
+    );
+}
+
+#[tokio::test]
+async fn a_prefetch_stopped_by_a_turn_logs_a_stopped_run_and_does_not_move_the_gate() {
+    let fakes = Fakes::new().with_gmail_mails(3);
+    let clock = TestClock::new();
+    let services = Arc::new(services_on(&fakes, &clock));
+    save_settings(&services, &[("mail_assist.prefetch", "true")]).await;
+    let summary = fakes.model.hold_next_mail_summary();
+    let wake = tokio::spawn({
+        let services = services.clone();
+        async move { services.mail_assist.wake().await }
+    });
+    summary.started.notified().await;
+    let turn = fakes.model.hold_next_turn();
+    let session = send(&services, "hi").await;
+    turn.started.notified().await;
+    wake.await.unwrap();
+
+    let [run] = runs(&fakes, "prefetch").try_into().unwrap();
+    assert_eq!((run.outcome, run.handled, run.skipped), (MailRunOutcome::Stopped, 0, 0));
+    assert_eq!(fakes.store.last_run("prefetch").unwrap(), None);
+    turn.released.notify_one();
+    services.replies.idle(&session).await;
+}
+
+#[tokio::test]
+async fn a_prefetch_stopped_by_a_memory_refusal_logs_a_refused_run() {
+    let fakes = Fakes::new().with_gmail_mails(2);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    save_settings(&services, &[("mail_assist.prefetch", "true")]).await;
+    fakes.model.mail_summary(Err(ModelError::OutOfMemory { model: None, model_gb: None, ceiling_gb: None }));
+
+    services.mail_assist.wake().await;
+
+    let [run] = runs(&fakes, "prefetch").try_into().unwrap();
+    assert_eq!((run.outcome, run.handled, run.skipped), (MailRunOutcome::Refused, 0, 1));
+    assert_eq!(fakes.store.last_run("prefetch").unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_prefetch_that_cannot_list_the_inbox_logs_a_mailbox_error_run() {
+    let gmail = StubConnector::with_tools("gmail", Vec::new());
+    gmail.fail("search_messages");
+    let fakes = Fakes::new().with_connector(gmail);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    save_settings(&services, &[("mail_assist.prefetch", "true")]).await;
+
+    services.mail_assist.wake().await;
+
+    let [run] = runs(&fakes, "prefetch").try_into().unwrap();
+    assert_eq!(run.outcome, MailRunOutcome::MailboxError);
+    assert_eq!(fakes.store.last_run("prefetch").unwrap(), None);
+}
+
+fn done_run(at: DateTime<Utc>) -> MailAssistRun {
+    MailAssistRun {
+        task: "prefetch".into(),
+        started_at: at,
+        ended_at: at,
+        outcome: MailRunOutcome::Done,
+        handled: 0,
+        skipped: 0,
+        deleted: 0,
+        blanked: 0,
+    }
+}
+
+#[tokio::test]
+async fn the_log_keeps_the_newest_500_runs_also_when_prefetches_fail_between_two_sweeps() {
+    let gmail = StubConnector::with_tools("gmail", Vec::new());
+    gmail.fail("search_messages");
+    let fakes = Fakes::new().with_connector(gmail);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    save_settings(&services, &[("mail_assist.prefetch", "true")]).await;
+    fakes.store.record_run("sweep", clock.now()).unwrap();
+    let start = clock.now() - Duration::days(30);
+    for i in 0..500 {
+        fakes.store.log_run(&done_run(start + Duration::minutes(i))).unwrap();
+    }
+
+    for _ in 0..3 {
+        clock.advance(1);
+        services.mail_assist.wake().await;
+        let log = fakes.store.run_log().unwrap();
+        assert_eq!(log.len(), 500);
+        assert_eq!(log.last().unwrap().outcome, MailRunOutcome::MailboxError);
+    }
+    let log = fakes.store.run_log().unwrap();
+    assert_eq!(log[0].started_at, start + Duration::minutes(3));
+    assert!(runs(&fakes, "sweep").is_empty(), "no sweep was due");
+}
+
+#[tokio::test]
+async fn a_sweep_that_fails_logs_a_failed_run_with_the_rows_it_did_delete_and_does_not_move_the_gate() {
+    let fakes = Fakes::new().with_gmail_mails(0);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    let now = clock.now();
+    fakes.store.save(&row("old", MailAssistKind::Summary, now - Duration::days(15))).unwrap();
+    fakes.store.save(&row("old", MailAssistKind::Verdict, now - Duration::days(31))).unwrap();
+    fakes.store.fail_record_run();
+
+    services.mail_assist.wake().await;
+
+    let [run] = runs(&fakes, "sweep").try_into().unwrap();
+    assert_eq!((run.outcome, run.deleted, run.blanked), (MailRunOutcome::Failed, 2, 0));
+    assert!(fakes.store.all().unwrap().is_empty(), "the two rows were removed");
+    assert_eq!(fakes.store.last_run("sweep").unwrap(), None);
+}
+
+/// A clock that moves on a minute each time it is read.
+struct TickingClock(Mutex<DateTime<Utc>>);
+
+impl Clock for TickingClock {
+    fn now(&self) -> DateTime<Utc> {
+        let mut now = self.0.lock().unwrap();
+        *now += Duration::minutes(1);
+        *now
+    }
+}
+
+#[tokio::test]
+async fn one_wake_logs_the_sweep_and_then_the_prefetch_and_the_export_lists_them_in_that_order() {
+    let fakes = Fakes::new().with_gmail_mails(2);
+    let clock = Arc::new(TickingClock(Mutex::new("2026-11-01T08:00:00Z".parse().unwrap())));
+    let tokens: Arc<dyn TokenCounter> = Arc::new(estimate);
+    let mut settings = Settings::default();
+    settings.mail_assist.prefetch = true;
+    let services = Services::new(Ports { clock, ..fakes.ports() }, settings, tokens).unwrap();
+
+    services.mail_assist.wake().await;
+
+    let log = fakes.store.run_log().unwrap();
+    assert_eq!(log.iter().map(|r| r.task.as_str()).collect::<Vec<_>>(), ["sweep", "prefetch"]);
+    assert!(log[1].started_at >= log[0].ended_at, "the prefetch starts after the sweep ended");
+    let pages = services.sessions.audit().await.unwrap();
+    let page = &pages.iter().find(|p| p.title == "Mail assist").unwrap().markdown;
+    let sweep = page.find("- sweep · ").expect("the sweep is listed");
+    let prefetch = page.find("- prefetch · ").expect("the prefetch is listed");
+    assert!(sweep < prefetch, "{page}");
+    assert!(page.contains(" · done · deleted 0 · blanked 0\n"), "{page}");
+    assert!(page.contains(" · done · handled 2 · skipped 0\n"), "{page}");
+}
+
+#[tokio::test]
+async fn a_row_the_prefetch_wrote_has_the_prefetch_origin_and_a_row_the_user_asked_for_the_user_origin() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    save_settings(&services, &[("mail_assist.prefetch", "true")]).await;
+    services.mail_assist.wake().await;
+    services.mail_assist.summary("m9").await.unwrap();
+    services.mail_assist.verdict("m9").await.unwrap();
+    services.mail_assist.save_draft("m9", "Dear Anna").await.unwrap();
+
+    let origin = |mail: &str, kind| fakes.store.find(mail, kind).unwrap().unwrap().origin;
+    assert_eq!(origin("m1", MailAssistKind::Summary), Some(MailAssistOrigin::Prefetch));
+    assert_eq!(origin("m1", MailAssistKind::Verdict), Some(MailAssistOrigin::Prefetch));
+    assert_eq!(origin("m9", MailAssistKind::Summary), Some(MailAssistOrigin::User));
+    assert_eq!(origin("m9", MailAssistKind::Verdict), Some(MailAssistOrigin::User));
+    assert_eq!(origin("m9", MailAssistKind::Draft), Some(MailAssistOrigin::User));
+}
+
+#[tokio::test]
+async fn the_audit_export_lists_the_runs_on_the_mail_assist_page() {
+    let fakes = Fakes::new().with_gmail_mails(0);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    services.mail_assist.wake().await;
+
+    let pages = services.sessions.audit().await.unwrap();
+
+    let page = pages.iter().find(|p| p.title == "Mail assist").expect("a Mail assist page");
+    assert!(
+        page.markdown.contains(
+            "- sweep · started 2026-11-01 08:00 · ended 2026-11-01 08:00 · done · deleted 0 · blanked 0\n"
+        ),
+        "{}",
+        page.markdown
     );
 }

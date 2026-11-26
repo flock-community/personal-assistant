@@ -1646,9 +1646,84 @@ mod harness_overrides {
 mod mail_assist {
     use chrono::Duration;
     use pa_application::port::outbound::MailAssistStore;
-    use pa_domain::mail::{MailAssistEntry, MailAssistKind};
+    use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailRunOutcome};
 
     use super::*;
+
+    fn run(task: &str, started: i64, outcome: MailRunOutcome) -> MailAssistRun {
+        MailAssistRun {
+            task: task.into(),
+            started_at: at(started),
+            ended_at: at(started + 1),
+            outcome,
+            handled: 3,
+            skipped: 1,
+            deleted: 4,
+            blanked: 2,
+        }
+    }
+
+    #[test]
+    fn logged_runs_survive_a_reopen_oldest_first_and_in_write_order_at_the_same_start() {
+        let db = db();
+        store(&db).log_run(&run("prefetch", 3, MailRunOutcome::MailboxError)).unwrap();
+        store(&db).log_run(&run("sweep", 1, MailRunOutcome::Done)).unwrap();
+        store(&db).log_run(&run("prefetch", 1, MailRunOutcome::Stopped)).unwrap();
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+        assert_eq!(
+            store_of(&reopened).run_log().unwrap(),
+            [
+                run("sweep", 1, MailRunOutcome::Done),
+                run("prefetch", 1, MailRunOutcome::Stopped),
+                run("prefetch", 3, MailRunOutcome::MailboxError)
+            ]
+        );
+        assert_eq!(store_of(&reopened).last_run("prefetch").unwrap(), None, "the log is not the gate");
+    }
+
+    #[test]
+    fn trimming_the_run_log_to_500_deletes_the_oldest_runs() {
+        let db = db();
+        for hour in 0..505 {
+            store(&db).log_run(&run("prefetch", hour, MailRunOutcome::Done)).unwrap();
+        }
+
+        assert_eq!(store(&db).trim_run_log(500).unwrap(), 5);
+
+        let log = store(&db).run_log().unwrap();
+        assert_eq!(log.len(), 500);
+        assert_eq!((log[0].started_at, log[499].started_at), (at(5), at(504)));
+        assert_eq!(store(&db).trim_run_log(500).unwrap(), 0);
+    }
+
+    #[test]
+    fn the_origin_is_stored_replaced_with_the_body_and_none_for_a_row_from_before_v32() {
+        let db = db();
+        store(&db)
+            .save(&MailAssistEntry {
+                origin: Some(MailAssistOrigin::Prefetch),
+                ..entry("m1", MailAssistKind::Summary, 1)
+            })
+            .unwrap();
+        assert_eq!(
+            store(&db).find("m1", MailAssistKind::Summary).unwrap().unwrap().origin,
+            Some(MailAssistOrigin::Prefetch)
+        );
+        store(&db).save(&entry("m1", MailAssistKind::Summary, 2)).unwrap();
+        assert_eq!(
+            store(&db).find("m1", MailAssistKind::Summary).unwrap().unwrap().origin,
+            Some(MailAssistOrigin::User)
+        );
+
+        db.raw()
+            .execute(
+                "INSERT INTO mail_assist (mail_id, thread_id, kind, body, created_at, updated_at) VALUES ('old', 't', 'verdict', 'b', 0, 0)",
+                [],
+            )
+            .unwrap();
+        assert_eq!(store(&db).find("old", MailAssistKind::Verdict).unwrap().unwrap().origin, None);
+    }
 
     fn store(db: &Db) -> &dyn MailAssistStore {
         &db.store
@@ -1669,6 +1744,7 @@ mod mail_assist {
             kind,
             body: format!("body of {mail}"),
             model: Some("m".into()),
+            origin: Some(MailAssistOrigin::User),
             created_at: at(updated),
             updated_at: at(updated),
         }
@@ -1927,7 +2003,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 31);
+        assert_eq!(versions, 32);
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.
@@ -1939,6 +2015,13 @@ mod migrations {
             "CREATE TABLE schema_history (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         )
         .unwrap();
+        // V30 calls these; SqliteStore registers the real ones. Facts added at an old version get no stems.
+        for name in ["stems_nl", "stems_en"] {
+            raw.create_scalar_function(name, 1, rusqlite::functions::FunctionFlags::SQLITE_UTF8, |_| {
+                Ok(String::new())
+            })
+            .unwrap();
+        }
         let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
         for each in 1..=version {
             let file = std::fs::read_dir(&migrations)
@@ -2125,6 +2208,36 @@ mod migrations {
         assert_eq!(DisclosureStore::all(&store).unwrap()[0], sent);
         assert!(store.exists_for(sent.approval_id).unwrap());
         assert_eq!(DisclosureStore::delete(&store, sent.id).unwrap(), Some(sent));
+    }
+
+    #[test]
+    fn v32_keeps_the_mail_assist_rows_of_a_database_of_v31_with_no_origin_and_adds_the_run_log() {
+        use pa_application::port::outbound::MailAssistStore;
+        use pa_domain::mail::{MailAssistKind, MailAssistRun, MailRunOutcome};
+        let (_dir, path, raw) = database_at(31);
+        raw.execute(
+            "INSERT INTO mail_assist (mail_id, thread_id, kind, body, created_at, updated_at) VALUES ('old', 't', 'summary', 'b', 0, 0)",
+            [],
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let kept = MailAssistStore::find(&store, "old", MailAssistKind::Summary).unwrap().unwrap();
+        assert_eq!((kept.body.as_str(), kept.origin), ("b", None));
+        let run = MailAssistRun {
+            task: "sweep".into(),
+            started_at: instant("2026-11-19T08:00:00Z"),
+            ended_at: instant("2026-11-19T08:00:01Z"),
+            outcome: MailRunOutcome::Done,
+            handled: 0,
+            skipped: 0,
+            deleted: 1,
+            blanked: 0,
+        };
+        store.log_run(&run).unwrap();
+        assert_eq!(store.run_log().unwrap(), [run]);
     }
 
     #[test]

@@ -7,8 +7,9 @@ use async_trait::async_trait;
 use pa_domain::connector::{ToolCall, ToolExchange};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
-    AuthResult, MailAssistEntry, MailAssistKind, MailPrompt, MailText, MailVerdict, discussed_mail,
-    mail_auth, mail_reply_prompt, mail_summary_prompt, mail_verdict_prompt, without_subject_line,
+    AuthResult, MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailPrompt, MailRunOutcome,
+    MailText, MailVerdict, discussed_mail, mail_auth, mail_reply_prompt, mail_summary_prompt,
+    mail_verdict_prompt, without_subject_line,
 };
 use pa_domain::model::{AssistantMessage, MessageId, Session, SessionId};
 use serde_json::{Value, json};
@@ -103,6 +104,9 @@ fn parse_verdict(body: &str) -> Option<MailVerdict> {
     })
 }
 
+/// The run log keeps this many runs; each write deletes the oldest over it.
+const RUN_LOG_CAP: usize = 500;
+
 enum Prefetched {
     Done,
     Stopped,
@@ -164,17 +168,25 @@ impl MailAssistService {
     }
 
     /// Asks the model, then stores as the last step, so a call that is dropped while it waits stores nothing.
-    async fn write_summary(&self, mail: &MailMessage) -> Result<String, MailAssistError> {
+    async fn write_summary(
+        &self,
+        mail: &MailMessage,
+        origin: MailAssistOrigin,
+    ) -> Result<String, MailAssistError> {
         let prompt =
             prompt_of(mail, &self.settings, |text, room| mail_summary_prompt(text, room, &*self.tokens))?;
         let summary = self.model.summarize_mail(&prompt).await.map_err(|_| MailAssistUnavailable::Model)?;
-        self.keep(mail, MailAssistKind::Summary, summary.clone()).await?;
+        self.keep(mail, MailAssistKind::Summary, summary.clone(), origin).await?;
         Ok(summary)
     }
 
-    async fn write_verdict(&self, mail: &MailMessage) -> Result<MailVerdict, MailAssistError> {
+    async fn write_verdict(
+        &self,
+        mail: &MailMessage,
+        origin: MailAssistOrigin,
+    ) -> Result<MailVerdict, MailAssistError> {
         let verdict = self.detector.check(mail).await?;
-        self.keep(mail, MailAssistKind::Verdict, verdict_body(&verdict)).await?;
+        self.keep(mail, MailAssistKind::Verdict, verdict_body(&verdict), origin).await?;
         Ok(verdict)
     }
 
@@ -183,6 +195,7 @@ impl MailAssistService {
         mail: &MailMessage,
         kind: MailAssistKind,
         body: String,
+        origin: MailAssistOrigin,
     ) -> Result<(), MailAssistError> {
         let model = self.model.models().await.ok().and_then(|served| served.current);
         let now = self.clock.now();
@@ -192,6 +205,7 @@ impl MailAssistService {
             kind,
             body,
             model,
+            origin: Some(origin),
             created_at: now,
             updated_at: now,
         };
@@ -255,8 +269,8 @@ impl MailAssistService {
         if !self.due("sweep", settings.sweep_every_hours, now) {
             return;
         }
-        let swept = (|| -> Result<(usize, usize), StoreError> {
-            let mut deleted = 0;
+        let (mut deleted, mut blanked) = (0, 0);
+        let swept = (|| -> Result<(), StoreError> {
             for (row_kind, limit) in [
                 (MailAssistKind::Summary, settings.summary),
                 (MailAssistKind::Verdict, settings.verdict),
@@ -269,20 +283,68 @@ impl MailAssistService {
                     deleted += self.store.delete_oldest_over(row_kind, limit.cap as usize)?;
                 }
             }
-            let blanked = self
+            blanked = self
                 .sessions
                 .blank_unused_exchanges(now - Duration::days(i64::from(settings.summary.ttl_days)))?;
             self.store.record_run("sweep", now)?;
-            Ok((deleted, blanked))
+            Ok(())
         })();
-        match swept {
-            Ok((deleted, blanked)) => tracing::info!(deleted, blanked, "the mail-assist sweep ran"),
-            Err(error) => tracing::warn!(error = kind(&error), "the mail-assist sweep failed"),
+        let outcome = match swept {
+            Ok(()) => {
+                tracing::info!(deleted, blanked, "the mail-assist sweep ran");
+                MailRunOutcome::Done
+            }
+            Err(error) => {
+                tracing::warn!(error = kind(&error), "the mail-assist sweep failed");
+                MailRunOutcome::Failed
+            }
+        };
+        self.log_run(MailAssistRun {
+            task: "sweep".into(),
+            started_at: now,
+            ended_at: self.clock.now(),
+            outcome,
+            handled: 0,
+            skipped: 0,
+            deleted,
+            blanked,
+        });
+    }
+
+    /// Writes the run and trims the log to its cap, so a prefetch that fails at every wake cannot grow it between two
+    /// sweeps. A run log that cannot be written does not stop the task.
+    fn log_run(&self, run: MailAssistRun) {
+        if let Err(error) = self.store.log_run(&run) {
+            tracing::warn!(task = run.task, error = kind(&error), "the mail-assist run could not be logged");
+        }
+        if let Err(error) = self.store.trim_run_log(RUN_LOG_CAP) {
+            tracing::warn!(error = kind(&error), "the mail-assist run log could not be trimmed");
         }
     }
 
+    fn log_prefetch(
+        &self,
+        started_at: DateTime<Utc>,
+        outcome: MailRunOutcome,
+        handled: usize,
+        skipped: usize,
+    ) {
+        tracing::info!(handled, skipped, outcome = outcome.name(), "the mail-assist prefetch ended");
+        self.log_run(MailAssistRun {
+            task: "prefetch".into(),
+            started_at,
+            ended_at: self.clock.now(),
+            outcome,
+            handled,
+            skipped,
+            deleted: 0,
+            blanked: 0,
+        });
+    }
+
     /// Writes the summary and the verdict of inbox mails that lack one, at most `prefetch_max_mails` mails. It stops
-    /// when a turn starts, cancelling the model call in flight, and records its run only when it reached its end.
+    /// when a turn starts, cancelling the model call in flight. It logs every run, and moves the gate (`record_run`)
+    /// only when it reached its end.
     async fn prefetch(&self, settings: &MailAssistSettings, now: DateTime<Utc>) {
         if !settings.prefetch
             || !self.due("prefetch", settings.prefetch_every_hours, now)
@@ -291,37 +353,40 @@ impl MailAssistService {
         {
             return;
         }
+        // `now` was read before the sweep ran: it is the gate's time, and the log gets the real start.
+        let started = self.clock.now();
         let ids = match self.inbox_mails_to_prefetch(settings.prefetch_max_mails as usize).await {
             Ok(ids) => ids,
             Err(error) => {
                 tracing::warn!(error = kind(&error), "the mail-assist prefetch could not list the inbox");
+                self.log_prefetch(started, MailRunOutcome::MailboxError, 0, 0);
                 return;
             }
         };
         let mut turns = self.turns.clone();
         let (mut handled, mut skipped) = (0usize, 0usize);
         for id in &ids {
-            if *turns.borrow() > 0 || self.memory.refused() || self.switched_on().is_err() {
-                tracing::info!(handled, skipped, "the mail-assist prefetch stopped");
-                return;
+            if *turns.borrow() > 0 || self.switched_on().is_err() {
+                return self.log_prefetch(started, MailRunOutcome::Stopped, handled, skipped);
+            }
+            if self.memory.refused() {
+                return self.log_prefetch(started, MailRunOutcome::Refused, handled, skipped);
             }
             match self.prefetch_mail(id, &mut turns).await {
                 Ok(Prefetched::Done) => handled += 1,
                 Ok(Prefetched::Stopped) => {
-                    tracing::info!(handled, skipped, "the mail-assist prefetch stopped for a turn");
-                    return;
+                    return self.log_prefetch(started, MailRunOutcome::Stopped, handled, skipped);
                 }
                 Err(_) => skipped += 1,
             }
         }
         if self.memory.refused() {
-            tracing::info!(handled, skipped, "the mail-assist prefetch stopped");
-            return;
+            return self.log_prefetch(started, MailRunOutcome::Refused, handled, skipped);
         }
         if let Err(error) = self.store.record_run("prefetch", now) {
             tracing::warn!(error = kind(&error), "the mail-assist prefetch run could not be recorded");
         }
-        tracing::info!(handled, skipped, "the mail-assist prefetch ran");
+        self.log_prefetch(started, MailRunOutcome::Done, handled, skipped);
     }
 
     /// Reads the mail to the end, then writes what is missing. Only the model calls give way to a turn: a call to the
@@ -336,7 +401,9 @@ impl MailAssistService {
             return Ok(Prefetched::Stopped);
         }
         if self.store.find(id, MailAssistKind::Summary)?.is_none() {
-            let Some(written) = until_turn(turns, self.write_summary(&mail)).await else {
+            let Some(written) =
+                until_turn(turns, self.write_summary(&mail, MailAssistOrigin::Prefetch)).await
+            else {
                 return Ok(Prefetched::Stopped);
             };
             written?;
@@ -345,7 +412,9 @@ impl MailAssistService {
             if *turns.borrow() > 0 {
                 return Ok(Prefetched::Stopped);
             }
-            let Some(written) = until_turn(turns, self.write_verdict(&mail)).await else {
+            let Some(written) =
+                until_turn(turns, self.write_verdict(&mail, MailAssistOrigin::Prefetch)).await
+            else {
                 return Ok(Prefetched::Stopped);
             };
             written?;
@@ -399,7 +468,7 @@ impl MailAssist for MailAssistService {
         }
         self.switched_on()?;
         match self.read(mail_id).await? {
-            Some(mail) => self.write_summary(&mail).await.map(Some),
+            Some(mail) => self.write_summary(&mail, MailAssistOrigin::User).await.map(Some),
             None => Ok(None),
         }
     }
@@ -410,7 +479,7 @@ impl MailAssist for MailAssistService {
         }
         self.switched_on()?;
         match self.read(mail_id).await? {
-            Some(mail) => self.write_verdict(&mail).await.map(Some),
+            Some(mail) => self.write_verdict(&mail, MailAssistOrigin::User).await.map(Some),
             None => Ok(None),
         }
     }
@@ -445,6 +514,7 @@ impl MailAssist for MailAssistService {
                 kind: MailAssistKind::Draft,
                 body: body.into(),
                 model: None,
+                origin: Some(MailAssistOrigin::User),
                 created_at: existing.map_or(now, |e| e.created_at),
                 updated_at: now,
             };

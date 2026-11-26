@@ -86,3 +86,16 @@ Deleting the rows of one mail is a plain delete. It is not an Erase.
 
 A mail that the user attached with "Discuss in chat" is stored in its Session. Each sweep also blanks that copy in every
 Session the user never wrote in that is older than `mail_assist.summary.ttl_days`. The sweep logs only the count.
+
+## Amendment: a run log, and the origin of each row (PER-152)
+
+Each run of the sweeper and the prefetch adds one row to `mail_assist_run_log`: the task, the start and end time, how it
+ended (`done`, `stopped` for a turn or a switch-off, `refused` for memory, `mailbox_error`, `failed`), and its counts.
+The sweep counts the rows it deleted and the Sessions it blanked, the prefetch the mails it handled and skipped. The log
+holds counts and times only, no mail id, subject or sender. Each write keeps the newest 500 runs, so a prefetch that
+fails at every wake cannot grow the log between two sweeps. `mail_assist_runs` stays the gate: a prefetch that stopped
+is logged and does not move it. Each `mail_assist` row records whether the prefetch or the user asked for it; a row
+stored before this has no origin. The Audit Export lists the runs on the Mail assist page, oldest first, also when there
+are no rows. The run times are Personal Data: they show when the user's mailbox was read. Apart from the trim to 500,
+only Erase Everything deletes rows of the log, and a run that ends while the erase runs can leave its row after it (ADR
+0041).

@@ -11,7 +11,7 @@ use regex::Regex;
 use crate::connector::Disclosure;
 use crate::context::{DayFocus, Place, SessionState, focus_by_day};
 use crate::format::{day, minute};
-use crate::mail::MailAssistEntry;
+use crate::mail::{MailAssistEntry, MailAssistRun};
 use crate::model::{
     ConnectorExchange, Fact, FactId, Message, MessageId, ModelPart, Provenance, Relation, RelationId,
     Session, SessionId, Subject, Thread, ThreadId, ThreadSummary,
@@ -45,6 +45,9 @@ pub struct AuditRecords<'a> {
     pub relations: &'a HashMap<RelationId, Relation>,
     /// What the assistant stored about the user's mail (ADR 0038).
     pub mail_assist: &'a [MailAssistEntry],
+    /// The kept runs of the sweeper and the prefetch, oldest first. The page keeps this order for runs that started
+    /// at the same time, so give them in the order they were written.
+    pub mail_runs: &'a [MailAssistRun],
     /// The Latest developments that Rounds wrote and that are still kept (ADR 0040).
     pub briefs: &'a [RoundBrief],
     /// Where the user is: a day's focus is the check-in of that day in the user's zone.
@@ -77,6 +80,7 @@ struct Pages<'a> {
     exchanges: &'a HashMap<MessageId, Vec<ConnectorExchange>>,
     relations: &'a HashMap<RelationId, Relation>,
     mail_assist: Vec<&'a MailAssistEntry>,
+    mail_runs: Vec<&'a MailAssistRun>,
     briefs: Vec<&'a RoundBrief>,
     session_by_message: HashMap<MessageId, &'a Session>,
     facts_by_message: HashMap<MessageId, Vec<&'a Fact>>,
@@ -112,6 +116,8 @@ impl<'a> Pages<'a> {
         mail_assist.sort_by(|a, b| {
             (a.updated_at, &a.mail_id, a.kind.name()).cmp(&(b.updated_at, &b.mail_id, b.kind.name()))
         });
+        let mut mail_runs: Vec<&MailAssistRun> = records.mail_runs.iter().collect();
+        mail_runs.sort_by_key(|r| r.started_at);
         let mut briefs: Vec<&RoundBrief> = records.briefs.iter().collect();
         briefs.sort_by_key(|b| (b.written_at, b.round_id));
         Self {
@@ -127,6 +133,7 @@ impl<'a> Pages<'a> {
             exchanges: records.exchanges,
             relations: records.relations,
             mail_assist,
+            mail_runs,
             briefs,
             session_by_message,
             facts_by_message,
@@ -177,9 +184,14 @@ impl<'a> Pages<'a> {
             let _ =
                 write!(body, "\n## Disclosures ({})\n\n- {}\n", self.disclosures.len(), link(DISCLOSURES));
         }
-        if !self.mail_assist.is_empty() {
-            let _ =
-                write!(body, "\n## {MAIL_ASSIST} ({})\n\n- {}\n", self.mail_assist.len(), link(MAIL_ASSIST));
+        if !self.mail_assist.is_empty() || !self.mail_runs.is_empty() {
+            let _ = write!(
+                body,
+                "\n## {MAIL_ASSIST} ({})\n\n- {} · Runs: {}\n",
+                self.mail_assist.len(),
+                link(MAIL_ASSIST),
+                self.mail_runs.len()
+            );
         }
         if !self.briefs.is_empty() {
             let _ = write!(body, "\n## {DEVELOPMENTS} ({})\n\n- {}\n", self.briefs.len(), link(DEVELOPMENTS));
@@ -350,18 +362,19 @@ impl<'a> Pages<'a> {
     }
 
     fn mail_assist_page(&self) -> Option<AuditPage> {
-        if self.mail_assist.is_empty() {
+        if self.mail_assist.is_empty() && self.mail_runs.is_empty() {
             return None;
         }
-        let blocks: Vec<String> = self
+        let mut blocks: Vec<String> = self
             .mail_assist
             .iter()
             .map(|row| {
                 format!(
-                    "{} · thread {} · {} · {} · created {} · updated {}\n\n{}\n",
+                    "{} · thread {} · {} · {} · {} · created {} · updated {}\n\n{}\n",
                     row.mail_id,
                     row.thread_id,
                     row.kind.name(),
+                    row.origin.map_or("origin unknown".into(), |o| format!("asked by the {}", o.name())),
                     row.model.as_deref().unwrap_or("no model"),
                     minute(row.created_at),
                     minute(row.updated_at),
@@ -369,6 +382,25 @@ impl<'a> Pages<'a> {
                 )
             })
             .collect();
+        if !self.mail_runs.is_empty() {
+            let mut runs = String::from("## Runs\n\n");
+            for run in &self.mail_runs {
+                let counts = if run.task == "sweep" {
+                    format!("deleted {} · blanked {}", run.deleted, run.blanked)
+                } else {
+                    format!("handled {} · skipped {}", run.handled, run.skipped)
+                };
+                let _ = writeln!(
+                    runs,
+                    "- {} · started {} · ended {} · {} · {counts}",
+                    run.task,
+                    minute(run.started_at),
+                    minute(run.ended_at),
+                    run.outcome.name()
+                );
+            }
+            blocks.push(runs);
+        }
         Some(page(MAIL_ASSIST.into(), format!("{MAIL_ASSIST}.md"), blocks.join("\n")))
     }
 

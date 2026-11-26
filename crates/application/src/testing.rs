@@ -46,7 +46,7 @@ use crate::port::outbound::{
     TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, UnsentItem, VaultEntry,
     VaultError, VaultFolder, VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
 };
-use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, VerdictReply};
+use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistRun, MailPrompt, VerdictReply};
 
 use crate::service::Ports;
 
@@ -84,6 +84,8 @@ struct State {
     blocked: Vec<BlockedCall>,
     mail_assist: Vec<MailAssistEntry>,
     mail_assist_runs: HashMap<String, DateTime<Utc>>,
+    mail_assist_run_log: Vec<MailAssistRun>,
+    failing_record_run: bool,
     rounds: Vec<Round>,
     watermarks: HashMap<String, DateTime<Utc>>,
     briefs: Vec<RoundBrief>,
@@ -124,6 +126,11 @@ impl InMemoryStore {
     /// Every request for an Approval, as stored.
     pub fn approvals(&self) -> Vec<PendingApproval> {
         self.with(|s| s.approvals.clone())
+    }
+
+    /// Makes every `record_run` fail, as a database that refuses the write.
+    pub fn fail_record_run(&self) {
+        self.with(|s| s.failing_record_run = true);
     }
 
     /// Every Blocked Call, in the order it was recorded.
@@ -2144,8 +2151,36 @@ impl MailAssistStore for InMemoryStore {
     }
 
     fn record_run(&self, task: &str, at: DateTime<Utc>) -> Result<(), StoreError> {
-        self.with(|s| s.mail_assist_runs.insert(task.into(), at));
+        self.with(|s| {
+            if s.failing_record_run {
+                return Err(StoreError("record_run refused".into()));
+            }
+            s.mail_assist_runs.insert(task.into(), at);
+            Ok(())
+        })
+    }
+
+    fn log_run(&self, run: &MailAssistRun) -> Result<(), StoreError> {
+        self.with(|s| s.mail_assist_run_log.push(run.clone()));
         Ok(())
+    }
+
+    fn run_log(&self) -> Result<Vec<MailAssistRun>, StoreError> {
+        Ok(self.with(|s| {
+            let mut log = s.mail_assist_run_log.clone();
+            log.sort_by_key(|r| r.started_at);
+            log
+        }))
+    }
+
+    fn trim_run_log(&self, keep: usize) -> Result<usize, StoreError> {
+        let log = self.run_log()?;
+        let kept = log[log.len().saturating_sub(keep)..].to_vec();
+        Ok(self.with(|s| {
+            let gone = s.mail_assist_run_log.len() - kept.len();
+            s.mail_assist_run_log = kept;
+            gone
+        }))
     }
 }
 

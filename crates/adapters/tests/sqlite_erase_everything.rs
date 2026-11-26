@@ -16,7 +16,7 @@ use pa_domain::connector::{
 };
 use pa_domain::context::SessionState;
 use pa_domain::egress::BlockedCall;
-use pa_domain::mail::{MailAssistEntry, MailAssistKind};
+use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailRunOutcome};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, DisclosureId, Fact, FactId, Message, MessageId, ProjectId,
     Provenance, RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
@@ -224,12 +224,25 @@ fn fill(store: &SqliteStore) -> SessionId {
             kind: MailAssistKind::Summary,
             body: format!("Anouk writes about {TOKEN}."),
             model: Some("test-model".into()),
+            origin: Some(MailAssistOrigin::Prefetch),
             created_at: at("2026-09-25T06:04:00Z"),
             updated_at: at("2026-09-25T06:04:00Z"),
         },
     )
     .unwrap();
     store.record_run("prefetch", at("2026-09-25T06:04:00Z")).unwrap();
+    store
+        .log_run(&MailAssistRun {
+            task: "prefetch".into(),
+            started_at: at("2026-09-25T06:03:00Z"),
+            ended_at: at("2026-09-25T06:04:00Z"),
+            outcome: MailRunOutcome::Done,
+            handled: 1,
+            skipped: 0,
+            deleted: 0,
+            blanked: 0,
+        })
+        .unwrap();
     let round = Round {
         id: RoundId::mint(),
         started_at: at("2026-09-25T06:05:00Z"),

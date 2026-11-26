@@ -29,6 +29,7 @@ const ERASED: &[&str] = &[
     "DELETE FROM blocked_calls",
     "DELETE FROM mail_assist",
     "DELETE FROM mail_assist_runs",
+    "DELETE FROM mail_assist_run_log",
     "DELETE FROM round_briefs",
     "DELETE FROM round_watermarks",
     "DELETE FROM rounds",
