@@ -52,3 +52,29 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: make check
+
+  # Migrations are append-only (ADR 0016): a database that already applied one never applies an edited version of it.
+  migration-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Migrations are append-only
+        run: |
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha || github.event.before }}"
+          # No base to diff against (workflow_dispatch, a new branch's first push): nothing to check.
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+            echo "No base commit to diff against, skipping."
+            exit 0
+          fi
+          changed="$(git diff --diff-filter=MDR --name-only "$base" HEAD -- crates/adapters/migrations)"
+          if [ -n "$changed" ]; then
+            echo "::error::Merged migrations were modified, deleted or renamed. Migrations are append-only."
+            echo "$changed" | sed 's/^/  - /'
+            echo "Revert the change to these files and make the schema change in a new migration."
+            exit 1
+          fi
+          echo "No merged migration was changed."

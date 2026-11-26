@@ -100,3 +100,33 @@ fn adopt_flyway_history(connection: &Connection) -> Result<(), StoreError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::MIGRATIONS;
+
+    /// The list numbers 1, 2, 3, … with no gap or repeat, and each entry is the file `V{n}__{description}.sql`.
+    #[test]
+    fn migrations_are_numbered_in_order_and_match_their_files() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+        let mut files: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort_by_key(|name| name[1..name.find("__").unwrap()].parse::<i64>().unwrap());
+        assert_eq!(
+            files.len(),
+            MIGRATIONS.len(),
+            "every file in {dir} is listed in MIGRATIONS, and only those"
+        );
+        for (index, ((version, description, sql), file)) in MIGRATIONS.iter().zip(&files).enumerate() {
+            assert_eq!(*version, index as i64 + 1, "migration versions count up by one from 1");
+            assert_eq!(*file, format!("V{version}__{}.sql", description.replace(' ', "_")));
+            assert_eq!(
+                *sql,
+                std::fs::read_to_string(format!("{dir}/{file}")).unwrap(),
+                "{file} is the one included"
+            );
+        }
+    }
+}
