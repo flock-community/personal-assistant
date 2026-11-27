@@ -186,11 +186,13 @@ fn the_mail_service_calls_only_the_gmail_lookups_so_the_exemption_from_approval_
 #[test]
 fn the_mail_tabs_only_write_is_the_button_act_of_the_port_for_exactly_archive_and_unarchive() {
     let root = workspace();
-    let callers: Vec<String> = all_sources()
+    let mut callers: Vec<String> = all_sources()
         .into_iter()
         .filter(|file| std::fs::read_to_string(file).unwrap().contains("send_button_act("))
         .map(|file| file.strip_prefix(&root).unwrap().display().to_string())
         .collect();
+    // read_dir order differs per file system.
+    callers.sort();
     assert_eq!(
         callers,
         ["crates/application/src/service/mail_acts.rs", "crates/application/src/service/outbound.rs"]
