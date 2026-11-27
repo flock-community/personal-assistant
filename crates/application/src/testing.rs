@@ -2837,6 +2837,8 @@ pub struct ScriptedModel {
     summaries_in_flight: std::sync::atomic::AtomicUsize,
     /// The most summaries the model was writing at once.
     pub most_summaries_in_flight: std::sync::atomic::AtomicUsize,
+    /// How often the model was asked for the models it serves.
+    pub models_asked: std::sync::atomic::AtomicUsize,
 }
 
 impl ScriptedModel {
@@ -3062,6 +3064,7 @@ impl ModelGateway for ScriptedModel {
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {
+        self.models_asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.served
             .lock()
             .unwrap()

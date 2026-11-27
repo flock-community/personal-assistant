@@ -136,7 +136,7 @@ cd client && npm run e2e      # the client against an in-process fake backend
 cd client && npm run e2e:real # the client, the Rust backend, a stub model server and a fake Gmail
 ```
 
-`FAKE_BACKEND=1 npm run dev` runs the client on the same fake. The evaluations (`make eval-sparring`, `make eval-extraction` and the others in [`crates/README.md`](crates/README.md#evaluations)) measure and do not fail; commit the rows they append to `crates/eval/results/`.
+`FAKE_BACKEND=1 npm run dev` runs the client on the same fake. The evaluations (`make eval-sparring`, `make eval-extraction` and the others in [`crates/README.md`](crates/README.md#evaluations)) measure and do not fail, except `mail-verdict`, which has a pass bar; commit the rows they append to `crates/eval/results/`.
 
 ## 📍 Status
 
