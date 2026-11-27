@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
+use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{ApprovalId, DisclosureId};
 
@@ -53,6 +53,7 @@ impl Approvals for ApprovalService {
                     connector: request.connector.clone(),
                     tool: request.tool.clone(),
                     session_id,
+                    origin: ApprovalOrigin::Model,
                     granted_at: now,
                 })?;
             }

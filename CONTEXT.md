@@ -242,7 +242,7 @@ Anything the assistant causes to happen outside the Custody Boundary that change
 _Avoid_: Action, side effect, write
 
 **Approval**:
-The user's answer to a request to let something leave the Custody Boundary, given in a control the model cannot trigger. It holds once, for a Session, or always, or it is a refusal; what is approved is the exact request shown.
+The user's answer to a request to let something leave the Custody Boundary, given in a control the model cannot trigger. It holds once, for a Session, or always, or it is a refusal; what is approved is the exact request shown. An "always" is given either to the model or to a button the user pressed, such as Archive in the Mail tab, and never covers the other; a button offers no "for a Session", and no "always" for a mail the check flagged, whose sender check failed, or that was not checked (ADR 0066).
 _Avoid_: Consent, permission, confirmation
 
 **Disclosure**:

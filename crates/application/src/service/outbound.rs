@@ -11,7 +11,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::port::outbound::{
-    Acted, ApprovalStore, BlockedCallLog, Clock, Connector, DisclosureStore, StoreError,
+    Acted, ApprovalStore, BlockedCallLog, CONNECTOR_REFUSED, Clock, Connector, DisclosureStore, StoreError,
 };
 
 pub const MAY_HAVE_BEEN_MADE: &str = "The call may have been made; check before asking again.";
@@ -42,6 +42,22 @@ pub enum Assessment {
     /// The Connector refused the call before the user was asked, such as a change to a Vault note that changed since
     /// the model read it (ADR 0064). Nothing was asked or sent; the exchange tells the model why.
     Declined(ToolExchange),
+}
+
+/// The acts a button in the client may send through the port (ADR 0066), by Connector and tool.
+const BUTTON_ACTS: [(&str, &str); 2] = [("gmail", "archive_message"), ("gmail", "unarchive_message")];
+
+/// What came of a button act.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ButtonAct {
+    /// The Connector answered.
+    Sent,
+    /// The call failed after its Disclosure was written: it may have been made.
+    Failed,
+    /// The Connector refused the call after its Disclosure was written. Nothing was changed.
+    Refused,
+    /// Not a button act, or its Connector is not on offer. Nothing was written or sent.
+    NotOnOffer,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -192,6 +208,49 @@ impl OutboundPort {
     ) -> Result<ToolExchange, StoreError> {
         let target = &self.offered[&call.name];
         self.send(turn.session_id, turn.reply_id, target, call, standing, choice).await
+    }
+
+    /// Sends an Outward Act the user started with a button in the client, under `approval` (ADR 0066). The caller has
+    /// decided the Approval; there is no Session and no reply. The Disclosure is written before the call and stays
+    /// when the call fails. Only the acts in [`BUTTON_ACTS`] are sent.
+    pub async fn send_button_act(
+        &self,
+        connector: &str,
+        tool: &str,
+        arguments: &str,
+        approval: ApprovalId,
+        choice: ApprovalChoice,
+    ) -> Result<ButtonAct, StoreError> {
+        let target = self.offered.get(&format!("{connector}_{tool}")).filter(|t| {
+            t.connector.enabled()
+                && t.connector.name() == connector
+                && t.tool.name == tool
+                && t.tool.kind == ToolKind::OutwardAct
+        });
+        let (Some(target), true) = (target, BUTTON_ACTS.contains(&(connector, tool))) else {
+            return Ok(ButtonAct::NotOnOffer);
+        };
+        self.disclosures.save(&Disclosure {
+            id: DisclosureId::mint(),
+            session_id: None,
+            reply_id: None,
+            connector: connector.to_string(),
+            tool: tool.to_string(),
+            arguments: arguments.to_string(),
+            destination: None,
+            approval_id: approval,
+            choice,
+            disclosed_at: self.clock.now(),
+        })?;
+        tracing::debug!(connector, tool, approval = %approval, "sending a button act");
+        Ok(match target.connector.call(tool, arguments).await {
+            Ok(_) => ButtonAct::Sent,
+            Err(e) if e.0 == CONNECTOR_REFUSED => ButtonAct::Refused,
+            Err(e) => {
+                tracing::warn!(connector, tool, reason = %e.0, "button act failed");
+                ButtonAct::Failed
+            }
+        })
     }
 
     /// Reads from the Vault (ADR 0037). Nothing leaves the machine, so there is no Disclosure; what comes back is the

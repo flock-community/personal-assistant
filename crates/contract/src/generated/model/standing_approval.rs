@@ -1,6 +1,7 @@
 use super::super::wirespec::*;
 use regex;
 use super::approval_id::ApprovalId;
+use super::approval_origin::ApprovalOrigin;
 use super::instant::Instant;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -12,6 +13,8 @@ pub struct StandingApproval {
     pub connector: String,
     #[serde(rename = "tool")]
     pub tool: String,
+    #[serde(rename = "origin")]
+    pub origin: ApprovalOrigin,
     #[serde(rename = "grantedAt")]
     pub granted_at: Instant,
 }

@@ -9,6 +9,8 @@ export type MailMessage = {
   "date": string,
   "body": string,
   "truncated": boolean,
+  "inInbox": boolean,
+  "archived": boolean,
 }
 export function validateMailMessage(obj: MailMessage): string[] {
   return [] as string[];

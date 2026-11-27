@@ -122,3 +122,46 @@ fn the_connector_depends_on_no_crate_of_the_backend() {
 
     assert!(!dependencies.contains("pa-"), "the Connector is a program of its own");
 }
+
+/// ADR 0066: INBOX is reachable only through `archive_message` and `unarchive_message`. No request adds or removes
+/// TRASH, SPAM, SENT or DRAFT, and there is no send, trash, draft or delete path. SENT appears nowhere in the code. The
+/// other three names appear only in `NOT_ARCHIVED`, on one line of gmail.rs, and every other mention of that list is `NOT_ARCHIVED.contains(`, which
+/// gives a bool. So the names can only be compared, never go into a request. One of those comparisons returns the
+/// refusal of unarchive_message.
+#[test]
+fn the_connector_cannot_send_delete_or_touch_trash_spam_sent_or_draft() {
+    let bare_message_path = Regex::new(r"messages/\{\w+\}\s*\x22").unwrap();
+    let refused = ["\"TRASH\"", "\"SPAM\"", "\"SENT\"", "\"DRAFT\""];
+    let list_line = "const NOT_ARCHIVED: [&str; 3] = [\"TRASH\", \"SPAM\", \"DRAFT\"];";
+    for (file, text) in main_sources() {
+        let code: Vec<&str> = text.lines().filter(|line| !line.trim_start().starts_with("//")).collect();
+        let naming: Vec<&str> = code
+            .iter()
+            .copied()
+            .filter(|line| refused.iter().any(|literal| line.contains(literal)))
+            .collect();
+        let expected: &[&str] = if file == "gmail.rs" { &[list_line] } else { &[] };
+        assert_eq!(
+            naming.iter().map(|l| l.trim()).collect::<Vec<_>>(),
+            expected,
+            "{file} names a refused label"
+        );
+        let code = code.join("\n");
+        for path in
+            ["/send", "/trash", "/untrash", "/drafts", "batchDelete", "batchModify", "/import", "/insert"]
+        {
+            assert!(!code.contains(path), "{file} names {path}");
+        }
+        assert!(!bare_message_path.is_match(&code), "{file} names a bare message path");
+        if file != "gmail.rs" {
+            assert!(!code.contains("NOT_ARCHIVED"), "{file} reads the refusal list");
+        }
+    }
+    let gmail = source("gmail.rs");
+    assert_eq!(gmail.matches("\"INBOX\"").count(), 1, "INBOX is named once, for the two tools");
+    assert_eq!(gmail.matches("http.post_json(").count(), 1);
+    let mentions = gmail.matches("NOT_ARCHIVED").count();
+    assert_eq!(gmail.matches("NOT_ARCHIVED.contains(").count(), mentions - 1, "the list is only compared");
+    let refusal = Regex::new(r"NOT_ARCHIVED\.contains\([^;]*\{\s*return Err\(invalid\(").unwrap();
+    assert_eq!(refusal.find_iter(&gmail).count(), 1, "the one use of the list returns the refusal");
+}

@@ -165,6 +165,7 @@ fn standing_approvals_are_unique_by_scope_and_a_session_approval_ends_with_its_s
         connector: "stub".into(),
         tool: "search".into(),
         session_id,
+        origin: pa_domain::connector::ApprovalOrigin::Model,
         granted_at: at("2026-09-25T06:00:00Z"),
     };
     let first = db.store.grant(&grant(Some(id.clone()))).unwrap();
@@ -180,6 +181,40 @@ fn standing_approvals_are_unique_by_scope_and_a_session_approval_ends_with_its_s
     assert_eq!(db.store.standing_always().unwrap(), std::slice::from_ref(&always));
     assert_eq!(db.store.revoke_always(always.id).unwrap(), Some(always.clone()));
     assert_eq!(db.store.revoke_always(always.id).unwrap(), None);
+}
+
+/// ADR 0066: an Always given to a button in the Mail tab and one given to the model for the same tool are two grants.
+/// The model's lookup reads model grants only, the button's lookup button grants only; both are listed and revoked.
+#[test]
+fn a_button_always_and_a_model_always_for_one_tool_are_kept_apart_and_both_are_listed_and_revoked() {
+    use pa_domain::connector::ApprovalOrigin;
+    let db = db();
+    let id = session(&db);
+    let grant = |origin| StandingApproval {
+        id: ApprovalId::mint(),
+        connector: "gmail".into(),
+        tool: "archive_message".into(),
+        session_id: None,
+        origin,
+        granted_at: at("2026-09-25T06:00:00Z"),
+    };
+
+    let button = db.store.grant(&grant(ApprovalOrigin::Button)).unwrap();
+    assert_eq!(db.store.standing("gmail", "archive_message", &id).unwrap(), None);
+    assert_eq!(db.store.button_always("gmail", "archive_message").unwrap(), Some(button.clone()));
+    assert_eq!(db.store.button_always("gmail", "unarchive_message").unwrap(), None);
+
+    let model = db.store.grant(&grant(ApprovalOrigin::Model)).unwrap();
+    assert_ne!(model.id, button.id);
+    assert_eq!(db.store.standing("gmail", "archive_message", &id).unwrap(), Some(model.clone()));
+    assert_eq!(db.store.button_always("gmail", "archive_message").unwrap(), Some(button.clone()));
+    assert_eq!(db.store.grant(&grant(ApprovalOrigin::Button)).unwrap(), button);
+    assert_eq!(db.store.standing_always().unwrap(), [button.clone(), model.clone()]);
+
+    assert_eq!(db.store.revoke_always(button.id).unwrap(), Some(button));
+    assert_eq!(db.store.button_always("gmail", "archive_message").unwrap(), None);
+    assert_eq!(db.store.revoke_always(model.id).unwrap(), Some(model));
+    assert!(db.store.standing_always().unwrap().is_empty());
 }
 
 #[test]

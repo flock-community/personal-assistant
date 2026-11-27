@@ -1,6 +1,6 @@
 # The Mail tab reads Gmail through the Connector for the user
 
-Amended by ADR 0038: the tab is no longer read-only; mail-assist results are stored and mail reaches the local model. Amended by ADR 0058: the user can attach a mail to a new Session.
+Amended by ADR 0038: the tab is no longer read-only; mail-assist results are stored and mail reaches the local model. Amended by ADR 0058: the user can attach a mail to a new Session. Amended by ADR 0066: the user archives a mail and moves it back to the inbox from the tab, after an Approval.
 
 ## Context
 

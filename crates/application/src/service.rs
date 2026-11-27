@@ -8,6 +8,7 @@ mod consolidation;
 mod erase;
 mod harness;
 mod mail;
+mod mail_acts;
 mod mail_assist;
 mod memory;
 mod models;
@@ -33,6 +34,7 @@ pub use consolidation::ConsolidationService;
 pub use erase::EraseService;
 pub use harness::{HarnessService, HarnessStart};
 pub use mail::MailService;
+pub use mail_acts::MailActService;
 pub use mail_assist::{ChatModelDetector, MailAssistService};
 pub use memory::{Backlog, MemoryWatch};
 pub use models::ModelService;
@@ -142,6 +144,7 @@ pub struct Services {
     pub voice_notes: Arc<VoiceNoteService>,
     pub transcription: Arc<TranscriptionService>,
     pub mail: Arc<MailService>,
+    pub mail_acts: Arc<MailActService>,
     pub mail_assist: Arc<MailAssistService>,
     pub rounds: Arc<RoundService>,
     pub harness: Arc<HarnessService>,
@@ -194,6 +197,13 @@ impl Services {
         let calendar =
             Arc::new(CalendarService::new(addressed_calendar, ports.clock.clone(), settings.clone()));
         let mail = Arc::new(MailService::new(&ports.connectors));
+        let mail_acts = Arc::new(MailActService::new(
+            outbound.clone(),
+            ports.approvals.clone(),
+            ports.mail_assist.clone(),
+            ports.clock.clone(),
+            crate::port::inbound::Mail::configured(mail.as_ref()),
+        ));
         let assistant = Arc::new(AssistantService::new(
             ports.assistant_name.clone(),
             settings.get().assistant_name.clone(),
@@ -298,6 +308,7 @@ impl Services {
             models: Arc::new(ModelService::new(memory.clone(), ports.clone())),
             calendar,
             mail,
+            mail_acts,
             mail_assist,
             rounds,
             harness,

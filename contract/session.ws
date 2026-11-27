@@ -649,7 +649,9 @@ type MailList {
   capped: Boolean
 }
 
-/* truncated is true when the Connector cut the body. */
+/* truncated is true when the Connector cut the body. inInbox is true when the mail has the INBOX label: Archive
+   applies to it. archived is true when the mail is out of the inbox and in none of Trash, Spam and Drafts: Move
+   to inbox applies to it only (ADR 0066). */
 type MailMessage {
   id: String,
   from: String,
@@ -657,7 +659,9 @@ type MailMessage {
   subject: String,
   date: String,
   body: String,
-  truncated: Boolean
+  truncated: Boolean,
+  inInbox: Boolean,
+  archived: Boolean
 }
 
 endpoint ListMailLabels GET /mail/labels -> {
@@ -695,11 +699,27 @@ type MailDraft {
   keptUntil: Instant
 }
 
-/* What is stored for the mail; each part is absent when there is none. */
+/* The one act the model proposes for a mail (ADR 0066), with its reason. A hint for the user: a proposal never changes
+   Gmail. */
+enum MailProposalAct {
+  ARCHIVE,
+  REPLY,
+  TASK,
+  KEEP
+}
+
+type MailProposal {
+  act: MailProposalAct,
+  reason: String
+}
+
+/* What is stored for the mail; each part is absent when there is none. The proposal is absent too unless a stored
+   verdict that does not flag the mail is there (decision #31). */
 type MailAssist {
   summary: String?,
   verdict: MailVerdictView?,
-  draft: MailDraft?
+  draft: MailDraft?,
+  proposal: MailProposal?
 }
 
 type MailSummaryText {
@@ -770,6 +790,69 @@ endpoint SaveMailDraft PUT MailDraftBody /mail/{id: String}/draft -> {
 /* Deletes the draft, if there is one. */
 endpoint DeleteMailDraft DELETE /mail/{id: String}/draft -> {
   204 -> Unit
+}
+
+/* The stored proposal, or one the model makes now, outside any Session, and that is stored. A mail without a stored
+   verdict is checked first, also when a proposal is stored. Errors as SummarizeMail, 409 mail-assist-off, and 409 mail-flagged when the verdict flags the mail
+   for spam or phishing or for assistant instructions: no proposal is made. */
+endpoint ProposeMailAct POST /mail/{id: String}/proposal -> {
+  200 -> MailProposal
+  404 -> Problem
+  409 -> Problem
+  422 -> Problem
+  424 -> Problem
+  503 -> Problem
+}
+
+/* Archive and Move to inbox on one mail are button acts (ADR 0066): Outward Acts the user starts in the Mail tab.
+   The first request has no choice. It answers DONE when an ALWAYS the user gave to this button covers the act, else
+   APPROVAL_NEEDED with the exact request and the choices offered: ONCE, ALWAYS and DENY for a mail whose stored verdict
+   flags nothing, ONCE and DENY for a flagged mail, a mail whose sender check failed (FLAGGED) or a mail without a
+   verdict (UNCHECKED), and alwaysWithheld says which. The second
+   request carries the user's choice; the backend decides again what it offers and refuses any other choice. Nothing is
+   stored while the user decides. A request that is sent writes a Disclosure without a Session first. */
+enum MailActStatus {
+  DONE,
+  APPROVAL_NEEDED,
+  DENIED
+}
+
+enum AlwaysWithheld {
+  FLAGGED,
+  UNCHECKED
+}
+
+type MailActAnswer {
+  choice: ApprovalChoice?
+}
+
+type MailActOutcome {
+  status: MailActStatus,
+  connector: String,
+  tool: String,
+  arguments: String,
+  offered: ApprovalChoice[],
+  alwaysWithheld: AlwaysWithheld?
+}
+
+/* Removes the INBOX label of the mail. 400 approval-choice-not-offered. 409 mail-act-refused: the Connector or Gmail
+   refused the call after its Disclosure; nothing was changed. 424 mail-unavailable: Gmail is not connected, or the id
+   is not a mail id; nothing was sent. 424 mail-act-failed: the call failed after its Disclosure, so the change may have
+   been made. */
+endpoint ArchiveMail POST MailActAnswer /mail/{id: String}/archive -> {
+  200 -> MailActOutcome
+  400 -> Problem
+  409 -> Problem
+  424 -> Problem
+}
+
+/* Adds the INBOX label of an archived mail: Undo after Archive, and Move to inbox. Errors as ArchiveMail. The Connector
+   refuses a mail in Trash, Spam or Drafts before any change, which answers 409 mail-act-refused. */
+endpoint UnarchiveMail POST MailActAnswer /mail/{id: String}/unarchive -> {
+  200 -> MailActOutcome
+  400 -> Problem
+  409 -> Problem
+  424 -> Problem
 }
 
 /* Opens a new Session with the mail, and the saved draft if there is one, attached to its opening Message for the model to read (ADR 0058). No model call; the reply comes when the user writes. Like any Session, it is left out of ListSessions until the user writes in it. 404 mail-not-found. 424 mail-unavailable. */
@@ -1309,11 +1392,19 @@ endpoint ListPendingApprovals GET /approvals/pending -> {
   200 -> ApprovalRequest[]
 }
 
-/* An ALWAYS Approval: keyed by connector and tool, not by arguments. */
+/* Who an ALWAYS Approval was given to (ADR 0066): MODEL for a request the model made in a Session, BUTTON for a button
+   act in the Mail tab. One never covers the other. */
+enum ApprovalOrigin {
+  MODEL,
+  BUTTON
+}
+
+/* An ALWAYS Approval: keyed by connector, tool and origin, not by arguments. */
 type StandingApproval {
   standingId: ApprovalId,
   connector: String,
   tool: String,
+  origin: ApprovalOrigin,
   grantedAt: Instant
 }
 
@@ -1329,7 +1420,8 @@ endpoint RevokeStandingApproval DELETE /approvals/standing/{id: ApprovalId} -> {
 
 /* One thing that left the machine (ADR 0020): the exact arguments sent, written before the call. replyId is the reply
    the call was made for; it can be absent from the Session when the turn did not end in a reply. sessionId and replyId
-   are both absent for a send of a Sync, which runs outside any Session (ADR 0049). approvalId names the answer or
+   are both absent for a send of a Sync, which runs outside any Session (ADR 0049), and for a button act in the Mail
+   tab (ADR 0066). approvalId names the answer or
    standing Approval the call went out under, and choice what it allowed. destination is where a Vault act put a note:
    the path of a written note, or the path in .trash/ (ADR 0064). Personal Data. */
 type Disclosure {

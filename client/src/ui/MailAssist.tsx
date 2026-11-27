@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
-import { BackendRejected, type HarnessValues, type MailAssist, type MailDraft, type MailVerdict } from "../capture/port";
+import { BackendRejected, type HarnessValues, type MailAssist, type MailDraft, type MailProposal, type MailVerdict } from "../capture/port";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon } from "./Icon";
-import { assistFailure, dayDate, draftsFullText, onOpen, senderCheck, warningHeadings, type AssistPart } from "./mail";
+import { NOT_PROPOSED, assistFailure, dayDate, draftsFullText, flagsMail, onOpen, senderCheck, warningHeadings, type AssistPart } from "./mail";
 
 export interface MailAssistActions {
   onSettings: () => Promise<HarnessValues>;
@@ -13,6 +14,10 @@ export interface MailAssistActions {
   onDiscard: (id: string) => Promise<void>;
   /** Opens a new Session with the mail attached, and shows it in the chat (ADR 0058). */
   onDiscuss: (id: string) => Promise<void>;
+  /** The stored proposal, or one the model makes now (ADR 0066). On demand only. */
+  onPropose: (id: string) => Promise<MailProposal>;
+  /** A local Task with this title, in no Project and not linked to the mail. */
+  onCreateTask: (title: string) => Promise<void>;
 }
 
 /** A failed call in words, with a way to ask again unless asking again gives the same answer. */
@@ -29,14 +34,25 @@ export type DraftWork = "revise" | "save" | "discard";
  */
 export function MailAssistPane({
   mailId,
+  subject,
   actions,
   settings,
+  onArchive,
+  archiveWaiting = false,
+  onKeep,
   children,
 }: {
   mailId: string;
+  subject: string;
   actions: MailAssistActions;
   /** The Harness Settings, read once by the Mail tab; empty when they could not be read. */
   settings: Promise<HarnessValues>;
+  /** The same archive act as the Archive button; absent for a mail that is not in the inbox. */
+  onArchive?: () => void;
+  /** An act is being sent or its Approval is open: the proposal's Archive would start nothing. */
+  archiveWaiting?: boolean;
+  /** Opens the next mail of the list; absent when none follows. */
+  onKeep?: () => void;
   children: ReactNode;
 }) {
   const [assist, setAssist] = useState<MailAssist>({});
@@ -52,11 +68,17 @@ export function MailAssistPane({
   const [draftFailure, setDraftFailure] = useState<Failure | undefined>(undefined);
   const [discussing, setDiscussing] = useState(false);
   const [discussFailure, setDiscussFailure] = useState<Failure | undefined>(undefined);
+  const [proposing, setProposing] = useState(false);
+  const [proposalNote, setProposalNote] = useState<{ text: string; failed: boolean; retry?: () => void } | undefined>(undefined);
+  const [confirmingTask, setConfirmingTask] = useState(false);
   const live = useRef(true);
   const reads = useRef(0);
   const verdictRef = useRef<HTMLDivElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const proposeRef = useRef<HTMLButtonElement>(null);
+  const proposalRef = useRef<HTMLElement>(null);
+  const focusProposal = useRef(false);
   const editorRef = useRef<HTMLTextAreaElement>(null);
 
   function read() {
@@ -196,6 +218,50 @@ export function MailAssistPane({
     }
   }
 
+  /** The rule of the Run (decision #31): an unchecked mail is checked first, and a flagged mail gets no proposal. */
+  async function propose() {
+    if (proposing) return;
+    setProposing(true);
+    setProposalNote(undefined);
+    try {
+      let verdict = assist.verdict;
+      if (!verdict) {
+        verdict = await actions.onCheck(mailId);
+        const checked = verdict;
+        if (live.current) setAssist((current) => ({ ...current, verdict: checked }));
+      }
+      // The Propose button goes once there is a proposal or a reason for none: the focus follows to it.
+      focusProposal.current = document.activeElement === proposeRef.current;
+      if (flagsMail(verdict)) return;
+      const proposal = await actions.onPropose(mailId);
+      if (live.current) setAssist((current) => ({ ...current, proposal }));
+    } catch (error) {
+      focusProposal.current = false;
+      const failure = assistFailure(error);
+      if (live.current) setProposalNote({ text: failure.text, failed: true, retry: failure.retry ? () => void propose() : undefined });
+    } finally {
+      if (live.current) setProposing(false);
+    }
+  }
+
+  const flagged = assist.verdict !== undefined && flagsMail(assist.verdict);
+  useEffect(() => {
+    if (!focusProposal.current || (!assist.proposal && !flagged)) return;
+    focusProposal.current = false;
+    proposalRef.current?.focus();
+  }, [assist.proposal, flagged]);
+
+  async function addTask() {
+    setConfirmingTask(false);
+    const title = subject.trim() || "(no subject)";
+    try {
+      await actions.onCreateTask(title);
+      if (live.current) setProposalNote({ text: `Task added: ${title}`, failed: false });
+    } catch {
+      if (live.current) setProposalNote({ text: "The Task could not be added.", failed: true, retry: () => void addTask() });
+    }
+  }
+
   const running = pending.length > 0;
   return (
     <>
@@ -234,6 +300,40 @@ export function MailAssistPane({
           </BusyButton>
         </div>
         {discussFailure && <FailureLine failure={discussFailure} />}
+        <ProposalPanel
+          proposal={assist.proposal}
+          flagged={flagged}
+          busy={proposing}
+          proposeRef={proposeRef}
+          focusRef={proposalRef}
+          onPropose={() => void propose()}
+          onArchive={onArchive}
+          archiveWaiting={archiveWaiting}
+          onReply={readFailed ? undefined : () => editorRef.current?.focus()}
+          onTask={() => setConfirmingTask(true)}
+          onKeep={onKeep}
+        />
+        {proposalNote &&
+          (proposalNote.failed ? (
+            <FailureLine failure={{ text: proposalNote.text, retry: proposalNote.retry }} />
+          ) : (
+            <p role="status" className="m-0 text-sm text-muted">
+              {proposalNote.text}
+            </p>
+          ))}
+        {confirmingTask && (
+          <ConfirmDialog label="Add a Task" onClose={() => setConfirmingTask(false)}>
+            <p className="m-0 text-sm break-words text-ink">Add a Task titled “{subject.trim() || "(no subject)"}”? It is not linked to the mail.</p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => void addTask()} className="hud-button hud-button-primary">
+                Add Task
+              </button>
+              <button type="button" onClick={() => setConfirmingTask(false)} className="hud-button">
+                Cancel
+              </button>
+            </div>
+          </ConfirmDialog>
+        )}
       </div>
       {children}
       {!readFailed && (
@@ -255,6 +355,103 @@ export function MailAssistPane({
         />
       )}
     </>
+  );
+}
+
+const PROPOSAL_ACTS: { act: MailProposal["act"]; label: string; unavailable: string }[] = [
+  { act: "ARCHIVE", label: "Archive", unavailable: "Archive is proposed, but this mail is not in the inbox." },
+  { act: "REPLY", label: "Reply", unavailable: "Reply is proposed, but the mail could not be read." },
+  { act: "TASK", label: "Task", unavailable: "" },
+  { act: "KEEP", label: "Keep", unavailable: "Keep is proposed. No mail follows in the list." },
+];
+
+/**
+ * The one act the model proposes for the mail (ADR 0066), asked on demand, and the four acts with the proposed one
+ * marked in words. A hint only: each act is the user's own button, and Archive asks for its Approval as any archive.
+ * An act that cannot be done here is left out, except the proposed one, which stays disabled with the reason. A mail
+ * the check flagged gets no proposal (decision #31), and the panel says so.
+ */
+export function ProposalPanel({
+  proposal,
+  flagged = false,
+  busy,
+  proposeRef,
+  focusRef,
+  onPropose,
+  onArchive,
+  archiveWaiting = false,
+  onReply,
+  onTask,
+  onKeep,
+}: {
+  proposal?: MailProposal;
+  flagged?: boolean;
+  busy: boolean;
+  proposeRef?: RefObject<HTMLButtonElement | null>;
+  /** The proposal, or the reason for none: where the focus goes when the Propose button is gone. */
+  focusRef?: RefObject<HTMLElement | null>;
+  onPropose: () => void;
+  onArchive?: () => void;
+  archiveWaiting?: boolean;
+  onReply?: () => void;
+  onTask: () => void;
+  onKeep?: () => void;
+}) {
+  const reasonId = useId();
+  if (flagged) {
+    return (
+      <p ref={focusRef as RefObject<HTMLParagraphElement | null>} tabIndex={-1} role="status" className="m-0 text-sm text-muted">
+        {NOT_PROPOSED}
+      </p>
+    );
+  }
+  if (!proposal) {
+    return (
+      <div className="flex flex-wrap gap-2">
+        <BusyButton ref={proposeRef} busy={busy} running={busy} onClick={onPropose} className="hud-button">
+          Propose an act
+        </BusyButton>
+      </div>
+    );
+  }
+  const handlers: Record<MailProposal["act"], (() => void) | undefined> = { ARCHIVE: onArchive, REPLY: onReply, TASK: onTask, KEEP: onKeep };
+  const blocked = PROPOSAL_ACTS.find(({ act }) => act === proposal.act && !handlers[act]);
+  return (
+    <section ref={focusRef} tabIndex={-1} aria-label="Proposal" className="record flex flex-col gap-2">
+      <h3 className="hud-label m-0">Proposal</h3>
+      <p className="m-0 text-sm break-words text-ink">{proposal.reason}</p>
+      <div className="flex flex-wrap gap-2">
+        {PROPOSAL_ACTS.map(({ act, label }) => {
+          const onClick = handlers[act];
+          const proposed = act === proposal.act;
+          if (!onClick && !proposed) return null;
+          const waiting = act === "ARCHIVE" && archiveWaiting;
+          return (
+            <button
+              key={act}
+              type="button"
+              aria-disabled={onClick && !waiting ? undefined : true}
+              aria-describedby={onClick ? undefined : reasonId}
+              onClick={waiting ? undefined : onClick}
+              className={`${proposed ? "hud-button hud-button-primary" : "hud-button"} aria-disabled:cursor-default aria-disabled:opacity-40`}
+            >
+              {label}
+              {proposed && (
+                <>
+                  {" "}
+                  <span className="hud-chip">Proposed</span>
+                </>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      {blocked && (
+        <p id={reasonId} className="m-0 text-xs text-muted">
+          {blocked.unavailable}
+        </p>
+      )}
+    </section>
   );
 }
 

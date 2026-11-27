@@ -1,0 +1,17 @@
+use super::super::wirespec::*;
+use regex;
+use super::mail_proposal_act::MailProposalAct;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct MailProposal {
+    #[serde(rename = "act")]
+    pub act: MailProposalAct,
+    #[serde(rename = "reason")]
+    pub reason: String,
+}
+impl MailProposal {
+    pub fn validate(&self) -> Vec<String> {
+        return Vec::<String>::new();
+    }
+}

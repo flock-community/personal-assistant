@@ -14,7 +14,8 @@ const INBOX: &str = "in:inbox";
 const PAGE: u32 = 25;
 
 /// Reads the mailbox for the user through the Gmail Connector (ADR 0034). It names only the Connector's Lookups, so
-/// the Connector's tool list stays the limit, and it writes no Approval or Disclosure: nothing goes to the model.
+/// the Connector's tool list stays the limit, and it writes no Approval or Disclosure: nothing goes to the model. The
+/// Mail tab's changes to the mailbox go through `MailActService` and the OutboundPort (ADR 0066).
 pub struct MailService {
     gmail: Option<Arc<dyn Connector>>,
 }
@@ -129,6 +130,8 @@ impl Mail for MailService {
                 .map(str::to_string)
                 .collect(),
             truncated: found.get("truncated").and_then(Value::as_bool).unwrap_or(false),
+            in_inbox: found.get("in_inbox").and_then(Value::as_bool).unwrap_or(false),
+            archived: found.get("archived").and_then(Value::as_bool).unwrap_or(false),
         }))
     }
 }

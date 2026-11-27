@@ -10,7 +10,7 @@ use pa_domain::audit::AuditPage;
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
-use pa_domain::mail::MailVerdict;
+use pa_domain::mail::{MailProposal, MailVerdict};
 use pa_domain::model::{
     ApprovalId, AttachmentId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation,
     RelationId, Session, SessionId, SubtaskId, TaskId, UserMessage,
@@ -715,7 +715,9 @@ pub struct MailSearch {
 /// The most mails one search of the Mail tab reads, newest first.
 pub const MAIL_CAP: u32 = 200;
 
-/// One mail, read in full for the user. `truncated` is true when the Connector cut the body.
+/// One mail, read in full for the user. `truncated` is true when the Connector cut the body. `in_inbox` is true when
+/// the mail has the INBOX label. `archived` is true when it is out of the inbox and in none of Trash, Spam, Sent and
+/// Drafts: Move to inbox applies to it only (ADR 0066).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailMessage {
     pub id: String,
@@ -728,6 +730,8 @@ pub struct MailMessage {
     /// Every `Authentication-Results` header of the mail, topmost first.
     pub authentication_results: Vec<String>,
     pub truncated: bool,
+    pub in_inbox: bool,
+    pub archived: bool,
 }
 
 /// A mail-assist task could not run (ADR 0038). The texts are fixed.
@@ -754,6 +758,9 @@ pub enum MailAssistError {
     /// The drafts are at their cap; a new draft is refused, and none is deleted to make room.
     #[error("the drafts are at their cap")]
     DraftsFull,
+    /// The verdict flags the mail for spam or phishing or for assistant instructions, so no proposal is made (ADR 0066).
+    #[error("the verdict flags the mail")]
+    Flagged,
 }
 
 /// The user's saved draft reply to a mail. The sweeper deletes it after `kept_until`.
@@ -769,6 +776,7 @@ pub struct StoredAssist {
     pub summary: Option<String>,
     pub verdict: Option<MailVerdict>,
     pub draft: Option<MailDraft>,
+    pub proposal: Option<MailProposal>,
 }
 
 /// The summary, the verdict and the draft reply of one mail, for the reading pane (ADR 0038). None in an Ok: no such
@@ -791,6 +799,10 @@ pub trait MailAssist: Send + Sync {
         current: Option<&str>,
         instruction: Option<&str>,
     ) -> Result<Option<String>, MailAssistError>;
+
+    /// The stored proposal of one act for the mail, or one the model makes now, outside any Session, and that is
+    /// stored (ADR 0066). Never prefetched.
+    async fn propose(&self, mail_id: &str) -> Result<Option<MailProposal>, MailAssistError>;
 
     /// Stores the user's draft for a mail. A new draft at the cap is refused; a draft that exists is replaced.
     async fn save_draft(&self, mail_id: &str, body: &str) -> Result<Option<MailDraft>, MailAssistError>;
@@ -830,6 +842,73 @@ pub trait Mail: Send + Sync {
 
     /// None when there is no such mail.
     async fn message(&self, id: &str) -> Result<Option<MailMessage>, MailUnavailable>;
+}
+
+/// A change to the mailbox the user starts with a button in the Mail tab (ADR 0066).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MailAct {
+    /// Removes the INBOX label.
+    Archive,
+    /// Adds the INBOX label: Undo after Archive, and Move to inbox.
+    Unarchive,
+}
+
+impl MailAct {
+    /// The Gmail Connector's tool for the act.
+    pub fn tool(self) -> &'static str {
+        match self {
+            MailAct::Archive => "archive_message",
+            MailAct::Unarchive => "unarchive_message",
+        }
+    }
+}
+
+/// Why a button act does not offer Always: the stored verdict flags the mail or its sender check failed, or the mail
+/// has no verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlwaysWithheld {
+    Flagged,
+    Unchecked,
+}
+
+/// What the user is asked to approve for a button act: the exact request and the choices the backend offers for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailActRequest {
+    pub connector: String,
+    pub tool: String,
+    pub arguments: String,
+    pub offered: Vec<ApprovalChoice>,
+    pub always_withheld: Option<AlwaysWithheld>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MailActOutcome {
+    /// The call was sent: under the user's choice, or under an Always the button holds.
+    Done(MailActRequest),
+    /// The user must choose. Nothing was stored or sent.
+    ApprovalNeeded(MailActRequest),
+    /// The user denied. Nothing was sent.
+    Denied(MailActRequest),
+    /// The choice is not one the backend offers for this mail. Nothing was stored or sent.
+    NotOffered,
+    /// The call failed after its Disclosure was written: the change may have been made.
+    Failed,
+    /// The Connector refused the call, such as Move to inbox of a mail in Trash. Its Disclosure stays; nothing changed.
+    Refused,
+    /// Gmail is not connected, or the id is not a mail id. Nothing was stored or sent.
+    Unavailable,
+}
+
+/// Archive and Move to inbox in the Mail tab (ADR 0066). No pending Approval is stored: each request decides again
+/// what is offered, and a request with a choice is the user's answer.
+#[async_trait]
+pub trait MailActs: Send + Sync {
+    async fn act(
+        &self,
+        mail_id: &str,
+        act: MailAct,
+        choice: Option<ApprovalChoice>,
+    ) -> Result<MailActOutcome, StoreError>;
 }
 
 /// Where the Vault in use comes from (ADR 0037): chosen in the client, or the configuration, or neither.

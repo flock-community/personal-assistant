@@ -1,4 +1,4 @@
-//! The Gmail Connector (ADR 0022): an MCP server over stdio that the backend starts. Its four tools are an allow-list
+//! The Gmail Connector (ADR 0022): an MCP server over stdio that the backend starts. Its six tools are an allow-list
 //! in code; it reaches only Gmail's REST API and Google's OAuth token endpoint.
 
 pub mod config;
@@ -13,6 +13,7 @@ use std::fmt;
 
 /// Why a tool call failed. Its text is the only thing about a failure the client sees: our own fixed messages and
 /// Gmail's status code. Anything else, such as a parse error that would quote the answer, becomes a fixed phrase.
+/// The backend's Gmail adapter (`refused` in `crates/adapters/src/outbound/connector/gmail.rs`) matches on these texts.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Failure {
     InvalidArguments(String),

@@ -181,6 +181,37 @@ fn the_mail_service_calls_only_the_gmail_lookups_so_the_exemption_from_approval_
     assert!(!source.contains("modify_labels"));
 }
 
+/// ADR 0066: the Mail tab writes to the mailbox only through the OutboundPort's button act, which writes the
+/// Disclosure before the call, and the port sends a button act only for Gmail's archive_message and unarchive_message.
+#[test]
+fn the_mail_tabs_only_write_is_the_button_act_of_the_port_for_exactly_archive_and_unarchive() {
+    let root = workspace();
+    let callers: Vec<String> = all_sources()
+        .into_iter()
+        .filter(|file| std::fs::read_to_string(file).unwrap().contains("send_button_act("))
+        .map(|file| file.strip_prefix(&root).unwrap().display().to_string())
+        .collect();
+    assert_eq!(
+        callers,
+        ["crates/application/src/service/mail_acts.rs", "crates/application/src/service/outbound.rs"]
+    );
+    let acts = std::fs::read_to_string(root.join("crates/application/src/service/mail_acts.rs")).unwrap();
+    assert!(!calls_a_connector(&acts), "the acts never call a Connector themselves");
+    assert_eq!(acts.matches("send_button_act(").count(), 1);
+    let port = std::fs::read_to_string(root.join("crates/application/src/service/outbound.rs")).unwrap();
+    let allowed = Regex::new(r"(?s)const BUTTON_ACTS: \[\(&str, &str\); (\d)\] =\s*\[(.*?)\];").unwrap();
+    let found = allowed.captures(&port).expect("the port names its button acts in one list");
+    assert_eq!(&found[1], "2");
+    let names: Vec<&str> = Regex::new(r#""([a-z_-]+)""#)
+        .unwrap()
+        .captures_iter(found.get(2).unwrap().as_str())
+        .map(|c| c.get(1).unwrap().as_str())
+        .collect();
+    assert_eq!(names, ["gmail", "archive_message", "gmail", "unarchive_message"]);
+    let mail = std::fs::read_to_string(root.join("crates/application/src/service/mail.rs")).unwrap();
+    assert!(!mail.contains("archive_message"), "the read-only Mail service names no act");
+}
+
 #[test]
 fn only_the_connector_adapters_and_the_wiring_name_them_so_the_application_reaches_a_connector_through_its_port()
  {

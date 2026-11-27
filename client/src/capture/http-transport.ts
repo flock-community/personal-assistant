@@ -34,6 +34,8 @@ import {
   type FeatureFieldInput,
   type FeatureView,
   type MailAssist,
+  type MailActOutcome,
+  type MailProposal,
   type MailDraft,
   type MailVerdict,
   Unreachable,
@@ -712,7 +714,12 @@ export function httpTransport(): Transport {
 
     async getMailAssist(id: string): Promise<MailAssist> {
       const { body } = await answered(() => api.getMailAssist({ id: encodeURIComponent(id) }));
-      return { summary: body.summary ?? undefined, verdict: body.verdict ? toVerdict(body.verdict) : undefined, draft: body.draft ?? undefined };
+      return {
+        summary: body.summary ?? undefined,
+        verdict: body.verdict ? toVerdict(body.verdict) : undefined,
+        draft: body.draft ?? undefined,
+        proposal: body.proposal ?? undefined,
+      };
     },
 
     async summarizeMail(id: string): Promise<string> {
@@ -746,6 +753,24 @@ export function httpTransport(): Transport {
     async discussMail(id: string): Promise<SessionView> {
       const response = await answered(() => api.discussMail({ id: encodeURIComponent(id) }));
       if (response.status === 200) return toSessionView(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async proposeMailAct(id: string): Promise<MailProposal> {
+      const response = await answered(() => api.proposeMailAct({ id: encodeURIComponent(id) }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async archiveMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
+      const response = await answered(() => api.archiveMail({ id: encodeURIComponent(id), body: { choice } }));
+      if (response.status === 200) return withoutNulls(response.body) as MailActOutcome;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async unarchiveMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
+      const response = await answered(() => api.unarchiveMail({ id: encodeURIComponent(id), body: { choice } }));
+      if (response.status === 200) return withoutNulls(response.body) as MailActOutcome;
       throw new BackendRejected(response.body.code, response.body.description);
     },
 

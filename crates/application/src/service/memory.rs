@@ -12,7 +12,7 @@ use pa_domain::connector::{ModelTool, ToolExchange};
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::Context;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
-use pa_domain::mail::{MailPrompt, VerdictReply};
+use pa_domain::mail::{MailPrompt, MailProposal, VerdictReply};
 use pa_domain::notebook::PagePrompt;
 use pa_domain::round::{BriefReply, RoundPrompt};
 
@@ -190,6 +190,10 @@ impl ModelGateway for MemoryWatch {
 
     async fn draft_mail_reply(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
         self.observe(self.inner.draft_mail_reply(prompt).await, true)
+    }
+
+    async fn propose_mail_act(&self, prompt: &MailPrompt) -> Result<MailProposal, ModelError> {
+        self.observe(self.inner.propose_mail_act(prompt).await, true)
     }
 
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {

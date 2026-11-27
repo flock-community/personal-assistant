@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, mailAct, proposeMailAct, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -325,6 +325,52 @@ describe("mail", () => {
     expect(saveMailDraft(store, "m1", "a").status).toBe(200);
     expect(saveMailDraft(store, "m2", "b")).toEqual({ status: 409, body: { code: "drafts-full", description: undefined } });
     expect(saveMailDraft(store, "m1", "c").status).toBe(200);
+  });
+  it("asks for an Approval on archive, offers always only for a checked mail without flags, and refuses a choice it did not offer", () => {
+    const store = createStore();
+
+    expect(mailAct(store, "m1", "archive")).toEqual({
+      status: 200,
+      body: { status: "APPROVAL_NEEDED", connector: "gmail", tool: "archive_message", arguments: '{"message_id":"m1"}', offered: ["ONCE", "DENY"], alwaysWithheld: "UNCHECKED" },
+    });
+    expect(mailAct(store, "m1", "archive", "ALWAYS")).toMatchObject({ status: 400, body: { code: "approval-choice-not-offered" } });
+    checkMail(store, "m4");
+    expect(mailAct(store, "m4", "archive").body).toMatchObject({ offered: ["ONCE", "DENY"], alwaysWithheld: "FLAGGED" });
+    checkMail(store, "m2");
+    expect(mailAct(store, "m2", "archive").body).toMatchObject({ offered: ["ONCE", "ALWAYS", "DENY"], alwaysWithheld: undefined });
+    expect(store.disclosures).toEqual([]);
+    expect(mailMessage("m2", store)?.inInbox).toBe(true);
+  });
+  it("archives on an answer, writes a Disclosure without a Session, and an always for the button covers the next archive only", () => {
+    const store = createStore();
+    checkMail(store, "m2");
+    checkMail(store, "m3");
+
+    expect(mailAct(store, "m1", "archive", "DENY").body).toMatchObject({ status: "DENIED" });
+    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"]);
+    expect(mailAct(store, "m2", "archive", "ALWAYS").body).toMatchObject({ status: "DONE" });
+    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m3", "m4"]);
+    expect(mailList("passport", undefined, store).messages.map((m) => m.id)).toEqual(["m2"]);
+    expect(mailMessage("m2", store)).toMatchObject({ inInbox: false, archived: true });
+    expect(mailMessage("m1", store)).toMatchObject({ inInbox: true, archived: false });
+    expect(store.disclosures[0]).toMatchObject({ sessionId: undefined, replyId: undefined, connector: "gmail", tool: "archive_message", choice: "ALWAYS" });
+    expect(store.standing).toMatchObject([{ connector: "gmail", tool: "archive_message", origin: "BUTTON" }]);
+    expect(mailAct(store, "m3", "archive").body).toMatchObject({ status: "DONE" });
+    expect(mailAct(store, "m1", "archive").body).toMatchObject({ status: "APPROVAL_NEEDED" });
+    expect(mailAct(store, "m2", "unarchive").body).toMatchObject({ status: "APPROVAL_NEEDED", tool: "unarchive_message" });
+    expect(mailAct(store, "m2", "unarchive", "ONCE").body).toMatchObject({ status: "DONE" });
+    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m2", "m4"]);
+    expect(store.disclosures).toHaveLength(3);
+    expect(mailAct(store, "nope", "archive").status).toBe(424);
+  });
+  it("proposes one act for a mail, checks an unchecked mail first, and proposes nothing for a flagged mail", () => {
+    const store = createStore();
+
+    expect(proposeMailAct(store, "m2")).toMatchObject({ status: 200, body: { act: "ARCHIVE" } });
+    expect(mailAssist(store, "m2")).toMatchObject({ proposal: { act: "ARCHIVE" }, verdict: { spamOrPhishing: false } });
+    expect(proposeMailAct(store, "m4")).toMatchObject({ status: 409, body: { code: "mail-flagged" } });
+    expect(mailAssist(store, "m4")).toMatchObject({ proposal: undefined, verdict: { spamOrPhishing: true } });
+    expect(proposeMailAct(store, "nope").status).toBe(404);
   });
   it("opens a Session on a mail, left out of the list until the user writes, and removes the mail once asked", () => {
     const store = createStore();

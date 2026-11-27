@@ -1,0 +1,320 @@
+//! ADR 0066: Archive and Move to inbox in the Mail tab are button acts. The backend decides on every request what it
+//! offers: once, always and deny for a checked mail the verdict does not flag, once and deny otherwise. An Always given
+//! to the button covers the button only. Nothing is stored while the user decides; a call that is sent writes a
+//! Disclosure without a Session first.
+
+use std::sync::Arc;
+
+use chrono::Utc;
+use pa_application::port::inbound::{
+    AlwaysWithheld, Approvals, MailAct, MailActOutcome, MailActRequest, MailActs,
+};
+use pa_application::port::outbound::{ApprovalStore, DisclosureStore, MailAssistStore};
+use pa_application::service::Services;
+use pa_application::settings::Settings;
+use pa_application::testing::Fakes;
+use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
+use pa_domain::context::TokenCounter;
+use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin};
+use pa_domain::model::ApprovalId;
+
+const ONCE_ALWAYS_DENY: [ApprovalChoice; 3] =
+    [ApprovalChoice::Once, ApprovalChoice::Always, ApprovalChoice::Deny];
+const ONCE_DENY: [ApprovalChoice; 2] = [ApprovalChoice::Once, ApprovalChoice::Deny];
+
+fn services(fakes: &Fakes) -> Services {
+    let tokens: Arc<dyn TokenCounter> = Arc::new(|text: &str| text.len() / 4);
+    Services::new(fakes.ports(), Settings::default(), tokens).expect("valid Connectors")
+}
+
+/// Stores a verdict on the mail as mail assist writes it, with a sender check that passed.
+fn verdict(fakes: &Fakes, mail_id: &str, spam_or_phishing: bool, assistant_instructions: bool) {
+    verdict_with_auth(fakes, mail_id, spam_or_phishing, assistant_instructions, "pass");
+}
+
+fn verdict_with_auth(
+    fakes: &Fakes,
+    mail_id: &str,
+    spam_or_phishing: bool,
+    assistant_instructions: bool,
+    auth: &str,
+) {
+    let body = serde_json::json!({
+        "spamOrPhishing": spam_or_phishing,
+        "assistantInstructions": assistant_instructions,
+        "auth": auth,
+        "authDomain": "example.com",
+        "reason": "Checked.",
+    });
+    MailAssistStore::save(
+        &*fakes.store,
+        &MailAssistEntry {
+            mail_id: mail_id.into(),
+            thread_id: format!("t-{mail_id}"),
+            kind: MailAssistKind::Verdict,
+            body: body.to_string(),
+            model: None,
+            origin: Some(MailAssistOrigin::User),
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        },
+    )
+    .unwrap();
+}
+
+fn disclosures(fakes: &Fakes) -> Vec<pa_domain::connector::Disclosure> {
+    DisclosureStore::all(&*fakes.store).unwrap()
+}
+
+fn grant(fakes: &Fakes, tool: &str, origin: ApprovalOrigin) -> StandingApproval {
+    ApprovalStore::grant(
+        &*fakes.store,
+        &StandingApproval {
+            id: ApprovalId::mint(),
+            connector: "gmail".into(),
+            tool: tool.into(),
+            session_id: None,
+            origin,
+            granted_at: Utc::now(),
+        },
+    )
+    .unwrap()
+}
+
+fn request(act: MailAct, offered: &[ApprovalChoice], withheld: Option<AlwaysWithheld>) -> MailActRequest {
+    MailActRequest {
+        connector: "gmail".into(),
+        tool: act.tool().into(),
+        arguments: r#"{"message_id":"m1"}"#.into(),
+        offered: offered.to_vec(),
+        always_withheld: withheld,
+    }
+}
+
+fn acts_sent(fakes: &Fakes) -> Vec<(String, String)> {
+    let gmail = fakes.gmail.as_ref().unwrap();
+    gmail.calls().into_iter().filter(|(tool, _)| tool.ends_with("archive_message")).collect()
+}
+
+/// Nothing reached the mailbox, no Disclosure and no Approval was stored.
+fn nothing_happened(fakes: &Fakes) {
+    assert!(acts_sent(fakes).is_empty());
+    assert!(disclosures(fakes).is_empty());
+    assert!(fakes.store.approvals().is_empty());
+}
+
+const BOTH: [MailAct; 2] = [MailAct::Archive, MailAct::Unarchive];
+
+#[tokio::test]
+async fn a_checked_mail_the_verdict_does_not_flag_offers_once_always_and_deny_and_the_first_request_sends_nothing()
+ {
+    for act in BOTH {
+        let fakes = Fakes::new().with_gmail();
+        verdict(&fakes, "m1", false, false);
+        let services = services(&fakes);
+
+        let outcome = services.mail_acts.act("m1", act, None).await.unwrap();
+
+        assert_eq!(outcome, MailActOutcome::ApprovalNeeded(request(act, &ONCE_ALWAYS_DENY, None)));
+        nothing_happened(&fakes);
+    }
+}
+
+#[tokio::test]
+async fn once_sends_the_one_call_with_a_disclosure_without_a_session_and_keeps_no_grant() {
+    for act in BOTH {
+        let fakes = Fakes::new().with_gmail();
+        verdict(&fakes, "m1", false, false);
+        let services = services(&fakes);
+
+        let outcome = services.mail_acts.act("m1", act, Some(ApprovalChoice::Once)).await.unwrap();
+
+        assert_eq!(outcome, MailActOutcome::Done(request(act, &ONCE_ALWAYS_DENY, None)));
+        assert_eq!(acts_sent(&fakes), [(act.tool().to_string(), r#"{"message_id":"m1"}"#.to_string())]);
+        let disclosures = disclosures(&fakes);
+        assert_eq!(disclosures.len(), 1);
+        let disclosure = &disclosures[0];
+        assert_eq!((disclosure.session_id.as_ref(), disclosure.reply_id), (None, None));
+        assert_eq!((disclosure.connector.as_str(), disclosure.tool.as_str()), ("gmail", act.tool()));
+        assert_eq!(
+            (disclosure.arguments.as_str(), disclosure.choice),
+            (r#"{"message_id":"m1"}"#, ApprovalChoice::Once)
+        );
+        assert!(services.approvals.standing_always().await.unwrap().is_empty());
+        assert!(fakes.store.approvals().is_empty(), "no pending Approval row for a button act");
+    }
+}
+
+#[tokio::test]
+async fn always_keeps_a_button_grant_for_that_tool_and_the_next_first_request_is_done_without_asking() {
+    let fakes = Fakes::new().with_gmail();
+    verdict(&fakes, "m1", false, false);
+    let services = services(&fakes);
+
+    services.mail_acts.act("m1", MailAct::Archive, Some(ApprovalChoice::Always)).await.unwrap();
+    let again = services.mail_acts.act("m1", MailAct::Archive, None).await.unwrap();
+
+    assert_eq!(again, MailActOutcome::Done(request(MailAct::Archive, &ONCE_ALWAYS_DENY, None)));
+    let standing = services.approvals.standing_always().await.unwrap();
+    assert_eq!(standing.len(), 1);
+    assert_eq!(
+        (standing[0].connector.as_str(), standing[0].tool.as_str(), standing[0].origin),
+        ("gmail", "archive_message", ApprovalOrigin::Button)
+    );
+    assert_eq!(acts_sent(&fakes).len(), 2);
+    let newest = disclosures(&fakes).remove(0);
+    assert_eq!((newest.approval_id, newest.choice), (standing[0].id, ApprovalChoice::Always));
+    // Archive and its undo are two tools: the grant for one does not cover the other.
+    let undo = services.mail_acts.act("m1", MailAct::Unarchive, None).await.unwrap();
+    assert_eq!(undo, MailActOutcome::ApprovalNeeded(request(MailAct::Unarchive, &ONCE_ALWAYS_DENY, None)));
+}
+
+#[tokio::test]
+async fn deny_sends_nothing_and_stores_nothing() {
+    let fakes = Fakes::new().with_gmail();
+    verdict(&fakes, "m1", false, false);
+    let services = services(&fakes);
+
+    let outcome = services.mail_acts.act("m1", MailAct::Archive, Some(ApprovalChoice::Deny)).await.unwrap();
+
+    assert_eq!(outcome, MailActOutcome::Denied(request(MailAct::Archive, &ONCE_ALWAYS_DENY, None)));
+    nothing_happened(&fakes);
+    assert!(services.approvals.standing_always().await.unwrap().is_empty());
+}
+
+/// For a flagged mail, a mail whose sender check failed (decision #32) and a mail with no verdict: once and deny only,
+/// "always" sent anyway is refused, and an Always the button holds does not cover the mail.
+#[tokio::test]
+async fn a_flagged_mail_and_a_mail_without_a_verdict_offer_once_and_deny_only_and_no_always_covers_them() {
+    let conditions = [
+        ("phishing", Some((true, false, "pass")), AlwaysWithheld::Flagged),
+        ("instructions", Some((false, true, "pass")), AlwaysWithheld::Flagged),
+        ("sender check failed", Some((false, false, "fail")), AlwaysWithheld::Flagged),
+        ("unchecked", None, AlwaysWithheld::Unchecked),
+    ];
+    for act in BOTH {
+        for (name, flags, withheld) in conditions {
+            let fakes = Fakes::new().with_gmail();
+            if let Some((spam, instructions, auth)) = flags {
+                verdict_with_auth(&fakes, "m1", spam, instructions, auth);
+            }
+            let services = services(&fakes);
+            let asked = MailActOutcome::ApprovalNeeded(request(act, &ONCE_DENY, Some(withheld)));
+
+            assert_eq!(services.mail_acts.act("m1", act, None).await.unwrap(), asked, "{name}");
+            assert_eq!(
+                services.mail_acts.act("m1", act, Some(ApprovalChoice::Always)).await.unwrap(),
+                MailActOutcome::NotOffered,
+                "{name}"
+            );
+            assert_eq!(
+                services.mail_acts.act("m1", act, Some(ApprovalChoice::Session)).await.unwrap(),
+                MailActOutcome::NotOffered,
+                "{name}"
+            );
+            nothing_happened(&fakes);
+            assert!(services.approvals.standing_always().await.unwrap().is_empty(), "{name}");
+
+            grant(&fakes, act.tool(), ApprovalOrigin::Button);
+            assert_eq!(services.mail_acts.act("m1", act, None).await.unwrap(), asked, "{name}");
+            nothing_happened(&fakes);
+
+            let once = services.mail_acts.act("m1", act, Some(ApprovalChoice::Once)).await.unwrap();
+            assert_eq!(once, MailActOutcome::Done(request(act, &ONCE_DENY, Some(withheld))), "{name}");
+            assert_eq!(acts_sent(&fakes).len(), 1, "{name}");
+        }
+    }
+}
+
+/// The Always grant is stored only once the act was sent: a send the port refuses leaves no grant, and a call that
+/// failed after its Disclosure keeps it, under the id the Disclosure names.
+#[tokio::test]
+async fn an_always_is_kept_only_after_the_act_was_sent() {
+    let fakes = Fakes::new().with_gmail();
+    verdict(&fakes, "m1", false, false);
+    let gmail = fakes.gmail.clone().unwrap();
+    gmail.switch_off();
+    let services = services(&fakes);
+
+    let refused = services.mail_acts.act("m1", MailAct::Archive, Some(ApprovalChoice::Always)).await.unwrap();
+
+    assert_eq!(refused, MailActOutcome::Unavailable);
+    nothing_happened(&fakes);
+    assert!(services.approvals.standing_always().await.unwrap().is_empty());
+
+    gmail.switch_on();
+    gmail.fail("archive_message");
+    let failed = services.mail_acts.act("m1", MailAct::Archive, Some(ApprovalChoice::Always)).await.unwrap();
+
+    assert_eq!(failed, MailActOutcome::Failed);
+    let standing = services.approvals.standing_always().await.unwrap();
+    assert_eq!(standing.len(), 1);
+    assert_eq!(disclosures(&fakes)[0].approval_id, standing[0].id);
+}
+
+#[tokio::test]
+async fn an_always_given_to_the_model_does_not_cover_the_button() {
+    let fakes = Fakes::new().with_gmail();
+    verdict(&fakes, "m1", false, false);
+    grant(&fakes, "archive_message", ApprovalOrigin::Model);
+    let services = services(&fakes);
+
+    let outcome = services.mail_acts.act("m1", MailAct::Archive, None).await.unwrap();
+
+    assert_eq!(outcome, MailActOutcome::ApprovalNeeded(request(MailAct::Archive, &ONCE_ALWAYS_DENY, None)));
+    nothing_happened(&fakes);
+}
+
+#[tokio::test]
+async fn the_disclosure_is_saved_before_the_call_and_stays_when_the_call_fails() {
+    let fakes = Fakes::new().with_gmail();
+    verdict(&fakes, "m1", false, false);
+    let gmail = fakes.gmail.clone().unwrap();
+    gmail.fail("archive_message");
+    let services = services(&fakes);
+
+    let outcome = services.mail_acts.act("m1", MailAct::Archive, Some(ApprovalChoice::Once)).await.unwrap();
+
+    assert_eq!(outcome, MailActOutcome::Failed);
+    assert_eq!(gmail.disclosures_at_call(), [1]);
+    let kept = disclosures(&fakes);
+    assert_eq!(kept.len(), 1);
+    assert_eq!((kept[0].tool.as_str(), kept[0].session_id.as_ref()), ("archive_message", None));
+}
+
+/// A call the Connector refused, such as Move to inbox of a mail in Trash: nothing was changed. The Disclosure stays,
+/// as the read of the labels did leave the machine, and a new Always is not kept.
+#[tokio::test]
+async fn a_refused_call_says_nothing_was_changed_keeps_its_disclosure_and_no_always() {
+    let fakes = Fakes::new().with_gmail();
+    verdict(&fakes, "m1", false, false);
+    let gmail = fakes.gmail.clone().unwrap();
+    gmail.refuse("unarchive_message");
+    let services = services(&fakes);
+
+    let outcome =
+        services.mail_acts.act("m1", MailAct::Unarchive, Some(ApprovalChoice::Always)).await.unwrap();
+
+    assert_eq!(outcome, MailActOutcome::Refused);
+    assert_eq!(disclosures(&fakes).len(), 1);
+    assert!(services.approvals.standing_always().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn without_gmail_or_with_an_id_that_is_not_a_mail_id_nothing_is_sent_or_stored() {
+    let off = Fakes::new();
+    assert_eq!(
+        services(&off).mail_acts.act("m1", MailAct::Archive, Some(ApprovalChoice::Once)).await.unwrap(),
+        MailActOutcome::Unavailable
+    );
+    assert!(disclosures(&off).is_empty());
+
+    let fakes = Fakes::new().with_gmail();
+    verdict(&fakes, "m1", false, false);
+    let services = services(&fakes);
+    for id in ["../../settings", "m1/send", "", "m 1"] {
+        let outcome = services.mail_acts.act(id, MailAct::Archive, Some(ApprovalChoice::Once)).await.unwrap();
+        assert_eq!(outcome, MailActOutcome::Unavailable, "{id}");
+    }
+    nothing_happened(&fakes);
+}

@@ -18,6 +18,10 @@ pub struct MailMessage {
     pub body: String,
     #[serde(rename = "truncated")]
     pub truncated: bool,
+    #[serde(rename = "inInbox")]
+    pub in_inbox: bool,
+    #[serde(rename = "archived")]
+    pub archived: bool,
 }
 impl MailMessage {
     pub fn validate(&self) -> Vec<String> {
