@@ -95,7 +95,7 @@ EMBED_THREADS ?= 4
 # ponytail: every expert layer on the CPU is safe on 12 GB; lower CPU_MOE_<name> until VRAM is full for speed.
 # Measured 2026-11-28 on v1.1.0 with the embedding server on the CPU and ~1.0 GB of desktop apps, vision projector on the
 # GPU, a 920x2000 screenshot and a 24.8k-token prompt: 28 peaks at 11.0 GB, prefills 739 tok/s, decodes 55-64 and reads
-# the screenshot in 3.5 s; 27 peaks at 11.4 GB for 1 tok/s more; 26 runs out of memory on the long prompt.
+# the screenshot in 2.5 s; 27 peaks at 11.4 GB for 1 tok/s more; 26 runs out of memory on the long prompt.
 CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M ?= 28
 CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
 # Inkling 2 Mini has 24 blocks and runs blocks 6-17 three times, so CPU_MOE above 24 changes nothing; each block's
@@ -109,7 +109,7 @@ CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
 # at 11.7 GB: prefill 61 tok/s, decode 25 (29 on short prompts), image 13 s. 14/128 has no room left for the vision
 # projector; 12/64 does not load. On b12721 (2026-11-25) 16/128 and 16/256 prefilled 54-56, 18/128 45. A small ubatch
 # with fewer experts on the CPU wins because prefill is CPU-bound. Re-measured 2026-11-28 with the embedding server on
-# the CPU and ~1.0 GB of desktop apps: 14/64 peaks at 11.2 GB, prefills 61 tok/s, decodes 25 (28 short), image 16 s;
+# the CPU and ~1.0 GB of desktop apps: 14/64 peaks at 11.2 GB, prefills 61 tok/s, decodes 25 (28 short), image 14 s;
 # 13/64 peaks at 11.6 GB (67 tok/s, decode 26) and leaves too little for the desktop; 12/64 still does not load.
 CPU_MOE_Inkling-2-Mini-Q4_K_M ?= 14
 # Unsloth's sampling. The model always thinks and its template ignores enable_thinking; at the template's default effort
