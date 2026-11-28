@@ -155,3 +155,7 @@ recall of loosely related Facts through a shared stem: `saxophone brand` 0 to 2 
 bar of 3), `Mila's room colour` 8 to 10, `fence quote` 2 to 6, `eye test reminder` rank 1 to 3, and the mean over all
 cases 1.0 to 1.1. With min-score 0.0 there is no floor to sweep again (PER-73, PER-90). Hybrid rows were not run:
 no embedding model was served on the machine.
+| 2026-11-28 | 68dda769 | keyword | 50 | 0 | - | 13/16 (0.9, max 6) | 4/6 (0.8, max 3) | 6/6 (1.5, max 4) | 6/6 (0.8, max 5) | 6/8 (3.1, max 12) | 6/6 (0.0, max 0) | 2/6 (1.3, max 3) | 2/2 (1.5, max 3) | 8/8 (0.1, max 1) | 53/64 (1.1, max 12) |
+| 2026-11-28 | 68dda769 | keyword+vector | 50 | 0 | 0.55 | 15/16 (0.8, max 6) | 4/6 (1.3, max 3) | 6/6 (0.5, max 1) | 6/6 (0.3, max 2) | 6/8 (3.1, max 12) | 6/6 (0.0, max 0) | 3/6 (1.2, max 5) | 2/2 (1.5, max 3) | 8/8 (0.0, max 0) | 56/64 (1.0, max 12) |
+Hybrid run with the embedding server on the CPU (`--device none`, 4 threads), next to Inkling 2 Mini: the vector
+search adds three cases over keyword alone, one of them cross-language.
