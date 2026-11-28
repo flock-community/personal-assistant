@@ -71,7 +71,7 @@ BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA
               PA_EMBEDDING_URL=http://127.0.0.1:$(EMBED_PORT)
 endif
 
-LLAMA_CPP_TAG := b12721
+LLAMA_CPP_TAG := v1.1.0
 LLAMA_CPP_DIR := vendor/llama.cpp/$(LLAMA_CPP_TAG)
 LLAMA_SERVER  := $(LLAMA_CPP_DIR)/build/bin/llama-server
 # 89 is Ada, the RTX 4070.
@@ -93,13 +93,15 @@ CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M ?= 32
 CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
 # Inkling 2 Mini has 24 blocks and runs blocks 6-17 three times, so CPU_MOE above 24 changes nothing; each block's
 # experts take ~790 MB.
-# Every attention layer adds a relative-position bias to the scores, which llama.cpp's flash attention cannot take yet
-# (b12721 has the ggml op for it, #32740, but CUDA and the Inkling graph do not use it), so the score table is
-# materialised and the compute buffer grows with the ubatch. Measured 2026-11-25 on b12721 next to the embedding server,
-# 32k context, q8_0 KV, vision projector on the GPU, a 1440x900 screenshot and a 29.7k-token prompt: with op offload
-# no ubatch from 128 to 512 loads (8.1 GB compute buffer at 512), so it is off. 14/64 peaks at 11.7 GB: prefill 61 tok/s,
-# decode 25 (29 on short prompts), image 13 s. 14/128 runs out of memory on the prompt; 16/128 and 16/256 prefill 54-56,
-# 18/128 45; 12/64 does not load. A small ubatch with fewer experts on the CPU wins because prefill is CPU-bound.
+# Every attention layer adds a relative-position bias to the scores. Since v1.1.0 (#33053) the Inkling graph hands it to
+# flash attention as an indexed bias, but only the CPU kernel takes that (#33016); CUDA still refuses it, so on the GPU
+# the bias is materialised per head into the mask and the compute buffer grows with the ubatch (424 MB at 64, 846 MB at
+# 128, as on b12721). KV on the CPU (-nkvo) gets the dense mask too. Measured 2026-11-28 on v1.1.0 next to the
+# embedding server, 32k context, q8_0 KV, vision projector on the GPU, a 1440x900 screenshot and a 30.4k-token prompt:
+# with op offload no ubatch from 64 to 512 loads (5.0 GB compute buffer at 64, 7.8 GB at 512), so it is off. 14/64 peaks
+# at 11.7 GB: prefill 61 tok/s, decode 25 (29 on short prompts), image 13 s. 14/128 has no room left for the vision
+# projector; 12/64 does not load. On b12721 (2026-11-25) 16/128 and 16/256 prefilled 54-56, 18/128 45. A small ubatch
+# with fewer experts on the CPU wins because prefill is CPU-bound.
 CPU_MOE_Inkling-2-Mini-Q4_K_M ?= 14
 # Unsloth's sampling. The model always thinks and its template ignores enable_thinking; at the template's default effort
 # (0.9) a small coding request spent all 2000 tokens, at low 163 in all with the same answer.
