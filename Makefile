@@ -80,6 +80,12 @@ CUDA_ARCH     ?= 89
 NVCC          ?= $(firstword $(wildcard /opt/cuda/bin/nvcc /usr/local/cuda/bin/nvcc) $(shell command -v nvcc 2>/dev/null))
 
 EMBED_PORT    ?= 8001
+# The embedding server runs on the CPU and leaves the GPU to the chat model; `--device none` because -ngl 0 alone still
+# takes ~300 MB of VRAM. Measured 2026-11-28 on v1.1.0: a Recall query takes 37 ms with 4 threads (20 with 8, 71 with 2,
+# 4 on the GPU), 64 ms while Inkling 2 Mini decodes, which still writes 28.7 tok/s; 200 statements take 9.3 s (0.4 on the
+# GPU). EMBED_NGL=99 puts it back on the GPU (1.2 GB).
+EMBED_NGL     ?= 0
+EMBED_THREADS ?= 4
 
 # llama-server tuning for the desktop: RTX 4070 12 GB, Ryzen 7 7800X3D (8 cores), 32 GB RAM.
 # ADR 0024: the chat llama-server runs in router mode and loads one model of MODEL_DIR at a time, so each model gets
@@ -87,9 +93,10 @@ EMBED_PORT    ?= 8001
 # A MoE model with CPU_MOE_<name> puts every layer on the GPU and the expert tensors of the first N layers on the CPU;
 # a model with NGL_<name> puts that many layers on the GPU; any other model is sized by llama-server's --fit.
 # ponytail: every expert layer on the CPU is safe on 12 GB; lower CPU_MOE_<name> until VRAM is full for speed.
-# Measured on the 4070 next to the embedding server and ~2.3 GB of desktop apps: 32 fills 11.5 GB; 30 does not load.
-# Alone on the GPU, 28 filled 10.4 GB and wrote 62 tok/s instead of 48.
-CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M ?= 32
+# Measured 2026-11-28 on v1.1.0 with the embedding server on the CPU and ~1.0 GB of desktop apps, vision projector on the
+# GPU, a 920x2000 screenshot and a 24.8k-token prompt: 28 peaks at 11.0 GB, prefills 739 tok/s, decodes 55-64 and reads
+# the screenshot in 3.5 s; 27 peaks at 11.4 GB for 1 tok/s more; 26 runs out of memory on the long prompt.
+CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M ?= 28
 CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
 # Inkling 2 Mini has 24 blocks and runs blocks 6-17 three times, so CPU_MOE above 24 changes nothing; each block's
 # experts take ~790 MB.
@@ -101,7 +108,9 @@ CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
 # with op offload no ubatch from 64 to 512 loads (5.0 GB compute buffer at 64, 7.8 GB at 512), so it is off. 14/64 peaks
 # at 11.7 GB: prefill 61 tok/s, decode 25 (29 on short prompts), image 13 s. 14/128 has no room left for the vision
 # projector; 12/64 does not load. On b12721 (2026-11-25) 16/128 and 16/256 prefilled 54-56, 18/128 45. A small ubatch
-# with fewer experts on the CPU wins because prefill is CPU-bound.
+# with fewer experts on the CPU wins because prefill is CPU-bound. Re-measured 2026-11-28 with the embedding server on
+# the CPU and ~1.0 GB of desktop apps: 14/64 peaks at 11.2 GB, prefills 61 tok/s, decodes 25 (28 short), image 16 s;
+# 13/64 peaks at 11.6 GB (67 tok/s, decode 26) and leaves too little for the desktop; 12/64 still does not load.
 CPU_MOE_Inkling-2-Mini-Q4_K_M ?= 14
 # Unsloth's sampling. The model always thinks and its template ignores enable_thinking; at the template's default effort
 # (0.9) a small coding request spent all 2000 tokens, at low 163 in all with the same answer.
@@ -115,7 +124,10 @@ PRESET_Inkling-2-Mini-Q4_K_M ?= ubatch-size=64 no-op-offload=true temp=1.0 top-p
 # Re-measured 2026-11-28 on v1.1.0 with a 920x2000 screenshot: with MTP 22 layers fill 11.6 GB, read it in 5.6 s and
 # decode 7.6-8.5 tok/s against 6.3-7.4 at 18 (24 crashes on the image); without MTP 28 layers fill 11.7 GB, 5.1 s and
 # 4.7-5.0 tok/s against 4.5-4.6 at 26 (30 crashes on the image).
-NGL_Qwen3.8-27B-Q4_K_M ?= $(if $(filter 1,$(LLAMA_MTP)),22,28)
+# Re-measured 2026-11-28 with the embedding server on the CPU and ~1.0 GB of desktop apps, that screenshot and a
+# 24.8k-token prompt: with MTP 26 layers peak at 11.3 GB, prefill 555 tok/s, decode 7.2-8.1 and read it in 4.4 s
+# (24: 10.9 GB, 5.8-8.1 tok/s); without MTP 32 layers peak at 11.3 GB, 606 tok/s, 4.6-5.4 tok/s and 3.8 s.
+NGL_Qwen3.8-27B-Q4_K_M ?= $(if $(filter 1,$(LLAMA_MTP)),26,32)
 # The model card's sampling for non-thinking mode, which the backend uses (enable_thinking is off by default).
 PRESET_Qwen3.8-27B-Q4_K_M ?= ubatch-size=512 temp=0.7 top-p=0.8 top-k=20 min-p=0 presence-penalty=1.5
 # 1 drafts tokens with the MTP head in <model dir>/mtp/*.gguf, for the models that have one.
@@ -310,7 +322,7 @@ else
 	@trap 'kill $$(jobs -p) 2>/dev/null' EXIT; \
 	$(OFFLINE_ENV) $(LLAMA_SERVER) -m "$(MODEL_DIR)/$(EMBED_MODEL)/$(EMBED_FILE)" \
 		--host 127.0.0.1 --port $(EMBED_PORT) \
-		--embedding --pooling last -ngl 99 -fa on -c 2048 -b 2048 -ub 2048 & \
+		--embedding --pooling last -ngl $(EMBED_NGL) $(if $(filter 0,$(EMBED_NGL)),--device none) -t $(EMBED_THREADS) -fa on -c 2048 -b 2048 -ub 2048 & \
 	set -x; $(OFFLINE_ENV) LLAMA_CACHE="$(CURDIR)/$(ROUTER_DIR)/cache" $(LLAMA_SERVER) \
 		--models-preset $(ROUTER_PRESET) --models-max 1 \
 		--host 127.0.0.1 --port $(MODEL_PORT) & \
