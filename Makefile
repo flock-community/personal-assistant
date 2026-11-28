@@ -112,7 +112,10 @@ PRESET_Inkling-2-Mini-Q4_K_M ?= ubatch-size=64 no-op-offload=true temp=1.0 top-p
 # The vision projector (885 MB) needs the GPU too: on the CPU a 920x2000 screenshot took 6.5 minutes to read. Measured
 # 2026-11-21 with it on the GPU: with MTP 18 layers fill 11.4 GB, read that screenshot in 6.5 s and decode 5.2 tok/s
 # (20 runs out of memory on the image); without MTP 26 layers fill 11.4 GB, 5.6 s and 4.1 tok/s.
-NGL_Qwen3.8-27B-Q4_K_M ?= $(if $(filter 1,$(LLAMA_MTP)),18,26)
+# Re-measured 2026-11-28 on v1.1.0 with a 920x2000 screenshot: with MTP 22 layers fill 11.6 GB, read it in 5.6 s and
+# decode 7.6-8.5 tok/s against 6.3-7.4 at 18 (24 crashes on the image); without MTP 28 layers fill 11.7 GB, 5.1 s and
+# 4.7-5.0 tok/s against 4.5-4.6 at 26 (30 crashes on the image).
+NGL_Qwen3.8-27B-Q4_K_M ?= $(if $(filter 1,$(LLAMA_MTP)),22,28)
 # The model card's sampling for non-thinking mode, which the backend uses (enable_thinking is off by default).
 PRESET_Qwen3.8-27B-Q4_K_M ?= ubatch-size=512 temp=0.7 top-p=0.8 top-k=20 min-p=0 presence-penalty=1.5
 # 1 drafts tokens with the MTP head in <model dir>/mtp/*.gguf, for the models that have one.
