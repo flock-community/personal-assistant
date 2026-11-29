@@ -41,7 +41,7 @@ export function PhoneSettingsSection({
   laptop,
 }: {
   app: AndroidApp;
-  /** Reads whether the laptop transcribes now (ADR 0060); undefined when it cannot be read. */
+  /** Reads whether the laptop transcribes now (ADR 0068); undefined when it cannot be read. */
   laptop?: () => Promise<TranscriptionView | undefined>;
 }) {
   const state = useSyncExternalStore(app.subscribe, app.state, app.state);

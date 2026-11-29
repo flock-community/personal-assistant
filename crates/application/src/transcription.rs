@@ -1,4 +1,4 @@
-//! The Whisper models the user can install and choose for the Transcription of voice notes (ADR 0060), and the
+//! The Whisper models the user can install and choose for the Transcription of voice notes (ADR 0068), and the
 //! Harness Settings that say whether and with which model the backend transcribes.
 
 /// A Whisper model in the ggml format of whisper.cpp. `bytes` and `sha256` are those Hugging Face publishes for the

@@ -395,7 +395,7 @@ async fn a_removal_for_an_unknown_reason_is_asked_for_before_anything_changes() 
     assert!(sync.task("Buy bread").done);
 }
 
-/// ADR 0062: "Remove its data" erases the copy kept here only. The Connector is asked for nothing.
+/// ADR 0069: "Remove its data" erases the copy kept here only. The Connector is asked for nothing.
 #[tokio::test]
 async fn removing_the_local_copy_erases_the_linked_items_here_sends_nothing_and_keeps_the_users_own_task_and_the_setup()
  {

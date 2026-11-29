@@ -20,7 +20,7 @@ use serde::Deserialize;
 
 const MAX_BODY_BYTES: usize = 20_000_000;
 
-/// The icon of the Feature on the Features page (ADR 0062): a list of ticked tasks, not Todoist's own mark.
+/// The icon of the Feature on the Features page (ADR 0069): a list of ticked tasks, not Todoist's own mark.
 pub const ICON: Media = Media {
     name: "icon.svg",
     content_type: "image/svg+xml",

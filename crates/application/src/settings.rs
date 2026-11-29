@@ -43,7 +43,7 @@ pub struct KindLimit {
 /// switches it on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MailAssistSettings {
-    /// The user's switch on the Features page (ADR 0062). Off, nothing new is summarised, checked or drafted; what is
+    /// The user's switch on the Features page (ADR 0069). Off, nothing new is summarised, checked or drafted; what is
     /// stored stays until the sweeper deletes it.
     pub enabled: bool,
     pub summary: KindLimit,
@@ -114,7 +114,7 @@ pub struct Settings {
     pub place: Place,
     pub recall: RecallSettings,
     pub parts: ContextParts,
-    /// The user's switch of the calendar on the Features page (ADR 0062). Off, nothing reads the calendar.
+    /// The user's switch of the calendar on the Features page (ADR 0069). Off, nothing reads the calendar.
     pub calendar_enabled: bool,
     /// How many days ahead the calendar block reads (ADR 0023).
     pub calendar_days: u32,
@@ -124,10 +124,10 @@ pub struct Settings {
     pub assistant_name: String,
     /// The Vault the configuration names (ADR 0037); one the user saves in the client takes its place.
     pub vault: Option<VaultChoice>,
-    /// The user's switch of the Vault on the Features page (ADR 0062). Off, no Vault is in use; the choice stays.
+    /// The user's switch of the Vault on the Features page (ADR 0069). Off, no Vault is in use; the choice stays.
     pub vault_enabled: bool,
     pub attachments: AttachmentSettings,
-    /// Whether and how the backend transcribes a voice note (ADR 0060).
+    /// Whether and how the backend transcribes a voice note (ADR 0068).
     pub transcription: TranscriptionSettings,
 }
 

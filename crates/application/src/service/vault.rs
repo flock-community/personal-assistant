@@ -33,7 +33,7 @@ pub struct VaultService {
     store: Arc<dyn VaultSettingStore>,
     configured: Option<VaultChoice>,
     current: RwLock<Option<Vault>>,
-    /// The switch of the Features page (ADR 0062); None in tests that do not switch it.
+    /// The switch of the Features page (ADR 0069); None in tests that do not switch it.
     switch: Option<LiveSettings>,
 }
 

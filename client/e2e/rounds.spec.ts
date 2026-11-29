@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-// Rounds on the Features page (ADR 0040, ADR 0062), against the fake backend.
+// Rounds on the Features page (ADR 0040, ADR 0069), against the fake backend.
 test.use({ viewport: { width: 1280, height: 800 } });
 
 test.afterEach(async ({ page }) => {

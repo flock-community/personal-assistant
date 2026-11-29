@@ -697,7 +697,7 @@ pub(super) fn harness_values(body: &Value) -> Result<Vec<(String, String)>, Inva
     Ok(out)
 }
 
-/// The contract's TranscriptionView (ADR 0060).
+/// The contract's TranscriptionView (ADR 0068).
 pub(super) fn transcription(view: &TranscriptionView) -> Value {
     let status = &view.status;
     let (server, server_model) = match &status.server {

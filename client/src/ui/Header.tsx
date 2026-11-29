@@ -45,7 +45,7 @@ export interface HeaderProps {
   /** The settings page (ADR 0036). */
   settingsOpen: boolean;
   onToggleSettings: () => void;
-  /** The Features page (ADR 0062). */
+  /** The Features page (ADR 0069). */
   featuresOpen: boolean;
   onToggleFeatures: () => void;
 }

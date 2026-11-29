@@ -43,7 +43,7 @@ export type FeatureListOutcome =
   | { ok: true; value: FeatureView[] }
   | { ok: false; problem: string };
 
-/** What the Features page asks of the backend (ADR 0062). The model has none of these controls. */
+/** What the Features page asks of the backend (ADR 0069). The model has none of these controls. */
 export interface FeatureActions {
   onList: () => Promise<FeatureListOutcome>;
   onSwitch: (
@@ -84,7 +84,7 @@ type Dialog =
     };
 
 /**
- * The Features page (ADR 0062): the optional parts of the assistant, installed, set up and switched on here. A list of
+ * The Features page (ADR 0069): the optional parts of the assistant, installed, set up and switched on here. A list of
  * the Features of one tab beside the detail of the one selected, with its Overview, Settings and Privacy. The client
  * knows no Feature: each describes its fields and actions, and the page renders them.
  */

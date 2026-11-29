@@ -1,4 +1,4 @@
-//! Voice notes as a Feature (ADR 0060, ADR 0062): Whisper on this laptop, its install, the chosen model and how long
+//! Voice notes as a Feature (ADR 0068, ADR 0069): Whisper on this laptop, its install, the chosen model and how long
 //! it stays idle, over the `Transcription` and `HarnessSettings` ports that `/transcription` and `/harness` use too.
 //! A built-in Feature that still lives in the composition root; it moves to a crate of its own later.
 

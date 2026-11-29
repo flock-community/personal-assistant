@@ -1850,7 +1850,7 @@ body {
     color: var(--color-accent);
   }
 
-  /* The Features page (ADR 0062): the list of one tab beside the detail of the Feature selected; stacked on a phone. */
+  /* The Features page (ADR 0069): the list of one tab beside the detail of the Feature selected; stacked on a phone. */
   .page-wide {
     max-width: 80rem;
   }

@@ -9,7 +9,7 @@ use crate::port::outbound::{Clock, NotReady, SpeechServer, StoreError, Transcrib
 use crate::settings::LiveSettings;
 use crate::transcription::speech_model;
 
-/// The Transcription of voice notes on this machine (ADR 0060). It starts the Whisper server when a voice note
+/// The Transcription of voice notes on this machine (ADR 0068). It starts the Whisper server when a voice note
 /// arrives, and [`TranscriptionService::stop_when_idle`] stops it again once it was idle for
 /// `transcription.idle_minutes`, or once the user switched transcription off, so its memory goes back to the chat model.
 pub struct TranscriptionService {

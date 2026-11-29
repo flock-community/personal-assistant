@@ -1,4 +1,4 @@
-//! The Vault as a Feature (ADR 0037, ADR 0062): the user's folder of notes, chosen over the `VaultSettings` port that
+//! The Vault as a Feature (ADR 0037, ADR 0069): the user's folder of notes, chosen over the `VaultSettings` port that
 //! `/vault` uses too, with its switch as a Harness Setting. Off keeps the choice.
 
 use std::sync::Arc;

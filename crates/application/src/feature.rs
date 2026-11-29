@@ -1,4 +1,4 @@
-//! Features (ADR 0062): the optional parts of the assistant the user installs, sets up and switches on, on the Features
+//! Features (ADR 0069): the optional parts of the assistant the user installs, sets up and switches on, on the Features
 //! page. A Feature describes itself, its state, its settings as typed fields and what can be done with it, so the client
 //! shows every Feature without knowing any. The registry is the one place the core keeps them; the composition root
 //! lists which ones the build ships.
@@ -82,7 +82,7 @@ impl FeatureDescription {
     }
 }
 
-/// How far the user got with a Feature: Install, then Set up, then the switch (ADR 0062).
+/// How far the user got with a Feature: Install, then Set up, then the switch (ADR 0069).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
     /// Its runtime pieces are not on this machine.
@@ -394,7 +394,7 @@ pub enum FeatureChange {
     Refused(Refusal),
 }
 
-/// The Features page (ADR 0062). The model has none of these controls.
+/// The Features page (ADR 0069). The model has none of these controls.
 #[async_trait]
 pub trait Features: Send + Sync {
     /// Every Feature the build ships, in the order it lists them.

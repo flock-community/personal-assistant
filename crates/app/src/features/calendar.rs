@@ -1,4 +1,4 @@
-//! The calendar as a Feature (ADR 0023, ADR 0062): read from its secret ICS address, which comes from the environment.
+//! The calendar as a Feature (ADR 0023, ADR 0069): read from its secret ICS address, which comes from the environment.
 
 use std::sync::Arc;
 

@@ -160,7 +160,7 @@ type VoiceNoteReceipt {
   sessionId: SessionId?
 }
 
-/* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. With Content-Type text/plain the body is instead the UTF-8 transcript the phone made itself (ADR 0057); the backend stores it without transcribing, and everything else below holds for it. The headers carry the capture id, which is the idempotency key (ADR 0010), and the capture time on the device (ADR 0011). The ack follows the transcription and the durable write of the transcript as a UserMessage with mode BRAINDUMP, so its session starts in BRAINDUMP; the backend does not store the audio. 422 voice-note-unreadable: the phone keeps the voice note for the user to decide on. 503 transcription-unavailable: the phone sends it again later. 503 transcription-off: transcription is switched off or not installed on the laptop (ADR 0060), and the description says which; the phone also sends it again later. */
+/* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. With Content-Type text/plain the body is instead the UTF-8 transcript the phone made itself (ADR 0057); the backend stores it without transcribing, and everything else below holds for it. The headers carry the capture id, which is the idempotency key (ADR 0010), and the capture time on the device (ADR 0011). The ack follows the transcription and the durable write of the transcript as a UserMessage with mode BRAINDUMP, so its session starts in BRAINDUMP; the backend does not store the audio. 422 voice-note-unreadable: the phone keeps the voice note for the user to decide on. 503 transcription-unavailable: the phone sends it again later. 503 transcription-off: transcription is switched off or not installed on the laptop (ADR 0068), and the description says which; the phone also sends it again later. */
 endpoint PostVoiceNote POST Bytes /voice-notes # {`Voice-Note-Id`: MessageId, `Voice-Note-Authored-At`: Instant} -> {
   200 -> VoiceNoteReceipt
   400 -> Problem
@@ -402,13 +402,13 @@ type ContextSettings {
   parts: ContextPartSwitches?
 }
 
-/* enabled: the switch of the Calendar on the Features page (ADR 0062); off, nothing reads the calendar. */
+/* enabled: the switch of the Calendar on the Features page (ADR 0069); off, nothing reads the calendar. */
 type CalendarSettings {
   enabled: Boolean?,
   days: Integer?
 }
 
-/* enabled: the switch of the Vault on the Features page (ADR 0062); off, no Vault is in use and the choice stays. */
+/* enabled: the switch of the Vault on the Features page (ADR 0069); off, no Vault is in use and the choice stays. */
 type VaultSwitch {
   enabled: Boolean?
 }
@@ -418,7 +418,7 @@ type MailAssistLimit {
   ttlDays: Integer?
 }
 
-/* enabled: the switch of Mail assist on the Features page (ADR 0062); off, nothing new is summarised, checked or
+/* enabled: the switch of Mail assist on the Features page (ADR 0069); off, nothing new is summarised, checked or
    drafted. summarizeOnOpen: the client asks for the summary and the verdict of a mail when the user opens it. The backend does
    not read it. */
 type MailAssistSettings {
@@ -465,7 +465,7 @@ type AttachmentSettings {
   documentTokens: Integer?
 }
 
-/* Transcription on the laptop of voice notes and of the composer's microphone (ADR 0060, ADR 0061). model: a name of
+/* Transcription on the laptop of voice notes and of the composer's microphone (ADR 0068, ADR 0061). model: a name of
    TranscriptionView.models. idleMinutes: the backend stops the Whisper server it started once it had nothing to
    transcribe for this long, so its memory is free. */
 type TranscriptionSettings {
@@ -542,7 +542,7 @@ endpoint ResetHarness DELETE /harness -> {
   200 -> HarnessView
 }
 
-/* A Whisper model the backend can install (ADR 0060). bytes: its size on disk. installed: on disk with that size. */
+/* A Whisper model the backend can install (ADR 0068). bytes: its size on disk. installed: on disk with that size. */
 type SpeechModelView {
   name: String,
   label: String,
@@ -917,7 +917,7 @@ endpoint RunSync POST /sync/{extension: String}/run -> {
   404 -> Problem
 }
 
-/* Features (ADR 0062): the optional parts of the assistant the user installs, sets up and switches on, on the Features
+/* Features (ADR 0069): the optional parts of the assistant the user installs, sets up and switches on, on the Features
    page. The build ships them; nothing is fetched to list them. A Feature describes its settings as typed fields and
    what can be done with it as actions, so the client shows each one without knowing it. The routes of /sync,
    /transcription and /harness stay, over the same services. */

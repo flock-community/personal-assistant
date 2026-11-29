@@ -198,7 +198,7 @@ export function SettingsView({
   phone?: ReactNode;
   /**
    * The task Extensions that are not a Feature, such as one the build no longer ships (ADR 0046). The others, and Whisper
-   * on the laptop, are on the Features page (ADR 0062).
+   * on the laptop, are on the Features page (ADR 0069).
    */
   sync?: SyncActions;
 }) {

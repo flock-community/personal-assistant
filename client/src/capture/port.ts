@@ -512,7 +512,7 @@ export interface VaultView {
   available: boolean;
 }
 
-/** A Whisper model the laptop can install (ADR 0060). `bytes`: its size on disk. */
+/** A Whisper model the laptop can install (ADR 0068). `bytes`: its size on disk. */
 export interface SpeechModel {
   name: string;
   label: string;
@@ -535,7 +535,7 @@ export type SpeechInstall =
 export type SpeechServer = "unconfigured" | "stopped" | "loading" | "running" | "elsewhere";
 
 /**
- * The Transcription of voice notes on the laptop (ADR 0060). `enabled`, `model` and `idleMinutes` are Harness Settings.
+ * The Transcription of voice notes on the laptop (ADR 0068). `enabled`, `model` and `idleMinutes` are Harness Settings.
  * `program` is the path of the whisper-server found; `installer` says how the install gets it, such as Homebrew.
  */
 export interface TranscriptionView {
@@ -623,7 +623,7 @@ export interface RoundStatus {
   brief?: RoundBrief;
 }
 
-/** Where the Features page lists a Feature (ADR 0062). */
+/** Where the Features page lists a Feature (ADR 0069). */
 export type FeatureGroup = "CONNECTORS" | "VOICE" | "LOCAL";
 
 /** Install, then Set up, then the switch: how far the user got with a Feature. */
@@ -668,7 +668,7 @@ export interface FeatureAction {
   confirm?: string;
 }
 
-/** A Feature as the Features page shows it (ADR 0062). */
+/** A Feature as the Features page shows it (ADR 0069). */
 export interface FeatureView {
   id: string;
   name: string;
@@ -742,7 +742,7 @@ export class BackendRejected extends Error {
   }
 }
 
-/** A save of a Feature's settings needs the user's answer first (ADR 0062). Nothing was saved. */
+/** A save of a Feature's settings needs the user's answer first (ADR 0069). Nothing was saved. */
 export class FeatureQuestionAsked extends BackendRejected {
   constructor(readonly question: FeatureQuestion) {
     super("question", question.text);
@@ -918,7 +918,7 @@ export interface Transport {
   getRounds(): Promise<RoundStatus>;
   /** Runs a Round now, also while Rounds are off. It gives way to a turn. */
   runRound(): Promise<RoundRunResult>;
-  /** Every Feature of the build (ADR 0062). */
+  /** Every Feature of the build (ADR 0069). */
   listFeatures(): Promise<FeatureView[]>;
   /**
    * Switches a Feature on or off. Rejects with "not-ready", "requires", "confirm-needed" (it crosses the Custody

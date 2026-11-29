@@ -1,7 +1,7 @@
 # An Android app records voice notes and the laptop transcribes them
 
 Replaces ADR 0003 for voice notes. Amends ADR 0009 and ADR 0010. Amended by ADR 0057: the phone can transcribe a voice note itself. Amended by ADR 0044: the app is the client on
-Android, and its icon opens the client. Amended by ADR 0045: the app is also on Google Play, in internal testing. Amended by ADR 0060: the backend starts
+Android, and its icon opens the client. Amended by ADR 0045: the app is also on Google Play, in internal testing. Amended by ADR 0068: the backend starts
 Whisper when a voice note arrives, stops it when idle, and the user installs it in Settings.
 
 ## Context

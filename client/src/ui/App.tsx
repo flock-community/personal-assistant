@@ -273,7 +273,7 @@ export function App() {
   const [settings, setSettings] = useState<
     { view?: HarnessView; error?: string } | undefined
   >(undefined);
-  /** The Features page (ADR 0062). */
+  /** The Features page (ADR 0069). */
   const [featuresOpen, setFeaturesOpen] = useState(false);
   /** Whether the laptop can transcribe speech recorded in the composer now (ADR 0061). Never inside the Android app. */
   const [dictation, setDictation] = useState(false);
@@ -1098,7 +1098,7 @@ export function App() {
     },
     [],
   );
-  /** A call of the Features page (ADR 0062), its failure in words; a question the user must answer comes back as one. */
+  /** A call of the Features page (ADR 0069), its failure in words; a question the user must answer comes back as one. */
   const featureCall = useCallback(
     async (work: () => Promise<FeatureView>): Promise<FeatureOutcome> => {
       try {

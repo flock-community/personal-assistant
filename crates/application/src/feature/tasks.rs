@@ -1,4 +1,4 @@
-//! A task Extension as a Feature (ADR 0062): the token, the switch that connects it, the kept projects and the
+//! A task Extension as a Feature (ADR 0069): the token, the switch that connects it, the kept projects and the
 //! interval of its Sync, over the same `TaskSync` port as `/sync` (ADR 0046, ADR 0047, ADR 0051). It names no Connector:
 //! every text is written from the name the Extension gives.
 

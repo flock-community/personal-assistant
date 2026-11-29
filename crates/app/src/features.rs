@@ -1,4 +1,4 @@
-//! The Features the backend ships (ADR 0062). `registry` is the one place that lists them, in the order the Features
+//! The Features the backend ships (ADR 0069). `registry` is the one place that lists them, in the order the Features
 //! page shows them within a group. Every Feature ends up in a crate of its own; the built-in ones in `features/` still
 //! live here and move one at a time, and `NOT_YET_IN_A_CRATE` names them so the debt stays visible.
 

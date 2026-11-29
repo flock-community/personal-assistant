@@ -1,4 +1,4 @@
-//! Mail assist as a Feature (ADR 0038, ADR 0062): summaries, phishing checks and drafts by the local model, kept with
+//! Mail assist as a Feature (ADR 0038, ADR 0069): summaries, phishing checks and drafts by the local model, kept with
 //! a cap and a lifetime. It reads mail through Gmail, so it requires that Feature.
 
 use std::sync::Arc;

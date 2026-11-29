@@ -1,4 +1,4 @@
-//! A Feature whose switch and settings are Harness Settings (ADR 0036, ADR 0062), such as a Connector or a background
+//! A Feature whose switch and settings are Harness Settings (ADR 0036, ADR 0069), such as a Connector or a background
 //! task of the backend. Its secrets come from the environment: the view says whether each is set and where it comes
 //! from, never its value. A Feature with more to show, such as when it last ran, wraps this one.
 

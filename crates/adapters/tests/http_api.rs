@@ -1561,7 +1561,7 @@ async fn the_calendar_lists_its_events_in_the_place_zone_and_says_when_it_is_not
     );
 }
 
-/// The contract: "configured is false when no calendar address is set". Switched off on the Features page (ADR 0062) the
+/// The contract: "configured is false when no calendar address is set". Switched off on the Features page (ADR 0069) the
 /// address is still set: the Calendar tab must not tell the user to set CALENDAR_ICS_URL.
 #[tokio::test]
 async fn the_calendar_switched_off_on_the_features_page_still_says_its_address_is_configured_and_lists_nothing()

@@ -1,4 +1,4 @@
-//! The routes of the Features page (ADR 0062) and their JSON, as `session.ws` declares them.
+//! The routes of the Features page (ADR 0069) and their JSON, as `session.ws` declares them.
 
 use pa_application::feature::{
     Action, ActionPlace, Applies, FeatureChange, FeatureGroup, FeatureView, Field, FieldInput, FieldKind,
