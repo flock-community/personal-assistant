@@ -1,7 +1,6 @@
 import { useContext, useId, useState } from "react";
-import type { ModelList, SessionId } from "../capture/port";
+import type { SessionId } from "../capture/port";
 import { Icon, type IconName } from "./Icon";
-import { ModelControl } from "./ModelControl";
 import { formatClock } from "./Transcript";
 import type { SessionListItem } from "./sessions";
 import { ariaKeys, keysLabel, ShortcutHints } from "./shortcuts";
@@ -86,7 +85,7 @@ function RowState({ replying, waiting, openedAt, hinted }: { replying: boolean; 
   );
 }
 
-/** The Sessions view: the views, the open Sessions with the current one marked, and the model. Closed ones are in the Audit. */
+/** The Sessions view: the views and the open Sessions with the current one marked. Closed ones are in the Audit; the model is on the Settings page. */
 export function SessionsPanel({
   sessions,
   replyingSession,
@@ -97,9 +96,6 @@ export function SessionsPanel({
   onRecordVoiceNote,
   voiceNotesNeedUser = 0,
   onOpenPalette,
-  models,
-  onListModels,
-  onSwitchModel,
   onCloseSession,
   onSettleSession,
   onToggleMail,
@@ -158,9 +154,6 @@ export function SessionsPanel({
   /** Why the Notebook or Audit the user asked for did not open. */
   viewError?: string;
   onStartOnboarding: () => void;
-  models?: ModelList;
-  onListModels: () => Promise<unknown>;
-  onSwitchModel: (name: string) => Promise<unknown>;
   className?: string;
 }) {
   const [recordsOpen, setRecordsOpen] = useState(() => loadOpen(RECORDS_OPEN_KEY));
@@ -325,9 +318,6 @@ export function SessionsPanel({
         <button type="button" onClick={onStartOnboarding} className="nav-link">
           Start onboarding
         </button>
-      </div>
-      <div className="mt-auto flex flex-none items-center border-t border-line-soft py-1">
-        <ModelControl models={models} onList={onListModels} onSwitch={onSwitchModel} openUp />
       </div>
     </nav>
   );

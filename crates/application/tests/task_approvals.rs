@@ -1,11 +1,12 @@
 //! ADR 0065: a task write in a turn that holds Connector content asks for an Approval Once; in a turn without it, the
-//! task tools write at once.
+//! task tools write at once. ADR 0070: the task writes of one turn wait as one group, and the turn goes on once the
+//! user answered each.
 
 mod support;
 
 use pa_application::port::inbound::{Approvals, TaskCreation, Tasks};
 use pa_application::settings::Settings;
-use pa_application::testing::{Fakes, StubConnector};
+use pa_application::testing::{Fakes, StreamEvent, StubConnector};
 use pa_domain::connector::{ApprovalChoice, PendingApproval, ToolKind};
 use pa_domain::vault::VaultChoice;
 use support::{App, settings};
@@ -54,6 +55,7 @@ async fn after_a_vault_read_a_task_from_the_note_is_asked_once_and_created_when_
     let app = app();
     app.fakes.model.call("vault_read", r#"{"path":"Projects/House.md"}"#);
     app.fakes.model.call("create_task", r#"{"title":"Paint the hall","due":"2026-10-01"}"#);
+    app.fakes.model.reply(Ok("I asked you."));
     app.fakes.model.reply(Ok("Added."));
 
     let id = app.send(None, "make tasks from my House note").await;
@@ -128,4 +130,142 @@ async fn in_a_turn_with_connector_content_the_listing_needs_no_approval() {
 
     assert!(app.pending().await.is_empty());
     assert_eq!(app.fakes.model.last_told(), "No projects and no tasks yet.");
+}
+
+impl App {
+    async fn note_read_and(&self, writes: &[(&str, &str)]) -> pa_domain::model::SessionId {
+        self.fakes.model.call("vault_read", r#"{"path":"Projects/House.md"}"#);
+        for (tool, arguments) in writes {
+            self.fakes.model.call(tool, arguments);
+        }
+        self.fakes.model.reply(Ok("Held back."));
+        self.send(None, "make a plan from my House note").await
+    }
+
+    fn turns(&self) -> usize {
+        self.fakes.model.turns.lock().unwrap().len()
+    }
+}
+
+const PLAN: [(&str, &str); 3] = [
+    ("create_project", r#"{"title":"House"}"#),
+    ("create_task", r#"{"title":"Paint the hall","project":"House"}"#),
+    ("create_task", r#"{"title":"Pack the books","project":"House","due":"2026-10-01"}"#),
+];
+
+#[tokio::test]
+async fn the_task_writes_of_one_turn_wait_as_one_group_and_nothing_is_written_or_streamed_meanwhile() {
+    let app = app();
+
+    let id = app.note_read_and(&PLAN).await;
+
+    let pending = app.pending().await;
+    let diffs: Vec<_> = pending.iter().map(|a| a.diff.clone().unwrap()).collect();
+    assert_eq!(
+        diffs,
+        [
+            "+ Create project 'House'",
+            "+ Create task 'Paint the hall' in project 'House'",
+            "+ Create task 'Pack the books' in project 'House' due 2026-10-01",
+        ]
+    );
+    assert!(
+        pending
+            .iter()
+            .all(|a| a.group == pending[0].id && a.offered == [ApprovalChoice::Once, ApprovalChoice::Deny])
+    );
+    assert!(app.tasks.projects().await.unwrap().is_empty());
+    assert!(app.titles().await.is_empty());
+    let told = &app.fakes.model.last_turn().exchanges;
+    assert_eq!(told.len(), 4, "the note and the three writes");
+    assert!(told[1..].iter().all(|e| e.result.starts_with("Not made yet: this change waits")), "{told:?}");
+    let (held_back_streamed, asked) = {
+        let events = app.fakes.streams.events.lock().unwrap();
+        (
+            events.iter().any(|e| matches!(e, StreamEvent::Delta { piece, .. } if piece.contains("Held"))),
+            events.iter().filter(|e| matches!(e, StreamEvent::ApprovalNeeded { .. })).count(),
+        )
+    };
+    assert!(!held_back_streamed);
+    assert_eq!(asked, 3);
+    assert!(app.session(&id).await.session.messages.iter().all(|m| m.text() != "Held back."));
+}
+
+#[tokio::test]
+async fn the_turn_goes_on_once_every_request_of_the_group_is_answered_and_a_denied_one_is_not_written() {
+    let app = app();
+    let id = app.note_read_and(&PLAN).await;
+    let pending = app.pending().await;
+    app.fakes.model.reply(Ok("Made two of three."));
+
+    for approval in &pending[..2] {
+        app.approvals.answer(approval.id, ApprovalChoice::Once, None).await.unwrap();
+    }
+    app.replies.all_idle().await;
+    let turns = app.turns();
+    assert!(app.tasks.projects().await.unwrap().is_empty(), "nothing is written before the last answer");
+    assert_eq!(app.pending().await.len(), 1);
+
+    app.approvals.answer(pending[2].id, ApprovalChoice::Deny, None).await.unwrap();
+    app.replies.all_idle().await;
+
+    assert_eq!(app.turns(), turns + 1, "one turn follows the answers");
+    assert_eq!(app.titles().await, ["Paint the hall"]);
+    assert_eq!(app.tasks.projects().await.unwrap()[0].title, "House");
+    let told: Vec<String> =
+        app.fakes.model.last_turn().exchanges[1..].iter().map(|e| e.result.clone()).collect();
+    assert_eq!(
+        told,
+        [
+            "Created the project House.",
+            "Added the task Paint the hall to House.",
+            "The user declined this change, so nothing was changed.",
+        ]
+    );
+    assert_eq!(app.session(&id).await.session.messages.last().unwrap().text(), "Made two of three.");
+    assert!(app.approvals.pending().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn more_task_writes_than_the_call_limit_wait_in_one_group() {
+    let app = app();
+    let writes: Vec<String> = (1..=6).map(|n| format!(r#"{{"title":"Box {n}"}}"#)).collect();
+    let writes: Vec<(&str, &str)> = writes.iter().map(|w| ("create_task", w.as_str())).collect();
+    app.note_read_and(&writes).await;
+    app.fakes.model.reply(Ok("Six boxes."));
+
+    for approval in app.pending().await {
+        app.approvals.answer(approval.id, ApprovalChoice::Once, None).await.unwrap();
+    }
+    app.replies.all_idle().await;
+
+    assert_eq!(app.titles().await, ["Box 1", "Box 2", "Box 3", "Box 4", "Box 5", "Box 6"]);
+}
+
+#[tokio::test]
+async fn a_call_other_than_a_task_write_ends_the_turn_with_the_group_and_is_not_run() {
+    let app = app();
+
+    app.note_read_and(&[PLAN[0], ("stub_search", r#"{"query":"paint"}"#)]).await;
+
+    let pending = app.pending().await;
+    assert_eq!(pending.iter().map(|a| a.tool.as_str()).collect::<Vec<_>>(), ["create_project"]);
+    assert!(app.fakes.connectors[0].calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_new_message_withdraws_the_group_and_a_write_the_user_allowed_in_it_is_not_made() {
+    let app = app();
+    let id = app.note_read_and(&PLAN).await;
+    let pending = app.pending().await;
+    app.approvals.answer(pending[0].id, ApprovalChoice::Once, None).await.unwrap();
+    app.replies.all_idle().await;
+
+    app.fakes.model.reply(Ok("Fine."));
+    app.send(Some(&id), "never mind").await;
+
+    assert!(app.tasks.projects().await.unwrap().is_empty());
+    assert!(app.pending().await.is_empty());
+    let told = app.fakes.model.last_turn().exchanges;
+    assert_eq!(told.len(), 3, "a note for each request of the group: {told:?}");
 }

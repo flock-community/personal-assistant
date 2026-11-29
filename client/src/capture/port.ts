@@ -231,6 +231,8 @@ export type ApprovalChoice = "ONCE" | "SESSION" | "ALWAYS" | "DENY";
 /** What the user is asked to approve (ADR 0020). `arguments` is the exact JSON the Connector would receive. */
 export interface ApprovalRequest {
   approvalId: ApprovalId;
+  /** The approvalId of the first request of its group: the task writes of one turn, shown as one card (ADR 0070). */
+  group: ApprovalId;
   sessionId: SessionId;
   connector: string;
   tool: string;

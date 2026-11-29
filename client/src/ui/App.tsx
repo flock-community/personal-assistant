@@ -51,7 +51,7 @@ import {
   type TranscriptionView,
 } from "../capture/port";
 import { AttachedMail, UseAsDraft } from "./MailChat";
-import { ApprovalCard } from "./ApprovalCard";
+import { ApprovalCard, ApprovalGroupCard } from "./ApprovalCard";
 import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
 import type {
@@ -89,6 +89,7 @@ import {
   withdrawSession,
   withError,
   withOutcome,
+  groupCards,
   type ApprovalCardState,
 } from "./approvals";
 import { AuditView } from "./AuditView";
@@ -2029,9 +2030,6 @@ export function App() {
           setSessionsOpen(false);
           setPaletteOpen(true);
         }}
-        models={models}
-        onListModels={listModels}
-        onSwitchModel={switchModel}
         onCloseSession={
           sessionIdRef.current && pendingCount === 0
             ? () => void onCloseSession()
@@ -2304,6 +2302,7 @@ export function App() {
                     harnessCall(() => transportRef.current.resetHarness())
                   }
                   onRenameAssistant={renameAssistant}
+                  model={{ models, onList: listModels, onSwitch: switchModel }}
                   modes={modeActions}
                   phone={
                     android && (
@@ -2571,23 +2570,31 @@ export function App() {
                       />
                     ),
                   )}
-                  {approvals
-                    .filter(
+                  {groupCards(
+                    approvals.filter(
                       (card) => card.request.sessionId === streamedSession,
-                    )
-                    .map((card) => (
+                    ),
+                  ).map(([card, ...rest]) =>
+                    rest.length === 0 ? (
                       <ApprovalCard
-                        key={card.request.approvalId}
-                        card={card}
+                        key={card!.request.approvalId}
+                        card={card!}
                         onAnswer={(choice, reason) =>
                           onAnswerApproval(
-                            card.request.approvalId,
+                            card!.request.approvalId,
                             choice,
                             reason,
                           )
                         }
                       />
-                    ))}
+                    ) : (
+                      <ApprovalGroupCard
+                        key={card!.request.group}
+                        cards={[card!, ...rest]}
+                        onAnswer={onAnswerApproval}
+                      />
+                    ),
+                  )}
                   <ReplyIndicator active={replyActive} streaming={streaming} />
                   {showsDraft(draft, messages) && <DraftReply draft={draft} />}
                   {failedShown && failed && failed.failure !== "CANCELLED" && (

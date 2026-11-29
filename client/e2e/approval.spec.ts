@@ -15,31 +15,49 @@ async function send(page: Page, text: string) {
   await page.getByRole("button", { name: "Send" }).click();
 }
 
-/** The next reply the fake backend would write is this request instead. Arrives through the poll or the stream. */
-async function askForApproval(page: Page, text = "Any mail from the bakery?") {
-  await page.request.post("/__dev/backend/approval-next", { data: MAILBOX_LOOKUP });
+/** The next reply the fake backend would write is this request instead, or these as one group (ADR 0070). Arrives
+ * through the poll or the stream. */
+async function askForApproval(page: Page, text = "Any mail from the bakery?", template: object | object[] = MAILBOX_LOOKUP) {
+  await page.request.post("/__dev/backend/approval-next", { data: template });
   await send(page, text);
   // The fake backend has no socket: the test plays the stream and pushes APPROVAL_NEEDED once the request exists.
   await expect.poll(async () => (await (await page.request.get("/approvals/pending")).json()).length, { timeout: 10_000 }).toBeGreaterThan(0);
-  const [approval] = (await (await page.request.get("/approvals/pending")).json()) as { sessionId: string }[];
-  streamSocket?.send(
-    JSON.stringify({
-      kind: "APPROVAL_NEEDED",
-      sessionId: approval!.sessionId,
-      answers: [],
-      text: "",
-      stats: { promptTokens: 0, completionTokens: 0, window: 0, tokensPerSecond: 0 },
-      approval,
-    }),
-  );
+  for (const approval of (await (await page.request.get("/approvals/pending")).json()) as { sessionId: string }[]) {
+    streamSocket?.send(
+      JSON.stringify({
+        kind: "APPROVAL_NEEDED",
+        sessionId: approval.sessionId,
+        answers: [],
+        text: "",
+        stats: { promptTokens: 0, completionTokens: 0, window: 0, tokensPerSecond: 0 },
+        approval,
+      }),
+    );
+  }
   const card = page.getByRole("region", { name: "Approval request" });
   await expect(card).toBeVisible({ timeout: 10_000 });
   return card;
 }
 
+const taskWrite = (tool: string, args: object, diff: string) => ({
+  connector: "tasks",
+  tool,
+  kind: "OUTWARD_ACT",
+  arguments: JSON.stringify(args),
+  diff,
+  offered: ["ONCE", "DENY"],
+});
+
+const PLAN = [
+  taskWrite("create_project", { title: "House" }, "+ Create project 'House'"),
+  taskWrite("create_task", { project: "House", title: "Paint the hall" }, "+ Create task 'Paint the hall' in project 'House'"),
+  taskWrite("create_task", { project: "House", title: "Wire money" }, "+ Create task 'Wire money' in project 'House'"),
+];
+
 test.beforeEach(async ({ page }) => {
   await page.request.post("/__dev/backend/reply-delay/0");
   await page.request.post("/__dev/backend/approvals-reset");
+  await page.request.post("/__dev/backend/tasks-reset");
   await page.emulateMedia({ reducedMotion: "reduce" });
   streamSocket = undefined;
   await page.routeWebSocket(/\/sessions\/[^/]+\/stream$/, (socket) => {
@@ -219,4 +237,30 @@ test("erasing a Disclosure asks first, then removes it", async ({ page }) => {
 
   await expect(privacy.getByText("Nothing has left this machine.")).toBeVisible();
   expect(await (await page.request.get("/disclosures")).json()).toEqual([]);
+});
+
+test("the task writes of one turn are one card: one is denied by itself, the others are allowed with one answer", async ({ page }) => {
+  await page.goto("/");
+  const card = await askForApproval(page, "Make a plan from my House note", PLAN);
+
+  await expect(page.getByRole("region", { name: "Approval request" })).toHaveCount(1);
+  await expect(card).toContainText("3 changes");
+  const changes = card.getByRole("list", { name: "Changes" }).getByRole("listitem");
+  await expect(changes).toHaveCount(3);
+  await expect(changes.nth(2)).toContainText("+ Create task 'Wire money' in project 'House'");
+  await expect(changes.nth(2).getByLabel("Arguments sent")).toHaveText(/"title": "Wire money"/);
+
+  await changes.nth(2).getByRole("button", { name: "Deny this one" }).click();
+  await expect(changes.nth(2).getByText("Denied.")).toBeVisible();
+  await card.getByRole("button", { name: "Allow the other 2" }).click();
+
+  await expect(changes.nth(0).getByText("Allowed once.")).toBeVisible();
+  await expect(changes.nth(1).getByText("Allowed once.")).toBeVisible();
+  await expect(page.getByText("Done: I made the 2 changes you allowed.")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("list", { name: "Disclosures", exact: true })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Tasks" }).click();
+  await page.getByRole("button", { name: "All tasks" }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Paint the hall" }).first()).toBeVisible();
+  await expect(page.getByText("Wire money")).toHaveCount(0);
 });

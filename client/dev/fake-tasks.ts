@@ -106,3 +106,14 @@ export function answerTasks(data: TaskData, method: string, url: string, raw: st
   }
   return undefined;
 }
+
+/** A create_project or create_task the user allowed in a Session, as the model asked for it. Other writes are not faked. */
+export function applyTaskWrite(data: TaskData, tool: string, raw: string): void {
+  const args = JSON.parse(raw) as Record<string, unknown>;
+  const text = (key: string) => (typeof args[key] === "string" ? args[key].trim() : "");
+  if (tool === "create_project") answerTasks(data, "POST", "/projects", JSON.stringify({ title: text("title"), description: "" }));
+  if (tool === "create_task") {
+    const project = data.projects.find((each) => each.title.toLowerCase() === text("project").toLowerCase());
+    answerTasks(data, "POST", "/tasks", JSON.stringify({ title: text("title"), description: "", projectId: project?.projectId, due: text("due") || undefined }));
+  }
+}

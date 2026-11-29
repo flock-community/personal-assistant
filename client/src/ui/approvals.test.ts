@@ -6,6 +6,8 @@ import {
   disclosuresByReply,
   formatArguments,
   dropAfterReply,
+  groupCards,
+  unanswered,
   mergePending,
   offeredChoices,
   withdrawSession,
@@ -15,8 +17,9 @@ import {
   withOutcome,
 } from "./approvals";
 
-const request = (approvalId: string, sessionId = "s-1", offered: ApprovalRequest["offered"] = ["DENY", "ALWAYS", "ONCE"]): ApprovalRequest => ({
+const request = (approvalId: string, sessionId = "s-1", offered: ApprovalRequest["offered"] = ["DENY", "ALWAYS", "ONCE"], group = approvalId): ApprovalRequest => ({
   approvalId,
+  group,
   sessionId,
   connector: "Mailbox",
   tool: "search",
@@ -50,6 +53,23 @@ describe("mergePending", () => {
       alreadyRecorded: false,
     }, 0);
     expect(mergePending(decided, [], 200, 200)).toEqual(decided);
+  });
+});
+
+describe("groupCards", () => {
+  it("puts the requests of one group on one card, in the order they came, and a request alone on its own", () => {
+    const tasks = (id: string) => request(id, "s-1", ["ONCE", "DENY"], "t1");
+    const cards = [request("a1"), tasks("t1"), tasks("t2"), request("a2"), tasks("t3")].reduce((all, each) => addRequest(all, each, 1), [] as ReturnType<typeof addRequest>);
+    expect(groupCards(cards).map((group) => group.map((card) => card.request.approvalId))).toEqual([["a1"], ["t1", "t2", "t3"], ["a2"]]);
+  });
+
+  it("leaves out the answered ones from what still waits", () => {
+    const cards = withOutcome([request("t1", "s-1", ["ONCE", "DENY"], "t1"), request("t2", "s-1", ["ONCE", "DENY"], "t1")].reduce((all, each) => addRequest(all, each, 1), [] as ReturnType<typeof addRequest>), "t1", {
+      kind: "decided",
+      decision: { approvalId: "t1", status: "DENIED", choice: "DENY" },
+      alreadyRecorded: false,
+    }, 0);
+    expect(unanswered(cards).map((card) => card.request.approvalId)).toEqual(["t2"]);
   });
 });
 

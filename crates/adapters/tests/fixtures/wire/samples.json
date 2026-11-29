@@ -2886,6 +2886,7 @@
    "json": [
     {
      "approvalId": "8f71cb13-cea9-4950-a844-68c651a0d2fd",
+     "group": "8f71cb13-cea9-4950-a844-68c651a0d2fd",
      "arguments": "{\"limit\":3,\"query\":\"visa\"}",
      "connector": "stub",
      "diff": null,

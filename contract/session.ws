@@ -1327,9 +1327,13 @@ enum ApprovalStatus {
 /* What the user is asked to approve. arguments is the exact JSON the Connector receives, keys sorted, to be shown in
    full, never shortened. The backend binds the Approval to the Session, connector, tool and a hash of these arguments;
    it never reads this copy back as authority. diff is what the call changes, computed by the backend for display only,
-   such as the lines of a Vault note before (-) and after (+) an edit and the note a pair moves to .trash (ADR 0064). */
+   such as the lines of a Vault note before (-) and after (+) an edit and the note a pair moves to .trash (ADR 0064).
+   group is the approvalId of the first request the turn stored with this one: the task writes the model asks for in
+   one turn wait together, the client shows them as one card, and the turn goes on once each is answered (ADR 0070).
+   A request alone is its own group. */
 type ApprovalRequest {
   approvalId: ApprovalId,
+  group: ApprovalId,
   sessionId: SessionId,
   connector: String,
   tool: String,

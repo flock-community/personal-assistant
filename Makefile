@@ -91,6 +91,7 @@ EMBED_THREADS ?= 4
 # ADR 0024: the chat llama-server runs in router mode and loads one model of MODEL_DIR at a time, so each model gets
 # its own flags in the generated preset. Override one on the command line, e.g. `make serve NGL_Qwen3.8-27B-Q4_K_M=30`.
 # A MoE model with CPU_MOE_<name> puts every layer on the GPU and the expert tensors of the first N layers on the CPU;
+# CPU_OT_<name>, when set, takes its place and puts the tensors matching that regex on the CPU instead;
 # a model with NGL_<name> puts that many layers on the GPU; any other model is sized by llama-server's --fit.
 # ponytail: every expert layer on the CPU is safe on 12 GB; lower CPU_MOE_<name> until VRAM is full for speed.
 # Measured 2026-11-28 on v1.1.0 with the embedding server on the CPU and ~1.0 GB of desktop apps, vision projector on the
@@ -112,6 +113,15 @@ CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
 # the CPU and ~1.0 GB of desktop apps: 14/64 peaks at 11.2 GB, prefills 61 tok/s, decodes 25 (28 short), image 14 s;
 # 13/64 peaks at 11.6 GB (67 tok/s, decode 26) and leaves too little for the desktop; 12/64 still does not load.
 CPU_MOE_Inkling-2-Mini-Q4_K_M ?= 14
+# Blocks 6-17 run three times per token, so their experts are the ones to keep on the GPU: CPU_OT_ puts the experts of
+# blocks 0-5 and 18-23 on the CPU (`make serve CPU_OT_Inkling-2-Mini-Q4_K_M=` goes back to CPU_MOE). Measured 2026-11-29
+# on v1.1.0, 32k context, q8_0 KV, ubatch 64, vision projector on the GPU, an 8.4k-token prompt with a cargo build
+# loading the CPU and no embedding server: 14 prefills 41-55 tok/s, decodes 24-25 and peaks at 11.2 GB; GPU 6-17 prefills
+# 147-169, decodes 36 and peaks at 11.3 GB; GPU 6-16 (`blk\.([0-5]|1[7-9]|2[0-3])\.ffn_.*_exps.*`) prefills 137, decodes
+# 34-35 and peaks at 10.75 GB. Re-measured next to the embedding server with ~1.3 GB of desktop apps: GPU 6-17 prefills
+# an 8.3k-token prompt at 146-150 tok/s (14: 61), decodes 33-34 (14: 26), reads a 1440x900 screenshot in 5.4 s at
+# 37 tok/s and prefills a 29.7k-token prompt at 132 tok/s, decoding 32, all within 11.8 GB.
+CPU_OT_Inkling-2-Mini-Q4_K_M ?= blk\.([0-5]|1[89]|2[0-3])\.ffn_.*_exps.*
 # Unsloth's sampling. The model always thinks and its template ignores enable_thinking; at the template's default effort
 # (0.9) a small coding request spent all 2000 tokens, at low 163 in all with the same answer.
 PRESET_Inkling-2-Mini-Q4_K_M ?= ubatch-size=64 no-op-offload=true temp=1.0 top-p=1.0 top-k=0 min-p=0 reasoning-effort=low
@@ -257,7 +267,7 @@ mmproj=$$({ find "$(MODEL_DIR)/$(1)" -maxdepth 1 -name 'mmproj*.gguf' 2>/dev/nul
 if [ -n "$$gguf" ]; then \
   printf '\n[%s]\nmodel = %s\n' "$(1)" "$$gguf"; \
   [ -z "$$mmproj" ] || printf 'mmproj = %s\n' "$$mmproj"; \
-  $(if $(CPU_MOE_$(1)),echo 'n-gpu-layers = 99'; echo 'n-cpu-moe = $(CPU_MOE_$(1))';,$(if $(NGL_$(1)),echo 'n-gpu-layers = $(NGL_$(1))';)) \
+  $(if $(CPU_OT_$(1)),echo 'n-gpu-layers = 99'; echo 'override-tensor = $(CPU_OT_$(1))=CPU';,$(if $(CPU_MOE_$(1)),echo 'n-gpu-layers = 99'; echo 'n-cpu-moe = $(CPU_MOE_$(1))';,$(if $(NGL_$(1)),echo 'n-gpu-layers = $(NGL_$(1))';))) \
   $(foreach kv,$(PRESET_$(1)),echo '$(subst =, = ,$(kv))';) \
   $(if $(filter 1,$(LLAMA_MTP)),[ -z "$$mtp" ] || printf 'spec-type = draft-mtp\nmodel-draft = %s\nn-gpu-layers-draft = all\nspec-draft-n-max = 3\n' "$$mtp";) \
   $(if $(filter $(1),$(MODEL)),echo 'load-on-startup = true';) \

@@ -76,6 +76,21 @@ export function withError(cards: ApprovalCardState[], id: ApprovalId, error: str
   return cards.map((card) => (card.request.approvalId === id ? { ...card, error } : card));
 }
 
+/**
+ * The cards in the order they came, with the requests of one group together (ADR 0070): the task writes the model asked
+ * for in one turn, shown as one card. A request alone is a group of one.
+ */
+export function groupCards(cards: ApprovalCardState[]): ApprovalCardState[][] {
+  const groups = new Map<string, ApprovalCardState[]>();
+  for (const card of cards) groups.set(card.request.group, [...(groups.get(card.request.group) ?? []), card]);
+  return [...groups.values()];
+}
+
+/** The cards of a group the user has not answered yet. */
+export function unanswered(group: ApprovalCardState[]): ApprovalCardState[] {
+  return group.filter((card) => !card.outcome);
+}
+
 /** Requests still waiting for an answer in a Session other than the one on screen. */
 export function waitingElsewhere(cards: ApprovalCardState[], sessionId: SessionId | undefined): ApprovalCardState[] {
   return cards.filter((card) => !card.outcome && card.request.sessionId !== sessionId);

@@ -2027,7 +2027,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 34);
+        assert_eq!(versions, 35);
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.
@@ -2342,7 +2342,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 34);
+        assert_eq!(versions, 35);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);

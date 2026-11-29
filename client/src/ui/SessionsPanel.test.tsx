@@ -4,7 +4,6 @@ import { SessionsPanel } from "./SessionsPanel";
 import type { SessionListItem } from "./sessions";
 
 const noop = () => {};
-const async = async () => undefined;
 
 function render(onRecordVoiceNote?: () => void, voiceNotesNeedUser?: number, sessions: SessionListItem[] = []): string {
   return renderToStaticMarkup(
@@ -32,8 +31,6 @@ function render(onRecordVoiceNote?: () => void, voiceNotesNeedUser?: number, ses
       onToggleErase={noop}
       eraseOpen={false}
       onStartOnboarding={noop}
-      onListModels={async}
-      onSwitchModel={async}
     />,
   );
 }
