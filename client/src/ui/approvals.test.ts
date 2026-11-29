@@ -10,6 +10,7 @@ import {
   offeredChoices,
   withdrawSession,
   outcomeSentence,
+  toolKindExplanation,
   waitingElsewhere,
   withOutcome,
 } from "./approvals";
@@ -56,6 +57,15 @@ describe("waitingElsewhere", () => {
   it("lists unanswered requests of other Sessions only", () => {
     const cards = [addRequest([], request("a1", "s-1"), 1), addRequest([], request("a2", "s-2"), 1)].flat();
     expect(waitingElsewhere(cards, "s-1").map((card) => card.request.approvalId)).toEqual(["a2"]);
+  });
+});
+
+describe("toolKindExplanation", () => {
+  it("says a task write changes the Tasks, not something outside this machine", () => {
+    expect(toolKindExplanation({ connector: "tasks", kind: "OUTWARD_ACT" })).toMatch(/^A change to your Tasks\./);
+    expect(toolKindExplanation({ connector: "gmail", kind: "OUTWARD_ACT" })).toBe(
+      "An Outward Act changes something outside this machine.",
+    );
   });
 });
 

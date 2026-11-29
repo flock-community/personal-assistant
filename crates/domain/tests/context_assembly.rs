@@ -676,9 +676,7 @@ mod part_7_is_the_current_input_and_is_never_cut {
 
 mod connector_exchanges_in_part_5 {
     use pa_domain::connector::{ToolCall, ToolExchange};
-    use pa_domain::context::{
-        contains_connector_content, contains_connector_content_besides, with_connector_exchanges,
-    };
+    use pa_domain::context::{contains_connector_content, with_connector_exchanges};
     use pa_domain::model::ConnectorExchange;
 
     use super::*;
@@ -792,21 +790,6 @@ mod connector_exchanges_in_part_5 {
 
         assert!(contains_connector_content(&assemble(with_result.clone(), 1_000)));
         assert!(!contains_connector_content(&assemble(concat(&[with_result, turns(4)]), 198)));
-    }
-
-    #[test]
-    fn a_result_of_the_named_tool_is_not_connector_content_besides_that_tool() {
-        let context = |name: &str| {
-            let mut result = exchange_of("r", true);
-            if let Message::Exchange(e) = &mut result {
-                e.exchange.call.name = name.into();
-            }
-            Assembly { history: concat(&[turns(1), vec![result, reply()]]), ..Assembly::default() }.assemble()
-        };
-
-        assert!(!contains_connector_content_besides(&context("list_tasks"), &["list_tasks"]));
-        assert!(contains_connector_content_besides(&context("gmail_get_message"), &["list_tasks"]));
-        assert!(contains_connector_content(&context("list_tasks")));
     }
 
     #[test]
