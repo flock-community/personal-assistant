@@ -92,13 +92,14 @@ type SessionMail {
   mailId: String?
 }
 
-/* A Session as the session list shows it: the fields of Session without its messages. */
+/* A Session as the session list shows it: the fields of Session without its messages. lastActivityAt is when its newest Message was written; the client settles a Session that has been quiet for a day. */
 type SessionSummary {
   sessionId: SessionId,
   openedAt: Instant,
   closedAt: Instant?,
   thread: String?,
-  title: String?
+  title: String?,
+  lastActivityAt: Instant
 }
 
 /* The Notebook as one markdown page for reading outside Obsidian: the pages the model wrote, links shown as page names (ADR 0025). */

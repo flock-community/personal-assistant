@@ -156,20 +156,22 @@ impl SessionRepository for SqliteStore {
     fn listed(&self) -> Result<Vec<ListedSession>, StoreError> {
         self.with(|c| {
             c.prepare(&format!(
-                "SELECT {SESSION_COLUMNS} FROM sessions s
+                "SELECT {SESSION_COLUMNS}, (SELECT MAX(m.authored_at) FROM messages m WHERE m.session_id = s.id)
+                 FROM sessions s
                  WHERE EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'USER')
                  ORDER BY s.opened_at DESC"
             ))?
-            .query_map([], to_session)?
-            .map(|session| {
-                session.map(|s| ListedSession {
+            .query_map([], |row| {
+                let s = to_session(row)?;
+                Ok(ListedSession {
                     id: s.id,
                     opened_at: s.opened_at,
                     closed_at: s.closed_at,
                     thread_id: s.thread_id,
                     title: s.title,
+                    last_activity_at: decode_instant(row.get(6)?),
                 })
-            })
+            })?
             .collect()
         })
     }

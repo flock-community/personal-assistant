@@ -180,6 +180,7 @@ pub struct ListedSession {
     pub closed_at: Option<DateTime<Utc>>,
     pub thread_id: Option<ThreadId>,
     pub title: Option<String>,
+    pub last_activity_at: DateTime<Utc>,
 }
 
 pub trait SessionRepository: Send + Sync {

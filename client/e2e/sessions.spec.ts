@@ -82,3 +82,30 @@ test("a new Session closes the open view", async ({ page }) => {
   await expect(page.getByRole("article", { name: "Tasks" })).toHaveCount(0);
   await expect(sessions.getByRole("button", { name: "Tasks" })).toHaveAttribute("aria-pressed", "false");
 });
+
+test("a settled Session moves into the Settled group, which remembers whether it is open", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const sessions = page.getByRole("navigation", { name: "Sessions" });
+
+  await send(page, "Fix the shed door");
+  await expect(page.getByText("Stored.")).toHaveCount(1);
+  await sessions.getByRole("button", { name: "New session", exact: true }).click();
+  await send(page, "Book the dentist");
+  await expect(page.getByText("Stored.")).toHaveCount(1);
+
+  const shed = sessions.getByRole("listitem").filter({ hasText: "Fix the shed door" });
+  await shed.getByRole("button", { name: "Settle", exact: true }).click();
+  const settled = sessions.getByRole("button", { name: /^Settled/ });
+  await expect(settled).toHaveAttribute("aria-expanded", "false");
+  await expect(sessions.getByRole("button", { name: /^Fix the shed door/ })).toHaveCount(0);
+
+  await settled.click();
+  await expect(sessions.getByRole("button", { name: /^Fix the shed door/ })).toBeVisible();
+  await page.reload();
+  await expect(sessions.getByRole("button", { name: /^Fix the shed door/ })).toBeVisible();
+
+  await shed.getByRole("button", { name: "Unsettle" }).click();
+  await expect(sessions.getByRole("button", { name: /^Settled/ })).toHaveCount(0);
+  await expect(sessions.getByRole("button", { name: /^Fix the shed door/ })).toBeVisible();
+});

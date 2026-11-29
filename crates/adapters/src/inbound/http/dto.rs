@@ -446,6 +446,7 @@ pub(super) fn session_summary(listed: &SessionListItem) -> Value {
         closed_at: listed.closed_at.map(wire_instant),
         thread: listed.thread.clone(),
         title: listed.title.clone(),
+        last_activity_at: wire_instant(listed.last_activity_at),
     })
 }
 

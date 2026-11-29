@@ -196,8 +196,8 @@ describe("httpTransport", () => {
     await expect(httpTransport().getSession("missing")).rejects.toBeInstanceOf(BackendRejected);
   });
 
-  it("lists the sessions with GET /sessions, and carries a session's title", async () => {
-    const listed = [{ sessionId: "s2", openedAt: "2026-09-25T09:00:00Z", title: "Choosing a bike", thread: "Bikes" }];
+  it("lists the sessions with GET /sessions, and carries a session's title and last activity", async () => {
+    const listed = [{ sessionId: "s2", openedAt: "2026-09-25T09:00:00Z", title: "Choosing a bike", thread: "Bikes", lastActivityAt: "2026-09-25T10:00:00Z" }];
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(listed), { status: 200 }))

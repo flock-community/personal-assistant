@@ -873,6 +873,12 @@ body {
     overflow-y: auto;
   }
 
+  .settled-group {
+    min-height: 0;
+    max-height: 45%;
+    overflow-y: auto;
+  }
+
   /* On a short phone the views leave the Session list no room, so the whole drawer scrolls instead of the list. */
   .drawer-left {
     left: 0;
@@ -880,8 +886,9 @@ body {
     overflow-y: auto;
   }
 
-  .drawer-left .session-list {
+  .drawer-left :is(.session-list, .settled-group) {
     flex-shrink: 0;
+    max-height: none;
     overflow-y: visible;
   }
 
@@ -1009,10 +1016,11 @@ body {
     background: linear-gradient(90deg, color-mix(in oklab, var(--color-current) 16%, transparent), transparent);
   }
 
-  /* Room for the close button, which sits over the row's right end. */
-  [aria-current="true"] > .session-item {
+  /* Room for the close or settle button, which sits over the row's right end. */
+  .session-item:has(+ .session-close) {
     padding-right: 2.25rem;
   }
+
 
   .session-meta {
     flex: none;
@@ -1047,6 +1055,23 @@ body {
     opacity: 0.4;
   }
 
+  .session-settle {
+    width: auto;
+    padding-inline: 0.5rem;
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    letter-spacing: 0.04em;
+    opacity: 0;
+  }
+
+  li:is(:hover, :focus-within) > .session-settle {
+    opacity: 1;
+  }
+
+  li:is(:hover, :focus-within) > .session-item:has(+ .session-settle) > :not(:first-child) {
+    visibility: hidden;
+  }
+
   /* Touch screens keep 44px targets. */
   @media (pointer: coarse) {
     .nav-row,
@@ -1061,8 +1086,17 @@ body {
       height: 2.75rem;
     }
 
-    [aria-current="true"] > .session-item {
+    .session-item:has(+ .session-close) {
       padding-right: 2.75rem;
+    }
+
+    .session-settle {
+      width: auto;
+      opacity: 1;
+    }
+
+    .session-item:has(+ .session-settle) {
+      padding-right: 4.75rem;
     }
   }
 

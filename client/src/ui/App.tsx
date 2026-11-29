@@ -112,7 +112,9 @@ import { deriveReactorState } from "./reactorState";
 import {
   forgetLastSession,
   loadLastSession,
+  loadSettleChoices,
   saveLastSession,
+  saveSettleChoices,
   sessionLabel,
   sessionList,
   type SessionListItem,
@@ -257,6 +259,7 @@ export function App() {
   const [sessionMail, setSessionMail] =
     useState<SessionView["mail"]>(undefined);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
+  const [settleChoices, setSettleChoices] = useState(loadSettleChoices);
   const [notebook, setNotebook] = useState<string | undefined>(undefined);
   const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(
     undefined,
@@ -1979,18 +1982,35 @@ export function App() {
     );
   });
 
+  const replyingSession = replyActive ? streamedSession : undefined;
+  const waitingSessions = new Set(
+    approvals
+      .filter((card) => !card.outcome)
+      .map((card) => card.request.sessionId),
+  );
+  const sessionItems = sessionList(sessions, sessionIdRef.current, {
+    now: Date.now(),
+    busy: new Set(replyingSession ? [...waitingSessions, replyingSession] : waitingSessions),
+    choices: settleChoices,
+  });
+
+  function settleSession(sessionId: SessionId, settled: boolean) {
+    const lastActivityAt = sessions.find(
+      (session) => session.sessionId === sessionId,
+    )?.lastActivityAt;
+    if (!lastActivityAt) return;
+    const next = { ...settleChoices, [sessionId]: { lastActivityAt, settled } };
+    setSettleChoices(next);
+    saveSettleChoices(next);
+  }
+
   const sessionsPanel = (className: string) => (
     <ShortcutHints.Provider value={shortcutHints}>
       <SessionsPanel
-        sessions={sessionList(sessions, sessionIdRef.current)}
-        replyingSession={replyActive ? streamedSession : undefined}
-        waitingSessions={
-          new Set(
-            approvals
-              .filter((card) => !card.outcome)
-              .map((card) => card.request.sessionId),
-          )
-        }
+        sessions={sessionItems}
+        replyingSession={replyingSession}
+        waitingSessions={waitingSessions}
+        onSettleSession={settleSession}
         onShowSession={onShowSession}
         onSelectSession={
           pendingCount === 0
@@ -2042,7 +2062,7 @@ export function App() {
   }
 
   function jumpToSession(jump: SessionJump) {
-    const list = sessionList(sessions, sessionIdRef.current);
+    const list = sessionItems.filter((item) => !item.settled);
     const target = jumpTarget(
       jump,
       list.findIndex((item) => item.current),
@@ -2089,13 +2109,14 @@ export function App() {
 
   /** What the ⌘K palette lists: the recent Sessions, then the actions of the Sessions panel. */
   function paletteCommands(): Command[] {
-    const listed = sessionList(sessions, sessionIdRef.current).slice(0, 12);
+    const listed = sessionItems.slice(0, 12);
     return [
       ...listed.map((item, index) => ({
         id: `session-${item.sessionId ?? "new"}`,
         group: "Sessions",
         label: item.label,
-        shortcut: index < 9 ? keysLabel(String(index + 1)) : undefined,
+        shortcut:
+          !item.settled && index < 9 ? keysLabel(String(index + 1)) : undefined,
         disabled: !item.current && pendingCount > 0,
         run: () => showListedSession(item),
       })),

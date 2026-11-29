@@ -278,6 +278,7 @@ impl Sessions for SessionService {
                 opened_at: listed.opened_at,
                 closed_at: listed.closed_at,
                 title: listed.title,
+                last_activity_at: listed.last_activity_at,
             })
             .collect())
     }

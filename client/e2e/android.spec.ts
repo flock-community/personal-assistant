@@ -238,7 +238,7 @@ test("the client offers the Session a voice note was stored in, and marks the mi
   // The user then went on in another Session, which is the one the client shows when the app is opened: the client
   // makes no offer of the Session that is already on screen.
   const sessions = page.getByRole("navigation", { name: "Sessions" });
-  await sessions.getByRole("button", { name: "New session", exact: true }).last().click();
+  await sessions.getByRole("button", { name: "New session", exact: true }).first().click();
   const other = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/messages"));
   await page.getByPlaceholder("Say the thing").fill("something else");
   await page.getByRole("button", { name: "Send" }).click();
@@ -250,7 +250,7 @@ test("the client offers the Session a voice note was stored in, and marks the mi
 
   await expect(page.getByText("Your voice note is in a new Session.")).toBeVisible();
   await page.getByRole("button", { name: "Open that Session" }).click();
-  await expect(page.getByText("call the plumber")).toBeVisible();
+  await expect(page.locator("main").getByText("call the plumber")).toBeVisible();
   // The app forgets the Session once the client showed it, and the offer goes.
   await expect.poll(() => called(page, "dismissVoiceNotes")).toEqual([[]]);
   await expect(page.getByText("Your voice note is in a new Session.")).toHaveCount(0);

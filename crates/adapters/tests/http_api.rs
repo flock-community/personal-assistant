@@ -216,7 +216,14 @@ async fn the_session_list_the_notebook_and_the_audit_export_answer_with_their_wi
     let (_, list) = api.call("GET", "/sessions", None).await;
     assert_eq!(
         list,
-        json!([{ "sessionId": id, "openedAt": "2026-09-24T08:00:00Z", "closedAt": null, "thread": null, "title": null }])
+        json!([{
+            "sessionId": id,
+            "openedAt": "2026-09-24T08:00:00Z",
+            "closedAt": null,
+            "thread": null,
+            "title": null,
+            "lastActivityAt": "2026-09-24T10:00:03Z"
+        }])
     );
     let (_, notebook) = api.call("GET", "/notebook", None).await;
     assert!(notebook["markdown"].as_str().unwrap().starts_with("# Notebook"));

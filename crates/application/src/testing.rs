@@ -465,6 +465,12 @@ impl SessionRepository for InMemoryStore {
                     closed_at: session.closed_at,
                     thread_id: session.thread_id,
                     title: session.title.clone(),
+                    last_activity_at: session
+                        .messages
+                        .iter()
+                        .map(Message::authored_at)
+                        .max()
+                        .unwrap_or(session.opened_at),
                 })
                 .collect()
         });

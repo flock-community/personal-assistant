@@ -2977,6 +2977,7 @@
    "json": [
     {
      "closedAt": null,
+     "lastActivityAt": "2026-09-24T10:00:03Z",
      "openedAt": "2026-09-24T08:00:00Z",
      "sessionId": "84121f5f-6642-4a97-8f23-560dfaeb36e5",
      "thread": null,
