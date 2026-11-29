@@ -133,7 +133,7 @@ test("a request that waits in another Session is one step away", async ({ page }
   await page.goto("/");
   await askForApproval(page);
 
-  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "New session", exact: true }).last().click();
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "New session", exact: true }).first().click();
 
   await expect(page.getByRole("region", { name: "Approval request" })).toHaveCount(0);
   await expect(page.getByText("A request is waiting for your answer in another Session.")).toBeVisible();
