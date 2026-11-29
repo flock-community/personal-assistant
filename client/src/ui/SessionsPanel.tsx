@@ -236,12 +236,10 @@ export function SessionsPanel({
         {!replying && !waiting && (
           <button
             type="button"
-            aria-label={settled ? "Unsettle" : "Settle"}
-            title={settled ? "Move back to active" : "Settle"}
             onClick={() => onSettleSession(sessionId, !settled)}
             className="session-close session-settle"
           >
-            <Icon name={settled ? "unsettle" : "settle"} />
+            {settled ? "Unsettle" : "Settle"}
           </button>
         )}
       </li>
@@ -302,27 +300,26 @@ export function SessionsPanel({
           {String(active.length).padStart(2, "0")} open
         </span>
       </div>
-      {/* The list scrolls on its own, so a long one never pushes the controls below out of reach. */}
-      <ul className="session-list m-0 flex list-none flex-col gap-0.5 p-0">
+      <ul className="session-list m-0 flex grow list-none flex-col gap-0.5 p-0">
         {active.map((item, index) => row(item, rowKeys(index)))}
-        {settled.length > 0 && (
-          <li className="mt-2 flex flex-col gap-0.5">
-            <button type="button" aria-expanded={settledOpen} aria-controls={settledId} onClick={toggleSettled} className="nav-row">
-              <span className="min-w-0 flex-1 truncate">Settled</span>
-              <span className="session-meta text-muted">{settled.length}</span>
-              <Icon name="chevron" className={`h-4 w-4 text-muted transition-transform ${settledOpen ? "" : "-rotate-90"}`} />
-            </button>
-            <ul id={settledId} className="m-0 flex list-none flex-col gap-0.5 p-0">
-              {settledShown.map((item) => row(item))}
-            </ul>
-            {settledHidden > 0 && (
-              <button type="button" onClick={() => setAllSettledShown(true)} className="nav-link self-start px-2.5 py-1 text-xs">
-                Show {settledHidden} more
-              </button>
-            )}
-          </li>
-        )}
       </ul>
+      {settled.length > 0 && (
+        <div className="settled-group flex flex-col gap-0.5 border-t border-line-soft pt-1">
+          <button type="button" aria-expanded={settledOpen} aria-controls={settledId} onClick={toggleSettled} className="nav-row">
+            <span className="min-w-0 flex-1 truncate">Settled</span>
+            <span className="session-meta text-muted">{settled.length}</span>
+            <Icon name="chevron" className={`h-4 w-4 text-muted transition-transform ${settledOpen ? "" : "-rotate-90"}`} />
+          </button>
+          <ul id={settledId} className="m-0 flex list-none flex-col gap-0.5 p-0">
+            {settledShown.map((item) => row(item))}
+          </ul>
+          {settledHidden > 0 && (
+            <button type="button" onClick={() => setAllSettledShown(true)} className="nav-link self-start px-2.5 py-1 text-xs">
+              Show {settledHidden} more
+            </button>
+          )}
+        </div>
+      )}
       <div className="flex flex-none flex-col items-start px-2.5 pt-2 pb-3 text-xs text-muted">
         <p className="m-0 py-1">Closed sessions are in the Audit.</p>
         <button type="button" onClick={onStartOnboarding} className="nav-link">

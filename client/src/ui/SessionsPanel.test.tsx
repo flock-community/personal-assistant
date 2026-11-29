@@ -60,7 +60,7 @@ describe("SessionsPanel", () => {
     const html = render(undefined, undefined, [item(1, false), item(2, true), item(3, true, true)]);
     expect(html).toContain("01 open");
     expect(html).toMatch(/aria-expanded="false"[^>]*><span[^>]*>Settled<\/span><span[^>]*>2<\/span>/);
-    expect(html).toMatch(/Session 1<\/span><\/button><button[^>]*aria-label="Settle"/);
+    expect(html).toMatch(/Session 1<\/span><\/button><button[^>]*>Settle<\/button>/);
     expect(html).not.toContain("Session 2");
     expect(html).toContain("Session 3");
     expect(html.match(/aria-keyshortcuts="(Meta|Control)\+\d"/g)).toHaveLength(1);
