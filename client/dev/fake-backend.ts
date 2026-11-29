@@ -753,6 +753,7 @@ function summary(session: StoredSession): SessionSummary {
     closedAt: session.closedAt,
     thread: undefined,
     title: title(session),
+    lastActivityAt: session.messages.at(-1)?.authoredAt ?? session.openedAt,
   };
 }
 

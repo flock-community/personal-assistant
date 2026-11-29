@@ -1009,9 +1009,18 @@ body {
     background: linear-gradient(90deg, color-mix(in oklab, var(--color-current) 16%, transparent), transparent);
   }
 
-  /* Room for the close button, which sits over the row's right end. */
-  [aria-current="true"] > .session-item {
+  /* Room for the close or settle button, which sits over the row's right end. */
+  .session-item:has(+ .session-close) {
     padding-right: 2.25rem;
+  }
+
+  .session-settle {
+    opacity: 0;
+  }
+
+  li:hover > .session-settle,
+  .session-settle:focus-visible {
+    opacity: 1;
   }
 
   .session-meta {
@@ -1061,8 +1070,12 @@ body {
       height: 2.75rem;
     }
 
-    [aria-current="true"] > .session-item {
+    .session-item:has(+ .session-close) {
       padding-right: 2.75rem;
+    }
+
+    .session-settle {
+      opacity: 1;
     }
   }
 

@@ -11,7 +11,8 @@ export type SessionSummary = {
   "closedAt": Instant | undefined,
   "thread": string | undefined,
   "title": string | undefined,
+  "lastActivityAt": Instant,
 }
 export function validateSessionSummary(obj: SessionSummary): string[] {
-  return [...(!validateSessionId(obj.sessionId) ? ['sessionId'] : [] as string[]), ...(!validateInstant(obj.openedAt) ? ['openedAt'] : [] as string[]), ...obj.closedAt != null ? (!validateInstant(obj.closedAt) ? ['closedAt'] : [] as string[]) : [] as string[]];
+  return [...(!validateSessionId(obj.sessionId) ? ['sessionId'] : [] as string[]), ...(!validateInstant(obj.openedAt) ? ['openedAt'] : [] as string[]), ...obj.closedAt != null ? (!validateInstant(obj.closedAt) ? ['closedAt'] : [] as string[]) : [] as string[], ...(!validateInstant(obj.lastActivityAt) ? ['lastActivityAt'] : [] as string[])];
 }

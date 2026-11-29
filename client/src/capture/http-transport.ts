@@ -145,7 +145,7 @@ function toMessage(message: WireMessage): Message {
 }
 
 // The backend sends an absent optional field as null, where the wire types say undefined.
-function toSessionSummary(session: WireSessionSummary): SessionSummary {
+function toSessionSummary(session: WireSession | WireSessionSummary): Omit<SessionSummary, "lastActivityAt"> {
   return {
     sessionId: session.sessionId,
     openedAt: session.openedAt,
@@ -436,7 +436,10 @@ export function httpTransport(): Transport {
     },
 
     async listSessions(): Promise<SessionSummary[]> {
-      return (await answered(() => api.listSessions())).body.map(toSessionSummary);
+      return (await answered(() => api.listSessions())).body.map((session) => ({
+        ...toSessionSummary(session),
+        lastActivityAt: session.lastActivityAt,
+      }));
     },
 
     async getSession(id: SessionId): Promise<SessionView> {

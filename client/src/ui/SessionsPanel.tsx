@@ -22,18 +22,20 @@ function rowKeys(index: number) {
 }
 
 const RECORDS_OPEN_KEY = "records-open";
+const SETTLED_OPEN_KEY = "settled-open";
+const SETTLED_SHOWN = 3;
 
-function loadRecordsOpen(): boolean {
+function loadOpen(key: string): boolean {
   try {
-    return localStorage.getItem(RECORDS_OPEN_KEY) === "true";
+    return localStorage.getItem(key) === "true";
   } catch {
     return false;
   }
 }
 
-function saveRecordsOpen(open: boolean) {
+function saveOpen(key: string, open: boolean) {
   try {
-    localStorage.setItem(RECORDS_OPEN_KEY, String(open));
+    localStorage.setItem(key, String(open));
   } catch {
     // Storage throws in some private windows; the group then opens collapsed next time.
   }
@@ -99,6 +101,7 @@ export function SessionsPanel({
   onListModels,
   onSwitchModel,
   onCloseSession,
+  onSettleSession,
   onToggleMail,
   mailOpen,
   onToggleTasks,
@@ -136,6 +139,8 @@ export function SessionsPanel({
   onOpenPalette: () => void;
   /** Absent while the session cannot be closed: nothing sent yet, or captures still pending. */
   onCloseSession?: () => void;
+  /** Moves a Session that is not on screen into the Settled group, or back out of it. */
+  onSettleSession: (sessionId: SessionId, settled: boolean) => void;
   onToggleMail: () => void;
   mailOpen: boolean;
   onToggleTasks: () => void;
@@ -158,14 +163,89 @@ export function SessionsPanel({
   onSwitchModel: (name: string) => Promise<unknown>;
   className?: string;
 }) {
-  const [recordsOpen, setRecordsOpen] = useState(loadRecordsOpen);
+  const [recordsOpen, setRecordsOpen] = useState(() => loadOpen(RECORDS_OPEN_KEY));
   const recordsId = useId();
   // An open Audit, Privacy Status or Erase keeps the group expanded, so its toggle stays in reach.
   const recordsShown = recordsOpen || auditOpen || privacyOpen || eraseOpen;
+  const [settledOpen, setSettledOpen] = useState(() => loadOpen(SETTLED_OPEN_KEY));
+  const [allSettledShown, setAllSettledShown] = useState(false);
+  const settledId = useId();
 
   function toggleRecords() {
     setRecordsOpen(!recordsOpen);
-    saveRecordsOpen(!recordsOpen);
+    saveOpen(RECORDS_OPEN_KEY, !recordsOpen);
+  }
+
+  function toggleSettled() {
+    setSettledOpen(!settledOpen);
+    setAllSettledShown(false);
+    saveOpen(SETTLED_OPEN_KEY, !settledOpen);
+  }
+
+  const active = sessions.filter((item) => !item.settled);
+  const settled = sessions.filter((item) => item.settled);
+  // The current Session is listed even while the group is collapsed.
+  const settledShown = settled.filter(
+    (item, index) => item.current || (settledOpen && (allSettledShown || index < SETTLED_SHOWN)),
+  );
+  const settledHidden = settledOpen ? settled.length - settledShown.length : 0;
+
+  function row({ sessionId, label, current, openedAt, settled }: SessionListItem, keys?: string) {
+    const replying = sessionId !== undefined && sessionId === replyingSession;
+    const waiting = sessionId !== undefined && waitingSessions.has(sessionId);
+    const state = (
+      <RowState
+        replying={replying}
+        waiting={waiting}
+        openedAt={openedAt}
+        hinted={keys !== undefined}
+      />
+    );
+    const hint = keys && <Hint keys={keysLabel(keys)} />;
+    return current || !sessionId ? (
+      <li key={sessionId ?? "new"} aria-current="true" className="relative">
+        <button type="button" aria-keyshortcuts={keys && ariaKeys(keys)} onClick={onShowSession} className="session-item w-full">
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+          {state}
+          {hint}
+        </button>
+        <button
+          type="button"
+          aria-label="Close session"
+          title="Close session"
+          disabled={!onCloseSession}
+          onClick={onCloseSession}
+          className="session-close"
+        >
+          <Icon name="close" />
+        </button>
+      </li>
+    ) : (
+      <li key={sessionId} className="relative">
+        <button
+          type="button"
+          disabled={!onSelectSession}
+          aria-keyshortcuts={keys && ariaKeys(keys)}
+          onClick={() => onSelectSession?.(sessionId)}
+          className="session-item w-full"
+        >
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+          {state}
+          {hint}
+        </button>
+        {!replying && !waiting && (
+          <button
+            type="button"
+            aria-label={settled ? "Unsettle" : "Settle"}
+            title={settled ? "Move back to active" : "Settle"}
+            onClick={() => onSettleSession(sessionId, !settled)}
+            className="session-close session-settle"
+          >
+            <Icon name={settled ? "unsettle" : "settle"} />
+          </button>
+        )}
+      </li>
+    );
   }
 
   return (
@@ -219,56 +299,29 @@ export function SessionsPanel({
       <div className="mt-2 flex flex-none items-baseline justify-between gap-2 border-t border-line-soft px-2.5 pt-3 pb-1.5">
         <h2 className="hud-label m-0 text-accent">Sessions</h2>
         <span aria-hidden="true" className="hud-label tabular-nums">
-          {String(sessions.length).padStart(2, "0")} open
+          {String(active.length).padStart(2, "0")} open
         </span>
       </div>
       {/* The list scrolls on its own, so a long one never pushes the controls below out of reach. */}
       <ul className="session-list m-0 flex list-none flex-col gap-0.5 p-0">
-        {sessions.map(({ sessionId, label, current, openedAt }, index) => {
-          const keys = rowKeys(index);
-          const state = (
-            <RowState
-              replying={sessionId !== undefined && sessionId === replyingSession}
-              waiting={sessionId !== undefined && waitingSessions.has(sessionId)}
-              openedAt={openedAt}
-              hinted={keys !== undefined}
-            />
-          );
-          const hint = keys && <Hint keys={keysLabel(keys)} />;
-          return current || !sessionId ? (
-            <li key={sessionId ?? "new"} aria-current="true" className="relative">
-              <button type="button" aria-keyshortcuts={keys && ariaKeys(keys)} onClick={onShowSession} className="session-item w-full">
-                <span className="min-w-0 flex-1 truncate">{label}</span>
-                {state}
-                {hint}
+        {active.map((item, index) => row(item, rowKeys(index)))}
+        {settled.length > 0 && (
+          <li className="mt-2 flex flex-col gap-0.5">
+            <button type="button" aria-expanded={settledOpen} aria-controls={settledId} onClick={toggleSettled} className="nav-row">
+              <span className="min-w-0 flex-1 truncate">Settled</span>
+              <span className="session-meta text-muted">{settled.length}</span>
+              <Icon name="chevron" className={`h-4 w-4 text-muted transition-transform ${settledOpen ? "" : "-rotate-90"}`} />
+            </button>
+            <ul id={settledId} className="m-0 flex list-none flex-col gap-0.5 p-0">
+              {settledShown.map((item) => row(item))}
+            </ul>
+            {settledHidden > 0 && (
+              <button type="button" onClick={() => setAllSettledShown(true)} className="nav-link self-start px-2.5 py-1 text-xs">
+                Show {settledHidden} more
               </button>
-              <button
-                type="button"
-                aria-label="Close session"
-                title="Close session"
-                disabled={!onCloseSession}
-                onClick={onCloseSession}
-                className="session-close"
-              >
-                <Icon name="close" />
-              </button>
-            </li>
-          ) : (
-            <li key={sessionId}>
-              <button
-                type="button"
-                disabled={!onSelectSession}
-                aria-keyshortcuts={keys && ariaKeys(keys)}
-                onClick={() => onSelectSession?.(sessionId)}
-                className="session-item w-full"
-              >
-                <span className="min-w-0 flex-1 truncate">{label}</span>
-                {state}
-                {hint}
-              </button>
-            </li>
-          );
-        })}
+            )}
+          </li>
+        )}
       </ul>
       <div className="flex flex-none flex-col items-start px-2.5 pt-2 pb-3 text-xs text-muted">
         <p className="m-0 py-1">Closed sessions are in the Audit.</p>

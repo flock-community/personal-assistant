@@ -98,6 +98,7 @@ pub struct SessionListItem {
     pub closed_at: Option<DateTime<Utc>>,
     pub thread: Option<String>,
     pub title: Option<String>,
+    pub last_activity_at: DateTime<Utc>,
 }
 
 #[async_trait]

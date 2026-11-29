@@ -1462,6 +1462,16 @@ mod sessions {
     }
 
     #[test]
+    fn a_listed_session_was_last_active_when_its_newest_message_was_written() {
+        let db = db();
+        let id = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();
+        db.store.append(&id, &[Message::User(user("a", "2026-01-01T00:00:00Z"))]).unwrap();
+        db.store.append(&id, &[Message::User(user("b", "2026-01-04T09:30:00Z"))]).unwrap();
+
+        assert_eq!(db.store.listed().unwrap()[0].last_activity_at, instant("2026-01-04T09:30:00Z"));
+    }
+
+    #[test]
     fn a_session_without_an_extraction_has_no_session_state_and_a_later_save_replaces_it() {
         let db = db();
         let id = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();

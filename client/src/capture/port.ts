@@ -152,6 +152,7 @@ export interface SessionSummary {
   closedAt?: string;
   title?: string;
   thread?: string;
+  lastActivityAt: string;
 }
 
 /** One page of the Audit Export. Other pages link to it as `[[title]]`. */
