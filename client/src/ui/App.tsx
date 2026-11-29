@@ -1334,6 +1334,15 @@ export function App() {
       mailCall(() => transportRef.current.listMail(query, after)),
     [mailCall],
   );
+  const onMailAct = useCallback(
+    (id: string, act: "archive" | "unarchive", choice?: ApprovalChoice) =>
+      mailCall(() =>
+        act === "archive"
+          ? transportRef.current.archiveMail(id, choice)
+          : transportRef.current.unarchiveMail(id, choice),
+      ),
+    [mailCall],
+  );
   const onMailGet = useCallback(
     (id: string) => mailCall(() => transportRef.current.getMail(id)),
     [mailCall],
@@ -1357,6 +1366,12 @@ export function App() {
       onDiscard: (id) =>
         mailCall(() => transportRef.current.deleteMailDraft(id)),
       onDiscuss: (id) => discussRef.current(id),
+      onPropose: (id) =>
+        mailCall(() => transportRef.current.proposeMailAct(id)),
+      onCreateTask: (title) =>
+        mailCall(() =>
+          transportRef.current.createTask(undefined, title, ""),
+        ).then(() => undefined),
     }),
     [mailCall],
   );
@@ -2266,6 +2281,7 @@ export function App() {
                   onList={onMailList}
                   onGet={onMailGet}
                   assist={mailAssist}
+                  onAct={onMailAct}
                 />
               ) : tasksOpen ? (
                 <TasksView

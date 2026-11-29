@@ -831,6 +831,7 @@ async fn a_call_a_standing_approval_covered_in_a_turn_the_backend_stopped_is_not
             connector: "stub".into(),
             tool: "search".into(),
             session_id: None,
+            origin: pa_domain::connector::ApprovalOrigin::Model,
             granted_at: chrono::Utc::now(),
         })
         .unwrap();
@@ -872,6 +873,7 @@ async fn when_the_model_asks_for_more_than_one_call_it_is_told_that_only_the_fir
             connector: "stub".into(),
             tool: "search".into(),
             session_id: None,
+            origin: pa_domain::connector::ApprovalOrigin::Model,
             granted_at: chrono::Utc::now(),
         })
         .unwrap();
@@ -1020,4 +1022,84 @@ mod after_a_listing_of_linked_tasks {
         assert_eq!(app.the_pending().await.tool, "label");
         assert_eq!(app.calls().len(), 1);
     }
+}
+
+/// ADR 0066: an Always the user gave to a button in the Mail tab never covers a call the model makes.
+#[tokio::test]
+async fn an_always_given_to_a_button_does_not_cover_the_models_call_and_the_models_always_is_a_model_grant() {
+    let app = app();
+    app.fakes
+        .store
+        .grant(&StandingApproval {
+            id: ApprovalId::mint(),
+            connector: "stub".into(),
+            tool: "search".into(),
+            session_id: None,
+            origin: pa_domain::connector::ApprovalOrigin::Button,
+            granted_at: chrono::Utc::now(),
+        })
+        .unwrap();
+    let id = app.open().await;
+    app.fakes.model.call("stub_search", r#"{"query":"one"}"#);
+
+    app.send(Some(&id), "look it up").await;
+
+    assert_eq!(app.the_pending().await.tool, "search");
+    assert!(app.calls().is_empty());
+    app.answer_pending(ApprovalChoice::Always).await;
+    let origins: Vec<_> = app.approvals.standing_always().await.unwrap().iter().map(|a| a.origin).collect();
+    assert_eq!(
+        origins,
+        [pa_domain::connector::ApprovalOrigin::Button, pa_domain::connector::ApprovalOrigin::Model]
+    );
+}
+
+/// ADR 0066: a button act leaves through the port, with its Disclosure first, for the two inbox tools of Gmail only.
+/// Any other tool, also an Outward Act of Gmail, is refused and nothing is written or sent.
+#[tokio::test]
+async fn the_port_sends_a_button_act_for_archive_and_unarchive_of_gmail_only() {
+    use pa_application::service::outbound::ButtonAct;
+    let tool = |name: &str| ConnectorTool {
+        name: name.into(),
+        description: String::new(),
+        parameters_schema: "{}".into(),
+        kind: ToolKind::OutwardAct,
+        choices: vec![ApprovalChoice::Once, ApprovalChoice::Session],
+    };
+    let fakes = Fakes::new();
+    let gmail = Arc::new(StubConnector::with_tools(
+        "gmail",
+        vec![tool("modify_labels"), tool("archive_message"), tool("unarchive_message")],
+    ));
+    let stub = Arc::new(StubConnector::new());
+    let connectors: Vec<Arc<dyn pa_application::port::outbound::Connector>> =
+        vec![gmail.clone(), stub.clone()];
+    let port = OutboundPort::new(
+        &connectors,
+        fakes.store.clone(),
+        fakes.store.clone(),
+        fakes.store.clone(),
+        fakes.ports().clock,
+    )
+    .unwrap();
+    let arguments = r#"{"message_id":"m1"}"#;
+
+    for (connector, name) in [("gmail", "modify_labels"), ("stub", "label"), ("gmail", "send_message")] {
+        let sent =
+            port.send_button_act(connector, name, arguments, ApprovalId::mint(), ApprovalChoice::Once).await;
+        assert_eq!(sent.unwrap(), ButtonAct::NotOnOffer, "{connector} {name}");
+    }
+    assert!(gmail.calls().is_empty() && stub.calls().is_empty());
+    assert!(pa_application::port::outbound::DisclosureStore::all(&*fakes.store).unwrap().is_empty());
+
+    let sent = port.send_button_act(
+        "gmail",
+        "unarchive_message",
+        arguments,
+        ApprovalId::mint(),
+        ApprovalChoice::Once,
+    );
+    assert!(matches!(sent.await.unwrap(), ButtonAct::Sent));
+    assert_eq!(gmail.calls(), [("unarchive_message".to_string(), arguments.to_string())]);
+    assert_eq!(pa_application::port::outbound::DisclosureStore::all(&*fakes.store).unwrap().len(), 1);
 }

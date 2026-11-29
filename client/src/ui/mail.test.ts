@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BackendRejected } from "../capture/port";
-import { assistFailure, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection, unchanged } from "./mail";
+import { assistFailure, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 describe("parseSender", () => {
   it("splits a name and an address, and drops the quotes around a name", () => {
@@ -96,6 +96,7 @@ describe("assistFailure", () => {
     expect(assistFailure(new BackendRejected("model-unavailable"))).toEqual({ text: "The model did not answer.", retry: true });
     expect(assistFailure(new BackendRejected("mail-unavailable"))).toEqual({ text: "Gmail did not answer.", retry: true });
     expect(assistFailure(new BackendRejected("mail-too-long"))).toEqual({ text: "This mail is too long for the model.", retry: false });
+    expect(assistFailure(new BackendRejected("mail-flagged"))).toEqual({ text: "No act is proposed: the check flagged this mail.", retry: false });
   });
 });
 
@@ -112,5 +113,30 @@ describe("unchanged", () => {
     expect(unchanged(shown, { configured: true, messages: [hit("z"), hit("a")], next: "2", capped: false })).toBe(false);
     expect(unchanged(shown, { configured: true, messages: [hit("a"), hit("b")], capped: false })).toBe(false);
     expect(unchanged(shown, { configured: true, messages: [], capped: false })).toBe(false);
+  });
+});
+
+describe("the inbox list around a button act", () => {
+  const hit = (id: string) => ({ id, from: "A <a@example.com>", subject: id, date: "", snippet: "" });
+
+  it("takes the archived mail out and says where it stood, and puts it back there on undo", () => {
+    const left = withoutMail([hit("m1"), hit("m2"), hit("m3")], "m2");
+
+    expect(left.messages.map((m) => m.id)).toEqual(["m1", "m3"]);
+    expect(left.at).toBe(1);
+    expect(withMail(left.messages, hit("m2"), left.at).map((m) => m.id)).toEqual(["m1", "m2", "m3"]);
+  });
+
+  it("puts a mail back at the top when its place is not known, never twice, and past the end at the end", () => {
+    expect(withoutMail([hit("m1")], "m9")).toEqual({ messages: [hit("m1")], at: -1 });
+    expect(withMail([hit("m1")], hit("m9"), -1).map((m) => m.id)).toEqual(["m9", "m1"]);
+    expect(withMail([hit("m1")], hit("m1"), 0).map((m) => m.id)).toEqual(["m1"]);
+    expect(withMail([hit("m1")], hit("m2"), 7).map((m) => m.id)).toEqual(["m1", "m2"]);
+  });
+
+  it("makes a list entry of an open mail, with the start of its body as the snippet", () => {
+    const message = { id: "m5", from: "Sam <s@example.com>", to: "", subject: "Hi", date: "Mon", body: "Line one\n\nline   two", truncated: false, inInbox: false, archived: true };
+
+    expect(summaryOf(message)).toEqual({ id: "m5", from: "Sam <s@example.com>", subject: "Hi", date: "Mon", snippet: "Line one line two" });
   });
 });

@@ -542,6 +542,8 @@ mod tests {
             date: "Tue, 10 Nov 2026 09:12:00 +0100".into(),
             body: "See you at 14:00".into(),
             truncated: false,
+            in_inbox: true,
+            archived: false,
         })));
         let read = text(&app, 100, 20);
         assert!(

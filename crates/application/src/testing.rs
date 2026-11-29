@@ -11,8 +11,8 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use pa_domain::attachment::{Attachment, DocumentFormat};
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{
-    ApprovalChoice, ApprovalStatus, ConnectorTool, Disclosure, ModelTool, PendingApproval, StandingApproval,
-    ToolCall, ToolExchange, ToolKind,
+    ApprovalChoice, ApprovalOrigin, ApprovalStatus, ConnectorTool, Disclosure, ModelTool, PendingApproval,
+    StandingApproval, ToolCall, ToolExchange, ToolKind,
 };
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState};
@@ -36,17 +36,19 @@ use pa_domain::vault::{
 
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
-    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, Clock,
-    Connector, ConnectorError, DisclosureStore, DocumentReader, ErasedData, ExtensionDescription,
-    ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem, LinkedProject, ListedSession,
-    MailAssistStore, ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NOTE_CHANGED,
-    NOTE_CUT, NotebookFolder, PageSources, PendingExtraction, PersonalDataStore, RegisteredExtension,
-    RelationRename, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels,
-    SessionRepository, SessionStateStore, StoreError, StreamedReply, SyncConflict, SyncStore, TOKEN_KEY,
-    TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, UnsentItem, VaultEntry,
-    VaultError, VaultFolder, VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
+    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, CONNECTOR_REFUSED,
+    Calendar, Clock, Connector, ConnectorError, DisclosureStore, DocumentReader, ErasedData,
+    ExtensionDescription, ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem, LinkedProject,
+    ListedSession, MailAssistStore, ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn,
+    NOTE_CHANGED, NOTE_CUT, NotebookFolder, PageSources, PendingExtraction, PersonalDataStore,
+    RegisteredExtension, RelationRename, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, RoundStore,
+    ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply, SyncConflict, SyncStore,
+    TOKEN_KEY, TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, UnsentItem,
+    VaultEntry, VaultError, VaultFolder, VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
 };
-use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistRun, MailPrompt, VerdictReply};
+use pa_domain::mail::{
+    MailAssistEntry, MailAssistKind, MailAssistRun, MailPrompt, MailProposal, ProposedAct, VerdictReply,
+};
 
 use crate::service::Ports;
 
@@ -1977,6 +1979,7 @@ impl ApprovalStore for InMemoryStore {
                 a.connector == approval.connector
                     && a.tool == approval.tool
                     && a.session_id == approval.session_id
+                    && a.origin == approval.origin
             };
             if let Some(existing) = s.standing.iter().find(same) {
                 return existing.clone();
@@ -1996,10 +1999,29 @@ impl ApprovalStore for InMemoryStore {
             let of = |scope: Option<&SessionId>| {
                 s.standing
                     .iter()
-                    .find(|a| a.connector == connector && a.tool == tool && a.session_id.as_ref() == scope)
+                    .find(|a| {
+                        a.connector == connector
+                            && a.tool == tool
+                            && a.session_id.as_ref() == scope
+                            && a.origin == ApprovalOrigin::Model
+                    })
                     .cloned()
             };
             of(None).or_else(|| of(Some(session_id)))
+        }))
+    }
+
+    fn button_always(&self, connector: &str, tool: &str) -> Result<Option<StandingApproval>, StoreError> {
+        Ok(self.with(|s| {
+            s.standing
+                .iter()
+                .find(|a| {
+                    a.connector == connector
+                        && a.tool == tool
+                        && a.session_id.is_none()
+                        && a.origin == ApprovalOrigin::Button
+                })
+                .cloned()
         }))
     }
 
@@ -2663,10 +2685,17 @@ impl Connector for StubConnector {
     }
 }
 
-/// A Connector named `gmail` that answers the Lookups the Mail tab names with fixed mail, and records its calls.
+/// A Connector named `gmail` that answers the Lookups the Mail tab names with fixed mail, archives and unarchives, and
+/// records its calls and how many Disclosures were stored when each act arrived.
 pub struct FakeGmail {
     pub calls: Mutex<Vec<(String, String)>>,
     total: usize,
+    archived: Mutex<std::collections::HashSet<String>>,
+    failing: Mutex<Option<String>>,
+    refusing: Mutex<Option<String>>,
+    disclosures: Mutex<Option<Arc<dyn DisclosureStore>>>,
+    disclosures_at_call: Mutex<Vec<usize>>,
+    off: std::sync::atomic::AtomicBool,
 }
 
 impl FakeGmail {
@@ -2677,11 +2706,48 @@ impl FakeGmail {
     /// A mailbox of `total` mails, `m1` first. A search answers in pages, as the Connector does when it is given a
     /// `page_token`, and puts one entry that is not a mail in front of the first page.
     pub fn with_mails(total: usize) -> Self {
-        Self { calls: Mutex::new(Vec::new()), total }
+        Self {
+            calls: Mutex::new(Vec::new()),
+            total,
+            archived: Mutex::default(),
+            failing: Mutex::new(None),
+            refusing: Mutex::new(None),
+            disclosures: Mutex::new(None),
+            disclosures_at_call: Mutex::new(Vec::new()),
+            off: Default::default(),
+        }
     }
 
     pub fn calls(&self) -> Vec<(String, String)> {
         self.calls.lock().unwrap().clone()
+    }
+
+    /// The Connector is not usable from now on, as when the user switched Gmail off: its tools are not on offer.
+    pub fn switch_off(&self) {
+        self.off.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn switch_on(&self) {
+        self.off.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Calls of `tool` fail from now on.
+    pub fn fail(&self, tool: &str) {
+        *self.failing.lock().unwrap() = Some(tool.into());
+    }
+
+    /// Calls of `tool` are refused by the Connector from now on, as for a mail in Trash: nothing is changed.
+    pub fn refuse(&self, tool: &str) {
+        *self.refusing.lock().unwrap() = Some(tool.into());
+    }
+
+    pub fn watch(&self, disclosures: Arc<dyn DisclosureStore>) {
+        *self.disclosures.lock().unwrap() = Some(disclosures);
+    }
+
+    /// For each archive or unarchive call, the number of Disclosures stored when it arrived.
+    pub fn disclosures_at_call(&self) -> Vec<usize> {
+        self.disclosures_at_call.lock().unwrap().clone()
     }
 }
 
@@ -2697,12 +2763,54 @@ impl Connector for FakeGmail {
         "gmail"
     }
 
+    fn enabled(&self) -> bool {
+        !self.off.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The two acts the Mail tab sends, as the Gmail adapter declares them. The Lookups are not offered to the model.
     fn tools(&self) -> Vec<ConnectorTool> {
-        Vec::new()
+        ["archive_message", "unarchive_message"]
+            .into_iter()
+            .map(|name| ConnectorTool {
+                name: name.into(),
+                description: String::new(),
+                parameters_schema: r#"{"type":"object","properties":{"message_id":{"type":"string"}}}"#
+                    .into(),
+                kind: ToolKind::OutwardAct,
+                choices: vec![ApprovalChoice::Once, ApprovalChoice::Session],
+            })
+            .collect()
     }
 
     async fn call(&self, tool: &str, arguments: &str) -> Result<String, ConnectorError> {
         self.calls.lock().unwrap().push((tool.into(), arguments.into()));
+        let in_inbox = match tool {
+            "archive_message" => Some(false),
+            "unarchive_message" => Some(true),
+            _ => None,
+        };
+        if in_inbox.is_some() {
+            let disclosures = self.disclosures.lock().unwrap().clone();
+            let stored = disclosures.map_or(0, |d| d.all().map(|all| all.len()).unwrap_or(0));
+            self.disclosures_at_call.lock().unwrap().push(stored);
+        }
+        if self.failing.lock().unwrap().as_deref() == Some(tool) {
+            return Err(ConnectorError("fake failure".into()));
+        }
+        if self.refusing.lock().unwrap().as_deref() == Some(tool) {
+            return Err(ConnectorError(CONNECTOR_REFUSED.into()));
+        }
+        if let Some(in_inbox) = in_inbox {
+            let asked: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
+            let id = asked["message_id"].as_str().unwrap_or_default().to_string();
+            let mut archived = self.archived.lock().unwrap();
+            if in_inbox {
+                archived.remove(&id);
+            } else {
+                archived.insert(id.clone());
+            }
+            return Ok(serde_json::json!({ "id": id, "in_inbox": in_inbox }).to_string());
+        }
         Ok(match tool {
             "search_messages" => {
                 let asked: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
@@ -2734,7 +2842,9 @@ impl Connector for FakeGmail {
                     "date": "Tue, 22 Sep 2026 09:00:00 +0200",
                     "body": "See you at 14:00",
                     "authentication_results": ["mx.google.com; dmarc=pass header.from=example.com"],
-                    "truncated": true
+                    "truncated": true,
+                    "in_inbox": !self.archived.lock().unwrap().contains(id),
+                    "archived": self.archived.lock().unwrap().contains(id)
                 })
                 .to_string());
             }
@@ -2826,6 +2936,7 @@ pub struct ScriptedModel {
     page_hold: Mutex<Option<PageHold>>,
     mail_summaries: Mutex<VecDeque<Result<String, ModelError>>>,
     verdicts: Mutex<VecDeque<Result<VerdictReply, ModelError>>>,
+    proposals: Mutex<VecDeque<Result<MailProposal, ModelError>>>,
     mail_summary_hold: Mutex<Option<PageHold>>,
     turn_hold: Mutex<Option<PageHold>>,
     round_replies: Mutex<VecDeque<Result<BriefReply, ModelError>>>,
@@ -2877,6 +2988,11 @@ impl ScriptedModel {
     /// The next verdict. Without one the verdict is clean with the reason "ok".
     pub fn verdict(&self, verdict: Result<VerdictReply, ModelError>) {
         self.verdicts.lock().unwrap().push_back(verdict);
+    }
+
+    /// The next mail proposal. Without one the model proposes to keep the mail, with the reason "ok".
+    pub fn proposal(&self, proposal: Result<MailProposal, ModelError>) {
+        self.proposals.lock().unwrap().push_back(proposal);
     }
 
     /// The next chat turn waits inside the model call until the hold is released.
@@ -3051,6 +3167,15 @@ impl ModelGateway for ScriptedModel {
     async fn draft_mail_reply(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
         self.mail_prompts.lock().unwrap().push(prompt.clone());
         Ok("Reply draft.".into())
+    }
+
+    async fn propose_mail_act(&self, prompt: &MailPrompt) -> Result<MailProposal, ModelError> {
+        self.mail_prompts.lock().unwrap().push(prompt.clone());
+        self.proposals
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Ok(MailProposal { act: ProposedAct::Keep, reason: "ok".into() }))
     }
 
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {
@@ -3394,7 +3519,9 @@ impl Fakes {
     }
 
     pub fn with_gmail_mails(mut self, total: usize) -> Self {
-        self.gmail = Some(Arc::new(FakeGmail::with_mails(total)));
+        let gmail = Arc::new(FakeGmail::with_mails(total));
+        gmail.watch(self.store.clone());
+        self.gmail = Some(gmail);
         self
     }
 

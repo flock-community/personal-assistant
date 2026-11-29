@@ -6,9 +6,9 @@ use std::sync::LazyLock;
 use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, InvalidSetting, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
-    HarnessView, MailDraft, MailLabel, MailMessage, MailSearch, ModelHealth, RelationListing, RoundRun,
-    RoundStatus, SendMessages, SessionListItem, SessionView, StoredAssist, SyncView, TranscriptionView,
-    Upcoming, VaultSource, VaultView,
+    AlwaysWithheld, HarnessView, MailActRequest, MailDraft, MailLabel, MailMessage, MailSearch, ModelHealth,
+    RelationListing, RoundRun, RoundStatus, SendMessages, SessionListItem, SessionView, StoredAssist,
+    SyncView, TranscriptionView, Upcoming, VaultSource, VaultView,
 };
 use pa_application::port::outbound::{InstallState, MemoryShortfall, ServedModels, SpeechServerState};
 use pa_application::transcription::SPEECH_MODELS;
@@ -17,7 +17,7 @@ use pa_contract::model::retry_request::RetryRequest;
 use pa_domain::attachment::Attachment;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
-use pa_domain::mail::MailVerdict;
+use pa_domain::mail::{MailProposal, MailVerdict};
 use pa_domain::model::{
     AttachmentId, ClientGroupRef, Fact, FactId, Message, MessageId, ModeId, Provenance, Relation, SessionId,
     UserMessage,
@@ -484,6 +484,7 @@ pub(super) fn standing_approval(standing: &StandingApproval) -> Value {
         "standingId": standing.id.to_string(),
         "connector": standing.connector,
         "tool": standing.tool,
+        "origin": standing.origin.name().to_uppercase(),
         "grantedAt": instant(standing.granted_at),
     })
 }
@@ -570,7 +571,7 @@ pub(super) fn mail_list(configured: bool, found: &MailSearch) -> Value {
 pub(super) fn mail_message(m: &MailMessage) -> Value {
     json!({
         "id": m.id, "from": m.from, "to": m.to, "subject": m.subject, "date": m.date, "body": m.body,
-        "truncated": m.truncated,
+        "truncated": m.truncated, "inInbox": m.in_inbox, "archived": m.archived,
     })
 }
 
@@ -590,7 +591,32 @@ pub(super) fn mail_assist(s: &StoredAssist) -> Value {
         "summary": s.summary,
         "verdict": s.verdict.as_ref().map(mail_verdict),
         "draft": s.draft.as_ref().map(mail_draft),
+        "proposal": s.proposal.as_ref().map(mail_proposal),
     })
+}
+
+pub(super) fn mail_proposal(p: &MailProposal) -> Value {
+    json!({ "act": p.act.name().to_uppercase(), "reason": p.reason })
+}
+
+/// A button act and its state: what is sent, and the choices offered for it (ADR 0066).
+pub(super) fn mail_act(status: &str, r: &MailActRequest) -> Value {
+    json!({
+        "status": status,
+        "connector": r.connector,
+        "tool": r.tool,
+        "arguments": r.arguments,
+        "offered": r.offered.iter().map(|c| c.name()).collect::<Vec<_>>(),
+        "alwaysWithheld": r.always_withheld.map(|w| match w {
+            AlwaysWithheld::Flagged => "FLAGGED",
+            AlwaysWithheld::Unchecked => "UNCHECKED",
+        }),
+    })
+}
+
+#[derive(Deserialize)]
+pub(super) struct MailActAnswerDto {
+    pub choice: Option<String>,
 }
 
 #[derive(Deserialize)]

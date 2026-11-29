@@ -20,6 +20,7 @@ pub struct Request {
     pub query: HashMap<String, Vec<String>>,
     pub authorization: Option<String>,
     pub form: HashMap<String, String>,
+    pub body: String,
 }
 
 #[derive(Clone)]
@@ -184,6 +185,7 @@ impl FakeGoogle {
                     .into_iter()
                     .map(|(k, mut v)| (k, v.remove(0)))
                     .collect(),
+                body: String::from_utf8_lossy(&r.body).to_string(),
             })
             .collect()
     }
@@ -307,9 +309,10 @@ fn message(state: &State, id: &str, format: Option<&str>) -> (u16, String) {
         .map(|(name, value)| json!({ "name": name, "value": value }))
         .collect();
     let payload = json!({ "mimeType": mail.mime_type, "headers": headers, "parts": mail.parts });
+    let label_ids: Vec<String> = state.label_ids_of_mail.get(id).into_iter().flatten().cloned().collect();
     (
         200,
-        json!({ "id": id, "threadId": format!("t-{id}"), "snippet": mail.snippet, "payload": payload })
+        json!({ "id": id, "threadId": format!("t-{id}"), "labelIds": label_ids, "snippet": mail.snippet, "payload": payload })
             .to_string(),
     )
 }

@@ -10,9 +10,9 @@ use pa_application::harness::InvalidSetting;
 use pa_application::harness::MAX_UPLOAD_MB;
 use pa_application::port::inbound::{
     AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave, InstallOutcome, Linked,
-    MailAssistError, MailAssistUnavailable, Rename, RetryOutcome, SendOutcome, SubjectErasure,
-    SubtaskCreation, SyncChange, SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError, Upload,
-    UploadOutcome, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
+    MailAct, MailActOutcome, MailAssistError, MailAssistUnavailable, Rename, RetryOutcome, SendOutcome,
+    SubjectErasure, SubtaskCreation, SyncChange, SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError,
+    Upload, UploadOutcome, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::{InstallRefusal, ModelSwitch, TranscriptionError};
 use pa_domain::attachment::SENT_TYPES;
@@ -38,8 +38,9 @@ use topcoat::router::{
 use super::Inbound;
 use dto::{
     ApprovalAnswerDto, ArchivedDto, AssignmentDto, DoneDto, DraftDto, DraftRevisionDto, EraseEverythingDto,
-    EraseFactsDto, MailDraftBodyDto, ModeCatalogDto, NameDto, OpenSessionRequest, PositionDto,
-    SendMessagesDto, SyncSettingsDto, TaskBaseDto, TaskChangeDto, TaskDraftDto, TokenDto, VaultChoiceDto,
+    EraseFactsDto, MailActAnswerDto, MailDraftBodyDto, ModeCatalogDto, NameDto, OpenSessionRequest,
+    PositionDto, SendMessagesDto, SyncSettingsDto, TaskBaseDto, TaskChangeDto, TaskDraftDto, TokenDto,
+    VaultChoiceDto,
 };
 
 use pa_contract::model::find_facts_request::FindFactsRequest;
@@ -127,6 +128,9 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(save_mail_draft)
         .route(delete_mail_draft)
         .route(discuss_mail)
+        .route(propose_mail_act)
+        .route(archive_mail)
+        .route(unarchive_mail)
         .route(get_syncs)
         .route(connect_sync)
         .route(disconnect_sync)
@@ -1173,6 +1177,11 @@ fn mail_assisted<T>(
             "drafts-full",
             Some("The drafts are at their cap; discard one to save this".into()),
         ),
+        Err(MailAssistError::Flagged) => problem(
+            StatusCode::CONFLICT,
+            "mail-flagged",
+            Some("The check flagged this mail, so no act is proposed".into()),
+        ),
         Err(MailAssistError::Store(error)) => return Err(error.into()),
     })
 }
@@ -1222,6 +1231,58 @@ async fn delete_mail_draft(cx: &Cx) -> Result<StatusCode> {
     let id = path_param::<params::Id>(cx).to_string();
     inbound(cx).mail_assist.delete_draft(&id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The stored proposal of one act, or one the model makes now outside any Session (ADR 0066).
+#[route(POST "/mail/{id}/proposal")]
+async fn propose_mail_act(cx: &Cx) -> Result<JsonResponse> {
+    let id = path_param::<params::Id>(cx).to_string();
+    mail_assisted(inbound(cx).mail_assist.propose(&id).await, |proposal| dto::mail_proposal(&proposal))
+}
+
+/// Removes INBOX from the mail, after an Approval (ADR 0066).
+#[route(POST "/mail/{id}/archive")]
+async fn archive_mail(cx: &Cx, JsonBody(body): JsonBody<MailActAnswerDto>) -> Result<JsonResponse> {
+    mail_act(cx, MailAct::Archive, body).await
+}
+
+/// Adds INBOX to the mail, after an Approval: Undo and Move to inbox (ADR 0066).
+#[route(POST "/mail/{id}/unarchive")]
+async fn unarchive_mail(cx: &Cx, JsonBody(body): JsonBody<MailActAnswerDto>) -> Result<JsonResponse> {
+    mail_act(cx, MailAct::Unarchive, body).await
+}
+
+/// The first request has no choice; the second carries the user's answer. The backend decides what it offers each time.
+async fn mail_act(cx: &Cx, act: MailAct, body: MailActAnswerDto) -> Result<JsonResponse> {
+    let id = path_param::<params::Id>(cx).to_string();
+    let choice = match body.choice.as_deref() {
+        None => None,
+        Some(name) => match ApprovalChoice::parse(name) {
+            Some(choice) => Some(choice),
+            None => return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("choice".into()))),
+        },
+    };
+    Ok(match inbound(cx).mail_acts.act(&id, act, choice).await? {
+        MailActOutcome::Done(request) => ok(dto::mail_act("DONE", &request)),
+        MailActOutcome::ApprovalNeeded(request) => ok(dto::mail_act("APPROVAL_NEEDED", &request)),
+        MailActOutcome::Denied(request) => ok(dto::mail_act("DENIED", &request)),
+        MailActOutcome::NotOffered => problem(
+            StatusCode::BAD_REQUEST,
+            "approval-choice-not-offered",
+            Some("That choice is not offered for this mail".into()),
+        ),
+        MailActOutcome::Failed => problem(
+            StatusCode::FAILED_DEPENDENCY,
+            "mail-act-failed",
+            Some("Gmail did not confirm the change. It may have been made".into()),
+        ),
+        MailActOutcome::Refused => problem(
+            StatusCode::CONFLICT,
+            "mail-act-refused",
+            Some("Gmail refused the change. Nothing was changed".into()),
+        ),
+        MailActOutcome::Unavailable => mail_unavailable(),
+    })
 }
 
 /// A new Session with the mail, and the saved draft, attached to its opening Message (ADR 0058).

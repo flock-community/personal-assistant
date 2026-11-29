@@ -2,14 +2,17 @@
 import type {Wirespec} from '../Wirespec';
 import type {MailVerdictView} from './MailVerdictView';
 import type {MailDraft} from './MailDraft';
+import type {MailProposal} from './MailProposal';
 import {validateMailVerdictView} from './MailVerdictView'
 import {validateMailDraft} from './MailDraft'
+import {validateMailProposal} from './MailProposal'
 
 export type MailAssist = {
   "summary": string | undefined,
   "verdict": MailVerdictView | undefined,
   "draft": MailDraft | undefined,
+  "proposal": MailProposal | undefined,
 }
 export function validateMailAssist(obj: MailAssist): string[] {
-  return [...obj.verdict != null ? validateMailVerdictView(obj.verdict).map(e => `verdict.${e}`) : [] as string[], ...obj.draft != null ? validateMailDraft(obj.draft).map(e => `draft.${e}`) : [] as string[]];
+  return [...obj.verdict != null ? validateMailVerdictView(obj.verdict).map(e => `verdict.${e}`) : [] as string[], ...obj.draft != null ? validateMailDraft(obj.draft).map(e => `draft.${e}`) : [] as string[], ...obj.proposal != null ? validateMailProposal(obj.proposal).map(e => `proposal.${e}`) : [] as string[]];
 }

@@ -162,13 +162,36 @@ pub struct PendingApproval {
     pub progress: Option<Vec<ToolExchange>>,
 }
 
-/// An Approval that outlives one call: Always has no Session, Session ends with the Session it names.
+/// Who a standing Approval was given to (ADR 0066): the model, in a Session, or a button the user pressed in the Mail
+/// tab. A grant of one never covers a call of the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ApprovalOrigin {
+    Model,
+    Button,
+}
+
+impl ApprovalOrigin {
+    pub fn name(self) -> &'static str {
+        match self {
+            ApprovalOrigin::Model => "model",
+            ApprovalOrigin::Button => "button",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        [ApprovalOrigin::Model, ApprovalOrigin::Button].into_iter().find(|origin| origin.name() == name)
+    }
+}
+
+/// An Approval that outlives one call: Always has no Session, Session ends with the Session it names. A button grant
+/// is always Always.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StandingApproval {
     pub id: ApprovalId,
     pub connector: String,
     pub tool: String,
     pub session_id: Option<SessionId>,
+    pub origin: ApprovalOrigin,
     pub granted_at: DateTime<Utc>,
 }
 
@@ -179,7 +202,8 @@ impl StandingApproval {
 }
 
 /// The record of one call that left the machine, written before it was sent. Personal Data. A Sync sends outside any
-/// Session (ADR 0049): its Disclosure has no Session and no reply.
+/// Session (ADR 0049), and so does a button act in the Mail tab (ADR 0066): its Disclosure has no Session and no
+/// reply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Disclosure {
     pub id: DisclosureId,

@@ -1643,7 +1643,10 @@ async fn the_mail_routes_say_when_gmail_is_off_and_otherwise_list_labels_search_
 async fn the_mail_assist_routes_compute_store_and_read_back_the_summary_verdict_and_draft() {
     let api = api_on(Fakes::new().with_gmail());
     let (status, empty) = api.call("GET", "/mail/m1/assist", None).await;
-    assert_eq!((status, empty), (200, json!({ "summary": null, "verdict": null, "draft": null })));
+    assert_eq!(
+        (status, empty),
+        (200, json!({ "summary": null, "verdict": null, "draft": null, "proposal": null }))
+    );
 
     let (status, summary) = api.call("POST", "/mail/m1/summary", None).await;
     assert_eq!((status, summary), (200, json!({ "summary": "Mail summary." })));
@@ -1702,6 +1705,137 @@ async fn the_mail_assist_routes_answer_each_failure_with_its_own_problem() {
     assert_eq!(full.call("PUT", "/mail/m1/draft", Some(json!({ "body": "a" }))).await.0, 200);
     let (status, problem) = full.call("PUT", "/mail/m2/draft", Some(json!({ "body": "b" }))).await;
     assert_eq!((status, problem["code"].clone()), (409, json!("drafts-full")));
+}
+
+/// ADR 0066: archive asks first, with the exact request and the choices; ALWAYS is kept for the button, and the next
+/// archive is done without asking. Each sent act has a Disclosure without a Session.
+#[tokio::test]
+async fn archive_asks_then_always_is_kept_for_the_button_and_the_second_archive_is_done_with_two_disclosures()
+{
+    let api = api_on(Fakes::new().with_gmail());
+    assert_eq!(api.call("POST", "/mail/m1/verdict", None).await.0, 200);
+    let (_, open) = api.call("GET", "/mail/m1", None).await;
+    assert_eq!((open["inInbox"].clone(), open["archived"].clone()), (json!(true), json!(false)));
+
+    let (status, asked) = api.call("POST", "/mail/m1/archive", Some(json!({}))).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        asked,
+        json!({
+            "status": "APPROVAL_NEEDED",
+            "connector": "gmail",
+            "tool": "archive_message",
+            "arguments": "{\"message_id\":\"m1\"}",
+            "offered": ["ONCE", "ALWAYS", "DENY"],
+            "alwaysWithheld": null
+        })
+    );
+    assert_eq!(api.call("GET", "/disclosures", None).await.1, json!([]));
+    assert_eq!(api.call("GET", "/approvals/pending", None).await.1, json!([]));
+
+    let (status, done) = api.call("POST", "/mail/m1/archive", Some(json!({ "choice": "ALWAYS" }))).await;
+    assert_eq!((status, done["status"].clone()), (200, json!("DONE")));
+    let (_, archived) = api.call("GET", "/mail/m1", None).await;
+    assert_eq!((archived["inInbox"].clone(), archived["archived"].clone()), (json!(false), json!(true)));
+    let (status, again) = api.call("POST", "/mail/m1/archive", Some(json!({}))).await;
+    assert_eq!((status, again["status"].clone()), (200, json!("DONE")));
+
+    let (_, disclosures) = api.call("GET", "/disclosures", None).await;
+    let disclosures = disclosures.as_array().unwrap();
+    assert_eq!(disclosures.len(), 2);
+    for disclosure in disclosures {
+        assert_eq!(
+            (disclosure["sessionId"].clone(), disclosure["replyId"].clone()),
+            (Value::Null, Value::Null)
+        );
+        assert_eq!(
+            (disclosure["connector"].clone(), disclosure["tool"].clone()),
+            (json!("gmail"), json!("archive_message"))
+        );
+    }
+    let (_, standing) = api.call("GET", "/approvals/standing", None).await;
+    assert_eq!(standing.as_array().unwrap().len(), 1);
+    assert_eq!(
+        (standing[0]["tool"].clone(), standing[0]["origin"].clone()),
+        (json!("archive_message"), json!("BUTTON"))
+    );
+    assert_eq!(disclosures[0]["approvalId"], standing[0]["standingId"]);
+
+    // Undo is its own tool: the grant for archive does not cover it.
+    let (_, undo) = api.call("POST", "/mail/m1/unarchive", Some(json!({}))).await;
+    assert_eq!(
+        (undo["status"].clone(), undo["tool"].clone()),
+        (json!("APPROVAL_NEEDED"), json!("unarchive_message"))
+    );
+    let (status, undone) = api.call("POST", "/mail/m1/unarchive", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, undone["status"].clone()), (200, json!("DONE")));
+    assert_eq!(api.call("GET", "/mail/m1", None).await.1["inInbox"], json!(true));
+    let (status, denied) = api.call("POST", "/mail/m1/archive", Some(json!({ "choice": "DENY" }))).await;
+    assert_eq!((status, denied["status"].clone()), (200, json!("DENIED")));
+}
+
+#[tokio::test]
+async fn archive_offers_no_always_for_a_mail_without_a_verdict_refuses_it_and_answers_each_failure_with_its_problem()
+ {
+    let api = api_on(Fakes::new().with_gmail());
+
+    let (status, asked) = api.call("POST", "/mail/m2/archive", Some(json!({}))).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        (asked["offered"].clone(), asked["alwaysWithheld"].clone()),
+        (json!(["ONCE", "DENY"]), json!("UNCHECKED"))
+    );
+    let (status, refused) = api.call("POST", "/mail/m2/archive", Some(json!({ "choice": "ALWAYS" }))).await;
+    assert_eq!((status, refused["code"].clone()), (400, json!("approval-choice-not-offered")));
+    let (status, _) = api.call("POST", "/mail/m2/archive", Some(json!({ "choice": "SESSION" }))).await;
+    assert_eq!(status, 400);
+    assert_eq!(api.call("GET", "/disclosures", None).await.1, json!([]));
+    assert_eq!(api.call("GET", "/approvals/standing", None).await.1, json!([]));
+
+    let (status, problem) =
+        api_on(Fakes::new()).call("POST", "/mail/m1/archive", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, problem["code"].clone()), (424, json!("mail-unavailable")));
+
+    let fakes = Fakes::new().with_gmail();
+    fakes.gmail.as_ref().unwrap().fail("archive_message");
+    let failing = api_on(fakes);
+    let (status, problem) = failing.call("POST", "/mail/m1/archive", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, problem["code"].clone()), (424, json!("mail-act-failed")));
+    assert_eq!(failing.call("GET", "/disclosures", None).await.1.as_array().unwrap().len(), 1);
+
+    let fakes = Fakes::new().with_gmail();
+    fakes.gmail.as_ref().unwrap().refuse("unarchive_message");
+    let refusing = api_on(fakes);
+    let (status, problem) =
+        refusing.call("POST", "/mail/m1/unarchive", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!(
+        (status, problem["code"].clone(), problem["description"].clone()),
+        (409, json!("mail-act-refused"), json!("Gmail refused the change. Nothing was changed"))
+    );
+    assert_eq!(refusing.call("GET", "/disclosures", None).await.1.as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_proposal_route_asks_once_and_the_stored_proposal_comes_with_the_assist() {
+    let api = api_on(Fakes::new().with_gmail());
+
+    let (status, proposal) = api.call("POST", "/mail/m1/proposal", None).await;
+
+    assert_eq!((status, proposal.clone()), (200, json!({ "act": "KEEP", "reason": "ok" })));
+    assert_eq!(api.call("GET", "/mail/m1/assist", None).await.1["proposal"], proposal);
+    let (status, problem) = api_on(Fakes::new()).call("POST", "/mail/m1/proposal", None).await;
+    assert_eq!((status, problem["code"].clone()), (404, json!("mail-not-found")));
+
+    let fakes = Fakes::new().with_gmail();
+    fakes.model.verdict(Ok(pa_domain::mail::VerdictReply {
+        spam_or_phishing: true,
+        assistant_instructions: false,
+        reason: "A bulk offer.".into(),
+    }));
+    let flagged = api_on(fakes);
+    let (status, problem) = flagged.call("POST", "/mail/m1/proposal", None).await;
+    assert_eq!((status, problem["code"].clone()), (409, json!("mail-flagged")));
+    assert_eq!(flagged.call("GET", "/mail/m1/assist", None).await.1["proposal"], Value::Null);
 }
 
 #[tokio::test]

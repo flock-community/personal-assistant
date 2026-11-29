@@ -8,8 +8,9 @@ use std::sync::Arc;
 
 use pa_application::feature::{FeatureRegistry, Features};
 use pa_application::port::inbound::{
-    Approvals, Assistant, Attachments, CalendarEvents, Erase, HarnessSettings, Mail, MailAssist, Models,
-    Modes, Notebook, Relations, Rounds, Sessions, TaskSync, Tasks, Transcription, VaultSettings, VoiceNotes,
+    Approvals, Assistant, Attachments, CalendarEvents, Erase, HarnessSettings, Mail, MailActs, MailAssist,
+    Models, Modes, Notebook, Relations, Rounds, Sessions, TaskSync, Tasks, Transcription, VaultSettings,
+    VoiceNotes,
 };
 
 pub use stream::ReplyStreamHub;
@@ -29,6 +30,8 @@ pub struct Inbound {
     pub voice_notes: Arc<dyn VoiceNotes>,
     pub transcription: Arc<dyn Transcription>,
     pub mail: Arc<dyn Mail>,
+    /// Archive and Move to inbox (ADR 0066).
+    pub mail_acts: Arc<dyn MailActs>,
     pub mail_assist: Arc<dyn MailAssist>,
     pub harness: Arc<dyn HarnessSettings>,
     pub vault: Arc<dyn VaultSettings>,
@@ -57,6 +60,7 @@ impl Inbound {
             voice_notes: services.voice_notes.clone(),
             transcription: services.transcription.clone(),
             mail: services.mail.clone(),
+            mail_acts: services.mail_acts.clone(),
             mail_assist: services.mail_assist.clone(),
             harness: services.harness.clone(),
             vault: services.vault.clone(),

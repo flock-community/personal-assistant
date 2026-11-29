@@ -34,6 +34,9 @@ pub mod check_mail_client;
 pub mod revise_mail_draft_client;
 pub mod save_mail_draft_client;
 pub mod delete_mail_draft_client;
+pub mod propose_mail_act_client;
+pub mod archive_mail_client;
+pub mod unarchive_mail_client;
 pub mod discuss_mail_client;
 pub mod get_vault_client;
 pub mod choose_vault_client;
@@ -128,6 +131,9 @@ use super::model::draft_revision_request::DraftRevisionRequest;
 use super::model::draft_revision::DraftRevision;
 use super::model::mail_draft_body::MailDraftBody;
 use super::model::mail_draft::MailDraft;
+use super::model::mail_proposal::MailProposal;
+use super::model::mail_act_answer::MailActAnswer;
+use super::model::mail_act_outcome::MailActOutcome;
 use super::model::vault_setting::VaultSetting;
 use super::model::vault_choice::VaultChoice;
 use super::model::sync_view::SyncView;
@@ -240,6 +246,12 @@ use super::endpoint::save_mail_draft;
 use save_mail_draft_client::SaveMailDraftClient;
 use super::endpoint::delete_mail_draft;
 use delete_mail_draft_client::DeleteMailDraftClient;
+use super::endpoint::propose_mail_act;
+use propose_mail_act_client::ProposeMailActClient;
+use super::endpoint::archive_mail;
+use archive_mail_client::ArchiveMailClient;
+use super::endpoint::unarchive_mail;
+use unarchive_mail_client::UnarchiveMailClient;
 use super::endpoint::discuss_mail;
 use discuss_mail_client::DiscussMailClient;
 use super::endpoint::get_vault;
@@ -575,6 +587,24 @@ impl<S: Serialization, T: Transportation> delete_mail_draft::DeleteMailDraft::Ca
     async fn delete_mail_draft(&self, id: String) -> Result<delete_mail_draft::Response, WirespecError> {
         DeleteMailDraftClient { serialization: &self.serialization, transportation: &self.transportation }
             .delete_mail_draft(id).await
+    }
+}
+impl<S: Serialization, T: Transportation> propose_mail_act::ProposeMailAct::Call for Client<S, T> {
+    async fn propose_mail_act(&self, id: String) -> Result<propose_mail_act::Response, WirespecError> {
+        ProposeMailActClient { serialization: &self.serialization, transportation: &self.transportation }
+            .propose_mail_act(id).await
+    }
+}
+impl<S: Serialization, T: Transportation> archive_mail::ArchiveMail::Call for Client<S, T> {
+    async fn archive_mail(&self, id: String, body: MailActAnswer) -> Result<archive_mail::Response, WirespecError> {
+        ArchiveMailClient { serialization: &self.serialization, transportation: &self.transportation }
+            .archive_mail(id, body).await
+    }
+}
+impl<S: Serialization, T: Transportation> unarchive_mail::UnarchiveMail::Call for Client<S, T> {
+    async fn unarchive_mail(&self, id: String, body: MailActAnswer) -> Result<unarchive_mail::Response, WirespecError> {
+        UnarchiveMailClient { serialization: &self.serialization, transportation: &self.transportation }
+            .unarchive_mail(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> discuss_mail::DiscussMail::Call for Client<S, T> {

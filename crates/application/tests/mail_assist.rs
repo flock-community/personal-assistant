@@ -139,7 +139,7 @@ async fn the_stored_parts_are_read_without_a_mailbox_or_model_call_with_the_draf
     let services = services(&fakes);
     assert_eq!(
         services.mail_assist.stored("m1").await.unwrap(),
-        StoredAssist { summary: None, verdict: None, draft: None }
+        StoredAssist { summary: None, verdict: None, draft: None, proposal: None }
     );
     services.mail_assist.summary("m1").await.unwrap();
     let verdict = services.mail_assist.verdict("m1").await.unwrap();
@@ -1126,4 +1126,129 @@ async fn the_audit_export_lists_the_runs_on_the_mail_assist_page() {
         "{}",
         page.markdown
     );
+}
+
+/// ADR 0066: the one-action proposal is asked on demand, once, outside any Session, with no tools on offer, and is
+/// stored as a `triage` row.
+#[tokio::test]
+async fn a_proposal_is_asked_once_outside_any_session_and_stored_as_triage() {
+    use pa_domain::mail::{MailProposal, ProposedAct};
+    let fakes = Fakes::new().with_gmail();
+    let proposal = MailProposal { act: ProposedAct::Archive, reason: "A receipt; nothing to do.".into() };
+    fakes.model.proposal(Ok(proposal.clone()));
+    let services = services(&fakes);
+
+    let first = services.mail_assist.propose("m1").await.unwrap();
+    let second = services.mail_assist.propose("m1").await.unwrap();
+
+    assert_eq!((first.as_ref(), second.as_ref()), (Some(&proposal), Some(&proposal)));
+    let prompts = fakes.model.mail_prompts.lock().unwrap().clone();
+    assert_eq!(prompts.len(), 2, "the unchecked mail is checked first, then the proposal is asked");
+    assert_eq!(fakes.store.count(MailAssistKind::Verdict).unwrap(), 1);
+    assert!(prompts[1].mail.contains("<connector-data>") && prompts[1].mail.contains("See you at 14:00"));
+    assert!(fakes.model.turns.lock().unwrap().is_empty(), "no Session turn, so no tools are offered");
+    assert!(no_sessions(&fakes));
+    assert_eq!(get_message_calls(&fakes), 1);
+    let row = fakes.store.find("m1", MailAssistKind::Triage).unwrap().unwrap();
+    assert_eq!((row.origin, row.model.as_deref()), (Some(MailAssistOrigin::User), Some("test-model")));
+    assert_eq!(services.mail_assist.stored("m1").await.unwrap().proposal, Some(proposal));
+    assert!(fakes.gmail.as_ref().unwrap().calls().iter().all(|(tool, _)| tool == "get_message"));
+}
+
+/// Decision #31: the proposal follows the rule of the Run. A mail the verdict flags for spam or phishing or for
+/// assistant instructions gets no proposal; an unchecked mail is checked first, and the rule applies to that verdict.
+#[tokio::test]
+async fn a_proposal_is_refused_for_a_flagged_mail_and_an_unchecked_mail_is_checked_first() {
+    for (name, spam, instructions) in [("phishing", true, false), ("instructions", false, true)] {
+        let stored = Fakes::new().with_gmail();
+        stored.model.verdict(Ok(VerdictReply {
+            spam_or_phishing: spam,
+            assistant_instructions: instructions,
+            reason: "x".into(),
+        }));
+        let checked = services(&stored);
+        checked.mail_assist.verdict("m1").await.unwrap();
+        assert!(matches!(checked.mail_assist.propose("m1").await, Err(MailAssistError::Flagged)), "{name}");
+        assert_eq!(stored.model.mail_prompts.lock().unwrap().len(), 1, "{name}: only the verdict was asked");
+        assert_eq!(stored.store.count(MailAssistKind::Triage).unwrap(), 0, "{name}");
+
+        let unchecked = Fakes::new().with_gmail();
+        unchecked.model.verdict(Ok(VerdictReply {
+            spam_or_phishing: spam,
+            assistant_instructions: instructions,
+            reason: "x".into(),
+        }));
+        let fresh = services(&unchecked);
+        assert!(matches!(fresh.mail_assist.propose("m1").await, Err(MailAssistError::Flagged)), "{name}");
+        assert_eq!(unchecked.model.mail_prompts.lock().unwrap().len(), 1, "{name}: the verdict, no proposal");
+        assert_eq!(unchecked.store.count(MailAssistKind::Verdict).unwrap(), 1, "{name}");
+        assert_eq!(unchecked.store.count(MailAssistKind::Triage).unwrap(), 0, "{name}");
+    }
+}
+
+/// Decision #31 for a stored proposal: it is served, here and with the stored parts, only beside a stored verdict that
+/// does not flag the mail. A verdict that is missing or expired is asked first; one that flags hides the proposal.
+#[tokio::test]
+async fn a_stored_proposal_is_served_only_beside_a_verdict_that_does_not_flag_the_mail() {
+    let prompts = |fakes: &Fakes| fakes.model.mail_prompts.lock().unwrap().len();
+
+    let fakes = Fakes::new().with_gmail();
+    let assist = services(&fakes);
+    let proposal = assist.mail_assist.propose("m1").await.unwrap();
+    fakes.store.delete("m1", MailAssistKind::Verdict).unwrap();
+    assert_eq!(assist.mail_assist.stored("m1").await.unwrap().proposal, None, "no verdict, no proposal");
+    assert_eq!(assist.mail_assist.propose("m1").await.unwrap(), proposal);
+    assert_eq!(prompts(&fakes), 3, "verdict, proposal, and the verdict again; no second proposal");
+    assert_eq!(assist.mail_assist.stored("m1").await.unwrap().proposal, proposal);
+
+    let fakes = Fakes::new().with_gmail();
+    let assist = services(&fakes);
+    assist.mail_assist.propose("m1").await.unwrap();
+    fakes.store.delete("m1", MailAssistKind::Verdict).unwrap();
+    fakes.model.verdict(Ok(VerdictReply {
+        spam_or_phishing: true,
+        assistant_instructions: false,
+        reason: "x".into(),
+    }));
+    assert!(matches!(assist.mail_assist.propose("m1").await, Err(MailAssistError::Flagged)));
+    assert_eq!(assist.mail_assist.stored("m1").await.unwrap().proposal, None, "a flagging verdict hides it");
+}
+
+#[tokio::test]
+async fn a_proposal_is_refused_while_mail_assist_is_off_and_an_unparseable_one_is_not_stored() {
+    let fakes = Fakes::new().with_gmail();
+    let off = services(&fakes);
+    save_settings(&off, &[("mail_assist.enabled", "false")]).await;
+    assert!(matches!(
+        off.mail_assist.propose("m1").await,
+        Err(MailAssistError::Unavailable(MailAssistUnavailable::Off))
+    ));
+
+    let fakes = Fakes::new().with_gmail();
+    fakes.model.proposal(Err(ModelError::Failed("does not parse".into())));
+    let on = services(&fakes);
+    assert!(matches!(
+        on.mail_assist.propose("m1").await,
+        Err(MailAssistError::Unavailable(MailAssistUnavailable::Model))
+    ));
+    assert_eq!(fakes.store.count(MailAssistKind::Triage).unwrap(), 0);
+}
+
+/// A proposal is kept under the summary's cap and TTL, and the prefetch never writes one.
+#[tokio::test]
+async fn the_sweeper_keeps_proposals_under_the_summary_cap_and_ttl_and_the_prefetch_writes_none() {
+    let fakes = Fakes::new().with_gmail_mails(3);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    save_settings(&services, &[("mail_assist.summary.cap", "2"), ("mail_assist.prefetch", "true")]).await;
+    let now = clock.now();
+    fakes.store.save(&row("old", MailAssistKind::Triage, now - Duration::days(15))).unwrap();
+    for (mail, hours) in [("a", 3), ("b", 1), ("c", 2)] {
+        fakes.store.save(&row(mail, MailAssistKind::Triage, now - Duration::hours(hours))).unwrap();
+    }
+
+    services.mail_assist.wake().await;
+
+    assert_eq!(ids(&fakes, MailAssistKind::Triage), ["b", "c"]);
+    assert_eq!(ids(&fakes, MailAssistKind::Summary), ["m1", "m2", "m3"], "the prefetch ran");
 }

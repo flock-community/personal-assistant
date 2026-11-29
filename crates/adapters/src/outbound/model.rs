@@ -18,7 +18,7 @@ use pa_domain::connector::{ModelTool, ToolExchange};
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, TokenCounter};
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
-use pa_domain::mail::{MailPrompt, VerdictReply};
+use pa_domain::mail::{MailPrompt, MailProposal, VerdictReply};
 use pa_domain::model::Message;
 use pa_domain::notebook::PagePrompt;
 use pa_domain::round::{BriefReply, RoundPrompt};
@@ -471,6 +471,13 @@ impl ModelGateway for ModelServerGateway {
         let messages =
             vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.mail)];
         self.complete(&self.request(messages, false), "mail reply").await
+    }
+
+    async fn propose_mail_act(&self, prompt: &MailPrompt) -> Result<MailProposal, ModelError> {
+        let messages =
+            vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.mail)];
+        let body = self.request(messages, false).with_proposal_format();
+        wire::parse_proposal(&self.complete(&body, "mail proposal").await?)
     }
 
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {

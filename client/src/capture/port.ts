@@ -253,11 +253,12 @@ export interface AnswerResult {
   alreadyRecorded: boolean;
 }
 
-/** An "always" Approval: keyed by Connector and tool, not by arguments. */
+/** An "always" Approval: keyed by Connector, tool and origin, not by arguments. One given to a button in the Mail tab never covers a call the model makes, and the other way round (ADR 0066). */
 export interface StandingApproval {
   standingId: ApprovalId;
   connector: string;
   tool: string;
+  origin: "MODEL" | "BUTTON";
   grantedAt: string;
 }
 
@@ -445,6 +446,29 @@ export interface MailMessage {
   body: string;
   /** The Connector cut the body. */
   truncated: boolean;
+  /** The mail has the INBOX label: Archive applies (ADR 0066). */
+  inInbox: boolean;
+  /** Out of the inbox and in none of Trash, Spam and Drafts: Move to inbox applies to it only. */
+  archived: boolean;
+}
+
+/** The one act the model proposes for a mail, as a hint. A proposal never changes Gmail. */
+export interface MailProposal {
+  act: "ARCHIVE" | "REPLY" | "TASK" | "KEEP";
+  reason: string;
+}
+
+/**
+ * The answer to a button act on a mail (ADR 0066). APPROVAL_NEEDED shows the exact request and the choices the backend
+ * offers; `alwaysWithheld` says why ALWAYS is missing: the check flagged the mail, or it was not checked.
+ */
+export interface MailActOutcome {
+  status: "DONE" | "APPROVAL_NEEDED" | "DENIED";
+  connector: string;
+  tool: string;
+  arguments: string;
+  offered: ApprovalChoice[];
+  alwaysWithheld?: "FLAGGED" | "UNCHECKED";
 }
 
 /**
@@ -470,6 +494,7 @@ export interface MailAssist {
   summary?: string;
   verdict?: MailVerdict;
   draft?: MailDraft;
+  proposal?: MailProposal;
 }
 
 /** A Harness Setting's value, by its key in config.toml such as "context.recall.max_distance" (ADR 0036). */
@@ -876,6 +901,16 @@ export interface Transport {
   deleteMailDraft(id: string): Promise<void>;
   /** A new Session with the mail, and the saved draft, attached to its opening Message (ADR 0058). */
   discussMail(id: string): Promise<SessionView>;
+  /** The stored proposal, or one the model makes now outside any Session. Rejects as summarizeMail does. */
+  proposeMailAct(id: string): Promise<MailProposal>;
+  /**
+   * Removes or adds the INBOX label, a button act (ADR 0066). Without `choice` the backend says DONE under an always
+   * the user gave this button, or what it offers. Rejects with BackendRejected "approval-choice-not-offered",
+   * "mail-unavailable" (nothing was sent), "mail-act-refused" (sent and refused; nothing was changed) or
+   * "mail-act-failed" (the change may have been made).
+   */
+  archiveMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
+  unarchiveMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
   /** Removes the attached mail from the Session; replies that quoted it stay. */
   removeSessionMail(id: SessionId): Promise<SessionView>;
   getHarness(): Promise<HarnessView>;

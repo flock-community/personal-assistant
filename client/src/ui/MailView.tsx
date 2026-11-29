@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { HarnessValues, MailLabel, MailLabelListing, MailListing, MailMessage, MailSummary } from "../capture/port";
+import type { ApprovalChoice, HarnessValues, MailActOutcome, MailLabel, MailLabelListing, MailListing, MailMessage, MailSummary } from "../capture/port";
 import { MailAssistPane, type MailAssistActions } from "./MailAssist";
-import { fullDate, folders, initials, listDate, paragraphs, parseSender, stepSelection, unchanged } from "./mail";
+import { MailActsPanel, useMailActs, type MailAct } from "./MailActs";
+import { fullDate, folders, initials, listDate, paragraphs, parseSender, stepSelection, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 export interface MailViewProps {
   onLabels: () => Promise<MailLabelListing>;
   onList: (query: string, after?: string) => Promise<MailListing>;
   onGet: (id: string) => Promise<MailMessage | undefined>;
   assist: MailAssistActions;
+  /** A button act on a mail (ADR 0066): Archive, Undo and Move to inbox. */
+  onAct: (id: string, act: MailAct, choice?: ApprovalChoice) => Promise<MailActOutcome>;
 }
 
 const INBOX = "in:inbox";
@@ -36,7 +39,7 @@ function typing(target: EventTarget | null): boolean {
  * The Mail tab (ADR 0034): the user's own mailbox, read for the user. Folders, the list of a search and one mail in
  * a reading pane. The mailbox is read-only; the reading pane asks the local model about the open mail (ADR 0038).
  */
-export function MailView({ onLabels, onList, onGet, assist }: MailViewProps) {
+export function MailView({ onLabels, onList, onGet, assist, onAct }: MailViewProps) {
   const [labels, setLabels] = useState<MailLabel[]>(() => shownLabels.get(onLabels) ?? []);
   const [configured, setConfigured] = useState<boolean | undefined>(undefined);
   const [query, setQuery] = useState(INBOX);
@@ -57,6 +60,8 @@ export function MailView({ onLabels, onList, onGet, assist }: MailViewProps) {
   const shownRef = useRef<MailSummary[]>([]);
   const selectedRef = useRef(-1);
   const reads = useRef(0);
+  /** Where each mail archived here stood in the inbox, so Undo puts it back there and Next mail opens the one after. */
+  const archived = useRef(new Map<string, { mail: MailSummary; at: number }>());
   const now = useMemo(() => new Date(), [messages]);
   const folderList = useMemo(() => folders(labels), [labels]);
   shownRef.current = messages;
@@ -208,6 +213,39 @@ export function MailView({ onLabels, onList, onGet, assist }: MailViewProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [select, selected, messages.length, reading]);
 
+  /** The mail leaves the shown and the cached inbox on archive, and comes back to both. Other lists keep it: it is in All Mail. */
+  function acted(act: MailAct, message: MailMessage) {
+    const lists = listsOf(onList);
+    const cached = lists.get(INBOX);
+    const shownInbox = query === INBOX ? messages : undefined;
+    if (act === "archive") {
+      const at = withoutMail(shownInbox ?? cached?.messages ?? [], message.id).at;
+      archived.current.set(message.id, { mail: summaryOf(message), at });
+      if (cached) lists.set(INBOX, { ...cached, messages: withoutMail(cached.messages, message.id).messages });
+      if (shownInbox) {
+        setMessages(withoutMail(shownInbox, message.id).messages);
+        setSelected(-1);
+      }
+    } else {
+      const known = archived.current.get(message.id);
+      archived.current.delete(message.id);
+      const back = (list: MailSummary[]) => withMail(list, known?.mail ?? summaryOf(message), known?.at ?? -1);
+      if (cached) lists.set(INBOX, { ...cached, messages: back(cached.messages) });
+      if (shownInbox) {
+        const restored = back(shownInbox);
+        setMessages(restored);
+        setSelected(restored.findIndex((hit) => hit.id === message.id));
+      }
+    }
+  }
+
+  /** The index of the mail after this one in the shown list, by its old place when it left the list; -1 for none. */
+  function nextIndex(id: string): number {
+    const index = messages.findIndex((hit) => hit.id === id);
+    const next = index >= 0 ? index + 1 : (archived.current.get(id)?.at ?? -1);
+    return next >= 0 && next < messages.length ? next : -1;
+  }
+
   function search(event: React.FormEvent) {
     event.preventDefault();
     setQuery(draft.trim() === "" ? INBOX : draft.trim());
@@ -332,26 +370,34 @@ export function MailView({ onLabels, onList, onGet, assist }: MailViewProps) {
           aria-label="Message"
           className={`min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @3xl:flex ${reading ? "flex" : "hidden"}`}
         >
-          <ReadingPane message={open} failed={openFailed} onBack={() => setReading(false)} assist={assist} settings={settings} />
+          <ReadingPane
+            message={open}
+            failed={openFailed}
+            onBack={() => setReading(false)}
+            assist={assist}
+            settings={settings}
+            onAct={onAct}
+            onActed={acted}
+            nextIndex={nextIndex}
+            onOpenIndex={(index) => select(index, true)}
+          />
         </article>
       </div>
     </section>
   );
 }
 
-function ReadingPane({
-  message,
-  failed,
-  onBack,
-  assist,
-  settings,
-}: {
-  message?: MailMessage;
-  failed: boolean;
+interface OpenMailProps {
   onBack: () => void;
   assist: MailAssistActions;
   settings: Promise<HarnessValues>;
-}) {
+  onAct: MailViewProps["onAct"];
+  onActed: (act: MailAct, message: MailMessage) => void;
+  nextIndex: (id: string) => number;
+  onOpenIndex: (index: number) => void;
+}
+
+function ReadingPane({ message, failed, ...rest }: { message?: MailMessage; failed: boolean } & OpenMailProps) {
   if (failed) {
     return (
       <p role="alert" className="m-0 p-4 text-sm text-danger">
@@ -362,6 +408,14 @@ function ReadingPane({
   if (!message) {
     return <p className="m-0 p-6 text-sm text-muted">Select a mail to read it.</p>;
   }
+  return <OpenMail key={message.id} message={message} {...rest} />;
+}
+
+/** One open mail, keyed by it: the acts and what the model wrote about it start again for each mail. */
+function OpenMail({ message, onBack, assist, settings, onAct, onActed, nextIndex, onOpenIndex }: { message: MailMessage } & OpenMailProps) {
+  const acts = useMailActs(message.id, message.inInbox, message.archived, onAct, (act) => onActed(act, message));
+  const next = nextIndex(message.id);
+  const openNext = next >= 0 ? () => onOpenIndex(next) : undefined;
   const sender = parseSender(message.from);
   return (
     <div className="flex flex-col gap-4 p-4 @3xl:p-6">
@@ -384,7 +438,16 @@ function ReadingPane({
           To <span className="text-ink">{message.to || "(unknown)"}</span>
         </p>
       </header>
-      <MailAssistPane key={message.id} mailId={message.id} actions={assist} settings={settings}>
+      <MailActsPanel acts={acts} onNext={openNext} />
+      <MailAssistPane
+        mailId={message.id}
+        subject={message.subject}
+        actions={assist}
+        settings={settings}
+        onArchive={acts.inInbox ? acts.archive : undefined}
+        archiveWaiting={acts.state.kind === "busy" || acts.state.kind === "asking"}
+        onKeep={openNext}
+      >
         <div className="mail-body flex flex-col gap-3 text-sm leading-relaxed break-words text-ink">
           {paragraphs(message.body).map((paragraph, index) => (
             <p key={index} className="m-0 whitespace-pre-wrap">

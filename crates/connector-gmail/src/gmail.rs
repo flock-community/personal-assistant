@@ -1,5 +1,6 @@
 //! Gmail REST v1. GET: users.messages.list, users.messages.get and users.labels.list. POST: users.messages.modify,
-//! only to apply or remove labels that exist. Nothing else is called.
+//! only to apply or remove labels that exist, and to remove or add INBOX for archive and its undo (ADR 0066). Nothing
+//! else is called.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -19,6 +20,14 @@ pub const MAX_LABEL_NAMES: usize = 5;
 /// The system labels modify_labels may change. INBOX, TRASH, SPAM, SENT and DRAFT are left out, so this tool cannot
 /// archive or delete.
 pub const ALLOWED_SYSTEM_LABELS: [&str; 3] = ["STARRED", "IMPORTANT", "UNREAD"];
+
+/// The one label archive_message removes and unarchive_message adds. No tool reaches it any other way.
+const INBOX: &str = "INBOX";
+
+/// A mail with one of these labels is not archived, so unarchive_message refuses it before the POST (ADR 0066). The
+/// list is only read; no request adds or removes these labels. SENT is left out: a mail sent to yourself is archived
+/// and put back as any other (decision #33).
+const NOT_ARCHIVED: [&str; 3] = ["TRASH", "SPAM", "DRAFT"];
 
 static PAGE_TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[\x21-\x7E]{1,1024}$").expect("a valid pattern"));
@@ -54,6 +63,9 @@ pub struct MessageDetail {
     pub authentication_results: Vec<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
+    pub in_inbox: bool,
+    /// Out of the inbox and in none of Trash, Spam and Drafts: Move to inbox applies to it.
+    pub archived: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -62,6 +74,13 @@ pub struct Label {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: String,
+}
+
+/// What archive_message and unarchive_message did: the mail is now out of the inbox, or in it.
+#[derive(Debug, Serialize)]
+pub struct InboxChange {
+    pub id: String,
+    pub in_inbox: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -145,6 +164,7 @@ impl GmailApi {
         let payload = message.get("payload").cloned().unwrap_or(Value::Null);
         let body = message_text::body(&payload)?;
         let kept = take(&body, MAX_BODY_CHARS);
+        let labels = label_ids(&message);
         Ok(MessageDetail {
             id: id.to_string(),
             thread_id: message.get("threadId").and_then(Value::as_str).unwrap_or_default().to_string(),
@@ -155,6 +175,8 @@ impl GmailApi {
             authentication_results: message_text::headers(&payload, "Authentication-Results"),
             truncated: kept.len() < body.len(),
             body: kept.to_string(),
+            in_inbox: labels.contains(&INBOX),
+            archived: is_archived(&labels),
         })
     }
 
@@ -216,15 +238,50 @@ impl GmailApi {
             return Err(invalid("a label is both added and removed"));
         }
         let ids = |labels: &[Label]| labels.iter().map(|l| l.id.clone()).collect::<Vec<_>>();
-        let body = json!({ "addLabelIds": ids(&adding), "removeLabelIds": ids(&removing) }).to_string();
+        self.modify(message_id, &ids(&adding), &ids(&removing)).await?;
+        let names = |labels: Vec<Label>| labels.into_iter().map(|l| l.name).collect();
+        Ok(LabelChange { id: message_id.to_string(), added: names(adding), removed: names(removing) })
+    }
+
+    /// Removes INBOX from the message, and nothing else.
+    pub async fn archive(&self, message_id: &str) -> Result<InboxChange, Failure> {
+        self.inbox(message_id, false).await
+    }
+
+    /// Adds INBOX to an archived message, and nothing else. Reads its labels first, and refuses a mail in Trash, Spam
+    /// or Drafts before the POST.
+    pub async fn unarchive(&self, message_id: &str) -> Result<InboxChange, Failure> {
+        if !ID.is_match(message_id) {
+            return Err(invalid("message_id is not a Gmail message id"));
+        }
+        let message =
+            self.get_json(&format!("/gmail/v1/users/me/messages/{message_id}?format=minimal")).await?;
+        if label_ids(&message).iter().any(|id| NOT_ARCHIVED.contains(id)) {
+            return Err(invalid("the mail is in Trash, Spam or Drafts, not archived"));
+        }
+        self.inbox(message_id, true).await
+    }
+
+    async fn inbox(&self, message_id: &str, in_inbox: bool) -> Result<InboxChange, Failure> {
+        if !ID.is_match(message_id) {
+            return Err(invalid("message_id is not a Gmail message id"));
+        }
+        let inbox = [INBOX.to_string()];
+        let (add, remove): (&[String], &[String]) = if in_inbox { (&inbox, &[]) } else { (&[], &inbox) };
+        self.modify(message_id, add, remove).await?;
+        Ok(InboxChange { id: message_id.to_string(), in_inbox })
+    }
+
+    /// The one POST of the Connector. `message_id` is checked by the caller.
+    async fn modify(&self, message_id: &str, add: &[String], remove: &[String]) -> Result<(), Failure> {
+        let body = json!({ "addLabelIds": add, "removeLabelIds": remove }).to_string();
         let token = self.tokens.current().await?;
         let url = format!("{}/gmail/v1/users/me/messages/{message_id}/modify", self.base_url);
         let response = self.http.post_json(&url, &token, body).await?;
         if response.status != 200 {
             return Err(Failure::Gmail(response.status));
         }
-        let names = |labels: Vec<Label>| labels.into_iter().map(|l| l.name).collect();
-        Ok(LabelChange { id: message_id.to_string(), added: names(adding), removed: names(removing) })
+        Ok(())
     }
 
     async fn get_json(&self, path: &str) -> Result<Value, Failure> {
@@ -235,4 +292,18 @@ impl GmailApi {
         }
         serde_json::from_str::<Value>(&response.body).ok().filter(Value::is_object).ok_or(Failure::Unusable)
     }
+}
+
+fn label_ids(message: &Value) -> Vec<&str> {
+    message
+        .get("labelIds")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+fn is_archived(labels: &[&str]) -> bool {
+    !labels.contains(&INBOX) && !labels.iter().any(|id| NOT_ARCHIVED.contains(id))
 }

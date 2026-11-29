@@ -17,7 +17,7 @@ use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{
-    MailAssistEntry, MailAssistKind, MailAssistRun, MailPrompt, MailVerdict, VerdictReply,
+    MailAssistEntry, MailAssistKind, MailAssistRun, MailPrompt, MailProposal, MailVerdict, VerdictReply,
 };
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
@@ -491,6 +491,12 @@ pub trait ModelGateway: Send + Sync {
     /// A reply to one mail for the user to edit, as plain text (ADR 0038).
     async fn draft_mail_reply(&self, prompt: &MailPrompt) -> Result<String, ModelError>;
 
+    /// The one act the model proposes for a mail (ADR 0066); the engine enforces the reply schema during sampling.
+    async fn propose_mail_act(&self, prompt: &MailPrompt) -> Result<MailProposal, ModelError> {
+        let _ = prompt;
+        Err(ModelError::Failed("this model gateway proposes no mail act".into()))
+    }
+
     /// The Latest developments of one Round, with no tools on offer; the engine enforces the reply schema (ADR 0040).
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError>;
 
@@ -594,7 +600,8 @@ pub trait ApprovalStore: Send + Sync {
     /// Stores the standing Approval unless one with the same scope exists. Returns the one that holds.
     fn grant(&self, approval: &StandingApproval) -> Result<StandingApproval, StoreError>;
 
-    /// The Always Approval of the tool, or its Session Approval in the Session.
+    /// The Always Approval the model was given for the tool, or its Session Approval in the Session. A grant given to
+    /// a button is never read here (ADR 0066).
     fn standing(
         &self,
         connector: &str,
@@ -602,6 +609,10 @@ pub trait ApprovalStore: Send + Sync {
         session_id: &SessionId,
     ) -> Result<Option<StandingApproval>, StoreError>;
 
+    /// The Always Approval a button in the Mail tab was given for the tool (ADR 0066). Model grants are never read here.
+    fn button_always(&self, connector: &str, tool: &str) -> Result<Option<StandingApproval>, StoreError>;
+
+    /// Every Always Approval, of the model and of the buttons, oldest first.
     fn standing_always(&self) -> Result<Vec<StandingApproval>, StoreError>;
 
     /// Removes the Always Approval and returns it, or None when there is none with that id.
@@ -770,6 +781,10 @@ pub trait ModeStore: Send + Sync {
 
     fn save_mode_catalog(&self, catalog: &pa_domain::modes::ModeCatalog) -> Result<(), StoreError>;
 }
+
+/// The text of a [`ConnectorError`] for a call the Connector or its service refused before anything changed, such as
+/// Move to inbox of a mail in Trash (ADR 0066). Any other text may mean the call was made.
+pub const CONNECTOR_REFUSED: &str = "The Connector refused the call. Nothing was changed";
 
 /// A Connector call failed. The text is fixed: what the Connector or the service said can be Personal Data.
 #[derive(Debug, thiserror::Error)]

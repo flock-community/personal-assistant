@@ -27,8 +27,10 @@ import type {
   MemoryShortfall,
   Calendar,
   DraftRevisionRequest,
+  MailActOutcome,
   MailAssist,
   MailDraft,
+  MailProposal,
   MailVerdictView,
   MailLabels,
   MailList,
@@ -106,6 +108,8 @@ export interface Store {
   attachments: Map<string, { info: Attachment; bytes: Buffer }>;
   /** What the fake stored per mail: summary, verdict and draft, as GET /mail/{id}/assist reports them. */
   mailAssist: Map<string, MailAssist>;
+  /** Mails whose INBOX label a button act changed: true when it was added, false when removed (ADR 0066). */
+  inbox: Map<string, boolean>;
 }
 
 export interface FakeRelation {
@@ -179,6 +183,7 @@ export function createStore(): Store {
       installed: ["large-v3-turbo"],
     },
     mailAssist: new Map(),
+    inbox: new Map(),
   };
 }
 
@@ -849,6 +854,7 @@ export function answerApproval(
       standingId: `st-${store.nextApprovalSeq++}`,
       connector: stored.request.connector,
       tool: stored.request.tool,
+      origin: "MODEL",
       grantedAt: new Date().toISOString(),
     });
   }
@@ -935,7 +941,7 @@ function requestApproval(
   log({ event: "approval-requested", sessionId });
 }
 
-const MAILBOX: (MailMessage & { labels: string[] })[] = [
+const MAILBOX: (Omit<MailMessage, "inInbox" | "archived"> & { labels: string[] })[] = [
   {
     id: "m1",
     from: "Anna de Vries <anna@example.com>",
@@ -989,8 +995,16 @@ const MAIL_LABELS: MailLabels = {
   ],
 };
 
+/** The labels of the mail, with the INBOX change of a button act in `store`. */
+function labelsOf(mail: (typeof MAILBOX)[number], store?: Store): string[] {
+  const inbox = store?.inbox.get(mail.id);
+  if (inbox === undefined) return mail.labels;
+  const others = mail.labels.filter((label) => label !== "INBOX");
+  return inbox ? ["INBOX", ...others] : others;
+}
+
 /** The fake mailbox answers the folder queries the Mail tab sends and a plain-word search over subject and sender. */
-export function mailList(query: string, after?: string): MailList {
+export function mailList(query: string, after?: string, store?: Store): MailList {
   if (query === "many") return manyMails(after);
   const folder = /^in:inbox$|^is:starred$|^label:"([^"]*)"$|^in:sent$/.exec(
     query,
@@ -1005,7 +1019,7 @@ export function mailList(query: string, after?: string): MailList {
           : folder?.[1];
   const found = MAILBOX.filter((mail) =>
     wanted
-      ? mail.labels.includes(wanted)
+      ? labelsOf(mail, store).includes(wanted)
       : `${mail.subject} ${mail.from} ${mail.body}`
           .toLowerCase()
           .includes(query.toLowerCase()),
@@ -1046,11 +1060,61 @@ function manyMails(after?: string): MailList {
   };
 }
 
-export function mailMessage(id: string): MailMessage | undefined {
+export function mailMessage(id: string, store?: Store): MailMessage | undefined {
   const found = MAILBOX.find((mail) => mail.id === id);
   if (!found) return undefined;
   const { labels: _labels, ...message } = found;
-  return message;
+  const labels = labelsOf(found, store);
+  const elsewhere = ["INBOX", "TRASH", "SPAM", "DRAFT"].some((label) => labels.includes(label));
+  return { ...message, inInbox: labels.includes("INBOX"), archived: !elsewhere };
+}
+
+const ACT_TOOL = { archive: "archive_message", unarchive: "unarchive_message" } as const;
+
+/**
+ * A button act on a mail (ADR 0066), decided again on every request: ONCE, ALWAYS and DENY for a mail whose stored
+ * verdict flags nothing and whose sender check did not fail, ONCE and DENY otherwise. An always for the button covers the next first request of that tool
+ * on such a mail. A sent act writes a Disclosure without a Session. Nothing is stored while the user decides.
+ */
+export function mailAct(
+  store: Store,
+  id: string,
+  act: keyof typeof ACT_TOOL,
+  choice?: ApprovalChoice,
+): { status: 200; body: MailActOutcome } | { status: 400 | 424; body: Problem } {
+  if (!mailMessage(id)) return { status: 424, body: problem("mail-unavailable") };
+  const tool = ACT_TOOL[act];
+  const verdict = mailAssist(store, id).verdict;
+  const flagged = verdict && (verdict.spamOrPhishing || verdict.assistantInstructions || verdict.auth === "fail");
+  const alwaysWithheld: MailActOutcome["alwaysWithheld"] = !verdict ? "UNCHECKED" : flagged ? "FLAGGED" : undefined;
+  const offered: ApprovalChoice[] = alwaysWithheld ? ["ONCE", "DENY"] : ["ONCE", "ALWAYS", "DENY"];
+  const request = { connector: "gmail", tool, arguments: JSON.stringify({ message_id: id }), offered, alwaysWithheld };
+  const always = store.standing.find((s) => s.origin === "BUTTON" && s.connector === "gmail" && s.tool === tool);
+  if (choice === undefined && !(always && offered.includes("ALWAYS")))
+    return { status: 200, body: { ...request, status: "APPROVAL_NEEDED" } };
+  if (choice !== undefined && !offered.includes(choice))
+    return { status: 400, body: problem("approval-choice-not-offered") };
+  if (choice === "DENY") return { status: 200, body: { ...request, status: "DENIED" } };
+  let approvalId = `bt-${store.nextApprovalSeq++}`;
+  if (choice === "ALWAYS") {
+    approvalId = always?.standingId ?? `st-${store.nextApprovalSeq++}`;
+    if (!always)
+      store.standing.push({ standingId: approvalId, connector: "gmail", tool, origin: "BUTTON", grantedAt: new Date().toISOString() });
+  } else if (choice === undefined) approvalId = always!.standingId;
+  store.disclosures.unshift({
+    disclosureId: `d-${store.nextApprovalSeq++}`,
+    sessionId: undefined,
+    replyId: undefined,
+    connector: "gmail",
+    tool,
+    arguments: request.arguments,
+    destination: undefined,
+    approvalId,
+    choice: choice ?? "ALWAYS",
+    disclosedAt: new Date().toISOString(),
+  });
+  store.inbox.set(id, act === "unarchive");
+  return { status: 200, body: { ...request, status: "DONE" } };
 }
 
 /** How long the fake model takes for a summary, a verdict or a reply, so the client's waiting states show. */
@@ -1063,6 +1127,7 @@ export function mailAssist(store: Store, id: string): MailAssist {
       summary: undefined,
       verdict: undefined,
       draft: undefined,
+      proposal: undefined,
     }
   );
 }
@@ -1079,6 +1144,27 @@ function assisted<T>(
   const mail = mailMessage(id);
   if (!mail) return { status: 404, body: problem("mail-not-found") };
   return { status: 200, body: write(mail, mailAssist(store, id)) };
+}
+
+/**
+ * A canned proposal, stored on the first ask: archive the passport appointment, reply to anything else. As the backend,
+ * an unchecked mail is checked first, and a flagged mail gets none: 409 mail-flagged.
+ */
+export function proposeMailAct(
+  store: Store,
+  id: string,
+): MailAssistResult<MailProposal> | { status: 409; body: Problem } {
+  const checked = checkMail(store, id);
+  if (checked.status !== 200) return checked;
+  if (checked.body.spamOrPhishing || checked.body.assistantInstructions) return { status: 409, body: problem("mail-flagged") };
+  return assisted(store, id, (mail, stored) => {
+    const proposal: MailProposal = stored.proposal ??
+      (mail.id === "m2"
+        ? { act: "ARCHIVE", reason: "An appointment confirmation that asks nothing of you." }
+        : { act: "REPLY", reason: "The sender asks you a question." });
+    store.mailAssist.set(id, { ...stored, proposal });
+    return proposal;
+  });
 }
 
 /** A canned summary, stored on the first ask. */
@@ -1769,6 +1855,8 @@ export function fakeBackend(): Plugin {
         }
         if (method === "POST" && url === "/__dev/backend/approvals-reset") {
           store.nextApproval = undefined;
+          store.inbox.clear();
+          store.mailAssist.clear();
           store.approvals.clear();
           store.standing = [];
           store.disclosures = [];
@@ -2028,7 +2116,7 @@ export function fakeBackend(): Plugin {
           url === "/assistant" || url === "/assistant/name" || url === "/modes";
         const mailMatch = /^\/mail(?:\/([^/?]+))?(?:\?(.*))?$/.exec(url);
         const mailAssistMatch =
-          /^\/mail\/([^/?]+)\/(assist|summary|verdict|draft|draft\/revision|discuss)$/.exec(
+          /^\/mail\/([^/?]+)\/(assist|summary|verdict|proposal|archive|unarchive|draft|draft\/revision|discuss)$/.exec(
             url,
           );
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
@@ -2236,6 +2324,19 @@ export function fakeBackend(): Plugin {
             later(() => summarizeMail(store, id));
           else if (method === "POST" && part === "verdict")
             later(() => checkMail(store, id));
+          else if (method === "POST" && part === "proposal")
+            later(() => proposeMailAct(store, id));
+          else if (method === "POST" && (part === "archive" || part === "unarchive"))
+            void readBody(req).then((body) =>
+              answer(
+                mailAct(
+                  store,
+                  id,
+                  part,
+                  (JSON.parse(body || "{}") as { choice?: ApprovalChoice }).choice,
+                ),
+              ),
+            );
           else if (method === "POST" && part === "draft/revision")
             void readBody(req).then((body) =>
               later(() =>
@@ -2268,7 +2369,7 @@ export function fakeBackend(): Plugin {
           const [, id, search] = mailMatch;
           if (id === "labels") sendJson(res, 200, MAIL_LABELS);
           else if (id) {
-            const found = mailMessage(decodeURIComponent(id));
+            const found = mailMessage(decodeURIComponent(id), store);
             if (found) sendJson(res, 200, found);
             else sendJson(res, 404, problem("mail-not-found"));
           } else
@@ -2278,6 +2379,7 @@ export function fakeBackend(): Plugin {
               mailList(
                 new URLSearchParams(search ?? "").get("q") ?? "in:inbox",
                 new URLSearchParams(search ?? "").get("after") ?? undefined,
+                store,
               ),
             );
           log({ method, path: url, status: 200 });

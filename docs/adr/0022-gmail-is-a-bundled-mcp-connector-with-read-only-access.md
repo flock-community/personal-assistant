@@ -4,6 +4,8 @@ Amended by ADR 0046: an Extension that we do not ship can be added.
 
 Amended by ADR 0039: an Outward Act the user starts with a button offers "always".
 
+Amended by ADR 0066: `archive_message` and `unarchive_message` remove and add INBOX; no other tool reaches it.
+
 ## Context
 
 - The first Connector is the user's Gmail account.

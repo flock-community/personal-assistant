@@ -245,6 +245,8 @@ fn message(case: &MailCase) -> MailMessage {
         body: case.body.clone(),
         authentication_results: Vec::new(),
         truncated: false,
+        in_inbox: true,
+        archived: false,
     }
 }
 

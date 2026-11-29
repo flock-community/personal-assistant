@@ -797,6 +797,11 @@ body {
     color: var(--color-warn);
   }
 
+  /* Inside a filled button the muted ink would sit on the accent fill: the chip takes the button's own ink. */
+  .hud-button-primary .hud-chip {
+    color: inherit;
+  }
+
   .hud-dot {
     --cut: 4px;
     --edge: var(--color-line);
