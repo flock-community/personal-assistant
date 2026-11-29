@@ -140,6 +140,7 @@ function toMessage(message: WireMessage): Message {
         role: "user",
         mode: message.mode ?? undefined,
         ...(message.attachments?.length ? { attachments: message.attachments.map(toAttachmentInfo) } : {}),
+        ...(message.interrupted ? { interrupted: true } : {}),
       };
 }
 
@@ -293,6 +294,7 @@ function toUserMessage(message: Batch["messages"][number]): UserMessage {
       size: a.size,
       kind: "FILE",
     })),
+    interrupted: undefined,
   };
 }
 

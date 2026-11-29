@@ -48,6 +48,9 @@ pub struct ReplyService {
 const MAX_CALLS_PER_TURN: usize = 4;
 /// A model that asks for this many calls past [`MAX_CALLS_PER_TURN`] fails the turn.
 const MAX_CALLS_PAST_LIMIT: usize = 2;
+/// Ends a user Message in the history whose reply the user stopped (PER-192), so the model does not answer it as if
+/// nothing happened.
+const INTERRUPTED_NOTE: &str = "[The user stopped your reply to this message before it finished.]";
 const CALL_LIMIT: &str = "That is more calls than one turn allows. Nothing was run. Reply now with what you have, without calling a tool.";
 
 enum Job {
@@ -336,10 +339,21 @@ impl Core {
         shown(message, attachments.support(), attachments.document_tokens, self.tokens.as_ref())
     }
 
-    fn shown_history(&self, history: &[Message]) -> Vec<Message> {
+    /// The history as the model reads it: each user Message shown, and one whose reply the user stopped ends with
+    /// [`INTERRUPTED_NOTE`].
+    fn shown_history(&self, history: &[Message], interrupted: &[MessageId]) -> Vec<Message> {
         history
             .iter()
             .map(|message| match message {
+                Message::User(user) if interrupted.contains(&user.id) => {
+                    let shown = self.shown(user);
+                    let text = if shown.text.is_empty() {
+                        INTERRUPTED_NOTE.to_owned()
+                    } else {
+                        format!("{}\n\n{INTERRUPTED_NOTE}", shown.text)
+                    };
+                    Message::User(UserMessage { text, ..shown })
+                }
                 Message::User(user) => Message::User(self.shown(user)),
                 other => other.clone(),
             })
@@ -410,6 +424,7 @@ impl Core {
         let watch = self.cancels(session_id);
         if *watch.borrow() != cancels {
             let ids: Vec<MessageId> = batch.iter().map(|m| m.id).collect();
+            self.ports.sessions.interrupt(session_id, &ids)?;
             self.ports.streams.failed(session_id, &ids, &ReplyFailure::Cancelled);
             return Ok(());
         }
@@ -488,7 +503,7 @@ impl Core {
         let state = self.session_state(session_id)?;
         let read_back = self.read_back(&session, &history)?;
         let stored_history = history;
-        let history = self.shown_history(&stored_history);
+        let history = self.shown_history(&stored_history, &session.interrupted);
         let shown_batch: Vec<UserMessage> = batch.iter().map(|m| self.shown(m)).collect();
         let noted_batch: Vec<UserMessage> = batch.iter().map(noted).collect();
         let verbatim_turns =
@@ -629,6 +644,7 @@ impl Core {
                 return Ok(());
             }
             Err(Failure::Cancelled) => {
+                ports.sessions.interrupt(session_id, &answers)?;
                 ports.streams.failed(session_id, &answers, &ReplyFailure::Cancelled);
                 tracing::debug!(session = %session_id, "reply cancelled");
                 if let Some(approval) = resuming {

@@ -1389,6 +1389,20 @@ mod sessions {
     }
 
     #[test]
+    fn an_interrupted_user_message_is_found_interrupted_in_its_session_only() {
+        let db = db();
+        let id = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();
+        let other = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();
+        let (stopped, kept) = (user("stopped", "2026-01-01T00:00:01Z"), user("kept", "2026-01-01T00:00:02Z"));
+        db.store.append(&id, &[Message::User(stopped.clone()), Message::User(kept)]).unwrap();
+
+        db.store.interrupt(&other, &[stopped.id]).unwrap();
+        assert!(SessionRepository::find(&db.store, &id).unwrap().unwrap().interrupted.is_empty());
+        db.store.interrupt(&id, &[stopped.id]).unwrap();
+        assert_eq!(SessionRepository::find(&db.store, &id).unwrap().unwrap().interrupted, [stopped.id]);
+    }
+
+    #[test]
     fn a_pending_extraction_counts_the_chunks_whose_extraction_ran_until_it_is_done() {
         let db = db();
         let id = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();
@@ -2003,7 +2017,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 33);
+        assert_eq!(versions, 34);
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.
@@ -2318,7 +2332,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 33);
+        assert_eq!(versions, 34);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);

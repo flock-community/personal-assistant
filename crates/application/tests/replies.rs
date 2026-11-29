@@ -776,10 +776,22 @@ async fn a_cancelled_turn_and_the_batch_queued_behind_it_store_no_reply_and_the_
         failure: ReplyFailure::Cancelled,
     };
     assert_eq!(events[events.len() - 2..], [failed(vec![first_id]), failed(vec![queued_id])]);
+    assert_eq!(app.session(&session_id).await.session.interrupted, [first_id, queued_id]);
 
     app.fakes.model.reply(Ok("Back again."));
     app.send(Some(&session_id), "still there?").await;
-    assert_eq!(replies(&app.session(&session_id).await)[0].text, "Back again.");
+    let view = app.session(&session_id).await;
+    assert_eq!(replies(&view)[0].text, "Back again.");
+    assert_eq!(view.session.interrupted, [first_id, queued_id], "a later reply leaves the record");
+    let seen: Vec<String> =
+        app.fakes.model.last_context().messages.iter().map(|m| m.text().to_string()).collect();
+    let note = "[The user stopped your reply to this message before it finished.]";
+    assert_eq!(
+        seen[..2],
+        [format!("hi\n\n{note}"), format!("and more\n\n{note}")],
+        "in order, before the new one"
+    );
+    assert!(seen[2].ends_with("still there?") && !seen[2].contains(note));
 }
 
 #[tokio::test]

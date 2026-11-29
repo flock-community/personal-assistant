@@ -115,6 +115,8 @@ export interface Message {
   mode?: Mode;
   /** On a user message: the files sent with it. */
   attachments?: AttachmentInfo[];
+  /** On a user message: the user stopped the reply to it (PER-192). It stays unanswered. */
+  interrupted?: boolean;
   /** Present on an assistant message: the user messages it answers. */
   answers?: MessageId[];
   /** Present on an assistant message: the earlier Facts the reply was given. */

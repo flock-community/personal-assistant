@@ -361,12 +361,13 @@ mod tests {
                 text: "hi".into(),
                 mode: None,
                 attachments: None,
+                interrupted: None,
             }],
         };
         assert_eq!(
             serde_json::to_value(&batch).unwrap(),
             serde_json::json!({"sessionId": "s-1", "clientGroupRef": null, "messages": [
-                {"role": "USER", "messageId": "m", "authoredAt": "t", "text": "hi", "mode": null, "attachments": null}
+                {"role": "USER", "messageId": "m", "authoredAt": "t", "text": "hi", "mode": null, "attachments": null, "interrupted": null}
             ]})
         );
     }

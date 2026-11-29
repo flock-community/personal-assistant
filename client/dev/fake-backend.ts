@@ -714,6 +714,7 @@ export function postMessages(
     newlyStored.push(message.messageId);
     const stored: UserMessage = {
       role: "USER",
+      interrupted: false,
       messageId: message.messageId,
       authoredAt: message.authoredAt,
       text: message.text,

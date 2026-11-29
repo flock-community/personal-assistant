@@ -975,6 +975,7 @@ impl App {
                 text,
                 mode: None,
                 attachments: None,
+                interrupted: None,
             }],
         }));
     }

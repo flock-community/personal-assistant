@@ -134,6 +134,7 @@ const ASSISTANT_READ_AS_USER: &[&str] = &[
     "Lost .messages[].answers",
     "Lost .messages[].recalled",
     "NullForAbsent .messages[].attachments",
+    "NullForAbsent .messages[].interrupted",
     "NullForAbsent .messages[].mode",
 ];
 
@@ -279,6 +280,7 @@ fn every_captured_request_reads_into_the_generated_type_and_writes_back_with_nul
             &[
                 "NullForAbsent .clientGroupRef",
                 "NullForAbsent .messages[].attachments",
+                "NullForAbsent .messages[].interrupted",
                 "NullForAbsent .messages[].mode",
                 "NullForAbsent .sessionId",
             ],

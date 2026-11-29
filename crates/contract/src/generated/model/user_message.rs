@@ -20,6 +20,8 @@ pub struct UserMessage {
     pub mode: Option<String>,
     #[serde(rename = "attachments")]
     pub attachments: Option<Vec<Attachment>>,
+    #[serde(rename = "interrupted")]
+    pub interrupted: Option<bool>,
 }
 impl UserMessage {
     pub fn validate(&self) -> Vec<String> {

@@ -24,6 +24,16 @@ describe("mergeServerMessages", () => {
     ]);
   });
 
+  it("labels an interrupted user message answered, so no reply is awaited for it after a reload", () => {
+    const stopped: Message = { messageId: "u1", authoredAt: "2026-09-23T09:00:00Z", text: "hi", role: "user", interrupted: true };
+
+    const merged = mergeServerMessages([], [stopped]);
+
+    expect(merged).toEqual([{ ...stopped, status: "answered" }]);
+    expect(replyInProgress(merged, { kind: "reachable", at: "09:00" })).toBe(false);
+    expect(awaitingReply(merged)).toBe(false);
+  });
+
   it("labels a user message stored, not answered, before any assistant message names it", () => {
     const userMessage: Message = { messageId: "u1", authoredAt: "2026-09-23T09:00:00Z", text: "hi", role: "user" };
 

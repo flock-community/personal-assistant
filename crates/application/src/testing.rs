@@ -553,6 +553,20 @@ impl SessionRepository for InMemoryStore {
         Ok(())
     }
 
+    fn interrupt(&self, id: &SessionId, messages: &[MessageId]) -> Result<(), StoreError> {
+        self.with(|s| {
+            if let Some(session) = s.sessions.iter_mut().find(|session| &session.id == id) {
+                for message in messages {
+                    let user = session.messages.iter().any(|m| m.as_user().is_some_and(|u| u.id == *message));
+                    if user && !session.interrupted.contains(message) {
+                        session.interrupted.push(*message);
+                    }
+                }
+            }
+        });
+        Ok(())
+    }
+
     fn open_with_exchange(
         &self,
         session: &Session,

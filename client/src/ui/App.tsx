@@ -2541,6 +2541,10 @@ export function App() {
                       <Utterance
                         key={message.messageId}
                         message={message}
+                        interrupted={
+                          message.interrupted ||
+                          (failed?.failure === "CANCELLED" && failedIds.has(message.messageId))
+                        }
                         showMode={modeSwitched.has(message.messageId)}
                         catalog={modeCatalog}
                       />

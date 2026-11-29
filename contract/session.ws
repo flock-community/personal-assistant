@@ -34,14 +34,15 @@ type Attachment {
   kind: AttachmentKind
 }
 
-/* messageId is minted by the client (the capture id of ADR 0010) and is the idempotency key; a repeated messageId is acknowledged again and stored once. mode: the id of the mode the user sent this message in (ADR 0042, ADR 0043): a built-in code such as PLAN, or the id of a mode the user added. Absent, or a mode the catalog does not know, means the default for a new session; never refused. The backend always returns it. */
+/* messageId is minted by the client (the capture id of ADR 0010) and is the idempotency key; a repeated messageId is acknowledged again and stored once. mode: the id of the mode the user sent this message in (ADR 0042, ADR 0043): a built-in code such as PLAN, or the id of a mode the user added. Absent, or a mode the catalog does not know, means the default for a new session; never refused. The backend always returns it. interrupted: the user stopped the reply to this message with CancelReply before it was stored; the message stays unanswered and the model is told on the next turn. Only the backend sets it; ignored in SendMessages. */
 type UserMessage {
   role: Role,
   messageId: MessageId,
   authoredAt: Instant,
   text: String,
   mode: String?,
-  attachments: Attachment[]?
+  attachments: Attachment[]?,
+  interrupted: Boolean?
 }
 
 /* An earlier Fact that was in the model input for a reply. validFrom is when the Fact became true. */
@@ -233,9 +234,9 @@ endpoint RetryReply POST RetryRequest /sessions/{id: SessionId}/retry -> {
   409 -> Problem
 }
 
-/* The user stops the reply being written in the Session: the model call ends, nothing of the turn is stored, and the
-   ReplyStream says FAILED with failure CANCELLED. A batch queued behind it is not answered either. Nothing running is
-   fine. */
+/* The user stops the reply being written in the Session: the model call ends, no reply is stored, the Messages it
+   answered are marked interrupted, and the ReplyStream says FAILED with failure CANCELLED. A batch queued behind it
+   is not answered either and is marked interrupted too. Nothing running is fine. */
 endpoint CancelReply POST /sessions/{id: SessionId}/cancel -> {
   204 -> Unit
 }

@@ -2734,6 +2734,7 @@ mod wirespec_wire {
                 text: "hi".into(),
                 mode: None,
                 attachments,
+                interrupted: None,
             }],
         }
     }

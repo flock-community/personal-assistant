@@ -216,6 +216,9 @@ pub trait SessionRepository: Send + Sync {
         exchanges: &[ToolExchange],
     ) -> Result<(), StoreError>;
 
+    /// Records that the user stopped the reply to these user Messages of the Session (PER-192). They stay unanswered.
+    fn interrupt(&self, id: &SessionId, messages: &[MessageId]) -> Result<(), StoreError>;
+
     /// Stores a new Session with its opening Message and one exchange on it, in one write: a mail the user attached
     /// with Discuss in chat (ADR 0058). No Extraction is recorded as pending.
     fn open_with_exchange(

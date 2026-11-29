@@ -32,7 +32,10 @@ export function mergeServerMessages(current: LocalMessage[], serverMessages: Mes
     .reduce((latest, message) => (message.authoredAt > latest ? message.authoredAt : latest), "");
   const merged = serverMessages.map((message) => {
     const status: Status =
-      message.role === "assistant" || answeredIds.has(message.messageId) || message.authoredAt <= lastAnswered
+      message.role === "assistant" ||
+      message.interrupted ||
+      answeredIds.has(message.messageId) ||
+      message.authoredAt <= lastAnswered
         ? "answered"
         : "stored";
     return toLocalMessage(message, status);
