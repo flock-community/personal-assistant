@@ -1,4 +1,4 @@
-import { BackendRejected, type MailAssist, type MailLabel, type MailListing, type MailSummary, type MailVerdict } from "../capture/port";
+import { BackendRejected, type MailAssist, type MailLabel, type MailListing, type MailMessage, type MailSummary, type MailVerdict } from "../capture/port";
 
 export interface Sender {
   name: string;
@@ -154,6 +154,13 @@ export function senderCheck(verdict: MailVerdict): string {
   return `Sender check: DMARC ${verdict.auth}${verdict.authDomain ? ` (${verdict.authDomain})` : ""}`;
 }
 
+export const NOT_PROPOSED = "No act is proposed: the check flagged this mail.";
+
+/** The verdict flags the mail for spam or phishing or for assistant instructions: no act is proposed (ADR 0066). */
+export function flagsMail(verdict: MailVerdict): boolean {
+  return verdict.spamOrPhishing || verdict.assistantInstructions;
+}
+
 /** A failed mail-assist call in words. `retry` is false where asking again gives the same answer. */
 export function assistFailure(error: unknown): { text: string; retry: boolean } {
   if (!(error instanceof BackendRejected)) return { text: "Backend unreachable.", retry: true };
@@ -166,6 +173,8 @@ export function assistFailure(error: unknown): { text: string; retry: boolean } 
       return { text: "This mail is too long for the model.", retry: false };
     case "mail-assist-off":
       return { text: "Mail assist is switched off under Features.", retry: false };
+    case "mail-flagged":
+      return { text: NOT_PROPOSED, retry: false };
     default:
       return { text: error.message, retry: true };
   }
@@ -182,4 +191,23 @@ export function unchanged(shown: MailSummary[], fresh: MailListing): boolean {
     fresh.messages.every((hit, index) => shown[index]?.id === hit.id) &&
     (fresh.next !== undefined || shown.length === fresh.messages.length)
   );
+}
+
+/** The list without the mail, and the index it had; -1 when it was not in the list. */
+export function withoutMail(messages: MailSummary[], id: string): { messages: MailSummary[]; at: number } {
+  const at = messages.findIndex((hit) => hit.id === id);
+  return { messages: at < 0 ? messages : messages.filter((hit) => hit.id !== id), at };
+}
+
+/** The list with the mail at `at`, or at the top when `at` is -1. A mail already in the list stays where it is. */
+export function withMail(messages: MailSummary[], mail: MailSummary, at: number): MailSummary[] {
+  if (messages.some((hit) => hit.id === mail.id)) return messages;
+  const index = at < 0 ? 0 : Math.min(at, messages.length);
+  return [...messages.slice(0, index), mail, ...messages.slice(index)];
+}
+
+/** A list entry for a mail that was opened outside the list it goes back to. */
+export function summaryOf(message: MailMessage): MailSummary {
+  const { id, from, subject, date } = message;
+  return { id, from, subject, date, snippet: message.body.replace(/\s+/g, " ").trim().slice(0, 90) };
 }

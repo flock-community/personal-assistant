@@ -1617,6 +1617,8 @@ mod tests {
             date: "Tue, 10 Nov 2026 09:12:00 +0100".into(),
             body: body.into(),
             truncated: false,
+            in_inbox: true,
+            archived: false,
         }
     }
 
@@ -1763,6 +1765,7 @@ mod tests {
                     body: "Thursday works.".into(),
                     kept_until: Stamp { value: "2026-11-25T12:00:00Z".into() },
                 }),
+                proposal: None,
             }),
         });
         let text = reader_text(&app);

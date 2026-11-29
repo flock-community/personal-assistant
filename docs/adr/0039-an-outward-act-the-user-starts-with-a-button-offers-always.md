@@ -1,6 +1,8 @@
 # An Outward Act the user starts with a button offers "always"
 
 Amended by ADR 0049: a change the model makes to a Linked Task offers "always".
+Amended by ADR 0066: the first button acts, archive and its undo, offer "once", "always" and "deny", never "this
+Session", and "once" and "deny" only for a flagged or unchecked mail; a button's "always" never covers the model.
 
 Amends ADR 0020 and ADR 0022.
 

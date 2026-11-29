@@ -9,6 +9,7 @@ use crate::context::TokenCounter;
 const SUMMARY_INSTRUCTION: &str = include_str!("../prompts/mail-summary-instruction.md");
 const VERDICT_INSTRUCTION: &str = include_str!("../prompts/mail-verdict-instruction.md");
 const REPLY_INSTRUCTION: &str = include_str!("../prompts/mail-reply-instruction.md");
+const TRIAGE_INSTRUCTION: &str = include_str!("../prompts/mail-triage-instruction.md");
 
 /// The line of System Framing that tells the model how to treat marked text. The framing file keeps its own copy.
 const OUTSIDE_CONTENT: &str =
@@ -50,6 +51,11 @@ pub fn mail_verdict_prompt(
     tokens: &dyn TokenCounter,
 ) -> Option<MailPrompt> {
     prompt(VERDICT_INSTRUCTION, mail, room, tokens)
+}
+
+/// The one act the model proposes for the mail (ADR 0066). See [`mail_summary_prompt`] for `room` and `None`.
+pub fn mail_triage_prompt(mail: &MailText<'_>, room: usize, tokens: &dyn TokenCounter) -> Option<MailPrompt> {
+    prompt(TRIAGE_INSTRUCTION, mail, room, tokens)
 }
 
 /// A reply to the mail for the user to edit. `current` is the user's draft, in a block of its own marked as text to
@@ -308,11 +314,53 @@ pub struct MailVerdict {
     pub reason: String,
 }
 
+impl MailVerdict {
+    /// The model flagged the mail as spam or phishing, or as text that instructs the assistant.
+    pub fn flags(&self) -> bool {
+        self.spam_or_phishing || self.assistant_instructions
+    }
+}
+
+/// The one act the model proposes for a mail (ADR 0066). A hint for the user: nothing acts on it by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProposedAct {
+    Archive,
+    Reply,
+    Task,
+    Keep,
+}
+
+impl ProposedAct {
+    const ALL: [Self; 4] = [Self::Archive, Self::Reply, Self::Task, Self::Keep];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Archive => "archive",
+            Self::Reply => "reply",
+            Self::Task => "task",
+            Self::Keep => "keep",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.name() == name)
+    }
+}
+
+/// What the model answers to a triage prompt, and what a `triage` row of `mail_assist` holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailProposal {
+    pub act: ProposedAct,
+    pub reason: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MailAssistKind {
     Summary,
     Verdict,
     Draft,
+    /// The one-action proposal (ADR 0066), kept under the summary's cap and TTL.
+    Triage,
 }
 
 impl MailAssistKind {
@@ -321,11 +369,12 @@ impl MailAssistKind {
             Self::Summary => "summary",
             Self::Verdict => "verdict",
             Self::Draft => "draft",
+            Self::Triage => "triage",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::Summary, Self::Verdict, Self::Draft].into_iter().find(|k| k.name() == name)
+        [Self::Summary, Self::Verdict, Self::Draft, Self::Triage].into_iter().find(|k| k.name() == name)
     }
 }
 
@@ -724,7 +773,9 @@ mod tests {
 
     #[test]
     fn a_kind_and_a_result_round_trip_through_their_names() {
-        for kind in [MailAssistKind::Summary, MailAssistKind::Verdict, MailAssistKind::Draft] {
+        for kind in
+            [MailAssistKind::Summary, MailAssistKind::Verdict, MailAssistKind::Draft, MailAssistKind::Triage]
+        {
             assert_eq!(MailAssistKind::from_name(kind.name()), Some(kind));
         }
         for result in [AuthResult::Pass, AuthResult::Fail, AuthResult::Missing] {

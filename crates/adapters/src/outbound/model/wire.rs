@@ -8,7 +8,7 @@ use pa_application::port::outbound::ModelError;
 use pa_domain::attachment::AttachmentKind;
 use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
-use pa_domain::mail::VerdictReply;
+use pa_domain::mail::{MailProposal, ProposedAct, VerdictReply};
 use pa_domain::round::BriefReply;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -179,6 +179,10 @@ impl<'a> ChatCompletionRequest<'a> {
         Self { response_format: Some(verdict_format()), ..self }
     }
 
+    pub fn with_proposal_format(self) -> Self {
+        Self { response_format: Some(proposal_format()), ..self }
+    }
+
     pub fn with_round_format(self) -> Self {
         Self { response_format: Some(round_format()), ..self }
     }
@@ -210,6 +214,21 @@ pub(super) fn verdict_format() -> Value {
                 ("reason", json!({ "type": "string" })),
                 ("spamOrPhishing", json!({ "type": "boolean" })),
                 ("assistantInstructions", json!({ "type": "boolean" })),
+            ]),
+        },
+    })
+}
+
+/// The reason comes before the act it supports: field order is generation order.
+pub(super) fn proposal_format() -> Value {
+    json!({
+        "type": "json_schema",
+        "json_schema": {
+            "name": "mail_proposal",
+            "strict": true,
+            "schema": object(&[
+                ("reason", json!({ "type": "string" })),
+                ("act", json!({ "type": "string", "enum": ["archive", "reply", "task", "keep"] })),
             ]),
         },
     })
@@ -550,6 +569,21 @@ pub(super) fn parse_verdict(content: &str) -> Result<VerdictReply, ModelError> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ProposalDto {
+    reason: String,
+    act: String,
+}
+
+/// Both fields are required, the act is one of the four, and nothing may follow the object. The error text is fixed:
+/// the content is the model's output about someone's mail.
+pub(super) fn parse_proposal(content: &str) -> Result<MailProposal, ModelError> {
+    let refused = || ModelError::Failed("the model's proposal does not parse".into());
+    let dto: ProposalDto = serde_json::from_str(content).map_err(|_| refused())?;
+    Ok(MailProposal { act: ProposedAct::from_name(&dto.act).ok_or_else(refused)?, reason: dto.reason })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BriefDto {
     brief: String,
 }
@@ -631,6 +665,20 @@ mod tests {
         let order = required(&verdict_format()["json_schema"]["schema"]);
         assert!(position(&order, "reason") < position(&order, "spamOrPhishing"));
         assert!(position(&order, "reason") < position(&order, "assistantInstructions"));
+    }
+
+    #[test]
+    fn the_reason_precedes_the_act_in_the_proposal_schema_and_a_proposal_parses_only_with_one_of_the_four_acts()
+     {
+        let order = required(&proposal_format()["json_schema"]["schema"]);
+        assert!(position(&order, "reason") < position(&order, "act"));
+        let parsed = parse_proposal(r#"{"reason":"A receipt.","act":"archive"}"#).unwrap();
+        assert_eq!((parsed.act, parsed.reason.as_str()), (ProposedAct::Archive, "A receipt."));
+        for refused in
+            [r#"{"reason":"x","act":"delete"}"#, r#"{"reason":"x"}"#, r#"{"reason":"x","act":"keep","y":1}"#]
+        {
+            assert!(parse_proposal(refused).is_err(), "{refused}");
+        }
     }
 
     #[test]

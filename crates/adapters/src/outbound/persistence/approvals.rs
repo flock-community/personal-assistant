@@ -1,8 +1,8 @@
 use chrono::{DateTime, Utc};
 use pa_application::port::outbound::{ApprovalStore, DisclosureStore, StoreError};
 use pa_domain::connector::{
-    ApprovalChoice, ApprovalStatus, Disclosure, PendingApproval, StandingApproval, ToolCall, ToolExchange,
-    ToolKind,
+    ApprovalChoice, ApprovalOrigin, ApprovalStatus, Disclosure, PendingApproval, StandingApproval, ToolCall,
+    ToolExchange, ToolKind,
 };
 use pa_domain::model::{ApprovalId, DisclosureId, MessageId, SessionId};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -91,6 +91,8 @@ fn to_approval(row: &Row<'_>) -> rusqlite::Result<PendingApproval> {
     })
 }
 
+const STANDING_COLUMNS: &str = "id, connector, tool, session_id, granted_at, origin";
+
 fn to_standing(row: &Row<'_>) -> rusqlite::Result<StandingApproval> {
     Ok(StandingApproval {
         id: ApprovalId(row.get::<_, Id>(0)?.0),
@@ -98,6 +100,8 @@ fn to_standing(row: &Row<'_>) -> rusqlite::Result<StandingApproval> {
         tool: row.get(2)?,
         session_id: row.get::<_, Option<String>>(3)?.map(SessionId),
         granted_at: decode_instant(row.get(4)?),
+        origin: ApprovalOrigin::parse(&row.get::<_, String>(5)?)
+            .ok_or_else(|| invalid(5, "unknown origin"))?,
     })
 }
 
@@ -117,11 +121,14 @@ fn standing_in(
     connector: &str,
     tool: &str,
     session_id: Option<&SessionId>,
+    origin: ApprovalOrigin,
 ) -> rusqlite::Result<Option<StandingApproval>> {
     c.query_row(
-        "SELECT id, connector, tool, session_id, granted_at FROM standing_approvals
-         WHERE connector = ?1 AND tool = ?2 AND COALESCE(session_id, '') = ?3",
-        params![connector, tool, session_id.map_or("", |s| s.0.as_str())],
+        &format!(
+            "SELECT {STANDING_COLUMNS} FROM standing_approvals
+             WHERE connector = ?1 AND tool = ?2 AND COALESCE(session_id, '') = ?3 AND origin = ?4"
+        ),
+        params![connector, tool, session_id.map_or("", |s| s.0.as_str()), origin.name()],
         to_standing,
     )
     .optional()
@@ -326,17 +333,18 @@ impl ApprovalStore for SqliteStore {
     fn grant(&self, approval: &StandingApproval) -> Result<StandingApproval, StoreError> {
         self.atomic(|c| {
             c.execute(
-                "INSERT OR IGNORE INTO standing_approvals (id, connector, tool, session_id, granted_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT OR IGNORE INTO standing_approvals (id, connector, tool, session_id, granted_at, origin)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     Id(approval.id.0),
                     approval.connector,
                     approval.tool,
                     approval.session_id.as_ref().map(|s| &s.0),
-                    encode_instant(approval.granted_at)
+                    encode_instant(approval.granted_at),
+                    approval.origin.name()
                 ],
             )?;
-            standing_in(c, &approval.connector, &approval.tool, approval.session_id.as_ref())?
+            standing_in(c, &approval.connector, &approval.tool, approval.session_id.as_ref(), approval.origin)?
                 .ok_or(rusqlite::Error::QueryReturnedNoRows)
         })
     }
@@ -347,18 +355,22 @@ impl ApprovalStore for SqliteStore {
         tool: &str,
         session_id: &SessionId,
     ) -> Result<Option<StandingApproval>, StoreError> {
-        self.with(|c| match standing_in(c, connector, tool, None)? {
+        let model = ApprovalOrigin::Model;
+        self.with(|c| match standing_in(c, connector, tool, None, model)? {
             Some(always) => Ok(Some(always)),
-            None => standing_in(c, connector, tool, Some(session_id)),
+            None => standing_in(c, connector, tool, Some(session_id), model),
         })
+    }
+
+    fn button_always(&self, connector: &str, tool: &str) -> Result<Option<StandingApproval>, StoreError> {
+        self.with(|c| standing_in(c, connector, tool, None, ApprovalOrigin::Button))
     }
 
     fn standing_always(&self) -> Result<Vec<StandingApproval>, StoreError> {
         self.with(|c| {
-            c.prepare(
-                "SELECT id, connector, tool, session_id, granted_at FROM standing_approvals
-                 WHERE session_id IS NULL ORDER BY rowid",
-            )?
+            c.prepare(&format!(
+                "SELECT {STANDING_COLUMNS} FROM standing_approvals WHERE session_id IS NULL ORDER BY rowid"
+            ))?
             .query_map([], to_standing)?
             .collect()
         })
@@ -368,8 +380,7 @@ impl ApprovalStore for SqliteStore {
         self.atomic(|c| {
             let standing = c
                 .query_row(
-                    "SELECT id, connector, tool, session_id, granted_at FROM standing_approvals
-                     WHERE id = ?1 AND session_id IS NULL",
+                    &format!("SELECT {STANDING_COLUMNS} FROM standing_approvals WHERE id = ?1 AND session_id IS NULL"),
                     [Id(id.0)],
                     to_standing,
                 )

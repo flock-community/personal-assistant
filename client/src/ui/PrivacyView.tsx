@@ -34,13 +34,13 @@ export function PrivacyView({
           {standing.map((approval) => (
             <li key={approval.standingId} className="record flex flex-wrap items-center gap-3">
               <span className="min-w-0 flex-1 break-words">
-                {approval.connector} · {approval.tool}
+                {approval.connector} · {approval.tool} · {approval.origin === "BUTTON" ? "Mail tab button" : "Assistant"}
                 <span className="block font-mono text-xs text-muted">Granted {approval.grantedAt.slice(0, 10)}. Applies to any arguments.</span>
               </span>
               <button
                 type="button"
                 onClick={() => onRevoke(approval.standingId)}
-                aria-label={`Revoke ${approval.connector} ${approval.tool}`}
+                aria-label={`Revoke ${approval.connector} ${approval.tool} for ${approval.origin === "BUTTON" ? "the Mail tab button" : "the assistant"}`}
                 className="hud-button hud-button-warn"
               >
                 Revoke

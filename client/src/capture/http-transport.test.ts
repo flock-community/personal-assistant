@@ -285,6 +285,29 @@ describe("httpTransport", () => {
     expect(await httpTransport().getMail("gone")).toBeUndefined();
   });
 
+  it("archives and moves a mail back with POST /mail/{id}/archive and /unarchive, sends the choice, and rejects a Problem", async () => {
+    const outcome = { status: "APPROVAL_NEEDED", connector: "gmail", tool: "archive_message", arguments: '{"message_id":"m1"}', offered: ["ONCE", "DENY"], alwaysWithheld: "UNCHECKED" };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(outcome), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...outcome, status: "DONE", tool: "unarchive_message", alwaysWithheld: null }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "mail-act-failed", description: "The change may have been made" }), { status: 424 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ act: "ARCHIVE", reason: "A receipt." }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "mail-act-refused", description: "Nothing was changed" }), { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().archiveMail("m1")).toEqual(outcome);
+    expect(fetchMock.mock.calls[0]![0]).toBe("/mail/m1/archive");
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({});
+    expect((await httpTransport().unarchiveMail("m1", "ONCE")).alwaysWithheld).toBeUndefined();
+    expect(fetchMock.mock.calls[1]![0]).toBe("/mail/m1/unarchive");
+    expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toEqual({ choice: "ONCE" });
+    await expect(httpTransport().archiveMail("m1", "ONCE")).rejects.toMatchObject({ code: "mail-act-failed" });
+    expect(await httpTransport().proposeMailAct("m1")).toEqual({ act: "ARCHIVE", reason: "A receipt." });
+    expect(fetchMock.mock.calls[3]![0]).toBe("/mail/m1/proposal");
+    await expect(httpTransport().unarchiveMail("m1", "ONCE")).rejects.toMatchObject({ code: "mail-act-refused" });
+  });
+
   it("switches the model with PUT /models/current and returns the new list", async () => {
     const fetchMock = vi
       .fn()

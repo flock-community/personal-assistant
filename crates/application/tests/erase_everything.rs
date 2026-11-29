@@ -42,6 +42,7 @@ fn standing(tool: &str, session_id: Option<pa_domain::model::SessionId>) -> Stan
         connector: "gmail".into(),
         tool: tool.into(),
         session_id,
+        origin: pa_domain::connector::ApprovalOrigin::Model,
         granted_at: "2026-09-20T08:00:00Z".parse().unwrap(),
     }
 }

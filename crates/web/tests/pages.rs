@@ -290,6 +290,33 @@ mod connectors_and_settings {
         );
     }
 
+    /// ADR 0066: an Always given to the Mail tab button and one given to the assistant are told apart.
+    #[tokio::test]
+    async fn the_settings_say_which_always_is_for_the_mail_tab_button_and_which_for_the_assistant() {
+        use pa_domain::connector::{ApprovalOrigin, StandingApproval};
+        let web = web();
+        for (tool, origin) in [("archive_message", ApprovalOrigin::Button), ("label", ApprovalOrigin::Model)]
+        {
+            pa_application::port::outbound::ApprovalStore::grant(
+                &*web.fakes.store,
+                &StandingApproval {
+                    id: pa_domain::model::ApprovalId::mint(),
+                    connector: "gmail".into(),
+                    tool: tool.into(),
+                    session_id: None,
+                    origin,
+                    granted_at: chrono::Utc::now(),
+                },
+            )
+            .unwrap();
+        }
+
+        let page = web.get("/settings").await.body;
+
+        assert!(page.contains("gmail archive_message · Mail tab button · since"), "{page}");
+        assert!(page.contains("gmail label · Assistant · since"), "{page}");
+    }
+
     #[tokio::test]
     async fn the_settings_rename_the_assistant_and_every_page_shows_the_name() {
         let web = web();

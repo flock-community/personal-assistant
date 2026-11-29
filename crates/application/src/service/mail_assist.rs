@@ -7,9 +7,9 @@ use async_trait::async_trait;
 use pa_domain::connector::{ToolCall, ToolExchange};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
-    AuthResult, MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailPrompt, MailRunOutcome,
-    MailText, MailVerdict, discussed_mail, mail_auth, mail_reply_prompt, mail_summary_prompt,
-    mail_verdict_prompt, without_subject_line,
+    AuthResult, MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailPrompt, MailProposal,
+    MailRunOutcome, MailText, MailVerdict, ProposedAct, discussed_mail, mail_auth, mail_reply_prompt,
+    mail_summary_prompt, mail_triage_prompt, mail_verdict_prompt, without_subject_line,
 };
 use pa_domain::model::{AssistantMessage, MessageId, Session, SessionId};
 use serde_json::{Value, json};
@@ -93,13 +93,25 @@ fn verdict_body(verdict: &MailVerdict) -> String {
     .to_string()
 }
 
-fn parse_verdict(body: &str) -> Option<MailVerdict> {
+pub(crate) fn parse_verdict(body: &str) -> Option<MailVerdict> {
     let stored: Value = serde_json::from_str(body).ok()?;
     Some(MailVerdict {
         spam_or_phishing: stored.get("spamOrPhishing")?.as_bool()?,
         assistant_instructions: stored.get("assistantInstructions")?.as_bool()?,
         auth: AuthResult::from_name(stored.get("auth")?.as_str()?)?,
         auth_domain: stored.get("authDomain").and_then(Value::as_str).map(str::to_string),
+        reason: stored.get("reason")?.as_str()?.to_string(),
+    })
+}
+
+fn proposal_body(proposal: &MailProposal) -> String {
+    json!({ "act": proposal.act.name(), "reason": proposal.reason }).to_string()
+}
+
+fn parse_proposal(body: &str) -> Option<MailProposal> {
+    let stored: Value = serde_json::from_str(body).ok()?;
+    Some(MailProposal {
+        act: ProposedAct::from_name(stored.get("act")?.as_str()?)?,
         reason: stored.get("reason")?.as_str()?.to_string(),
     })
 }
@@ -157,6 +169,10 @@ impl MailAssistService {
     /// Deletes every row of the mail. A plain delete, not an Erase.
     pub fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError> {
         self.store.delete_for_mail(mail_id)
+    }
+
+    fn stored_proposal(&self, mail_id: &str) -> Result<Option<MailProposal>, MailAssistError> {
+        Ok(self.store.find(mail_id, MailAssistKind::Triage)?.and_then(|row| parse_proposal(&row.body)))
     }
 
     fn stored_verdict(&self, mail_id: &str) -> Result<Option<MailVerdict>, MailAssistError> {
@@ -271,10 +287,12 @@ impl MailAssistService {
         }
         let (mut deleted, mut blanked) = (0, 0);
         let swept = (|| -> Result<(), StoreError> {
+            // A proposal is kept under the summary's cap and TTL (ADR 0066).
             for (row_kind, limit) in [
                 (MailAssistKind::Summary, settings.summary),
                 (MailAssistKind::Verdict, settings.verdict),
                 (MailAssistKind::Draft, settings.draft),
+                (MailAssistKind::Triage, settings.summary),
             ] {
                 deleted += self
                     .store
@@ -452,13 +470,20 @@ impl MailAssistService {
 #[async_trait]
 impl MailAssist for MailAssistService {
     async fn stored(&self, mail_id: &str) -> Result<StoredAssist, MailAssistError> {
+        let verdict = self.stored_verdict(mail_id)?;
+        // Decision #31: a proposal is shown only beside a verdict that does not flag the mail.
+        let proposal = match &verdict {
+            Some(verdict) if !verdict.flags() => self.stored_proposal(mail_id)?,
+            _ => None,
+        };
         Ok(StoredAssist {
             summary: self.store.find(mail_id, MailAssistKind::Summary)?.map(|row| row.body),
-            verdict: self.stored_verdict(mail_id)?,
+            verdict,
             draft: self
                 .store
                 .find(mail_id, MailAssistKind::Draft)?
                 .map(|row| MailDraft { kept_until: self.kept_until(&row), body: row.body }),
+            proposal,
         })
     }
 
@@ -482,6 +507,42 @@ impl MailAssist for MailAssistService {
             Some(mail) => self.write_verdict(&mail, MailAssistOrigin::User).await.map(Some),
             None => Ok(None),
         }
+    }
+
+    /// The rule of the Run (decision #31): no proposal for a mail the verdict flags, and a mail without a stored verdict
+    /// is checked first, also when a proposal is stored.
+    async fn propose(&self, mail_id: &str) -> Result<Option<MailProposal>, MailAssistError> {
+        let mut read = None;
+        let verdict = match self.stored_verdict(mail_id)? {
+            Some(verdict) => verdict,
+            None => {
+                self.switched_on()?;
+                let Some(mail) = self.read(mail_id).await? else { return Ok(None) };
+                let verdict = self.write_verdict(&mail, MailAssistOrigin::User).await?;
+                read = Some(mail);
+                verdict
+            }
+        };
+        if verdict.flags() {
+            return Err(MailAssistError::Flagged);
+        }
+        if let Some(stored) = self.stored_proposal(mail_id)? {
+            return Ok(Some(stored));
+        }
+        self.switched_on()?;
+        let mail = match read {
+            Some(mail) => mail,
+            None => match self.read(mail_id).await? {
+                Some(mail) => mail,
+                None => return Ok(None),
+            },
+        };
+        let prompt =
+            prompt_of(&mail, &self.settings, |text, room| mail_triage_prompt(text, room, &*self.tokens))?;
+        let proposal =
+            self.model.propose_mail_act(&prompt).await.map_err(|_| MailAssistUnavailable::Model)?;
+        self.keep(&mail, MailAssistKind::Triage, proposal_body(&proposal), MailAssistOrigin::User).await?;
+        Ok(Some(proposal))
     }
 
     async fn draft_revision(

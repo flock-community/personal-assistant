@@ -2003,7 +2003,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 32);
+        assert_eq!(versions, 33);
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.
@@ -2238,6 +2238,105 @@ mod migrations {
         };
         store.log_run(&run).unwrap();
         assert_eq!(store.run_log().unwrap(), [run]);
+    }
+
+    /// Every row of `table` with every column the table has, by rowid, as text.
+    fn rows(raw: &Connection, table: &str, columns: &[String]) -> Vec<Vec<Option<String>>> {
+        let sql = format!("SELECT {} FROM {table} ORDER BY rowid", columns.join(", "));
+        let mut statement = raw.prepare(&sql).unwrap();
+        statement
+            .query_map([], |row| {
+                (0..columns.len())
+                    .map(|i| {
+                        row.get::<_, rusqlite::types::Value>(i).map(|value| match value {
+                            rusqlite::types::Value::Null => None,
+                            rusqlite::types::Value::Integer(n) => Some(n.to_string()),
+                            rusqlite::types::Value::Text(t) => Some(t),
+                            other => Some(format!("{other:?}")),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    fn columns(raw: &Connection, table: &str) -> Vec<String> {
+        let mut statement = raw.prepare(&format!("PRAGMA table_info({table})")).unwrap();
+        statement.query_map([], |row| row.get::<_, String>(1)).unwrap().collect::<Result<_, _>>().unwrap()
+    }
+
+    /// ADR 0066: V33 gives each standing Approval an origin, `model` for every grant made before, and lets
+    /// `mail_assist` hold a proposal. The rebuild of `mail_assist` keeps every column of V32, `origin` included, and
+    /// every value.
+    #[test]
+    fn v33_keeps_every_mail_assist_row_and_column_and_makes_the_old_grants_model_grants() {
+        use pa_application::port::outbound::{ApprovalStore, MailAssistStore};
+        use pa_domain::connector::ApprovalOrigin;
+        use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin};
+        let (_dir, path, raw) = database_at(32);
+        raw.execute_batch(
+            "INSERT INTO mail_assist (mail_id, thread_id, kind, body, model, created_at, updated_at, origin) VALUES
+                 ('m1', 't1', 'summary', 'Sum', 'qwen', 10, 20, 'prefetch'),
+                 ('m1', 't1', 'verdict', '{\"v\":1}', NULL, 11, 21, 'user'),
+                 ('m2', 't2', 'draft', 'Dear', NULL, 12, 22, NULL);
+             INSERT INTO mail_assist_runs (task, ran_at) VALUES ('sweep', 5);
+             INSERT INTO sessions (id, opened_at) VALUES ('s1', 0);
+             INSERT INTO standing_approvals (id, connector, tool, session_id, granted_at) VALUES
+                 ('00000000-0000-4000-8000-0000000000b1', 'gmail', 'search_messages', NULL, 1),
+                 ('00000000-0000-4000-8000-0000000000b2', 'gmail', 'modify_labels', 's1', 2);",
+        )
+        .unwrap();
+        let before_columns = columns(&raw, "mail_assist");
+        let before = rows(&raw, "mail_assist", &before_columns);
+        let grants_before = rows(&raw, "standing_approvals", &columns(&raw, "standing_approvals"));
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let raw = Connection::open(&path).unwrap();
+        let after_columns = columns(&raw, "mail_assist");
+        assert_eq!(after_columns, before_columns, "no column of V32 is lost or moved");
+        assert!(before_columns.contains(&"origin".to_string()));
+        assert_eq!(rows(&raw, "mail_assist", &before_columns), before);
+        let grant_columns = columns(&raw, "standing_approvals");
+        assert_eq!(grant_columns.last().map(String::as_str), Some("origin"));
+        let grants_after = rows(&raw, "standing_approvals", &grant_columns);
+        assert_eq!(
+            grants_after.iter().map(|row| row[..row.len() - 1].to_vec()).collect::<Vec<_>>(),
+            grants_before
+        );
+        assert!(grants_after.iter().all(|row| row.last().unwrap().as_deref() == Some("model")));
+        let indexes: Vec<String> = raw
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('mail_assist', 'standing_approvals') AND sql IS NOT NULL ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
+        let versions: i64 =
+            raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
+        assert_eq!(versions, 33);
+
+        let always = store.standing_always().unwrap();
+        assert_eq!(always.len(), 1);
+        assert_eq!(always[0].origin, ApprovalOrigin::Model);
+        let kept = MailAssistStore::find(&store, "m1", MailAssistKind::Summary).unwrap().unwrap();
+        assert_eq!((kept.model.as_deref(), kept.origin), (Some("qwen"), Some(MailAssistOrigin::Prefetch)));
+        let proposal = MailAssistEntry {
+            mail_id: "m2".into(),
+            thread_id: "t2".into(),
+            kind: MailAssistKind::Triage,
+            body: r#"{"act":"archive","reason":"Done."}"#.into(),
+            model: Some("qwen".into()),
+            origin: Some(MailAssistOrigin::User),
+            created_at: instant("2026-11-19T08:00:00Z"),
+            updated_at: instant("2026-11-19T08:00:00Z"),
+        };
+        MailAssistStore::save(&store, &proposal).unwrap();
+        assert_eq!(MailAssistStore::find(&store, "m2", MailAssistKind::Triage).unwrap(), Some(proposal));
     }
 
     #[test]

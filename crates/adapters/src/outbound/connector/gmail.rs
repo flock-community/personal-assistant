@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use async_trait::async_trait;
-use pa_application::port::outbound::{Connector, ConnectorError};
+use pa_application::port::outbound::{CONNECTOR_REFUSED, Connector, ConnectorError};
 use pa_domain::connector::{ApprovalChoice, ConnectorTool, ToolKind};
 use serde_json::Value;
 
@@ -11,8 +11,8 @@ const LOOKUP: [ApprovalChoice; 3] = [ApprovalChoice::Once, ApprovalChoice::Sessi
 const OUTWARD_ACT: [ApprovalChoice; 2] = [ApprovalChoice::Once, ApprovalChoice::Session];
 
 /// Gmail (ADR 0022). The tool list is fixed here and not read from the process: the process cannot offer the model a
-/// tool this adapter does not name. Three tools are Lookups. Applying and removing labels is the one Outward Act, and
-/// it does not offer Always (ADR 0020).
+/// tool this adapter does not name. Three tools are Lookups. Applying and removing labels, archive and its undo are
+/// the Outward Acts, and the model is never offered Always for them (ADR 0020, ADR 0066).
 pub struct GmailConnector {
     process: ConnectorProcess,
 }
@@ -79,6 +79,20 @@ impl Connector for GmailConnector {
                 ToolKind::OutwardAct,
                 &OUTWARD_ACT,
             ),
+            tool(
+                "archive_message",
+                "Archive one Gmail message: remove it from the inbox. It stays in All Mail. Changes nothing else.",
+                r#"{"type":"object","properties":{"message_id":{"type":"string","description":"Message id from search_messages"}},"required":["message_id"]}"#,
+                ToolKind::OutwardAct,
+                &OUTWARD_ACT,
+            ),
+            tool(
+                "unarchive_message",
+                "Move one archived Gmail message back to the inbox. Changes nothing else.",
+                r#"{"type":"object","properties":{"message_id":{"type":"string","description":"Message id from search_messages"}},"required":["message_id"]}"#,
+                ToolKind::OutwardAct,
+                &OUTWARD_ACT,
+            ),
         ]
     }
 
@@ -100,8 +114,23 @@ impl Connector for GmailConnector {
         );
         let result = result?;
         if result.is_error {
-            return Err(ConnectorError("The Connector reported an error".into()));
+            let text =
+                if refused(&result.text) { CONNECTOR_REFUSED } else { "The Connector reported an error" };
+            return Err(ConnectorError(text.into()));
         }
         Ok(result.text)
+    }
+}
+
+/// The Connector's error texts that mean Gmail changed nothing: a 4xx, or its own refusal before any request. Every
+/// other text, including one this list does not know, may follow a change. `tests/gmail_connector.rs` pins each text.
+fn refused(text: &str) -> bool {
+    match text.strip_prefix("Gmail answered HTTP ") {
+        Some(status) => status.starts_with('4'),
+        None => {
+            text == "message_id is not a Gmail message id"
+                || text == "the mail is in Trash, Spam or Drafts, not archived"
+                || (text.starts_with("Tool ") && text.ends_with(" not found"))
+        }
     }
 }

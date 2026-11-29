@@ -67,6 +67,7 @@ fn grant(session_id: Option<SessionId>, tool: &str) -> StandingApproval {
         connector: "gmail".into(),
         tool: tool.into(),
         session_id,
+        origin: pa_domain::connector::ApprovalOrigin::Model,
         granted_at: at("2026-09-25T06:00:00Z"),
     }
 }

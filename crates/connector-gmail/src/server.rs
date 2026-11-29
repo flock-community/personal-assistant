@@ -19,6 +19,8 @@ const SEARCH_MESSAGES: &str = "search_messages";
 const GET_MESSAGE: &str = "get_message";
 const LIST_LABELS: &str = "list_labels";
 const MODIFY_LABELS: &str = "modify_labels";
+const ARCHIVE_MESSAGE: &str = "archive_message";
+const UNARCHIVE_MESSAGE: &str = "unarchive_message";
 
 fn tools() -> Value {
     json!([
@@ -69,6 +71,24 @@ fn tools() -> Value {
                         "description": format!("Names of labels to remove, at most {MAX_LABEL_NAMES}")
                     }
                 },
+                "required": ["message_id"]
+            }
+        },
+        {
+            "name": ARCHIVE_MESSAGE,
+            "description": "Archive one Gmail message: remove it from the inbox. It stays in All Mail. Changes nothing else.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "message_id": { "type": "string", "description": "Message id from search_messages" } },
+                "required": ["message_id"]
+            }
+        },
+        {
+            "name": UNARCHIVE_MESSAGE,
+            "description": "Move one archived Gmail message back to the inbox. Changes nothing else.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "message_id": { "type": "string", "description": "Message id from search_messages" } },
                 "required": ["message_id"]
             }
         }
@@ -148,6 +168,8 @@ async fn call(gmail: &GmailApi, name: &str, arguments: &Value) -> Value {
         GET_MESSAGE => get_message(gmail, arguments).await,
         LIST_LABELS => to_json(gmail.list_labels().await),
         MODIFY_LABELS => modify_labels(gmail, arguments).await,
+        ARCHIVE_MESSAGE => inbox(gmail, arguments, false).await,
+        UNARCHIVE_MESSAGE => inbox(gmail, arguments, true).await,
         unknown => return text_result(format!("Tool {unknown} not found"), true),
     };
     eprintln!("tool={name} ok={} ms={}", outcome.is_ok(), started.elapsed().as_millis());
@@ -187,6 +209,16 @@ async fn modify_labels(gmail: &GmailApi, arguments: &Value) -> Result<String, Fa
     let add = string_list_argument(arguments, "add")?;
     let remove = string_list_argument(arguments, "remove")?;
     to_json(gmail.modify_labels(&message_id, &add, &remove).await)
+}
+
+/// Reads `message_id` only: any other argument is ignored.
+async fn inbox(gmail: &GmailApi, arguments: &Value, in_inbox: bool) -> Result<String, Failure> {
+    let message_id = string_argument(arguments, "message_id")?;
+    if in_inbox {
+        to_json(gmail.unarchive(&message_id).await)
+    } else {
+        to_json(gmail.archive(&message_id).await)
+    }
 }
 
 fn string_argument(arguments: &Value, name: &str) -> Result<String, Failure> {

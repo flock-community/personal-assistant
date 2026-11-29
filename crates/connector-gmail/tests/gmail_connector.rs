@@ -29,18 +29,30 @@ fn set(items: &[&str]) -> BTreeSet<String> {
 }
 
 #[tokio::test]
-async fn tools_list_is_exactly_the_four_allow_listed_tools() {
+async fn tools_list_is_exactly_the_six_allow_listed_tools() {
     let (_google, mut connector) = started().await;
 
     let tools = connector.list_tools().await;
 
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["search_messages", "get_message", "list_labels", "modify_labels"]);
+    assert_eq!(
+        names,
+        [
+            "search_messages",
+            "get_message",
+            "list_labels",
+            "modify_labels",
+            "archive_message",
+            "unarchive_message"
+        ]
+    );
     let required =
         |name: &str| tools.iter().find(|t| t["name"] == name).unwrap()["inputSchema"]["required"].clone();
     assert_eq!(required("modify_labels"), json!(["message_id"]));
     assert_eq!(required("search_messages"), json!(["query"]));
     assert_eq!(required("get_message"), json!(["id"]));
+    assert_eq!(required("archive_message"), json!(["message_id"]));
+    assert_eq!(required("unarchive_message"), json!(["message_id"]));
     connector.close().await;
 }
 
@@ -556,4 +568,136 @@ fn the_process_exits_on_a_base_url_that_is_not_https_without_repeating_it() {
     assert_eq!(output.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("GMAIL_API_BASE_URL") && !stderr.contains("secret-host"));
+}
+
+#[tokio::test]
+async fn get_message_says_whether_the_mail_is_in_the_inbox() {
+    let (google, mut connector) = started().await;
+    google.state().label_ids_of_mail.insert("m-html".into(), set(&["Label_1"]));
+
+    let inbox = connector.call("get_message", json!({ "id": "m-plain" })).await.json();
+    let archived = connector.call("get_message", json!({ "id": "m-html" })).await.json();
+
+    assert_eq!((inbox["in_inbox"].as_bool(), archived["in_inbox"].as_bool()), (Some(true), Some(false)));
+    assert_eq!((inbox["archived"].as_bool(), archived["archived"].as_bool()), (Some(false), Some(true)));
+    for label in ["TRASH", "SPAM", "DRAFT"] {
+        google.state().label_ids_of_mail.insert("m-html".into(), set(&[label]));
+        let elsewhere = connector.call("get_message", json!({ "id": "m-html" })).await.json();
+        assert_eq!(
+            (elsewhere["in_inbox"].as_bool(), elsewhere["archived"].as_bool()),
+            (Some(false), Some(false))
+        );
+    }
+    google.state().label_ids_of_mail.insert("m-html".into(), set(&["SENT"]));
+    let sent = connector.call("get_message", json!({ "id": "m-html" })).await.json();
+    assert_eq!((sent["in_inbox"].as_bool(), sent["archived"].as_bool()), (Some(false), Some(true)));
+    connector.close().await;
+}
+
+/// ADR 0066, decisions #30 and #33: Move to inbox is for archived mail only. A mail in Trash, Spam or Drafts is
+/// refused after the one read of its labels, and no POST reaches Gmail.
+#[tokio::test]
+async fn unarchive_message_refuses_a_mail_in_trash_spam_or_drafts_before_any_post() {
+    let (google, mut connector) = started().await;
+
+    for label in ["TRASH", "SPAM", "DRAFT"] {
+        google.state().label_ids_of_mail.insert("m-html".into(), set(&[label, "Label_1"]));
+
+        let result = connector.call("unarchive_message", json!({ "message_id": "m-html" })).await;
+
+        assert!(result.is_error, "{label}");
+        assert_eq!(result.text, "the mail is in Trash, Spam or Drafts, not archived", "{label}");
+        assert_eq!(google.state().label_ids_of_mail["m-html"], set(&[label, "Label_1"]));
+    }
+    assert!(google.modify_requests().await.is_empty());
+    connector.close().await;
+}
+
+/// ADR 0066, decision #33: a mail you sent to yourself has INBOX and SENT. Archive and its Undo both go through.
+#[tokio::test]
+async fn a_mail_sent_to_yourself_is_archived_and_put_back_with_undo() {
+    let (google, mut connector) = started().await;
+    google.state().label_ids_of_mail.insert("m-html".into(), set(&["INBOX", "SENT"]));
+
+    let archived = connector.call("archive_message", json!({ "message_id": "m-html" })).await;
+    assert!(!archived.is_error, "{}", archived.text);
+    assert_eq!(google.state().label_ids_of_mail["m-html"], set(&["SENT"]));
+    let undone = connector.call("unarchive_message", json!({ "message_id": "m-html" })).await;
+
+    assert!(!undone.is_error, "{}", undone.text);
+    assert_eq!(google.state().label_ids_of_mail["m-html"], set(&["INBOX", "SENT"]));
+    assert_eq!(google.modify_requests().await.len(), 2);
+    connector.close().await;
+}
+
+#[tokio::test]
+async fn archive_message_removes_inbox_only_with_one_post_to_the_modify_path_and_ignores_any_other_argument()
+{
+    let (google, mut connector) = started().await;
+
+    let result = connector
+        .call(
+            "archive_message",
+            json!({ "message_id": "m-plain", "add": ["TRASH"], "remove": ["UNREAD"], "label": "SPAM" }),
+        )
+        .await;
+
+    assert!(!result.is_error, "{}", result.text);
+    assert_eq!(result.json(), json!({ "id": "m-plain", "in_inbox": false }));
+    let modify = google.modify_requests().await;
+    assert_eq!(modify.len(), 1);
+    assert_eq!(modify[0].path, "/gmail/v1/users/me/messages/m-plain/modify");
+    let body: Value = serde_json::from_str(&modify[0].body).unwrap();
+    assert_eq!(body, json!({ "addLabelIds": [], "removeLabelIds": ["INBOX"] }));
+    assert_eq!(google.state().label_ids_of_mail["m-plain"], set(&["UNREAD"]));
+    connector.close().await;
+}
+
+#[tokio::test]
+async fn unarchive_message_adds_inbox_only_with_one_post_to_the_modify_path() {
+    let (google, mut connector) = started().await;
+    google.state().label_ids_of_mail.insert("m-html".into(), set(&["Label_1"]));
+
+    let result =
+        connector.call("unarchive_message", json!({ "message_id": "m-html", "add": ["SENT"] })).await;
+
+    assert!(!result.is_error, "{}", result.text);
+    assert_eq!(result.json(), json!({ "id": "m-html", "in_inbox": true }));
+    let modify = google.modify_requests().await;
+    assert_eq!(modify.len(), 1);
+    let body: Value = serde_json::from_str(&modify[0].body).unwrap();
+    assert_eq!(body, json!({ "addLabelIds": ["INBOX"], "removeLabelIds": [] }));
+    assert_eq!(google.state().label_ids_of_mail["m-html"], set(&["INBOX", "Label_1"]));
+    connector.close().await;
+}
+
+#[tokio::test]
+async fn archive_and_unarchive_refuse_a_message_id_that_is_not_an_id_before_any_request() {
+    let (google, mut connector) = started().await;
+
+    for tool in ["archive_message", "unarchive_message"] {
+        for arguments in [
+            json!({ "message_id": "../../settings" }),
+            json!({ "message_id": "m-plain/send" }),
+            json!({ "message_id": 7 }),
+            json!({ "id": "m-plain" }),
+        ] {
+            let result = connector.call(tool, arguments).await;
+            assert!(result.is_error, "{tool}");
+        }
+    }
+
+    assert!(google.requests().await.is_empty());
+    connector.close().await;
+}
+
+#[tokio::test]
+async fn archive_message_on_a_message_gmail_does_not_know_is_a_tool_error_with_the_status_only() {
+    let (_google, mut connector) = started().await;
+
+    let result = connector.call("archive_message", json!({ "message_id": "m-nope" })).await;
+
+    assert!(result.is_error);
+    assert_eq!(result.text, "Gmail answered HTTP 404");
+    connector.close().await;
 }

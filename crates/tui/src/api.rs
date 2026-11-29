@@ -466,7 +466,7 @@ mod tests {
         .unwrap();
         assert_eq!((page.messages[0].id.as_str(), page.next, page.capped), ("m1", None, true));
         let mail: MailMessage = serde_json::from_str(
-            r#"{"id":"m1","from":"A","to":"B","subject":"Hi","date":"d","body":"Hello","truncated":false}"#,
+            r#"{"id":"m1","from":"A","to":"B","subject":"Hi","date":"d","body":"Hello","truncated":false,"inInbox":true,"archived":false}"#,
         )
         .unwrap();
         assert_eq!(mail.body, "Hello");
