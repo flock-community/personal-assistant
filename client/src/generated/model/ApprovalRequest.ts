@@ -11,6 +11,7 @@ import {validateInstant} from './Instant'
 
 export type ApprovalRequest = {
   "approvalId": ApprovalId,
+  "group": ApprovalId,
   "sessionId": SessionId,
   "connector": string,
   "tool": string,
@@ -21,5 +22,5 @@ export type ApprovalRequest = {
   "requestedAt": Instant,
 }
 export function validateApprovalRequest(obj: ApprovalRequest): string[] {
-  return [...(!validateApprovalId(obj.approvalId) ? ['approvalId'] : [] as string[]), ...(!validateSessionId(obj.sessionId) ? ['sessionId'] : [] as string[]), ...(!validateInstant(obj.requestedAt) ? ['requestedAt'] : [] as string[])];
+  return [...(!validateApprovalId(obj.approvalId) ? ['approvalId'] : [] as string[]), ...(!validateApprovalId(obj.group) ? ['group'] : [] as string[]), ...(!validateSessionId(obj.sessionId) ? ['sessionId'] : [] as string[]), ...(!validateInstant(obj.requestedAt) ? ['requestedAt'] : [] as string[])];
 }

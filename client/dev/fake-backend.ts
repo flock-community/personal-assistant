@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 import { answerFeatures, createFeatureState } from "./fake-features.ts";
-import { answerTasks, createTaskData } from "./fake-tasks.ts";
+import { answerTasks, applyTaskWrite, createTaskData } from "./fake-tasks.ts";
 import type {
   ApprovalAnswer,
   ApprovalChoice,
@@ -74,8 +74,11 @@ export interface Store {
   nextSessionSeq: number;
   /** Adjustable over POST /__dev/backend/reply-delay/<ms>, so the streaming sequence can be watched at length. */
   replyDelayMs: number;
-  /** Set over POST /__dev/backend/approval-next: the next reply the fake would write becomes this request instead. */
-  nextApproval?: ApprovalTemplate;
+  /** Set over POST /__dev/backend/approval-next: the next reply the fake would write becomes this request instead, or
+   * these requests as one group (ADR 0070). */
+  nextApproval?: ApprovalTemplate | ApprovalTemplate[];
+  /** Runs a task write the user allowed. Set by the dev server, which holds the fake Tasks. */
+  applyTaskWrite?: (tool: string, args: string) => void;
   approvals: Map<string, StoredApproval>;
   standing: StandingApproval[];
   disclosures: Disclosure[];
@@ -859,24 +862,29 @@ export function answerApproval(
       grantedAt: new Date().toISOString(),
     });
   }
-  resumeTurn(store, stored, answer.choice);
+  // The turn goes on once every request of the group is answered (ADR 0070).
+  const group = [...store.approvals.values()].filter((each) => each.request.group === stored.request.group);
+  if (group.every((each) => each.decision.status !== "PENDING")) resumeTurn(store, group);
   return { status: 200, body: stored.decision };
 }
 
-function resumeTurn(
-  store: Store,
-  stored: StoredApproval,
-  choice: ApprovalChoice,
-): void {
+function resumeTurn(store: Store, group: StoredApproval[]): void {
+  const stored = group[0]!;
+  const allowed = group.filter((each) => each.decision.status === "ALLOWED");
   setTimeout(() => {
     const session = store.sessions.get(stored.request.sessionId);
     if (!session) return;
+    const tasks = stored.request.connector === "tasks";
+    if (tasks) allowed.forEach((each) => store.applyTaskWrite?.(each.request.tool, each.request.arguments));
     const reply: AssistantMessage = {
       role: "ASSISTANT",
       messageId: crypto.randomUUID(),
       authoredAt: new Date().toISOString(),
-      text:
-        choice === "DENY"
+      text: tasks
+        ? allowed.length === 0
+          ? "Understood, I changed nothing."
+          : `Done: I made the ${allowed.length} changes you allowed.`
+        : allowed.length === 0
           ? "Understood, I did not look."
           : "Found two matching messages.",
       answers: stored.answers,
@@ -884,7 +892,9 @@ function resumeTurn(
     };
     session.messages.push(reply);
     session.messages.sort(byAuthoredAt);
-    if (choice !== "DENY") {
+    const choice = allowed[0]?.decision.choice;
+    // A task write stays on this machine, so it leaves no Disclosure (ADR 0065).
+    if (!tasks && choice !== undefined) {
       store.disclosures.unshift({
         disclosureId: `d-${store.nextApprovalSeq++}`,
         sessionId: session.sessionId,
@@ -898,7 +908,7 @@ function resumeTurn(
         disclosedAt: new Date().toISOString(),
       });
     }
-    log({ event: "approval-resumed", sessionId: session.sessionId, choice });
+    log({ event: "approval-resumed", sessionId: session.sessionId, choice: choice ?? "DENY" });
   }, store.replyDelayMs);
 }
 
@@ -919,26 +929,31 @@ function requestApproval(
   store: Store,
   sessionId: string,
   answers: string[],
-  template: ApprovalTemplate,
+  templates: ApprovalTemplate | ApprovalTemplate[],
 ): void {
-  const approvalId = `ap-${store.nextApprovalSeq++}`;
-  const request: ApprovalRequest = {
-    approvalId,
-    sessionId,
-    diff: undefined,
-    ...template,
-    requestedAt: new Date().toISOString(),
-  };
-  store.approvals.set(approvalId, {
-    request,
-    decision: {
+  let group: string | undefined;
+  for (const template of [templates].flat()) {
+    const approvalId = `ap-${store.nextApprovalSeq++}`;
+    group ??= approvalId;
+    const request: ApprovalRequest = {
       approvalId,
-      status: "PENDING",
-      choice: undefined,
-      reason: undefined,
-    },
-    answers,
-  });
+      group,
+      sessionId,
+      diff: undefined,
+      ...template,
+      requestedAt: new Date().toISOString(),
+    };
+    store.approvals.set(approvalId, {
+      request,
+      decision: {
+        approvalId,
+        status: "PENDING",
+        choice: undefined,
+        reason: undefined,
+      },
+      answers,
+    });
+  }
   log({ event: "approval-requested", sessionId });
 }
 
@@ -1659,6 +1674,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 export function fakeBackend(): Plugin {
   const store = createStore();
   let tasks = createTaskData();
+  store.applyTaskWrite = (tool, args) => applyTaskWrite(tasks, tool, args);
   let asleep = false;
 
   async function handlePostMessages(
@@ -1788,7 +1804,7 @@ export function fakeBackend(): Plugin {
 
         if (method === "POST" && url === "/__dev/backend/approval-next") {
           void readBody(req).then((body) => {
-            store.nextApproval = JSON.parse(body) as ApprovalTemplate;
+            store.nextApproval = JSON.parse(body) as ApprovalTemplate | ApprovalTemplate[];
             log({ method, path: url });
             sendJson(res, 200, store.nextApproval);
           });

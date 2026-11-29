@@ -1,6 +1,7 @@
 # A task write in a turn with Connector content asks for an Approval
 
 Amends ADR 0020. Supersedes the refusal of task writes in ADR 0020 (amendment) and in ADR 0048.
+Amended by ADR 0070: the task writes of one turn ask as one group, and they do not count toward the 4 calls of a turn.
 
 ## Context
 

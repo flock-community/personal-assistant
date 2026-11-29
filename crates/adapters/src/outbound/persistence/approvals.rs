@@ -58,13 +58,14 @@ fn choice(text: &str, column: usize) -> rusqlite::Result<ApprovalChoice> {
     ApprovalChoice::parse(text).ok_or_else(|| invalid(column, "unknown choice"))
 }
 
-const APPROVAL_COLUMNS: &str = "id, session_id, connector, tool, kind, offered, call_id, model_tool, arguments, arguments_hash, answers, reply_id, exchanges, requested_at, status, choice, reason, result, resumed, progress, diff";
+const APPROVAL_COLUMNS: &str = "id, session_id, connector, tool, kind, offered, call_id, model_tool, arguments, arguments_hash, answers, reply_id, exchanges, requested_at, status, choice, reason, result, resumed, progress, diff, group_id";
 
 fn to_approval(row: &Row<'_>) -> rusqlite::Result<PendingApproval> {
     let offered: String = row.get(5)?;
     let progress: Option<String> = row.get(19)?;
+    let id = ApprovalId(row.get::<_, Id>(0)?.0);
     Ok(PendingApproval {
-        id: ApprovalId(row.get::<_, Id>(0)?.0),
+        id,
         session_id: SessionId(row.get(1)?),
         connector: row.get(2)?,
         tool: row.get(3)?,
@@ -88,6 +89,7 @@ fn to_approval(row: &Row<'_>) -> rusqlite::Result<PendingApproval> {
         result: row.get(17)?,
         resumed: row.get::<_, i64>(18)? == 1,
         progress: progress.map(|p| from_json(&p)).transpose()?,
+        group: row.get::<_, Option<Id>>(21)?.map_or(id, |group| ApprovalId(group.0)),
     })
 }
 
@@ -166,8 +168,8 @@ impl ApprovalStore for SqliteStore {
         self.with(|c| {
             c.execute(
                 "INSERT INTO approvals (id, session_id, connector, tool, kind, offered, call_id, model_tool, arguments,
-                   arguments_hash, answers, reply_id, exchanges, requested_at, status, diff)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                   arguments_hash, answers, reply_id, exchanges, requested_at, status, diff, group_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
                 params![
                     Id(a.id.0),
                     a.session_id.0,
@@ -185,6 +187,7 @@ impl ApprovalStore for SqliteStore {
                     encode_instant(a.requested_at),
                     a.status.name(),
                     a.diff,
+                    Id(a.group.0),
                 ],
             )
         })
@@ -231,6 +234,16 @@ impl ApprovalStore for SqliteStore {
                 )?;
             }
             Ok(withdrawn)
+        })
+    }
+
+    fn of_group(&self, group: ApprovalId) -> Result<Vec<PendingApproval>, StoreError> {
+        self.with(|c| {
+            c.prepare(&format!(
+                "SELECT {APPROVAL_COLUMNS} FROM approvals WHERE COALESCE(group_id, id) = ?1 ORDER BY rowid"
+            ))?
+            .query_map([Id(group.0)], to_approval)?
+            .collect()
         })
     }
 

@@ -572,6 +572,9 @@ pub trait ApprovalStore: Send + Sync {
     /// Withdraws the pending requests of the Session and returns them. What they hold of earlier calls goes.
     fn withdraw_pending(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError>;
 
+    /// The requests of the group (ADR 0070) in the order the turn stored them, the one that names it first.
+    fn of_group(&self, group: ApprovalId) -> Result<Vec<PendingApproval>, StoreError>;
+
     /// The requests the user answered whose turn did not continue yet, oldest first.
     fn answered_not_resumed(&self) -> Result<Vec<PendingApproval>, StoreError>;
 

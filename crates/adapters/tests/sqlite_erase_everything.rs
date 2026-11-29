@@ -165,10 +165,12 @@ fn fill(store: &SqliteStore) -> SessionId {
     )
     .unwrap();
 
+    let approval_id = ApprovalId::mint();
     ApprovalStore::save(
         store,
         &PendingApproval {
-            id: ApprovalId::mint(),
+            id: approval_id,
+            group: approval_id,
             session_id: session.clone(),
             connector: "gmail".into(),
             tool: "search_messages".into(),

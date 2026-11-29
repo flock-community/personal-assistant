@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -48,6 +49,11 @@ pub struct ReplyService {
 const MAX_CALLS_PER_TURN: usize = 4;
 /// A model that asks for this many calls past [`MAX_CALLS_PER_TURN`] fails the turn.
 const MAX_CALLS_PAST_LIMIT: usize = 2;
+/// The task writes one turn runs or asks the user for, besides [`MAX_CALLS_PER_TURN`] (ADR 0070). They stay on the
+/// machine, so one request can make a whole plan.
+const MAX_TASK_WRITES_PER_TURN: usize = 20;
+/// What the model is told of a task write that waits for the user's answer with the others of its turn (ADR 0070).
+const WAITS_WITH_THE_OTHERS: &str = "Not made yet: this change waits for the user's approval, together with the other task changes you ask for in this turn. Ask for those now. Once the user has answered, you are told what came of each.";
 /// Ends a user Message in the history whose reply the user stopped (PER-192), so the model does not answer it as if
 /// nothing happened.
 const INTERRUPTED_NOTE: &str = "[The user stopped your reply to this message before it finished.]";
@@ -100,12 +106,13 @@ impl Drop for TurnGuard<'_> {
 
 enum Conversation {
     Replied(StreamedReply, Vec<ToolExchange>),
-    NeedsApproval(Box<PendingApproval>),
+    /// One request, or the group of task writes the turn asked for (ADR 0070), in the order asked.
+    NeedsApproval(Vec<PendingApproval>),
 }
 
 enum Ending {
     Reply(AssistantMessage, ReplyStats),
-    Approval(Box<PendingApproval>),
+    Approval(Vec<PendingApproval>),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -448,7 +455,17 @@ impl Core {
         let batch = batch.as_slice();
         let approvals = &self.ports.approvals;
         approvals.withdraw_pending(session_id)?;
-        let withdrawn = approvals.withdrawn_not_told(session_id)?;
+        let mut withdrawn = approvals.withdrawn_not_told(session_id)?;
+        // A request of a group the user answered before going on was not made either: its turn ends here (ADR 0070).
+        let groups: HashSet<ApprovalId> = withdrawn.iter().map(|a| a.group).collect();
+        for group in groups {
+            for left in approvals.of_group(group)? {
+                if matches!(left.status, ApprovalStatus::Allowed | ApprovalStatus::Denied) && !left.resumed {
+                    approvals.mark_resumed(left.id)?;
+                    withdrawn.push(left);
+                }
+            }
+        }
         let notes = withdrawn.iter().map(|a| ToolExchange::told(a.call.clone(), WITHDRAWN_NOTE)).collect();
         self.run_turn(session_id, batch, MessageId::mint(), notes, None, &withdrawn, watch).await
     }
@@ -461,6 +478,14 @@ impl Core {
         else {
             return Ok(());
         };
+        // The turn goes on once the user answered every request of the group, each by itself (ADR 0070).
+        let group = self.ports.approvals.of_group(approval.group)?;
+        if group
+            .iter()
+            .any(|a| !matches!(a.status, ApprovalStatus::Allowed | ApprovalStatus::Denied) || a.resumed)
+        {
+            return Ok(());
+        }
         let Some(session) = self.ports.sessions.find(&approval.session_id)? else { return Ok(()) };
         let batch: Vec<UserMessage> =
             session.user_messages().filter(|m| approval.answers.contains(&m.id)).cloned().collect();
@@ -468,8 +493,8 @@ impl Core {
             &approval.session_id,
             &batch,
             approval.reply_id,
-            approval.exchanges.clone(),
-            Some(&approval),
+            group[0].exchanges.clone(),
+            Some(&group),
             &[],
             self.cancels(&approval.session_id),
         )
@@ -478,8 +503,8 @@ impl Core {
 
     /// One turn: the Recall, then the model, which may ask for Connector calls before it replies. A call that needs
     /// an Approval ends the turn (ADR 0020): the request is stored and no reply or Extraction follows. `resuming` is
-    /// the answered request the turn continues; the `carried` exchanges come before the model's own, and `withdrawn`
-    /// are the withdrawn requests the notes among them tell the model about. The reply also answers their Messages,
+    /// the answered request the turn continues, or its group (ADR 0070); the `carried` exchanges come before the
+    /// model's own, and `withdrawn` are the withdrawn requests the notes among them tell the model about. The reply also answers their Messages,
     /// which are in the history already, as no reply of their own will.
     #[allow(clippy::too_many_arguments)]
     async fn run_turn(
@@ -488,7 +513,7 @@ impl Core {
         batch: &[UserMessage],
         reply_id: MessageId,
         carried: Vec<ToolExchange>,
-        resuming: Option<&PendingApproval>,
+        resuming: Option<&[PendingApproval]>,
         withdrawn: &[PendingApproval],
         mut cancels: tokio::sync::watch::Receiver<u64>,
     ) -> Result<(), Failure> {
@@ -564,41 +589,47 @@ impl Core {
         // Until the reply is stored, a failure voids what was streamed of it.
         let ended = async {
             // A restart that finds the turn under way continues after the calls it made, and sends none again.
-            let exchanges = match resuming {
-                Some(approval) => match &approval.progress {
+            // The last request of a group keeps the progress of the turn that follows the answers.
+            let lead = resuming.and_then(<[PendingApproval]>::last);
+            let exchanges = match (resuming, lead) {
+                (Some(group), Some(lead)) => match &lead.progress {
                     Some(progress) => progress.clone(),
                     None => {
                         let mut start = carried;
-                        start.push(
-                            if approval.connector == TASKS_APPROVAL
-                                && TaskService::offers(&approval.call.name)
-                            {
-                                self.tasks.resolve(approval).await?
-                            } else {
-                                self.outbound.resolve(approval).await?
-                            },
-                        );
-                        ports.approvals.record_progress(approval.id, &start)?;
+                        for approval in group {
+                            start.push(
+                                if approval.connector == TASKS_APPROVAL
+                                    && TaskService::offers(&approval.call.name)
+                                {
+                                    self.tasks.resolve(approval).await?
+                                } else {
+                                    self.outbound.resolve(approval).await?
+                                },
+                            );
+                        }
+                        ports.approvals.record_progress(lead.id, &start)?;
                         start
                     }
                 },
-                None => carried,
+                _ => carried,
             };
-            let turn = TurnState { session_id, answers: &answers, reply_id, tainted, resuming };
+            let turn = TurnState { session_id, answers: &answers, reply_id, tainted, resuming: lead };
             let conversation = self.converse(&turn, &context, exchanges, &on_delta).await?;
             let finish = || {
-                if let Some(approval) = resuming {
+                for approval in resuming.unwrap_or_default() {
                     ports.approvals.mark_resumed(approval.id)?;
                 }
                 ports.approvals.mark_told(&told)
             };
             match conversation {
-                Conversation::NeedsApproval(approval) => {
+                Conversation::NeedsApproval(group) => {
                     in_transaction(ports.transactions.as_ref(), || {
-                        ports.approvals.save(&approval)?;
+                        for approval in &group {
+                            ports.approvals.save(approval)?;
+                        }
                         finish()
                     })?;
-                    Ok::<_, Failure>(Ending::Approval(approval))
+                    Ok::<_, Failure>(Ending::Approval(group))
                 }
                 Conversation::Replied(streamed, exchanges) => {
                     let reply = AssistantMessage {
@@ -638,16 +669,18 @@ impl Core {
         };
         let (reply, stats) = match ended {
             Ok(Ending::Reply(reply, stats)) => (reply, stats),
-            Ok(Ending::Approval(approval)) => {
-                ports.streams.approval_needed(session_id, &answers, &approval);
-                tracing::debug!(session = %session_id, approval = %approval.id, connector = approval.connector, tool = approval.tool, "approval needed");
+            Ok(Ending::Approval(group)) => {
+                for approval in &group {
+                    ports.streams.approval_needed(session_id, &answers, approval);
+                    tracing::debug!(session = %session_id, approval = %approval.id, group = %approval.group, connector = approval.connector, tool = approval.tool, "approval needed");
+                }
                 return Ok(());
             }
             Err(Failure::Cancelled) => {
                 ports.sessions.interrupt(session_id, &answers)?;
                 ports.streams.failed(session_id, &answers, &ReplyFailure::Cancelled);
                 tracing::debug!(session = %session_id, "reply cancelled");
-                if let Some(approval) = resuming {
+                for approval in resuming.unwrap_or_default() {
                     ports.approvals.mark_resumed(approval.id)?;
                 }
                 return Ok(());
@@ -689,8 +722,10 @@ impl Core {
     }
 
     /// Asks the model until it replies or asks for a call that needs an Approval. A call a standing Approval covers
-    /// is sent at once, and what comes of it goes back to the model. After [`MAX_CALLS_PER_TURN`] calls the model is
-    /// told [`CALL_LIMIT`] instead.
+    /// is sent at once, and what comes of it goes back to the model. After [`MAX_CALLS_PER_TURN`] calls, or
+    /// [`MAX_TASK_WRITES_PER_TURN`] task writes, the model is told [`CALL_LIMIT`] instead. A task write that asks for
+    /// an Approval waits, and the model goes on: the turn ends when it asks for anything else, which is not run, and
+    /// every task write that waits is one request of a group (ADR 0070). What the model writes meanwhile is not streamed.
     async fn converse(
         &self,
         turn: &TurnState<'_>,
@@ -702,8 +737,21 @@ impl Core {
         tools.push(AssistantService::tool());
         tools.extend(TaskService::tools());
         let mut exchanges = carried;
+        let mut waiting: Vec<PendingApproval> = Vec::new();
+        let holding = AtomicBool::new(false);
+        let streamed = |piece: &str| {
+            if !holding.load(Ordering::Relaxed) {
+                on_delta(piece);
+            }
+        };
         loop {
-            match self.ports.model.stream_turn(context, &tools, &exchanges, on_delta).await? {
+            let asked = self.ports.model.stream_turn(context, &tools, &exchanges, &streamed).await?;
+            let next_waits =
+                matches!(&asked, ModelTurn::ToolRequest { call, .. } if TaskService::writes(&call.name));
+            if !waiting.is_empty() && !next_waits {
+                return Ok(Conversation::NeedsApproval(waiting));
+            }
+            match asked {
                 ModelTurn::Reply(streamed) => return Ok(Conversation::Replied(streamed, exchanges)),
                 ModelTurn::ToolRequest { call, ignored_calls } => {
                     let in_turn = TurnInProgress {
@@ -713,20 +761,42 @@ impl Core {
                         exchanges: &exchanges,
                         context_tainted: turn.tainted,
                     };
-                    if exchanges.len() >= MAX_CALLS_PER_TURN + MAX_CALLS_PAST_LIMIT {
+                    let writes = exchanges.iter().filter(|e| TaskService::writes(&e.call.name)).count();
+                    let (made, limit) = if TaskService::writes(&call.name) {
+                        (writes, MAX_TASK_WRITES_PER_TURN)
+                    } else {
+                        (exchanges.len() - writes, MAX_CALLS_PER_TURN)
+                    };
+                    let over = made >= limit;
+                    if made >= limit + MAX_CALLS_PAST_LIMIT {
                         return Err(ModelError::Failed(
                             "the model kept asking for calls past the limit".into(),
                         )
                         .into());
                     }
                     let tainted = turn.tainted || exchanges.iter().any(|e| e.connector_content);
-                    let exchange = if exchanges.len() >= MAX_CALLS_PER_TURN {
+                    let note = if ignored_calls == 0 {
+                        String::new()
+                    } else {
+                        format!(
+                            "\nYou asked for {ignored_calls} more call(s) in the same message. Only this one was handled. Ask again for the rest."
+                        )
+                    };
+                    let exchange = if over {
                         ToolExchange::told(call, CALL_LIMIT)
                     } else if call.name == RENAME_TOOL {
                         self.assistant.answer(call, tainted)?
                     } else if tainted && TaskService::writes(&call.name) {
-                        match self.tasks.approval(&in_turn, &call) {
-                            Ok(approval) => return Ok(Conversation::NeedsApproval(approval)),
+                        match self.tasks.approval(&in_turn, &call, waiting.first().map(|a| a.id)) {
+                            Ok(approval) => {
+                                holding.store(true, Ordering::Relaxed);
+                                exchanges.push(ToolExchange::told(
+                                    approval.call.clone(),
+                                    format!("{WAITS_WITH_THE_OTHERS}{note}"),
+                                ));
+                                waiting.push(*approval);
+                                continue;
+                            }
                             Err(refused) => refused,
                         }
                     } else if TaskService::offers(&call.name) {
@@ -745,7 +815,7 @@ impl Core {
                     } else {
                         match self.outbound.assess(&in_turn, &call)? {
                             Assessment::NeedsApproval(approval) => {
-                                return Ok(Conversation::NeedsApproval(approval));
+                                return Ok(Conversation::NeedsApproval(vec![*approval]));
                             }
                             Assessment::Covered { call, standing, choice } => {
                                 self.outbound.send_covered(&in_turn, &call, standing, choice).await?
@@ -756,13 +826,6 @@ impl Core {
                             Assessment::Declined(exchange) => exchange,
                             Assessment::Refused => ToolExchange::told(call, NOT_ON_OFFER),
                         }
-                    };
-                    let note = if ignored_calls == 0 {
-                        String::new()
-                    } else {
-                        format!(
-                            "\nYou asked for {ignored_calls} more call(s) in the same message. Only this one was handled. Ask again for the rest."
-                        )
                     };
                     exchanges.push(ToolExchange { result: exchange.result + &note, ..exchange });
                     if let Some(approval) = turn.resuming {

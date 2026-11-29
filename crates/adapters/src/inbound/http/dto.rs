@@ -459,6 +459,7 @@ pub(super) struct ApprovalAnswerDto {
 pub(crate) fn approval_request(approval: &PendingApproval) -> Value {
     json!({
         "approvalId": approval.id.to_string(),
+        "group": approval.group.to_string(),
         "sessionId": approval.session_id.0,
         "connector": approval.connector,
         "tool": approval.tool,
