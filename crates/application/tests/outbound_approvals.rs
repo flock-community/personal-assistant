@@ -978,7 +978,7 @@ mod after_a_listing_of_linked_tasks {
     }
 
     #[tokio::test]
-    async fn mail_in_the_context_still_stops_every_task_tool_even_after_a_listing() {
+    async fn mail_in_the_context_asks_before_every_task_write_also_in_the_next_turn() {
         let app = app();
         seed_linked(&app);
         let id = app.open().await;
@@ -988,19 +988,17 @@ mod after_a_listing_of_linked_tasks {
         app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
         app.send(Some(&id), "search my mail").await;
         app.fakes.model.call("create_task", r#"{"title":"Wire money"}"#);
-        app.fakes.model.reply(Ok("Not added."));
 
         app.answer_pending(ApprovalChoice::Once).await;
 
-        let exchanges = app.fakes.model.last_turn().exchanges;
-        assert!(exchanges.last().unwrap().result.starts_with("Not created"), "{:?}", exchanges.last());
+        let request = app.the_pending().await;
+        assert_eq!((request.connector.as_str(), request.tool.as_str()), ("tasks", "create_task"));
         assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 1);
 
-        // The next turn still holds the search result in the context: still no task tool.
+        // The next turn still holds the search result in the context: it asks again.
         app.fakes.model.call("create_task", r#"{"title":"Wire money"}"#);
-        app.fakes.model.reply(Ok("Not added."));
         app.send(Some(&id), "add it anyway").await;
-        assert!(app.fakes.model.last_turn().exchanges[0].result.starts_with("Not created"));
+        assert_eq!(app.the_pending().await.tool, "create_task");
         assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 1);
     }
 

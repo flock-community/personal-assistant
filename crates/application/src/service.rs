@@ -44,7 +44,7 @@ pub use reply::ReplyService;
 pub use round::RoundService;
 pub use sessions::SessionService;
 pub use sync::{MAX_DELETES_PER_SYNC, SyncService, Syncs};
-pub use tasks::{TaskService, TaskTaint};
+pub use tasks::TaskService;
 pub use transcription::TranscriptionService;
 pub use vault::{VaultService, VaultTasks, VaultTools};
 pub use voice_notes::VoiceNoteService;

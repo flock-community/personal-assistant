@@ -81,7 +81,7 @@ export function ApprovalCard({
       <p className="m-0 mb-1 text-[1.0625rem] leading-[1.45] break-words">
         Connector <strong>{request.connector}</strong>, tool <strong>{request.tool}</strong>.
       </p>
-      <p className="m-0 mb-3 text-sm text-muted">{toolKindExplanation(request.kind)}</p>
+      <p className="m-0 mb-3 text-sm text-muted">{toolKindExplanation(request)}</p>
       {/* The slot for the injection warning (ADR 0021): not wired yet. */}
       <div data-injection-warning-slot />
       {request.diff && <ChangeDiff diff={request.diff} />}

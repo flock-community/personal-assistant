@@ -745,8 +745,9 @@ async fn a_failed_turn_counts_while_it_runs_and_ends_at_zero() {
 
 mod linked_tasks {
     use super::*;
-    use pa_application::port::inbound::{TaskCreation, Tasks};
+    use pa_application::port::inbound::{Approvals, TaskCreation, Tasks};
     use pa_application::port::outbound::{SyncStore, TaskStore};
+    use pa_domain::connector::ApprovalChoice;
     use pa_domain::tasks::{RemoteProject, RemoteTask};
 
     /// A linked Project with a Linked Task, and the Task "Mine" that is not linked.
@@ -775,27 +776,35 @@ mod linked_tasks {
         };
     }
 
+    async fn approve_pending(app: &App) -> pa_domain::connector::PendingApproval {
+        let pending = app.approvals.pending().await.unwrap();
+        assert_eq!(pending.len(), 1, "one request waits");
+        app.approvals.answer(pending[0].id, ApprovalChoice::Once, None).await.unwrap();
+        app.replies.all_idle().await;
+        pending.into_iter().next().unwrap()
+    }
+
     #[tokio::test]
-    async fn the_model_lists_linked_tasks_and_then_completes_a_task_that_is_not_linked_in_the_same_turn() {
+    async fn after_a_listing_of_linked_tasks_a_task_write_in_the_same_turn_is_asked_once() {
         let app = App::new();
         seeded(&app).await;
         app.fakes.model.call("list_tasks", "{}");
         app.fakes.model.call("mark_task_done", r#"{"task":"Mine","done":true}"#);
-        app.fakes.model.call("delete_task", r#"{"task":"Mine"}"#);
         app.fakes.model.reply(Ok("Done."));
 
         app.send(None, "what is on my list? complete Mine").await;
 
+        let request = approve_pending(&app).await;
+        assert_eq!(request.diff.as_deref(), Some("Mark task 'Mine' done"));
         let exchanges = app.fakes.model.last_turn().exchanges;
         assert!(exchanges[0].connector_content);
         assert_eq!(exchanges[1].result, "Marked the task Mine done.");
-        assert!(exchanges[2].result.starts_with("Not deleted"), "{}", exchanges[2].result);
         let tasks = app.tasks.all_tasks().await.unwrap();
         assert!(tasks.iter().find(|t| t.title == "Mine").unwrap().done);
     }
 
     #[tokio::test]
-    async fn a_delete_after_a_listing_of_linked_tasks_is_refused_also_in_the_next_turn_while_the_listing_is_in_the_context()
+    async fn a_delete_after_a_listing_of_linked_tasks_is_asked_also_in_the_next_turn_while_the_listing_is_in_the_context()
      {
         let app = App::new();
         seeded(&app).await;
@@ -803,37 +812,34 @@ mod linked_tasks {
         app.fakes.model.reply(Ok("Here they are."));
         let id = app.send(None, "what is on my list?").await;
         app.fakes.model.call("delete_task", r#"{"task":"Mine"}"#);
-        app.fakes.model.reply(Ok("Not possible."));
+        app.fakes.model.reply(Ok("Deleted."));
 
         app.send(Some(&id), "delete Mine").await;
 
-        assert!(app.fakes.model.last_turn().exchanges[0].result.starts_with("Not deleted"));
         assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 2);
+        let request = approve_pending(&app).await;
+        assert_eq!(request.diff.as_deref(), Some("- Delete task 'Mine' and its subtasks"));
+        assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 1);
     }
 
     #[tokio::test]
-    async fn an_unknown_project_answer_that_names_a_linked_project_does_not_stop_the_task_tools_in_that_turn_or_the_next()
-     {
+    async fn an_unknown_project_answer_that_names_a_linked_project_makes_the_next_task_write_ask() {
         let app = App::new();
         seeded(&app).await;
         app.fakes.model.call("create_task", r#"{"title":"Eggs","project":"Groceries"}"#);
         app.fakes.model.call("create_task", r#"{"title":"Eggs","project":"Shopping"}"#);
         app.fakes.model.reply(Ok("Added."));
-        let id = app.send(None, "add eggs to Groceries").await;
+
+        app.send(None, "add eggs to Groceries").await;
+
+        assert!(app.fakes.model.last_turn().exchanges[0].connector_content);
+        approve_pending(&app).await;
         let exchanges = app.fakes.model.last_turn().exchanges;
-        assert!(exchanges[0].connector_content);
         assert!(
             exchanges[1].result.starts_with("Added the task Eggs to Shopping"),
             "{}",
             exchanges[1].result
         );
-
-        app.fakes.model.call("create_task", r#"{"title":"Bread","project":"Shopping"}"#);
-        app.fakes.model.reply(Ok("Added."));
-        app.send(Some(&id), "and bread").await;
-
-        let result = &app.fakes.model.last_turn().exchanges[0].result;
-        assert!(result.starts_with("Added the task Bread to Shopping"), "{result}");
     }
 
     #[tokio::test]

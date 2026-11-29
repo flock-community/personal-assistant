@@ -1,12 +1,16 @@
 use async_trait::async_trait;
 use chrono::NaiveDate;
-use pa_domain::connector::{ModelTool, ToolCall, ToolExchange, wrap_connector_content};
-use pa_domain::model::{ProjectId, SubtaskId, TaskId};
+use pa_domain::connector::{
+    ApprovalChoice, ApprovalStatus, ModelTool, PendingApproval, ToolCall, ToolExchange, ToolKind,
+    wrap_connector_content,
+};
+use pa_domain::model::{ApprovalId, ProjectId, SubtaskId, TaskId};
 use pa_domain::tasks::{Author, Change, Fields, Link, PendingChange, Project, Replaced, Subtask, Task};
 
 use std::collections::{HashMap, HashSet};
 
 use super::Ports;
+use super::outbound::{NOT_ON_OFFER, TurnInProgress, canonical_json, hash};
 use super::sync::below_of;
 use crate::port::inbound::{
     Linked, SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, TaskError, Tasks,
@@ -39,18 +43,19 @@ fn name_in(extensions: &[RegisteredExtension], connector: &str) -> String {
 }
 
 /// The tools the model calls to see and change the user's Projects and Tasks. Not Connectors: nothing leaves the
-/// machine, so they ask for no Approval. A Task or Project is named by its title, in any case.
+/// machine. A write asks for an Approval only in a turn that holds Connector content (ADR 0065). A Task or Project is
+/// named by its title, in any case.
 pub const CREATE_PROJECT_TOOL: &str = "create_project";
 pub const CREATE_TASK_TOOL: &str = "create_task";
 pub const LIST_TASKS_TOOL: &str = "list_tasks";
-/// The tools whose result can name a linked item: Connector content that does not stop the task tools (ADR 0048).
-pub const LINKED_LISTING_TOOLS: [&str; 2] = [LIST_TASKS_TOOL, CREATE_TASK_TOOL];
 pub const EDIT_TASK_TOOL: &str = "edit_task";
 pub const MARK_TASK_DONE_TOOL: &str = "mark_task_done";
 pub const DELETE_TASK_TOOL: &str = "delete_task";
 pub const EDIT_PROJECT_TOOL: &str = "edit_project";
 pub const DELETE_PROJECT_TOOL: &str = "delete_project";
 pub const ARCHIVE_PROJECT_TOOL: &str = "archive_project";
+/// The name a task write's Approval carries in the place of a Connector's.
+pub const TASKS_APPROVAL: &str = "tasks";
 
 fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> ModelTool {
     let mut schema = json!({ "type": "object", "properties": properties });
@@ -64,14 +69,68 @@ fn text_property(description: &str) -> Value {
     json!({ "type": "string", "description": description })
 }
 
-/// What the Connector content the turn holds allows (ADR 0020 amendment, ADR 0048).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TaskTaint {
-    None,
-    /// Only listings of Linked Tasks: the task tools work, except the two that delete.
-    LinkedListing,
-    /// Mail, a search result or other Connector content: no task tool writes.
-    Outside,
+/// What a task write does, in words, for its Approval. Display only: the arguments stay the authority. A line that
+/// starts with `+` adds and one with `-` removes, as in a Vault diff (ADR 0064).
+fn described(call: &ToolCall) -> String {
+    let arguments = serde_json::from_str::<Value>(&call.arguments).unwrap_or_default();
+    let text = |key: &str| {
+        arguments
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    let quoted = |key: &str| format!("'{}'", text(key).unwrap_or_default());
+    let flag = |key: &str| arguments.get(key).and_then(Value::as_bool);
+    let target = || match text("subtask") {
+        Some(subtask) => format!("subtask '{subtask}' of task {}", quoted("task")),
+        None => format!("task {}", quoted("task")),
+    };
+    let changes = |keys: &[&str]| {
+        let changed: Vec<String> = keys
+            .iter()
+            .filter_map(|key| match arguments.get(*key).and_then(Value::as_str) {
+                Some("") if *key == "due" => Some("no due day".to_string()),
+                Some(value) => Some(format!("{key} '{}'", value.trim())),
+                None => None,
+            })
+            .collect();
+        if changed.is_empty() { "nothing".to_string() } else { changed.join(", ") }
+    };
+    match call.name.as_str() {
+        CREATE_PROJECT_TOOL => format!("+ Create project {}", quoted("title")),
+        CREATE_TASK_TOOL => {
+            let mut line = match text("subtask_of") {
+                Some(parent) => format!("+ Create subtask {} of task '{parent}'", quoted("title")),
+                None => format!("+ Create task {}", quoted("title")),
+            };
+            if let Some(project) = text("project") {
+                line.push_str(&format!(" in project '{project}'"));
+            }
+            if let Some(due) = text("due") {
+                line.push_str(&format!(" due {due}"));
+            }
+            line
+        }
+        EDIT_TASK_TOOL => format!("Change {}: {}", target(), changes(&["title", "description", "due"])),
+        MARK_TASK_DONE_TOOL => match flag("done") {
+            Some(false) => format!("Reopen {}", target()),
+            _ => format!("Mark {} done", target()),
+        },
+        DELETE_TASK_TOOL => format!("- Delete task {} and its subtasks", quoted("task")),
+        EDIT_PROJECT_TOOL => {
+            format!("Change project {}: {}", quoted("project"), changes(&["title", "description"]))
+        }
+        ARCHIVE_PROJECT_TOOL => match flag("archived") {
+            Some(false) => format!("Bring back project {}", quoted("project")),
+            _ => format!("Archive project {}", quoted("project")),
+        },
+        DELETE_PROJECT_TOOL => {
+            format!("- Delete project {}; its tasks stay, without a project", quoted("project"))
+        }
+        other => format!("Run {other}"),
+    }
 }
 
 /// The Task, Project or Subtask whose title is `wanted` in any case, among those that are not linked first. Err tells the
@@ -307,10 +366,72 @@ impl TaskService {
         .contains(&tool)
     }
 
-    /// Answers the model's call. While the model reads Connector content other than a listing of Linked Tasks, a write
-    /// may come from that content rather than the user, so nothing is written; reading the list is fine. A listing that
-    /// holds something linked is Connector content itself (ADR 0048).
-    pub async fn answer(&self, call: ToolCall, taint: TaskTaint) -> Result<ToolExchange, StoreError> {
+    /// True for every task tool but the listing.
+    pub fn writes(tool: &str) -> bool {
+        Self::offers(tool) && tool != LIST_TASKS_TOOL
+    }
+
+    /// The Approval a task write asks for in a turn that holds Connector content (ADR 0065): the write may come from
+    /// that content rather than the user. Err tells the model that the arguments are not a JSON object.
+    pub fn approval(
+        &self,
+        turn: &TurnInProgress<'_>,
+        call: &ToolCall,
+    ) -> Result<Box<PendingApproval>, ToolExchange> {
+        let Some(arguments) = canonical_json(&call.arguments) else {
+            return Err(ToolExchange::told(call.clone(), NOT_ON_OFFER));
+        };
+        let call = ToolCall { arguments, ..call.clone() };
+        Ok(Box::new(PendingApproval {
+            id: ApprovalId::mint(),
+            session_id: turn.session_id.clone(),
+            connector: TASKS_APPROVAL.into(),
+            tool: call.name.clone(),
+            kind: ToolKind::OutwardAct,
+            offered: vec![ApprovalChoice::Once, ApprovalChoice::Deny],
+            arguments_hash: hash(&call.arguments),
+            diff: Some(described(&call)),
+            answers: turn.answers.to_vec(),
+            reply_id: turn.reply_id,
+            exchanges: turn.exchanges.to_vec(),
+            requested_at: self.ports.clock.now(),
+            status: ApprovalStatus::Pending,
+            choice: None,
+            reason: None,
+            result: None,
+            resumed: false,
+            progress: None,
+            call,
+        }))
+    }
+
+    /// What the model is told about a task write the user answered: the reason of a refusal, or the result of the
+    /// write. A write made before a restart is not made again.
+    pub async fn resolve(&self, pending: &PendingApproval) -> Result<ToolExchange, StoreError> {
+        let call = pending.call.clone();
+        if pending.status == ApprovalStatus::Denied {
+            let reason = pending.reason.as_ref().map(|r| format!(" Their reason: {r}")).unwrap_or_default();
+            return Ok(ToolExchange::told(
+                call,
+                format!("The user declined this change, so nothing was changed.{reason}"),
+            ));
+        }
+        if let Some(result) = &pending.result {
+            return Ok(ToolExchange { call, result: result.clone(), connector_content: true });
+        }
+        if hash(&call.arguments) != pending.arguments_hash {
+            return Ok(ToolExchange::told(
+                call,
+                "The request changed after the user approved it, so nothing was changed.",
+            ));
+        }
+        let answered = self.answer(call).await?;
+        self.ports.approvals.record_result(pending.id, &answered.result)?;
+        Ok(answered)
+    }
+
+    /// Answers the model's call. A listing or a result that holds something linked is Connector content (ADR 0048).
+    pub async fn answer(&self, call: ToolCall) -> Result<ToolExchange, StoreError> {
         if call.name == LIST_TASKS_TOOL {
             let archived = serde_json::from_str::<Value>(&call.arguments)
                 .is_ok_and(|arguments| arguments.get("archived").and_then(Value::as_bool) == Some(true));
@@ -323,23 +444,6 @@ impl TaskService {
                 },
                 None => ToolExchange::told(call, listed),
             });
-        }
-        let creates = call.name == CREATE_PROJECT_TOOL || call.name == CREATE_TASK_TOOL;
-        if taint == TaskTaint::Outside {
-            let refused = if creates {
-                "Not created: this turn holds outside content. The user can add it in Tasks."
-            } else {
-                "Not changed: this turn holds outside content. The user can change it in Tasks."
-            };
-            return Ok(ToolExchange::told(call, refused));
-        }
-        if taint == TaskTaint::LinkedListing
-            && (call.name == DELETE_TASK_TOOL || call.name == DELETE_PROJECT_TOOL)
-        {
-            return Ok(ToolExchange::told(
-                call,
-                "Not deleted: this turn holds tasks from a task manager. The user can delete it in Tasks.",
-            ));
         }
         let arguments = serde_json::from_str::<Value>(&call.arguments).unwrap_or_default();
         let mut from = None;
