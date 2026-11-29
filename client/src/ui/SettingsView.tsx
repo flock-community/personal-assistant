@@ -5,7 +5,8 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import type { HarnessValues, HarnessView } from "../capture/port";
+import type { HarnessValues, HarnessView, ModelList } from "../capture/port";
+import { ModelControl } from "./ModelControl";
 import type { Outcome } from "./EraseView";
 import { NameControl } from "./NameControl";
 import {
@@ -171,6 +172,28 @@ function FieldRow({
   );
 }
 
+/** The model switcher, saved on its own at once like the assistant's name. */
+/** The chat model (ADR 0024): not a Harness Setting, so it switches on its own and does not wait for the settings to load. */
+export interface ModelActions {
+  /** Absent until the backend has listed the models once. */
+  models?: ModelList;
+  onList: () => Promise<unknown>;
+  onSwitch: (name: string) => Promise<unknown>;
+}
+
+function ModelSection({ models, onList, onSwitch }: ModelActions) {
+  return (
+    <section aria-label="Model" className="settings-section">
+      <h2 className="page-heading">Model</h2>
+      <p className="m-0 mb-2 text-sm text-muted">
+        <Applies atRestart={false} /> The chat model the model server serves. It applies from the next reply and
+        holds until the backend restarts.
+      </p>
+      <ModelControl models={models} onList={onList} onSwitch={onSwitch} />
+    </section>
+  );
+}
+
 /**
  * The settings page (ADR 0036): the Harness Settings by config.toml's sections, with the tuning knobs under one
  * Advanced settings disclosure that opens itself while any of them is changed or invalid, and under Diagnostics the
@@ -182,6 +205,7 @@ export function SettingsView({
   onSave,
   onReset,
   onRenameAssistant,
+  model,
   modes,
   phone,
   sync,
@@ -193,6 +217,7 @@ export function SettingsView({
   /** The assistant's name has its own route and store (ADR 0055); the page edits it there. */
   onRenameAssistant?: (name: string) => Promise<unknown>;
   /** The Modes have their own route and store (ADR 0043). */
+  model?: ModelActions;
   modes?: ModeActions;
   /** The settings of the phone, in the Android app (ADR 0044): they do not need the backend. */
   phone?: ReactNode;
@@ -251,6 +276,7 @@ export function SettingsView({
           Settings <span className="text-accent">//</span> harness
         </p>
         {phone}
+        {model && <ModelSection {...model} />}
         <p
           role={loadError ? "alert" : "status"}
           className={`m-0 ${loadError ? "text-danger" : "text-muted"}`}
@@ -357,6 +383,7 @@ export function SettingsView({
           <NameControl onRename={onRenameAssistant} />
         </section>
       )}
+      {model && <ModelSection {...model} />}
       <form
         onSubmit={(event) => void save(event)}
         aria-label="Harness Settings"

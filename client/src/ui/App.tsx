@@ -2009,9 +2009,6 @@ export function App() {
           setSessionsOpen(false);
           setPaletteOpen(true);
         }}
-        models={models}
-        onListModels={listModels}
-        onSwitchModel={switchModel}
         onCloseSession={
           sessionIdRef.current && pendingCount === 0
             ? () => void onCloseSession()
@@ -2283,6 +2280,7 @@ export function App() {
                     harnessCall(() => transportRef.current.resetHarness())
                   }
                   onRenameAssistant={renameAssistant}
+                  model={{ models, onList: listModels, onSwitch: switchModel }}
                   modes={modeActions}
                   phone={
                     android && (
