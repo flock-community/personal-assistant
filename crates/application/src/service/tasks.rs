@@ -372,18 +372,22 @@ impl TaskService {
     }
 
     /// The Approval a task write asks for in a turn that holds Connector content (ADR 0065): the write may come from
-    /// that content rather than the user. Err tells the model that the arguments are not a JSON object.
+    /// that content rather than the user. `group` is the first request the turn holds already, which this one waits
+    /// with (ADR 0070). Err tells the model that the arguments are not a JSON object.
     pub fn approval(
         &self,
         turn: &TurnInProgress<'_>,
         call: &ToolCall,
+        group: Option<ApprovalId>,
     ) -> Result<Box<PendingApproval>, ToolExchange> {
         let Some(arguments) = canonical_json(&call.arguments) else {
             return Err(ToolExchange::told(call.clone(), NOT_ON_OFFER));
         };
         let call = ToolCall { arguments, ..call.clone() };
+        let id = ApprovalId::mint();
         Ok(Box::new(PendingApproval {
-            id: ApprovalId::mint(),
+            id,
+            group: group.unwrap_or(id),
             session_id: turn.session_id.clone(),
             connector: TASKS_APPROVAL.into(),
             tool: call.name.clone(),

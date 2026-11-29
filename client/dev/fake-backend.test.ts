@@ -139,6 +139,37 @@ describe("listing sessions", () => {
 describe("approvals", () => {
   const template = { connector: "Mailbox", tool: "search_messages", kind: "LOOKUP" as const, arguments: "{}", offered: ["ONCE" as const, "DENY" as const] };
 
+  it("resumes the turn once every request of a group is answered, and makes the task writes it allowed", () => {
+    vi.useFakeTimers();
+    try {
+      const store = createStore();
+      const written: string[] = [];
+      store.applyTaskWrite = (tool, args) => written.push(`${tool} ${args}`);
+      const sent = postMessages(store, {
+        sessionId: undefined,
+        clientGroupRef: undefined,
+        messages: [{ role: "USER", messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "plan", mode: undefined, attachments: undefined, interrupted: undefined }],
+      });
+      const task = (title: string) => ({ connector: "tasks", tool: "create_task", kind: "OUTWARD_ACT" as const, arguments: JSON.stringify({ title }), offered: ["ONCE" as const, "DENY" as const] });
+      store.nextApproval = [task("A"), task("B")];
+      vi.advanceTimersByTime(REPLY_DELAY_MS);
+      const [a, b] = pendingApprovals(store);
+      expect(b!.group).toBe(a!.approvalId);
+
+      answerApproval(store, a!.approvalId, { choice: "ONCE", reason: undefined });
+      vi.advanceTimersByTime(REPLY_DELAY_MS * 2);
+      expect(written).toEqual([]);
+      answerApproval(store, b!.approvalId, { choice: "DENY", reason: undefined });
+      vi.advanceTimersByTime(REPLY_DELAY_MS * 2);
+
+      expect(written).toEqual(['create_task {"title":"A"}']);
+      expect(store.disclosures).toEqual([]);
+      expect(sent.status).toBe(200);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("records the first answer and returns it on a second", () => {
     vi.useFakeTimers();
     try {

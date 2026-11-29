@@ -149,6 +149,9 @@ pub struct PendingApproval {
     pub diff: Option<String>,
     pub answers: Vec<MessageId>,
     pub reply_id: MessageId,
+    /// The id of the first request the turn stored with this one (ADR 0070): the task writes the model asked for in one
+    /// turn wait together and the turn goes on once the user answered each. A request alone is its own group.
+    pub group: ApprovalId,
     pub exchanges: Vec<ToolExchange>,
     pub requested_at: DateTime<Utc>,
     pub status: ApprovalStatus,

@@ -49,8 +49,10 @@ fn exchange(name: &str, arguments: &str, result: &str) -> ToolExchange {
 }
 
 fn request(session_id: &SessionId, tool: &str, arguments: &str) -> PendingApproval {
+    let id = ApprovalId::mint();
     PendingApproval {
-        id: ApprovalId::mint(),
+        id,
+        group: id,
         session_id: session_id.clone(),
         connector: "stub".into(),
         tool: tool.into(),
@@ -154,6 +156,22 @@ fn the_diff_of_a_request_round_trips_and_is_erased_with_its_arguments() {
 
     let erased = ApprovalStore::find(&db.store, pending.id).unwrap().unwrap();
     assert_eq!((erased.call.arguments.as_str(), erased.diff), ("{}", None));
+}
+
+#[test]
+fn the_requests_of_a_group_are_read_in_the_order_stored_and_one_alone_is_its_own_group() {
+    let db = db();
+    let id = session(&db);
+    let first = request(&id, "label", r#"{"n":1}"#);
+    let second = PendingApproval { group: first.id, ..request(&id, "label", r#"{"n":2}"#) };
+    let alone = request(&id, "search", "{}");
+    for approval in [&first, &alone, &second] {
+        ApprovalStore::save(&db.store, approval).unwrap();
+    }
+
+    let group: Vec<ApprovalId> = db.store.of_group(first.id).unwrap().iter().map(|a| a.id).collect();
+    assert_eq!(group, [first.id, second.id]);
+    assert_eq!(db.store.of_group(alone.id).unwrap(), [alone]);
 }
 
 #[test]

@@ -175,8 +175,10 @@ impl OutboundPort {
                 )));
             }
         };
+        let id = ApprovalId::mint();
         Ok(Assessment::NeedsApproval(Box::new(PendingApproval {
-            id: ApprovalId::mint(),
+            id,
+            group: id,
             session_id: turn.session_id.clone(),
             connector: connector.to_string(),
             tool: target.tool.name.clone(),

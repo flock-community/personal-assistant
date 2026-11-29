@@ -11,6 +11,8 @@ use super::instant::Instant;
 pub struct ApprovalRequest {
     #[serde(rename = "approvalId")]
     pub approval_id: ApprovalId,
+    #[serde(rename = "group")]
+    pub group: ApprovalId,
     #[serde(rename = "sessionId")]
     pub session_id: SessionId,
     #[serde(rename = "connector")]
@@ -30,6 +32,6 @@ pub struct ApprovalRequest {
 }
 impl ApprovalRequest {
     pub fn validate(&self) -> Vec<String> {
-        return vec![if !self.approval_id.validate() { vec![String::from("approvalId")] } else { Vec::<String>::new() }.as_slice(), if !self.session_id.validate() { vec![String::from("sessionId")] } else { Vec::<String>::new() }.as_slice(), if !self.requested_at.validate() { vec![String::from("requestedAt")] } else { Vec::<String>::new() }.as_slice()].concat();
+        return vec![if !self.approval_id.validate() { vec![String::from("approvalId")] } else { Vec::<String>::new() }.as_slice(), if !self.group.validate() { vec![String::from("group")] } else { Vec::<String>::new() }.as_slice(), if !self.session_id.validate() { vec![String::from("sessionId")] } else { Vec::<String>::new() }.as_slice(), if !self.requested_at.validate() { vec![String::from("requestedAt")] } else { Vec::<String>::new() }.as_slice()].concat();
     }
 }

@@ -1892,6 +1892,10 @@ impl ApprovalStore for InMemoryStore {
         }))
     }
 
+    fn of_group(&self, group: ApprovalId) -> Result<Vec<PendingApproval>, StoreError> {
+        Ok(self.with(|s| s.approvals.iter().filter(|a| a.group == group).cloned().collect()))
+    }
+
     fn answered_not_resumed(&self) -> Result<Vec<PendingApproval>, StoreError> {
         Ok(self.with(|s| {
             s.approvals
