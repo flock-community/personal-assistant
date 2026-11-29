@@ -4,6 +4,7 @@ Amended by ADR 0039: an Outward Act the user starts with a button offers "always
 Amended by ADR 0047: the read of a Sync is a fixed Lookup with no Approval.
 Amended by ADR 0048: a listing of Linked Tasks does not stop the task tools.
 Amended by ADR 0049: a Disclosure can belong to no Session.
+Amended by ADR 0065: in a tainted turn a task write asks for an Approval instead of being refused.
 
 ## Context
 

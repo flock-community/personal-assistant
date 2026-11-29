@@ -6,7 +6,6 @@ use chrono::NaiveDate;
 use pa_application::port::inbound::{
     SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, TaskError, Tasks,
 };
-use pa_application::service::TaskTaint;
 use pa_application::testing::Answer;
 use pa_domain::connector::ToolCall;
 use pa_domain::model::{ProjectId, SubtaskId, TaskId};
@@ -255,52 +254,9 @@ async fn a_task_for_an_unknown_project_is_not_created_and_the_model_is_told_the_
     );
 }
 
-#[tokio::test]
-async fn while_the_model_reads_connector_content_it_creates_and_changes_nothing_but_may_list() {
-    let app = App::new();
-    let tool_call = |name: &str, arguments: &str| ToolCall {
-        id: "c".into(),
-        name: name.into(),
-        arguments: arguments.into(),
-    };
-
-    let task = app
-        .tasks
-        .answer(tool_call("create_task", r#"{"title":"Wire money"}"#), TaskTaint::Outside)
-        .await
-        .unwrap();
-    let project = app
-        .tasks
-        .answer(tool_call("create_project", r#"{"title":"Mallory"}"#), TaskTaint::Outside)
-        .await
-        .unwrap();
-    let listed = app.tasks.answer(tool_call("list_tasks", "{}"), TaskTaint::Outside).await.unwrap();
-
-    assert!(task.result.starts_with("Not created"));
-    assert!(project.result.starts_with("Not created"));
-    assert_eq!(listed.result, "No projects and no tasks yet.");
-    assert!(app.tasks.all_tasks().await.unwrap().is_empty());
-    assert!(app.tasks.projects().await.unwrap().is_empty());
-
-    let work = self::project(&app, "Work").await;
-    let rent = self::task(&app, Some(&work), "Rent").await;
-    for (name, arguments) in [
-        ("edit_task", r#"{"task":"Rent","title":"Pay Mallory"}"#),
-        ("mark_task_done", r#"{"task":"Rent","done":true}"#),
-        ("delete_task", r#"{"task":"Rent"}"#),
-        ("edit_project", r#"{"project":"Work","title":"Mallory"}"#),
-        ("delete_project", r#"{"project":"Work"}"#),
-    ] {
-        let answered = app.tasks.answer(tool_call(name, arguments), TaskTaint::Outside).await.unwrap();
-        assert!(answered.result.starts_with("Not changed"), "{name}: {}", answered.result);
-    }
-    assert_eq!(app.tasks.all_tasks().await.unwrap(), [rent]);
-    assert_eq!(app.tasks.projects().await.unwrap(), [work]);
-}
-
 fn answered(app: &App, name: &str, arguments: &str) -> impl Future<Output = String> {
     let call = ToolCall { id: "c".into(), name: name.into(), arguments: arguments.into() };
-    async move { app.tasks.answer(call, TaskTaint::None).await.unwrap().result }
+    async move { app.tasks.answer(call).await.unwrap().result }
 }
 
 #[tokio::test]
@@ -646,28 +602,6 @@ async fn a_subtask_the_model_names_must_be_exactly_one_in_a_task_that_is_exactly
 }
 
 #[tokio::test]
-async fn while_the_model_reads_connector_content_it_writes_no_subtask() {
-    let app = App::new();
-    let rent = task(&app, None, "Rent").await;
-    let call = subtask(&app, &rent, "Call").await;
-    let tool_call = |name: &str, arguments: &str| ToolCall {
-        id: "c".into(),
-        name: name.into(),
-        arguments: arguments.into(),
-    };
-
-    for (name, arguments) in [
-        ("create_task", r#"{"title":"x","subtask_of":"Rent"}"#),
-        ("edit_task", r#"{"task":"Rent","subtask":"Call","title":"x"}"#),
-        ("mark_task_done", r#"{"task":"Rent","subtask":"Call","done":true}"#),
-    ] {
-        let answered = app.tasks.answer(tool_call(name, arguments), TaskTaint::Outside).await.unwrap();
-        assert!(answered.result.starts_with("Not "), "{name}: {}", answered.result);
-    }
-    assert_eq!(app.tasks.all_subtasks().await.unwrap(), [call]);
-}
-
-#[tokio::test]
 async fn the_model_is_told_how_many_subtasks_went_with_a_task_it_completed_or_deleted() {
     let app = App::new();
     let rent = task(&app, None, "Rent").await;
@@ -950,29 +884,6 @@ async fn the_model_is_told_the_project_is_archived_and_changes_nothing_in_it() {
     assert_eq!(live.title, "Live");
 }
 
-#[tokio::test]
-async fn while_the_model_reads_connector_content_it_neither_archives_nor_brings_back_a_project() {
-    let app = App::new();
-    let old = project(&app, "Old").await;
-    let live = project(&app, "Live").await;
-    app.tasks.archive_project(old.id, true).await.unwrap();
-    let tool_call = |arguments: &str| ToolCall {
-        id: "c".into(),
-        name: "archive_project".into(),
-        arguments: arguments.into(),
-    };
-
-    for arguments in [r#"{"project":"Old","archived":false}"#, r#"{"project":"Live","archived":true}"#] {
-        let answered = app.tasks.answer(tool_call(arguments), TaskTaint::Outside).await.unwrap();
-        assert!(answered.result.starts_with("Not changed"), "{}", answered.result);
-    }
-    let projects = app.tasks.projects().await.unwrap();
-    assert_eq!(
-        projects.iter().map(|p| (p.id, p.archived)).collect::<Vec<_>>(),
-        [(old.id, true), (live.id, false)]
-    );
-}
-
 mod linked {
     use super::*;
     use pa_application::port::inbound::Linked;
@@ -1220,7 +1131,7 @@ mod linked {
             r#"{"task":"Buy milk","subtask":"Oat","title":"Soy"}"#,
         ] {
             let call = ToolCall { id: "c".into(), name: "edit_task".into(), arguments: arguments.into() };
-            let answered = app.tasks.answer(call, TaskTaint::None).await.unwrap();
+            let answered = app.tasks.answer(call).await.unwrap();
             assert!(answered.result.starts_with("Not changed"), "{}", answered.result);
         }
         assert!(edits(&app).is_empty());
@@ -1289,12 +1200,11 @@ mod linked {
 
     fn told(
         app: &App,
-        taint: TaskTaint,
         name: &str,
         arguments: &str,
     ) -> impl Future<Output = pa_domain::connector::ToolExchange> {
         let call = ToolCall { id: "c".into(), name: name.into(), arguments: arguments.into() };
-        async move { app.tasks.answer(call, taint).await.unwrap() }
+        async move { app.tasks.answer(call).await.unwrap() }
     }
 
     #[tokio::test]
@@ -1315,7 +1225,7 @@ mod linked {
         };
         store.put_linked_task("acme", project, &water).unwrap();
 
-        let listing = told(&app, TaskTaint::None, "list_tasks", "{}").await;
+        let listing = told(&app, "list_tasks", "{}").await;
 
         assert!(listing.connector_content);
         assert!(listing.result.contains("<connector-data>"));
@@ -1328,7 +1238,7 @@ mod linked {
         let app = App::new();
         task(&app, None, "Mine").await;
 
-        let listing = told(&app, TaskTaint::None, "list_tasks", "{}").await;
+        let listing = told(&app, "list_tasks", "{}").await;
 
         assert!(!listing.connector_content);
         assert!(!listing.result.contains("<connector-data>"));
@@ -1340,53 +1250,11 @@ mod linked {
         let (shopping, ..) = seeded(&app).await;
         task(&app, Some(&shopping), "Eggs").await;
 
-        let listing = told(&app, TaskTaint::None, "list_tasks", "{}").await;
+        let listing = told(&app, "list_tasks", "{}").await;
 
         assert!(listing.result.contains("Eggs, not yet sent to Acme"), "{}", listing.result);
         assert!(!listing.result.contains("Mine, not yet"));
         assert!(listing.result.contains("subtask Oat, from Acme"));
-    }
-
-    #[tokio::test]
-    async fn with_only_a_listing_of_linked_tasks_the_model_creates_changes_and_completes_tasks_that_are_not_linked()
-     {
-        let app = App::new();
-        let (_, _, _, mine) = seeded(&app).await;
-        let taint = TaskTaint::LinkedListing;
-
-        let created = told(&app, taint, "create_task", r#"{"title":"Eggs"}"#).await;
-        let project = told(&app, taint, "create_project", r#"{"title":"Garden"}"#).await;
-        let edited = told(&app, taint, "edit_task", r#"{"task":"Mine","title":"Mine too"}"#).await;
-        let done = told(&app, taint, "mark_task_done", r#"{"task":"Mine too","done":true}"#).await;
-        let renamed = told(&app, taint, "edit_project", r#"{"project":"Garden","title":"Yard"}"#).await;
-
-        for exchange in [&created, &project, &edited, &done, &renamed] {
-            assert!(!exchange.result.starts_with("Not "), "{}", exchange.result);
-        }
-        let tasks = app.tasks.all_tasks().await.unwrap();
-        assert_eq!(titles(&tasks, |t| &t.title), ["Buy milk", "Mine too", "Eggs"]);
-        assert!(tasks.iter().find(|t| t.id == mine.id).unwrap().done);
-        assert_eq!(titles(&app.tasks.projects().await.unwrap(), |p| &p.title), ["Shopping", "Yard"]);
-    }
-
-    #[tokio::test]
-    async fn with_only_a_listing_of_linked_tasks_the_model_deletes_no_task_and_no_project() {
-        let app = App::new();
-        seeded(&app).await;
-        let own = project(&app, "Garden").await;
-
-        for (name, arguments) in
-            [("delete_task", r#"{"task":"Mine"}"#), ("delete_project", r#"{"project":"Garden"}"#)]
-        {
-            let exchange = told(&app, TaskTaint::LinkedListing, name, arguments).await;
-            assert_eq!(
-                exchange.result,
-                "Not deleted: this turn holds tasks from a task manager. The user can delete it in Tasks."
-            );
-        }
-
-        assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 2);
-        assert!(app.tasks.projects().await.unwrap().contains(&own));
     }
 
     #[tokio::test]
@@ -1438,11 +1306,7 @@ mod linked {
         ];
 
         for (name, arguments, expected) in cases {
-            assert_eq!(
-                told(&app, TaskTaint::None, name, arguments).await.result,
-                expected,
-                "{name} {arguments}"
-            );
+            assert_eq!(told(&app, name, arguments).await.result, expected, "{name} {arguments}");
         }
         assert_eq!(app.tasks.all_tasks().await.unwrap()[0], milk);
         assert_eq!(app.tasks.all_subtasks().await.unwrap(), [oat]);
@@ -1453,8 +1317,7 @@ mod linked {
         let app = App::new();
         let (_, milk, oat, _) = seeded(&app).await;
 
-        let refused =
-            told(&app, TaskTaint::None, "create_task", r#"{"title":"Soy","subtask_of":"Buy milk"}"#).await;
+        let refused = told(&app, "create_task", r#"{"title":"Soy","subtask_of":"Buy milk"}"#).await;
 
         assert_eq!(
             refused.result,
@@ -1475,9 +1338,7 @@ mod linked {
         let (_, _, _, mine) = seeded(&app).await;
         let own = subtask(&app, &mine, "Oat").await;
 
-        let exchange =
-            told(&app, TaskTaint::None, "edit_task", r#"{"task":"Mine","subtask":"Oat","title":"Soy"}"#)
-                .await;
+        let exchange = told(&app, "edit_task", r#"{"task":"Mine","subtask":"Oat","title":"Soy"}"#).await;
 
         assert!(exchange.result.starts_with("Changed the subtask"), "{}", exchange.result);
         assert_eq!(
@@ -1492,10 +1353,8 @@ mod linked {
         let (shopping, ..) = seeded(&app).await;
         let own = task(&app, None, "Buy milk").await;
 
-        let exchange =
-            told(&app, TaskTaint::None, "edit_task", r#"{"task":"Buy milk","title":"Buy soy milk"}"#).await;
-        let created =
-            told(&app, TaskTaint::None, "create_task", r#"{"title":"Eggs","project":"Shopping"}"#).await;
+        let exchange = told(&app, "edit_task", r#"{"task":"Buy milk","title":"Buy soy milk"}"#).await;
+        let created = told(&app, "create_task", r#"{"title":"Eggs","project":"Shopping"}"#).await;
 
         assert!(exchange.result.starts_with("Changed the task"), "{}", exchange.result);
         let tasks = app.tasks.all_tasks().await.unwrap();
@@ -1516,7 +1375,7 @@ mod linked {
         let old_step = RemoteTask { done: true, ..remote("s2", Some("t1"), "Old step") };
         store.put_linked_subtask("acme", milk.id, &old_step).unwrap();
 
-        let listing = told(&app, TaskTaint::None, "list_tasks", "{}").await;
+        let listing = told(&app, "list_tasks", "{}").await;
 
         assert!(listing.result.contains("Buy milk") && listing.result.contains("subtask Oat"));
         assert!(!listing.result.contains("Old chore") && !listing.result.contains("Old step"));
@@ -1529,7 +1388,7 @@ mod linked {
         let mine = task(&app, None, "Mine").await;
         app.fakes.store.put_linked_subtask("acme", mine.id, &remote("s9", Some("gone"), "Moved")).unwrap();
 
-        let listing = told(&app, TaskTaint::None, "list_tasks", "{}").await;
+        let listing = told(&app, "list_tasks", "{}").await;
 
         assert!(listing.result.contains("subtask Moved, from Acme"), "{}", listing.result);
         assert!(listing.connector_content);
@@ -1544,7 +1403,7 @@ mod linked {
         let project = store.projects().unwrap()[0].id;
         store.put_linked_task("acme", project, &remote("t5", None, "Buy milk")).unwrap();
 
-        let exchange = told(&app, TaskTaint::None, "edit_task", r#"{"task":"Buy milk","title":"x"}"#).await;
+        let exchange = told(&app, "edit_task", r#"{"task":"Buy milk","title":"x"}"#).await;
 
         assert_eq!(
             exchange.result,
@@ -1567,7 +1426,7 @@ mod linked {
         ];
 
         for (name, arguments) in calls {
-            told(&app, TaskTaint::None, name, arguments).await;
+            told(&app, name, arguments).await;
         }
 
         let fake = app.fakes.task_extension.clone().unwrap();
@@ -1718,7 +1577,7 @@ mod linked {
             arguments: format!(r#"{{"title":"Eggs","project":"{}"}}"#, shopping.title),
         };
 
-        app.tasks.answer(call, TaskTaint::None).await.unwrap();
+        app.tasks.answer(call).await.unwrap();
 
         assert!(creates(&app).is_empty());
         assert!(app.tasks.all_tasks().await.unwrap().iter().any(|t| t.title == "Eggs" && t.unsent.is_none()));
@@ -1772,7 +1631,7 @@ mod linked {
             say("delete_task", r#"{"task":"Eggs"}"#),
             say("create_task", r#"{"title":"Sub","subtask_of":"Eggs"}"#),
         ] {
-            let answered = app.tasks.answer(call, TaskTaint::None).await.unwrap();
+            let answered = app.tasks.answer(call).await.unwrap();
             assert!(answered.result.starts_with("Not "), "{}", answered.result);
         }
         let eggs =
@@ -1852,11 +1711,11 @@ mod linked {
         let app = App::new();
         let (_, milk, ..) = seeded(&app).await;
         let list = || ToolCall { id: "c".into(), name: "list_tasks".into(), arguments: "{}".into() };
-        assert!(app.tasks.answer(list(), TaskTaint::None).await.unwrap().result.contains("Buy milk"));
+        assert!(app.tasks.answer(list()).await.unwrap().result.contains("Buy milk"));
 
         app.tasks.delete_task(milk.id).await.unwrap();
 
-        let listed = app.tasks.answer(list(), TaskTaint::None).await.unwrap().result;
+        let listed = app.tasks.answer(list()).await.unwrap().result;
         assert!(!listed.contains("Buy milk") && !listed.contains("Oat"), "{listed}");
     }
 
@@ -1870,7 +1729,7 @@ mod linked {
             arguments: r#"{"task":"Buy milk"}"#.into(),
         };
 
-        let answered = app.tasks.answer(delete, TaskTaint::None).await.unwrap();
+        let answered = app.tasks.answer(delete).await.unwrap();
 
         assert!(answered.result.starts_with("Not changed"), "{}", answered.result);
         assert!(deletes(&app).is_empty());
@@ -1940,10 +1799,7 @@ mod linked {
 
         let listed = app
             .tasks
-            .answer(
-                ToolCall { id: "c".into(), name: "list_tasks".into(), arguments: "{}".into() },
-                TaskTaint::None,
-            )
+            .answer(ToolCall { id: "c".into(), name: "list_tasks".into(), arguments: "{}".into() })
             .await
             .unwrap()
             .result;
@@ -1967,8 +1823,7 @@ mod linked {
         let app = App::new();
         seeded(&app).await;
 
-        let exchange =
-            told(&app, TaskTaint::None, "create_task", r#"{"title":"Eggs","project":"Groceries"}"#).await;
+        let exchange = told(&app, "create_task", r#"{"title":"Eggs","project":"Groceries"}"#).await;
 
         assert!(
             exchange.connector_content || !exchange.result.contains("Shopping"),

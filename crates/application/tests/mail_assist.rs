@@ -4,14 +4,14 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{
-    HarnessSave, HarnessSettings as _, MailAssist as _, MailAssistError, MailAssistUnavailable, MailDraft,
-    SendMessages, SendOutcome, SessionMail, Sessions, StoredAssist,
+    Approvals as _, HarnessSave, HarnessSettings as _, MailAssist as _, MailAssistError,
+    MailAssistUnavailable, MailDraft, SendMessages, SendOutcome, SessionMail, Sessions, StoredAssist,
 };
 use pa_application::port::outbound::{Clock, MailAssistStore, ModelError};
 use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
 use pa_application::testing::{Answer, Fakes, StubConnector};
-use pa_domain::connector::ToolExchange;
+use pa_domain::connector::{ApprovalChoice, ToolExchange};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
     AuthResult, MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailRunOutcome,
@@ -776,14 +776,18 @@ async fn a_mail_session_the_user_never_wrote_in_can_be_closed() {
 }
 
 #[tokio::test]
-async fn removing_the_mail_blanks_it_keeps_the_replies_and_lets_the_model_change_tasks_again() {
+async fn removing_the_mail_blanks_it_keeps_the_replies_and_lets_the_model_change_tasks_without_asking() {
     let fakes = Fakes::new().with_gmail();
     let services = services(&fakes);
     let id = services.mail_assist.discuss("m1").await.unwrap().unwrap();
     fakes.model.answer(Answer::Call("create_task".into(), r#"{"title":"Call Anna"}"#.into()));
     fakes.model.answer(Answer::Text("Not added.".into()));
     say(&services, &id, "Add a task to call Anna").await;
-    assert!(fakes.model.last_told().starts_with("Not created"));
+    let asked = services.approvals.pending().await.unwrap().remove(0);
+    assert_eq!(asked.tool, "create_task");
+    services.approvals.answer(asked.id, ApprovalChoice::Deny, None).await.unwrap();
+    services.replies.all_idle().await;
+    assert!(fakes.model.last_told().starts_with("The user declined"));
 
     let view = services.sessions.remove_mail(&id).await.unwrap().unwrap();
 

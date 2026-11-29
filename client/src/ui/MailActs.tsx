@@ -245,7 +245,7 @@ function ActApproval({
       <p className="m-0 mb-1 break-words">
         Connector <strong>{outcome.connector}</strong>, tool <strong>{outcome.tool}</strong>.
       </p>
-      <p className="m-0 mb-3 text-sm text-muted">{toolKindExplanation("OUTWARD_ACT")}</p>
+      <p className="m-0 mb-3 text-sm text-muted">{toolKindExplanation({ connector: outcome.connector, kind: "OUTWARD_ACT" })}</p>
       <p className="hud-label m-0 mb-1 text-warn">Exactly what is sent</p>
       <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn mb-3">
         {formatArguments(outcome.arguments)}

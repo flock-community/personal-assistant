@@ -1,6 +1,8 @@
 # The text of a Linked Task does not stop the task tools
 
 Amends ADR 0020.
+Superseded in part by ADR 0065: in a tainted turn every task write asks for an Approval, also after a listing of
+Linked Tasks, and the delete refusal goes.
 
 ## Context
 

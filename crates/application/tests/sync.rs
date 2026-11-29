@@ -7,7 +7,6 @@ use pa_application::port::inbound::{SyncChange, TaskSync, Tasks};
 use pa_application::port::outbound::{
     Clock, DisclosureStore, ExtensionError, ExtensionStore, SyncStore, TOKEN_KEY, TaskStore,
 };
-use pa_application::service::TaskTaint;
 use pa_application::service::{Ports, Services};
 use pa_application::testing::{FakeTaskExtension, Fakes};
 use pa_domain::connector::{ApprovalChoice, ToolCall};
@@ -1889,7 +1888,7 @@ async fn a_change_the_model_makes_to_a_linked_task_is_refused_as_before_and_one_
     for arguments in
         [r#"{"task":"Buy bread","done":true}"#, r#"{"task":"Buy milk","subtask":"Oat","done":true}"#]
     {
-        let told = sync.services.tasks.answer(ask(arguments), TaskTaint::None).await.unwrap();
+        let told = sync.services.tasks.answer(ask(arguments)).await.unwrap();
         assert!(told.result.starts_with("Not changed"), "{}", told.result);
     }
     assert!(sync.waiting().is_empty());
