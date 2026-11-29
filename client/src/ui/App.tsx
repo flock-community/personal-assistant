@@ -740,11 +740,15 @@ export function App() {
           return;
         }
         if (update.kind === "failed") {
-          setFailed({
-            answers: update.answers,
+          // Stop on this device already left out every Message it found unanswered, the queued ones too.
+          setFailed((current) => ({
+            answers:
+              update.failure === "CANCELLED" && current?.failure === "CANCELLED"
+                ? [...new Set([...current.answers, ...update.answers])]
+                : update.answers,
             failure: update.failure,
             shortfall: update.shortfall,
-          });
+          }));
           void refreshHealth();
           return;
         }
@@ -1753,6 +1757,21 @@ export function App() {
     }
   }
 
+  /**
+   * The user stops the reply (PER-192). Every Message still unanswered leaves the indicator at once, so Stop also
+   * clears an indicator that no running turn backs; the backend ends the model call and the batches queued behind it.
+   */
+  function cancelReply() {
+    const sessionId = sessionIdRef.current;
+    const answers = messages
+      .filter((m) => m.role === "user" && m.status === "stored")
+      .map((m) => m.messageId);
+    setDraft(undefined);
+    setFailed({ answers, failure: "CANCELLED" });
+    if (sessionId)
+      transportRef.current.cancelReply(sessionId).catch(() => undefined);
+  }
+
   async function switchAndRetry(name: string) {
     const turn = failed;
     if (!turn) return;
@@ -2522,6 +2541,10 @@ export function App() {
                       <Utterance
                         key={message.messageId}
                         message={message}
+                        interrupted={
+                          message.interrupted ||
+                          (failed?.failure === "CANCELLED" && failedIds.has(message.messageId))
+                        }
                         showMode={modeSwitched.has(message.messageId)}
                         catalog={modeCatalog}
                       />
@@ -2546,7 +2569,7 @@ export function App() {
                     ))}
                   <ReplyIndicator active={replyActive} streaming={streaming} />
                   {showsDraft(draft, messages) && <DraftReply draft={draft} />}
-                  {failedShown && failed && (
+                  {failedShown && failed && failed.failure !== "CANCELLED" && (
                     <FailedReply
                       failure={failed.failure}
                       shortfall={failed.shortfall}
@@ -2646,6 +2669,8 @@ export function App() {
                   onHasTextChange={setComposerHasText}
                   offered={offered}
                   transcribe={dictation ? transcribeSpeech : undefined}
+                  replying={replyActive || streaming}
+                  onCancel={cancelReply}
                 />
               </div>
             </div>

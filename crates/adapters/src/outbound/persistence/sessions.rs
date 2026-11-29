@@ -27,6 +27,7 @@ fn to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
         thread_id: row.get::<_, Option<Id>>(3)?.map(thread_id),
         closed_at: row.get::<_, Option<i64>>(4)?.map(decode_instant),
         title: row.get(5)?,
+        interrupted: Vec::new(),
     })
 }
 
@@ -73,6 +74,10 @@ fn find_session(c: &Connection, id: &SessionId) -> rusqlite::Result<Option<Sessi
             user.attachments = attachments_of(c, user.id)?;
         }
     }
+    session.interrupted = c
+        .prepare("SELECT id FROM messages WHERE session_id = ?1 AND interrupted = 1 ORDER BY rowid")?
+        .query_map([&id.0], |r| r.get(0).map(message_id))?
+        .collect::<rusqlite::Result<_>>()?;
     Ok(Some(session))
 }
 
@@ -249,6 +254,18 @@ impl SessionRepository for SqliteStore {
             }
             insert_exchanges(c, id, reply, exchanges)?;
             c.execute("INSERT INTO pending_extractions (reply_id) VALUES (?1)", [Id(reply.id.0)])?;
+            Ok(())
+        })
+    }
+
+    fn interrupt(&self, id: &SessionId, messages: &[MessageId]) -> Result<(), StoreError> {
+        self.atomic(|c| {
+            for message in messages {
+                c.execute(
+                    "UPDATE messages SET interrupted = 1 WHERE session_id = ?1 AND id = ?2 AND role = 'USER'",
+                    params![id.0, Id(message.0)],
+                )?;
+            }
             Ok(())
         })
     }

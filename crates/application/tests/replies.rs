@@ -743,6 +743,67 @@ async fn a_failed_turn_counts_while_it_runs_and_ends_at_zero() {
     assert_eq!(*turns.borrow(), 0);
 }
 
+#[tokio::test]
+async fn a_cancelled_turn_and_the_batch_queued_behind_it_store_no_reply_and_the_next_is_answered() {
+    let app = App::new();
+    let hold = app.fakes.model.hold_next_turn();
+    let send = |session_id: Option<SessionId>, text: &str| SendMessages {
+        attached: Default::default(),
+        session_id,
+        client_group_ref: None,
+        messages: vec![app.message(text)],
+    };
+    let first = send(None, "hi");
+    let first_id = first.messages[0].id;
+    let SendOutcome::Accepted { session_id, .. } = app.sessions.send(first).await.unwrap() else {
+        panic!("not accepted")
+    };
+    hold.started.notified().await;
+    let queued = send(Some(session_id.clone()), "and more");
+    let queued_id = queued.messages[0].id;
+    app.sessions.send(queued).await.unwrap();
+
+    app.sessions.cancel(&session_id);
+    hold.released.notify_one();
+    app.replies.idle(&session_id).await;
+
+    assert!(replies(&app.session(&session_id).await).is_empty());
+    assert_eq!(app.fakes.model.turns.lock().unwrap().len(), 1, "the queued batch never reached the model");
+    let events = app.fakes.streams.events.lock().unwrap().clone();
+    let failed = |answers| StreamEvent::Failed {
+        session_id: session_id.clone(),
+        answers,
+        failure: ReplyFailure::Cancelled,
+    };
+    assert_eq!(events[events.len() - 2..], [failed(vec![first_id]), failed(vec![queued_id])]);
+    assert_eq!(app.session(&session_id).await.session.interrupted, [first_id, queued_id]);
+
+    app.fakes.model.reply(Ok("Back again."));
+    app.send(Some(&session_id), "still there?").await;
+    let view = app.session(&session_id).await;
+    assert_eq!(replies(&view)[0].text, "Back again.");
+    assert_eq!(view.session.interrupted, [first_id, queued_id], "a later reply leaves the record");
+    let seen: Vec<String> =
+        app.fakes.model.last_context().messages.iter().map(|m| m.text().to_string()).collect();
+    let note = "[The user stopped your reply to this message before it finished.]";
+    assert_eq!(
+        seen[..2],
+        [format!("hi\n\n{note}"), format!("and more\n\n{note}")],
+        "in order, before the new one"
+    );
+    assert!(seen[2].ends_with("still there?") && !seen[2].contains(note));
+}
+
+#[tokio::test]
+async fn cancelling_with_nothing_running_changes_nothing() {
+    let app = App::new();
+    let id = app.send(None, "hi").await;
+    app.sessions.cancel(&id);
+    app.sessions.cancel(&SessionId("nowhere".into()));
+
+    assert_eq!(replies(&app.session(&id).await).len(), 1);
+}
+
 mod linked_tasks {
     use super::*;
     use pa_application::port::inbound::{Approvals, TaskCreation, Tasks};

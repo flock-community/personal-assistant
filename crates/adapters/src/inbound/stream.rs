@@ -61,6 +61,8 @@ pub struct ReplyEvent {
 pub enum FailureReason {
     /// The model server had no memory to load the model.
     OutOfMemory,
+    /// The user stopped the reply.
+    Cancelled,
     /// Any other failure; the client is told no more.
     Other,
 }
@@ -176,6 +178,7 @@ impl ReplyStreams for ReplyStreamHub {
                 ReplyFailure::OutOfMemory(shortfall) => {
                     (FailureReason::OutOfMemory, Some(super::http::memory_shortfall(shortfall)))
                 }
+                ReplyFailure::Cancelled => (FailureReason::Cancelled, None),
                 ReplyFailure::Other => (FailureReason::Other, None),
             };
             let _ = stream.sender.send(ReplyEvent {

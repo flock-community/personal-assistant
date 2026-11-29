@@ -140,6 +140,7 @@ function toMessage(message: WireMessage): Message {
         role: "user",
         mode: message.mode ?? undefined,
         ...(message.attachments?.length ? { attachments: message.attachments.map(toAttachmentInfo) } : {}),
+        ...(message.interrupted ? { interrupted: true } : {}),
       };
 }
 
@@ -293,6 +294,7 @@ function toUserMessage(message: Batch["messages"][number]): UserMessage {
       size: a.size,
       kind: "FILE",
     })),
+    interrupted: undefined,
   };
 }
 
@@ -680,6 +682,10 @@ export function httpTransport(): Transport {
       const response = await answered(() => api.retryReply({ id: sessionId, body: { answers } }));
       if (response.status === 200) return response.body.accepted;
       throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async cancelReply(sessionId: SessionId): Promise<void> {
+      await answered(() => api.cancelReply({ id: sessionId }));
     },
 
     async getCalendar(from?: string, to?: string): Promise<CalendarListing> {

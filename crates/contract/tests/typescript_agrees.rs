@@ -116,7 +116,7 @@ fn the_typescript_models_have_the_same_fields_optionality_values_and_patterns_as
     assert_eq!(rust["Message"], Model::Union(vec!["UserMessage".into(), "AssistantMessage".into()]));
     assert!(matches!(&rust["MessageId"], Model::Refined(p) if p.starts_with("^[0-9a-f]{8}")));
     assert!(
-        matches!(&rust["UserMessage"], Model::Shape(f) if f.len() == 6 && f[4] == ("mode".into(), "string?".into()))
+        matches!(&rust["UserMessage"], Model::Shape(f) if f.len() == 7 && f[4] == ("mode".into(), "string?".into()))
     );
     let differ: Vec<_> = rust.iter().filter(|(name, model)| ts.get(*name) != Some(model)).collect();
     assert!(differ.is_empty(), "{differ:#?}\n{:#?}", differ.iter().map(|(n, _)| &ts[*n]).collect::<Vec<_>>());

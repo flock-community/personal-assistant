@@ -149,6 +149,11 @@ async fn a_retry_names_the_answer_that_is_not_a_lowercase_uuid() {
 }
 
 #[tokio::test]
+async fn cancelling_a_reply_answers_no_content_also_with_nothing_running() {
+    assert_eq!(api().call("POST", "/sessions/s-1/cancel", None).await.0, 204);
+}
+
+#[tokio::test]
 async fn an_onboarding_session_opens_with_the_opening_message_and_a_closed_session_takes_no_new_messages() {
     let api = api();
     let (status, session) = api.call("POST", "/sessions", Some(json!({ "onboarding": true }))).await;
@@ -2730,6 +2735,7 @@ mod wirespec_wire {
                 text: "hi".into(),
                 mode: None,
                 attachments,
+                interrupted: None,
             }],
         }
     }

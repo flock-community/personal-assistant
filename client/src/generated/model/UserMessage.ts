@@ -15,6 +15,7 @@ export type UserMessage = {
   "text": string,
   "mode": string | undefined,
   "attachments": Attachment[] | undefined,
+  "interrupted": boolean | undefined,
 }
 export function validateUserMessage(obj: UserMessage): string[] {
   return [...(!validateMessageId(obj.messageId) ? ['messageId'] : [] as string[]), ...(!validateInstant(obj.authoredAt) ? ['authoredAt'] : [] as string[]), ...obj.attachments != null ? obj.attachments.flatMap((el1, i1) => validateAttachment(el1).map(e => `attachments[${i1}].${e}`)) : [] as string[]];

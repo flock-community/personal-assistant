@@ -9,6 +9,7 @@ pub mod get_session;
 pub mod close_session;
 pub mod remove_session_mail;
 pub mod retry_reply;
+pub mod cancel_reply;
 pub mod get_notebook;
 pub mod get_audit;
 pub mod get_assistant;

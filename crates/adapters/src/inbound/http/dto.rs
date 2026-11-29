@@ -394,6 +394,7 @@ fn message(message: &Message, view: &SessionView) -> Option<wire::message::Messa
             text: m.text.clone(),
             mode: Some(m.mode.0.clone()),
             attachments: Some(m.attachments.iter().map(wire_attachment).collect()),
+            interrupted: Some(view.session.interrupted.contains(&m.id)),
         }),
         Message::Exchange(_) => return None,
         Message::Assistant(m) => {

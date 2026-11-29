@@ -25,10 +25,13 @@ export function Utterance({
   message,
   showMode = false,
   catalog = BUILT_IN_CATALOG,
+  interrupted = false,
 }: {
   message: LocalMessage;
   showMode?: boolean;
   catalog?: ModeCatalog;
+  /** The user stopped the reply to it (PER-192). */
+  interrupted?: boolean;
 }) {
   const mode = showMode && message.mode !== undefined ? modeInfo(catalog, message.mode) : undefined;
   const modeLabel = mode && (
@@ -59,6 +62,7 @@ export function Utterance({
         <span className="font-mono text-[0.6875rem] tracking-[0.1em] text-muted uppercase">
           Stored · {formatClock(message.authoredAt)}
           {modeLabel}
+          {interrupted && <span data-interrupted> · Interrupted</span>}
         </span>
       )}
     </div>

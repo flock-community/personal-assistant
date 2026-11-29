@@ -266,6 +266,8 @@ pub struct Session {
     pub closed_at: Option<DateTime<Utc>>,
     /// The name the first Extraction gave the Session.
     pub title: Option<String>,
+    /// The user Messages whose reply the user stopped before it was stored. They stay unanswered.
+    pub interrupted: Vec<MessageId>,
 }
 
 impl Session {
@@ -278,6 +280,7 @@ impl Session {
             thread_id: None,
             closed_at: None,
             title: None,
+            interrupted: Vec::new(),
         }
     }
 

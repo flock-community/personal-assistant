@@ -5,18 +5,21 @@ use regex;
 pub enum FailureReason {
     #[default]
     OUTOFMEMORY,
+    CANCELLED,
     OTHER,
 }
 impl Enum for FailureReason {
     fn label(&self) -> &str {
         match self {
             FailureReason::OUTOFMEMORY => "OUT_OF_MEMORY",
+            FailureReason::CANCELLED => "CANCELLED",
             FailureReason::OTHER => "OTHER",
         }
     }
     fn from_label(s: &str) -> Option<Self> {
         match s {
             "OUT_OF_MEMORY" => Some(FailureReason::OUTOFMEMORY),
+            "CANCELLED" => Some(FailureReason::CANCELLED),
             "OTHER" => Some(FailureReason::OTHER),
             _ => None,
         }

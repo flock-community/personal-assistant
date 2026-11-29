@@ -803,6 +803,7 @@
      {
       "attachments": [],
       "authoredAt": "2026-09-24T07:30:00Z",
+      "interrupted": false,
       "messageId": "8caffd88-4f86-47b9-b5e3-27cdc193c503",
       "mode": "BRAINDUMP",
       "role": "USER",
@@ -2244,6 +2245,7 @@
      {
       "attachments": [],
       "authoredAt": "2026-09-24T07:30:00Z",
+      "interrupted": false,
       "messageId": "9c582594-6ace-4f86-bc9a-f5a86051ac76",
       "mode": "BRAINDUMP",
       "role": "USER",

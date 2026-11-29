@@ -72,6 +72,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(close_session)
         .route(remove_session_mail)
         .route(retry_reply)
+        .route(cancel_reply)
         .route(get_notebook)
         .route(get_audit)
         .route(find_facts)
@@ -459,6 +460,13 @@ async fn retry_reply(cx: &Cx, JsonBody(body): JsonBody<RetryRequest>) -> Result<
             Some("Those Messages are answered, wait on an Approval, or are not in the Session".into()),
         ),
     })
+}
+
+/// The user stops the reply being written in the Session. Nothing running is fine.
+#[route(POST "/sessions/{id}/cancel")]
+async fn cancel_reply(cx: &Cx) -> Result<StatusCode> {
+    inbound(cx).sessions.cancel(&session_id(cx));
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[route(GET "/notebook")]

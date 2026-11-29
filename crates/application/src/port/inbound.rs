@@ -112,6 +112,9 @@ pub trait Sessions: Send + Sync {
     /// unanswered and wait on no Approval are answered.
     async fn retry(&self, id: &SessionId, answers: &[MessageId]) -> Result<RetryOutcome, StoreError>;
 
+    /// Stops the reply being written in the Session, and the batches queued behind it: none of them is answered.
+    fn cancel(&self, id: &SessionId);
+
     async fn get(&self, id: &SessionId) -> Result<Option<SessionView>, StoreError>;
 
     /// Every Session with a Message from the user, newest first.

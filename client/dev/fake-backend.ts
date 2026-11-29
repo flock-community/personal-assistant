@@ -714,6 +714,7 @@ export function postMessages(
     newlyStored.push(message.messageId);
     const stored: UserMessage = {
       role: "USER",
+      interrupted: false,
       messageId: message.messageId,
       authoredAt: message.authoredAt,
       text: message.text,
@@ -2391,6 +2392,12 @@ export function fakeBackend(): Plugin {
         }
         if (method === "GET" && url === "/models/health") {
           sendJson(res, 200, modelHealth(store));
+          return;
+        }
+        if (method === "POST" && /^\/sessions\/[^/]+\/cancel$/.test(url)) {
+          res.statusCode = 204;
+          res.end();
+          log({ method, path: url, status: 204 });
           return;
         }
         if (method === "POST" && retryMatch?.[1] !== undefined) {
