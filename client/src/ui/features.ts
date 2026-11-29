@@ -4,7 +4,7 @@ import type {
   FeatureView,
 } from "../capture/port";
 
-/** A Feature is listed under Installed once it is installed and set up, so it can be switched on (ADR 0062). */
+/** A Feature is listed under Installed once it is installed and set up, so it can be switched on (ADR 0069). */
 export function installed(view: FeatureView): boolean {
   return view.stage === "READY";
 }

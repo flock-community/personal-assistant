@@ -1,4 +1,4 @@
-//! Web search as a Feature (ADR 0054, ADR 0062): the SearXNG Connector, with an Approval for every query. Its switch
+//! Web search as a Feature (ADR 0054, ADR 0069): the SearXNG Connector, with an Approval for every query. Its switch
 //! is a Harness Setting that applies at the next start.
 
 use std::sync::Arc;

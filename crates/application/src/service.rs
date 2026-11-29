@@ -99,7 +99,7 @@ pub struct Ports {
     pub calendar: Arc<dyn Calendar>,
     /// Turns a voice note into text (ADR 0056), once `speech` has a server ready.
     pub transcriber: Arc<dyn Transcriber>,
-    /// Starts, stops and installs the Whisper server on this machine (ADR 0060).
+    /// Starts, stops and installs the Whisper server on this machine (ADR 0068).
     pub speech: Arc<dyn SpeechServer>,
     /// The Connectors the user connected. Empty: the model is offered no tools.
     pub connectors: Vec<Arc<dyn Connector>>,
@@ -176,7 +176,7 @@ impl Services {
             ports.connectors.clone(),
         ));
         let memory = Arc::new(MemoryWatch::new(ports.model.clone(), ports.clock.clone()));
-        // The Calendar tab says whether the address is set, also while the switch is off (ADR 0023, ADR 0062).
+        // The Calendar tab says whether the address is set, also while the switch is off (ADR 0023, ADR 0069).
         let addressed_calendar = ports.calendar.clone();
         let calendar_port: Arc<dyn crate::port::outbound::Calendar> =
             Arc::new(SwitchedCalendar::new(ports.calendar.clone(), settings.clone()));

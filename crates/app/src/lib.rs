@@ -157,7 +157,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     Ok(App { router, services })
 }
 
-/// Where the backend looks for `whisper-server` and the programs of its install (ADR 0060): its `PATH`, then the
+/// Where the backend looks for `whisper-server` and the programs of its install (ADR 0068): its `PATH`, then the
 /// Homebrew folders, which the `PATH` of a program that launchd started leaves out.
 fn search_path(environment: &dyn Environment) -> Vec<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> =
@@ -287,11 +287,11 @@ fn watch_sync(services: Arc<Services>) {
     }
 }
 
-/// How often the backend looks whether the Whisper server it started has been idle long enough to stop (ADR 0060).
+/// How often the backend looks whether the Whisper server it started has been idle long enough to stop (ADR 0068).
 const TRANSCRIPTION_TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Stops the Whisper server once it was idle for `transcription.idle_minutes`, or once the user switched
-/// transcription off, so its memory goes back to the chat model (ADR 0060).
+/// transcription off, so its memory goes back to the chat model (ADR 0068).
 fn watch_transcription(services: Arc<Services>) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(TRANSCRIPTION_TICK);

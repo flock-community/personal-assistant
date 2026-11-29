@@ -1,4 +1,4 @@
-//! Rounds as a Feature (ADR 0040, ADR 0062): the background pass that writes the assistant a brief while the user is
+//! Rounds as a Feature (ADR 0040, ADR 0069): the background pass that writes the assistant a brief while the user is
 //! idle. Its switch and settings are Harness Settings; this adds when the last Round ran, its brief and "Run now".
 
 use std::sync::Arc;

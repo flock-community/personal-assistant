@@ -85,7 +85,7 @@ impl Default for AttachmentsConfig {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct VaultConfig {
-    /// The switch of the Features page (ADR 0062): off, no Vault is in use and the chosen folder stays.
+    /// The switch of the Features page (ADR 0069): off, no Vault is in use and the chosen folder stays.
     pub enabled: bool,
     pub path: String,
     pub writable_folder: String,
@@ -128,7 +128,7 @@ pub struct MailAssistKindConfig {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct MailAssistConfig {
-    /// The switch of the Features page (ADR 0062).
+    /// The switch of the Features page (ADR 0069).
     pub enabled: bool,
     pub summary: MailAssistKindConfig,
     pub verdict: MailAssistKindConfig,
@@ -249,7 +249,7 @@ impl Default for RoundsConfig {
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct CalendarConfig {
-    /// The switch of the Features page (ADR 0062): off, nothing reads the calendar.
+    /// The switch of the Features page (ADR 0069): off, nothing reads the calendar.
     pub enabled: bool,
     pub days: u32,
     #[serde(skip)]
@@ -353,7 +353,7 @@ pub struct InferenceConfig {
     pub enable_thinking: bool,
 }
 
-/// Speech to text for voice notes and the composer's microphone (ADR 0056, ADR 0060, ADR 0061): a whisper.cpp
+/// Speech to text for voice notes and the composer's microphone (ADR 0056, ADR 0068, ADR 0061): a whisper.cpp
 /// `whisper-server` on this machine, which the backend starts when there is speech to transcribe and stops when it was
 /// idle for `idle_minutes`. While none can run, or with an empty `base_url`, the backend refuses a voice note so the
 /// phone keeps it.

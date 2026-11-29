@@ -82,7 +82,7 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// ADR 0060: the Whisper server and its install are the only programs the backend starts besides a Connector.
+/// ADR 0068: the Whisper server and its install are the only programs the backend starts besides a Connector.
 #[test]
 fn the_only_places_that_start_a_process_are_the_connector_process_and_the_whisper_server() {
     let found = offenders(

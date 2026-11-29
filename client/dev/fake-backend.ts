@@ -102,7 +102,7 @@ export interface Store {
     source: "SAVED" | "CONFIGURATION" | "NONE";
     available: boolean;
   };
-  /** Whisper on the laptop (ADR 0060): the program found and the models on disk. The install lands at once. */
+  /** Whisper on the laptop (ADR 0068): the program found and the models on disk. The install lands at once. */
   speech: { program: string | null; installed: string[] };
   /** Uploads (ADR 0059), by id, with their bytes. The fake trusts the declared type. */
   attachments: Map<string, { info: Attachment; bytes: Buffer }>;
@@ -1596,7 +1596,7 @@ function scheduleReply(
 // The fake's one task Extension. It keeps only whether a token is set, never the value (ADR 0051); it is never connected.
 let todoistTokenSet = false;
 
-/** The Features page (ADR 0062); POST /__dev/backend/features-reset starts it again. */
+/** The Features page (ADR 0069); POST /__dev/backend/features-reset starts it again. */
 let featureState = createFeatureState();
 
 function todoistView() {

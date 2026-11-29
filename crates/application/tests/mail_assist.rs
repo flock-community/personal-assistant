@@ -853,7 +853,7 @@ async fn switched_off_it_writes_nothing_new_serves_what_is_kept_and_skips_the_pr
     assert!(fakes.model.mail_prompts.lock().unwrap().is_empty());
 }
 
-/// ADR 0062: Mail assist off "summarises, checks and drafts nothing new, and the prefetch does not run", live. A
+/// ADR 0069: Mail assist off "summarises, checks and drafts nothing new, and the prefetch does not run", live. A
 /// prefetch that runs when the user switches it off stops at the next mail, as it does for a turn.
 #[tokio::test]
 async fn switched_off_while_a_prefetch_runs_the_prefetch_stops_and_summarises_no_further_mail() {

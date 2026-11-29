@@ -22,7 +22,7 @@ pub struct Shipped {
     pub description: ExtensionDescription,
     /// Configuration key and value; never a secret.
     pub settings: Vec<(&'static str, String)>,
-    /// Its icon on the Features page (ADR 0062).
+    /// Its icon on the Features page (ADR 0069).
     pub icon: Option<Media>,
     connect: Connect,
 }

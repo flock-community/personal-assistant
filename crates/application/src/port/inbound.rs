@@ -156,7 +156,7 @@ pub enum VoiceNoteOutcome {
     Unavailable,
     /// The transcription server refused this audio. The device keeps the voice note for the user to decide on.
     Unreadable,
-    /// Transcription is switched off or not installed on this machine (ADR 0060). The device keeps the voice note
+    /// Transcription is switched off or not installed on this machine (ADR 0068). The device keeps the voice note
     /// and sends it again. The text says why, for the user.
     Off(String),
 }
@@ -202,7 +202,7 @@ pub trait VoiceNotes: Send + Sync {
     async fn receive(&self, note: VoiceNote) -> Result<VoiceNoteOutcome, StoreError>;
 }
 
-/// The Transcription of voice notes on this machine as the client's Settings show it (ADR 0060).
+/// The Transcription of voice notes on this machine as the client's Settings show it (ADR 0068).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TranscriptionView {
     pub settings: TranscriptionSettings,
@@ -215,7 +215,7 @@ pub enum InstallOutcome {
     Refused(InstallRefusal),
 }
 
-/// Install, look at and remove what the laptop transcribes with (ADR 0060). Switching it on and choosing the model are
+/// Install, look at and remove what the laptop transcribes with (ADR 0068). Switching it on and choosing the model are
 /// Harness Settings.
 #[async_trait]
 pub trait Transcription: Send + Sync {
@@ -744,7 +744,7 @@ pub enum MailAssistUnavailable {
     /// The room in the model window cannot hold even the headers of the mail, so no call is made.
     #[error("the mail is too long for the model")]
     NoRoom,
-    /// The user switched Mail assist off on the Features page (ADR 0062).
+    /// The user switched Mail assist off on the Features page (ADR 0069).
     #[error("mail assist is switched off")]
     Off,
 }
@@ -1062,7 +1062,7 @@ pub trait TaskSync: Send + Sync {
     /// Starts a Sync now, for the user's button and after a change to a Linked item of this Extension.
     async fn run_now(&self, extension: &str) -> Result<Option<SyncView>, StoreError>;
 
-    /// Erases the local copy of what the Extension brought in (ADR 0062): its linked Projects, Linked Tasks and linked
+    /// Erases the local copy of what the Extension brought in (ADR 0069): its linked Projects, Linked Tasks and linked
     /// Subtasks, and the projects it listed. Nothing is sent to the Connector, which keeps everything. A Task of the
     /// user's own in a linked Project stays, in no Project. The token, the kept projects and the interval stay.
     /// Connected while connected: the next Sync would bring the copy back.

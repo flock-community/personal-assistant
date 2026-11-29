@@ -38,7 +38,7 @@ pub struct Inbound {
     pub rounds: Arc<dyn Rounds>,
     pub attachments: Arc<dyn Attachments>,
     pub sync: Arc<dyn TaskSync>,
-    /// The Features page (ADR 0062). None are listed until the composition root gives them.
+    /// The Features page (ADR 0069). None are listed until the composition root gives them.
     pub features: Arc<dyn Features>,
     pub streams: Arc<ReplyStreamHub>,
 }

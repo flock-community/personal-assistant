@@ -1,13 +1,13 @@
 # The user installs, sets up and switches on Features on a Features page
 
-Amends ADR 0023, ADR 0036, ADR 0037, ADR 0038, ADR 0040, ADR 0046, ADR 0051 and ADR 0060.
+Amends ADR 0023, ADR 0036, ADR 0037, ADR 0038, ADR 0040, ADR 0046, ADR 0051 and ADR 0068.
 
 ## Context
 
 - The optional parts of the assistant are set up in different places. A Connector is a Harness Setting that applies at
   a restart, with its secrets in the environment (ADR 0022, ADR 0036). The task Extension has its own section, with a
   token, a connect dialog and its kept projects (ADR 0046, ADR 0047, ADR 0051). Whisper has its own section, with an
-  install (ADR 0060). The Vault, the Calendar, Rounds and Mail assist are Harness Settings or have a section of their
+  install (ADR 0068). The Vault, the Calendar, Rounds and Mail assist are Harness Settings or have a section of their
   own.
 - The settings page grows with each of them. The user asked for one place to enable, disable, configure and install
   these parts, in the shape of the plugin page of an IDE: a list beside the detail of the one selected.

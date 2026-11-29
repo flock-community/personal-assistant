@@ -1212,7 +1212,7 @@ pub enum TranscriptionError {
     /// The server answered and could not transcribe this audio. Sending it again gives the same answer.
     #[error("transcription failed: {0}")]
     Failed(String),
-    /// The user switched transcription off, or it is not installed (ADR 0060). The device keeps the voice note and
+    /// The user switched transcription off, or it is not installed (ADR 0068). The device keeps the voice note and
     /// sends it again. The text says why, for the user.
     #[error("transcription off: {0}")]
     Off(String),
@@ -1236,7 +1236,7 @@ impl Transcriber for NoTranscriber {
     }
 }
 
-/// Whether the Whisper server answers, and who started it (ADR 0060).
+/// Whether the Whisper server answers, and who started it (ADR 0068).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SpeechServerState {
     /// No server answers.
@@ -1249,7 +1249,7 @@ pub enum SpeechServerState {
     Elsewhere,
 }
 
-/// What the install is doing, in the background (ADR 0060).
+/// What the install is doing, in the background (ADR 0068).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstallState {
     Idle,
@@ -1298,7 +1298,7 @@ pub enum InstallRefusal {
     NotConfigured,
 }
 
-/// Runs whisper.cpp's `whisper-server` on this machine, on demand, and installs it (ADR 0060). The service decides
+/// Runs whisper.cpp's `whisper-server` on this machine, on demand, and installs it (ADR 0068). The service decides
 /// when; this port only does it.
 #[async_trait]
 pub trait SpeechServer: Send + Sync {

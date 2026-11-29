@@ -1,4 +1,4 @@
-//! Gmail as a Feature (ADR 0022, ADR 0062): the read-only mail Connector. Its switch is a Harness Setting that applies
+//! Gmail as a Feature (ADR 0022, ADR 0069): the read-only mail Connector. Its switch is a Harness Setting that applies
 //! at the next start; its credentials come from the environment.
 
 use std::sync::Arc;

@@ -1,7 +1,7 @@
 # Mail-assist results are stored with a cap and a TTL and asked outside a Session
 
 Amends ADR 0034 (the Mail tab).
-Amended by ADR 0062: Mail assist has a switch on the Features page, `mail_assist.enabled`; off, nothing new is written.
+Amended by ADR 0069: Mail assist has a switch on the Features page, `mail_assist.enabled`; off, nothing new is written.
 Amended by ADR 0066: a fourth kind, `triage`, holds the one-act proposal, under the summary's cap and TTL; a verdict
 that flags a mail, or no verdict, takes "always" away from a button act.
 

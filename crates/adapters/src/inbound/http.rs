@@ -1000,7 +1000,7 @@ async fn reset_harness(cx: &Cx) -> Result<JsonResponse> {
     Ok(ok(dto::harness_view(&inbound(cx).harness.reset().await?)))
 }
 
-/// The Transcription of voice notes on this machine (ADR 0060): the settings, the models and which are on disk, the
+/// The Transcription of voice notes on this machine (ADR 0068): the settings, the models and which are on disk, the
 /// program, the server and the install.
 #[route(GET "/transcription")]
 async fn get_transcription(cx: &Cx) -> Result<JsonResponse> {

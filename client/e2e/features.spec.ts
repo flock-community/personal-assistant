@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-// The Features page (ADR 0062) against the fake backend, which keeps Voice notes and a Todoist task Extension in memory.
+// The Features page (ADR 0069) against the fake backend, which keeps Voice notes and a Todoist task Extension in memory.
 test.use({ viewport: { width: 1280, height: 800 } });
 
 test.beforeEach(async ({ page }) => {

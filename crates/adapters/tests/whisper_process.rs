@@ -1,4 +1,4 @@
-//! ADR 0060: the backend starts whisper.cpp's whisper-server on demand, only with what is installed, and uses a server
+//! ADR 0068: the backend starts whisper.cpp's whisper-server on demand, only with what is installed, and uses a server
 //! that already answers as it is.
 
 use std::os::unix::fs::PermissionsExt as _;

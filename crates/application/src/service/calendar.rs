@@ -8,7 +8,7 @@ use crate::port::outbound::{Calendar, Clock};
 use crate::settings::LiveSettings;
 use async_trait::async_trait;
 
-/// The user's calendar behind its switch on the Features page (ADR 0062): while the switch is off it reads nothing and
+/// The user's calendar behind its switch on the Features page (ADR 0069): while the switch is off it reads nothing and
 /// says it is off, so the calendar block, the listing and the Rounds all leave it out.
 pub struct SwitchedCalendar {
     calendar: Arc<dyn Calendar>,

@@ -20,7 +20,7 @@ export function ready(view: TranscriptionView): boolean {
   return view.enabled && view.server !== "unconfigured" && view.program !== undefined && chosenModel(view)?.installed === true;
 }
 
-/** What the Whisper server is doing, in one or two sentences (ADR 0060). */
+/** What the Whisper server is doing, in one or two sentences (ADR 0068). */
 export function serverLine(view: TranscriptionView): string {
   if (view.server === "unconfigured") {
     return "transcription.base_url is empty in the configuration, so the laptop does not transcribe voice notes.";

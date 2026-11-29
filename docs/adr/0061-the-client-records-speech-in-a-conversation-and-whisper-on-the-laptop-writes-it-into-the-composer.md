@@ -1,11 +1,11 @@
 # The client records speech in a conversation, and Whisper on the laptop writes it into the composer
 
-Amends ADR 0003 and ADR 0060.
+Amends ADR 0003 and ADR 0068.
 
 ## Context
 
 - On the phone the user speaks a voice note, and Whisper on the laptop transcribes it into a new Session (ADR 0056,
-  ADR 0060). At the desk, the user dictates into the composer with the operating system's dictation (ADR 0003).
+  ADR 0068). At the desk, the user dictates into the composer with the operating system's dictation (ADR 0003).
 - macOS dictation is outside the custody boundary for some languages, stops at a pause, and does not handle Dutch and
   English mixed in one sentence. Whisper does (ADR 0056).
 - The user wants a microphone in the composer of the desktop app and of a browser, while Whisper is on.

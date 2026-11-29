@@ -218,7 +218,7 @@ A key-value store in the database that belongs to one Extension, where it keeps 
 _Avoid_: Settings, config, vault
 
 **Feature**:
-An optional part of the assistant that the user installs, sets up and switches on, on the Features page: a Connector, an Extension, or a capability of the backend such as Voice notes. The build ships every Feature; none is fetched. It goes through Install, then Set up, then its switch, and skips a step it does not need. The switch is apart from the setup, so switching it off keeps both. One that crosses the Custody Boundary switches on only after the user confirmed what it reaches. One that requires another does nothing while that one is off, and keeps its switch. The core of the assistant is not a Feature: the Modes, Recall and the budgets of Context Assembly stay on the settings page (ADR 0062).
+An optional part of the assistant that the user installs, sets up and switches on, on the Features page: a Connector, an Extension, or a capability of the backend such as Voice notes. The build ships every Feature; none is fetched. It goes through Install, then Set up, then its switch, and skips a step it does not need. The switch is apart from the setup, so switching it off keeps both. One that crosses the Custody Boundary switches on only after the user confirmed what it reaches. One that requires another does nothing while that one is off, and keeps its switch. The core of the assistant is not a Feature: the Modes, Recall and the budgets of Context Assembly stay on the settings page (ADR 0069).
 _Avoid_: Plugin, add-on, integration, module, app
 
 **Features page**:
@@ -309,7 +309,7 @@ A recording of the user speaking a Braindump, made by the Android app from the p
 _Avoid_: Voice memo, audio message, recording (for the thing the assistant holds), dictation
 
 **Transcription**:
-Turning the audio of a Voice note into the text of a Message, by a Whisper server on the laptop that the backend starts when a Voice note arrives and stops when idle (ADR 0060). It adds nothing and removes only what is not speech. What the user dictates into a text field is transcribed by the operating system instead, outside the custody boundary.
+Turning the audio of a Voice note into the text of a Message, by a Whisper server on the laptop that the backend starts when a Voice note arrives and stops when idle (ADR 0068). It adds nothing and removes only what is not speech. What the user dictates into a text field is transcribed by the operating system instead, outside the custody boundary.
 _Avoid_: Speech recognition, dictation, speech-to-text
 
 **Capture Buffer**:
