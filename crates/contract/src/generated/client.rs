@@ -9,6 +9,7 @@ pub mod get_session_client;
 pub mod close_session_client;
 pub mod remove_session_mail_client;
 pub mod retry_reply_client;
+pub mod cancel_reply_client;
 pub mod get_notebook_client;
 pub mod get_audit_client;
 pub mod get_assistant_client;
@@ -196,6 +197,8 @@ use super::endpoint::remove_session_mail;
 use remove_session_mail_client::RemoveSessionMailClient;
 use super::endpoint::retry_reply;
 use retry_reply_client::RetryReplyClient;
+use super::endpoint::cancel_reply;
+use cancel_reply_client::CancelReplyClient;
 use super::endpoint::get_notebook;
 use get_notebook_client::GetNotebookClient;
 use super::endpoint::get_audit;
@@ -437,6 +440,12 @@ impl<S: Serialization, T: Transportation> retry_reply::RetryReply::Call for Clie
     async fn retry_reply(&self, id: SessionId, body: RetryRequest) -> Result<retry_reply::Response, WirespecError> {
         RetryReplyClient { serialization: &self.serialization, transportation: &self.transportation }
             .retry_reply(id, body).await
+    }
+}
+impl<S: Serialization, T: Transportation> cancel_reply::CancelReply::Call for Client<S, T> {
+    async fn cancel_reply(&self, id: SessionId) -> Result<cancel_reply::Response, WirespecError> {
+        CancelReplyClient { serialization: &self.serialization, transportation: &self.transportation }
+            .cancel_reply(id).await
     }
 }
 impl<S: Serialization, T: Transportation> get_notebook::GetNotebook::Call for Client<S, T> {

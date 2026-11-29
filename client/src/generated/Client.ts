@@ -11,6 +11,7 @@ import {getSessionClient} from './client/GetSessionClient'
 import {closeSessionClient} from './client/CloseSessionClient'
 import {removeSessionMailClient} from './client/RemoveSessionMailClient'
 import {retryReplyClient} from './client/RetryReplyClient'
+import {cancelReplyClient} from './client/CancelReplyClient'
 import {getNotebookClient} from './client/GetNotebookClient'
 import {getAuditClient} from './client/GetAuditClient'
 import {getAssistantClient} from './client/GetAssistantClient'
@@ -110,6 +111,7 @@ export const client = (serialization: Wirespec.Serialization, transportation: Wi
   ...closeSessionClient(serialization, transportation),
   ...removeSessionMailClient(serialization, transportation),
   ...retryReplyClient(serialization, transportation),
+  ...cancelReplyClient(serialization, transportation),
   ...getNotebookClient(serialization, transportation),
   ...getAuditClient(serialization, transportation),
   ...getAssistantClient(serialization, transportation),

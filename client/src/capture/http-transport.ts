@@ -682,6 +682,10 @@ export function httpTransport(): Transport {
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
+    async cancelReply(sessionId: SessionId): Promise<void> {
+      await answered(() => api.cancelReply({ id: sessionId }));
+    },
+
     async getCalendar(from?: string, to?: string): Promise<CalendarListing> {
       const response = await answered(() => api.getCalendar({ from, to }));
       if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);

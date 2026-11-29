@@ -1580,6 +1580,31 @@ body {
     min-width: 4.5rem;
   }
 
+  /* Stands where Send was while a reply is under way: a red disc with a filled square (PER-192). */
+  .stop-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 4.5rem;
+    min-height: 2.75rem;
+    color: var(--color-danger);
+    background: transparent;
+    border-radius: 9999px;
+  }
+
+  .stop-button:hover {
+    filter: brightness(1.15);
+  }
+
+  .stop-button:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  .stop-square {
+    fill: var(--color-page);
+  }
+
   /* Attachments (ADR 0059): the paperclip, the files waiting in the composer, and the files of a sent Message. */
   .attach-button {
     display: flex;

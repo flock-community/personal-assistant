@@ -2393,6 +2393,12 @@ export function fakeBackend(): Plugin {
           sendJson(res, 200, modelHealth(store));
           return;
         }
+        if (method === "POST" && /^\/sessions\/[^/]+\/cancel$/.test(url)) {
+          res.statusCode = 204;
+          res.end();
+          log({ method, path: url, status: 204 });
+          return;
+        }
         if (method === "POST" && retryMatch?.[1] !== undefined) {
           const id = decodeURIComponent(retryMatch[1]);
           void readBody(req).then((body) => {

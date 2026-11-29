@@ -27,6 +27,8 @@ export function Composer({
   onHasTextChange,
   offered,
   transcribe,
+  replying,
+  onCancel,
 }: {
   /** Resolves true once the text and files are captured, or a command in it ran; the field clears only then. */
   onCapture: (text: string, mode: Mode, attachments: PendingAttachment[]) => Promise<boolean>;
@@ -51,6 +53,9 @@ export function Composer({
    * or inside the Android app: then the composer shows no microphone.
    */
   transcribe?: (wav: Blob) => Promise<string>;
+  /** While a reply is under way, or the indicator says one is, Send turns into Stop, which calls [onCancel]. */
+  replying?: boolean;
+  onCancel?: () => void;
 }) {
   const name = useAssistantName();
   const [text, setText] = useState("");
@@ -379,9 +384,27 @@ export function Composer({
               }}
             />
           </div>
-          <button type="submit" className="hud-button hud-button-primary send-button flex-none">
-            Send
-          </button>
+          {replying && onCancel ? (
+            <button
+              type="button"
+              aria-label="Stop the reply"
+              title="Stop the reply"
+              onClick={() => {
+                onCancel();
+                fieldRef.current?.focus();
+              }}
+              className="stop-button flex-none self-center"
+            >
+              <svg aria-hidden="true" viewBox="0 0 32 32" width="32" height="32">
+                <circle cx="16" cy="16" r="16" fill="currentColor" />
+                <rect x="11" y="11" width="10" height="10" rx="1.5" className="stop-square" />
+              </svg>
+            </button>
+          ) : (
+            <button type="submit" className="hud-button hud-button-primary send-button flex-none">
+              Send
+            </button>
+          )}
         </div>
         <p
           aria-hidden="true"

@@ -233,6 +233,13 @@ endpoint RetryReply POST RetryRequest /sessions/{id: SessionId}/retry -> {
   409 -> Problem
 }
 
+/* The user stops the reply being written in the Session: the model call ends, nothing of the turn is stored, and the
+   ReplyStream says FAILED with failure CANCELLED. A batch queued behind it is not answered either. Nothing running is
+   fine. */
+endpoint CancelReply POST /sessions/{id: SessionId}/cancel -> {
+  204 -> Unit
+}
+
 endpoint GetNotebook GET /notebook -> {
   200 -> Notebook
 }
@@ -1341,10 +1348,11 @@ type ReplyStats {
   tokensPerSecond: Number
 }
 
-/* Why a reply FAILED (ADR 0052). OUT_OF_MEMORY: the model server had no memory to load the model. OTHER: anything
-   else; the client is told no more. */
+/* Why a reply FAILED (ADR 0052). OUT_OF_MEMORY: the model server had no memory to load the model. CANCELLED: the user
+   stopped the reply with CancelReply. OTHER: anything else; the client is told no more. */
 enum FailureReason {
   OUT_OF_MEMORY,
+  CANCELLED,
   OTHER
 }
 

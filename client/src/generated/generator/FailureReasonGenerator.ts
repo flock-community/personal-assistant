@@ -4,6 +4,6 @@ import type {FailureReason} from '../model/FailureReason';
 
 export namespace FailureReasonGenerator {
   export function generate(generator: Wirespec.Generator, path: string[]): FailureReason {
-    return generator.generate([...path, ...['value']], { kind: 'enum', values: ['OUT_OF_MEMORY', 'OTHER'], annotations: [] as Record<string, any>[], type: "FailureReason" });
+    return generator.generate([...path, ...['value']], { kind: 'enum', values: ['OUT_OF_MEMORY', 'CANCELLED', 'OTHER'], annotations: [] as Record<string, any>[], type: "FailureReason" });
   }
 }

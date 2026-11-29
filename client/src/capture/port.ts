@@ -197,9 +197,10 @@ export interface ReplyUpdate {
 
 /**
  * Why a reply failed, as the backend says it (ADR 0052). Unlike Unreachable, the backend was there and said why:
- * "OUT_OF_MEMORY" is the model server having no memory to load the model. "OTHER" tells nothing more.
+ * "OUT_OF_MEMORY" is the model server having no memory to load the model. "CANCELLED" is the user stopping it.
+ * "OTHER" tells nothing more.
  */
-export type FailureReason = "OUT_OF_MEMORY" | "OTHER";
+export type FailureReason = "OUT_OF_MEMORY" | "CANCELLED" | "OTHER";
 
 /** A model the model server could not load. Sizes in GB, absent when the server did not say. */
 export interface MemoryShortfall {
@@ -879,6 +880,8 @@ export interface Transport {
    * "nothing-to-retry" when none is left to answer.
    */
   retryReply(sessionId: SessionId, answers: MessageId[]): Promise<MessageId[]>;
+  /** Stops the reply being written in the Session, and the batches queued behind it. Nothing running is fine. */
+  cancelReply(sessionId: SessionId): Promise<void>;
   /** The coming days, or the days `from` up to, not including, `to` (YYYY-MM-DD in the place's zone). */
   getCalendar(from?: string, to?: string): Promise<CalendarListing>;
   /** The Mail tab (ADR 0034): the user's mailbox, read for the user. Empty `query` lists the inbox. */

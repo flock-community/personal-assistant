@@ -51,7 +51,8 @@ const MAX_CALLS_PAST_LIMIT: usize = 2;
 const CALL_LIMIT: &str = "That is more calls than one turn allows. Nothing was run. Reply now with what you have, without calling a tool.";
 
 enum Job {
-    Reply(Vec<UserMessage>),
+    /// The batch, and the Session's count of cancels when it was queued.
+    Reply(Vec<UserMessage>, u64),
     Resume(ApprovalId),
     PendingExtraction(PendingExtraction),
     Barrier(oneshot::Sender<()>),
@@ -73,6 +74,9 @@ struct Core {
     facts_changed: OnceLock<Hook>,
     /// How many turns run now: replies, resumed turns and left-over Extractions (ADR 0038 lets background work yield).
     turns: tokio::sync::watch::Sender<usize>,
+    /// How often the user stopped a reply in each Session: a running turn stops when it changes, and a batch queued
+    /// before it is not answered.
+    cancels: Mutex<HashMap<SessionId, tokio::sync::watch::Sender<u64>>>,
 }
 
 /// Counts one running turn for as long as it lives, also when the turn fails or panics.
@@ -109,6 +113,8 @@ enum Failure {
     Model(#[from] ModelError),
     #[error("{0}")]
     Invariant(&'static str),
+    #[error("cancelled")]
+    Cancelled,
 }
 
 impl ReplyService {
@@ -139,6 +145,7 @@ impl ReplyService {
                 modes,
                 facts_changed: OnceLock::new(),
                 turns: tokio::sync::watch::channel(0).0,
+                cancels: Mutex::new(HashMap::new()),
             }),
             queues: Mutex::new(HashMap::new()),
             gate: Arc::new(tokio::sync::RwLock::new(())),
@@ -163,7 +170,19 @@ impl ReplyService {
 
     /// Queues the Recall, reply and Extraction of the batch and returns at once.
     pub fn reply_to(&self, session_id: &SessionId, batch: Vec<UserMessage>) {
-        self.enqueue(session_id, Job::Reply(batch));
+        self.enqueue(session_id, Job::Reply(batch, *self.core.cancels(session_id).borrow()));
+    }
+
+    /// Stops the turn running in the Session before it stores a reply, and the batches queued behind it. The stream
+    /// says the reply failed, cancelled. Extractions and turns queued after this call run as usual.
+    pub fn cancel(&self, session_id: &SessionId) {
+        self.core
+            .cancels
+            .lock()
+            .expect("cancels lock")
+            .entry(session_id.clone())
+            .or_default()
+            .send_modify(|n| *n += 1);
     }
 
     /// ADR 0015, Restart: queues the Extraction of each reply that has none, in the order of the replies. Called
@@ -210,7 +229,8 @@ impl ReplyService {
     /// Runs the Recall, reply and Extraction of the batch now, outside the Session's queue.
     pub async fn reply_now(&self, session_id: &SessionId, batch: &[UserMessage]) {
         let _open = self.gate.read().await;
-        self.core.run(session_id, &Job::Reply(batch.to_vec())).await;
+        let cancels = *self.core.cancels(session_id).borrow();
+        self.core.run(session_id, &Job::Reply(batch.to_vec(), cancels)).await;
     }
 
     pub fn todays_focus(&self) -> Result<Option<String>, StoreError> {
@@ -258,6 +278,10 @@ impl Core {
         self.settings.get()
     }
 
+    fn cancels(&self, session_id: &SessionId) -> tokio::sync::watch::Receiver<u64> {
+        self.cancels.lock().expect("cancels lock").entry(session_id.clone()).or_default().subscribe()
+    }
+
     fn budget(&self) -> Budget {
         let mut budget = self.settings().budget;
         // An unconfigured calendar leaves its cap to part 5.
@@ -295,7 +319,7 @@ impl Core {
     async fn run(&self, session_id: &SessionId, job: &Job) {
         let _turn = (!matches!(job, Job::Barrier(_))).then(|| TurnGuard::start(&self.turns));
         let result = match job {
-            Job::Reply(batch) => self.reply(session_id, batch).await,
+            Job::Reply(batch, cancels) => self.reply(session_id, batch, *cancels).await,
             Job::Resume(approval) => self.resume(*approval).await,
             Job::PendingExtraction(pending) => self.pending_extraction(pending).await,
             Job::Barrier(_) => Ok(()),
@@ -381,7 +405,15 @@ impl Core {
     /// ADR 0020: a new Message instead of an answer withdraws the requests waiting in the Session, and the model is
     /// told the user went on. Done here, in the Session's order, so a turn still running when the Message arrived
     /// has stored its request by now.
-    async fn reply(&self, session_id: &SessionId, batch: &[UserMessage]) -> Result<(), Failure> {
+    async fn reply(
+        &self,
+        session_id: &SessionId,
+        batch: &[UserMessage],
+        cancels: u64,
+    ) -> Result<(), Failure> {
+        if *self.cancels(session_id).borrow() != cancels {
+            return Ok(());
+        }
         // A retry the user asked for twice (ADR 0052) finds the Messages answered by the first.
         let answered: HashSet<MessageId> = match self.ports.sessions.find(session_id)? {
             Some(session) => session
@@ -443,6 +475,7 @@ impl Core {
         resuming: Option<&PendingApproval>,
         withdrawn: &[PendingApproval],
     ) -> Result<(), Failure> {
+        let mut cancels = self.cancels(session_id);
         let ports = &self.ports;
         let Some(session) = ports.sessions.find(session_id)? else { return Ok(()) };
         let in_batch: HashSet<MessageId> = batch.iter().map(|m| m.id).collect();
@@ -581,13 +614,25 @@ impl Core {
                     Ok(Ending::Reply(reply, stats))
                 }
             }
-        }
-        .await;
+        };
+        let ended = tokio::select! {
+            biased;
+            _ = cancels.changed() => Err(Failure::Cancelled),
+            ended = ended => ended,
+        };
         let (reply, stats) = match ended {
             Ok(Ending::Reply(reply, stats)) => (reply, stats),
             Ok(Ending::Approval(approval)) => {
                 ports.streams.approval_needed(session_id, &answers, &approval);
                 tracing::debug!(session = %session_id, approval = %approval.id, connector = approval.connector, tool = approval.tool, "approval needed");
+                return Ok(());
+            }
+            Err(Failure::Cancelled) => {
+                if let Some(approval) = resuming {
+                    ports.approvals.mark_resumed(approval.id)?;
+                }
+                ports.streams.failed(session_id, &answers, &ReplyFailure::Cancelled);
+                tracing::debug!(session = %session_id, "reply cancelled");
                 return Ok(());
             }
             Err(failure) => {

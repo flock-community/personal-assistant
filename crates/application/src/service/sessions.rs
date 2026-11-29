@@ -257,6 +257,10 @@ impl Sessions for SessionService {
         Ok(RetryOutcome::Queued(queued))
     }
 
+    fn cancel(&self, id: &SessionId) {
+        self.replies.cancel(id);
+    }
+
     async fn get(&self, id: &SessionId) -> Result<Option<SessionView>, StoreError> {
         self.ports.sessions.find(id)?.map(|session| self.view(session)).transpose()
     }

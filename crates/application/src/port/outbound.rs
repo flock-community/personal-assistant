@@ -88,6 +88,8 @@ pub struct ModelSizes {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ReplyFailure {
     OutOfMemory(MemoryShortfall),
+    /// The user stopped the reply.
+    Cancelled,
     Other,
 }
 
