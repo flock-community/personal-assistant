@@ -2699,7 +2699,8 @@ mod sync {
 }
 
 /// What the types Wirespec 0.23.12 generates for Rust make of this backend's wire (PER-178).
-/// Each test pins today's answer; one that flips means the emitter changed.
+/// Each test pins today's answer; one that flips means the emitter changed. The union pin is
+/// `wirespec_roundtrip.rs::issue_1`; here a reply is read as the concrete type.
 mod wirespec_wire {
     use pa_contract::model::assistant_message::AssistantMessage;
     use pa_contract::model::context_settings::ContextSettings;
@@ -2712,6 +2713,7 @@ mod wirespec_wire {
     use pa_contract::model::role::Role;
     use pa_contract::model::send_messages::SendMessages;
     use pa_contract::model::send_messages_receipt::SendMessagesReceipt;
+    use pa_contract::model::session::Session;
     use pa_contract::model::session_summary::SessionSummary;
     use pa_contract::model::user_message::UserMessage;
 
@@ -2740,8 +2742,8 @@ mod wirespec_wire {
         api.services.replies.idle(&SessionId(id.clone())).await;
         let (_, session) = api.call("GET", &format!("/sessions/{id}"), None).await;
         assert_eq!(session["messages"][1]["role"], "ASSISTANT", "{session}");
-        assert_eq!(session["messages"][1]["answers"][0], session["messages"][0]["messageId"]);
 
+        serde_json::from_value::<Session>(session.clone()).unwrap();
         let reply = serde_json::from_value::<AssistantMessage>(session["messages"][1].clone()).unwrap();
 
         assert_eq!(reply.role, Role::ASSISTANT);
