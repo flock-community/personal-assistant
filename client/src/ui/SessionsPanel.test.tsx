@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { SessionsPanel } from "./SessionsPanel";
 
 const noop = () => {};
-const async = async () => undefined;
 
 function render(onRecordVoiceNote?: () => void, voiceNotesNeedUser?: number): string {
   return renderToStaticMarkup(
@@ -30,8 +29,6 @@ function render(onRecordVoiceNote?: () => void, voiceNotesNeedUser?: number): st
       onToggleErase={noop}
       eraseOpen={false}
       onStartOnboarding={noop}
-      onListModels={async}
-      onSwitchModel={async}
     />,
   );
 }

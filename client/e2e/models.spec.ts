@@ -1,7 +1,12 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-// The Sessions panel is beside the transcript from md up.
 test.use({ viewport: { width: 1280, height: 800 } });
+
+/** The Model section of the Settings page, opened from the header. */
+async function modelSection(page: Page) {
+  await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
+  return page.getByRole("article", { name: "Settings" }).getByRole("region", { name: "Model" });
+}
 
 const QWEN = "Qwen3.8-27B-4bit";
 const GEMMA = "gemma-4-26b-a4b-it-4bit";
@@ -10,9 +15,9 @@ test.afterEach(async ({ page }) => {
   await page.request.put("/models/current", { data: { name: QWEN } });
 });
 
-test("switches the model from the Sessions panel and shows the new one", async ({ page }) => {
+test("switches the model on the Settings page and shows the new one", async ({ page }) => {
   await page.goto("/");
-  const panel = page.getByRole("navigation", { name: "Sessions" });
+  const panel = await modelSection(page);
   const control = panel.getByRole("button", { name: /^Model:/ });
   await expect(control).toHaveText(`Model: ${QWEN}`);
 
@@ -24,14 +29,12 @@ test("switches the model from the Sessions panel and shows the new one", async (
   await expect(list).toBeHidden();
   await expect(control).toHaveText(`Model: ${GEMMA}`);
   await page.reload();
-  await expect(page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Model:/ })).toHaveText(
-    `Model: ${GEMMA}`,
-  );
+  await expect((await modelSection(page)).getByRole("button", { name: /^Model:/ })).toHaveText(`Model: ${GEMMA}`);
 });
 
 test("choosing the current model closes the list and switches nothing", async ({ page }) => {
   await page.goto("/");
-  const panel = page.getByRole("navigation", { name: "Sessions" });
+  const panel = await modelSection(page);
   await panel.getByRole("button", { name: /^Model:/ }).click();
   await panel.getByRole("group", { name: "Model" }).getByRole("button", { name: QWEN }).click();
 
@@ -44,7 +47,7 @@ test("a switch the model server refuses keeps the list open and says why", async
     route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ code: "model-fixed" }) }),
   );
   await page.goto("/");
-  const panel = page.getByRole("navigation", { name: "Sessions" });
+  const panel = await modelSection(page);
   await panel.getByRole("button", { name: /^Model:/ }).click();
   const list = panel.getByRole("group", { name: "Model" });
   await list.getByRole("button", { name: GEMMA }).click();
@@ -54,13 +57,13 @@ test("a switch the model server refuses keeps the list open and says why", async
   await expect(panel.getByRole("button", { name: /^Model:/ })).toHaveText(`Model: ${QWEN}`);
 });
 
-test("a model name longer than the Sessions panel is wide stays inside it", async ({ page }) => {
+test("a model name longer than the Settings page is wide stays inside it", async ({ page }) => {
   const long = "mlx-community/Very-Long-Model-Name-Instruct-2607-128k-context-8bit-DWQ";
   await page.route("**/models", (route) =>
     route.fulfill({ contentType: "application/json", body: JSON.stringify({ current: long, available: [long, QWEN] }) }),
   );
   await page.goto("/");
-  const panel = page.getByRole("navigation", { name: "Sessions" });
+  const panel = await modelSection(page);
   const control = panel.getByRole("button", { name: /^Model:/ });
   await control.click();
   const option = panel.getByRole("group", { name: "Model" }).getByRole("button", { name: long });
@@ -73,4 +76,11 @@ test("a model name longer than the Sessions panel is wide stays inside it", asyn
   for (const name of [control.getByText(long), option.getByText(long)]) {
     expect(await name.evaluate((span) => span.scrollWidth > span.clientWidth)).toBe(true);
   }
+});
+
+test("the Sessions panel no longer holds the model switcher", async ({ page }) => {
+  await page.goto("/");
+  const panel = page.getByRole("navigation", { name: "Sessions" });
+  await expect(panel.getByRole("button", { name: "Search" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: /^Model:/ })).toHaveCount(0);
 });
