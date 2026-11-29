@@ -759,7 +759,9 @@ async fn a_cancelled_turn_and_the_batch_queued_behind_it_store_no_reply_and_the_
         panic!("not accepted")
     };
     hold.started.notified().await;
-    app.sessions.send(send(Some(session_id.clone()), "and more")).await.unwrap();
+    let queued = send(Some(session_id.clone()), "and more");
+    let queued_id = queued.messages[0].id;
+    app.sessions.send(queued).await.unwrap();
 
     app.sessions.cancel(&session_id);
     hold.released.notify_one();
@@ -768,14 +770,12 @@ async fn a_cancelled_turn_and_the_batch_queued_behind_it_store_no_reply_and_the_
     assert!(replies(&app.session(&session_id).await).is_empty());
     assert_eq!(app.fakes.model.turns.lock().unwrap().len(), 1, "the queued batch never reached the model");
     let events = app.fakes.streams.events.lock().unwrap().clone();
-    assert_eq!(
-        events.last(),
-        Some(&StreamEvent::Failed {
-            session_id: session_id.clone(),
-            answers: vec![first_id],
-            failure: ReplyFailure::Cancelled
-        })
-    );
+    let failed = |answers| StreamEvent::Failed {
+        session_id: session_id.clone(),
+        answers,
+        failure: ReplyFailure::Cancelled,
+    };
+    assert_eq!(events[events.len() - 2..], [failed(vec![first_id]), failed(vec![queued_id])]);
 
     app.fakes.model.reply(Ok("Back again."));
     app.send(Some(&session_id), "still there?").await;

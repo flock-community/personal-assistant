@@ -176,13 +176,9 @@ impl ReplyService {
     /// Stops the turn running in the Session before it stores a reply, and the batches queued behind it. The stream
     /// says the reply failed, cancelled. Extractions and turns queued after this call run as usual.
     pub fn cancel(&self, session_id: &SessionId) {
-        self.core
-            .cancels
-            .lock()
-            .expect("cancels lock")
-            .entry(session_id.clone())
-            .or_default()
-            .send_modify(|n| *n += 1);
+        if let Some(cancels) = self.core.cancels.lock().expect("cancels lock").get(session_id) {
+            cancels.send_modify(|n| *n += 1);
+        }
     }
 
     /// ADR 0015, Restart: queues the Extraction of each reply that has none, in the order of the replies. Called
@@ -411,7 +407,10 @@ impl Core {
         batch: &[UserMessage],
         cancels: u64,
     ) -> Result<(), Failure> {
-        if *self.cancels(session_id).borrow() != cancels {
+        let watch = self.cancels(session_id);
+        if *watch.borrow() != cancels {
+            let ids: Vec<MessageId> = batch.iter().map(|m| m.id).collect();
+            self.ports.streams.failed(session_id, &ids, &ReplyFailure::Cancelled);
             return Ok(());
         }
         // A retry the user asked for twice (ADR 0052) finds the Messages answered by the first.
@@ -436,7 +435,7 @@ impl Core {
         approvals.withdraw_pending(session_id)?;
         let withdrawn = approvals.withdrawn_not_told(session_id)?;
         let notes = withdrawn.iter().map(|a| ToolExchange::told(a.call.clone(), WITHDRAWN_NOTE)).collect();
-        self.run_turn(session_id, batch, MessageId::mint(), notes, None, &withdrawn).await
+        self.run_turn(session_id, batch, MessageId::mint(), notes, None, &withdrawn, watch).await
     }
 
     async fn resume(&self, approval: ApprovalId) -> Result<(), Failure> {
@@ -457,6 +456,7 @@ impl Core {
             approval.exchanges.clone(),
             Some(&approval),
             &[],
+            self.cancels(&approval.session_id),
         )
         .await
     }
@@ -466,6 +466,7 @@ impl Core {
     /// the answered request the turn continues; the `carried` exchanges come before the model's own, and `withdrawn`
     /// are the withdrawn requests the notes among them tell the model about. The reply also answers their Messages,
     /// which are in the history already, as no reply of their own will.
+    #[allow(clippy::too_many_arguments)]
     async fn run_turn(
         &self,
         session_id: &SessionId,
@@ -474,8 +475,8 @@ impl Core {
         carried: Vec<ToolExchange>,
         resuming: Option<&PendingApproval>,
         withdrawn: &[PendingApproval],
+        mut cancels: tokio::sync::watch::Receiver<u64>,
     ) -> Result<(), Failure> {
-        let mut cancels = self.cancels(session_id);
         let ports = &self.ports;
         let Some(session) = ports.sessions.find(session_id)? else { return Ok(()) };
         let in_batch: HashSet<MessageId> = batch.iter().map(|m| m.id).collect();
@@ -628,11 +629,11 @@ impl Core {
                 return Ok(());
             }
             Err(Failure::Cancelled) => {
+                ports.streams.failed(session_id, &answers, &ReplyFailure::Cancelled);
+                tracing::debug!(session = %session_id, "reply cancelled");
                 if let Some(approval) = resuming {
                     ports.approvals.mark_resumed(approval.id)?;
                 }
-                ports.streams.failed(session_id, &answers, &ReplyFailure::Cancelled);
-                tracing::debug!(session = %session_id, "reply cancelled");
                 return Ok(());
             }
             Err(failure) => {
