@@ -75,6 +75,10 @@ Reproducing test: read the JSON above into `Message` and match on the variant; i
 Our references: `issue_1_the_untagged_union_reads_an_assistant_message_as_the_user_message_variant` and the `Session`
 row of the response sweep, both in `crates/adapters/tests/wirespec_roundtrip.rs`.
 
+Our stance: upstream (wirespec#803) keeps the untagged default, so our Rust code never reads through the generated
+`Message`. It reads the concrete `AssistantMessage` or `UserMessage`, or a hand-written type that reads `role`, as
+`crates/tui/src/api.rs` does.
+
 ## 2. An absent optional field is written as null, not left out
 
 Affected: every optional field of every model, when written.
