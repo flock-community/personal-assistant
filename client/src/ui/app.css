@@ -1080,6 +1080,14 @@ body {
       min-height: 2.75rem;
     }
 
+    .chat-link,
+    .chat-link-more {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25em;
+      min-height: 2.75rem;
+    }
+
     .session-close {
       right: 0;
       width: 2.75rem;
@@ -2181,6 +2189,12 @@ body {
     color: var(--color-accent);
     text-decoration: underline;
     text-underline-offset: 3px;
+  }
+
+  /* The Task a link opened (#/tasks/<id>). */
+  .task-linked[aria-current] {
+    outline: 1px solid var(--color-accent);
+    outline-offset: 3px;
   }
 
   /* Settings (ADR 0036) */

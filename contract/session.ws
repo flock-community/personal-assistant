@@ -51,14 +51,27 @@ type RecalledFact {
   statement: String
 }
 
-/* One AssistantMessage per session per batch; answers lists the user messages it answers, in order. recalled lists the earlier Facts the reply was given, so the user can see what was used. */
+enum LinkKind {
+  TASK,
+  MAIL
+}
+
+/* A Task or a mail a call of the reply touched or listed (ADR 0071). id is the taskId or the mail's id. title is the Task's title or the mail's subject at the time of the reply; the Task or mail may be gone since. */
+type Link {
+  kind: LinkKind,
+  id: String,
+  title: String
+}
+
+/* One AssistantMessage per session per batch; answers lists the user messages it answers, in order. recalled lists the earlier Facts the reply was given, so the user can see what was used. links lists what the reply's calls touched or listed, each once, for the client to link under the reply. */
 type AssistantMessage {
   role: Role,
   messageId: MessageId,
   authoredAt: Instant,
   text: String,
   answers: MessageId[],
-  recalled: RecalledFact[]
+  recalled: RecalledFact[],
+  links: Link[]
 }
 
 /* No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011). Rust code reads a Message by its role, or as the concrete UserMessage or AssistantMessage, never through the generated union: that union reads every AssistantMessage as a UserMessage (wirespec#803). */

@@ -8,7 +8,7 @@ use chrono_tz::Tz;
 use pa_domain::attachment::Attachment;
 use pa_domain::audit::AuditPage;
 use pa_domain::calendar::CalendarEvent;
-use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
+use pa_domain::connector::{ApprovalChoice, Disclosure, Link, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{MailProposal, MailVerdict};
 use pa_domain::model::{
@@ -82,6 +82,8 @@ pub struct SessionView {
     pub disclosures: HashMap<MessageId, Vec<Disclosure>>,
     /// Set when the user opened the Session with Discuss in chat (ADR 0058).
     pub mail: Option<SessionMail>,
+    /// The Tasks and mails the calls of each reply touched or listed (ADR 0071), each once, shown under it.
+    pub links: HashMap<MessageId, Vec<Link>>,
 }
 
 /// The mail attached to the opening Message of a Session. `mail_id` is None once the mail was removed from it.

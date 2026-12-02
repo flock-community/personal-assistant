@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Project, Subtask, Task } from "../capture/port";
-import { close, failed, globalMove, origin, overdue, today, visible, replaced, unassigned, initialTasksState, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, shownProjects, moveTo, open, showTab, taskProblem, tasksOf, changeable, completedNotice, completedWith, answerIsStale, mayRefetch, notSent, deleteTaskQuestion, deleteSubtaskQuestion, subtasksBelow, withoutDeleted, noticeNote, replacedSubtask, subtasksOf, withSubtasksOf, replacedNote } from "./tasks";
+import { close, failed, globalMove, origin, overdue, today, visible, replaced, unassigned, initialTasksState, linkTarget, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, shownProjects, moveTo, open, showTab, taskProblem, tasksOf, changeable, completedNotice, completedWith, answerIsStale, mayRefetch, notSent, deleteTaskQuestion, deleteSubtaskQuestion, subtasksBelow, withoutDeleted, noticeNote, replacedSubtask, subtasksOf, withSubtasksOf, replacedNote } from "./tasks";
 
 const names = { acme: "Acme" };
 
@@ -330,5 +330,27 @@ describe("the note that a Sync replaced the user's values", () => {
 
   it("says in words that a repeating task's due day is changed in Acme", () => {
     expect(taskProblem("repeating-task", "acme", names)).toBe("That repeats, so its due day is changed in Acme.");
+  });
+});
+
+describe("a task opened from a link", () => {
+  it("is shown on the All tasks tab, with done tasks when it is done", () => {
+    const done = { ...task("b"), done: true };
+    const onWork = open(listedTasks(listedProjects(initialTasksState, [work]), [task("a"), done]), "p1");
+
+    expect(linkTarget(onWork, "a")).toEqual({ state: { ...onWork, tab: "all", opened: undefined }, found: true, done: false });
+    expect(linkTarget(onWork, "b")).toMatchObject({ found: true, done: true });
+  });
+
+  it("is not found when it is not in the list, and the view stays as it was", () => {
+    const listed = listedTasks(initialTasksState, [task("a")]);
+
+    expect(linkTarget(listed, "gone")).toEqual({ state: listed, found: false, done: false });
+  });
+
+  it("is not found while its delete waits at the Connector, as no list shows it", () => {
+    const listed = listedTasks(initialTasksState, [{ ...task("a"), deleting: true }]);
+
+    expect(linkTarget(listed, "a").found).toBe(false);
   });
 });

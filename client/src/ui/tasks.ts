@@ -47,6 +47,14 @@ export function showTab(state: TasksState, tab: TasksTab): TasksState {
   return { ...state, tab, problem: undefined };
 }
 
+/** A Task opened from a link (`#/tasks/<id>`): shown on the All tasks tab. Not found leaves the view as it was; a Task
+ * whose delete waits at its Connector is in no list, so it is not found. */
+export function linkTarget(state: TasksState, taskId: string): { state: TasksState; found: boolean; done: boolean } {
+  const task = state.tasks?.find((each) => each.taskId === taskId && !each.deleting);
+  if (!task) return { state, found: false, done: false };
+  return { state: { ...state, tab: "all", opened: undefined }, found: true, done: task.done };
+}
+
 export function open(state: TasksState, projectId: string): TasksState {
   return { ...state, tab: "projects", opened: projectId, problem: undefined };
 }

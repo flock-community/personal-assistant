@@ -132,6 +132,9 @@ fn expected(table: &[(&str, &[&str])]) -> BTreeMap<String, Findings> {
 
 const ASSISTANT_READ_AS_USER: &[&str] = &[
     "Lost .messages[].answers",
+    // A sample holds a reply with links (ADR 0071). The Rust union reads a reply as a UserMessage, which has no
+    // links; this line goes when the samples stop holding links or the union reads the reply as itself.
+    "Lost .messages[].links",
     "Lost .messages[].recalled",
     "NullForAbsent .messages[].attachments",
     "NullForAbsent .messages[].interrupted",
@@ -419,7 +422,7 @@ async fn a_reply_event_writes_back_null_for_the_approval_failure_and_shortfall_t
 fn issue_1_the_untagged_union_reads_an_assistant_message_as_the_user_message_variant() {
     let reply = json!({ "role": "ASSISTANT", "messageId": "00000000-0000-4000-8000-000000000001",
         "authoredAt": "2026-09-24T08:00:00Z", "text": "ok",
-        "answers": ["00000000-0000-4000-8000-000000000000"], "recalled": [] });
+        "answers": ["00000000-0000-4000-8000-000000000000"], "recalled": [], "links": [] });
 
     let read: message::Message = serde_json::from_value(reply.clone()).unwrap();
 

@@ -121,6 +121,15 @@ export interface Message {
   answers?: MessageId[];
   /** Present on an assistant message: the earlier Facts the reply was given. */
   recalled?: RecalledFact[];
+  /** Present on an assistant message: the Tasks and mails its calls touched or listed (ADR 0071). */
+  links?: Link[];
+}
+
+/** A Task or a mail to open from a reply. `title` is the Task's title or the mail's subject at the time of the reply. */
+export interface Link {
+  kind: "TASK" | "MAIL";
+  id: string;
+  title: string;
 }
 
 export interface RecalledFact {

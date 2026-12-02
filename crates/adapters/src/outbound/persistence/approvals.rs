@@ -1,8 +1,8 @@
 use chrono::{DateTime, Utc};
 use pa_application::port::outbound::{ApprovalStore, DisclosureStore, StoreError};
 use pa_domain::connector::{
-    ApprovalChoice, ApprovalOrigin, ApprovalStatus, Disclosure, PendingApproval, StandingApproval, ToolCall,
-    ToolExchange, ToolKind,
+    ApprovalChoice, ApprovalOrigin, ApprovalStatus, Disclosure, Link, LinkKind, PendingApproval,
+    StandingApproval, ToolCall, ToolExchange, ToolKind,
 };
 use pa_domain::model::{ApprovalId, DisclosureId, MessageId, SessionId};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -20,6 +20,52 @@ struct StoredExchange {
     arguments: String,
     result: String,
     connector_content: bool,
+    #[serde(default)]
+    links: Vec<StoredLink>,
+}
+
+/// A link of an exchange as the approvals table and connector_exchanges.links keep it.
+#[derive(Clone, Serialize, Deserialize)]
+struct StoredLink {
+    kind: String,
+    id: String,
+    title: String,
+}
+
+fn stored_links(links: &[Link]) -> Vec<StoredLink> {
+    let kind = |kind| match kind {
+        LinkKind::Task => "TASK",
+        LinkKind::Mail => "MAIL",
+    };
+    links
+        .iter()
+        .map(|l| StoredLink { kind: kind(l.kind).into(), id: l.id.clone(), title: l.title.clone() })
+        .collect()
+}
+
+/// A link of a kind this version does not know is left out.
+fn links(stored: Vec<StoredLink>) -> Vec<Link> {
+    stored
+        .into_iter()
+        .filter_map(|l| {
+            let kind = match l.kind.as_str() {
+                "TASK" => LinkKind::Task,
+                "MAIL" => LinkKind::Mail,
+                _ => return None,
+            };
+            Some(Link { kind, id: l.id, title: l.title })
+        })
+        .collect()
+}
+
+pub(super) fn links_to_json(links: &[Link]) -> String {
+    serde_json::to_string(&stored_links(links)).expect("links serialise")
+}
+
+pub(super) fn links_from_json(text: &str) -> rusqlite::Result<Vec<Link>> {
+    serde_json::from_str(text)
+        .map(links)
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))
 }
 
 fn to_json(exchanges: &[ToolExchange]) -> String {
@@ -31,6 +77,7 @@ fn to_json(exchanges: &[ToolExchange]) -> String {
             arguments: e.call.arguments.clone(),
             result: e.result.clone(),
             connector_content: e.connector_content,
+            links: stored_links(&e.links),
         })
         .collect();
     serde_json::to_string(&stored).expect("exchanges serialise")
@@ -46,6 +93,7 @@ fn from_json(text: &str) -> rusqlite::Result<Vec<ToolExchange>> {
             call: ToolCall { id: s.id, name: s.name, arguments: s.arguments },
             result: s.result,
             connector_content: s.connector_content,
+            links: links(s.links),
         })
         .collect())
 }
@@ -145,6 +193,7 @@ fn blanked(stored: Option<String>, model_tool: &str, arguments: &str) -> rusqlit
                     exchange.call.arguments = "{}".into();
                     exchange.result = String::new();
                     exchange.connector_content = false;
+                    exchange.links.clear();
                 }
             }
             Ok(to_json(&exchanges))

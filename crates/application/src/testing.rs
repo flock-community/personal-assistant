@@ -620,6 +620,7 @@ impl SessionRepository for InMemoryStore {
                     e.result = String::new();
                     e.call.arguments = "{}".into();
                     e.connector_content = false;
+                    e.links.clear();
                 }
             }
         });
@@ -643,6 +644,7 @@ impl SessionRepository for InMemoryStore {
                     e.result = String::new();
                     e.call.arguments = "{}".into();
                     e.connector_content = false;
+                    e.links.clear();
                     blanked += 1;
                 }
             }
@@ -1842,6 +1844,7 @@ fn blank(exchanges: &mut [ToolExchange], model_tool: &str, arguments: &str) {
             exchange.call.arguments = "{}".into();
             exchange.result = String::new();
             exchange.connector_content = false;
+            exchange.links.clear();
         }
     }
 }

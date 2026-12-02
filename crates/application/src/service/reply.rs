@@ -797,7 +797,7 @@ impl Core {
                                 waiting.push(*approval);
                                 continue;
                             }
-                            Err(refused) => refused,
+                            Err(refused) => *refused,
                         }
                     } else if TaskService::offers(&call.name) {
                         let answered = self.tasks.answer(call).await?;

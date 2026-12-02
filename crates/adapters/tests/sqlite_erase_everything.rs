@@ -110,6 +110,7 @@ fn fill(store: &SqliteStore) -> SessionId {
         },
         result: format!("mail about {TOKEN}"),
         connector_content: true,
+        links: Vec::new(),
     };
     store.append_reply(&session, &reply, std::slice::from_ref(&exchange)).unwrap();
     SessionStateStore::save(

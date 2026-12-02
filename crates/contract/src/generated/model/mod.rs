@@ -1,5 +1,6 @@
 pub mod role;
 pub mod attachment_kind;
+pub mod link_kind;
 pub mod mail_proposal_act;
 pub mod mail_act_status;
 pub mod always_withheld;
@@ -26,6 +27,7 @@ pub mod approval_id;
 pub mod attachment;
 pub mod user_message;
 pub mod recalled_fact;
+pub mod link;
 pub mod assistant_message;
 pub mod send_messages;
 pub mod send_messages_receipt;

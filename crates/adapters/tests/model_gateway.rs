@@ -595,6 +595,7 @@ mod tool_calling {
             },
             result: "<connector-data>mail</connector-data>".into(),
             connector_content: true,
+            links: Vec::new(),
         };
         let mut stored = context();
         stored.messages.insert(

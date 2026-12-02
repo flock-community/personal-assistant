@@ -15,7 +15,7 @@ use pa_application::transcription::SPEECH_MODELS;
 use pa_contract::model as wire;
 use pa_contract::model::retry_request::RetryRequest;
 use pa_domain::attachment::Attachment;
-use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, StandingApproval};
+use pa_domain::connector::{ApprovalChoice, Disclosure, LinkKind, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{MailProposal, MailVerdict};
 use pa_domain::model::{
@@ -411,6 +411,20 @@ fn message(message: &Message, view: &SessionView) -> Option<wire::message::Messa
                     .map(|f| wire::recalled_fact::RecalledFact {
                         valid_from: wire_instant(f.valid_from),
                         statement: f.statement.clone(),
+                    })
+                    .collect(),
+                links: view
+                    .links
+                    .get(&m.id)
+                    .into_iter()
+                    .flatten()
+                    .map(|l| wire::link::Link {
+                        kind: match l.kind {
+                            LinkKind::Task => wire::link_kind::LinkKind::TASK,
+                            LinkKind::Mail => wire::link_kind::LinkKind::MAIL,
+                        },
+                        id: l.id.clone(),
+                        title: l.title.clone(),
                     })
                     .collect(),
             })

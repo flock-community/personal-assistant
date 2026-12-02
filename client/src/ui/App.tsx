@@ -50,7 +50,7 @@ import {
   type SyncView,
   type TranscriptionView,
 } from "../capture/port";
-import { AttachedMail, UseAsDraft } from "./MailChat";
+import { AttachedMail, ReplyLinks, UseAsDraft } from "./MailChat";
 import { ApprovalCard, ApprovalGroupCard } from "./ApprovalCard";
 import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
@@ -109,6 +109,7 @@ import { Markdown } from "./Markdown";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
 import { deriveReactorState } from "./reactorState";
+import { mailHref, parseRoute } from "./route";
 import {
   forgetLastSession,
   loadLastSession,
@@ -273,6 +274,9 @@ export function App() {
   const [tasksOpen, setTasksOpen] = useState(false);
   /** What the Tasks view calls each Connector its items come from: the names of the task Extensions, by id. */
   const [extensionNames, setExtensionNames] = useState<ExtensionNames>({});
+  // The mail or task in the address (#/mail/<id>, #/tasks/<id>), from a link in a chat or a reload.
+  const [route, setRoute] = useState(() => parseRoute(window.location.hash));
+  const routeShown = useRef(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [settings, setSettings] = useState<
     { view?: HarnessView; error?: string } | undefined
@@ -579,6 +583,45 @@ export function App() {
     setSettings(undefined);
     setFeaturesOpen(false);
   }
+
+  useEffect(() => {
+    const onHashChange = () => setRoute(parseRoute(window.location.hash));
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  useEffect(() => {
+    const wasShown = routeShown.current;
+    routeShown.current = false;
+    if (route === undefined) {
+      // The browser's Back from a routed tab returns to the chat.
+      if (wasShown) closeViews();
+      return;
+    }
+    setViewError(undefined);
+    closeViews();
+    setSessionsOpen(false);
+    if ("mail" in route) setMail(true);
+    else setTasksOpen(true);
+  }, [route]);
+
+  // Leaving the tab a route opened drops the address, or a reload would return to that tab.
+  useEffect(() => {
+    const shown = route !== undefined && ("mail" in route ? mail : tasksOpen);
+    if (routeShown.current && !shown) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      setRoute(undefined);
+    }
+    routeShown.current = shown;
+  }, [route, mail, tasksOpen]);
+
+  /** The Mail tab opened or closed a mail: the address follows, without a step in the browser's history. */
+  const onMailOpenId = useCallback((id: string | undefined) => {
+    window.history.replaceState(null, "", id === undefined ? window.location.pathname + window.location.search : mailHref(id));
+    // Closing the mail is not the browser's Back: the Mail tab stays.
+    if (id === undefined) routeShown.current = false;
+    setRoute(id === undefined ? undefined : { mail: id });
+  }, []);
 
   function clearSession() {
     stopPolling();
@@ -2321,9 +2364,12 @@ export function App() {
                   onGet={onMailGet}
                   assist={mailAssist}
                   onAct={onMailAct}
+                  openId={route && "mail" in route ? route.mail : undefined}
+                  onOpenId={onMailOpenId}
                 />
               ) : tasksOpen ? (
                 <TasksView
+                  openId={route && "task" in route ? route.task : undefined}
                   names={extensionNames}
                   onListProjects={() =>
                     taskCall(() => transportRef.current.listProjects())
@@ -2542,6 +2588,7 @@ export function App() {
                           )}
                           disclosures={sentByReply.get(message.messageId)}
                         />
+                        <ReplyLinks links={message.links ?? []} />
                         {sessionMail && index === 0 && (
                           <AttachedMail
                             mailId={sessionMail.mailId}

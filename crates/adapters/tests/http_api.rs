@@ -6,7 +6,7 @@ use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
 use pa_application::port::outbound::{ReplyStreams, TranscriptionError};
 use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
-use pa_application::testing::{FakeSpeechServer, Fakes, ScriptedTranscriber};
+use pa_application::testing::{Answer, FakeSpeechServer, Fakes, ScriptedTranscriber};
 use pa_domain::model::{MessageId, SessionId};
 use pa_domain::round::BriefReply;
 use serde_json::{Value, json};
@@ -99,6 +99,7 @@ async fn a_batch_without_session_opens_one_and_the_session_shows_the_reply() {
     assert_eq!(messages[1]["text"], "ok");
     assert_eq!(messages[1]["answers"][0], messages[0]["messageId"]);
     assert_eq!(messages[1]["recalled"], json!([]));
+    assert_eq!(messages[1]["links"], json!([]));
     assert_eq!(receipt["accepted"][0], messages[0]["messageId"]);
 }
 
@@ -2805,4 +2806,22 @@ mod wirespec_wire {
         assert_eq!(status, 200, "{models}");
         serde_json::from_value::<ModelList>(models).unwrap();
     }
+}
+
+#[tokio::test]
+async fn a_reply_lists_the_task_its_call_created_as_a_link() {
+    let api = api();
+    api.fakes.model.answer(Answer::Call("create_task".into(), r#"{"title":"Report"}"#.into()));
+    api.fakes.model.answer(Answer::Text("Added.".into()));
+    let (_, receipt) = api.send(None, "add the report").await;
+    let id = receipt["sessionId"].as_str().unwrap().to_string();
+    api.services.replies.idle(&SessionId(id.clone())).await;
+
+    let (_, session) = api.call("GET", &format!("/sessions/{id}"), None).await;
+    let (_, tasks) = api.call("GET", "/tasks", None).await;
+
+    assert_eq!(
+        session["messages"][1]["links"],
+        json!([{ "kind": "TASK", "id": tasks[0]["taskId"], "title": "Report" }])
+    );
 }

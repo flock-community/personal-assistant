@@ -1,5 +1,6 @@
 pub mod role_generator;
 pub mod attachment_kind_generator;
+pub mod link_kind_generator;
 pub mod mail_proposal_act_generator;
 pub mod mail_act_status_generator;
 pub mod always_withheld_generator;
@@ -26,6 +27,7 @@ pub mod approval_id_generator;
 pub mod attachment_generator;
 pub mod user_message_generator;
 pub mod recalled_fact_generator;
+pub mod link_generator;
 pub mod assistant_message_generator;
 pub mod send_messages_generator;
 pub mod send_messages_receipt_generator;
