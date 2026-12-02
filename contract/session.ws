@@ -735,13 +735,33 @@ type MailProposal {
   reason: String
 }
 
+/* Why the last try at a summary or a verdict failed: MAILBOX, Gmail did not answer; MODEL, the model did not answer
+   with a usable result; NO_ROOM, the mail is too long for the model. */
+enum MailAssistFailureCause {
+  MAILBOX,
+  MODEL,
+  NO_ROOM
+}
+
+/* The last failure of a summary or a verdict that is not stored. tries counts the model and no-room failures; after 3
+   the assistant no longer tries the mail on its own, until the failure expires with the TTL of its kind. A mailbox
+   failure is not counted. */
+type MailAssistFailure {
+  cause: MailAssistFailureCause,
+  tries: Integer,
+  failedAt: Instant
+}
+
 /* What is stored for the mail; each part is absent when there is none. The proposal is absent too unless a stored
-   verdict that does not flag the mail is there (decision #31). */
+   verdict that does not flag the mail is there (decision #31). summaryFailure and verdictFailure: the last failure of
+   that part, absent when it is stored or did not fail. */
 type MailAssist {
   summary: String?,
   verdict: MailVerdictView?,
   draft: MailDraft?,
-  proposal: MailProposal?
+  proposal: MailProposal?,
+  summaryFailure: MailAssistFailure?,
+  verdictFailure: MailAssistFailure?
 }
 
 type MailSummaryText {

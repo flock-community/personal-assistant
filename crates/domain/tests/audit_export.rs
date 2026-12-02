@@ -141,6 +141,7 @@ fn render(records: &Records) -> Vec<AuditPage> {
         relations: &HashMap::new(),
         mail_assist: &[],
         mail_runs: &[],
+        mail_failures: &[],
         briefs: &[],
         place: &place(),
     })
@@ -300,6 +301,7 @@ fn a_thread_page_without_a_thread_summary_says_so() {
         relations: &HashMap::new(),
         mail_assist: &[],
         mail_runs: &[],
+        mail_failures: &[],
         briefs: &[],
         place: &place(),
     });
@@ -367,6 +369,7 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
         relations: &HashMap::new(),
         mail_assist: &[],
         mail_runs: &[],
+        mail_failures: &[],
         briefs: &[],
         place: &place(),
     });
@@ -424,6 +427,7 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
         relations: &HashMap::new(),
         mail_assist: &[],
         mail_runs: &[],
+        mail_failures: &[],
         briefs: &[],
         place: &place(),
     });
@@ -469,6 +473,7 @@ fn a_disclosure_of_a_sync_has_no_session_and_no_reply_and_shows_on_the_disclosur
         relations: &HashMap::new(),
         mail_assist: &[],
         mail_runs: &[],
+        mail_failures: &[],
         briefs: &[],
         place: &place(),
     });
@@ -503,6 +508,7 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         relations: &[(al.id, al.clone()), (alice.id, alice.clone())].into_iter().collect(),
         mail_assist: &[],
         mail_runs: &[],
+        mail_failures: &[],
         briefs: &[],
         place: &place(),
     });
@@ -541,6 +547,7 @@ fn render_mail_assist(rows: &[MailAssistEntry], runs: &[MailAssistRun]) -> Vec<A
         relations: &HashMap::new(),
         mail_assist: rows,
         mail_runs: runs,
+        mail_failures: &[],
         briefs: &[],
         place: &place(),
     })
@@ -623,6 +630,7 @@ fn render_briefs(briefs: &[RoundBrief]) -> Vec<AuditPage> {
         relations: &HashMap::new(),
         mail_assist: &[],
         mail_runs: &[],
+        mail_failures: &[],
         briefs,
         place: &place(),
     })
@@ -688,6 +696,7 @@ fn render_sessions(
         relations: &HashMap::new(),
         mail_assist: &[],
         mail_runs: &[],
+        mail_failures: &[],
         briefs: &[],
         place: &place(),
     })

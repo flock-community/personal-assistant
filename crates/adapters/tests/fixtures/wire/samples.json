@@ -4951,30 +4951,15 @@
     },
     "proposal": null,
     "summary": "Mail summary.",
+    "summaryFailure": null,
     "verdict": {
      "assistantInstructions": false,
      "auth": "pass",
      "authDomain": "example.com",
      "reason": "ok",
      "spamOrPhishing": false
-    }
-   },
-   "status": 200,
-   "type": "MailAssist"
-  },
-  {
-   "endpoint": "GetMailAssist",
-   "json": {
-    "draft": null,
-    "proposal": null,
-    "summary": "Mail summary.",
-    "verdict": {
-     "assistantInstructions": false,
-     "auth": "pass",
-     "authDomain": "example.com",
-     "reason": "ok",
-     "spamOrPhishing": false
-    }
+    },
+    "verdictFailure": null
    },
    "status": 200,
    "type": "MailAssist"
@@ -4988,7 +4973,34 @@
      "reason": "ok"
     },
     "summary": null,
-    "verdict": null
+    "summaryFailure": null,
+    "verdict": {
+     "assistantInstructions": false,
+     "auth": "pass",
+     "authDomain": "example.com",
+     "reason": "ok",
+     "spamOrPhishing": false
+    },
+    "verdictFailure": null
+   },
+   "status": 200,
+   "type": "MailAssist"
+  },
+  {
+   "endpoint": "GetMailAssist",
+   "json": {
+    "draft": null,
+    "proposal": null,
+    "summary": "Mail summary.",
+    "summaryFailure": null,
+    "verdict": {
+     "assistantInstructions": false,
+     "auth": "pass",
+     "authDomain": "example.com",
+     "reason": "ok",
+     "spamOrPhishing": false
+    },
+    "verdictFailure": null
    },
    "status": 200,
    "type": "MailAssist"
@@ -4999,7 +5011,15 @@
     "draft": null,
     "proposal": null,
     "summary": null,
-    "verdict": null
+    "summaryFailure": null,
+    "verdict": {
+     "assistantInstructions": false,
+     "auth": "pass",
+     "authDomain": "example.com",
+     "reason": "A bulk offer.",
+     "spamOrPhishing": true
+    },
+    "verdictFailure": null
    },
    "status": 200,
    "type": "MailAssist"

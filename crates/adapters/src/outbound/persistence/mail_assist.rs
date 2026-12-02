@@ -1,6 +1,9 @@
 use chrono::{DateTime, Utc};
 use pa_application::port::outbound::{MailAssistStore, StoreError};
-use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailRunOutcome};
+use pa_domain::mail::{
+    MailAssistEntry, MailAssistFailure, MailAssistKind, MailAssistOrigin, MailAssistRun, MailFailureCause,
+    MailRunOutcome,
+};
 use rusqlite::types::Type;
 use rusqlite::{OptionalExtension, Row, params};
 
@@ -9,6 +12,21 @@ use super::codec::{decode_instant, encode_instant};
 
 const COLUMNS: &str = "mail_id, thread_id, kind, body, model, created_at, updated_at, origin";
 const RUN_COLUMNS: &str = "task, started_at, ended_at, outcome, handled, skipped, deleted, blanked";
+const FAILURE_COLUMNS: &str = "mail_id, kind, tries, cause, last_failed_at";
+
+fn to_failure(row: &Row<'_>) -> rusqlite::Result<MailAssistFailure> {
+    let kind: String = row.get(1)?;
+    let cause: String = row.get(3)?;
+    Ok(MailAssistFailure {
+        mail_id: row.get(0)?,
+        kind: MailAssistKind::from_name(&kind)
+            .ok_or_else(|| rusqlite::Error::InvalidColumnType(1, "kind".into(), Type::Text))?,
+        tries: row.get(2)?,
+        cause: MailFailureCause::from_name(&cause)
+            .ok_or_else(|| rusqlite::Error::InvalidColumnType(3, "cause".into(), Type::Text))?,
+        last_failed_at: decode_instant(row.get(4)?),
+    })
+}
 
 fn to_entry(row: &Row<'_>) -> rusqlite::Result<MailAssistEntry> {
     let kind: String = row.get(2)?;
@@ -63,7 +81,11 @@ impl MailAssistStore for SqliteStore {
     }
 
     fn save(&self, entry: &MailAssistEntry) -> Result<(), StoreError> {
-        self.with(|c| {
+        self.atomic(|c| {
+            c.execute(
+                "DELETE FROM mail_assist_failures WHERE mail_id = ?1 AND kind = ?2",
+                params![entry.mail_id, entry.kind.name()],
+            )?;
             c.execute(
                 &format!(
                     "INSERT INTO mail_assist ({COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
@@ -104,7 +126,67 @@ impl MailAssistStore for SqliteStore {
     }
 
     fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError> {
-        self.with(|c| c.execute("DELETE FROM mail_assist WHERE mail_id = ?1", [mail_id]))
+        self.atomic(|c| {
+            c.execute("DELETE FROM mail_assist_failures WHERE mail_id = ?1", [mail_id])?;
+            c.execute("DELETE FROM mail_assist WHERE mail_id = ?1", [mail_id])
+        })
+    }
+
+    fn failure(&self, mail_id: &str, kind: MailAssistKind) -> Result<Option<MailAssistFailure>, StoreError> {
+        self.with(|c| {
+            c.query_row(
+                &format!(
+                    "SELECT {FAILURE_COLUMNS} FROM mail_assist_failures WHERE mail_id = ?1 AND kind = ?2"
+                ),
+                params![mail_id, kind.name()],
+                to_failure,
+            )
+            .optional()
+        })
+    }
+
+    fn failures(&self) -> Result<Vec<MailAssistFailure>, StoreError> {
+        self.with(|c| {
+            c.prepare(&format!("SELECT {FAILURE_COLUMNS} FROM mail_assist_failures ORDER BY mail_id, kind"))?
+                .query_map([], to_failure)?
+                .collect()
+        })
+    }
+
+    fn note_failure(
+        &self,
+        mail_id: &str,
+        kind: MailAssistKind,
+        cause: MailFailureCause,
+        counted: bool,
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                &format!(
+                    "INSERT INTO mail_assist_failures ({FAILURE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5)
+                     ON CONFLICT (mail_id, kind) DO UPDATE SET
+                         tries = tries + excluded.tries, cause = excluded.cause,
+                         last_failed_at = excluded.last_failed_at
+                     WHERE excluded.tries > 0 OR mail_assist_failures.tries = 0"
+                ),
+                params![mail_id, kind.name(), i64::from(counted), cause.name(), encode_instant(at)],
+            )
+        })
+        .map(drop)
+    }
+
+    fn delete_failures_older_than(
+        &self,
+        kind: MailAssistKind,
+        before: DateTime<Utc>,
+    ) -> Result<usize, StoreError> {
+        self.with(|c| {
+            c.execute(
+                "DELETE FROM mail_assist_failures WHERE kind = ?1 AND last_failed_at < ?2",
+                params![kind.name(), encode_instant(before)],
+            )
+        })
     }
 
     fn delete(&self, mail_id: &str, kind: MailAssistKind) -> Result<usize, StoreError> {

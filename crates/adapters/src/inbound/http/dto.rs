@@ -17,7 +17,7 @@ use pa_contract::model::retry_request::RetryRequest;
 use pa_domain::attachment::Attachment;
 use pa_domain::connector::{ApprovalChoice, Disclosure, LinkKind, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
-use pa_domain::mail::{MailProposal, MailVerdict};
+use pa_domain::mail::{MailAssistFailure, MailProposal, MailVerdict};
 use pa_domain::model::{
     AttachmentId, ClientGroupRef, Fact, FactId, Message, MessageId, ModeId, Provenance, Relation, SessionId,
     UserMessage,
@@ -609,7 +609,13 @@ pub(super) fn mail_assist(s: &StoredAssist) -> Value {
         "verdict": s.verdict.as_ref().map(mail_verdict),
         "draft": s.draft.as_ref().map(mail_draft),
         "proposal": s.proposal.as_ref().map(mail_proposal),
+        "summaryFailure": s.summary_failure.as_ref().map(mail_assist_failure),
+        "verdictFailure": s.verdict_failure.as_ref().map(mail_assist_failure),
     })
+}
+
+fn mail_assist_failure(f: &MailAssistFailure) -> Value {
+    json!({ "cause": f.cause.name().to_uppercase(), "tries": f.tries, "failedAt": instant(f.last_failed_at) })
 }
 
 pub(super) fn mail_proposal(p: &MailProposal) -> Value {

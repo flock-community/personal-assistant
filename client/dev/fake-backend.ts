@@ -1151,6 +1151,8 @@ export function mailAssist(store: Store, id: string): MailAssist {
       verdict: undefined,
       draft: undefined,
       proposal: undefined,
+      summaryFailure: undefined,
+      verdictFailure: undefined,
     }
   );
 }
@@ -1199,7 +1201,7 @@ export function summarizeMail(
     const summary =
       stored.summary ??
       `${mail.from.replace(/ <.*>$/, "")} writes about "${mail.subject || "(no subject)"}". A canned summary from the fake backend.`;
-    store.mailAssist.set(id, { ...stored, summary });
+    store.mailAssist.set(id, { ...stored, summary, summaryFailure: undefined });
     return { summary };
   });
 }
@@ -1220,7 +1222,7 @@ export function checkMail(
         ? "A bulk newsletter from a sender that failed the check."
         : "A personal mail from a known sender.",
     };
-    store.mailAssist.set(id, { ...stored, verdict });
+    store.mailAssist.set(id, { ...stored, verdict, verdictFailure: undefined });
     return verdict;
   });
 }
@@ -1843,6 +1845,16 @@ export function fakeBackend(): Plugin {
             log({ method, path: url });
             sendJson(res, 200, store.failNext);
           });
+          return;
+        }
+        const summaryFailed = /^\/__dev\/backend\/mail-summary-failed\/([^/?]+)$/.exec(url);
+        if (method === "POST" && summaryFailed) {
+          // As the prefetch leaves a mail whose summary failed 3 times (PER-151).
+          const id = decodeURIComponent(summaryFailed[1] ?? "");
+          const summaryFailure = { cause: "MODEL" as const, tries: 3, failedAt: new Date().toISOString() };
+          store.mailAssist.set(id, { ...mailAssist(store, id), summary: undefined, summaryFailure });
+          log({ method, path: url });
+          sendJson(res, 200, {});
           return;
         }
         if (method === "POST" && url === "/__dev/backend/memory-reset") {

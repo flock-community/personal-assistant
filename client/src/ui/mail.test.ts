@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BackendRejected } from "../capture/port";
-import { assistFailure, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection, summaryOf, unchanged, withMail, withoutMail } from "./mail";
+import { assistFailure, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection, storedFailures, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 describe("parseSender", () => {
   it("splits a name and an address, and drops the quotes around a name", () => {
@@ -97,6 +97,50 @@ describe("assistFailure", () => {
     expect(assistFailure(new BackendRejected("mail-unavailable"))).toEqual({ text: "Gmail did not answer.", retry: true });
     expect(assistFailure(new BackendRejected("mail-too-long"))).toEqual({ text: "This mail is too long for the model.", retry: false });
     expect(assistFailure(new BackendRejected("mail-flagged"))).toEqual({ text: "No act is proposed: the check flagged this mail.", retry: false });
+  });
+});
+
+describe("storedFailures", () => {
+  const at = "2026-11-29T08:00:00Z";
+  it("words the stored failure of each part with its cause, and says the assistant stopped trying and from when it tries again", () => {
+    expect(storedFailures({ summaryFailure: { cause: "MODEL", tries: 3, failedAt: at }, verdictFailure: { cause: "MAILBOX", tries: 0, failedAt: at } })).toEqual({
+      summary: {
+        text: "The summary failed: the model did not answer. After 3 failed tries the assistant stopped trying this mail on its own. It tries again on or after 13 Dec 2026.",
+        retry: true,
+      },
+      verdict: { text: "The check failed: Gmail did not answer.", retry: true },
+    });
+  });
+
+  it("takes the days a failure is kept from the settings", () => {
+    expect(storedFailures({ verdictFailure: { cause: "MODEL", tries: 3, failedAt: at } }, { "mail_assist.verdict.ttl_days": 2 }).verdict?.text).toBe(
+      "The check failed: the model did not answer. After 3 failed tries the assistant stopped trying this mail on its own. It tries again on or after 1 Dec 2026.",
+    );
+  });
+
+  it("dates the next try by the day the failure expires, which can be the day after the day it failed", () => {
+    // 22:30 local + 14 days is still 13 Dec; the sweep removes the row on 13 or 14 Dec, the prefetch tries after that.
+    const late = new Date(2026, 10, 29, 22, 30).toJSON();
+    expect(storedFailures({ summaryFailure: { cause: "MODEL", tries: 3, failedAt: late } }).summary?.text).toMatch(/ It tries again on or after 13 Dec 2026\.$/);
+  });
+
+  it("offers no retry for a mail too long for the model, gives the limit text only at 3 tries, and nothing without a stored failure", () => {
+    expect(storedFailures({ summaryFailure: { cause: "NO_ROOM", tries: 1, failedAt: at } })).toEqual({
+      summary: { text: "The summary failed: this mail is too long for the model.", retry: false },
+    });
+    expect(storedFailures({ summaryFailure: { cause: "NO_ROOM", tries: 3, failedAt: at } })).toEqual({
+      summary: {
+        text: "The summary failed: this mail is too long for the model. After 3 failed tries the assistant stopped trying this mail on its own. It tries again on or after 13 Dec 2026.",
+        retry: false,
+      },
+    });
+    expect(storedFailures({ summary: "s" })).toEqual({});
+  });
+
+  it("does not say when it tries again while the prefetch is off", () => {
+    expect(storedFailures({ summaryFailure: { cause: "MODEL", tries: 3, failedAt: at } }, { "mail_assist.prefetch": false }).summary?.text).toBe(
+      "The summary failed: the model did not answer. After 3 failed tries the assistant stopped trying this mail on its own.",
+    );
   });
 });
 

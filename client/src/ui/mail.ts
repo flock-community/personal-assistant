@@ -1,4 +1,4 @@
-import { BackendRejected, type MailAssist, type MailLabel, type MailListing, type MailMessage, type MailSummary, type MailVerdict } from "../capture/port";
+import { BackendRejected, type HarnessValues, type MailAssist, type MailLabel, type MailListing, type MailMessage, type MailSummary, type MailVerdict } from "../capture/port";
 
 export interface Sender {
   name: string;
@@ -178,6 +178,37 @@ export function assistFailure(error: unknown): { text: string; retry: boolean } 
     default:
       return { text: error.message, retry: true };
   }
+}
+
+/** After this many counted failures the assistant no longer tries a part on its own (PER-151). */
+const TRIES = 3;
+
+/** The default days a failure is kept, as `mail_assist.<part>.ttl_days`; the prefetch tries the part again after. */
+const TTL_DAYS: Record<AssistPart, number> = { summary: 14, verdict: 30 };
+
+/**
+ * The stored failure of each part that is not stored, in words, with a retry unless asking again gives the same
+ * answer. `values` gives the days a failure is kept, to say when the assistant tries again on its own.
+ */
+export function storedFailures(assist: MailAssist, values: HarnessValues = {}): Partial<Record<AssistPart, { text: string; retry: boolean }>> {
+  const failures: Partial<Record<AssistPart, { text: string; retry: boolean }>> = {};
+  for (const [part, failure, name] of [
+    ["verdict", assist.verdictFailure, "The check"],
+    ["summary", assist.summaryFailure, "The summary"],
+  ] as const) {
+    if (!failure) continue;
+    const reason =
+      failure.cause === "MAILBOX" ? "Gmail did not answer." : failure.cause === "MODEL" ? "the model did not answer." : "this mail is too long for the model.";
+    const ttl = values[`mail_assist.${part}.ttl_days`];
+    const days = typeof ttl === "number" ? ttl : TTL_DAYS[part];
+    const again = new Date(failure.failedAt);
+    again.setDate(again.getDate() + days);
+    // The sweep removes the row at its first run after failedAt + TTL; the prefetch tries at its next run after that.
+    const next = values["mail_assist.prefetch"] === false ? "" : ` It tries again on or after ${dayDate(again.toJSON() ?? failure.failedAt)}.`;
+    const given = failure.tries >= TRIES ? ` After ${TRIES} failed tries the assistant stopped trying this mail on its own.${next}` : "";
+    failures[part] = { text: `${name} failed: ${reason}${given}`, retry: failure.cause !== "NO_ROOM" };
+  }
+  return failures;
 }
 
 /** Why a draft was not saved: the drafts are at their cap, `mail_assist.draft.cap` when the client could read it. */

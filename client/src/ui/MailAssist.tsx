@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } fr
 import { BackendRejected, type HarnessValues, type MailAssist, type MailDraft, type MailProposal, type MailVerdict } from "../capture/port";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon } from "./Icon";
-import { NOT_PROPOSED, assistFailure, dayDate, draftsFullText, flagsMail, onOpen, senderCheck, warningHeadings, type AssistPart } from "./mail";
+import { NOT_PROPOSED, assistFailure, dayDate, draftsFullText, flagsMail, onOpen, senderCheck, storedFailures, warningHeadings, type AssistPart } from "./mail";
 
 export interface MailAssistActions {
   onSettings: () => Promise<HarnessValues>;
@@ -24,6 +24,8 @@ export interface MailAssistActions {
 export interface Failure {
   text: string;
   retry?: () => void;
+  /** Failed before the mail opened: shown as a status, so it does not interrupt a screen reader on every open. */
+  stored?: boolean;
 }
 
 export type DraftWork = "revise" | "save" | "discard";
@@ -88,6 +90,15 @@ export function MailAssistPane({
       ([stored, values]) => {
         if (!live.current || request !== reads.current) return;
         setAssist(stored);
+        // What failed before the mail opened, also in the prefetch; a part that runs now drops its line.
+        setFailures(
+          Object.fromEntries(
+            Object.entries(storedFailures(stored, values)).map(([part, failure]) => [
+              part,
+              { text: failure.text, retry: failure.retry ? () => retry(part as AssistPart) : undefined, stored: true },
+            ]),
+          ),
+        );
         setText(stored.draft?.body ?? "");
         const draftCap = values["mail_assist.draft.cap"];
         setCap(typeof draftCap === "number" ? draftCap : undefined);
@@ -589,7 +600,7 @@ export function DraftPanel({
 function FailureLine({ failure, onRetry }: { failure: Failure; onRetry?: () => void }) {
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <p role="alert" className="m-0 text-sm text-danger">
+      <p role={failure.stored ? "status" : "alert"} className="m-0 text-sm text-danger">
         {failure.text}
       </p>
       {failure.retry && (

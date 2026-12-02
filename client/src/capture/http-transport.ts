@@ -729,6 +729,8 @@ export function httpTransport(): Transport {
         verdict: body.verdict ? toVerdict(body.verdict) : undefined,
         draft: body.draft ?? undefined,
         proposal: body.proposal ?? undefined,
+        summaryFailure: body.summaryFailure ?? undefined,
+        verdictFailure: body.verdictFailure ?? undefined,
       };
     },
 

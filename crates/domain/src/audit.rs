@@ -11,7 +11,7 @@ use regex::Regex;
 use crate::connector::Disclosure;
 use crate::context::{DayFocus, Place, SessionState, focus_by_day};
 use crate::format::{day, minute};
-use crate::mail::{MailAssistEntry, MailAssistRun};
+use crate::mail::{MailAssistEntry, MailAssistFailure, MailAssistRun};
 use crate::model::{
     ConnectorExchange, Fact, FactId, Message, MessageId, ModelPart, Provenance, Relation, RelationId,
     Session, SessionId, Subject, Thread, ThreadId, ThreadSummary,
@@ -48,6 +48,8 @@ pub struct AuditRecords<'a> {
     /// The kept runs of the sweeper and the prefetch, oldest first. The page keeps this order for runs that started
     /// at the same time, so give them in the order they were written.
     pub mail_runs: &'a [MailAssistRun],
+    /// The failed tries of summaries and verdicts (PER-151): counts and cause codes only.
+    pub mail_failures: &'a [MailAssistFailure],
     /// The Latest developments that Rounds wrote and that are still kept (ADR 0040).
     pub briefs: &'a [RoundBrief],
     /// Where the user is: a day's focus is the check-in of that day in the user's zone.
@@ -81,6 +83,7 @@ struct Pages<'a> {
     relations: &'a HashMap<RelationId, Relation>,
     mail_assist: Vec<&'a MailAssistEntry>,
     mail_runs: Vec<&'a MailAssistRun>,
+    mail_failures: Vec<&'a MailAssistFailure>,
     briefs: Vec<&'a RoundBrief>,
     session_by_message: HashMap<MessageId, &'a Session>,
     facts_by_message: HashMap<MessageId, Vec<&'a Fact>>,
@@ -118,6 +121,8 @@ impl<'a> Pages<'a> {
         });
         let mut mail_runs: Vec<&MailAssistRun> = records.mail_runs.iter().collect();
         mail_runs.sort_by_key(|r| r.started_at);
+        let mut mail_failures: Vec<&MailAssistFailure> = records.mail_failures.iter().collect();
+        mail_failures.sort_by(|a, b| (&a.mail_id, a.kind.name()).cmp(&(&b.mail_id, b.kind.name())));
         let mut briefs: Vec<&RoundBrief> = records.briefs.iter().collect();
         briefs.sort_by_key(|b| (b.written_at, b.round_id));
         Self {
@@ -134,6 +139,7 @@ impl<'a> Pages<'a> {
             relations: records.relations,
             mail_assist,
             mail_runs,
+            mail_failures,
             briefs,
             session_by_message,
             facts_by_message,
@@ -184,7 +190,7 @@ impl<'a> Pages<'a> {
             let _ =
                 write!(body, "\n## Disclosures ({})\n\n- {}\n", self.disclosures.len(), link(DISCLOSURES));
         }
-        if !self.mail_assist.is_empty() || !self.mail_runs.is_empty() {
+        if !self.mail_assist.is_empty() || !self.mail_runs.is_empty() || !self.mail_failures.is_empty() {
             let _ = write!(
                 body,
                 "\n## {MAIL_ASSIST} ({})\n\n- {} · Runs: {}\n",
@@ -362,7 +368,7 @@ impl<'a> Pages<'a> {
     }
 
     fn mail_assist_page(&self) -> Option<AuditPage> {
-        if self.mail_assist.is_empty() && self.mail_runs.is_empty() {
+        if self.mail_assist.is_empty() && self.mail_runs.is_empty() && self.mail_failures.is_empty() {
             return None;
         }
         let mut blocks: Vec<String> = self
@@ -400,6 +406,21 @@ impl<'a> Pages<'a> {
                 );
             }
             blocks.push(runs);
+        }
+        if !self.mail_failures.is_empty() {
+            let mut failures = String::from("## Failures\n\n");
+            for failure in &self.mail_failures {
+                let _ = writeln!(
+                    failures,
+                    "- {} · {} · tries: {} · {} · last {}",
+                    failure.mail_id,
+                    failure.kind.name(),
+                    failure.tries,
+                    failure.cause.name(),
+                    minute(failure.last_failed_at)
+                );
+            }
+            blocks.push(failures);
         }
         Some(page(MAIL_ASSIST.into(), format!("{MAIL_ASSIST}.md"), blocks.join("\n")))
     }

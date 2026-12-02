@@ -17,7 +17,8 @@ use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{
-    MailAssistEntry, MailAssistKind, MailAssistRun, MailPrompt, MailProposal, MailVerdict, VerdictReply,
+    MailAssistEntry, MailAssistFailure, MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt,
+    MailProposal, MailVerdict, VerdictReply,
 };
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
@@ -675,7 +676,7 @@ pub trait MailAssistStore: Send + Sync {
     fn find(&self, mail_id: &str, kind: MailAssistKind) -> Result<Option<MailAssistEntry>, StoreError>;
 
     /// Inserts, or replaces body, thread_id, model and updated_at of the row of the same mail and kind. created_at
-    /// stays.
+    /// stays. Deletes the failure row of the same mail and kind in the same transaction.
     fn save(&self, entry: &MailAssistEntry) -> Result<(), StoreError>;
 
     /// Every row, newest update first.
@@ -683,8 +684,31 @@ pub trait MailAssistStore: Send + Sync {
 
     fn count(&self, kind: MailAssistKind) -> Result<usize, StoreError>;
 
-    /// Deletes every row of the mail and returns how many there were.
+    /// Deletes every row of the mail and its failures, and returns how many rows of `mail_assist` there were.
     fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError>;
+
+    fn failure(&self, mail_id: &str, kind: MailAssistKind) -> Result<Option<MailAssistFailure>, StoreError>;
+
+    /// Every failure row, for the Audit Export.
+    fn failures(&self) -> Result<Vec<MailAssistFailure>, StoreError>;
+
+    /// Inserts or updates the failure row of the mail and kind: the cause and time of this failure, and one try more
+    /// when `counted`. An uncounted failure leaves a row with tries as it is.
+    fn note_failure(
+        &self,
+        mail_id: &str,
+        kind: MailAssistKind,
+        cause: MailFailureCause,
+        counted: bool,
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError>;
+
+    /// Deletes the failure rows of `kind` last failed before `before`.
+    fn delete_failures_older_than(
+        &self,
+        kind: MailAssistKind,
+        before: DateTime<Utc>,
+    ) -> Result<usize, StoreError>;
 
     /// Deletes the row of the mail and kind and returns how many there were.
     fn delete(&self, mail_id: &str, kind: MailAssistKind) -> Result<usize, StoreError>;

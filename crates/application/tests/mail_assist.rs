@@ -14,8 +14,8 @@ use pa_application::testing::{Answer, Fakes, StubConnector};
 use pa_domain::connector::{ApprovalChoice, ToolExchange};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
-    AuthResult, MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailRunOutcome,
-    VerdictReply,
+    AuthResult, MailAssistEntry, MailAssistFailure, MailAssistKind, MailAssistOrigin, MailAssistRun,
+    MailFailureCause, MailRunOutcome, VerdictReply,
 };
 use pa_domain::model::{MessageId, SessionId, UserMessage};
 
@@ -139,7 +139,14 @@ async fn the_stored_parts_are_read_without_a_mailbox_or_model_call_with_the_draf
     let services = services(&fakes);
     assert_eq!(
         services.mail_assist.stored("m1").await.unwrap(),
-        StoredAssist { summary: None, verdict: None, draft: None, proposal: None }
+        StoredAssist {
+            summary: None,
+            verdict: None,
+            draft: None,
+            proposal: None,
+            summary_failure: None,
+            verdict_failure: None
+        }
     );
     services.mail_assist.summary("m1").await.unwrap();
     let verdict = services.mail_assist.verdict("m1").await.unwrap();
@@ -606,20 +613,6 @@ async fn a_saved_setting_applies_at_the_next_wake() {
 }
 
 #[tokio::test]
-async fn a_mail_that_fails_is_skipped_and_the_run_goes_on() {
-    let fakes = Fakes::new().with_gmail_mails(3);
-    let clock = TestClock::new();
-    let services = services_on(&fakes, &clock);
-    save_settings(&services, &[("mail_assist.prefetch", "true")]).await;
-    fakes.model.mail_summary(Err(ModelError::Failed("down".into())));
-
-    services.mail_assist.wake().await;
-
-    assert_eq!(ids(&fakes, MailAssistKind::Summary), ["m2", "m3"]);
-    assert_eq!(fakes.store.last_run("prefetch").unwrap(), Some(clock.now()));
-}
-
-#[tokio::test]
 async fn without_gmail_a_wake_does_nothing_and_fails_nothing() {
     let fakes = Fakes::new();
     let clock = TestClock::new();
@@ -933,15 +926,35 @@ async fn a_prefetch_that_reaches_its_end_logs_a_done_run_with_the_mails_handled_
     let clock = TestClock::new();
     let services = services_on(&fakes, &clock);
     save_settings(&services, &[("mail_assist.prefetch", "true")]).await;
-    fakes.model.mail_summary(Err(ModelError::Failed("down".into())));
+    fakes.gmail.as_ref().unwrap().fail("get_message");
 
     services.mail_assist.wake().await;
 
     let [run] = runs(&fakes, "prefetch").try_into().unwrap();
     assert_eq!(
         (run.outcome, run.handled, run.skipped, run.started_at, run.ended_at),
-        (MailRunOutcome::Done, 2, 1, clock.now(), clock.now())
+        (MailRunOutcome::Done, 0, 3, clock.now(), clock.now())
     );
+}
+
+#[tokio::test]
+async fn a_model_server_that_is_off_ends_the_prefetch_run_after_one_counted_try_and_moves_the_gate() {
+    let fakes = Fakes::new().with_gmail_mails(3);
+    let clock = TestClock::new();
+    let services = prefetching(&fakes, &clock, "3").await;
+    for _ in 0..3 {
+        fakes.model.mail_summary(Err(ModelError::Failed("down".into())));
+        fakes.model.verdict(Err(ModelError::Failed("down".into())));
+    }
+
+    services.mail_assist.wake().await;
+    services.mail_assist.wake().await;
+
+    assert_eq!(failure(&fakes, "m1", MailAssistKind::Summary).unwrap().tries, 1);
+    assert_eq!(fakes.store.failures().unwrap().len(), 1, "one try on one mail");
+    let [run] = runs(&fakes, "prefetch").try_into().unwrap();
+    assert_eq!((run.outcome, run.handled, run.skipped), (MailRunOutcome::Failed, 0, 1));
+    assert_eq!(fakes.store.last_run("prefetch").unwrap(), Some(clock.now()));
 }
 
 #[tokio::test]
@@ -1251,4 +1264,241 @@ async fn the_sweeper_keeps_proposals_under_the_summary_cap_and_ttl_and_the_prefe
 
     assert_eq!(ids(&fakes, MailAssistKind::Triage), ["b", "c"]);
     assert_eq!(ids(&fakes, MailAssistKind::Summary), ["m1", "m2", "m3"], "the prefetch ran");
+}
+
+// PER-151: a mail that keeps failing stops taking a prefetch slot, and the user sees why.
+
+fn failure(fakes: &Fakes, mail: &str, kind: MailAssistKind) -> Option<MailAssistFailure> {
+    fakes.store.failure(mail, kind).unwrap()
+}
+
+async fn prefetching(fakes: &Fakes, clock: &Arc<TestClock>, max_mails: &str) -> Services {
+    let services = services_on(fakes, clock);
+    save_settings(
+        &services,
+        &[("mail_assist.prefetch", "true"), ("mail_assist.prefetch_max_mails", max_mails)],
+    )
+    .await;
+    services
+}
+
+#[tokio::test]
+async fn a_mail_whose_summary_failed_three_runs_takes_no_slot_in_the_fourth_and_the_run_handles_the_next_mail()
+ {
+    let fakes = Fakes::new().with_gmail_mails(2);
+    let clock = TestClock::new();
+    let services = prefetching(&fakes, &clock, "1").await;
+    services.mail_assist.verdict("m1").await.unwrap();
+    for _ in 0..3 {
+        fakes.model.mail_summary(Err(ModelError::Failed("down".into())));
+        services.mail_assist.wake().await;
+        clock.advance(2);
+    }
+    let counted = failure(&fakes, "m1", MailAssistKind::Summary).unwrap();
+    assert_eq!((counted.tries, counted.cause), (3, MailFailureCause::Model));
+    assert!(ids(&fakes, MailAssistKind::Summary).is_empty());
+
+    services.mail_assist.wake().await;
+
+    assert_eq!(ids(&fakes, MailAssistKind::Summary), ["m2"]);
+    assert_eq!(ids(&fakes, MailAssistKind::Verdict), ["m1", "m2"]);
+}
+
+#[tokio::test]
+async fn a_prefetch_stopped_by_a_turn_counts_no_try() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    let clock = TestClock::new();
+    let services = Arc::new(prefetching(&fakes, &clock, "1").await);
+    let summary = fakes.model.hold_next_mail_summary();
+    let wake = tokio::spawn({
+        let services = services.clone();
+        async move { services.mail_assist.wake().await }
+    });
+    summary.started.notified().await;
+    let turn = fakes.model.hold_next_turn();
+    let session = send(&services, "hi").await;
+    turn.started.notified().await;
+    wake.await.unwrap();
+
+    assert_eq!(failure(&fakes, "m1", MailAssistKind::Summary), None);
+    assert_eq!(failure(&fakes, "m1", MailAssistKind::Verdict), None);
+    turn.released.notify_one();
+    services.replies.idle(&session).await;
+}
+
+#[tokio::test]
+async fn a_memory_refusal_counts_no_try() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    let clock = TestClock::new();
+    let services = prefetching(&fakes, &clock, "1").await;
+    fakes.model.mail_summary(Err(ModelError::OutOfMemory { model: None, model_gb: None, ceiling_gb: None }));
+
+    services.mail_assist.wake().await;
+
+    assert!(services.memory.refused());
+    assert_eq!(failure(&fakes, "m1", MailAssistKind::Summary), None);
+}
+
+#[tokio::test]
+async fn a_mailbox_failure_is_kept_to_be_shown_but_counts_no_try_so_the_mail_is_still_picked() {
+    let fakes = Fakes::new().with_gmail_mails(2);
+    let clock = TestClock::new();
+    let services = prefetching(&fakes, &clock, "1").await;
+    fakes.gmail.as_ref().unwrap().fail("get_message");
+    for _ in 0..4 {
+        services.mail_assist.wake().await;
+        clock.advance(2);
+    }
+
+    for kind in [MailAssistKind::Summary, MailAssistKind::Verdict] {
+        let shown = failure(&fakes, "m1", kind).unwrap();
+        assert_eq!((shown.tries, shown.cause), (0, MailFailureCause::Mailbox), "{}", kind.name());
+    }
+    assert_eq!(failure(&fakes, "m2", MailAssistKind::Summary), None);
+    fakes.gmail.as_ref().unwrap().fail("no tool");
+
+    services.mail_assist.wake().await;
+
+    assert_eq!(ids(&fakes, MailAssistKind::Summary), ["m1"], "m1 is still picked");
+}
+
+#[tokio::test]
+async fn a_success_clears_the_count() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    let clock = TestClock::new();
+    let services = prefetching(&fakes, &clock, "1").await;
+    fakes.model.mail_summary(Err(ModelError::Failed("down".into())));
+    services.mail_assist.wake().await;
+    assert_eq!(failure(&fakes, "m1", MailAssistKind::Summary).unwrap().tries, 1);
+    clock.advance(2);
+
+    services.mail_assist.wake().await;
+
+    assert_eq!(failure(&fakes, "m1", MailAssistKind::Summary), None);
+    assert_eq!(ids(&fakes, MailAssistKind::Summary), ["m1"]);
+}
+
+#[tokio::test]
+async fn a_summary_the_user_asks_for_still_tries_after_three_failures_and_its_success_clears_the_count() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    let clock = TestClock::new();
+    let services = prefetching(&fakes, &clock, "1").await;
+    for _ in 0..3 {
+        fakes.model.mail_summary(Err(ModelError::Failed("down".into())));
+        services.mail_assist.wake().await;
+        clock.advance(2);
+    }
+
+    let summary = services.mail_assist.summary("m1").await.unwrap();
+
+    assert_eq!(summary.as_deref(), Some("Mail summary."));
+    assert_eq!(failure(&fakes, "m1", MailAssistKind::Summary), None);
+}
+
+#[tokio::test]
+async fn a_mail_too_long_for_the_model_counts_a_try_of_the_summary_and_of_the_verdict() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    let mut settings = Settings::default();
+    settings.budget.window = settings.budget.reply + 10;
+    settings.mail_assist.prefetch = true;
+    let tokens: Arc<dyn TokenCounter> = Arc::new(estimate);
+    let services = Services::new(fakes.ports(), settings, tokens).unwrap();
+
+    services.mail_assist.wake().await;
+
+    for kind in [MailAssistKind::Summary, MailAssistKind::Verdict] {
+        let counted = failure(&fakes, "m1", kind).unwrap();
+        assert_eq!((counted.tries, counted.cause), (1, MailFailureCause::NoRoom), "{}", kind.name());
+    }
+}
+
+#[tokio::test]
+async fn the_stored_parts_carry_the_last_failure_of_the_summary_and_the_verdict() {
+    let fakes = Fakes::new().with_gmail();
+    let services = services(&fakes);
+    fakes.model.mail_summary(Err(ModelError::Failed("down".into())));
+    let _ = services.mail_assist.summary("m1").await;
+
+    let stored = services.mail_assist.stored("m1").await.unwrap();
+
+    let shown = stored.summary_failure.unwrap();
+    assert_eq!(shown.cause, MailFailureCause::Model);
+    assert_eq!(stored.verdict_failure, None);
+}
+
+#[tokio::test]
+async fn a_failed_read_the_user_starts_is_shown_but_counts_no_try_so_the_prefetch_still_picks_the_mail() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    let clock = TestClock::new();
+    let services = prefetching(&fakes, &clock, "1").await;
+    for _ in 0..3 {
+        fakes.model.mail_summary(Err(ModelError::Failed("down".into())));
+        fakes.model.verdict(Err(ModelError::Failed("down".into())));
+        assert!(services.mail_assist.summary("m1").await.is_err());
+        assert!(services.mail_assist.verdict("m1").await.is_err());
+    }
+    for kind in [MailAssistKind::Summary, MailAssistKind::Verdict] {
+        let shown = failure(&fakes, "m1", kind).unwrap();
+        assert_eq!((shown.tries, shown.cause), (0, MailFailureCause::Model), "{}", kind.name());
+    }
+
+    services.mail_assist.wake().await;
+
+    assert_eq!(ids(&fakes, MailAssistKind::Summary), ["m1"]);
+    assert_eq!(ids(&fakes, MailAssistKind::Verdict), ["m1"]);
+}
+
+#[tokio::test]
+async fn the_sweeper_deletes_failures_past_the_ttl_of_their_kind_so_the_prefetch_tries_the_mail_again() {
+    let fakes = Fakes::new().with_gmail_mails(0);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    let now = clock.now();
+    for (kind, ttl_days) in [(MailAssistKind::Summary, 14), (MailAssistKind::Verdict, 30)] {
+        for (mail, age) in [("old", ttl_days + 1), ("fresh", ttl_days - 1)] {
+            fakes
+                .store
+                .note_failure(mail, kind, MailFailureCause::Model, true, now - Duration::days(age))
+                .unwrap();
+        }
+    }
+
+    services.mail_assist.wake().await;
+
+    for kind in [MailAssistKind::Summary, MailAssistKind::Verdict] {
+        assert_eq!(failure(&fakes, "old", kind), None, "{}", kind.name());
+        assert!(failure(&fakes, "fresh", kind).is_some(), "{}", kind.name());
+    }
+}
+
+#[tokio::test]
+async fn deleting_a_mail_removes_its_failures() {
+    let fakes = Fakes::new().with_gmail();
+    let services = services(&fakes);
+    fakes
+        .store
+        .note_failure("m1", MailAssistKind::Summary, MailFailureCause::Model, true, Utc::now())
+        .unwrap();
+
+    services.mail_assist.delete_for_mail("m1").unwrap();
+
+    assert_eq!(failure(&fakes, "m1", MailAssistKind::Summary), None);
+}
+
+#[tokio::test]
+async fn the_audit_export_lists_the_failure_counts_on_the_mail_assist_page() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    let clock = TestClock::new();
+    let services = prefetching(&fakes, &clock, "1").await;
+    fakes.model.mail_summary(Err(ModelError::Failed("down".into())));
+    services.mail_assist.wake().await;
+
+    let pages = services.sessions.audit().await.unwrap();
+
+    let page = pages.iter().find(|p| p.title == "Mail assist").expect("a Mail assist page");
+    assert!(
+        page.markdown.contains("## Failures\n\n- m1 · summary · tries: 1 · model · last "),
+        "{}",
+        page.markdown
+    );
 }
