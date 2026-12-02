@@ -16,7 +16,9 @@ use pa_domain::connector::{
 };
 use pa_domain::context::SessionState;
 use pa_domain::egress::BlockedCall;
-use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailRunOutcome};
+use pa_domain::mail::{
+    MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailFailureCause, MailRunOutcome,
+};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, DisclosureId, Fact, FactId, Message, MessageId, ProjectId,
     Provenance, RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
@@ -235,6 +237,15 @@ fn fill(store: &SqliteStore) -> SessionId {
     )
     .unwrap();
     store.record_run("prefetch", at("2026-09-25T06:04:00Z")).unwrap();
+    store
+        .note_failure(
+            "m1",
+            MailAssistKind::Verdict,
+            MailFailureCause::Model,
+            true,
+            at("2026-09-25T06:04:00Z"),
+        )
+        .unwrap();
     store
         .log_run(&MailAssistRun {
             task: "prefetch".into(),

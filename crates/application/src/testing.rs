@@ -47,7 +47,8 @@ use crate::port::outbound::{
     VaultEntry, VaultError, VaultFolder, VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{
-    MailAssistEntry, MailAssistKind, MailAssistRun, MailPrompt, MailProposal, ProposedAct, VerdictReply,
+    MailAssistEntry, MailAssistFailure, MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt,
+    MailProposal, ProposedAct, VerdictReply,
 };
 
 use crate::service::Ports;
@@ -87,6 +88,7 @@ struct State {
     mail_assist: Vec<MailAssistEntry>,
     mail_assist_runs: HashMap<String, DateTime<Utc>>,
     mail_assist_run_log: Vec<MailAssistRun>,
+    mail_assist_failures: Vec<MailAssistFailure>,
     failing_record_run: bool,
     rounds: Vec<Round>,
     watermarks: HashMap<String, DateTime<Utc>>,
@@ -2135,6 +2137,7 @@ impl MailAssistStore for InMemoryStore {
                 }
                 None => s.mail_assist.push(entry.clone()),
             }
+            s.mail_assist_failures.retain(|f| f.mail_id != entry.mail_id || f.kind != entry.kind);
         });
         Ok(())
     }
@@ -2156,7 +2159,60 @@ impl MailAssistStore for InMemoryStore {
         Ok(self.with(|s| {
             let before = s.mail_assist.len();
             s.mail_assist.retain(|e| e.mail_id != mail_id);
+            s.mail_assist_failures.retain(|f| f.mail_id != mail_id);
             before - s.mail_assist.len()
+        }))
+    }
+
+    fn failure(&self, mail_id: &str, kind: MailAssistKind) -> Result<Option<MailAssistFailure>, StoreError> {
+        Ok(self.with(|s| {
+            s.mail_assist_failures.iter().find(|f| f.mail_id == mail_id && f.kind == kind).cloned()
+        }))
+    }
+
+    fn failures(&self) -> Result<Vec<MailAssistFailure>, StoreError> {
+        Ok(self.with(|s| s.mail_assist_failures.clone()))
+    }
+
+    fn note_failure(
+        &self,
+        mail_id: &str,
+        kind: MailAssistKind,
+        cause: MailFailureCause,
+        counted: bool,
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        self.with(|s| {
+            let tries = u32::from(counted);
+            match s.mail_assist_failures.iter_mut().find(|f| f.mail_id == mail_id && f.kind == kind) {
+                // An uncounted note does not overwrite the cause of a counted row.
+                Some(row) if counted || row.tries == 0 => {
+                    row.tries += tries;
+                    row.cause = cause;
+                    row.last_failed_at = at;
+                }
+                Some(_) => {}
+                None => s.mail_assist_failures.push(MailAssistFailure {
+                    mail_id: mail_id.into(),
+                    kind,
+                    tries,
+                    cause,
+                    last_failed_at: at,
+                }),
+            }
+        });
+        Ok(())
+    }
+
+    fn delete_failures_older_than(
+        &self,
+        kind: MailAssistKind,
+        before: DateTime<Utc>,
+    ) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let count = s.mail_assist_failures.len();
+            s.mail_assist_failures.retain(|f| f.kind != kind || f.last_failed_at >= before);
+            count - s.mail_assist_failures.len()
         }))
     }
 

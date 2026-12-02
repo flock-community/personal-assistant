@@ -422,7 +422,7 @@ pub enum MailRunOutcome {
     Refused,
     /// The prefetch could not list the inbox.
     MailboxError,
-    /// The sweep could not change the database.
+    /// The sweep could not change the database, or the model server failed in the prefetch.
     Failed,
 }
 
@@ -456,6 +456,44 @@ pub struct MailAssistRun {
     pub skipped: usize,
     pub deleted: usize,
     pub blanked: usize,
+}
+
+/// After this many failed tries of a kind, the prefetch skips the mail until the failure row expires with the kind's
+/// TTL. A read the user starts still tries.
+pub const MAIL_ASSIST_TRIES: u32 = 3;
+
+/// Why the last try at a summary or verdict failed: a code, never text from the mail or the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MailFailureCause {
+    /// The mailbox did not answer. Shown, but not counted: an outage must not block the inbox.
+    Mailbox,
+    Model,
+    NoRoom,
+}
+
+impl MailFailureCause {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Mailbox => "mailbox",
+            Self::Model => "model",
+            Self::NoRoom => "no_room",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Mailbox, Self::Model, Self::NoRoom].into_iter().find(|c| c.name() == name)
+    }
+}
+
+/// One row of `mail_assist_failures`: the failed tries of one kind of one mail. `tries` counts model and no-room
+/// failures; `cause` is that of the last failure.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailAssistFailure {
+    pub mail_id: String,
+    pub kind: MailAssistKind,
+    pub tries: u32,
+    pub cause: MailFailureCause,
+    pub last_failed_at: DateTime<Utc>,
 }
 
 #[cfg(test)]

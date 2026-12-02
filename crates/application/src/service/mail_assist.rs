@@ -7,9 +7,10 @@ use async_trait::async_trait;
 use pa_domain::connector::{ToolCall, ToolExchange};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
-    AuthResult, MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailPrompt, MailProposal,
-    MailRunOutcome, MailText, MailVerdict, ProposedAct, discussed_mail, mail_auth, mail_reply_prompt,
-    mail_summary_prompt, mail_triage_prompt, mail_verdict_prompt, without_subject_line,
+    AuthResult, MAIL_ASSIST_TRIES, MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun,
+    MailFailureCause, MailPrompt, MailProposal, MailRunOutcome, MailText, MailVerdict, ProposedAct,
+    discussed_mail, mail_auth, mail_reply_prompt, mail_summary_prompt, mail_triage_prompt,
+    mail_verdict_prompt, without_subject_line,
 };
 use pa_domain::model::{AssistantMessage, MessageId, Session, SessionId};
 use serde_json::{Value, json};
@@ -166,7 +167,7 @@ impl MailAssistService {
         }
     }
 
-    /// Deletes every row of the mail. A plain delete, not an Erase.
+    /// Deletes every row of the mail and its failures. A plain delete, not an Erase.
     pub fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError> {
         self.store.delete_for_mail(mail_id)
     }
@@ -183,17 +184,26 @@ impl MailAssistService {
         self.mail.message(mail_id).await.map_err(|_| MailAssistUnavailable::Mailbox.into())
     }
 
-    /// Asks the model, then stores as the last step, so a call that is dropped while it waits stores nothing.
+    /// Asks the model, then stores as the last step, so a call that is dropped while it waits stores nothing and
+    /// counts no try.
     async fn write_summary(
         &self,
         mail: &MailMessage,
         origin: MailAssistOrigin,
     ) -> Result<String, MailAssistError> {
-        let prompt =
-            prompt_of(mail, &self.settings, |text, room| mail_summary_prompt(text, room, &*self.tokens))?;
-        let summary = self.model.summarize_mail(&prompt).await.map_err(|_| MailAssistUnavailable::Model)?;
-        self.keep(mail, MailAssistKind::Summary, summary.clone(), origin).await?;
-        Ok(summary)
+        let written = async {
+            let prompt =
+                prompt_of(mail, &self.settings, |text, room| mail_summary_prompt(text, room, &*self.tokens))?;
+            let summary =
+                self.model.summarize_mail(&prompt).await.map_err(|_| MailAssistUnavailable::Model)?;
+            self.keep(mail, MailAssistKind::Summary, summary.clone(), origin).await?;
+            Ok(summary)
+        }
+        .await;
+        if let Err(error) = &written {
+            self.note_failure(&mail.id, MailAssistKind::Summary, error, origin);
+        }
+        written
     }
 
     async fn write_verdict(
@@ -201,9 +211,44 @@ impl MailAssistService {
         mail: &MailMessage,
         origin: MailAssistOrigin,
     ) -> Result<MailVerdict, MailAssistError> {
-        let verdict = self.detector.check(mail).await?;
-        self.keep(mail, MailAssistKind::Verdict, verdict_body(&verdict), origin).await?;
-        Ok(verdict)
+        let written = async {
+            let verdict = self.detector.check(mail).await?;
+            self.keep(mail, MailAssistKind::Verdict, verdict_body(&verdict), origin).await?;
+            Ok(verdict)
+        }
+        .await;
+        if let Err(error) = &written {
+            self.note_failure(&mail.id, MailAssistKind::Verdict, error, origin);
+        }
+        written
+    }
+
+    /// Keeps the failure to show it. Model and no-room failures of the prefetch count a try; a mailbox failure is
+    /// shown but not counted, so an outage does not block the inbox. A failure of a read the user starts is shown
+    /// but not counted. A memory refusal is not a failure of the mail.
+    fn note_failure(
+        &self,
+        mail_id: &str,
+        row_kind: MailAssistKind,
+        error: &MailAssistError,
+        origin: MailAssistOrigin,
+    ) {
+        let prefetch = origin == MailAssistOrigin::Prefetch;
+        let (cause, counted) = match error {
+            MailAssistError::Unavailable(MailAssistUnavailable::Model) if !self.memory.refused() => {
+                (MailFailureCause::Model, prefetch)
+            }
+            MailAssistError::Unavailable(MailAssistUnavailable::NoRoom) => {
+                (MailFailureCause::NoRoom, prefetch)
+            }
+            MailAssistError::Unavailable(MailAssistUnavailable::Mailbox) => {
+                (MailFailureCause::Mailbox, false)
+            }
+            _ => return,
+        };
+        if let Err(error) = self.store.note_failure(mail_id, row_kind, cause, counted, self.clock.now()) {
+            tracing::warn!(error = kind(&error), "the mail-assist failure could not be kept");
+        }
     }
 
     async fn keep(
@@ -294,9 +339,9 @@ impl MailAssistService {
                 (MailAssistKind::Draft, settings.draft),
                 (MailAssistKind::Triage, settings.summary),
             ] {
-                deleted += self
-                    .store
-                    .delete_older_than(row_kind, now - Duration::days(i64::from(limit.ttl_days)))?;
+                let expired = now - Duration::days(i64::from(limit.ttl_days));
+                deleted += self.store.delete_older_than(row_kind, expired)?;
+                self.store.delete_failures_older_than(row_kind, expired)?;
                 if row_kind != MailAssistKind::Draft {
                     deleted += self.store.delete_oldest_over(row_kind, limit.cap as usize)?;
                 }
@@ -395,16 +440,26 @@ impl MailAssistService {
                 Ok(Prefetched::Stopped) => {
                     return self.log_prefetch(started, MailRunOutcome::Stopped, handled, skipped);
                 }
+                // The model server failing is not a failure of one mail: the run ends after one counted try, so an
+                // outage blocks at most one mail per run. The gate moves, so the next try waits for the next run.
+                Err(MailAssistError::Unavailable(MailAssistUnavailable::Model)) if !self.memory.refused() => {
+                    self.record_prefetch(now);
+                    return self.log_prefetch(started, MailRunOutcome::Failed, handled, skipped + 1);
+                }
                 Err(_) => skipped += 1,
             }
         }
         if self.memory.refused() {
             return self.log_prefetch(started, MailRunOutcome::Refused, handled, skipped);
         }
+        self.record_prefetch(now);
+        self.log_prefetch(started, MailRunOutcome::Done, handled, skipped);
+    }
+
+    fn record_prefetch(&self, now: DateTime<Utc>) {
         if let Err(error) = self.store.record_run("prefetch", now) {
             tracing::warn!(error = kind(&error), "the mail-assist prefetch run could not be recorded");
         }
-        self.log_prefetch(started, MailRunOutcome::Done, handled, skipped);
     }
 
     /// Reads the mail to the end, then writes what is missing. Only the model calls give way to a turn: a call to the
@@ -414,33 +469,66 @@ impl MailAssistService {
         id: &str,
         turns: &mut watch::Receiver<usize>,
     ) -> Result<Prefetched, MailAssistError> {
-        let Some(mail) = self.read(id).await? else { return Ok(Prefetched::Done) };
-        if *turns.borrow() > 0 {
-            return Ok(Prefetched::Stopped);
+        let kinds = self.to_prefetch(id)?;
+        if kinds.is_empty() {
+            return Ok(Prefetched::Done);
         }
-        if self.store.find(id, MailAssistKind::Summary)?.is_none() {
-            let Some(written) =
-                until_turn(turns, self.write_summary(&mail, MailAssistOrigin::Prefetch)).await
-            else {
-                return Ok(Prefetched::Stopped);
-            };
-            written?;
-        }
-        if self.stored_verdict(id)?.is_none() {
+        let mail = match self.read(id).await {
+            Ok(Some(mail)) => mail,
+            Ok(None) => return Ok(Prefetched::Done),
+            Err(error) => {
+                kinds.iter().for_each(|row_kind| {
+                    self.note_failure(id, *row_kind, &error, MailAssistOrigin::Prefetch)
+                });
+                return Err(error);
+            }
+        };
+        // Each kind fails on its own: a summary that fails does not keep the verdict from being written.
+        let mut failed = None;
+        for row_kind in kinds {
             if *turns.borrow() > 0 {
                 return Ok(Prefetched::Stopped);
             }
-            let Some(written) =
-                until_turn(turns, self.write_verdict(&mail, MailAssistOrigin::Prefetch)).await
-            else {
-                return Ok(Prefetched::Stopped);
+            let write = async {
+                match row_kind {
+                    MailAssistKind::Summary => {
+                        self.write_summary(&mail, MailAssistOrigin::Prefetch).await.map(drop)
+                    }
+                    _ => self.write_verdict(&mail, MailAssistOrigin::Prefetch).await.map(drop),
+                }
             };
-            written?;
+            let Some(written) = until_turn(turns, write).await else { return Ok(Prefetched::Stopped) };
+            if let Err(error) = written {
+                if self.memory.refused()
+                    || matches!(error, MailAssistError::Unavailable(MailAssistUnavailable::Model))
+                {
+                    return Err(error);
+                }
+                failed = Some(error);
+            }
         }
-        Ok(Prefetched::Done)
+        failed.map_or(Ok(Prefetched::Done), Err)
     }
 
-    /// The ids of inbox mails, newest first, that have no summary or no verdict, at most `limit`.
+    /// The kinds the prefetch writes for the mail: the summary and the verdict that are not stored and did not fail
+    /// [`MAIL_ASSIST_TRIES`] times.
+    fn to_prefetch(&self, mail_id: &str) -> Result<Vec<MailAssistKind>, MailAssistError> {
+        let tries_left = |row_kind| -> Result<bool, MailAssistError> {
+            Ok(self.store.failure(mail_id, row_kind)?.is_none_or(|f| f.tries < MAIL_ASSIST_TRIES))
+        };
+        let mut kinds = Vec::new();
+        if self.store.find(mail_id, MailAssistKind::Summary)?.is_none()
+            && tries_left(MailAssistKind::Summary)?
+        {
+            kinds.push(MailAssistKind::Summary);
+        }
+        if self.stored_verdict(mail_id)?.is_none() && tries_left(MailAssistKind::Verdict)? {
+            kinds.push(MailAssistKind::Verdict);
+        }
+        Ok(kinds)
+    }
+
+    /// The ids of inbox mails, newest first, that have a summary or a verdict to write, at most `limit`.
     async fn inbox_mails_to_prefetch(&self, limit: usize) -> Result<Vec<String>, MailAssistError> {
         let (mut ids, mut after) = (Vec::new(), None::<String>);
         if limit == 0 {
@@ -450,9 +538,7 @@ impl MailAssistService {
             let page =
                 self.mail.search("", after.as_deref()).await.map_err(|_| MailAssistUnavailable::Mailbox)?;
             for mail in page.messages {
-                let complete = self.store.find(&mail.id, MailAssistKind::Summary)?.is_some()
-                    && self.stored_verdict(&mail.id)?.is_some();
-                if !complete {
+                if !self.to_prefetch(&mail.id)?.is_empty() {
                     ids.push(mail.id);
                     if ids.len() >= limit {
                         return Ok(ids);
@@ -476,8 +562,14 @@ impl MailAssist for MailAssistService {
             Some(verdict) if !verdict.flags() => self.stored_proposal(mail_id)?,
             _ => None,
         };
+        let summary = self.store.find(mail_id, MailAssistKind::Summary)?.map(|row| row.body);
+        let failure_of = |row_kind, stored: bool| -> Result<_, MailAssistError> {
+            Ok(if stored { None } else { self.store.failure(mail_id, row_kind)? })
+        };
         Ok(StoredAssist {
-            summary: self.store.find(mail_id, MailAssistKind::Summary)?.map(|row| row.body),
+            summary_failure: failure_of(MailAssistKind::Summary, summary.is_some())?,
+            verdict_failure: failure_of(MailAssistKind::Verdict, verdict.is_some())?,
+            summary,
             verdict,
             draft: self
                 .store

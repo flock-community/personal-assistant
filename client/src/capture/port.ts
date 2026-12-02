@@ -504,12 +504,24 @@ export interface MailDraft {
   keptUntil: string;
 }
 
+/**
+ * The last failure of a summary or a verdict that is not stored. `tries` counts model and no-room failures; after 3
+ * the assistant no longer tries the mail on its own. A mailbox failure is not counted.
+ */
+export interface AssistFailure {
+  cause: "MAILBOX" | "MODEL" | "NO_ROOM";
+  tries: number;
+  failedAt: string;
+}
+
 /** What is stored for a mail; each part is absent when there is none. */
 export interface MailAssist {
   summary?: string;
   verdict?: MailVerdict;
   draft?: MailDraft;
   proposal?: MailProposal;
+  summaryFailure?: AssistFailure;
+  verdictFailure?: AssistFailure;
 }
 
 /** A Harness Setting's value, by its key in config.toml such as "context.recall.max_distance" (ADR 0036). */

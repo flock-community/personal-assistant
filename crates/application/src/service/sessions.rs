@@ -353,6 +353,7 @@ impl Sessions for SessionService {
             relations: &self.ports.relations.all()?.into_iter().map(|r| (r.id, r)).collect(),
             mail_assist: &self.ports.mail_assist.all()?,
             mail_runs: &self.ports.mail_assist.run_log()?,
+            mail_failures: &self.ports.mail_assist.failures()?,
             briefs: &self.ports.briefs.briefs()?,
             place: &self.replies.place(),
         });

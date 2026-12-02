@@ -10,7 +10,7 @@ use pa_domain::audit::AuditPage;
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{ApprovalChoice, Disclosure, Link, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
-use pa_domain::mail::{MailProposal, MailVerdict};
+use pa_domain::mail::{MailAssistFailure, MailProposal, MailVerdict};
 use pa_domain::model::{
     ApprovalId, AttachmentId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation,
     RelationId, Session, SessionId, SubtaskId, TaskId, UserMessage,
@@ -783,6 +783,9 @@ pub struct StoredAssist {
     pub verdict: Option<MailVerdict>,
     pub draft: Option<MailDraft>,
     pub proposal: Option<MailProposal>,
+    /// The last failure of the summary or the verdict that is not stored (PER-151).
+    pub summary_failure: Option<MailAssistFailure>,
+    pub verdict_failure: Option<MailAssistFailure>,
 }
 
 /// The summary, the verdict and the draft reply of one mail, for the reading pane (ADR 0038). None in an Ok: no such

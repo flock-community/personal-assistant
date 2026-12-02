@@ -1658,7 +1658,13 @@ async fn the_mail_assist_routes_compute_store_and_read_back_the_summary_verdict_
     let (status, empty) = api.call("GET", "/mail/m1/assist", None).await;
     assert_eq!(
         (status, empty),
-        (200, json!({ "summary": null, "verdict": null, "draft": null, "proposal": null }))
+        (
+            200,
+            json!({
+                "summary": null, "verdict": null, "draft": null, "proposal": null,
+                "summaryFailure": null, "verdictFailure": null
+            })
+        )
     );
 
     let (status, summary) = api.call("POST", "/mail/m1/summary", None).await;
@@ -1718,6 +1724,27 @@ async fn the_mail_assist_routes_answer_each_failure_with_its_own_problem() {
     assert_eq!(full.call("PUT", "/mail/m1/draft", Some(json!({ "body": "a" }))).await.0, 200);
     let (status, problem) = full.call("PUT", "/mail/m2/draft", Some(json!({ "body": "b" }))).await;
     assert_eq!((status, problem["code"].clone()), (409, json!("drafts-full")));
+}
+
+/// PER-151: the reading pane shows the last failure of a part that is not stored, with its cause code.
+#[tokio::test]
+async fn the_assist_answer_carries_the_last_failure_of_a_part_that_is_not_stored() {
+    let fakes = Fakes::new().with_gmail();
+    fakes.model.verdict(Err(pa_application::port::outbound::ModelError::Failed("x".into())));
+    let api = api_on(fakes);
+    assert_eq!(api.call("POST", "/mail/m1/verdict", None).await.0, 503);
+
+    let (status, assist) = api.call("GET", "/mail/m1/assist", None).await;
+
+    assert_eq!(status, 200);
+    assert_eq!(assist["summaryFailure"], Value::Null);
+    let failure = &assist["verdictFailure"];
+    assert_eq!(
+        (failure["cause"].clone(), failure["tries"].clone()),
+        (json!("MODEL"), json!(0)),
+        "a read the user starts counts no try"
+    );
+    assert!(failure["failedAt"].is_string());
 }
 
 /// ADR 0066: archive asks first, with the exact request and the choices; ALWAYS is kept for the button, and the next

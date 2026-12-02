@@ -1767,6 +1767,8 @@ mod tests {
                     kept_until: Stamp { value: "2026-11-25T12:00:00Z".into() },
                 }),
                 proposal: None,
+                summary_failure: None,
+                verdict_failure: None,
             }),
         });
         let text = reader_text(&app);

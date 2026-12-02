@@ -68,6 +68,8 @@ export type {MailVerdictView} from './MailVerdictView';
 export type {MailDraft} from './MailDraft';
 export type {MailProposalAct} from './MailProposalAct';
 export type {MailProposal} from './MailProposal';
+export type {MailAssistFailureCause} from './MailAssistFailureCause';
+export type {MailAssistFailure} from './MailAssistFailure';
 export type {MailAssist} from './MailAssist';
 export type {MailSummaryText} from './MailSummaryText';
 export type {DraftRevisionRequest} from './DraftRevisionRequest';

@@ -1670,7 +1670,10 @@ mod harness_overrides {
 mod mail_assist {
     use chrono::Duration;
     use pa_application::port::outbound::MailAssistStore;
-    use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailRunOutcome};
+    use pa_domain::mail::{
+        MailAssistEntry, MailAssistFailure, MailAssistKind, MailAssistOrigin, MailAssistRun,
+        MailFailureCause, MailRunOutcome,
+    };
 
     use super::*;
 
@@ -1874,6 +1877,61 @@ mod mail_assist {
         assert_eq!(store_of(&reopened).last_run("sweep").unwrap(), Some(at(2)));
         assert_eq!(store_of(&reopened).last_run("prefetch").unwrap(), None);
     }
+
+    #[test]
+    fn a_failure_counts_a_try_only_when_counted_an_uncounted_note_leaves_a_counted_row_and_saving_the_part_clears_it()
+     {
+        let db = db();
+        store(&db).note_failure("m1", MailAssistKind::Summary, MailFailureCause::Model, true, at(1)).unwrap();
+        store(&db)
+            .note_failure("m1", MailAssistKind::Summary, MailFailureCause::NoRoom, true, at(2))
+            .unwrap();
+        store(&db)
+            .note_failure("m1", MailAssistKind::Summary, MailFailureCause::Mailbox, false, at(3))
+            .unwrap();
+        store(&db)
+            .note_failure("m1", MailAssistKind::Verdict, MailFailureCause::Mailbox, false, at(3))
+            .unwrap();
+        store(&db)
+            .note_failure("m1", MailAssistKind::Verdict, MailFailureCause::Mailbox, false, at(4))
+            .unwrap();
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+        let summary = MailAssistFailure {
+            mail_id: "m1".into(),
+            kind: MailAssistKind::Summary,
+            tries: 2,
+            cause: MailFailureCause::NoRoom,
+            last_failed_at: at(2),
+        };
+        assert_eq!(
+            store_of(&reopened).failure("m1", MailAssistKind::Summary).unwrap(),
+            Some(summary.clone())
+        );
+        let verdict = store_of(&reopened).failure("m1", MailAssistKind::Verdict).unwrap().unwrap();
+        assert_eq!((verdict.tries, verdict.last_failed_at), (0, at(4)));
+        assert_eq!(store_of(&reopened).failures().unwrap().len(), 2);
+
+        store_of(&reopened).save(&entry("m1", MailAssistKind::Verdict, 5)).unwrap();
+        assert_eq!(store_of(&reopened).failures().unwrap(), [summary]);
+    }
+
+    #[test]
+    fn failures_past_the_ttl_go_for_that_kind_only_and_deleting_a_mail_removes_its_failures() {
+        let db = db();
+        for kind in [MailAssistKind::Summary, MailAssistKind::Verdict] {
+            store(&db).note_failure("old", kind, MailFailureCause::Model, true, at(1)).unwrap();
+            store(&db).note_failure("new", kind, MailFailureCause::Model, true, at(10)).unwrap();
+        }
+
+        assert_eq!(store(&db).delete_failures_older_than(MailAssistKind::Summary, at(5)).unwrap(), 1);
+        assert_eq!(store(&db).failure("old", MailAssistKind::Summary).unwrap(), None);
+        assert!(store(&db).failure("old", MailAssistKind::Verdict).unwrap().is_some());
+
+        assert_eq!(store(&db).delete_for_mail("new").unwrap(), 0);
+        assert_eq!(store(&db).failure("new", MailAssistKind::Summary).unwrap(), None);
+        assert_eq!(store(&db).failures().unwrap().len(), 1);
+    }
 }
 
 mod rounds {
@@ -2027,7 +2085,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 36);
+        assert_eq!(versions, 37);
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.
@@ -2342,7 +2400,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 36);
+        assert_eq!(versions, 37);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);
