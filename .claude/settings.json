@@ -10,5 +10,18 @@
       "Read(**/personal-assistant.sqlite*)",
       "Edit(**/personal-assistant.sqlite*)"
     ]
+  },
+  "hooks": {
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/clean-worktree-target.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }
