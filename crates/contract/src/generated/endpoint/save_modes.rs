@@ -1,5 +1,6 @@
 use super::super::wirespec::*;
 use regex;
+use super::super::model::mode_catalog_input::ModeCatalogInput;
 use super::super::model::mode_catalog::ModeCatalog;
 use super::super::model::problem::Problem;
 
@@ -15,10 +16,10 @@ pub struct Request {
     pub method: Method,
     pub queries: Queries,
     pub headers: RequestHeaders,
-    pub body: ModeCatalog,
+    pub body: ModeCatalogInput,
 }
 impl Request {
-    pub fn new(body: ModeCatalog) -> Self {
+    pub fn new(body: ModeCatalogInput) -> Self {
         Request {
             path: Path {},
             method: Method::PUT,
@@ -91,13 +92,13 @@ pub mod SaveModes {
         async fn save_modes(&self, request: Request) -> Response;
     }
     pub trait Call {
-        async fn save_modes(&self, body: ModeCatalog) -> std::result::Result<Response, WirespecError>;
+        async fn save_modes(&self, body: ModeCatalogInput) -> std::result::Result<Response, WirespecError>;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
-        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("modes")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<ModeCatalog>())) };
+        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("modes")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<ModeCatalogInput>())) };
     }
     pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> std::result::Result<Request, WirespecError> {
-        return Ok(Request::new(request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<ModeCatalog>())).transpose()?.ok_or(WirespecError::MissingBody)?));
+        return Ok(Request::new(request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<ModeCatalogInput>())).transpose()?.ok_or(WirespecError::MissingBody)?));
     }
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {

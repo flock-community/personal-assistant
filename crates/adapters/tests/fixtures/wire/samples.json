@@ -500,7 +500,7 @@
     "voiceNoteDefault": "BRAINDUMP"
    },
    "status": 200,
-   "type": "ModeCatalog"
+   "type": "ModeCatalogInput"
   },
   {
    "endpoint": "SaveSyncSettings",

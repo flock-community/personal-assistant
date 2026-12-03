@@ -40,6 +40,7 @@ import type {
   MailMessage,
   Message,
   ModeCatalog,
+  ModeCatalogInput,
   ModelChoice,
   ModelHealth,
   ModelList,
@@ -1550,7 +1551,7 @@ export function builtInModes(): ModeCatalog {
 /** As the backend, in short: every Mode kept, each field in range, the defaults in the menu (ADR 0043). */
 export function saveModes(
   store: Store,
-  change: ModeCatalog,
+  change: ModeCatalogInput,
 ): RelationResult<ModeCatalog> {
   const refuse = (description: string) =>
     ({ status: 400, body: { code: "invalid-fields", description } }) as const;
@@ -1591,8 +1592,9 @@ export function saveModes(
       ...mode,
       name: mode.name.trim(),
       symbol: mode.symbol.trim(),
-      description: mode.description.trim(),
+      description: (mode.description ?? "").trim(),
       prompt: mode.prompt.trim(),
+      retired: mode.retired ?? false,
       builtIn: builtIn.get(mode.id),
     })),
   };
@@ -2435,7 +2437,7 @@ export function fakeBackend(): Plugin {
         }
         if (method === "PUT" && url === "/modes") {
           void readBody(req).then((body) => {
-            const result = saveModes(store, JSON.parse(body) as ModeCatalog);
+            const result = saveModes(store, JSON.parse(body) as ModeCatalogInput);
             sendJson(res, result.status, result.body);
             log({ method, path: url, status: result.status });
           });

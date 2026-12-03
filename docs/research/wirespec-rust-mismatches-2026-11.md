@@ -476,14 +476,22 @@ Fixed in PR #252:
 
 ## Not for upstream: left on purpose
 
-- `TaskDraft`, `TaskChange`, `ProjectDraft` and `ModeDefinition` require `description` in the contract; the backend
-  reads a missing one as empty. Every client sends it.
 - `TranscriptionView.install` and `ReplyEvent` leave an absent field out, where every other view sends null. Both are
   valid against the contract and both clients read either.
 - The `GetAttachment` response headers (`Content-Type`, `Content-Disposition`, `Content-Range`) and the 403 that
   `TrustedOrigins` answers on every route are not in the contract.
-- The backend's request DTOs that the emitter never blocked (names, tokens, positions, done and archived flags) stay
-  hand-written; moving them is a separate refactor.
+- The backend reads a Project, Task or Subtask draft or change, the Mode catalog, a Feature's switch and settings, the
+  Sync settings and a position through the generated types. The contract makes optional what the backend reads as
+  empty or false when it is left out, and SaveModes takes `ModeCatalogInput`, so the `ModeCatalog` the clients read
+  stays as strict as it was. The generated Integer is an i64 (issue 3): the backend refuses a negative position, and an
+  interval a u32 cannot hold, with the Problem it answered when it read them unsigned. These stay hand-written:
+  - `SendMessages`, which reads only `attachmentId` of an attachment and ignores `role`: a request message type of its
+    own changes what the terminal and TypeScript clients build;
+  - the answers to an Approval and to a mail act, which refuse an unknown choice only after the route checks its id
+    (issue 5);
+  - the token and secret bodies, which have no Debug so nothing prints them;
+  - the other bodies the emitter never blocked (names, done and archived flags, a Task's Project, a Vault choice, a
+    draft revision, the erase requests); moving them is a separate refactor.
 - Adopting the generated endpoints and clients waits on issues 6, 7, 8, 9, 11, 12 and 13.
 
 Refreshing the captured samples: `make wire-samples` runs the `http_api` suite with `PA_WIRE_CAPTURE` set and

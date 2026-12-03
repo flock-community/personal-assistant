@@ -31,6 +31,8 @@ export type {AssistantName} from './AssistantName';
 export type {BuiltInMode} from './BuiltInMode';
 export type {ModeDefinition} from './ModeDefinition';
 export type {ModeCatalog} from './ModeCatalog';
+export type {ModeInput} from './ModeInput';
+export type {ModeCatalogInput} from './ModeCatalogInput';
 export type {ModelList} from './ModelList';
 export type {ModelChoice} from './ModelChoice';
 export type {MemoryShortfall} from './MemoryShortfall';

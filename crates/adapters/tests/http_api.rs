@@ -467,6 +467,24 @@ mod modes {
         assert_eq!(problem["description"], "modes[2].command");
         assert_eq!(api.call("GET", "/modes", None).await.1, catalog);
     }
+
+    #[tokio::test]
+    async fn a_mode_saved_without_a_description_or_retired_reads_them_as_empty_and_false() {
+        let api = api();
+        let (_, catalog) = api.call("GET", "/modes", None).await;
+        let mut change = catalog.clone();
+        change["modes"].as_array_mut().unwrap().push(json!({
+            "id": "c0ffee", "name": "Coach", "symbol": "!", "command": "coach", "prompt": "You coach."
+        }));
+
+        let (status, saved) = api.call("PUT", "/modes", Some(change)).await;
+
+        assert_eq!(status, 200, "{saved}");
+        assert_eq!(
+            (&saved["modes"][6]["description"], &saved["modes"][6]["retired"]),
+            (&json!(""), &json!(false))
+        );
+    }
 }
 
 mod erase {
@@ -965,6 +983,57 @@ mod tasks {
             "subtaskId",
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn a_draft_or_change_without_a_description_reads_it_as_empty() {
+        let api = api();
+        let (status, created) =
+            api.call("POST", "/projects", Some(json!({ "title": "Home", "description": "old" }))).await;
+        assert_eq!(status, 200, "{created}");
+        let home = created["projectId"].as_str().unwrap();
+        let (status, edited) =
+            api.call("PUT", &format!("/projects/{home}"), Some(json!({ "title": "Home" }))).await;
+        assert_eq!((status, &edited["description"]), (200, &json!("")));
+        let (status, created) = api.call("POST", "/projects", Some(json!({ "title": "Work" }))).await;
+        assert_eq!((status, &created["description"]), (200, &json!("")));
+
+        let report = task(&api, "Report", Some(home)).await;
+        let (status, edited) =
+            api.call("PUT", &format!("/tasks/{report}"), Some(json!({ "title": "Report" }))).await;
+        assert_eq!((status, &edited["description"]), (200, &json!("")));
+        let (status, created) =
+            api.call("POST", &format!("/tasks/{report}/subtasks"), Some(json!({ "title": "Draft" }))).await;
+        assert_eq!((status, &created["description"]), (200, &json!("")), "{created}");
+        let draft = created["subtaskId"].as_str().unwrap();
+        let (status, edited) =
+            api.call("PUT", &format!("/subtasks/{draft}"), Some(json!({ "title": "Draft" }))).await;
+        assert_eq!((status, &edited["description"]), (200, &json!("")));
+    }
+
+    #[tokio::test]
+    async fn a_negative_position_is_refused_naming_the_field_before_the_id_is_looked_up() {
+        let api = api();
+        let home = project(&api, "Home").await;
+        let report = task(&api, "Report", Some(&home)).await;
+        let draft = subtask(&api, &report, "Draft").await;
+        let unknown = MessageId::mint();
+
+        for path in [
+            format!("/projects/{home}/position"),
+            format!("/tasks/{report}/position"),
+            format!("/subtasks/{draft}/position"),
+            format!("/projects/{unknown}/position"),
+            format!("/tasks/{unknown}/position"),
+            format!("/subtasks/{unknown}/position"),
+        ] {
+            let (status, problem) = api.call("PUT", &path, Some(json!({ "position": -1 }))).await;
+            assert_eq!(
+                (status, problem),
+                (400, json!({ "code": "invalid-fields", "description": "position" })),
+                "{path}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -2798,10 +2867,9 @@ mod sync {
         let (status, problem) = api.call("PUT", "/sync/acme/settings", Some(bad)).await;
         assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
 
-        let mut remove = drop;
-        remove["unkept"] = json!("remove");
-        let (status, _) = api.call("PUT", "/sync/acme/settings", Some(remove)).await;
-        assert_eq!(status, 200);
+        let remove = json!({ "keepAll": false, "intervalMinutes": 5, "unkept": "remove" });
+        let (status, view) = api.call("PUT", "/sync/acme/settings", Some(remove)).await;
+        assert_eq!((status, view["keptIds"].clone()), (200, json!([])));
         api.services.sync.get("acme").unwrap().run().await;
         let (_, tasks) = api.call("GET", "/tasks", None).await;
         assert_eq!(tasks, json!([]));
@@ -2834,6 +2902,15 @@ mod sync {
         let bad = json!({ "keepAll": true, "projectIds": [], "intervalMinutes": 0 });
         let (status, problem) = api.call("PUT", "/sync/acme/settings", Some(bad)).await;
         assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+        for interval in [json!(-1), json!(u64::from(u32::MAX) + 1)] {
+            let bad = json!({ "keepAll": true, "intervalMinutes": interval, "unkept": "maybe" });
+            let (status, problem) = api.call("PUT", "/sync/nope/settings", Some(bad)).await;
+            assert_eq!(
+                (status, problem),
+                (400, json!({ "code": "invalid-fields", "description": "intervalMinutes" })),
+                "{interval}"
+            );
+        }
 
         let (status, view) = api.call("POST", "/sync/acme/disconnect", None).await;
         assert_eq!((status, view["connected"].clone()), (200, json!(false)));

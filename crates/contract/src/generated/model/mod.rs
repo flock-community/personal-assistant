@@ -49,6 +49,8 @@ pub mod assistant_name;
 pub mod built_in_mode;
 pub mod mode_definition;
 pub mod mode_catalog;
+pub mod mode_input;
+pub mod mode_catalog_input;
 pub mod model_list;
 pub mod model_choice;
 pub mod memory_shortfall;

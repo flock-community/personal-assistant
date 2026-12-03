@@ -7,7 +7,7 @@ pub struct ProjectDraft {
     #[serde(rename = "title")]
     pub title: String,
     #[serde(rename = "description")]
-    pub description: String,
+    pub description: Option<String>,
 }
 impl ProjectDraft {
     pub fn validate(&self) -> Vec<String> {

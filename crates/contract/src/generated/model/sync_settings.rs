@@ -7,7 +7,7 @@ pub struct SyncSettings {
     #[serde(rename = "keepAll")]
     pub keep_all: bool,
     #[serde(rename = "projectIds")]
-    pub project_ids: Vec<String>,
+    pub project_ids: Option<Vec<String>>,
     #[serde(rename = "intervalMinutes")]
     pub interval_minutes: i64,
     #[serde(rename = "unkept")]

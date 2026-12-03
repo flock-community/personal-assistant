@@ -38,15 +38,21 @@ use topcoat::router::{
 
 use super::Inbound;
 use dto::{
-    ApprovalAnswerDto, ArchivedDto, AssignmentDto, DoneDto, DraftDto, DraftRevisionDto, EraseEverythingDto,
-    EraseFactsDto, MailActAnswerDto, MailDraftBodyDto, ModeCatalogDto, NameDto, OpenSessionRequest,
-    PositionDto, SendMessagesDto, SyncSettingsDto, TaskBaseDto, TaskChangeDto, TaskDraftDto, TokenDto,
-    VaultChoiceDto,
+    ApprovalAnswerDto, ArchivedDto, AssignmentDto, DoneDto, DraftRevisionDto, EraseEverythingDto,
+    EraseFactsDto, MailActAnswerDto, MailDraftBodyDto, NameDto, OpenSessionRequest, SendMessagesDto,
+    TokenDto, VaultChoiceDto,
 };
 
 use pa_contract::model::find_facts_request::FindFactsRequest;
+use pa_contract::model::mode_catalog_input::ModeCatalogInput;
 use pa_contract::model::model_choice::ModelChoice;
+use pa_contract::model::position::Position;
+use pa_contract::model::project_draft::ProjectDraft;
 use pa_contract::model::retry_request::RetryRequest;
+use pa_contract::model::sync_settings::SyncSettings;
+use pa_contract::model::task_base::TaskBase;
+use pa_contract::model::task_change::TaskChange;
+use pa_contract::model::task_draft::TaskDraft;
 
 mod params {
     topcoat::router::path_param!(pub id);
@@ -637,30 +643,46 @@ async fn list_projects(cx: &Cx) -> Result<JsonResponse> {
 }
 
 #[route(POST "/projects")]
-async fn create_project(cx: &Cx, JsonBody(body): JsonBody<DraftDto>) -> Result<JsonResponse> {
-    Ok(match inbound(cx).tasks.create_project(&body.title, &body.description).await? {
-        Some(project) => ok(dto::project(&project)),
-        None => blank_title(),
-    })
+async fn create_project(cx: &Cx, JsonBody(body): JsonBody<ProjectDraft>) -> Result<JsonResponse> {
+    Ok(
+        match inbound(cx)
+            .tasks
+            .create_project(&body.title, body.description.as_deref().unwrap_or_default())
+            .await?
+        {
+            Some(project) => ok(dto::project(&project)),
+            None => blank_title(),
+        },
+    )
 }
 
 #[route(PUT "/projects/{id}/position")]
-async fn move_project(cx: &Cx, JsonBody(body): JsonBody<PositionDto>) -> Result<JsonResponse> {
+async fn move_project(cx: &Cx, JsonBody(body): JsonBody<Position>) -> Result<JsonResponse> {
+    let position = match position(&body) {
+        Ok(position) => position,
+        Err(invalid) => return Ok(invalid),
+    };
     let Some(id) = uuid_param(cx).map(ProjectId) else { return Ok(project_not_found()) };
-    Ok(match inbound(cx).tasks.move_project(id, body.position).await? {
+    Ok(match inbound(cx).tasks.move_project(id, position).await? {
         Some(projects) => ok(Value::Array(projects.iter().map(dto::project).collect())),
         None => project_not_found(),
     })
 }
 
 #[route(PUT "/projects/{id}")]
-async fn edit_project(cx: &Cx, JsonBody(body): JsonBody<DraftDto>) -> Result<JsonResponse> {
+async fn edit_project(cx: &Cx, JsonBody(body): JsonBody<ProjectDraft>) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx).map(ProjectId) else { return Ok(project_not_found()) };
-    answer(inbound(cx).tasks.edit_project(id, &body.title, &body.description).await, |edit| match edit {
-        TaskEdit::Edited(project) => ok(dto::project(&project)),
-        TaskEdit::Unknown => project_not_found(),
-        TaskEdit::Blank => blank_title(),
-    })
+    answer(
+        inbound(cx)
+            .tasks
+            .edit_project(id, &body.title, body.description.as_deref().unwrap_or_default())
+            .await,
+        |edit| match edit {
+            TaskEdit::Edited(project) => ok(dto::project(&project)),
+            TaskEdit::Unknown => project_not_found(),
+            TaskEdit::Blank => blank_title(),
+        },
+    )
 }
 
 /// Archives the Project, or brings it back for `archived` false. Its Tasks stay, hidden until it is brought back.
@@ -714,20 +736,30 @@ fn due_day(due: Option<String>) -> std::result::Result<Option<NaiveDate>, JsonRe
         .map_err(|_| problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("due".into())))
 }
 
+/// The generated type reads an i64 (wirespec#803, issue 3): a negative position is refused as when the route read a
+/// usize.
+fn position(body: &Position) -> std::result::Result<usize, JsonResponse> {
+    usize::try_from(body.position)
+        .map_err(|_| problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("position".into())))
+}
+
 /// The values the form was opened with, when the request names them.
-fn base_fields(base: Option<TaskBaseDto>) -> std::result::Result<Option<Fields>, JsonResponse> {
+fn base_fields(base: Option<TaskBase>) -> std::result::Result<Option<Fields>, JsonResponse> {
     let Some(base) = base else { return Ok(None) };
     Ok(Some(Fields { title: base.title, description: base.description, due: due_day(base.due)? }))
 }
 
 #[route(POST "/tasks")]
-async fn create_task(cx: &Cx, JsonBody(body): JsonBody<TaskDraftDto>) -> Result<JsonResponse> {
+async fn create_task(cx: &Cx, JsonBody(body): JsonBody<TaskDraft>) -> Result<JsonResponse> {
     let due = match due_day(body.due) {
         Ok(due) => due,
         Err(invalid) => return Ok(invalid),
     };
     let Some(project) = project_choice(body.project_id) else { return Ok(project_not_found()) };
-    let created = inbound(cx).tasks.create_task(project, &body.title, &body.description, due).await;
+    let created = inbound(cx)
+        .tasks
+        .create_task(project, &body.title, body.description.as_deref().unwrap_or_default(), due)
+        .await;
     if let Ok(TaskCreation::Created(task)) = &created {
         sync_soon(cx, task.waiting_for()).await;
     }
@@ -739,9 +771,13 @@ async fn create_task(cx: &Cx, JsonBody(body): JsonBody<TaskDraftDto>) -> Result<
 }
 
 #[route(PUT "/tasks/{id}/position")]
-async fn move_task(cx: &Cx, JsonBody(body): JsonBody<PositionDto>) -> Result<JsonResponse> {
+async fn move_task(cx: &Cx, JsonBody(body): JsonBody<Position>) -> Result<JsonResponse> {
+    let position = match position(&body) {
+        Ok(position) => position,
+        Err(invalid) => return Ok(invalid),
+    };
     let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
-    answer(inbound(cx).tasks.move_task(id, body.position).await, |moved| match moved {
+    answer(inbound(cx).tasks.move_task(id, position).await, |moved| match moved {
         Some(tasks) => ok(Value::Array(tasks.iter().map(dto::task).collect())),
         None => task_not_found(),
     })
@@ -759,7 +795,7 @@ async fn assign_task(cx: &Cx, JsonBody(body): JsonBody<AssignmentDto>) -> Result
 }
 
 #[route(PUT "/tasks/{id}")]
-async fn edit_task(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Result<JsonResponse> {
+async fn edit_task(cx: &Cx, JsonBody(body): JsonBody<TaskChange>) -> Result<JsonResponse> {
     let due = match due_day(body.due) {
         Ok(due) => due,
         Err(invalid) => return Ok(invalid),
@@ -769,8 +805,16 @@ async fn edit_task(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Result<J
         Err(invalid) => return Ok(invalid),
     };
     let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
-    let edit =
-        inbound(cx).tasks.edit_task_with_base(id, &body.title, &body.description, due, base.as_ref()).await;
+    let edit = inbound(cx)
+        .tasks
+        .edit_task_with_base(
+            id,
+            &body.title,
+            body.description.as_deref().unwrap_or_default(),
+            due,
+            base.as_ref(),
+        )
+        .await;
     if let Ok(TaskEdit::Edited(task)) = &edit {
         sync_soon(cx, task.waiting_for()).await;
     }
@@ -835,13 +879,16 @@ async fn list_subtasks(cx: &Cx) -> Result<JsonResponse> {
 }
 
 #[route(POST "/tasks/{id}/subtasks")]
-async fn create_subtask(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Result<JsonResponse> {
+async fn create_subtask(cx: &Cx, JsonBody(body): JsonBody<TaskChange>) -> Result<JsonResponse> {
     let due = match due_day(body.due) {
         Ok(due) => due,
         Err(invalid) => return Ok(invalid),
     };
     let Some(task) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
-    let created = inbound(cx).tasks.create_subtask(task, &body.title, &body.description, due).await;
+    let created = inbound(cx)
+        .tasks
+        .create_subtask(task, &body.title, body.description.as_deref().unwrap_or_default(), due)
+        .await;
     if let Ok(SubtaskCreation::Created(subtask)) = &created {
         sync_soon(cx, subtask.waiting_for()).await;
     }
@@ -853,16 +900,20 @@ async fn create_subtask(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Res
 }
 
 #[route(PUT "/subtasks/{id}/position")]
-async fn move_subtask(cx: &Cx, JsonBody(body): JsonBody<PositionDto>) -> Result<JsonResponse> {
+async fn move_subtask(cx: &Cx, JsonBody(body): JsonBody<Position>) -> Result<JsonResponse> {
+    let position = match position(&body) {
+        Ok(position) => position,
+        Err(invalid) => return Ok(invalid),
+    };
     let Some(id) = uuid_param(cx).map(SubtaskId) else { return Ok(subtask_not_found()) };
-    answer(inbound(cx).tasks.move_subtask(id, body.position).await, |moved| match moved {
+    answer(inbound(cx).tasks.move_subtask(id, position).await, |moved| match moved {
         Some(subtasks) => ok(Value::Array(subtasks.iter().map(dto::subtask).collect())),
         None => subtask_not_found(),
     })
 }
 
 #[route(PUT "/subtasks/{id}")]
-async fn edit_subtask(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Result<JsonResponse> {
+async fn edit_subtask(cx: &Cx, JsonBody(body): JsonBody<TaskChange>) -> Result<JsonResponse> {
     let due = match due_day(body.due) {
         Ok(due) => due,
         Err(invalid) => return Ok(invalid),
@@ -874,7 +925,13 @@ async fn edit_subtask(cx: &Cx, JsonBody(body): JsonBody<TaskChangeDto>) -> Resul
     let Some(id) = uuid_param(cx).map(SubtaskId) else { return Ok(subtask_not_found()) };
     let edit = inbound(cx)
         .tasks
-        .edit_subtask_with_base(id, &body.title, &body.description, due, base.as_ref())
+        .edit_subtask_with_base(
+            id,
+            &body.title,
+            body.description.as_deref().unwrap_or_default(),
+            due,
+            base.as_ref(),
+        )
         .await;
     if let Ok(TaskEdit::Edited(subtask)) = &edit {
         sync_soon(cx, subtask.waiting_for()).await;
@@ -987,8 +1044,8 @@ async fn get_modes(cx: &Cx) -> Result<JsonResponse> {
 
 /// Saves every Mode at once, or none. 400 with code invalid-fields names the field that is out of range.
 #[route(PUT "/modes")]
-async fn save_modes(cx: &Cx, JsonBody(body): JsonBody<ModeCatalogDto>) -> Result<JsonResponse> {
-    Ok(match inbound(cx).modes.save(body.into_catalog()).await? {
+async fn save_modes(cx: &Cx, JsonBody(body): JsonBody<ModeCatalogInput>) -> Result<JsonResponse> {
+    Ok(match inbound(cx).modes.save(dto::into_mode_catalog(body)).await? {
         Ok(catalog) => ok(dto::mode_catalog(&catalog)),
         Err(invalid) => problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(invalid.field)),
     })
@@ -1392,12 +1449,15 @@ async fn disconnect_sync(cx: &Cx) -> Result<JsonResponse> {
 }
 
 #[route(PUT "/sync/{extension}/settings")]
-async fn save_sync_settings(cx: &Cx, JsonBody(body): JsonBody<SyncSettingsDto>) -> Result<JsonResponse> {
-    let Ok(unkept) = body.unkept() else {
+async fn save_sync_settings(cx: &Cx, JsonBody(body): JsonBody<SyncSettings>) -> Result<JsonResponse> {
+    let Ok(interval_minutes) = u32::try_from(body.interval_minutes) else {
+        return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("intervalMinutes".into())));
+    };
+    let Ok(unkept) = dto::unkept(&body) else {
         return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("unkept".into())));
     };
     let extension = extension_param(cx);
-    let saved = inbound(cx).sync.save(&extension, body.kept(), body.interval_minutes, unkept).await?;
+    let saved = inbound(cx).sync.save(&extension, dto::kept(body), interval_minutes, unkept).await?;
     Ok(sync_change(saved))
 }
 

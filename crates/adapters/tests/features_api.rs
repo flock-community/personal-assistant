@@ -121,6 +121,11 @@ async fn an_invalid_value_is_refused_by_its_key_and_an_unknown_feature_or_action
         .await;
     assert_eq!((status, refused["code"].as_str()), (400, Some("invalid-fields")));
     assert!(refused["description"].as_str().unwrap().starts_with("interval: "));
+    let (status, refused) = api
+        .call("PUT", &api.path("/settings"), Some(json!({ "values": [{ "key": "interval", "value": "0" }] })))
+        .await;
+    assert_eq!((status, refused["code"].as_str()), (400, Some("invalid-fields")));
+    assert!(refused["description"].as_str().unwrap().starts_with("interval: "));
 
     assert_eq!(api.call("GET", "/features/nope", None).await.0, 404);
     assert_eq!(api.call("POST", &api.path("/actions/nope"), Some(json!({}))).await.0, 404);

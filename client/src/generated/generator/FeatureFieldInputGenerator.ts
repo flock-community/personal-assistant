@@ -4,6 +4,6 @@ import type {FeatureFieldInput} from '../model/FeatureFieldInput';
 
 export namespace FeatureFieldInputGenerator {
   export function generate(generator: Wirespec.Generator, path: string[]): FeatureFieldInput {
-    return { key: generator.generate([...path, ...['key']], { kind: 'string', regex: undefined, annotations: [] as Record<string, any>[] }), value: generator.generate([...path, ...['value']], { kind: 'nullable', generate: (p0: string[]) => generator.generate(p0, { kind: 'string', regex: undefined, annotations: [] as Record<string, any>[] }) }), values: generator.generate([...path, ...['values']], { kind: 'array', generate: (p0: string[]) => generator.generate(p0, { kind: 'string', regex: undefined, annotations: [] as Record<string, any>[] }) }) };
+    return { key: generator.generate([...path, ...['key']], { kind: 'string', regex: undefined, annotations: [] as Record<string, any>[] }), value: generator.generate([...path, ...['value']], { kind: 'nullable', generate: (p0: string[]) => generator.generate(p0, { kind: 'string', regex: undefined, annotations: [] as Record<string, any>[] }) }), values: generator.generate([...path, ...['values']], { kind: 'nullable', generate: (p0: string[]) => generator.generate(p0, { kind: 'array', generate: (p1: string[]) => generator.generate(p1, { kind: 'string', regex: undefined, annotations: [] as Record<string, any>[] }) }) }) };
   }
 }

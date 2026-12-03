@@ -8,7 +8,7 @@ pub struct TaskChange {
     #[serde(rename = "title")]
     pub title: String,
     #[serde(rename = "description")]
-    pub description: String,
+    pub description: Option<String>,
     #[serde(rename = "due")]
     pub due: Option<String>,
     #[serde(rename = "base")]

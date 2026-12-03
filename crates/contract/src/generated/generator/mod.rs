@@ -49,6 +49,8 @@ pub mod assistant_name_generator;
 pub mod built_in_mode_generator;
 pub mod mode_definition_generator;
 pub mod mode_catalog_generator;
+pub mod mode_input_generator;
+pub mod mode_catalog_input_generator;
 pub mod model_list_generator;
 pub mod model_choice_generator;
 pub mod memory_shortfall_generator;

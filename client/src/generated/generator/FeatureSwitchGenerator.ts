@@ -4,6 +4,6 @@ import type {FeatureSwitch} from '../model/FeatureSwitch';
 
 export namespace FeatureSwitchGenerator {
   export function generate(generator: Wirespec.Generator, path: string[]): FeatureSwitch {
-    return { on: generator.generate([...path, ...['on']], { kind: 'boolean', annotations: [] as Record<string, any>[] }), confirmed: generator.generate([...path, ...['confirmed']], { kind: 'boolean', annotations: [] as Record<string, any>[] }) };
+    return { on: generator.generate([...path, ...['on']], { kind: 'boolean', annotations: [] as Record<string, any>[] }), confirmed: generator.generate([...path, ...['confirmed']], { kind: 'nullable', generate: (p0: string[]) => generator.generate(p0, { kind: 'boolean', annotations: [] as Record<string, any>[] }) }) };
   }
 }
