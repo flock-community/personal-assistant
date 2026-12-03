@@ -2219,8 +2219,9 @@ mod approvals {
         assert_eq!(frame["answers"].as_array().unwrap().len(), 1);
         assert_eq!(
             frame.as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(),
-            ["answers", "approval", "kind", "sessionId", "stats", "text"]
+            ["answers", "approval", "failure", "kind", "sessionId", "shortfall", "stats", "text"]
         );
+        assert_eq!((&frame["failure"], &frame["shortfall"]), (&Value::Null, &Value::Null));
         assert_eq!(
             frame["approval"].as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(),
             [
@@ -2575,7 +2576,7 @@ async fn the_harness_settings_are_nested_as_in_the_configuration_and_a_save_appl
 }
 
 #[tokio::test]
-async fn a_harness_save_names_the_key_a_value_or_its_type_is_refused_for_and_leaves_out_what_is_null() {
+async fn a_harness_save_names_the_key_a_value_is_refused_for_or_the_path_of_a_value_of_the_wrong_type() {
     let api = api();
     let refused = |body: Value| {
         let api = &api;
@@ -2599,27 +2600,12 @@ async fn a_harness_save_names_the_key_a_value_or_its_type_is_refused_for_and_lea
         refused(json!({ "place": { "zone": "Mars/Base" } })).await,
         setting("place.zone: must be an IANA time zone, such as Europe/Athens")
     );
-    assert_eq!(
-        refused(json!({ "context": { "window": true } })).await,
-        setting("context.window: must be a number")
-    );
-    assert_eq!(
-        refused(json!({ "context": { "window": [1] } })).await,
-        setting("context.window: must be a value")
-    );
-    assert_eq!(
-        refused(json!({ "inference": true })).await,
-        setting("inference: not a setting the client can change")
-    );
-    assert_eq!(
-        refused(json!({ "context": { "windw": 1 } })).await,
-        setting("context.windw: not a setting the client can change")
-    );
-    assert_eq!(refused(json!([])).await, setting(": must be an object"));
-
-    let (status, saved) =
-        api.call("PUT", "/harness", Some(json!({ "context": { "window": "20000", "reply": null } }))).await;
-    assert_eq!((status, saved["overridden"].clone()), (200, json!(["context.window"])));
+    let fields = |path: &str| (400, Some("invalid-fields".to_string()), Some(path.to_string()));
+    assert_eq!(refused(json!({ "context": { "window": true } })).await, fields("context.window"));
+    assert_eq!(refused(json!({ "context": { "window": [1] } })).await, fields("context.window"));
+    assert_eq!(refused(json!({ "context": { "window": "20000" } })).await, fields("context.window"));
+    assert_eq!(refused(json!({ "inference": true })).await, fields("inference"));
+    assert_eq!(refused(json!([])).await.1.as_deref(), Some("invalid-fields"));
 }
 
 #[tokio::test]

@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::api::{
     AuditPage, Calendar, CalendarEvent, FailureReason, Heading, MailAssist, MailListing, MailMessage,
     MailSummary, MailVerdict, MemoryShortfall, Message, ModelHealth, ModelList, Receipt, ReplyEvent,
-    ReplyKind, ReplyStats, SendMessages, Session, SessionSummary, UserMessageInput, clock_of,
+    ReplyEventKind, ReplyStats, SendMessages, Session, SessionSummary, UserMessageInput, clock_of,
 };
 use crate::input::Prompt;
 use crate::markdown::render_markdown;
@@ -615,24 +615,24 @@ impl App {
     }
 
     fn reply(&mut self, event: ReplyEvent, fx: &mut Vec<Effect>) {
-        let Some(id) = self.session_id().filter(|id| *id == event.session_id) else { return };
-        if !matches!(event.kind, ReplyKind::Failed | ReplyKind::ApprovalNeeded) {
-            self.stats = Some(event.stats);
+        let Some(id) = self.session_id().filter(|id| *id == event.session_id.value) else { return };
+        if !matches!(event.kind, ReplyEventKind::FAILED | ReplyEventKind::APPROVALNEEDED) {
+            self.stats = Some(event.stats.clone());
         }
-        let failed_ours = event.kind == ReplyKind::Failed && self.draft.is_some();
+        let failed_ours = event.kind == ReplyEventKind::FAILED && self.draft.is_some();
         self.draft = reply::apply(self.draft.take(), &event);
         match event.kind {
             // The reply may have renamed the assistant.
-            ReplyKind::Done => fx.extend([Effect::Poll(id), Effect::AssistantName]),
-            ReplyKind::Failed if failed_ours || self.waiting_since.is_some() => {
+            ReplyEventKind::DONE => fx.extend([Effect::Poll(id), Effect::AssistantName]),
+            ReplyEventKind::FAILED if failed_ours || self.waiting_since.is_some() => {
                 self.waiting_since = None;
-                self.failed = Some((id, event.answers.clone()));
+                self.failed = Some((id, event.answers.iter().map(|a| a.value.clone()).collect()));
                 fx.push(Effect::ModelHealth);
                 match (event.failure, &event.shortfall) {
-                    (Some(FailureReason::OutOfMemory), Some(shortfall)) => {
+                    (Some(FailureReason::OUTOFMEMORY), Some(shortfall)) => {
                         self.error(memory_failure_text(shortfall))
                     }
-                    (Some(FailureReason::OutOfMemory), None) => self.error(
+                    (Some(FailureReason::OUTOFMEMORY), None) => self.error(
                         "Not enough memory to load the model. Close other apps, /retry, or /model to switch."
                             .into(),
                     ),
@@ -640,7 +640,7 @@ impl App {
                 }
             }
             // The TUI has no Approval card: the PWA shows the request in full, and the reply streams here once answered.
-            ReplyKind::ApprovalNeeded => {
+            ReplyEventKind::APPROVALNEEDED => {
                 self.waiting_since = None;
                 self.error("The assistant asks for an Approval to use a Connector. Answer it in the app; the reply follows here.".into());
             }
@@ -1338,11 +1338,11 @@ mod tests {
         }
     }
 
-    fn reply(kind: ReplyKind, session: &str, answers: &[String], text: &str) -> Event {
+    fn reply(kind: ReplyEventKind, session: &str, answers: &[String], text: &str) -> Event {
         Event::Reply(ReplyEvent {
             kind,
-            session_id: session.into(),
-            answers: answers.to_vec(),
+            session_id: SessionId { value: session.into() },
+            answers: answers.iter().map(|a| MessageId { value: a.clone() }).collect(),
             text: text.into(),
             stats: ReplyStats {
                 prompt_tokens: 800,
@@ -1466,17 +1466,17 @@ mod tests {
             }),
         });
         let ids = vec![id.clone()];
-        app.handle(reply(ReplyKind::Delta, "s-1", &ids, "**Hel"));
-        app.handle(reply(ReplyKind::Delta, "s-1", &ids, "lo**"));
+        app.handle(reply(ReplyEventKind::DELTA, "s-1", &ids, "**Hel"));
+        app.handle(reply(ReplyEventKind::DELTA, "s-1", &ids, "lo**"));
         assert!(
             matches!(app.draft_entry(), Some(Entry::Chat { body: Body::Streaming(t), .. }) if t == "**Hello**")
         );
         assert!(
-            app.handle(reply(ReplyKind::Delta, "other", &ids, "x")).is_empty(),
+            app.handle(reply(ReplyEventKind::DELTA, "other", &ids, "x")).is_empty(),
             "another Session's reply"
         );
         assert_eq!(
-            app.handle(reply(ReplyKind::Done, "s-1", &ids, "**Hello**")),
+            app.handle(reply(ReplyEventKind::DONE, "s-1", &ids, "**Hello**")),
             vec![Effect::Poll("s-1".into()), Effect::AssistantName]
         );
         assert!(app.draft_entry().is_some(), "still on screen until the stored reply is");
@@ -1505,8 +1505,8 @@ mod tests {
         let mut app = app();
         opened(&mut app, "s-1");
         let ids = vec![sent_id(&type_line(&mut app, "hello"))];
-        app.handle(reply(ReplyKind::Delta, "s-1", &ids, "half"));
-        app.handle(reply(ReplyKind::Failed, "s-1", &ids, ""));
+        app.handle(reply(ReplyEventKind::DELTA, "s-1", &ids, "half"));
+        app.handle(reply(ReplyEventKind::FAILED, "s-1", &ids, ""));
         assert!(app.draft.is_none());
         assert_eq!(last_text(&app), "The reply failed before it was stored. /retry asks again.");
         assert_eq!(app.status().0, Status::Idle);
@@ -1517,8 +1517,8 @@ mod tests {
         let mut app = app();
         opened(&mut app, "s-1");
         let ids = vec![sent_id(&type_line(&mut app, "find the invoice"))];
-        app.handle(reply(ReplyKind::Delta, "s-1", &ids, "Let me"));
-        app.handle(reply(ReplyKind::ApprovalNeeded, "s-1", &ids, ""));
+        app.handle(reply(ReplyEventKind::DELTA, "s-1", &ids, "Let me"));
+        app.handle(reply(ReplyEventKind::APPROVALNEEDED, "s-1", &ids, ""));
         assert!(app.draft.is_none());
         assert!(last_text(&app).starts_with("The assistant asks for an Approval"));
         assert_eq!(app.status().0, Status::Idle);
@@ -1529,7 +1529,7 @@ mod tests {
         let mut app = app();
         opened(&mut app, "s-1");
         let id = sent_id(&type_line(&mut app, "hello"));
-        app.handle(reply(ReplyKind::Delta, "s-1", std::slice::from_ref(&id), "Hel"));
+        app.handle(reply(ReplyEventKind::DELTA, "s-1", std::slice::from_ref(&id), "Hel"));
         let unknown = format!(
             r#"{{"kind": "PAUSED", "sessionId": "s-1", "answers": ["{id}"], "text": "",
                 "stats": {{"promptTokens": 0, "completionTokens": 0, "window": 0, "tokensPerSecond": 0.0}}}}"#
@@ -1548,7 +1548,7 @@ mod tests {
     fn a_reconnect_drops_the_draft_and_polls() {
         let mut app = app();
         opened(&mut app, "s-1");
-        app.handle(reply(ReplyKind::Delta, "s-1", &["m".into()], "half"));
+        app.handle(reply(ReplyEventKind::DELTA, "s-1", &["m".into()], "half"));
         assert_eq!(app.handle(Event::StreamUp), vec![Effect::Poll("s-1".into())]);
         assert!(app.draft.is_none() && app.stream_live);
     }
@@ -2052,9 +2052,9 @@ mod tests {
     }
 
     fn memory_failure(session: &str, answers: &[String], shortfall: MemoryShortfall) -> Event {
-        let Event::Reply(event) = reply(ReplyKind::Failed, session, answers, "") else { unreachable!() };
+        let Event::Reply(event) = reply(ReplyEventKind::FAILED, session, answers, "") else { unreachable!() };
         Event::Reply(ReplyEvent {
-            failure: Some(FailureReason::OutOfMemory),
+            failure: Some(FailureReason::OUTOFMEMORY),
             shortfall: Some(shortfall),
             ..event
         })
@@ -2103,7 +2103,7 @@ mod tests {
         let mut app = app();
         opened(&mut app, "s-1");
         let ids = vec![sent_id(&type_line(&mut app, "hello"))];
-        app.handle(reply(ReplyKind::Failed, "s-1", &ids, ""));
+        app.handle(reply(ReplyEventKind::FAILED, "s-1", &ids, ""));
         assert_eq!(
             type_line(&mut app, "/retry"),
             vec![Effect::Retry { session_id: "s-1".into(), answers: ids.clone() }]
@@ -2118,9 +2118,9 @@ mod tests {
         let mut app = app();
         opened(&mut app, "s-1");
         let ids = vec![sent_id(&type_line(&mut app, "hello"))];
-        app.handle(reply(ReplyKind::Failed, "s-1", &ids, ""));
+        app.handle(reply(ReplyEventKind::FAILED, "s-1", &ids, ""));
         type_line(&mut app, "/retry");
-        app.handle(reply(ReplyKind::Done, "s-1", &ids, "Hi"));
+        app.handle(reply(ReplyEventKind::DONE, "s-1", &ids, "Hi"));
         app.handle(Event::Polled(Ok(session(
             "s-1",
             vec![assistant("r", "Hi", &ids.iter().map(String::as_str).collect::<Vec<_>>(), Vec::new())],

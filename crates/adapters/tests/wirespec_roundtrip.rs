@@ -363,7 +363,7 @@ async fn an_upload_and_the_message_it_is_attached_to_read_and_write_back_as_sent
 
 /// The events the WebSocket at /sessions/{id}/stream sends, from the hub that writes them.
 #[tokio::test]
-async fn a_reply_event_writes_back_null_for_the_approval_failure_and_shortfall_the_backend_leaves_out() {
+async fn a_reply_event_writes_back_as_the_backend_wrote_it() {
     let hub = ReplyStreamHub::default();
     let session = SessionId("s".into());
     let answers = [MessageId::mint()];
@@ -396,12 +396,7 @@ async fn a_reply_event_writes_back_null_for_the_approval_failure_and_shortfall_t
         found.extend(through("ReplyEvent", &event));
     }
 
-    assert_eq!(
-        found,
-        ["NullForAbsent .approval", "NullForAbsent .failure", "NullForAbsent .shortfall"]
-            .map(String::from)
-            .into()
-    );
+    assert_eq!(found, Findings::new());
 }
 
 /// Issue 1, worked around by variant order: `type Message = AssistantMessage | UserMessage`. `#[serde(untagged)]`

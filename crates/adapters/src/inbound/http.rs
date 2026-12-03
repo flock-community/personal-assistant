@@ -42,6 +42,7 @@ use pa_contract::model::draft_revision_request::DraftRevisionRequest;
 use pa_contract::model::erase_everything_request::EraseEverythingRequest;
 use pa_contract::model::erase_facts_request::EraseFactsRequest;
 use pa_contract::model::find_facts_request::FindFactsRequest;
+use pa_contract::model::harness_settings::HarnessSettings;
 use pa_contract::model::mail_act_answer::MailActAnswer;
 use pa_contract::model::mail_draft_body::MailDraftBody;
 use pa_contract::model::mode_catalog_input::ModeCatalogInput;
@@ -1099,12 +1100,8 @@ async fn get_harness(cx: &Cx) -> Result<JsonResponse> {
 /// Saves the values of the body over what is saved, all or none. 400 with code invalid-setting names the key that
 /// refused it.
 #[route(PUT "/harness")]
-async fn save_harness(cx: &Cx, JsonBody(body): JsonBody<Value>) -> Result<JsonResponse> {
-    let values = match dto::harness_values(&body) {
-        Ok(values) => values,
-        Err(invalid) => return Ok(invalid_setting(&invalid)),
-    };
-    Ok(match inbound(cx).harness.save(&values).await? {
+async fn save_harness(cx: &Cx, JsonBody(body): JsonBody<HarnessSettings>) -> Result<JsonResponse> {
+    Ok(match inbound(cx).harness.save(&dto::harness_values(&body)).await? {
         HarnessSave::Saved(view) => ok(dto::harness_view(&view)),
         HarnessSave::Invalid(invalid) => invalid_setting(&invalid),
     })
@@ -1570,7 +1567,7 @@ async fn answer_approval(cx: &Cx, body: Bytes) -> Result<JsonResponse> {
 #[route(GET "/approvals/pending")]
 async fn pending_approvals(cx: &Cx) -> Result<JsonResponse> {
     let pending = inbound(cx).approvals.pending().await?;
-    Ok(ok(Value::Array(pending.iter().map(approval_request).collect())))
+    Ok(ok(json!(pending.iter().map(approval_request).collect::<Vec<_>>())))
 }
 
 #[route(GET "/approvals/standing")]
