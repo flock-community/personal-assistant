@@ -58,6 +58,7 @@ pub(super) async fn save_feature_settings(
     Ok(changed(inbound(cx).features.save(&id(cx), &inputs).await?))
 }
 
+/// The generated body derives Debug, so it is taken apart where it is read and never held whole.
 #[route(PUT "/features/{id}/secrets/{key}")]
 pub(super) async fn set_feature_secret(
     cx: &Cx,

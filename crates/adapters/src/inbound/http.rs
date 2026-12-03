@@ -1466,6 +1466,7 @@ async fn save_sync_settings(cx: &Cx, JsonBody(body): JsonBody<SyncSettings>) -> 
 }
 
 /// Stores the token for the Extension (ADR 0051). The answer is the view, which says only that a token is set.
+/// The generated body derives Debug, so it is taken apart where it is read and never held whole.
 #[route(PUT "/sync/{extension}/token")]
 async fn set_sync_token(cx: &Cx, JsonBody(SyncToken { token }): JsonBody<SyncToken>) -> Result<JsonResponse> {
     Ok(match inbound(cx).sync.set_token(&extension_param(cx), &token).await? {
