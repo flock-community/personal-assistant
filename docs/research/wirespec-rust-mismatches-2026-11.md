@@ -484,18 +484,33 @@ Fixed in PR #252:
   valid against the contract and both clients read either.
 - The `GetAttachment` response headers (`Content-Type`, `Content-Disposition`, `Content-Range`) and the 403 that
   `TrustedOrigins` answers on every route are not in the contract.
-- The backend reads its request bodies through the generated types: names, done and archived flags, a Task's
+- The backend reads its JSON request bodies through the generated types: names, done and archived flags, a Task's
   Project, base, draft and change, a Project draft, a Vault choice, a mail draft and its revision, the erase requests,
-  a Feature's action, switch and settings, the Mode catalog, the Sync settings and a position. The contract makes
-  optional what the backend reads as empty or false when it is left out, and SaveModes takes `ModeCatalogInput`, so the
-  `ModeCatalog` the clients read stays as strict as it was. The generated Integer is an i64 (issue 3): the backend
-  refuses a negative position, and an interval a u32 cannot hold, with the Problem it answered when it read them
-  unsigned. These stay hand-written:
-  - `SendMessages`, which reads only `attachmentId` of an attachment and ignores `role`: a request message type of its
-    own changes what the terminal and TypeScript clients build;
-  - the answers to an Approval and to a mail act, which refuse an unknown choice only after the route checks its id
-    (issue 5);
-  - the token and secret bodies, which have no Debug so nothing prints them.
+  a Feature's action, switch, settings and secret, the Mode catalog, the Sync settings and token, a position, a batch
+  of messages and the answers to an Approval and to a mail act. The contract makes optional what the backend reads as
+  empty or false when it is left out, and SaveModes takes `ModeCatalogInput`, so the `ModeCatalog` the clients read
+  stays as strict as it was. The generated Integer is an i64 (issue 3): the backend refuses a negative position, and
+  an interval a u32 cannot hold, with the Problem it answered when it read them unsigned. Three of them read what the
+  backend read before in a way of their own:
+  - SendMessages takes `UserMessageInput`, which names an upload by its `attachmentId` alone and has no role or
+    interrupted. A client that sends the whole `UserMessage`, as older clients do, is read the same: serde ignores the
+    fields the type does not have. Both clients send `UserMessageInput`.
+  - AnswerApproval reads its body after the route checks the id, so the enum (issue 5) cannot refuse an unknown choice
+    before an id that is not a UUID is answered 404. The one change: such an id with a body that is not an answer is
+    404 now, where it was 400. A mail act never checked its id before the choice, so the enum changes nothing there.
+  - The Sync token and a Feature secret derive Debug, as every generated type does. The routes destructure them in the
+    extractor's pattern, so no value of the type is bound to print, and a body that is not one is answered with the
+    field's name, never its value. The secret was a plain String inside the hand-written bodies too.
+- These stay hand-written:
+  - the Harness Settings that SaveHarness reads, as a JSON value: a value of the wrong type is refused as
+    invalid-setting with its key in `config.toml`, where the generated type would answer invalid-fields with its path;
+  - the ReplyStream event the backend writes (`stream.rs`), which leaves an absent field out where the generated type
+    writes null (issue 2);
+  - the ReplyStream event the terminal client reads, with its kinds and failure reasons, until the open decision on
+    how leniently the client reads a kind it does not know;
+  - the query parameters of GetCalendar and ListMail, which are not models (issues 7 and 13);
+  - the outbound adapters' types, which are the wire of other services (Whisper, the model server, Gmail, the
+    Extensions), and the stored rows in `persistence`.
 - Adopting the generated endpoints and clients waits on issues 6, 7, 8, 9, 11, 12 and 13.
 
 Refreshing the captured samples: `make wire-samples` runs the `http_api` suite with `PA_WIRE_CAPTURE` set and
