@@ -4,6 +4,7 @@ use pa_application::feature::{
     Action, ActionPlace, Applies, FeatureChange, FeatureGroup, FeatureView, Field, FieldInput, FieldKind,
     FieldOption, Question, Refusal, SecretSource, Stage,
 };
+use pa_contract::model::feature_action_request::FeatureActionRequest;
 use pa_contract::model::feature_settings::FeatureSettings;
 use pa_contract::model::feature_switch::FeatureSwitch;
 use serde::Deserialize;
@@ -75,14 +76,11 @@ pub(super) async fn remove_feature_secret(cx: &Cx) -> Result<JsonResponse> {
     Ok(changed(inbound(cx).features.remove_secret(&id(cx), &key).await?))
 }
 
-#[derive(Deserialize)]
-struct ActionDto {
-    #[serde(default)]
-    argument: Option<String>,
-}
-
 #[route(POST "/features/{id}/actions/{action}")]
-pub(super) async fn run_feature_action(cx: &Cx, JsonBody(body): JsonBody<ActionDto>) -> Result<JsonResponse> {
+pub(super) async fn run_feature_action(
+    cx: &Cx,
+    JsonBody(body): JsonBody<FeatureActionRequest>,
+) -> Result<JsonResponse> {
     let action = path_param::<params::Action>(cx).to_string();
     Ok(changed(inbound(cx).features.act(&id(cx), &action, body.argument.as_deref()).await?))
 }

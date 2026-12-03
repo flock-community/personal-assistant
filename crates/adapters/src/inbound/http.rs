@@ -37,22 +37,29 @@ use topcoat::router::{
 };
 
 use super::Inbound;
-use dto::{
-    ApprovalAnswerDto, ArchivedDto, AssignmentDto, DoneDto, DraftRevisionDto, EraseEverythingDto,
-    EraseFactsDto, MailActAnswerDto, MailDraftBodyDto, NameDto, OpenSessionRequest, SendMessagesDto,
-    TokenDto, VaultChoiceDto,
-};
+use dto::{ApprovalAnswerDto, MailActAnswerDto, SendMessagesDto, TokenDto};
 
+use pa_contract::model::assistant_name::AssistantName;
+use pa_contract::model::draft_revision_request::DraftRevisionRequest;
+use pa_contract::model::erase_everything_request::EraseEverythingRequest;
+use pa_contract::model::erase_facts_request::EraseFactsRequest;
 use pa_contract::model::find_facts_request::FindFactsRequest;
+use pa_contract::model::mail_draft_body::MailDraftBody;
 use pa_contract::model::mode_catalog_input::ModeCatalogInput;
 use pa_contract::model::model_choice::ModelChoice;
+use pa_contract::model::open_session_request::OpenSessionRequest;
 use pa_contract::model::position::Position;
+use pa_contract::model::project_archived::ProjectArchived;
 use pa_contract::model::project_draft::ProjectDraft;
+use pa_contract::model::relation_name::RelationName;
 use pa_contract::model::retry_request::RetryRequest;
 use pa_contract::model::sync_settings::SyncSettings;
 use pa_contract::model::task_base::TaskBase;
 use pa_contract::model::task_change::TaskChange;
+use pa_contract::model::task_done::TaskDone;
 use pa_contract::model::task_draft::TaskDraft;
+use pa_contract::model::task_project::TaskProject;
+use pa_contract::model::vault_choice::VaultChoice;
 
 mod params {
     topcoat::router::path_param!(pub id);
@@ -503,8 +510,8 @@ async fn find_facts(cx: &Cx, JsonBody(body): JsonBody<FindFactsRequest>) -> Resu
 
 /// Erases the Facts the user confirmed in the client (ADR 0013). No model tool reaches this route.
 #[route(POST "/facts/erase")]
-async fn erase_facts(cx: &Cx, JsonBody(body): JsonBody<EraseFactsDto>) -> Result<JsonResponse> {
-    let ids = match body.ids() {
+async fn erase_facts(cx: &Cx, JsonBody(body): JsonBody<EraseFactsRequest>) -> Result<JsonResponse> {
+    let ids = match dto::fact_ids(&body) {
         Ok(ids) => ids,
         Err(field) => return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field))),
     };
@@ -536,9 +543,9 @@ async fn relation_facts(cx: &Cx) -> Result<JsonResponse> {
 /// Erase Subject, confirmed in the client over the exact Facts it listed (ADR 0013, ADR 0033). No model tool reaches
 /// this route.
 #[route(POST "/relations/{id}/erase")]
-async fn erase_relation(cx: &Cx, JsonBody(body): JsonBody<EraseFactsDto>) -> Result<JsonResponse> {
+async fn erase_relation(cx: &Cx, JsonBody(body): JsonBody<EraseFactsRequest>) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx).map(RelationId) else { return Ok(relation_not_found()) };
-    let shown = match body.ids() {
+    let shown = match dto::fact_ids(&body) {
         Ok(ids) => ids,
         Err(field) => return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field))),
     };
@@ -557,7 +564,7 @@ async fn erase_relation(cx: &Cx, JsonBody(body): JsonBody<EraseFactsDto>) -> Res
 
 /// Correct applied to a misheard name (ADR 0033). The Facts and links stay.
 #[route(PUT "/relations/{id}/name")]
-async fn rename_relation(cx: &Cx, JsonBody(body): JsonBody<NameDto>) -> Result<JsonResponse> {
+async fn rename_relation(cx: &Cx, JsonBody(body): JsonBody<RelationName>) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx).map(RelationId) else { return Ok(relation_not_found()) };
     Ok(match inbound(cx).relations.rename(id, &body.name).await? {
         Rename::Renamed(relation) => ok(dto::relation(&relation)),
@@ -687,7 +694,7 @@ async fn edit_project(cx: &Cx, JsonBody(body): JsonBody<ProjectDraft>) -> Result
 
 /// Archives the Project, or brings it back for `archived` false. Its Tasks stay, hidden until it is brought back.
 #[route(PUT "/projects/{id}/archived")]
-async fn archive_project(cx: &Cx, JsonBody(body): JsonBody<ArchivedDto>) -> Result<JsonResponse> {
+async fn archive_project(cx: &Cx, JsonBody(body): JsonBody<ProjectArchived>) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx).map(ProjectId) else { return Ok(project_not_found()) };
     answer(inbound(cx).tasks.archive_project(id, body.archived).await, |archived| {
         archived.map_or_else(project_not_found, |project| ok(dto::project(&project)))
@@ -784,7 +791,7 @@ async fn move_task(cx: &Cx, JsonBody(body): JsonBody<Position>) -> Result<JsonRe
 }
 
 #[route(PUT "/tasks/{id}/project")]
-async fn assign_task(cx: &Cx, JsonBody(body): JsonBody<AssignmentDto>) -> Result<JsonResponse> {
+async fn assign_task(cx: &Cx, JsonBody(body): JsonBody<TaskProject>) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx).map(TaskId) else { return Ok(task_not_found()) };
     let Some(project) = project_choice(body.project_id) else { return Ok(project_not_found()) };
     answer(inbound(cx).tasks.assign_task(id, project).await, |assigned| match assigned {
@@ -848,7 +855,7 @@ async fn dismiss_replaced(cx: &Cx) -> Result<JsonResponse> {
 
 /// Keeps its place in the global rank.
 #[route(PUT "/tasks/{id}/done")]
-async fn set_task_done(cx: &Cx, JsonBody(body): JsonBody<DoneDto>) -> Result<JsonResponse> {
+async fn set_task_done(cx: &Cx, JsonBody(body): JsonBody<TaskDone>) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx) else { return Ok(task_not_found()) };
     let done = inbound(cx).tasks.set_task_done(TaskId(id), body.done).await;
     if let Ok(Some(task)) = &done {
@@ -954,7 +961,7 @@ async fn dismiss_replaced_subtask(cx: &Cx) -> Result<JsonResponse> {
 }
 
 #[route(PUT "/subtasks/{id}/done")]
-async fn set_subtask_done(cx: &Cx, JsonBody(body): JsonBody<DoneDto>) -> Result<JsonResponse> {
+async fn set_subtask_done(cx: &Cx, JsonBody(body): JsonBody<TaskDone>) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx) else { return Ok(subtask_not_found()) };
     let done = inbound(cx).tasks.set_subtask_done(SubtaskId(id), body.done).await;
     if let Ok(Some(subtask)) = &done {
@@ -1029,7 +1036,7 @@ async fn get_assistant(cx: &Cx) -> Result<JsonResponse> {
 }
 
 #[route(PUT "/assistant/name")]
-async fn rename_assistant(cx: &Cx, JsonBody(body): JsonBody<NameDto>) -> Result<JsonResponse> {
+async fn rename_assistant(cx: &Cx, JsonBody(body): JsonBody<AssistantName>) -> Result<JsonResponse> {
     Ok(match inbound(cx).assistant.rename(&body.name).await? {
         Some(name) => ok(json!({ "name": name })),
         None => problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("name".into())),
@@ -1334,7 +1341,7 @@ async fn check_mail(cx: &Cx) -> Result<JsonResponse> {
 
 /// A reply the model writes now, never stored.
 #[route(POST "/mail/{id}/draft/revision")]
-async fn revise_mail_draft(cx: &Cx, JsonBody(body): JsonBody<DraftRevisionDto>) -> Result<JsonResponse> {
+async fn revise_mail_draft(cx: &Cx, JsonBody(body): JsonBody<DraftRevisionRequest>) -> Result<JsonResponse> {
     let id = path_param::<params::Id>(cx).to_string();
     let revised = inbound(cx)
         .mail_assist
@@ -1345,7 +1352,7 @@ async fn revise_mail_draft(cx: &Cx, JsonBody(body): JsonBody<DraftRevisionDto>) 
 
 /// Saves the user's draft over the one stored.
 #[route(PUT "/mail/{id}/draft")]
-async fn save_mail_draft(cx: &Cx, JsonBody(body): JsonBody<MailDraftBodyDto>) -> Result<JsonResponse> {
+async fn save_mail_draft(cx: &Cx, JsonBody(body): JsonBody<MailDraftBody>) -> Result<JsonResponse> {
     let id = path_param::<params::Id>(cx).to_string();
     mail_assisted(inbound(cx).mail_assist.save_draft(&id, &body.body).await, |draft| dto::mail_draft(&draft))
 }
@@ -1510,7 +1517,7 @@ async fn get_vault(cx: &Cx) -> Result<JsonResponse> {
 
 /// Saves the Vault the user chose; it takes the place of the configured one. A blank path turns the Vault off.
 #[route(PUT "/vault")]
-async fn choose_vault(cx: &Cx, JsonBody(body): JsonBody<VaultChoiceDto>) -> Result<JsonResponse> {
+async fn choose_vault(cx: &Cx, JsonBody(body): JsonBody<VaultChoice>) -> Result<JsonResponse> {
     Ok(match inbound(cx).vault.choose(&body.path, body.writable_folder.as_deref()).await? {
         VaultChange::Changed(view) => ok(dto::vault(&view)),
         VaultChange::Refused(VaultRefusal::NotAFolder) => problem(
@@ -1623,7 +1630,7 @@ async fn erase_blocked_calls(cx: &Cx) -> Result<JsonResponse> {
 
 /// Erase Everything (ADR 0041), confirmed in the client by the typed word. No model tool reaches this route.
 #[route(POST "/personal-data/erase")]
-async fn erase_everything(cx: &Cx, JsonBody(body): JsonBody<EraseEverythingDto>) -> Result<JsonResponse> {
+async fn erase_everything(cx: &Cx, JsonBody(body): JsonBody<EraseEverythingRequest>) -> Result<JsonResponse> {
     let vault_notes = body.vault_notes.unwrap_or(false);
     Ok(match inbound(cx).erase.erase_everything(&body.confirmation, vault_notes).await? {
         EverythingErasure::Erased { data, notebook_files, vault_notes } => ok(json!({

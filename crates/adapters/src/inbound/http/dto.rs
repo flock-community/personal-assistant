@@ -14,6 +14,7 @@ use pa_application::port::inbound::{
 use pa_application::port::outbound::{InstallState, MemoryShortfall, ServedModels, SpeechServerState};
 use pa_application::transcription::SPEECH_MODELS;
 use pa_contract::model as wire;
+use pa_contract::model::erase_facts_request::EraseFactsRequest;
 use pa_contract::model::mode_catalog_input::ModeCatalogInput;
 use pa_contract::model::retry_request::RetryRequest;
 use pa_contract::model::sync_settings::SyncSettings;
@@ -111,31 +112,14 @@ pub(super) fn retry_ids(request: &RetryRequest) -> Result<Vec<MessageId>, String
         .collect()
 }
 
-/// What the user typed to confirm Erase Everything (ADR 0041).
-#[derive(Deserialize)]
-pub(super) struct EraseEverythingDto {
-    pub confirmation: String,
-    /// Also the notes the assistant wrote in the Vault. Off when left out.
-    #[serde(default, rename = "vaultNotes")]
-    pub vault_notes: Option<bool>,
-}
-
-/// The Facts the user confirmed in the client (ADR 0013).
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct EraseFactsDto {
-    fact_ids: Vec<String>,
-}
-
-impl EraseFactsDto {
-    /// The ids, or the description of the Problem that refuses them.
-    pub fn ids(&self) -> Result<Vec<FactId>, String> {
-        self.fact_ids
-            .iter()
-            .enumerate()
-            .map(|(i, id)| id.parse().map(FactId).map_err(|_| format!("factIds[{i}]")))
-            .collect()
-    }
+/// The Facts the user confirmed in the client (ADR 0013): the ids, or the description of the Problem that refuses them.
+pub(super) fn fact_ids(request: &EraseFactsRequest) -> Result<Vec<FactId>, String> {
+    request
+        .fact_ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| id.parse().map(FactId).map_err(|_| format!("factIds[{i}]")))
+        .collect()
 }
 
 /// A Fact as the erase confirmation shows it. `validTo` is set on a superseded Fact.
@@ -153,29 +137,8 @@ pub(super) fn erasable_fact(fact: &Fact) -> Value {
     })
 }
 
-#[derive(Deserialize)]
-pub(super) struct NameDto {
-    pub name: String,
-}
-
 pub(super) fn relation(relation: &Relation) -> Value {
     json!({ "relationId": relation.id.to_string(), "name": relation.name })
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct AssignmentDto {
-    pub project_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct DoneDto {
-    pub done: bool,
-}
-
-#[derive(Deserialize)]
-pub(super) struct ArchivedDto {
-    pub archived: bool,
 }
 
 pub(super) fn project(project: &Project) -> Value {
@@ -286,11 +249,6 @@ pub(super) fn related_pages(related: &RelatedPages) -> Value {
             "unconfirmed": related.sender.unconfirmed,
         },
     })
-}
-
-#[derive(Deserialize)]
-pub(super) struct OpenSessionRequest {
-    pub onboarding: bool,
 }
 
 impl SendMessagesDto {
@@ -644,17 +602,6 @@ pub(super) struct MailActAnswerDto {
     pub choice: Option<String>,
 }
 
-#[derive(Deserialize)]
-pub(super) struct DraftRevisionDto {
-    pub current: Option<String>,
-    pub instruction: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct MailDraftBodyDto {
-    pub body: String,
-}
-
 fn camel(snake: &str) -> String {
     let mut out = String::with_capacity(snake.len());
     let mut upper = false;
@@ -783,15 +730,6 @@ pub(super) fn transcription(view: &TranscriptionView) -> Value {
         "serverModel": server_model,
         "install": install,
     })
-}
-
-/// The Vault the user chooses (ADR 0037). A blank `path` turns the Vault off.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct VaultChoiceDto {
-    pub path: String,
-    #[serde(default)]
-    pub writable_folder: Option<String>,
 }
 
 /// The token the user enters for an Extension (ADR 0051). No Debug: nothing prints it.
