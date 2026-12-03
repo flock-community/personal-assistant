@@ -74,8 +74,15 @@ export interface Folder {
 }
 
 /**
- * The folders the label column shows: the few system labels a person reads from, in a fixed order, then the user's
- * labels by name. Gmail's categories, chat, spam and trash are left out.
+ * The mails with a draft saved in the assistant (ADR 0038), listed by the backend, not by a Gmail search. Not "Drafts":
+ * Gmail's DRAFT label is listed under that name above it, and two folders with one name could not be told apart. The key
+ * starts with a space: a search is trimmed, so no search is this key.
+ */
+export const DRAFT_REPLIES: Folder = { query: " draft-replies", name: "Draft replies" };
+
+/**
+ * The folders the label column shows: the few system labels a person reads from, in a fixed order, Draft replies,
+ * then the user's labels by name. Gmail's categories, chat, spam and trash are left out.
  */
 export function folders(labels: MailLabel[]): Folder[] {
   const system = FOLDER_ORDER.flatMap((id) => {
@@ -86,7 +93,7 @@ export function folders(labels: MailLabel[]): Folder[] {
     .filter((l) => l.kind === "user")
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((l) => ({ query: labelQuery(l.name), name: l.name }));
-  return [...system, ...user];
+  return [...system, DRAFT_REPLIES, ...user];
 }
 
 function systemQuery(id: string): string {
@@ -213,13 +220,15 @@ export function storedFailures(assist: MailAssist, values: HarnessValues = {}): 
 
 /** Why a draft was not saved: the drafts are at their cap, `mail_assist.draft.cap` when the client could read it. */
 export function draftsFullText(cap = 100): string {
-  return `${cap} ${cap === 1 ? "draft is" : "drafts are"} saved, the most there can be. Discard one to save this.`;
+  return `${cap} ${cap === 1 ? "draft is" : "drafts are"} saved, the most there can be. Discard one under Draft replies to save this.`;
 }
 
-/** A fresh first page that the shown list already starts with, so a refresh leaves the shown list as it is. */
+/** A fresh first page that the shown list already starts with, row for row, so a refresh leaves the shown list as it is. */
 export function unchanged(shown: MailSummary[], fresh: MailListing): boolean {
+  const same = (a: MailSummary, b?: MailSummary) =>
+    a.id === b?.id && a.from === b.from && a.subject === b.subject && a.date === b.date && a.snippet === b.snippet;
   return (
-    fresh.messages.every((hit, index) => shown[index]?.id === hit.id) &&
+    fresh.messages.every((hit, index) => same(hit, shown[index])) &&
     (fresh.next !== undefined || shown.length === fresh.messages.length)
   );
 }

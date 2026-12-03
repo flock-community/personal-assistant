@@ -703,6 +703,9 @@ pub trait MailAssistStore: Send + Sync {
 
     fn count(&self, kind: MailAssistKind) -> Result<usize, StoreError>;
 
+    /// The drafts, newest update first, from the `offset`th on, at most `limit`.
+    fn drafts(&self, offset: usize, limit: usize) -> Result<Vec<MailAssistEntry>, StoreError>;
+
     /// Deletes every row of the mail and its failures, and returns how many rows of `mail_assist` there were.
     fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError>;
 

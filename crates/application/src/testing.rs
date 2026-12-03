@@ -2189,6 +2189,15 @@ impl MailAssistStore for InMemoryStore {
         Ok(self.with(|s| s.mail_assist.iter().filter(|e| e.kind == kind).count()))
     }
 
+    fn drafts(&self, offset: usize, limit: usize) -> Result<Vec<MailAssistEntry>, StoreError> {
+        Ok(MailAssistStore::all(self)?
+            .into_iter()
+            .filter(|e| e.kind == MailAssistKind::Draft)
+            .skip(offset)
+            .take(limit)
+            .collect())
+    }
+
     fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError> {
         Ok(self.with(|s| {
             let before = s.mail_assist.len();
@@ -2808,6 +2817,7 @@ pub struct FakeGmail {
     pub calls: Mutex<Vec<(String, String)>>,
     total: usize,
     archived: Mutex<std::collections::HashSet<String>>,
+    gone: Mutex<HashSet<String>>,
     failing: Mutex<Option<String>>,
     refusing: Mutex<Option<String>>,
     disclosures: Mutex<Option<Arc<dyn DisclosureStore>>>,
@@ -2827,6 +2837,7 @@ impl FakeGmail {
             calls: Mutex::new(Vec::new()),
             total,
             archived: Mutex::default(),
+            gone: Mutex::default(),
             failing: Mutex::new(None),
             refusing: Mutex::new(None),
             disclosures: Mutex::new(None),
@@ -2856,6 +2867,11 @@ impl FakeGmail {
     /// Calls of `tool` are refused by the Connector from now on, as for a mail in Trash: nothing is changed.
     pub fn refuse(&self, tool: &str) {
         *self.refusing.lock().unwrap() = Some(tool.into());
+    }
+
+    /// The mail is deleted from Gmail: reading it fails from now on, as Gmail's 404 does through the Connector.
+    pub fn delete(&self, id: &str) {
+        self.gone.lock().unwrap().insert(id.into());
     }
 
     pub fn watch(&self, disclosures: Arc<dyn DisclosureStore>) {
@@ -2950,6 +2966,9 @@ impl Connector for FakeGmail {
             "get_message" => {
                 let asked: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
                 let id = asked["id"].as_str().unwrap_or("m1");
+                if self.gone.lock().unwrap().contains(id) {
+                    return Err(ConnectorError("Gmail answered 404".into()));
+                }
                 return Ok(serde_json::json!({
                     "id": id,
                     "thread_id": format!("t-{id}"),

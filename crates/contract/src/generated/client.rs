@@ -28,6 +28,7 @@ pub mod remove_speech_model_client;
 pub mod get_calendar_client;
 pub mod list_mail_labels_client;
 pub mod list_mail_client;
+pub mod list_mail_drafts_client;
 pub mod get_mail_client;
 pub mod related_mail_pages_client;
 pub mod get_mail_assist_client;
@@ -239,6 +240,8 @@ use super::endpoint::list_mail_labels;
 use list_mail_labels_client::ListMailLabelsClient;
 use super::endpoint::list_mail;
 use list_mail_client::ListMailClient;
+use super::endpoint::list_mail_drafts;
+use list_mail_drafts_client::ListMailDraftsClient;
 use super::endpoint::get_mail;
 use get_mail_client::GetMailClient;
 use super::endpoint::related_mail_pages;
@@ -564,6 +567,12 @@ impl<S: Serialization, T: Transportation> list_mail::ListMail::Call for Client<S
     async fn list_mail(&self, q: Option<String>, after: Option<String>) -> Result<list_mail::Response, WirespecError> {
         ListMailClient { serialization: &self.serialization, transportation: &self.transportation }
             .list_mail(q, after).await
+    }
+}
+impl<S: Serialization, T: Transportation> list_mail_drafts::ListMailDrafts::Call for Client<S, T> {
+    async fn list_mail_drafts(&self, after: Option<String>) -> Result<list_mail_drafts::Response, WirespecError> {
+        ListMailDraftsClient { serialization: &self.serialization, transportation: &self.transportation }
+            .list_mail_drafts(after).await
     }
 }
 impl<S: Serialization, T: Transportation> get_mail::GetMail::Call for Client<S, T> {

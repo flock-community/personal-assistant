@@ -1423,6 +1423,11 @@ export function App() {
       mailCall(() => transportRef.current.listMail(query, after)),
     [mailCall],
   );
+  const onMailDrafts = useCallback(
+    (after?: string) =>
+      mailCall(() => transportRef.current.listMailDrafts(after)),
+    [mailCall],
+  );
   const onMailAct = useCallback(
     (id: string, act: "archive" | "unarchive", choice?: ApprovalChoice) =>
       mailCall(() =>
@@ -2408,6 +2413,7 @@ export function App() {
                 <MailView
                   onLabels={onMailLabels}
                   onList={onMailList}
+                  onDrafts={onMailDrafts}
                   onGet={onMailGet}
                   assist={mailAssist}
                   onAct={onMailAct}

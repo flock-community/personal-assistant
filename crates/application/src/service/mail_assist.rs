@@ -16,7 +16,8 @@ use pa_domain::model::{AssistantMessage, MessageId, Session, SessionId};
 use serde_json::{Value, json};
 
 use crate::port::inbound::{
-    Mail, MailAssist, MailAssistError, MailAssistUnavailable, MailDraft, MailMessage, StoredAssist,
+    Mail, MailAssist, MailAssistError, MailAssistUnavailable, MailDraft, MailMessage, MailSearch,
+    MailSummary, StoredAssist,
 };
 use crate::port::outbound::{
     Clock, MailAssistStore, MailDetector, ModelGateway, SessionRepository, StoreError, Transactions,
@@ -25,6 +26,12 @@ use crate::port::outbound::{
 use crate::service::background::until_turn;
 use crate::service::{MailService, MemoryWatch, Ports, kind};
 use crate::settings::{LiveSettings, MailAssistSettings};
+
+/// The mails with a saved draft that one page lists.
+const DRAFT_PAGE: usize = 25;
+
+/// The subject a draft is listed with when Gmail does not return its mail.
+const NOT_RETURNED: &str = "Gmail did not return this mail";
 
 /// The room the window leaves for the instruction and the mail: the window minus the reply budget, less a margin.
 ///
@@ -680,6 +687,38 @@ impl MailAssist for MailAssistService {
 
     async fn delete_draft(&self, mail_id: &str) -> Result<(), StoreError> {
         self.store.delete(mail_id, MailAssistKind::Draft).map(drop)
+    }
+
+    async fn drafts(&self, after: Option<&str>) -> Result<MailSearch, StoreError> {
+        if !self.mail.configured() {
+            return Ok(MailSearch { messages: Vec::new(), next: None, capped: false });
+        }
+        let offset = after.and_then(|after| after.parse().ok()).unwrap_or(0);
+        let rows = self.store.drafts(offset, DRAFT_PAGE + 1)?;
+        let next = (rows.len() > DRAFT_PAGE).then(|| offset.saturating_add(DRAFT_PAGE).to_string());
+        let mut messages = Vec::new();
+        // shortcut: one Gmail read after another, up to 25 a page; read them at the same time if the folder is slow.
+        for row in rows.into_iter().take(DRAFT_PAGE) {
+            let snippet = row.body.split_whitespace().collect::<Vec<_>>().join(" ");
+            messages.push(match self.mail.message(&row.mail_id).await {
+                Ok(Some(mail)) => MailSummary {
+                    id: row.mail_id,
+                    from: mail.from,
+                    subject: mail.subject,
+                    date: mail.date,
+                    snippet,
+                },
+                // Gmail answers a deleted mail as it answers a failed read, so the two are not told apart.
+                _ => MailSummary {
+                    id: row.mail_id,
+                    from: String::new(),
+                    subject: NOT_RETURNED.into(),
+                    date: String::new(),
+                    snippet,
+                },
+            });
+        }
+        Ok(MailSearch { messages, next, capped: false })
     }
 
     async fn discuss(&self, mail_id: &str) -> Result<Option<SessionId>, MailAssistError> {

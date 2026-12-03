@@ -30,6 +30,7 @@ import {removeSpeechModelClient} from './client/RemoveSpeechModelClient'
 import {getCalendarClient} from './client/GetCalendarClient'
 import {listMailLabelsClient} from './client/ListMailLabelsClient'
 import {listMailClient} from './client/ListMailClient'
+import {listMailDraftsClient} from './client/ListMailDraftsClient'
 import {getMailClient} from './client/GetMailClient'
 import {relatedMailPagesClient} from './client/RelatedMailPagesClient'
 import {getMailAssistClient} from './client/GetMailAssistClient'
@@ -133,6 +134,7 @@ export const client = (serialization: Wirespec.Serialization, transportation: Wi
   ...getCalendarClient(serialization, transportation),
   ...listMailLabelsClient(serialization, transportation),
   ...listMailClient(serialization, transportation),
+  ...listMailDraftsClient(serialization, transportation),
   ...getMailClient(serialization, transportation),
   ...relatedMailPagesClient(serialization, transportation),
   ...getMailAssistClient(serialization, transportation),

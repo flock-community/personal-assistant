@@ -728,6 +728,11 @@ export function httpTransport(): Transport {
       return { configured: body.configured, messages: body.messages, next: body.next ?? undefined, capped: body.capped };
     },
 
+    async listMailDrafts(after?: string): Promise<MailListing> {
+      const { body } = await answered(() => api.listMailDrafts({ after }));
+      return { configured: body.configured, messages: body.messages, next: body.next ?? undefined, capped: body.capped };
+    },
+
     async listMailLabels(): Promise<MailLabelListing> {
       const response = await answered(() => api.listMailLabels());
       if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);

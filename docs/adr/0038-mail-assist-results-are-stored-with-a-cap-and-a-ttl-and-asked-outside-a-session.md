@@ -1,6 +1,7 @@
 # Mail-assist results are stored with a cap and a TTL and asked outside a Session
 
 Amends ADR 0034 (the Mail tab).
+Amended by PER-162: `GET /mail/drafts` lists the mails with a saved draft, shown as the Draft replies folder.
 Amended by ADR 0069: Mail assist has a switch on the Features page, `mail_assist.enabled`; off, nothing new is written.
 Amended by ADR 0066: a fourth kind, `triage`, holds the one-act proposal, under the summary's cap and TTL; a verdict
 that flags a mail, or no verdict, takes "always" away from a button act.
@@ -101,3 +102,12 @@ stored before this has no origin. The Audit Export lists the runs on the Mail as
 are no rows. The run times are Personal Data: they show when the user's mailbox was read. Apart from the trim to 500,
 only Erase Everything deletes rows of the log, and a run that ends while the erase runs can leave its row after it (ADR
 0041).
+
+## Amendment: the Draft replies folder lists the drafts (PER-162)
+
+`GET /mail/drafts` lists the mails with a saved draft, newest `updated_at` first, 25 a page. The page is read from an
+offset. Each mail's From, Subject and Date come from Gmail, one read per mail; the snippet is the draft. A mail that
+Gmail does not return is listed with the subject "Gmail did not return this mail", so its draft can still be
+discarded. Gmail answers a deleted mail with the error it gives for a failed read, so the two are not told apart, and
+one failed read does not fail the page. The web client shows the list as the Draft replies folder of the Mail tab, and
+the message at the draft cap points to it. Without Gmail the list is empty, as a search is. The TUI has no such list.

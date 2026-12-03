@@ -1339,6 +1339,7 @@ export function saveMailDraft(
       body,
       keptUntil: new Date(Date.now() + ttlDays * 86_400_000).toISOString(),
     };
+    store.mailAssist.delete(id); // the Map's order is the order of the last save, which mailDrafts lists
     store.mailAssist.set(id, { ...stored, draft });
     return draft;
   });
@@ -1377,6 +1378,21 @@ export function removeSessionMail(
   if (!session?.mail) return { status: 404, body: problem("mail-not-found") };
   session.mail = { mailId: undefined };
   return getSession(store, sessionId);
+}
+
+/** The mails with a saved draft, newest draft first, on one page: the fake has few. */
+export function mailDrafts(store: Store): MailList {
+  const messages = [...store.mailAssist]
+    .filter(([, stored]) => stored.draft)
+    .reverse()
+    .map(([id, stored]) => {
+      const snippet = stored.draft!.body.replace(/\s+/g, " ").trim();
+      const mail = mailMessage(id, store);
+      return mail
+        ? { id, from: mail.from, subject: mail.subject, date: mail.date, snippet }
+        : { id, from: "", subject: "Gmail did not return this mail", date: "", snippet };
+    });
+  return { configured: true, messages, next: undefined, capped: false };
 }
 
 export function deleteMailDraft(store: Store, id: string): void {
@@ -1986,6 +2002,14 @@ export function fakeBackend(): Plugin {
           sendJson(res, 200, {});
           return;
         }
+        // A draft reply whose mail Gmail does not return, as after the mail was deleted.
+        if (method === "POST" && url.startsWith("/__dev/backend/mail-draft-gone/")) {
+          const id = decodeURIComponent(url.slice("/__dev/backend/mail-draft-gone/".length));
+          store.mailAssist.set(id, { ...mailAssist(store, id), draft: { body: `Reply to ${id}`, keptUntil: "2027-01-31T00:00:00Z" } });
+          log({ method, path: url });
+          sendJson(res, 200, {});
+          return;
+        }
         if (method === "POST" && url === "/__dev/backend/approvals-reset") {
           store.nextApproval = undefined;
           store.inbox.clear();
@@ -2512,6 +2536,7 @@ export function fakeBackend(): Plugin {
         if (method === "GET" && mailMatch) {
           const [, id, search] = mailMatch;
           if (id === "labels") sendJson(res, 200, MAIL_LABELS);
+          else if (id === "drafts") sendJson(res, 200, mailDrafts(store));
           else if (id) {
             const found = mailMessage(decodeURIComponent(id), store);
             if (found) sendJson(res, 200, found);
