@@ -29,6 +29,7 @@ pub mod get_calendar_client;
 pub mod list_mail_labels_client;
 pub mod list_mail_client;
 pub mod get_mail_client;
+pub mod related_mail_pages_client;
 pub mod get_mail_assist_client;
 pub mod summarize_mail_client;
 pub mod check_mail_client;
@@ -74,6 +75,8 @@ pub mod list_relations_client;
 pub mod relation_facts_client;
 pub mod erase_relation_client;
 pub mod rename_relation_client;
+pub mod add_relation_address_client;
+pub mod remove_relation_address_client;
 pub mod list_projects_client;
 pub mod create_project_client;
 pub mod edit_project_client;
@@ -125,6 +128,7 @@ use super::model::calendar::Calendar;
 use super::model::mail_labels::MailLabels;
 use super::model::mail_list::MailList;
 use super::model::mail_message::MailMessage;
+use super::model::related_pages::RelatedPages;
 use super::model::mail_assist::MailAssist;
 use super::model::mail_summary_text::MailSummaryText;
 use super::model::mail_verdict_view::MailVerdictView;
@@ -237,6 +241,8 @@ use super::endpoint::list_mail;
 use list_mail_client::ListMailClient;
 use super::endpoint::get_mail;
 use get_mail_client::GetMailClient;
+use super::endpoint::related_mail_pages;
+use related_mail_pages_client::RelatedMailPagesClient;
 use super::endpoint::get_mail_assist;
 use get_mail_assist_client::GetMailAssistClient;
 use super::endpoint::summarize_mail;
@@ -327,6 +333,10 @@ use super::endpoint::erase_relation;
 use erase_relation_client::EraseRelationClient;
 use super::endpoint::rename_relation;
 use rename_relation_client::RenameRelationClient;
+use super::endpoint::add_relation_address;
+use add_relation_address_client::AddRelationAddressClient;
+use super::endpoint::remove_relation_address;
+use remove_relation_address_client::RemoveRelationAddressClient;
 use super::endpoint::list_projects;
 use list_projects_client::ListProjectsClient;
 use super::endpoint::create_project;
@@ -560,6 +570,12 @@ impl<S: Serialization, T: Transportation> get_mail::GetMail::Call for Client<S, 
     async fn get_mail(&self, id: String) -> Result<get_mail::Response, WirespecError> {
         GetMailClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_mail(id).await
+    }
+}
+impl<S: Serialization, T: Transportation> related_mail_pages::RelatedMailPages::Call for Client<S, T> {
+    async fn related_mail_pages(&self, id: String) -> Result<related_mail_pages::Response, WirespecError> {
+        RelatedMailPagesClient { serialization: &self.serialization, transportation: &self.transportation }
+            .related_mail_pages(id).await
     }
 }
 impl<S: Serialization, T: Transportation> get_mail_assist::GetMailAssist::Call for Client<S, T> {
@@ -830,6 +846,18 @@ impl<S: Serialization, T: Transportation> rename_relation::RenameRelation::Call 
     async fn rename_relation(&self, id: String, body: RelationName) -> Result<rename_relation::Response, WirespecError> {
         RenameRelationClient { serialization: &self.serialization, transportation: &self.transportation }
             .rename_relation(id, body).await
+    }
+}
+impl<S: Serialization, T: Transportation> add_relation_address::AddRelationAddress::Call for Client<S, T> {
+    async fn add_relation_address(&self, id: String, address: String) -> Result<add_relation_address::Response, WirespecError> {
+        AddRelationAddressClient { serialization: &self.serialization, transportation: &self.transportation }
+            .add_relation_address(id, address).await
+    }
+}
+impl<S: Serialization, T: Transportation> remove_relation_address::RemoveRelationAddress::Call for Client<S, T> {
+    async fn remove_relation_address(&self, id: String, address: String) -> Result<remove_relation_address::Response, WirespecError> {
+        RemoveRelationAddressClient { serialization: &self.serialization, transportation: &self.transportation }
+            .remove_relation_address(id, address).await
     }
 }
 impl<S: Serialization, T: Transportation> list_projects::ListProjects::Call for Client<S, T> {

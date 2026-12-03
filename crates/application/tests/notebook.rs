@@ -97,7 +97,7 @@ async fn closing_a_session_writes_a_page_per_thread_the_index_and_the_log_and_le
     assert!(app.file("index.md").contains("- [[Threads/Work|Work]]"));
     assert!(app.file("log.md").contains("wrote [[Threads/Work|Work]]"));
     assert_eq!(app.file("Ideas.md"), "# My own note\n");
-    assert!(app.notebook.read().await.unwrap().contains("2026-09-20 · I work at Acme."));
+    assert!(app.notebook.read().await.unwrap().whole().contains("2026-09-20 · I work at Acme."));
 }
 
 #[tokio::test]
@@ -232,7 +232,7 @@ async fn without_a_folder_the_notebook_is_off_and_the_page_says_how_to_turn_it_o
     let app = App::new();
     app.notebook.update().await;
 
-    assert!(app.notebook.read().await.unwrap().contains("Set `notebook.path`"));
+    assert!(app.notebook.read().await.unwrap().whole().contains("Set `notebook.path`"));
     assert!(app.page_inputs().is_empty());
 }
 

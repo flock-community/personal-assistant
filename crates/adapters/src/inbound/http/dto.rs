@@ -7,8 +7,9 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, InvalidSetting, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
     AlwaysWithheld, HarnessView, MailActRequest, MailDraft, MailLabel, MailMessage, MailSearch, ModelHealth,
-    RelationListing, RoundRun, RoundStatus, SendMessages, SessionListItem, SessionView, StoredAssist,
-    SyncView, TranscriptionView, Upcoming, VaultSource, VaultView,
+    NotebookReading, RelatedPages, RelatedReason, RelationListing, RoundRun, RoundStatus, SendMessages,
+    SessionListItem, SessionView, StoredAssist, SyncView, TranscriptionView, Upcoming, VaultSource,
+    VaultView,
 };
 use pa_application::port::outbound::{InstallState, MemoryShortfall, ServedModels, SpeechServerState};
 use pa_application::transcription::SPEECH_MODELS;
@@ -283,6 +284,43 @@ pub(super) fn relation_listing(listing: &RelationListing) -> Value {
             "relationId": link.other.id.to_string(),
             "name": link.other.name,
         })).collect::<Vec<_>>(),
+        "addresses": listing.addresses,
+        "mailQuery": listing.mail_query,
+    })
+}
+
+pub(super) fn notebook(reading: &NotebookReading) -> Value {
+    let pages: Vec<Value> = reading
+        .pages
+        .iter()
+        .map(|page| {
+            json!({
+                "title": page.title,
+                "kind": page.kind.label(),
+                "markdown": page.markdown,
+                "mailQuery": page.mail_query,
+            })
+        })
+        .collect();
+    json!({ "markdown": reading.markdown, "pages": pages })
+}
+
+pub(super) fn related_pages(related: &RelatedPages) -> Value {
+    json!({
+        "pages": related.pages.iter().map(|page| json!({
+            "title": page.title,
+            "kind": page.kind.label(),
+            "reason": match page.reason {
+                RelatedReason::Sender => "SENDER",
+                RelatedReason::Topic => "TOPIC",
+            },
+        })).collect::<Vec<_>>(),
+        "sender": {
+            "address": related.sender.address,
+            "relationId": related.sender.relation.as_ref().map(|r| r.id.to_string()),
+            "name": related.sender.relation.as_ref().map(|r| r.name.clone()),
+            "unconfirmed": related.sender.unconfirmed,
+        },
     })
 }
 

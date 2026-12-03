@@ -7,7 +7,8 @@ use std::time::Duration;
 use pa_application::port::inbound::{Approvals, Erase, EverythingErasure, Notebook, Sessions};
 use pa_application::port::outbound::{
     ApprovalStore, AssistantNameStore, DisclosureStore, ErasedData, ErasedVaultNotes, HarnessStore,
-    SessionRepository, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, VaultSettingStore,
+    RelationStore, SessionRepository, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore,
+    VaultSettingStore,
 };
 use pa_application::settings::Settings;
 use pa_application::testing::{Fakes, InMemoryFolder};
@@ -81,6 +82,8 @@ async fn everything_the_assistant_holds_goes_and_what_the_user_set_up_stays() {
     let thread = ThreadStore::all(store).unwrap()[0].id;
     assert!(ThreadSummaryStore::find(store, thread).unwrap().is_some());
     assert!(app.folder().paths().len() > 1);
+    let anna = store.named("Anna").unwrap();
+    store.add_address(anna.id, "anna@example.com").unwrap();
 
     let EverythingErasure::Erased { data, notebook_files, .. } = app.erase_everything().await else {
         panic!("confirmed")
@@ -88,8 +91,9 @@ async fn everything_the_assistant_holds_goes_and_what_the_user_set_up_stays() {
 
     assert_eq!(
         data,
-        ErasedData { sessions: 1, messages: 2, facts: 2, relations: 0, disclosures: 0, attachments: 0 }
+        ErasedData { sessions: 1, messages: 2, facts: 2, relations: 1, disclosures: 0, attachments: 0 }
     );
+    assert!(store.addresses().unwrap().is_empty());
     assert_eq!(notebook_files, app.fakes.model.page_prompts.lock().unwrap().len() + 2);
     assert_eq!(app.sessions_held(), 0);
     assert!(app.statements().is_empty());

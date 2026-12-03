@@ -43,6 +43,8 @@ pub struct AuditRecords<'a> {
     /// The Connector exchanges by the reply they led to.
     pub exchanges: &'a HashMap<MessageId, Vec<ConnectorExchange>>,
     pub relations: &'a HashMap<RelationId, Relation>,
+    /// The mail addresses the user gave the Relations (ADR 0072), each with its Relation.
+    pub addresses: &'a [(String, RelationId)],
     /// What the assistant stored about the user's mail (ADR 0038).
     pub mail_assist: &'a [MailAssistEntry],
     /// The kept runs of the sweeper and the prefetch, oldest first. The page keeps this order for runs that started
@@ -81,6 +83,7 @@ struct Pages<'a> {
     focus: Vec<DayFocus<'a>>,
     exchanges: &'a HashMap<MessageId, Vec<ConnectorExchange>>,
     relations: &'a HashMap<RelationId, Relation>,
+    addresses: &'a [(String, RelationId)],
     mail_assist: Vec<&'a MailAssistEntry>,
     mail_runs: Vec<&'a MailAssistRun>,
     mail_failures: Vec<&'a MailAssistFailure>,
@@ -99,7 +102,8 @@ impl<'a> Pages<'a> {
         let mut threads: Vec<&Thread> = records.threads.values().collect();
         threads.sort_by_key(|thread| thread.name.to_lowercase());
         let mut subjects = vec![Subject::User];
-        for id in facts.iter().flat_map(|fact| fact.relations()) {
+        let addressed = records.addresses.iter().map(|(_, id)| *id);
+        for id in facts.iter().flat_map(|fact| fact.relations()).chain(addressed) {
             if !subjects.contains(&Subject::Relation(id)) {
                 subjects.push(Subject::Relation(id));
             }
@@ -137,6 +141,7 @@ impl<'a> Pages<'a> {
             focus: focus_by_day(records.sessions, records.place),
             exchanges: records.exchanges,
             relations: records.relations,
+            addresses: records.addresses,
             mail_assist,
             mail_runs,
             mail_failures,
@@ -305,6 +310,15 @@ impl<'a> Pages<'a> {
         let title = self.subject_title(subject);
         let about: Vec<&Fact> = self.facts.iter().filter(|fact| is_about(fact, subject)).copied().collect();
         let mut body = String::new();
+        let addresses: Vec<&str> = self
+            .addresses
+            .iter()
+            .filter(|(_, id)| subject == Subject::Relation(*id))
+            .map(|(address, _)| address.as_str())
+            .collect();
+        if !addresses.is_empty() {
+            let _ = writeln!(body, "Mail addresses you gave this person: {}\n", addresses.join(", "));
+        }
         if about.is_empty() {
             body.push_str("No Facts.\n");
         }

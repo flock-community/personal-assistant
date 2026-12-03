@@ -381,7 +381,7 @@ fn transcript(view: &SessionView, catalog: &ModeCatalog) -> Vec<Entry> {
 /// The Notebook: the pages the model wrote from Facts (ADR 0025), links shown as page names.
 #[page("/log")]
 async fn session_log(cx: &Cx) -> Result<impl View> {
-    let markdown = inbound(cx).notebook.read().await?;
+    let markdown = inbound(cx).notebook.read().await?.whole();
     Ok(view! {
         <section>
             <pre class="markdown">(markdown)</pre>

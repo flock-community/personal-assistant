@@ -396,7 +396,7 @@
        "description": "Questions and pushes back",
        "name": "Sparring",
        "prompt": "You spar: you ask questions, push back, and keep hold of the thread while the user thinks. Help the user reach their own conclusion rather than supplying one. When the user only lists loose thoughts to record them, do not spar: list them back, structured, in their own words, and add nothing.",
-       "symbol": "›"
+       "symbol": "\u203a"
       },
       "command": "spar",
       "description": "Questions and pushes back",
@@ -404,7 +404,7 @@
       "name": "Sparring",
       "prompt": "You spar: you ask questions, push back, and keep hold of the thread while the user thinks. Help the user reach their own conclusion rather than supplying one. When the user only lists loose thoughts to record them, do not spar: list them back, structured, in their own words, and add nothing.",
       "retired": false,
-      "symbol": "›"
+      "symbol": "\u203a"
      },
      {
       "builtIn": {
@@ -412,7 +412,7 @@
        "description": "Lists your thoughts back, adds nothing",
        "name": "Braindump",
        "prompt": "You record: the user lists loose thoughts only to record them. Do not spar or ask questions. Reply with what you understood, structured: bullet points, grouped under short headings when the thoughts cover more than one topic. Keep the user's words. Rephrase a thought, or fix its spelling and grammar, only where it is unclear without it. Add nothing the user did not say.",
-       "symbol": "≡"
+       "symbol": "\u2261"
       },
       "command": "dump",
       "description": "Lists your thoughts back, adds nothing",
@@ -420,7 +420,7 @@
       "name": "Braindump",
       "prompt": "You record: the user lists loose thoughts only to record them. Do not spar or ask questions. Reply with what you understood, structured: bullet points, grouped under short headings when the thoughts cover more than one topic. Keep the user's words. Rephrase a thought, or fix its spelling and grammar, only where it is unclear without it. Add nothing the user did not say.",
       "retired": false,
-      "symbol": "≡"
+      "symbol": "\u2261"
      },
      {
       "builtIn": {
@@ -444,7 +444,7 @@
        "description": "Turns a goal into steps",
        "name": "Plan",
        "prompt": "You plan: turn the goal the user names into short, ordered, concrete steps, and mark the first next action. Use what the user said and the records you have; ask only for what the plan cannot be made without, at most one question, after the plan. Do not add goals the user did not name.",
-       "symbol": "→"
+       "symbol": "\u2192"
       },
       "command": "plan",
       "description": "Turns a goal into steps",
@@ -452,7 +452,7 @@
       "name": "Plan",
       "prompt": "You plan: turn the goal the user names into short, ordered, concrete steps, and mark the first next action. Use what the user said and the records you have; ask only for what the plan cannot be made without, at most one question, after the plan. Do not add goals the user did not name.",
       "retired": false,
-      "symbol": "→"
+      "symbol": "\u2192"
      },
      {
       "builtIn": {
@@ -460,7 +460,7 @@
        "description": "Weighs options, you pick one",
        "name": "Decide",
        "prompt": "You help the user decide: name the options they are weighing, and for each what it costs and what it gains, briefly. Name an option they missed only if it is plainly open to them. Do not choose for them. End by asking which one they commit to, and what would make them change their mind.",
-       "symbol": "⇆"
+       "symbol": "\u21c6"
       },
       "command": "decide",
       "description": "Weighs options, you pick one",
@@ -468,7 +468,7 @@
       "name": "Decide",
       "prompt": "You help the user decide: name the options they are weighing, and for each what it costs and what it gains, briefly. Name an option they missed only if it is plainly open to them. Do not choose for them. End by asking which one they commit to, and what would make them change their mind.",
       "retired": false,
-      "symbol": "⇆"
+      "symbol": "\u21c6"
      },
      {
       "builtIn": {
@@ -1774,12 +1774,12 @@
    "json": {
     "pages": [
      {
-      "markdown": "# Index\n\n## Sessions (1)\n\n- [[Session 2026-09-24 8412]] · No thread · Messages: 2 · Statements: 0\n\n## Threads (0)\n\n\n## Subjects (1)\n\n- [[The user]] · Facts: 0\n",
+      "markdown": "# Index\n\n## Sessions (1)\n\n- [[Session 2026-09-24 8412]] \u00b7 No thread \u00b7 Messages: 2 \u00b7 Statements: 0\n\n## Threads (0)\n\n\n## Subjects (1)\n\n- [[The user]] \u00b7 Facts: 0\n",
       "path": "Index.md",
       "title": "Index"
      },
      {
-      "markdown": "# Session 2026-09-24 8412\n\nOpened 2026-09-24 08:00.\n\nThread: No thread\n\n## User · 2db9082e\n\n2026-09-24 08:00\n\n> hi\n\nNo Statements.\n\n## Assistant · 1227336a\n\n2026-09-24 10:00\n\n> ok\n\nRecalled nothing.\n",
+      "markdown": "# Session 2026-09-24 8412\n\nOpened 2026-09-24 08:00.\n\nThread: No thread\n\n## User \u00b7 2db9082e\n\n2026-09-24 08:00\n\n> hi\n\nNo Statements.\n\n## Assistant \u00b7 1227336a\n\n2026-09-24 10:00\n\n> ok\n\nRecalled nothing.\n",
       "path": "Sessions/Session 2026-09-24 8412.md",
       "title": "Session 2026-09-24 8412"
      },
@@ -2092,7 +2092,7 @@
        "description": "Questions and pushes back",
        "name": "Sparring",
        "prompt": "You spar: you ask questions, push back, and keep hold of the thread while the user thinks. Help the user reach their own conclusion rather than supplying one. When the user only lists loose thoughts to record them, do not spar: list them back, structured, in their own words, and add nothing.",
-       "symbol": "›"
+       "symbol": "\u203a"
       },
       "command": "spar",
       "description": "Questions and pushes back",
@@ -2100,7 +2100,7 @@
       "name": "Sparring",
       "prompt": "You spar: you ask questions, push back, and keep hold of the thread while the user thinks. Help the user reach their own conclusion rather than supplying one. When the user only lists loose thoughts to record them, do not spar: list them back, structured, in their own words, and add nothing.",
       "retired": false,
-      "symbol": "›"
+      "symbol": "\u203a"
      },
      {
       "builtIn": {
@@ -2108,7 +2108,7 @@
        "description": "Lists your thoughts back, adds nothing",
        "name": "Braindump",
        "prompt": "You record: the user lists loose thoughts only to record them. Do not spar or ask questions. Reply with what you understood, structured: bullet points, grouped under short headings when the thoughts cover more than one topic. Keep the user's words. Rephrase a thought, or fix its spelling and grammar, only where it is unclear without it. Add nothing the user did not say.",
-       "symbol": "≡"
+       "symbol": "\u2261"
       },
       "command": "dump",
       "description": "Lists your thoughts back, adds nothing",
@@ -2116,7 +2116,7 @@
       "name": "Braindump",
       "prompt": "You record: the user lists loose thoughts only to record them. Do not spar or ask questions. Reply with what you understood, structured: bullet points, grouped under short headings when the thoughts cover more than one topic. Keep the user's words. Rephrase a thought, or fix its spelling and grammar, only where it is unclear without it. Add nothing the user did not say.",
       "retired": false,
-      "symbol": "≡"
+      "symbol": "\u2261"
      },
      {
       "builtIn": {
@@ -2140,7 +2140,7 @@
        "description": "Turns a goal into steps",
        "name": "Plan",
        "prompt": "You plan: turn the goal the user names into short, ordered, concrete steps, and mark the first next action. Use what the user said and the records you have; ask only for what the plan cannot be made without, at most one question, after the plan. Do not add goals the user did not name.",
-       "symbol": "→"
+       "symbol": "\u2192"
       },
       "command": "plan",
       "description": "Turns a goal into steps",
@@ -2148,7 +2148,7 @@
       "name": "Plan",
       "prompt": "You plan: turn the goal the user names into short, ordered, concrete steps, and mark the first next action. Use what the user said and the records you have; ask only for what the plan cannot be made without, at most one question, after the plan. Do not add goals the user did not name.",
       "retired": false,
-      "symbol": "→"
+      "symbol": "\u2192"
      },
      {
       "builtIn": {
@@ -2156,7 +2156,7 @@
        "description": "Weighs options, you pick one",
        "name": "Decide",
        "prompt": "You help the user decide: name the options they are weighing, and for each what it costs and what it gains, briefly. Name an option they missed only if it is plainly open to them. Do not choose for them. End by asking which one they commit to, and what would make them change their mind.",
-       "symbol": "⇆"
+       "symbol": "\u21c6"
       },
       "command": "decide",
       "description": "Weighs options, you pick one",
@@ -2164,7 +2164,7 @@
       "name": "Decide",
       "prompt": "You help the user decide: name the options they are weighing, and for each what it costs and what it gains, briefly. Name an option they missed only if it is plainly open to them. Do not choose for them. End by asking which one they commit to, and what would make them change their mind.",
       "retired": false,
-      "symbol": "⇆"
+      "symbol": "\u21c6"
      },
      {
       "builtIn": {
@@ -2192,7 +2192,8 @@
   {
    "endpoint": "GetNotebook",
    "json": {
-    "markdown": "# Notebook\n\nThe Notebook is off. Set `notebook.path` to a folder, such as an Obsidian vault, and the assistant keeps it there.\n"
+    "markdown": "# Notebook\n\nThe Notebook is off. Set `notebook.path` to a folder, such as an Obsidian vault, and the assistant keeps it there.\n",
+    "pages": []
    },
    "status": 200,
    "type": "Notebook"
@@ -2926,10 +2927,10 @@
    "json": [
     {
      "approvalId": "8f71cb13-cea9-4950-a844-68c651a0d2fd",
-     "group": "8f71cb13-cea9-4950-a844-68c651a0d2fd",
      "arguments": "{\"limit\":3,\"query\":\"visa\"}",
      "connector": "stub",
      "diff": null,
+     "group": "8f71cb13-cea9-4950-a844-68c651a0d2fd",
      "kind": "LOOKUP",
      "offered": [
       "ONCE",
@@ -2967,33 +2968,110 @@
    "type": "Project[]"
   },
   {
+   "endpoint": "AddRelationAddress",
+   "json": {
+    "addresses": [
+     "al@example.com"
+    ],
+    "facts": 1,
+    "links": [
+     {
+      "factId": "86ee193e-c9bc-4127-a90a-5455923a37b5",
+      "name": "Alice",
+      "relationId": "0aa3f00c-5a9c-4bac-8a33-296caec253b7",
+      "statement": "Al is Alice."
+     }
+    ],
+    "mailQuery": "from:al@example.com OR to:al@example.com",
+    "name": "Al",
+    "relationId": "f3ab8309-f630-42dc-8325-117b48ba53cb"
+   },
+   "status": 200,
+   "type": "RelationSummary"
+  },
+  {
+   "endpoint": "AddRelationAddress",
+   "json": {
+    "addresses": [
+     "al@example.com"
+    ],
+    "facts": 1,
+    "links": [
+     {
+      "factId": "d035566c-55fc-4758-8050-0ffbda58f26a",
+      "name": "Alice",
+      "relationId": "b8f5cdeb-57f1-481d-bc74-ecdb52f3369b",
+      "statement": "Al is Alice."
+     }
+    ],
+    "mailQuery": null,
+    "name": "Al",
+    "relationId": "3a14c2ad-02a8-4b0e-8fdb-1a9b58a7d1ac"
+   },
+   "status": 200,
+   "type": "RelationSummary"
+  },
+  {
+   "endpoint": "AddRelationAddress",
+   "json": {
+    "code": "invalid-address",
+    "description": "That is not a mail address the assistant can search for"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "AddRelationAddress",
+   "json": {
+    "code": "relation-not-found",
+    "description": null
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "AddRelationAddress",
+   "json": {
+    "code": "address-taken",
+    "description": "Al has this address. Remove it there first"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
    "endpoint": "ListRelations",
    "json": [
     {
+     "addresses": [
+      "al@example.com"
+     ],
      "facts": 1,
      "links": [
       {
-       "factId": "54877c6d-6094-40ed-ab24-3c12eb1cd779",
+       "factId": "86ee193e-c9bc-4127-a90a-5455923a37b5",
        "name": "Alice",
-       "relationId": "ccfa4b99-ec2b-42b6-b39e-dc71961f9854",
+       "relationId": "0aa3f00c-5a9c-4bac-8a33-296caec253b7",
        "statement": "Al is Alice."
       }
      ],
-     "name": "Albert",
-     "relationId": "549c0a1d-1f78-4240-a2b1-4c0d6d44198d"
+     "mailQuery": "from:al@example.com OR to:al@example.com",
+     "name": "Al",
+     "relationId": "f3ab8309-f630-42dc-8325-117b48ba53cb"
     },
     {
+     "addresses": [],
      "facts": 1,
      "links": [
       {
-       "factId": "54877c6d-6094-40ed-ab24-3c12eb1cd779",
-       "name": "Albert",
-       "relationId": "549c0a1d-1f78-4240-a2b1-4c0d6d44198d",
+       "factId": "86ee193e-c9bc-4127-a90a-5455923a37b5",
+       "name": "Al",
+       "relationId": "f3ab8309-f630-42dc-8325-117b48ba53cb",
        "statement": "Al is Alice."
       }
      ],
+     "mailQuery": "from:al@example.com OR to:al@example.com",
      "name": "Alice",
-     "relationId": "ccfa4b99-ec2b-42b6-b39e-dc71961f9854"
+     "relationId": "0aa3f00c-5a9c-4bac-8a33-296caec253b7"
     }
    ],
    "status": 200,
@@ -3003,14 +3081,114 @@
    "endpoint": "ListRelations",
    "json": [
     {
+     "addresses": [],
      "facts": 1,
-     "links": [],
-     "name": "Al",
-     "relationId": "10bcca2a-9edd-4875-a707-61d972c8e80b"
+     "links": [
+      {
+       "factId": "4c2b3609-f171-43c8-b840-dcc56a2956a6",
+       "name": "Alice",
+       "relationId": "1f3ac14a-0dc4-4ce0-bc54-a96c6e2b9043",
+       "statement": "Al is Alice."
+      }
+     ],
+     "mailQuery": null,
+     "name": "Albert",
+     "relationId": "5e5279d3-5593-4191-937d-c290f5318c91"
+    },
+    {
+     "addresses": [],
+     "facts": 1,
+     "links": [
+      {
+       "factId": "4c2b3609-f171-43c8-b840-dcc56a2956a6",
+       "name": "Albert",
+       "relationId": "5e5279d3-5593-4191-937d-c290f5318c91",
+       "statement": "Al is Alice."
+      }
+     ],
+     "mailQuery": null,
+     "name": "Alice",
+     "relationId": "1f3ac14a-0dc4-4ce0-bc54-a96c6e2b9043"
     }
    ],
    "status": 200,
    "type": "RelationSummary[]"
+  },
+  {
+   "endpoint": "ListRelations",
+   "json": [
+    {
+     "addresses": [],
+     "facts": 1,
+     "links": [],
+     "mailQuery": null,
+     "name": "Al",
+     "relationId": "3d3ce94e-26f6-435c-a155-db674d7f704a"
+    }
+   ],
+   "status": 200,
+   "type": "RelationSummary[]"
+  },
+  {
+   "endpoint": "RelatedMailPages",
+   "json": {
+    "pages": [],
+    "sender": {
+     "address": "anna@example.com",
+     "name": null,
+     "relationId": null,
+     "unconfirmed": false
+    }
+   },
+   "status": 200,
+   "type": "RelatedPages"
+  },
+  {
+   "endpoint": "RelatedMailPages",
+   "json": {
+    "code": "mail-not-found",
+    "description": null
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RelatedMailPages",
+   "json": {
+    "code": "mail-unavailable",
+    "description": "The mailbox did not answer"
+   },
+   "status": 424,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RemoveRelationAddress",
+   "json": {
+    "addresses": [],
+    "facts": 1,
+    "links": [
+     {
+      "factId": "d035566c-55fc-4758-8050-0ffbda58f26a",
+      "name": "Alice",
+      "relationId": "b8f5cdeb-57f1-481d-bc74-ecdb52f3369b",
+      "statement": "Al is Alice."
+     }
+    ],
+    "mailQuery": null,
+    "name": "Al",
+    "relationId": "3a14c2ad-02a8-4b0e-8fdb-1a9b58a7d1ac"
+   },
+   "status": 200,
+   "type": "RelationSummary"
+  },
+  {
+   "endpoint": "RemoveRelationAddress",
+   "json": {
+    "code": "relation-not-found",
+    "description": null
+   },
+   "status": 404,
+   "type": "Problem"
   },
   {
    "endpoint": "ListSessions",
@@ -4419,7 +4597,7 @@
        "description": "Questions and pushes back",
        "name": "Sparring",
        "prompt": "You spar: you ask questions, push back, and keep hold of the thread while the user thinks. Help the user reach their own conclusion rather than supplying one. When the user only lists loose thoughts to record them, do not spar: list them back, structured, in their own words, and add nothing.",
-       "symbol": "›"
+       "symbol": "\u203a"
       },
       "command": "spar",
       "description": "Questions and pushes back",
@@ -4427,7 +4605,7 @@
       "name": "Sparring",
       "prompt": "You spar: you ask questions, push back, and keep hold of the thread while the user thinks. Help the user reach their own conclusion rather than supplying one. When the user only lists loose thoughts to record them, do not spar: list them back, structured, in their own words, and add nothing.",
       "retired": false,
-      "symbol": "›"
+      "symbol": "\u203a"
      },
      {
       "builtIn": {
@@ -4435,7 +4613,7 @@
        "description": "Lists your thoughts back, adds nothing",
        "name": "Braindump",
        "prompt": "You record: the user lists loose thoughts only to record them. Do not spar or ask questions. Reply with what you understood, structured: bullet points, grouped under short headings when the thoughts cover more than one topic. Keep the user's words. Rephrase a thought, or fix its spelling and grammar, only where it is unclear without it. Add nothing the user did not say.",
-       "symbol": "≡"
+       "symbol": "\u2261"
       },
       "command": "dump",
       "description": "Lists your thoughts back, adds nothing",
@@ -4443,7 +4621,7 @@
       "name": "Braindump",
       "prompt": "You record: the user lists loose thoughts only to record them. Do not spar or ask questions. Reply with what you understood, structured: bullet points, grouped under short headings when the thoughts cover more than one topic. Keep the user's words. Rephrase a thought, or fix its spelling and grammar, only where it is unclear without it. Add nothing the user did not say.",
       "retired": false,
-      "symbol": "≡"
+      "symbol": "\u2261"
      },
      {
       "builtIn": {
@@ -4467,7 +4645,7 @@
        "description": "Turns a goal into steps",
        "name": "Plan",
        "prompt": "You plan: turn the goal the user names into short, ordered, concrete steps, and mark the first next action. Use what the user said and the records you have; ask only for what the plan cannot be made without, at most one question, after the plan. Do not add goals the user did not name.",
-       "symbol": "→"
+       "symbol": "\u2192"
       },
       "command": "plan",
       "description": "Turns a goal into steps",
@@ -4475,7 +4653,7 @@
       "name": "Plan",
       "prompt": "You plan: turn the goal the user names into short, ordered, concrete steps, and mark the first next action. Use what the user said and the records you have; ask only for what the plan cannot be made without, at most one question, after the plan. Do not add goals the user did not name.",
       "retired": false,
-      "symbol": "→"
+      "symbol": "\u2192"
      },
      {
       "builtIn": {
@@ -4483,7 +4661,7 @@
        "description": "Weighs options, you pick one",
        "name": "Decide",
        "prompt": "You help the user decide: name the options they are weighing, and for each what it costs and what it gains, briefly. Name an option they missed only if it is plainly open to them. Do not choose for them. End by asking which one they commit to, and what would make them change their mind.",
-       "symbol": "⇆"
+       "symbol": "\u21c6"
       },
       "command": "decide",
       "description": "Weighs options, you pick one",
@@ -4491,7 +4669,7 @@
       "name": "Decide",
       "prompt": "You help the user decide: name the options they are weighing, and for each what it costs and what it gains, briefly. Name an option they missed only if it is plainly open to them. Do not choose for them. End by asking which one they commit to, and what would make them change their mind.",
       "retired": false,
-      "symbol": "⇆"
+      "symbol": "\u21c6"
      },
      {
       "builtIn": {

@@ -8,7 +8,7 @@ use crate::port::inbound::{
 };
 use crate::port::outbound::Connector;
 
-const CONNECTOR: &str = "gmail";
+pub(crate) const CONNECTOR: &str = "gmail";
 const INBOX: &str = "in:inbox";
 /// The Connector's most hits for one call.
 const PAGE: u32 = 25;

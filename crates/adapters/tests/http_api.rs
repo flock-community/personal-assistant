@@ -228,6 +228,7 @@ async fn the_session_list_the_notebook_and_the_audit_export_answer_with_their_wi
     );
     let (_, notebook) = api.call("GET", "/notebook", None).await;
     assert!(notebook["markdown"].as_str().unwrap().starts_with("# Notebook"));
+    assert_eq!(notebook["pages"], json!([]), "the Notebook is off");
     let (_, audit) = api.call("GET", "/audit", None).await;
     assert_eq!(audit["pages"][0]["path"], "Index.md");
 }
@@ -667,6 +668,65 @@ mod relations {
         assert_eq!((status, renamed), (200, json!({ "relationId": al, "name": "Albert" })));
         let (_, listed) = api.call("GET", "/relations", None).await;
         assert_eq!((listed[0]["name"].as_str(), listed[0]["facts"].as_u64()), (Some("Albert"), Some(1)));
+    }
+
+    #[tokio::test]
+    async fn an_address_is_added_in_lower_case_refused_for_another_relation_or_a_bad_shape_and_removed() {
+        let api = api();
+        let listed = linked(&api).await;
+        let (al, alice) =
+            (listed[0]["relationId"].as_str().unwrap(), listed[1]["relationId"].as_str().unwrap());
+        assert_eq!(
+            (listed[0]["addresses"].clone(), listed[0]["mailQuery"].clone()),
+            (json!([]), Value::Null)
+        );
+
+        let (status, added) =
+            api.call("PUT", &format!("/relations/{al}/addresses/Al%40Example.com"), None).await;
+        assert_eq!(status, 200, "{added}");
+        assert_eq!(
+            (added["name"].as_str(), added["addresses"].clone()),
+            (Some("Al"), json!(["al@example.com"]))
+        );
+        assert_eq!(added["mailQuery"], Value::Null, "Gmail is not connected");
+
+        let (status, problem) =
+            api.call("PUT", &format!("/relations/{alice}/addresses/al%40example.com"), None).await;
+        assert_eq!((status, problem["code"].as_str()), (409, Some("address-taken")));
+        assert!(problem["description"].as_str().unwrap().starts_with("Al has this address"));
+        let (status, problem) =
+            api.call("PUT", &format!("/relations/{alice}/addresses/a%20OR%20from%3Ax%40y.nl"), None).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-address")));
+
+        let (status, removed) =
+            api.call("DELETE", &format!("/relations/{al}/addresses/al%40example.com"), None).await;
+        assert_eq!((status, removed["addresses"].clone()), (200, json!([])));
+        let (status, problem) =
+            api.call("DELETE", &format!("/relations/{al}/addresses/al%40example.com"), None).await;
+        assert_eq!((status, problem["code"].as_str()), (404, Some("address-not-held")));
+        let unknown = MessageId::mint().to_string();
+        let (_, problem) =
+            api.call("DELETE", &format!("/relations/{unknown}/addresses/x%40y.nl"), None).await;
+        assert_eq!(problem["code"], "relation-not-found");
+        let unknown = MessageId::mint().to_string();
+        let (status, _) = api.call("PUT", &format!("/relations/{unknown}/addresses/x%40y.nl"), None).await;
+        assert_eq!(status, 404);
+    }
+
+    #[tokio::test]
+    async fn with_gmail_a_relation_with_an_address_gives_the_search_for_its_mail() {
+        let api = api_on(Fakes::new().with_gmail());
+        let listed = linked(&api).await;
+        let al = listed[0]["relationId"].as_str().unwrap();
+
+        api.call("PUT", &format!("/relations/{al}/addresses/al%40example.com"), None).await;
+
+        let (_, listed) = api.call("GET", "/relations", None).await;
+        let query = "from:al@example.com OR to:al@example.com";
+        assert_eq!(
+            (listed[0]["mailQuery"].as_str(), listed[1]["mailQuery"].as_str()),
+            (Some(query), Some(query))
+        );
     }
 }
 
@@ -1650,6 +1710,29 @@ async fn the_mail_routes_say_when_gmail_is_off_and_otherwise_list_labels_search_
         (message["body"].clone(), message["truncated"].clone()),
         (json!("See you at 14:00"), json!(true))
     );
+}
+
+#[tokio::test]
+async fn the_related_pages_of_a_mail_name_its_sender_and_answer_each_failure_with_its_problem() {
+    let (status, problem) = api().call("GET", "/mail/m1/related-pages", None).await;
+    assert_eq!((status, problem["code"].as_str()), (404, Some("mail-not-found")));
+
+    let on = api_on(Fakes::new().with_gmail());
+    let (status, related) = on.call("GET", "/mail/m1/related-pages", None).await;
+    assert_eq!(
+        (status, related),
+        (
+            200,
+            json!({
+                "pages": [],
+                "sender": { "address": "anna@example.com", "relationId": null, "name": null, "unconfirmed": false }
+            })
+        )
+    );
+
+    on.fakes.gmail.as_ref().unwrap().fail("get_message");
+    let (status, problem) = on.call("GET", "/mail/m1/related-pages", None).await;
+    assert_eq!((status, problem["code"].as_str()), (424, Some("mail-unavailable")));
 }
 
 #[tokio::test]

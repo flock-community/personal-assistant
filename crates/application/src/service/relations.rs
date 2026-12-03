@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use pa_domain::model::{Fact, RelationId, Subject};
+use pa_domain::address::{mail_address, mail_query};
+use pa_domain::model::{Fact, RelationId, Subject, linked_relations};
 
-use super::{NotebookService, Ports};
-use crate::port::inbound::{Notebook, RelationLink, RelationListing, Relations, Rename};
-use crate::port::outbound::{RelationRename, StoreError};
+use super::{NotebookService, Ports, gmail_connected};
+use crate::port::inbound::{AddressChange, Notebook, RelationLink, RelationListing, Relations, Rename};
+use crate::port::outbound::{AddressAdd, RelationRename, StoreError};
 
 /// The people in the user's life as the client lists them, and the rename of a misheard name (ADR 0033). Erase of a
 /// Relation is the Erase service's.
@@ -27,6 +28,12 @@ impl Relations for RelationService {
         let ids: Vec<RelationId> = relations.iter().map(|r| r.id).collect();
         let held = self.ports.facts.find_by_relations(&ids)?;
         let named = |id: RelationId| relations.iter().find(|r| r.id == id).cloned();
+        let addresses = self.ports.relations.addresses()?;
+        let current_links = self.ports.facts.find_current_links()?;
+        let gmail = gmail_connected(&self.ports);
+        let held_by = |ids: &[RelationId]| -> Vec<String> {
+            addresses.iter().filter(|(_, holder)| ids.contains(holder)).map(|(a, _)| a.clone()).collect()
+        };
         Ok(relations
             .iter()
             .map(|relation| {
@@ -44,7 +51,14 @@ impl Relations for RelationService {
                         Some(RelationLink { fact: f.clone(), other: named(other)? })
                     })
                     .collect();
-                RelationListing { relation: relation.clone(), facts, links }
+                let searched = held_by(&linked_relations(&[relation.id], &current_links));
+                RelationListing {
+                    relation: relation.clone(),
+                    facts,
+                    links,
+                    addresses: held_by(&[relation.id]),
+                    mail_query: (gmail && !searched.is_empty()).then(|| mail_query(&searched)),
+                }
             })
             .collect())
     }
@@ -71,5 +85,35 @@ impl Relations for RelationService {
             RelationRename::Unknown => Rename::Unknown,
             RelationRename::Taken(other) => Rename::Taken(other),
         })
+    }
+
+    async fn add_address(&self, id: RelationId, address: &str) -> Result<AddressChange, StoreError> {
+        let Some(address) = mail_address(address) else { return Ok(AddressChange::Invalid) };
+        match self.ports.relations.add_address(id, &address)? {
+            AddressAdd::Added => self.changed(id).await,
+            AddressAdd::Unknown => Ok(AddressChange::Unknown),
+            AddressAdd::Taken(other) => Ok(AddressChange::Taken(other)),
+        }
+    }
+
+    async fn remove_address(&self, id: RelationId, address: &str) -> Result<AddressChange, StoreError> {
+        if self.ports.relations.remove_address(id, &address.trim().to_lowercase())? {
+            return self.changed(id).await;
+        }
+        let exists = self.ports.relations.find(id)?.is_some();
+        Ok(if exists { AddressChange::NotHeld } else { AddressChange::Unknown })
+    }
+}
+
+impl RelationService {
+    async fn changed(&self, id: RelationId) -> Result<AddressChange, StoreError> {
+        // The id only: an address is Personal Data.
+        tracing::debug!(relation = %id, "changed the mail addresses of a relation");
+        Ok(self
+            .list()
+            .await?
+            .into_iter()
+            .find(|listing| listing.relation.id == id)
+            .map_or(AddressChange::Unknown, AddressChange::Changed))
     }
 }

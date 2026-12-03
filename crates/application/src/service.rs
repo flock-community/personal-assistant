@@ -116,6 +116,11 @@ pub struct Ports {
     pub extension_storage: Arc<dyn ExtensionStore>,
 }
 
+/// Whether the user connected Gmail: the Mail tab reads it, and a Gmail search can be offered (ADR 0034, ADR 0072).
+pub(crate) fn gmail_connected(ports: &Ports) -> bool {
+    ports.connectors.iter().any(|c| c.name() == mail::CONNECTOR)
+}
+
 /// A failure as a log line may show it. The ports' errors carry an operation, a status or a cause by contract, never
 /// model output or stored text (threat model, logging requirement 1).
 pub(crate) fn kind(error: &impl std::fmt::Display) -> String {
@@ -246,7 +251,7 @@ impl Services {
             settings.clone(),
             memory.clone(),
         ));
-        let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone()));
+        let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone(), settings.clone()));
         let on_facts_changed = Arc::downgrade(&notebook);
         replies.on_facts_changed(Arc::new(move || {
             if let Some(notebook) = on_facts_changed.upgrade() {

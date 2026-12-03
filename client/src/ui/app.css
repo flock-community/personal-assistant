@@ -1081,7 +1081,8 @@ body {
     }
 
     .chat-link,
-    .chat-link-more {
+    .chat-link-more,
+    .related-link {
       display: inline-flex;
       align-items: center;
       gap: 0.25em;

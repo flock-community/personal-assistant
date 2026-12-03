@@ -199,7 +199,8 @@ impl Backend {
     }
 
     pub async fn notebook(&self) -> Result<String, String> {
-        self.call::<Notebook>(self.http.get(self.url(&["notebook"])?)).await.map(|n| n.markdown)
+        let notebook = self.call::<Notebook>(self.http.get(self.url(&["notebook"])?)).await?;
+        Ok(notebook.pages.iter().fold(notebook.markdown, |text, page| format!("{text}\n{}\n", page.markdown)))
     }
 
     pub async fn audit(&self) -> Result<Vec<AuditPage>, String> {

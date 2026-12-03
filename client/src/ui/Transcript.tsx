@@ -3,6 +3,7 @@ import type { Disclosure, ModeCatalog, RecalledFact } from "../capture/port";
 import { useAssistantName } from "./assistantName";
 import { AttachmentList } from "./AttachmentList";
 import { DisclosureDot, DisclosureList } from "./DisclosureList";
+import { InfoDot } from "./InfoDot";
 import { Markdown } from "./Markdown";
 import { Reactor } from "./Reactor";
 import { REACTOR_LABEL, type ReactorState } from "./reactorState";
@@ -158,23 +159,13 @@ function RecalledDot({
 }) {
   if (count === 0) return null;
   return (
-    <button
-      type="button"
-      aria-expanded={expanded}
-      aria-controls={controls}
-      aria-label={`Used ${count} earlier ${count === 1 ? "fact" : "facts"}`}
-      onClick={onToggle}
-      className="hud-dot"
-    >
-      <svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4">
-        <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
-        <circle cx="8" cy="4.75" r="1" fill="currentColor" />
-        <path d="M8 7v4.75" stroke="currentColor" strokeWidth="1.4" strokeLinecap="square" />
-      </svg>
-      <span aria-hidden="true" className="tabular-nums">
-        {count}
-      </span>
-    </button>
+    <InfoDot
+      label={`Used ${count} earlier ${count === 1 ? "fact" : "facts"}`}
+      count={count}
+      expanded={expanded}
+      controls={controls}
+      onToggle={onToggle}
+    />
   );
 }
 

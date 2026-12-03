@@ -623,7 +623,7 @@ function FailureLine({ failure, onRetry }: { failure: Failure; onRetry?: () => v
  * aria-disabled, not disabled, while a call runs: a disabled button drops the focus. The one whose call runs shows
  * the progress edge.
  */
-function BusyButton({
+export function BusyButton({
   ref,
   busy,
   running = false,

@@ -288,8 +288,27 @@ pub trait RelationStore: Send + Sync {
     /// same Relation; the name of another Relation, ignoring case, is refused.
     fn rename(&self, id: RelationId, name: &str) -> Result<RelationRename, StoreError>;
 
-    /// Destroys the Relation. Fails while a Fact is about it or links to it: those are erased first.
+    /// Destroys the Relation and its mail addresses at once. Fails while a Fact is about it or links to it: those are
+    /// erased first.
     fn erase(&self, id: RelationId) -> Result<(), StoreError>;
+
+    /// Every mail address the user gave a Relation (ADR 0072), with its Relation, by address.
+    fn addresses(&self) -> Result<Vec<(String, RelationId)>, StoreError>;
+
+    /// Gives the Relation the address, which the caller lower-cased and checked. An address the Relation holds is
+    /// added again without a change.
+    fn add_address(&self, id: RelationId, address: &str) -> Result<AddressAdd, StoreError>;
+
+    /// False when the Relation does not hold the address, ignoring case.
+    fn remove_address(&self, id: RelationId, address: &str) -> Result<bool, StoreError>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AddressAdd {
+    Added,
+    Unknown,
+    /// Another Relation holds the address, ignoring case.
+    Taken(Relation),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

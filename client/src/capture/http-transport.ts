@@ -63,6 +63,8 @@ import {
   type ModelHealth,
   type ModelList,
   type Project,
+  type NotebookReading,
+  type RelatedPages,
   type RelationSummary,
   type StandingApproval,
   type Receipt,
@@ -393,6 +395,11 @@ async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse>
 
 const api = wirespecClient(serialization, { transport: send });
 
+/** The backend writes an absent mailQuery as null. */
+function toRelation(relation: RelationSummary): RelationSummary {
+  return { ...relation, mailQuery: relation.mailQuery ?? undefined };
+}
+
 /**
  * The generated client throws a plain Error on a status the contract does not
  * declare, and JSON.parse throws on a body that is not JSON. Both mean the
@@ -455,9 +462,9 @@ export function httpTransport(): Transport {
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
-    async getNotebook(): Promise<string> {
-      const response = await answered(() => api.getNotebook());
-      return response.body.markdown;
+    async getNotebook(): Promise<NotebookReading> {
+      const { markdown, pages } = (await answered(() => api.getNotebook())).body;
+      return { markdown, pages: pages.map((page) => ({ ...page, mailQuery: page.mailQuery ?? undefined })) };
     },
 
     async getAudit(): Promise<[AuditPage, ...AuditPage[]]> {
@@ -514,7 +521,7 @@ export function httpTransport(): Transport {
     },
 
     async listRelations(): Promise<RelationSummary[]> {
-      return (await answered(() => api.listRelations())).body;
+      return (await answered(() => api.listRelations())).body.map(toRelation);
     },
 
     async relationFacts(relationId: string): Promise<ErasableFact[]> {
@@ -532,6 +539,18 @@ export function httpTransport(): Transport {
     async renameRelation(relationId: string, name: string): Promise<void> {
       const response = await answered(() => api.renameRelation({ id: relationId, body: { name } }));
       if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async addRelationAddress(relationId: string, address: string): Promise<RelationSummary> {
+      const response = await answered(() => api.addRelationAddress({ id: relationId, address: encodeURIComponent(address) }));
+      if (response.status === 200) return toRelation(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async removeRelationAddress(relationId: string, address: string): Promise<RelationSummary> {
+      const response = await answered(() => api.removeRelationAddress({ id: relationId, address: encodeURIComponent(address) }));
+      if (response.status === 200) return toRelation(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async listProjects(): Promise<Project[]> {
@@ -719,6 +738,18 @@ export function httpTransport(): Transport {
       const response = await answered(() => api.getMail({ id: encodeURIComponent(id) }));
       if (response.status === 200) return response.body;
       if (response.status === 404) return undefined;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async relatedPages(id: string): Promise<RelatedPages> {
+      const response = await answered(() => api.relatedMailPages({ id: encodeURIComponent(id) }));
+      if (response.status === 200) {
+        const { address, relationId, name, unconfirmed } = response.body.sender;
+        return {
+          pages: response.body.pages,
+          sender: { address: address ?? undefined, relationId: relationId ?? undefined, name: name ?? undefined, unconfirmed },
+        };
+      }
       throw new BackendRejected(response.body.code, response.body.description);
     },
 

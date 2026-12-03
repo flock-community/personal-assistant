@@ -13,6 +13,10 @@ pub struct RelationSummary {
     pub facts: i64,
     #[serde(rename = "links")]
     pub links: Vec<RelationLink>,
+    #[serde(rename = "addresses")]
+    pub addresses: Vec<String>,
+    #[serde(rename = "mailQuery")]
+    pub mail_query: Option<String>,
 }
 impl RelationSummary {
     pub fn validate(&self) -> Vec<String> {

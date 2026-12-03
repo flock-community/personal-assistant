@@ -15,6 +15,7 @@ use pa_domain::model::{
     ApprovalId, AttachmentId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation,
     RelationId, Session, SessionId, SubtaskId, TaskId, UserMessage,
 };
+use pa_domain::notebook::{PageKind, ReadingPage};
 use pa_domain::round::{Round, RoundBrief, Skip};
 use pa_domain::tasks::{ExtensionSettings, Fields, Kept, Project, RemoteProject, Subtask, Task, Unkept};
 
@@ -301,6 +302,25 @@ pub struct RelationListing {
     /// The Facts about the Relation that are not links, superseded ones included: Erase destroys them all.
     pub facts: usize,
     pub links: Vec<RelationLink>,
+    /// The mail addresses the user gave the Relation (ADR 0072), by address.
+    pub addresses: Vec<String>,
+    /// The Gmail search for the mail from or to the addresses of the Relation and of the Relations linked to it.
+    /// None when Gmail is not connected or none of them has an address.
+    pub mail_query: Option<String>,
+}
+
+/// The answer to adding or removing a mail address of a Relation (ADR 0072).
+#[derive(Clone, Debug, PartialEq)]
+pub enum AddressChange {
+    Changed(RelationListing),
+    /// No such Relation.
+    Unknown,
+    /// On a remove: the Relation does not hold the address.
+    NotHeld,
+    /// Not an address this backend stores: it could change a Gmail search.
+    Invalid,
+    /// Another Relation holds the address.
+    Taken(Relation),
 }
 
 /// A current link Fact as seen from one of the two Relations it joins.
@@ -339,6 +359,11 @@ pub trait Relations: Send + Sync {
     /// Correct applied to a Relation's name: a misheard name is rewritten in place, and no copy of it is kept. The
     /// Facts and links stay; their Statements are Corrected one by one.
     async fn rename(&self, id: RelationId, name: &str) -> Result<Rename, StoreError>;
+
+    /// Gives the Relation a mail address, in lower case, on the user's press (ADR 0072).
+    async fn add_address(&self, id: RelationId, address: &str) -> Result<AddressChange, StoreError>;
+
+    async fn remove_address(&self, id: RelationId, address: &str) -> Result<AddressChange, StoreError>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -674,11 +699,66 @@ pub trait HarnessSettings: Send + Sync {
 /// The Notebook (ADR 0025).
 #[async_trait]
 pub trait Notebook: Send + Sync {
-    /// The pages as one Markdown page for reading outside Obsidian, links shown as page names.
-    async fn read(&self) -> Result<String, StoreError>;
+    /// The pages for reading outside Obsidian, links shown as page names.
+    async fn read(&self) -> Result<NotebookReading, StoreError>;
 
     /// Reads Page edits back and writes every page whose sources changed; returns when it is done.
     async fn update(&self);
+
+    /// The pages a mail is about (ADR 0072), at most five: the page of the person whose address sent it, only when
+    /// Gmail's DMARC check passed (else no sender at all), then the Thread pages whose Facts match its subject and the
+    /// start of its body. No chat-model call; the mail's text goes to the embedding model only and is not stored.
+    async fn related(&self, mail: &MailMessage) -> Result<RelatedPages, StoreError>;
+}
+
+/// The Notebook view: `markdown` heads it, or says why it has no pages.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotebookReading {
+    pub markdown: String,
+    pub pages: Vec<ReadingPage>,
+}
+
+impl NotebookReading {
+    /// The view as one Markdown page.
+    pub fn whole(&self) -> String {
+        let mut text = self.markdown.clone();
+        for page in &self.pages {
+            text.push('\n');
+            text.push_str(&page.markdown);
+            text.push('\n');
+        }
+        text
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RelatedPages {
+    pub pages: Vec<RelatedPage>,
+    pub sender: MailSender,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RelatedPage {
+    pub title: String,
+    pub kind: PageKind,
+    pub reason: RelatedReason,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelatedReason {
+    /// The page of the person who holds the sender's address.
+    Sender,
+    /// A Thread page whose Facts match the subject or the body.
+    Topic,
+}
+
+/// The sender of a mail: its address, when the `From` header has one and Gmail's DMARC check passed for it, and the
+/// Relation that holds it. `unconfirmed`: the `From` header has an address, but the check did not pass (ADR 0072).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MailSender {
+    pub address: Option<String>,
+    pub relation: Option<Relation>,
+    pub unconfirmed: bool,
 }
 
 /// The coming events as a client lists them (ADR 0023), in `zone`. `events` is None while no read has worked yet.

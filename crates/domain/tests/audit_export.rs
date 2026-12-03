@@ -139,6 +139,7 @@ fn render(records: &Records) -> Vec<AuditPage> {
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        addresses: &[],
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
@@ -299,6 +300,7 @@ fn a_thread_page_without_a_thread_summary_says_so() {
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        addresses: &[],
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
@@ -367,6 +369,7 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        addresses: &[],
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
@@ -425,6 +428,7 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
         disclosures: std::slice::from_ref(&disclosure),
         exchanges: &exchanges,
         relations: &HashMap::new(),
+        addresses: &[],
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
@@ -471,6 +475,7 @@ fn a_disclosure_of_a_sync_has_no_session_and_no_reply_and_shows_on_the_disclosur
         disclosures: std::slice::from_ref(&sent),
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        addresses: &[],
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
@@ -506,6 +511,7 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &[(al.id, al.clone()), (alice.id, alice.clone())].into_iter().collect(),
+        addresses: &[],
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
@@ -520,6 +526,46 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         page(&pages, "Index")
             .contains("- [[Relation Al a1a1]] · Facts: 1\n- [[Relation Alice a11c]] · Facts: 1\n")
     );
+}
+
+#[test]
+fn a_relations_page_lists_the_mail_addresses_the_user_gave_it_also_without_facts() {
+    let records = records();
+    let anna = Relation { id: RelationId(uuid("a2a20000")), name: "Anna".into() };
+    let bob = Relation { id: RelationId(uuid("b0b00000")), name: "Bob".into() };
+    let rows = Fact {
+        subject: Subject::Relation(anna.id),
+        ..fact("Anna rows.", Provenance::Asserted, at(16, 0), None, None, records.march.id)
+    };
+    let pages = audit_export(&AuditRecords {
+        sessions: std::slice::from_ref(&records.first),
+        facts: &[rows],
+        threads: &HashMap::new(),
+        summaries: &HashMap::new(),
+        session_states: &HashMap::new(),
+        disclosures: &[],
+        exchanges: &HashMap::new(),
+        relations: &[(anna.id, anna.clone()), (bob.id, bob.clone())].into_iter().collect(),
+        addresses: &[
+            ("a.smit@work.nl".into(), anna.id),
+            ("anna@example.com".into(), anna.id),
+            ("bob@example.com".into(), bob.id),
+        ],
+        mail_assist: &[],
+        mail_runs: &[],
+        mail_failures: &[],
+        briefs: &[],
+        place: &place(),
+    });
+
+    assert!(
+        page(&pages, "Relation Anna a2a2")
+            .contains("Mail addresses you gave this person: a.smit@work.nl, anna@example.com\n")
+    );
+    assert!(
+        page(&pages, "Relation Bob b0b0").contains("Mail addresses you gave this person: bob@example.com\n")
+    );
+    assert!(page(&pages, "Relation Bob b0b0").contains("No Facts."));
 }
 
 fn mail_assist_row(mail: &str, kind: MailAssistKind, model: Option<&str>, body: &str) -> MailAssistEntry {
@@ -545,6 +591,7 @@ fn render_mail_assist(rows: &[MailAssistEntry], runs: &[MailAssistRun]) -> Vec<A
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        addresses: &[],
         mail_assist: rows,
         mail_runs: runs,
         mail_failures: &[],
@@ -628,6 +675,7 @@ fn render_briefs(briefs: &[RoundBrief]) -> Vec<AuditPage> {
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        addresses: &[],
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
@@ -694,6 +742,7 @@ fn render_sessions(
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        addresses: &[],
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],

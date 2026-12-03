@@ -8,6 +8,8 @@ export type RelationSummary = {
   "name": string,
   "facts": number,
   "links": RelationLink[],
+  "addresses": string[],
+  "mailQuery": string | undefined,
 }
 export function validateRelationSummary(obj: RelationSummary): string[] {
   return obj.links.flatMap((el, i) => validateRelationLink(el).map(e => `links[${i}].${e}`));

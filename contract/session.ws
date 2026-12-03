@@ -115,9 +115,21 @@ type SessionSummary {
   lastActivityAt: Instant
 }
 
-/* The Notebook as one markdown page for reading outside Obsidian: the pages the model wrote, links shown as page names (ADR 0025). */
+/* One page of the Notebook view (ADR 0072). kind is about, thread, lexicon or relation: a Thread and a Relation can share
+   a title. markdown is the page the model wrote, links shown as page names, each heading one level down. mailQuery: on a Thread page while Gmail is connected, the Gmail search for the title; the client
+   shows it as a link under the page heading. No text the model wrote opens an address of the client. */
+type NotebookPage {
+  title: String,
+  kind: String,
+  markdown: String,
+  mailQuery: String?
+}
+
+/* The Notebook for reading outside Obsidian (ADR 0025): markdown heads the view, or says why it has no pages; then
+   the pages the model wrote, links shown as page names. */
 type Notebook {
-  markdown: String
+  markdown: String,
+  pages: NotebookPage[]
 }
 
 /* One page of the Audit Export. title is the name other pages link to as [[title]] or [[title#heading]]. path places the page in an Obsidian vault. */
@@ -699,6 +711,42 @@ endpoint ListMail GET /mail ?{q: String?, after: String?} -> {
 
 endpoint GetMail GET /mail/{id: String} -> {
   200 -> MailMessage
+  404 -> Problem
+  424 -> Problem
+}
+
+/* The Notebook pages a mail is about (ADR 0072), at most five: the page of the person who holds the sender's address
+   first (reason SENDER), then the Thread pages whose Facts match the subject and the start of the body (reason TOPIC).
+   A display name never matches. No chat-model call; the mail's text goes to the local embedding model only and nothing
+   of it is stored. sender.address is absent when the From header holds none; relationId and name are absent when no
+   Relation holds the address. kind is a page kind: about, thread, lexicon or relation. */
+enum RelatedReason {
+  SENDER,
+  TOPIC
+}
+
+type RelatedPage {
+  title: String,
+  kind: String,
+  reason: RelatedReason
+}
+
+/* unconfirmed: the From header has an address, but Gmail's DMARC check did not pass for it, so no person is matched
+   and address is absent (ADR 0072). */
+type MailSender {
+  address: String?,
+  relationId: String?,
+  name: String?,
+  unconfirmed: Boolean
+}
+
+type RelatedPages {
+  pages: RelatedPage[],
+  sender: MailSender
+}
+
+endpoint RelatedMailPages GET /mail/{id: String}/related-pages -> {
+  200 -> RelatedPages
   404 -> Problem
   424 -> Problem
 }
@@ -1618,12 +1666,17 @@ type RelationLink {
 }
 
 /* A person in the user's life. facts counts the Facts about the Relation that are not links, superseded ones
-   included. links are the current links only: a superseded link joins nothing. */
+   included. links are the current links only: a superseded link joins nothing. addresses are the mail addresses the
+   user gave the Relation, in lower case (ADR 0072). mailQuery is the Gmail search for the mail from or to the
+   addresses of the Relation and of the Relations linked to it; absent when Gmail is not connected or none has an
+   address. */
 type RelationSummary {
   relationId: String,
   name: String,
   facts: Integer,
-  links: RelationLink[]
+  links: RelationLink[],
+  addresses: String[],
+  mailQuery: String?
 }
 
 /* Every Relation, by name. */
@@ -1669,6 +1722,24 @@ endpoint RenameRelation PUT RelationName /relations/{id: String}/name -> {
   400 -> Problem
   404 -> Problem
   409 -> Problem
+}
+
+/* The user gives the Relation a mail address (ADR 0072). It is stored in lower case. It is not a Fact: it never
+   reaches the model, Recall or the Notebook. Adding an address the Relation holds changes nothing.
+   400 with code invalid-address: not an address this backend stores (it could change a Gmail search).
+   409 with code address-taken: another Relation holds the address; the description names it. */
+endpoint AddRelationAddress PUT /relations/{id: String}/addresses/{address: String} -> {
+  200 -> RelationSummary
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* 404 with code address-not-held when the Relation does not hold the address, relation-not-found when there is no
+   such Relation. */
+endpoint RemoveRelationAddress DELETE /relations/{id: String}/addresses/{address: String} -> {
+  200 -> RelationSummary
+  404 -> Problem
 }
 
 /* Projects in the order of priority the user gives them, and every Task in one global rank across Projects, first

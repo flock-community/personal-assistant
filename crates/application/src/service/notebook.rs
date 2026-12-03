@@ -4,16 +4,27 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use pa_domain::address::{sender_address, verified_sender};
 use pa_domain::model::{ClientGroupRef, Message, MessageId, Session, SessionId, UserMessage};
+use pa_domain::model::{FactId, linked_relations};
 use pa_domain::notebook::{
-    INDEX, LOG, NotebookPage, PageEdit, empty_log, index_file, is_owned, link, log_entry, page_body,
-    page_file, page_prompt, plan_pages, readable,
+    INDEX, LOG, NotebookPage, PageEdit, PageKind, empty_log, index_file, is_owned, link, log_entry,
+    page_body, page_file, page_prompt, plan_pages, reading_page,
 };
+use pa_domain::recall::fuse;
 use tokio::sync::Mutex;
 
-use super::{Ports, ReplyService};
-use crate::port::inbound::Notebook;
+use super::{Ports, ReplyService, gmail_connected, kind};
+use crate::port::inbound::{
+    MailMessage, MailSender, Notebook, NotebookReading, RelatedPage, RelatedPages, RelatedReason,
+};
 use crate::port::outbound::{NotebookFolder, PendingEdit, StoreError, WrittenPage, in_transaction};
+use crate::settings::LiveSettings;
+
+/// The most pages a mail lists (ADR 0072).
+const RELATED_PAGES: usize = 5;
+/// How much of a mail's body joins its subject in the search for related pages.
+const BODY_START: usize = 500;
 
 const OFF: &str = "# Notebook\n\nThe Notebook is off. Set `notebook.path` to a folder, such as an Obsidian vault, and the assistant keeps it there.\n";
 const EMPTY: &str = "# Notebook\n\nNo pages yet. The assistant writes them from what you tell it.\n";
@@ -28,13 +39,14 @@ pub struct NotebookService {
 struct Inner {
     ports: Ports,
     replies: Arc<ReplyService>,
+    settings: LiveSettings,
     // Updates run one at a time, so an update that read the Facts earlier never writes over a newer one.
     writer: Mutex<()>,
 }
 
 impl NotebookService {
-    pub fn new(ports: Ports, replies: Arc<ReplyService>) -> Self {
-        Self { inner: Arc::new(Inner { ports, replies, writer: Mutex::new(()) }) }
+    pub fn new(ports: Ports, replies: Arc<ReplyService>, settings: LiveSettings) -> Self {
+        Self { inner: Arc::new(Inner { ports, replies, settings, writer: Mutex::new(()) }) }
     }
 
     /// Erase Everything (ADR 0041): runs `erase` while no update runs, then deletes every file the assistant owns in
@@ -75,34 +87,116 @@ impl NotebookService {
 
 #[async_trait]
 impl Notebook for NotebookService {
-    async fn read(&self) -> Result<String, StoreError> {
+    async fn read(&self) -> Result<NotebookReading, StoreError> {
+        let intro = |markdown: &str| Ok(NotebookReading { markdown: markdown.into(), pages: vec![] });
         if self.inner.ports.notebook.is_none() {
-            return Ok(OFF.into());
+            return intro(OFF);
         }
         let pages = self.inner.ports.pages.all()?;
         if pages.is_empty() {
-            return Ok(EMPTY.into());
+            return intro(EMPTY);
         }
-        let mut text = String::from("# Notebook\n");
-        for page in pages {
-            let body: Vec<String> = readable(&page.content)
-                .split('\n')
-                .map(|line| if line.starts_with('#') { format!("#{line}") } else { line.to_string() })
-                .collect();
-            text.push('\n');
-            text.push_str(&body.join("\n"));
-            text.push('\n');
-        }
-        Ok(text)
+        let mail = gmail_connected(&self.inner.ports);
+        Ok(NotebookReading {
+            markdown: "# Notebook\n".into(),
+            pages: pages
+                .iter()
+                .map(|page| reading_page(&page.path, &page.title, &page.content, mail))
+                .collect(),
+        })
     }
 
     /// Returns when the Notebook is written, so a Fact erased before the call is on no page.
     async fn update(&self) {
         self.inner.update().await;
     }
+
+    async fn related(&self, mail: &MailMessage) -> Result<RelatedPages, StoreError> {
+        let ports = &self.inner.ports;
+        let address = verified_sender(&mail.from, &mail.authentication_results);
+        let holder = match &address {
+            Some(address) => ports.relations.addresses()?.into_iter().find(|(held, _)| held == address),
+            None => None,
+        };
+        let relation = match &holder {
+            Some((_, id)) => ports.relations.find(*id)?,
+            None => None,
+        };
+        let unconfirmed = address.is_none() && sender_address(&mail.from).is_some();
+        let sender = MailSender { address, relation, unconfirmed };
+        if ports.notebook.is_none() {
+            return Ok(RelatedPages { pages: Vec::new(), sender });
+        }
+        let written = ports.pages.all()?;
+        let mut pages: Vec<RelatedPage> = Vec::new();
+        // By path: a Thread and a Relation may share a title.
+        let mut listed: Vec<&str> = Vec::new();
+        if let Some(relation) = &sender.relation {
+            let group = linked_relations(&[relation.id], &ports.facts.find_current_links()?);
+            let about: Vec<FactId> = ports.facts.find_by_relations(&group)?.iter().map(|f| f.id).collect();
+            if let Some(page) = written
+                .iter()
+                .find(|p| p.path.starts_with("Relations/") && p.sources.iter().any(|id| about.contains(id)))
+            {
+                listed.push(&page.path);
+                pages.push(RelatedPage {
+                    title: page.title.clone(),
+                    kind: PageKind::Relation,
+                    reason: RelatedReason::Sender,
+                });
+            }
+        }
+        let body: String = mail.body.chars().take(BODY_START).collect();
+        for fact in self.inner.topic_facts(&format!("{}\n{body}", mail.subject)).await? {
+            if pages.len() == RELATED_PAGES {
+                break;
+            }
+            let Some(page) =
+                written.iter().find(|p| p.path.starts_with("Threads/") && p.sources.contains(&fact))
+            else {
+                continue;
+            };
+            if !listed.contains(&page.path.as_str()) {
+                listed.push(&page.path);
+                pages.push(RelatedPage {
+                    title: page.title.clone(),
+                    kind: PageKind::Thread,
+                    reason: RelatedReason::Topic,
+                });
+            }
+        }
+        // Counts only: the mail and the page titles are Personal Data.
+        tracing::debug!(
+            pages = pages.len(),
+            sender = sender.relation.is_some(),
+            "found the pages related to a mail"
+        );
+        Ok(RelatedPages { pages, sender })
+    }
 }
 
 impl Inner {
+    /// The current Facts that match the text, by keyword and by vector merged by rank (ADR 0017), best first. Without
+    /// the embedding model, by keyword alone. The text is not logged.
+    async fn topic_facts(&self, text: &str) -> Result<Vec<FactId>, StoreError> {
+        let recall = self.settings.get().recall;
+        let facts = &self.ports.facts;
+        let mut rankings = vec![facts.search_by_keyword(text, recall.limit, recall.min_score)?];
+        if !text.trim().is_empty() {
+            match self.ports.model.embed_query(text).await {
+                Ok(embedding) => {
+                    rankings.push(facts.search_by_embedding(&embedding, recall.limit, recall.max_distance)?)
+                }
+                Err(e) => tracing::warn!(
+                    error = kind(&e),
+                    "embedding a mail failed; its related pages are found by keyword only"
+                ),
+            }
+        }
+        let ranked: Vec<Vec<FactId>> = rankings.iter().map(|r| r.iter().map(|f| f.id).collect()).collect();
+        Ok(fuse(&ranked, recall.limit))
+    }
+
     async fn update(&self) {
         let _writing = self.writer.lock().await;
         let started = Instant::now();
