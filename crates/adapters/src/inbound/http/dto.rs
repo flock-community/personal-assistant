@@ -29,7 +29,6 @@ use pa_domain::model::{
 use pa_domain::round::{Round, RoundBrief};
 use pa_domain::tasks::{Kept, Project, Subtask, Task, Unkept};
 use regex::Regex;
-use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 static MESSAGE_ID: LazyLock<Regex> = LazyLock::new(|| {
@@ -69,33 +68,6 @@ pub(super) fn percent_encoded(text: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct SendMessagesDto {
-    session_id: Option<String>,
-    client_group_ref: Option<String>,
-    messages: Vec<UserMessageDto>,
-}
-
-/// `messageId` is minted by the client and is the idempotency key. `authoredAt` is capture time on the device.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UserMessageDto {
-    message_id: String,
-    authored_at: String,
-    text: String,
-    /// Absent, or a Mode the catalog does not know, means the default for a new Session; never refused (ADR 0042).
-    mode: Option<String>,
-    /// The uploads sent with the Message (ADR 0059). Only `attachmentId` is read: the rest is what the upload stored.
-    attachments: Option<Vec<AttachmentRefDto>>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AttachmentRefDto {
-    attachment_id: String,
 }
 
 /// The user Messages a failed reply answered, to answer again (ADR 0052): the ids, or the description of the Problem
@@ -251,65 +223,66 @@ pub(super) fn related_pages(related: &RelatedPages) -> Value {
     })
 }
 
-impl SendMessagesDto {
-    /// The command, or the code and description of the Problem that refuses it.
-    pub fn into_command(self) -> Result<SendMessages, (&'static str, String)> {
-        let invalid: Vec<String> = self
-            .messages
-            .iter()
-            .enumerate()
-            .flat_map(|(i, m)| {
-                let message =
-                    (!MESSAGE_ID.is_match(&m.message_id)).then(|| format!("messages[{i}].messageId"));
-                let attachments = m
-                    .attachments
-                    .iter()
-                    .flatten()
-                    .enumerate()
-                    .filter(|(_, a)| !MESSAGE_ID.is_match(&a.attachment_id))
-                    .map(move |(j, _)| format!("messages[{i}].attachments[{j}].attachmentId"));
-                message.into_iter().chain(attachments)
-            })
-            .collect();
-        if !invalid.is_empty() {
-            return Err(("invalid-fields", invalid.join(", ")));
-        }
-        let mut attached = HashMap::new();
-        let messages = self
-            .messages
-            .into_iter()
-            .map(|m| {
-                let authored_at = DateTime::parse_from_rfc3339(&m.authored_at)
-                    .map_err(|e| ("invalid-authored-at", e.to_string()))?
-                    .with_timezone(&Utc);
-                let id = m.message_id.parse().map_err(|_| ("invalid-fields", "messageId".to_string()))?;
-                let ids: Vec<AttachmentId> = m
-                    .attachments
-                    .iter()
-                    .flatten()
-                    .map(|a| a.attachment_id.parse().map(AttachmentId))
-                    .collect::<Result<_, _>>()
-                    .map_err(|_| ("invalid-fields", "attachmentId".to_string()))?;
-                if !ids.is_empty() {
-                    attached.insert(MessageId(id), ids);
-                }
-                Ok(UserMessage {
-                    id: MessageId(id),
-                    authored_at,
-                    text: m.text,
-                    // An unknown Mode is stored in the default, never refused: the capture must not be lost (ADR 0043).
-                    mode: m.mode.map_or_else(ModeId::unspecified, ModeId),
-                    attachments: Vec::new(),
-                })
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(SendMessages {
-            attached,
-            session_id: self.session_id.map(SessionId),
-            client_group_ref: self.client_group_ref.map(ClientGroupRef),
-            messages,
+/// The command of a batch, or the code and description of the Problem that refuses it. `messageId` is minted by the
+/// client and is the idempotency key; `authoredAt` is capture time on the device.
+pub(super) fn send_messages(
+    batch: wire::send_messages::SendMessages,
+) -> Result<SendMessages, (&'static str, String)> {
+    let invalid: Vec<String> = batch
+        .messages
+        .iter()
+        .enumerate()
+        .flat_map(|(i, m)| {
+            let message =
+                (!MESSAGE_ID.is_match(&m.message_id.value)).then(|| format!("messages[{i}].messageId"));
+            let attachments = m
+                .attachments
+                .iter()
+                .flatten()
+                .enumerate()
+                .filter(|(_, a)| !MESSAGE_ID.is_match(&a.attachment_id.value))
+                .map(move |(j, _)| format!("messages[{i}].attachments[{j}].attachmentId"));
+            message.into_iter().chain(attachments)
         })
+        .collect();
+    if !invalid.is_empty() {
+        return Err(("invalid-fields", invalid.join(", ")));
     }
+    let mut attached = HashMap::new();
+    let messages = batch
+        .messages
+        .into_iter()
+        .map(|m| {
+            let authored_at = DateTime::parse_from_rfc3339(&m.authored_at.value)
+                .map_err(|e| ("invalid-authored-at", e.to_string()))?
+                .with_timezone(&Utc);
+            let id = m.message_id.value.parse().map_err(|_| ("invalid-fields", "messageId".to_string()))?;
+            let ids: Vec<AttachmentId> = m
+                .attachments
+                .iter()
+                .flatten()
+                .map(|a| a.attachment_id.value.parse().map(AttachmentId))
+                .collect::<Result<_, _>>()
+                .map_err(|_| ("invalid-fields", "attachmentId".to_string()))?;
+            if !ids.is_empty() {
+                attached.insert(MessageId(id), ids);
+            }
+            Ok(UserMessage {
+                id: MessageId(id),
+                authored_at,
+                text: m.text,
+                // An unknown Mode is stored in the default, never refused: the capture must not be lost (ADR 0043).
+                mode: m.mode.map_or_else(ModeId::unspecified, ModeId),
+                attachments: Vec::new(),
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(SendMessages {
+        attached,
+        session_id: batch.session_id.map(|id| SessionId(id.value)),
+        client_group_ref: batch.client_group_ref.map(|r| ClientGroupRef(r.value)),
+        messages,
+    })
 }
 
 pub(crate) fn instant(at: DateTime<Utc>) -> String {
@@ -424,10 +397,14 @@ pub(super) fn session_summary(listed: &SessionListItem) -> Value {
     })
 }
 
-#[derive(Deserialize)]
-pub(super) struct ApprovalAnswerDto {
-    pub choice: String,
-    pub reason: Option<String>,
+pub(super) fn approval_choice(choice: wire::approval_choice::ApprovalChoice) -> ApprovalChoice {
+    use wire::approval_choice::ApprovalChoice as Wire;
+    match choice {
+        Wire::ONCE => ApprovalChoice::Once,
+        Wire::SESSION => ApprovalChoice::Session,
+        Wire::ALWAYS => ApprovalChoice::Always,
+        Wire::DENY => ApprovalChoice::Deny,
+    }
 }
 
 /// What the user is asked to approve: the exact arguments the Connector receives, keys sorted, to be shown in full.
@@ -597,11 +574,6 @@ pub(super) fn mail_act(status: &str, r: &MailActRequest) -> Value {
     })
 }
 
-#[derive(Deserialize)]
-pub(super) struct MailActAnswerDto {
-    pub choice: Option<String>,
-}
-
 fn camel(snake: &str) -> String {
     let mut out = String::with_capacity(snake.len());
     let mut upper = false;
@@ -730,12 +702,6 @@ pub(super) fn transcription(view: &TranscriptionView) -> Value {
         "serverModel": server_model,
         "install": install,
     })
-}
-
-/// The token the user enters for an Extension (ADR 0051). No Debug: nothing prints it.
-#[derive(Deserialize)]
-pub(super) struct TokenDto {
-    pub token: String,
 }
 
 /// The answer for the Tasks of a project no longer kept: Ok(None) when absent, Err for a word that is neither.

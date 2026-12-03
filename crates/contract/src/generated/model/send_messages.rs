@@ -2,7 +2,7 @@ use super::super::wirespec::*;
 use regex;
 use super::session_id::SessionId;
 use super::client_group_ref::ClientGroupRef;
-use super::user_message::UserMessage;
+use super::user_message_input::UserMessageInput;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -12,7 +12,7 @@ pub struct SendMessages {
     #[serde(rename = "clientGroupRef")]
     pub client_group_ref: Option<ClientGroupRef>,
     #[serde(rename = "messages")]
-    pub messages: Vec<UserMessage>,
+    pub messages: Vec<UserMessageInput>,
 }
 impl SendMessages {
     pub fn validate(&self) -> Vec<String> {

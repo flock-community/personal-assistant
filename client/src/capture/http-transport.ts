@@ -25,7 +25,7 @@ import type {
   FeatureView as WireFeatureView,
   FeatureProblem as WireFeatureProblem,
   TranscriptionView as WireTranscriptionView,
-  UserMessage,
+  UserMessageInput,
   VaultSetting,
 } from "../generated/model/index";
 import {
@@ -282,22 +282,13 @@ function toModeCatalog(catalog: WireModeCatalog): ModeCatalog {
   return { ...catalog, modes: catalog.modes.map((mode) => ({ ...mode, builtIn: mode.builtIn ?? undefined })) };
 }
 
-function toUserMessage(message: Batch["messages"][number]): UserMessage {
+function toUserMessage(message: Batch["messages"][number]): UserMessageInput {
   return {
-    role: "USER",
     messageId: message.messageId,
     authoredAt: message.authoredAt,
     text: message.text,
     mode: message.mode,
-    // Only the id is read: the backend lists what it stored.
-    attachments: message.attachments?.map((a) => ({
-      attachmentId: a.attachmentId,
-      name: a.name,
-      mediaType: a.mediaType,
-      size: a.size,
-      kind: "FILE",
-    })),
-    interrupted: undefined,
+    attachments: message.attachments?.map((a) => ({ attachmentId: a.attachmentId })),
   };
 }
 

@@ -77,7 +77,7 @@ impl Api {
         let body = json!({
             "sessionId": session_id,
             "clientGroupRef": null,
-            "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00+02:00", "text": text }],
+            "messages": [{ "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00+02:00", "text": text }],
         });
         self.call("POST", "/messages", Some(body)).await
     }
@@ -120,7 +120,8 @@ async fn an_unknown_session_is_a_bad_request_and_not_found() {
 #[tokio::test]
 async fn a_message_id_that_is_not_a_lowercase_uuid_or_a_time_without_offset_is_a_bad_request() {
     let api = api();
-    let message = |id: &str, at: &str| json!({ "messages": [{ "role": "USER", "messageId": id, "authoredAt": at, "text": "x" }] });
+    let message =
+        |id: &str, at: &str| json!({ "messages": [{ "messageId": id, "authoredAt": at, "text": "x" }] });
 
     let (status, problem) = api
         .call(
@@ -389,7 +390,7 @@ fn a_trusted_origin_that_is_not_an_origin_or_pattern_stops_the_start() {
 #[tokio::test]
 async fn a_message_sent_in_braindump_reads_back_with_its_mode_and_the_framing_holds_the_braindump_stance() {
     let api = api();
-    let body = json!({ "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "groceries, call mum", "mode": "BRAINDUMP" }] });
+    let body = json!({ "messages": [{ "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "groceries, call mum", "mode": "BRAINDUMP" }] });
     let (_, receipt) = api.call("POST", "/messages", Some(body)).await;
     let id = receipt["sessionId"].as_str().unwrap().to_string();
     api.services.replies.idle(&SessionId(id.clone())).await;
@@ -406,7 +407,7 @@ async fn a_message_sent_in_braindump_reads_back_with_its_mode_and_the_framing_ho
 async fn a_message_without_a_mode_or_in_an_unknown_one_is_stored_in_the_default_never_refused() {
     let api = api();
     for mode in [None, Some("SHOUTING")] {
-        let mut message = json!({ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hello" });
+        let mut message = json!({ "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hello" });
         if let Some(mode) = mode {
             message["mode"] = json!(mode);
         }
@@ -444,7 +445,7 @@ mod modes {
         assert_eq!(saved["modes"][6]["builtIn"], Value::Null);
         assert_eq!(saved["sessionDefault"], "c0ffee");
 
-        let plain = json!({ "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hi" }] });
+        let plain = json!({ "messages": [{ "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hi" }] });
         let (_, receipt) = api.call("POST", "/messages", Some(plain)).await;
         let id = receipt["sessionId"].as_str().unwrap().to_string();
         api.services.replies.idle(&SessionId(id.clone())).await;
@@ -3062,7 +3063,7 @@ mod request_bodies {
     }
 
     #[tokio::test]
-    async fn an_answer_to_an_unknown_approval_is_404_before_its_choice_is_read_unless_its_id_is_a_uuid() {
+    async fn an_id_that_is_not_a_uuid_is_404_whatever_the_body_and_an_unknown_uuid_has_its_body_read_first() {
         let api = api_on(Fakes::new().with_connector(StubConnector::new()));
         let unknown = format!("/approvals/{}/answer", MessageId::mint());
 
@@ -3078,9 +3079,11 @@ mod request_bodies {
             api.call("POST", &unknown, Some(json!({ "choice": "ONCE", "extra": 1 }))).await;
         assert_eq!((status, problem["code"].as_str()), (404, Some("approval-not-found")));
         let (status, _) = api.call("POST", "/approvals/nope/answer", Some(json!({}))).await;
-        assert_eq!(status, 400);
+        assert_eq!(status, 404);
         let (status, _) = post_text(&api, "/approvals/nope/answer", "not json").await;
-        assert_eq!(status, 400);
+        assert_eq!(status, 404);
+        let (status, problem) = post_text(&api, &unknown, "not json").await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
     }
 
     #[tokio::test]
@@ -3113,22 +3116,20 @@ mod wirespec_wire {
     use pa_contract::model::send_messages_receipt::SendMessagesReceipt;
     use pa_contract::model::session::Session;
     use pa_contract::model::session_summary::SessionSummary;
-    use pa_contract::model::user_message::UserMessage;
+    use pa_contract::model::user_message_input::UserMessageInput;
 
     use super::*;
 
-    fn batch(attachments: Option<Vec<pa_contract::model::attachment::Attachment>>) -> SendMessages {
+    fn batch() -> SendMessages {
         SendMessages {
             session_id: None,
             client_group_ref: None,
-            messages: vec![UserMessage {
-                role: Role::USER,
+            messages: vec![UserMessageInput {
                 message_id: WireMessageId { value: MessageId::mint().to_string() },
                 authored_at: Instant { value: "2026-09-24T10:00:00+02:00".into() },
                 text: "hi".into(),
                 mode: None,
-                attachments,
-                interrupted: None,
+                attachments: None,
             }],
         }
     }
@@ -3155,7 +3156,7 @@ mod wirespec_wire {
     #[tokio::test]
     async fn a_generated_batch_is_taken_with_its_absent_fields_sent_as_null() {
         let api = api();
-        let sent = serde_json::to_value(batch(None)).unwrap();
+        let sent = serde_json::to_value(batch()).unwrap();
         assert_eq!(sent["messages"][0]["attachments"], Value::Null);
         assert_eq!(sent["clientGroupRef"], Value::Null);
 

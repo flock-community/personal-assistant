@@ -311,7 +311,7 @@ async fn a_message_naming_an_unknown_upload_is_refused() {
         .post(
             "/messages",
             json!({ "messages": [{
-                "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00Z",
+                "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00Z",
                 "text": "Look", "attachments": [{ "attachmentId": AttachmentId::mint().to_string() }],
             }] }),
         )

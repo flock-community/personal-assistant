@@ -31,6 +31,8 @@ pub mod user_message_generator;
 pub mod recalled_fact_generator;
 pub mod link_generator;
 pub mod assistant_message_generator;
+pub mod attachment_ref_generator;
+pub mod user_message_input_generator;
 pub mod send_messages_generator;
 pub mod send_messages_receipt_generator;
 pub mod session_generator;

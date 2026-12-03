@@ -698,7 +698,7 @@ function byAuthoredAt(a: Message, b: Message): number {
   return new Date(a.authoredAt).getTime() - new Date(b.authoredAt).getTime();
 }
 
-function earliestAuthoredAt(messages: UserMessage[]): string {
+function earliestAuthoredAt(messages: SendMessages["messages"]): string {
   return messages
     .map((m) => m.authoredAt)
     .reduce((earliest, at) =>
@@ -706,7 +706,7 @@ function earliestAuthoredAt(messages: UserMessage[]): string {
     );
 }
 
-function beforeBatch(messages: UserMessage[]): string {
+function beforeBatch(messages: SendMessages["messages"]): string {
   return new Date(
     new Date(earliestAuthoredAt(messages)).getTime() - 1000,
   ).toISOString();
