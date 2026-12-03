@@ -2217,6 +2217,26 @@ mod approvals {
         assert_eq!(frame["approval"]["tool"], "search");
         assert_eq!(frame["approval"]["arguments"], r#"{"query":"visa"}"#);
         assert_eq!(frame["answers"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            frame.as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(),
+            ["answers", "approval", "failure", "kind", "sessionId", "shortfall", "stats", "text"]
+        );
+        assert_eq!((&frame["failure"], &frame["shortfall"]), (&Value::Null, &Value::Null));
+        assert_eq!(
+            frame["approval"].as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "approvalId",
+                "arguments",
+                "connector",
+                "diff",
+                "group",
+                "kind",
+                "offered",
+                "requestedAt",
+                "sessionId",
+                "tool"
+            ]
+        );
     }
 
     #[tokio::test]
@@ -2553,6 +2573,39 @@ async fn the_harness_settings_are_nested_as_in_the_configuration_and_a_save_appl
     assert_eq!(status, 200);
     assert_eq!(reset["overridden"], json!([]));
     assert_eq!(reset["settings"]["context"]["part5Floor"], 1500);
+}
+
+#[tokio::test]
+async fn a_harness_save_names_the_key_a_value_is_refused_for_or_the_path_of_a_value_of_the_wrong_type() {
+    let api = api();
+    let refused = |body: Value| {
+        let api = &api;
+        async move {
+            let (status, problem) = api.call("PUT", "/harness", Some(body)).await;
+            (
+                status,
+                problem["code"].as_str().map(String::from),
+                problem["description"].as_str().map(String::from),
+            )
+        }
+    };
+    let setting =
+        |description: &str| (400, Some("invalid-setting".to_string()), Some(description.to_string()));
+
+    assert_eq!(
+        refused(json!({ "context": { "recall": { "maxDistance": 5 } } })).await,
+        setting("context.recall.max_distance: must be from 0 to 2")
+    );
+    assert_eq!(
+        refused(json!({ "place": { "zone": "Mars/Base" } })).await,
+        setting("place.zone: must be an IANA time zone, such as Europe/Athens")
+    );
+    let fields = |path: &str| (400, Some("invalid-fields".to_string()), Some(path.to_string()));
+    assert_eq!(refused(json!({ "context": { "window": true } })).await, fields("context.window"));
+    assert_eq!(refused(json!({ "context": { "window": [1] } })).await, fields("context.window"));
+    assert_eq!(refused(json!({ "context": { "window": "20000" } })).await, fields("context.window"));
+    assert_eq!(refused(json!({ "inference": true })).await, fields("inference"));
+    assert_eq!(refused(json!([])).await.1.as_deref(), Some("invalid-fields"));
 }
 
 #[tokio::test]

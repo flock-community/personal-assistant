@@ -1,6 +1,4 @@
-//! The HTTP contract of `contract/session.ws`. The leaf types, `Message`, the Sessions and the batch come from
-//! `pa-contract`, which Wirespec generates; `ReplyEvent` is written out by hand until the emitter can say what the wire
-//! says (PER-178).
+//! The HTTP contract of `contract/session.ws`, through the types Wirespec generates in `pa-contract`.
 
 use std::time::Duration;
 
@@ -8,12 +6,15 @@ use chrono::{DateTime, Local};
 use reqwest::{Client, Response, Url};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
+use pa_contract::model::approval_request::ApprovalRequest;
 use pa_contract::model::assistant_name::AssistantName;
 pub use pa_contract::model::audit_export::AuditExport;
 pub use pa_contract::model::audit_page::AuditPage;
 pub use pa_contract::model::calendar::Calendar;
 pub use pa_contract::model::calendar_event::CalendarEvent;
+pub use pa_contract::model::failure_reason::FailureReason;
 pub use pa_contract::model::mail_assist::MailAssist;
 #[cfg(test)]
 pub use pa_contract::model::mail_draft::MailDraft;
@@ -28,6 +29,9 @@ pub use pa_contract::model::model_health::ModelHealth;
 pub use pa_contract::model::model_list::ModelList;
 use pa_contract::model::notebook::Notebook;
 use pa_contract::model::problem::Problem;
+pub use pa_contract::model::reply_event::ReplyEvent;
+pub use pa_contract::model::reply_event_kind::ReplyEventKind;
+pub use pa_contract::model::reply_stats::ReplyStats;
 #[cfg(test)]
 pub use pa_contract::model::role::Role as Sender;
 pub use pa_contract::model::send_messages::SendMessages;
@@ -88,55 +92,17 @@ impl Heading for SessionSummary {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum ReplyKind {
-    #[default]
-    Snapshot,
-    Delta,
-    Done,
-    Failed,
-    /// The model asked for a Connector call that waits for the user's Approval (ADR 0020); the reply follows the answer.
-    #[serde(rename = "APPROVAL_NEEDED")]
-    ApprovalNeeded,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReplyStats {
-    pub prompt_tokens: i64,
-    pub completion_tokens: i64,
-    pub window: i64,
-    pub tokens_per_second: f64,
-}
-
-/// Why a reply FAILED (ADR 0052).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum FailureReason {
-    OutOfMemory,
-    Other,
-}
-
-/// One frame of the ReplyStream channel (docs/spec/streaming.md).
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ReplyEvent {
-    pub kind: ReplyKind,
-    pub session_id: String,
-    pub answers: Vec<String>,
-    pub text: String,
-    pub stats: ReplyStats,
-    /// With FAILED: why.
-    #[serde(default)]
-    pub failure: Option<FailureReason>,
-    /// With FAILED for OUT_OF_MEMORY: what did not fit.
-    #[serde(default)]
-    pub shortfall: Option<MemoryShortfall>,
-}
-
+/// A frame the client cannot read is skipped, as the stream is a view: what is stored arrives with the next poll. So
+/// is a reply the user stopped, as before the client knew CANCELLED. The client shows no Approval card, so a request
+/// it cannot read is left out rather than costing it the event.
 pub fn parse_reply_event(frame: &str) -> Option<ReplyEvent> {
-    serde_json::from_str(frame).ok()
+    let mut event: Value = serde_json::from_str(frame).ok()?;
+    if let Some(approval) = event.get_mut("approval")
+        && ApprovalRequest::deserialize(&*approval).is_err()
+    {
+        *approval = Value::Null;
+    }
+    ReplyEvent::deserialize(event).ok().filter(|event| event.failure != Some(FailureReason::CANCELLED))
 }
 
 /// HH:MM on this machine's clock; what the backend sent when it is not RFC 3339.
@@ -384,17 +350,60 @@ mod tests {
         let frame = r#"{"kind": "DELTA", "sessionId": "s", "answers": ["m"], "text": "Wh",
             "stats": {"promptTokens": 800, "completionTokens": 1, "window": 16000, "tokensPerSecond": 23.4}}"#;
         let event = parse_reply_event(frame).unwrap();
-        assert_eq!((event.kind, event.text.as_str()), (ReplyKind::Delta, "Wh"));
+        assert_eq!((event.kind, event.text.as_str()), (ReplyEventKind::DELTA, "Wh"));
         assert_eq!(event.stats.window, 16000);
         assert!(parse_reply_event("{}").is_none());
     }
 
     #[test]
-    fn a_frame_that_asks_for_an_approval_parses() {
+    fn a_frame_that_asks_for_an_approval_parses_and_a_request_the_client_cannot_read_is_left_out() {
         let frame = r#"{"kind": "APPROVAL_NEEDED", "sessionId": "s", "answers": ["m"], "text": "",
             "stats": {"promptTokens": 0, "completionTokens": 0, "window": 0, "tokensPerSecond": 0.0},
+            "approval": {"approvalId": "a1", "group": "a1", "sessionId": "s", "connector": "gmail",
+                         "tool": "search_messages", "kind": "LOOKUP", "arguments": "{}", "diff": null,
+                         "offered": ["ONCE", "DENY"], "requestedAt": "2026-11-06T13:44:25Z"}}"#;
+        let event = parse_reply_event(frame).unwrap();
+        assert_eq!(event.kind, ReplyEventKind::APPROVALNEEDED);
+        assert_eq!(event.approval.unwrap().tool, "search_messages");
+        let half = r#"{"kind": "APPROVAL_NEEDED", "sessionId": "s", "answers": ["m"], "text": "",
+            "stats": {"promptTokens": 0, "completionTokens": 0, "window": 0, "tokensPerSecond": 0.0},
             "approval": {"approvalId": "a1", "tool": "search_messages"}}"#;
-        assert_eq!(parse_reply_event(frame).unwrap().kind, ReplyKind::ApprovalNeeded);
+        let event = parse_reply_event(half).unwrap();
+        assert_eq!((event.kind, event.approval), (ReplyEventKind::APPROVALNEEDED, None));
+    }
+
+    const STATS: &str =
+        r#""stats": {"promptTokens": 0, "completionTokens": 0, "window": 0, "tokensPerSecond": 0.0}"#;
+
+    #[test]
+    fn a_frame_of_a_kind_or_failure_the_client_does_not_know_is_not_read() {
+        let kind =
+            format!(r#"{{"kind": "PAUSED", "sessionId": "s", "answers": ["m"], "text": "", {STATS}}}"#);
+        let failure = format!(
+            r#"{{"kind": "FAILED", "sessionId": "s", "answers": ["m"], "text": "", {STATS}, "failure": "TIMEOUT"}}"#
+        );
+        assert_eq!(parse_reply_event(&kind), None);
+        assert_eq!(parse_reply_event(&failure), None);
+    }
+
+    #[test]
+    fn a_cancelled_reply_is_not_read() {
+        let frame = format!(
+            r#"{{"kind": "FAILED", "sessionId": "s", "answers": ["m"], "text": "", {STATS}, "failure": "CANCELLED"}}"#
+        );
+        assert_eq!(parse_reply_event(&frame), None);
+    }
+
+    #[test]
+    fn a_null_approval_failure_and_shortfall_read_as_left_out() {
+        let with_nulls = format!(
+            r#"{{"kind": "DONE", "sessionId": "s", "answers": ["m"], "text": "Hi", {STATS},
+                "approval": null, "failure": null, "shortfall": null}}"#
+        );
+        let without =
+            format!(r#"{{"kind": "DONE", "sessionId": "s", "answers": ["m"], "text": "Hi", {STATS}}}"#);
+        assert_eq!(parse_reply_event(&with_nulls), parse_reply_event(&without));
+        assert_eq!(parse_reply_event(&with_nulls).unwrap().failure, None);
     }
 
     #[test]
@@ -405,7 +414,7 @@ mod tests {
             "shortfall": {"model": "gemma", "modelGb": 15.0, "ceilingGb": 14.64, "fits": ["small"],
                           "sizeUnknown": [], "at": "2026-11-06T13:44:25Z"}}"#;
         let event = parse_reply_event(frame).unwrap();
-        assert_eq!(event.failure, Some(FailureReason::OutOfMemory));
+        assert_eq!(event.failure, Some(FailureReason::OUTOFMEMORY));
         let shortfall = event.shortfall.unwrap();
         assert_eq!(
             (shortfall.model.as_str(), shortfall.model_gb, shortfall.ceiling_gb),

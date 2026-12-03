@@ -456,8 +456,8 @@ mod tests {
 
     use super::*;
     use crate::api::{
-        Calendar, CalendarEvent, Instant as Stamp, ReplyEvent, ReplyKind, ReplyStats, Session, SessionId,
-        SessionSummary,
+        Calendar, CalendarEvent, Instant as Stamp, MessageId, ReplyEvent, ReplyEventKind, ReplyStats,
+        Session, SessionId, SessionSummary,
     };
     use crate::app::Event;
 
@@ -592,9 +592,9 @@ mod tests {
             }]),
         })));
         app.handle(Event::Reply(ReplyEvent {
-            kind: ReplyKind::Delta,
-            session_id: "s-1".into(),
-            answers: vec!["m".into()],
+            kind: ReplyEventKind::DELTA,
+            session_id: SessionId { value: "s-1".into() },
+            answers: vec![MessageId { value: "m".into() }],
             text: "Why".into(),
             stats: ReplyStats {
                 prompt_tokens: 5440,

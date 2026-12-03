@@ -52,6 +52,16 @@ describe("followReplies", () => {
     expect(updates).toEqual([{ kind: "delta", answers: ["u1"], text: "Hel", stats: event("DELTA").stats }]);
   });
 
+  it("reads a null approval, failure and shortfall as left out", () => {
+    const updates: ReplyUpdate[] = [];
+    followReplies("s-1", (update) => updates.push(update), undefined, open, here);
+
+    sockets[0]!.receive(event("FAILED"));
+    sockets[0]!.receive({ ...event("FAILED"), approval: null, failure: null, shortfall: null });
+
+    expect(updates[1]).toStrictEqual(updates[0]);
+  });
+
   it("reconnects after a dropped socket, says so on each connect, and stops when asked", () => {
     let connects = 0;
     const stop = followReplies("s-1", () => {}, () => connects++, open, here);
