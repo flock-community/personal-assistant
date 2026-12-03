@@ -323,12 +323,47 @@ export interface RelationLink {
   name: string;
 }
 
-/** A person in the user's life (ADR 0033). `facts` counts the Facts about them that are not links. */
+/**
+ * A person in the user's life (ADR 0033). `facts` counts the Facts about them that are not links. `addresses` are the
+ * mail addresses the user gave them (ADR 0072); `mailQuery` is the Gmail search for their mail, absent without Gmail
+ * or without an address.
+ */
 export interface RelationSummary {
   relationId: string;
   name: string;
   facts: number;
   links: RelationLink[];
+  addresses: string[];
+  mailQuery?: string;
+}
+
+/** One page of the Notebook view (ADR 0072). `mailQuery` is the Gmail search for a Thread page, absent without Gmail. */
+export interface NotebookPage {
+  title: string;
+  /** about, thread, lexicon or relation: a Thread and a Relation can share a title. */
+  kind: string;
+  markdown: string;
+  mailQuery?: string;
+}
+
+/** The Notebook view: `markdown` heads it, or says why it has no pages. */
+export interface NotebookReading {
+  markdown: string;
+  pages: NotebookPage[];
+}
+
+/** A Notebook page a mail is about (ADR 0072): the page of its sender, or a Thread page about its topic. */
+export interface RelatedPage {
+  title: string;
+  kind: string;
+  reason: "SENDER" | "TOPIC";
+}
+
+/** The pages of an open mail, and its sender: the address and the person who holds it, when one does. */
+export interface RelatedPages {
+  pages: RelatedPage[];
+  /** `unconfirmed`: the From header has an address, but Gmail's DMARC check did not pass, so no person is matched. */
+  sender: { address?: string; relationId?: string; name?: string; unconfirmed: boolean };
 }
 
 /** A Project: a body of work the user ranks among the others. */
@@ -814,8 +849,8 @@ export interface Transport {
   listSessions(): Promise<SessionSummary[]>;
   getSession(id: SessionId): Promise<SessionView>;
   closeSession(id: SessionId): Promise<SessionView>;
-  /** The Notebook: the pages the model wrote, as one markdown page. */
-  getNotebook(): Promise<string>;
+  /** The Notebook: the pages the model wrote. */
+  getNotebook(): Promise<NotebookReading>;
   /** Every page of the Audit Export. The first is the index. */
   getAudit(): Promise<[AuditPage, ...AuditPage[]]>;
   /** Requests waiting for an answer, oldest first, in every Session. */
@@ -847,6 +882,9 @@ export interface Transport {
   eraseRelation(relationId: string, factIds: string[]): Promise<string[]>;
   /** Rewrites a misheard name in place; the Facts stay. Rejects with name-taken for the name of another Relation. */
   renameRelation(relationId: string, name: string): Promise<void>;
+  /** Gives the person a mail address (ADR 0072). Rejects with invalid-address, or address-taken naming the holder. */
+  addRelationAddress(relationId: string, address: string): Promise<RelationSummary>;
+  removeRelationAddress(relationId: string, address: string): Promise<RelationSummary>;
   /** Every Project, first priority first. */
   listProjects(): Promise<Project[]>;
   /** Rejects with invalid-fields for a blank title. */
@@ -915,6 +953,8 @@ export interface Transport {
   listMailLabels(): Promise<MailLabelListing>;
   /** Resolves to undefined for a mail that is not there. */
   getMail(id: string): Promise<MailMessage | undefined>;
+  /** The Notebook pages the mail is about, at most five (ADR 0072). No chat-model call; nothing is stored. */
+  relatedPages(id: string): Promise<RelatedPages>;
   /** The stored summary, verdict and draft (ADR 0038). No model call. */
   getMailAssist(id: string): Promise<MailAssist>;
   /**

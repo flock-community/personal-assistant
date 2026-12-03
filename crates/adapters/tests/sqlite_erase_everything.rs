@@ -127,6 +127,7 @@ fn fill(store: &SqliteStore) -> SessionId {
     .unwrap();
 
     let relation = store.named(&format!("Anouk{TOKEN}")).unwrap();
+    store.add_address(relation.id, &format!("anouk{TOKEN}@example.com")).unwrap();
     let mine = Fact {
         id: FactId::mint(),
         statement: format!("I move to {TOKEN}."),

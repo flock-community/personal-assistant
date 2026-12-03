@@ -235,12 +235,14 @@ async fn erase_subject_destroys_the_facts_about_the_relation_the_links_that_name
     assert!(summary.made_from.contains(&app.fact("My sister Alexandra moves to Utrecht.").id));
 
     app.fakes.model.summary(Ok("Sandy plays chess."));
+    app.relations.add_address(alexandra.id, "alexandra@example.com").await.unwrap();
     let shown: Vec<_> =
         app.fakes.store.find_by_relations(&[alexandra.id]).unwrap().iter().map(|f| f.id).collect();
     let erased = app.erase.erase_subject(alexandra.id, &shown).await.unwrap();
     assert_eq!(erased, SubjectErasure::Erased(shown));
 
     let store = app.fakes.store.as_ref();
+    assert!(store.addresses().unwrap().is_empty(), "the Relation's addresses go with it");
     assert!(store.find_by_relations(&[alexandra.id]).unwrap().is_empty());
     assert!(app.fakes.store.facts().iter().all(|f| !f.relations().contains(&alexandra.id)));
     assert_eq!(RelationStore::find(store, alexandra.id).unwrap(), None);

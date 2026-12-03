@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { ErasableFact, RelationSummary } from "../capture/port";
 import type { Outcome } from "./EraseView";
+import { InfoNote } from "./InfoDot";
+import { mailSearchHref } from "./route";
 import {
   cancel,
   eraseConfirmText,
@@ -22,13 +24,16 @@ export interface RelationsActions {
   onEraseRelation: (relationId: string, factIds: string[]) => Promise<Outcome<string[]>>;
   onUnlink: (factId: string) => Promise<Outcome<string[]>>;
   onRename: (relationId: string, name: string) => Promise<Outcome<void>>;
+  onAddAddress: (relationId: string, address: string) => Promise<Outcome<unknown>>;
+  onRemoveAddress: (relationId: string, address: string) => Promise<Outcome<unknown>>;
 }
 
 /**
  * The people the assistant holds Facts about (ADR 0033). A misheard name is renamed, a wrong link undone, and a person
- * erased only after the user confirms the exact Facts listed here. The model has no way to press these buttons.
+ * erased only after the user confirms the exact Facts listed here. The user gives a person their mail addresses and
+ * opens their mail in the Mail tab (ADR 0072). The model has no way to press these buttons.
  */
-export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRename }: RelationsActions) {
+export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRename, onAddAddress, onRemoveAddress }: RelationsActions) {
   const [state, setState] = useState<RelationsState>(initialRelationsState);
   const [busy, setBusy] = useState(false);
 
@@ -88,6 +93,16 @@ export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRen
     void run(() => onRename(relation.relationId, draft.trim()), () => `Renamed ${relation.name} to ${draft.trim()}.`);
   }
 
+  function onAddressSubmit(event: FormEvent, relation: RelationSummary, draft: string) {
+    event.preventDefault();
+    const address = draft.trim();
+    if (!address) {
+      setState(cancel);
+      return;
+    }
+    void run(() => onAddAddress(relation.relationId, address), () => `Added ${address.toLowerCase()} to ${relation.name}.`);
+  }
+
   const action = state.action;
   return (
     <article aria-label="People" className="page hud-frame text-ink">
@@ -145,9 +160,66 @@ export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRen
                     <button type="button" disabled={busy} onClick={() => setState((current) => open(current, { kind: "rename", relationId: relation.relationId, draft: relation.name }))} className="hud-button">
                       Rename
                     </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-label={`Add address for ${relation.name}`}
+                      onClick={() => setState((current) => open(current, { kind: "address", relationId: relation.relationId, draft: "" }))}
+                      className="hud-button"
+                    >
+                      Add address
+                    </button>
                     <button type="button" disabled={busy} onClick={() => void askErase(relation)} className="hud-button hud-button-danger">
                       Erase
                     </button>
+                  </div>
+                )}
+                {mine?.kind === "address" && (
+                  <form
+                    aria-label={`Add a mail address for ${relation.name}`}
+                    onSubmit={(event) => onAddressSubmit(event, relation, mine.draft)}
+                    className="mt-2 flex flex-wrap items-end gap-2"
+                  >
+                    <input
+                      type="email"
+                      aria-label="Mail address"
+                      value={mine.draft}
+                      onChange={(event) => setState((current) => open(current, { ...mine, draft: event.target.value }))}
+                      className="hud-input min-w-0 flex-1"
+                      autoComplete="off"
+                      autoFocus
+                    />
+                    <button type="submit" disabled={busy} className="hud-button">
+                      Add
+                    </button>
+                    <button type="button" onClick={() => setState(cancel)} className="hud-button">
+                      Cancel
+                    </button>
+                  </form>
+                )}
+                {(relation.addresses.length > 0 || relation.mailQuery !== undefined) && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                    {relation.addresses.length > 0 && (
+                      <ul aria-label={`Mail addresses of ${relation.name}`} className="m-0 flex list-none flex-wrap gap-2 p-0">
+                        {relation.addresses.map((address) => (
+                          <li key={address} className="flex items-center gap-1">
+                            <span className="font-mono text-xs break-all">{address}</span>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              aria-label={`Remove address ${address} from ${relation.name}`}
+                              onClick={() =>
+                                void run(() => onRemoveAddress(relation.relationId, address), () => `Removed ${address} from ${relation.name}.`)
+                              }
+                              className="hud-button"
+                            >
+                              Remove
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {relation.mailQuery !== undefined && <MailSearchLink name={relation.name} query={relation.mailQuery} />}
                   </div>
                 )}
                 {relation.links.length > 0 && (
@@ -164,7 +236,7 @@ export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRen
                 )}
                 {mine?.kind === "erase" && (
                   <div role="group" aria-label={`Confirm erase of ${relation.name}`} className="danger-zone mt-2 flex flex-col gap-2 text-ink">
-                    <span>{eraseConfirmText(relation.name, mine.facts)}</span>
+                    <span>{eraseConfirmText(relation.name, mine.facts, relation.addresses)}</span>
                     {mine.facts.length > 0 && (
                       <ul className="m-0 list-disc pl-5 text-sm">
                         {mine.facts.map((fact) => (
@@ -211,5 +283,20 @@ export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRen
         </ul>
       )}
     </article>
+  );
+}
+
+/** A person's mail in the Mail tab: Gmail's search by their addresses, with an (i) on what it lists (ADR 0072). */
+export function MailSearchLink({ name, query }: { name: string; query: string }) {
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      <a href={mailSearchHref(query)} aria-label={`Mail with ${name}`} className="hud-button">
+        Mail
+      </a>
+      <InfoNote
+        label={`About the mail with ${name}`}
+        text="The search finds every mail from or to this address in Gmail, also mails whose sender Gmail did not confirm. Opening a mail shows whether its sender was confirmed."
+      />
+    </span>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkHref, mailHref, parseRoute, taskHref } from "./route";
+import { linkHref, mailHref, mailSearchHref, pageHref, parseRoute, taskHref } from "./route";
 
 describe("the address of a mail or a task", () => {
   it("reads a mail and a task route from the hash", () => {
@@ -8,7 +8,7 @@ describe("the address of a mail or a task", () => {
   });
 
   it("reads nothing from any other hash, or from a route without an id", () => {
-    for (const hash of ["", "#", "#/mail", "#/mail/", "#/tasks/", "#/notebook/x", "#/mail/a/b", "#/mail/%E0%A4%A"]) {
+    for (const hash of ["", "#", "#/mail", "#/mail/", "#/tasks/", "#/people/x", "#/mail/a/b", "#/mail/%E0%A4%A"]) {
       expect(parseRoute(hash)).toBeUndefined();
     }
   });
@@ -30,5 +30,39 @@ describe("the address of a mail or a task", () => {
   it("gives a link the address of its kind", () => {
     expect(linkHref({ kind: "MAIL", id: "m1", title: "Invoice" })).toBe("#/mail/m1");
     expect(linkHref({ kind: "TASK", id: "t1", title: "Report" })).toBe("#/tasks/t1");
+  });
+
+  it("reads a mail search and a Notebook page from the hash, as the backend writes the link of a Thread page", () => {
+    expect(parseRoute("#/mail?q=%22Move%20to%20Utrecht%22")).toEqual({ search: '"Move to Utrecht"' });
+    expect(parseRoute("#/notebook/Move%20to%20Utrecht")).toEqual({ page: "Move to Utrecht" });
+    // A Thread and a Relation can share a title: the kind says which page.
+    expect(parseRoute("#/notebook/thread/Anna")).toEqual({ page: "Anna", kind: "thread" });
+    expect(parseRoute(pageHref("Anna · Anne", "relation"))).toEqual({ page: "Anna · Anne", kind: "relation" });
+  });
+
+  it("refuses a search or a page that is empty, carries more, or does not decode", () => {
+    for (const hash of [
+      "#/mail?q=",
+      "#/mail?q=%20",
+      "#/mail?x=a",
+      "#/mail?q=a&after=b",
+      "#/mail?q=a#/tasks/t1",
+      "#/mail?q=%E0%A4%A",
+      "#/notebook/",
+      "#/notebook/a/b",
+      "#/notebook/thread/",
+      "#/notebook/thread/a/b",
+      "#/notebook/%E0%A4%A",
+      "#/notebook?q=a",
+    ]) {
+      expect(parseRoute(hash), hash).toBeUndefined();
+    }
+  });
+
+  it("writes a search and a page so that reading the address gives the same text back", () => {
+    for (const text of ['"Tom & Jerry\'s" #1', "from:a@b.nl OR to:a@b.nl", "50% off?/x=y", "#/tasks/t1"]) {
+      expect(parseRoute(mailSearchHref(text)), text).toEqual({ search: text });
+      expect(parseRoute(pageHref(text.replaceAll("/", " "))), text).toEqual({ page: text.replaceAll("/", " ") });
+    }
   });
 });

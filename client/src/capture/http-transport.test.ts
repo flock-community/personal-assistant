@@ -419,12 +419,25 @@ describe("httpTransport", () => {
     await expect(httpTransport().eraseEverything("ERASE")).rejects.toBeInstanceOf(Unreachable);
   });
 
+  it("reads the Notebook with GET /notebook, a page without a mail search as one without mailQuery", async () => {
+    const pages = [
+      { title: "Move", markdown: "## Move", mailQuery: '"Move"' },
+      { title: "Anna", markdown: "## Anna", mailQuery: null },
+    ];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ markdown: "# Notebook\n", pages }), { status: 200 })));
+
+    expect(await httpTransport().getNotebook()).toEqual({
+      markdown: "# Notebook\n",
+      pages: [pages[0], { ...pages[1], mailQuery: undefined }],
+    });
+  });
+
   it("lists Relations with GET /relations", async () => {
-    const alice = { relationId: "r1", name: "Alice", facts: 2, links: [{ factId: "f9", statement: "Al is Alice.", relationId: "r2", name: "Al" }] };
+    const alice = { relationId: "r1", name: "Alice", facts: 2, links: [{ factId: "f9", statement: "Al is Alice.", relationId: "r2", name: "Al" }], addresses: [], mailQuery: null };
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([alice]), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    expect(await httpTransport().listRelations()).toEqual([alice]);
+    expect(await httpTransport().listRelations()).toEqual([{ ...alice, mailQuery: undefined }]);
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/relations");
   });
 
@@ -464,6 +477,34 @@ describe("httpTransport", () => {
       expect.objectContaining({ method: "PUT", body: JSON.stringify({ name: "Alice" }) }),
     ]);
     await expect(httpTransport().renameRelation("r1", "Al")).rejects.toMatchObject({ code: "name-taken" });
+  });
+
+  it("adds and removes a mail address of a Relation with the address encoded in the path", async () => {
+    const anna = { relationId: "r1", name: "Anna", facts: 1, links: [], addresses: ["a+b@example.com"], mailQuery: "from:a+b@example.com OR to:a+b@example.com" };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(anna), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...anna, addresses: [], mailQuery: null }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "address-taken", description: "Bob has this address. Remove it there first" }), { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().addRelationAddress("r1", "a+b@example.com")).toEqual(anna);
+    expect((await httpTransport().removeRelationAddress("r1", "a+b@example.com")).mailQuery).toBeUndefined();
+    await expect(httpTransport().addRelationAddress("r1", "x/y@example.com")).rejects.toMatchObject({ code: "address-taken" });
+    expect(fetchMock.mock.calls.map((call) => [call[0], call[1]?.method])).toEqual([
+      ["/relations/r1/addresses/a%2Bb%40example.com", "PUT"],
+      ["/relations/r1/addresses/a%2Bb%40example.com", "DELETE"],
+      ["/relations/r1/addresses/x%2Fy%40example.com", "PUT"],
+    ]);
+  });
+
+  it("reads the related pages of a mail, an absent sender part as undefined", async () => {
+    const body = { pages: [{ title: "Moving", kind: "thread", reason: "TOPIC" }], sender: { address: "anna@example.com", relationId: null, name: null, unconfirmed: false } };
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().relatedPages("m/1")).toEqual({ pages: body.pages, sender: { address: "anna@example.com", relationId: undefined, name: undefined, unconfirmed: false } });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/mail/m%2F1/related-pages");
   });
 
   describe("uploadAttachment", () => {

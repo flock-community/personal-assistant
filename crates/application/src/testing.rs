@@ -36,15 +36,16 @@ use pa_domain::vault::{
 
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
-    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, CONNECTOR_REFUSED,
-    Calendar, Clock, Connector, ConnectorError, DisclosureStore, DocumentReader, ErasedData,
-    ExtensionDescription, ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem, LinkedProject,
-    ListedSession, MailAssistStore, ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn,
-    NOTE_CHANGED, NOTE_CUT, NotebookFolder, PageSources, PendingExtraction, PersonalDataStore,
-    RegisteredExtension, RelationRename, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, RoundStore,
-    ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply, SyncConflict, SyncStore,
-    TOKEN_KEY, TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, UnsentItem,
-    VaultEntry, VaultError, VaultFolder, VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
+    AddressAdd, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
+    CONNECTOR_REFUSED, Calendar, Clock, Connector, ConnectorError, DisclosureStore, DocumentReader,
+    ErasedData, ExtensionDescription, ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem,
+    LinkedProject, ListedSession, MailAssistStore, ModeStore, ModelError, ModelGateway, ModelSizes,
+    ModelSwitch, ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, PageSources, PendingExtraction,
+    PersonalDataStore, RegisteredExtension, RelationRename, RelationStore, ReplyFailure, ReplyStats,
+    ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply,
+    SyncConflict, SyncStore, TOKEN_KEY, TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore,
+    Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder, VaultSettingStore, VaultText, WholeNote,
+    WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{
     MailAssistEntry, MailAssistFailure, MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt,
@@ -64,6 +65,7 @@ struct State {
     states: HashMap<SessionId, SessionState>,
     threads: Vec<Thread>,
     relations: Vec<Relation>,
+    addresses: Vec<(String, RelationId)>,
     projects: Vec<Project>,
     tasks: Vec<Task>,
     subtasks: Vec<Subtask>,
@@ -1772,8 +1774,40 @@ impl RelationStore for InMemoryStore {
                 return Err(StoreError("a Fact is about the Relation or links to it".into()));
             }
             s.relations.retain(|r| r.id != id);
+            s.addresses.retain(|(_, holder)| *holder != id);
             Ok(())
         })
+    }
+
+    fn addresses(&self) -> Result<Vec<(String, RelationId)>, StoreError> {
+        let mut addresses = self.with(|s| s.addresses.clone());
+        addresses.sort();
+        Ok(addresses)
+    }
+
+    fn add_address(&self, id: RelationId, address: &str) -> Result<AddressAdd, StoreError> {
+        Ok(self.with(|s| {
+            let address = address.to_lowercase();
+            match s.addresses.iter().find(|(held, _)| *held == address) {
+                Some((_, holder)) if *holder != id => AddressAdd::Taken(
+                    s.relations.iter().find(|r| r.id == *holder).cloned().expect("a stored Relation"),
+                ),
+                Some(_) => AddressAdd::Added,
+                None if !s.relations.iter().any(|r| r.id == id) => AddressAdd::Unknown,
+                None => {
+                    s.addresses.push((address, id));
+                    AddressAdd::Added
+                }
+            }
+        }))
+    }
+
+    fn remove_address(&self, id: RelationId, address: &str) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let before = s.addresses.len();
+            s.addresses.retain(|(held, holder)| !(*holder == id && *held == address.to_lowercase()));
+            s.addresses.len() < before
+        }))
     }
 }
 

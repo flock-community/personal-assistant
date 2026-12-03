@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use chrono::{DateTime, NaiveDate, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError, SyncStore,
-    TaskStore, ThreadStore, ThreadSummaryStore, Transactions, in_transaction,
+    AddressAdd, FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError,
+    SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, in_transaction,
 };
 use pa_domain::context::SessionState;
 use pa_domain::model::{
@@ -1283,6 +1283,56 @@ mod relations {
     }
 
     #[test]
+    fn an_address_is_added_refused_when_another_relation_has_it_ignoring_case_and_removed() {
+        let db = db();
+        let (anna, bob) = (db.store.named("Anna").unwrap(), db.store.named("Bob").unwrap());
+
+        assert_eq!(db.store.add_address(anna.id, "anna@example.com").unwrap(), AddressAdd::Added);
+        assert_eq!(db.store.add_address(anna.id, "anna@work.nl").unwrap(), AddressAdd::Added);
+        assert_eq!(db.store.add_address(anna.id, "anna@example.com").unwrap(), AddressAdd::Added);
+        assert_eq!(
+            db.store.add_address(bob.id, "ANNA@example.com").unwrap(),
+            AddressAdd::Taken(anna.clone())
+        );
+        assert_eq!(db.store.add_address(RelationId::mint(), "x@example.com").unwrap(), AddressAdd::Unknown);
+        assert_eq!(
+            db.store.addresses().unwrap(),
+            [("anna@example.com".to_string(), anna.id), ("anna@work.nl".to_string(), anna.id)]
+        );
+
+        assert!(!db.store.remove_address(bob.id, "anna@work.nl").unwrap());
+        assert!(db.store.remove_address(anna.id, "ANNA@work.nl").unwrap());
+        assert_eq!(db.store.addresses().unwrap(), [("anna@example.com".to_string(), anna.id)]);
+    }
+
+    #[test]
+    fn a_rename_keeps_the_addresses_and_an_erase_takes_them_along() {
+        let db = db();
+        let anna = db.store.named("Anna").unwrap();
+        db.store.add_address(anna.id, "zwanenburgia@example.com").unwrap();
+
+        db.store.rename(anna.id, "Anne").unwrap();
+        assert_eq!(db.store.addresses().unwrap(), [("zwanenburgia@example.com".to_string(), anna.id)]);
+        RelationStore::erase(&db.store, anna.id).unwrap();
+
+        assert!(db.store.addresses().unwrap().is_empty());
+        assert!(!contains(&std::fs::read(&db.path).unwrap(), b"zwanenburgia@example.com"));
+    }
+
+    #[test]
+    fn an_erase_refused_for_a_fact_keeps_the_addresses() {
+        let db = db();
+        let anna = db.store.named("Anna").unwrap();
+        db.store.add_address(anna.id, "anna@example.com").unwrap();
+        FactStore::save(&db.store, &Fact { subject: Subject::Relation(anna.id), ..fact("Anna rows") })
+            .unwrap();
+
+        assert!(RelationStore::erase(&db.store, anna.id).is_err());
+
+        assert_eq!(db.store.addresses().unwrap().len(), 1);
+    }
+
+    #[test]
     fn a_rename_keeps_the_facts_refuses_the_name_of_another_relation_and_may_change_the_case() {
         let db = db();
         let (elis, alice) = (db.store.named("Elis").unwrap(), db.store.named("Alice").unwrap());
@@ -2085,7 +2135,25 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 37);
+        assert_eq!(versions, 38);
+    }
+
+    #[test]
+    fn v38_adds_an_empty_table_of_addresses_and_keeps_every_relation_and_fact() {
+        let (_dir, path, raw) = database_at(37);
+        let anna = RelationId::mint();
+        raw.execute("INSERT INTO relations (id, name) VALUES (?1, 'Anna')", [anna.to_string()]).unwrap();
+        let before: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        assert_eq!(
+            RelationStore::all(&store).unwrap().iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["Anna"]
+        );
+        assert!(store.addresses().unwrap().is_empty());
+        let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
+        assert_eq!(after, before + 1);
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.
@@ -2400,7 +2468,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 37);
+        assert_eq!(versions, 38);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);

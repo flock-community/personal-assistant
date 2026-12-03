@@ -16,8 +16,8 @@ import {
 } from "./relations";
 
 const link = { factId: "f9", statement: "Al is Alice.", relationId: "r2", name: "Al" };
-const alice: RelationSummary = { relationId: "r1", name: "Alice", facts: 2, links: [link] };
-const bob: RelationSummary = { relationId: "r3", name: "Bob", facts: 0, links: [] };
+const alice: RelationSummary = { relationId: "r1", name: "Alice", facts: 2, links: [link], addresses: [] };
+const bob: RelationSummary = { relationId: "r3", name: "Bob", facts: 0, links: [], addresses: [] };
 
 function fact(factId: string, statement: string): ErasableFact {
   return { factId, statement, provenance: "ASSERTED", validFrom: "2026-09-20T08:00:00Z" };
@@ -54,6 +54,9 @@ describe("the confirmations", () => {
       "Erase Alice and these 2 Facts? This cannot be undone. What you said about yourself that mentions Alice stays.",
     );
     expect(eraseConfirmText("Bob", [])).toBe("Erase Bob? This cannot be undone. What you said about yourself that mentions Bob stays.");
+    expect(eraseConfirmText("Bob", [], ["bob@example.com", "b@work.nl"])).toBe(
+      "Erase Bob and the mail addresses bob@example.com, b@work.nl? This cannot be undone. What you said about yourself that mentions Bob stays.",
+    );
     expect(erasedRelationText("Alice", 1)).toBe("Erased Alice and 1 fact. Alice is gone from Recall, the Audit and the Notebook.");
   });
 
@@ -66,6 +69,9 @@ describe("the confirmations", () => {
     expect(relationProblem("name-taken", "Al is another Relation. Say that the two names are one person, or erase one")).toBe(
       "Al is another Relation. Say that the two names are one person, or erase one.",
     );
+    expect(relationProblem("address-taken", "Al has this address. Remove it there first")).toBe("Al has this address. Remove it there first.");
+    expect(relationProblem("invalid-address", "x")).toBe("That is not a mail address the assistant can search for.");
+    expect(relationProblem("address-not-held")).toBe("That person does not hold that address. Nothing was removed.");
     expect(relationProblem("other", "described")).toBe("described");
   });
 });

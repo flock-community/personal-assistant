@@ -128,7 +128,7 @@ Who a Fact is about. The user, by default — or a Relation, when the Fact is ab
 _Avoid_: Third party, entity, person
 
 **Relation**:
-A person in the user's life, held as one of the durable parts and addressable in their own right, so that facts about them can be gathered, suppressed or erased together. Two Relations are the same person only when the user says so; the assistant never proposes it.
+A person in the user's life, held as one of the durable parts and addressable in their own right, so that facts about them can be gathered, suppressed or erased together. Two Relations are the same person only when the user says so; the assistant never proposes it. A Relation can hold mail addresses the user gave it; a mail is matched to a person by such an address, never by the sender's display name. An address is not a Fact: it never enters Recall, a prompt or the Notebook.
 _Avoid_: Contact, third party, acquaintance
 
 **Provenance**:

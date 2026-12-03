@@ -31,6 +31,7 @@ import {getCalendarClient} from './client/GetCalendarClient'
 import {listMailLabelsClient} from './client/ListMailLabelsClient'
 import {listMailClient} from './client/ListMailClient'
 import {getMailClient} from './client/GetMailClient'
+import {relatedMailPagesClient} from './client/RelatedMailPagesClient'
 import {getMailAssistClient} from './client/GetMailAssistClient'
 import {summarizeMailClient} from './client/SummarizeMailClient'
 import {checkMailClient} from './client/CheckMailClient'
@@ -76,6 +77,8 @@ import {listRelationsClient} from './client/ListRelationsClient'
 import {relationFactsClient} from './client/RelationFactsClient'
 import {eraseRelationClient} from './client/EraseRelationClient'
 import {renameRelationClient} from './client/RenameRelationClient'
+import {addRelationAddressClient} from './client/AddRelationAddressClient'
+import {removeRelationAddressClient} from './client/RemoveRelationAddressClient'
 import {listProjectsClient} from './client/ListProjectsClient'
 import {createProjectClient} from './client/CreateProjectClient'
 import {editProjectClient} from './client/EditProjectClient'
@@ -131,6 +134,7 @@ export const client = (serialization: Wirespec.Serialization, transportation: Wi
   ...listMailLabelsClient(serialization, transportation),
   ...listMailClient(serialization, transportation),
   ...getMailClient(serialization, transportation),
+  ...relatedMailPagesClient(serialization, transportation),
   ...getMailAssistClient(serialization, transportation),
   ...summarizeMailClient(serialization, transportation),
   ...checkMailClient(serialization, transportation),
@@ -176,6 +180,8 @@ export const client = (serialization: Wirespec.Serialization, transportation: Wi
   ...relationFactsClient(serialization, transportation),
   ...eraseRelationClient(serialization, transportation),
   ...renameRelationClient(serialization, transportation),
+  ...addRelationAddressClient(serialization, transportation),
+  ...removeRelationAddressClient(serialization, transportation),
   ...listProjectsClient(serialization, transportation),
   ...createProjectClient(serialization, transportation),
   ...editProjectClient(serialization, transportation),

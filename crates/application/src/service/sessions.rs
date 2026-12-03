@@ -351,6 +351,7 @@ impl Sessions for SessionService {
             disclosures: &disclosures,
             exchanges: &exchanges,
             relations: &self.ports.relations.all()?.into_iter().map(|r| (r.id, r)).collect(),
+            addresses: &self.ports.relations.addresses()?,
             mail_assist: &self.ports.mail_assist.all()?,
             mail_runs: &self.ports.mail_assist.run_log()?,
             mail_failures: &self.ports.mail_assist.failures()?,

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApprovalChoice, HarnessValues, MailActOutcome, MailLabel, MailLabelListing, MailListing, MailMessage, MailSummary } from "../capture/port";
 import { MailAssistPane, type MailAssistActions } from "./MailAssist";
 import { MailActsPanel, useMailActs, type MailAct } from "./MailActs";
+import { RelatedPagesPanel, type RelatedPagesActions } from "./RelatedPages";
 import { fullDate, folders, initials, listDate, paragraphs, parseSender, stepSelection, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 export interface MailViewProps {
@@ -15,6 +16,10 @@ export interface MailViewProps {
   openId?: string;
   /** The mail the user opened here, for the address; undefined when it is closed or the folder changes. */
   onOpenId?: (id: string | undefined) => void;
+  /** The search of the address (#/mail?q=...), from the People page or a Thread page: run and shown in the field. */
+  openQuery?: string;
+  /** The Notebook pages of the open mail (ADR 0072). */
+  related?: RelatedPagesActions;
 }
 
 const INBOX = "in:inbox";
@@ -43,11 +48,11 @@ function typing(target: EventTarget | null): boolean {
  * The Mail tab (ADR 0034): the user's own mailbox, read for the user. Folders, the list of a search and one mail in
  * a reading pane. The mailbox is read-only; the reading pane asks the local model about the open mail (ADR 0038).
  */
-export function MailView({ onLabels, onList, onGet, assist, onAct, openId, onOpenId }: MailViewProps) {
+export function MailView({ onLabels, onList, onGet, assist, onAct, openId, onOpenId, openQuery, related }: MailViewProps) {
   const [labels, setLabels] = useState<MailLabel[]>(() => shownLabels.get(onLabels) ?? []);
   const [configured, setConfigured] = useState<boolean | undefined>(undefined);
-  const [query, setQuery] = useState(INBOX);
-  const [draft, setDraft] = useState("");
+  const [query, setQuery] = useState(openQuery ?? INBOX);
+  const [draft, setDraft] = useState(openQuery ?? "");
   const [messages, setMessages] = useState<MailSummary[]>([]);
   const [next, setNext] = useState<string | undefined>(undefined);
   const [capped, setCapped] = useState(false);
@@ -76,6 +81,16 @@ export function MailView({ onLabels, onList, onGet, assist, onAct, openId, onOpe
   shownRef.current = messages;
   selectedRef.current = selected;
   const settings = useMemo(() => assist.onSettings().catch((): HarnessValues => ({})), [assist]);
+
+  // The search of the address replaces the list; the address stays, so a reload runs it again. The search field takes
+  // the focus: the link that opened it left with its view.
+  useEffect(() => {
+    if (openQuery === undefined) return;
+    setDraft(openQuery);
+    setQuery(openQuery);
+    setReading(false);
+    searchRef.current?.focus();
+  }, [openQuery]);
 
   useEffect(() => {
     let live = true;
@@ -424,6 +439,7 @@ export function MailView({ onLabels, onList, onGet, assist, onAct, openId, onOpe
             assist={assist}
             settings={settings}
             onAct={onAct}
+            related={related}
             onActed={acted}
             nextIndex={nextIndex}
             onOpenIndex={(index) => select(index, true)}
@@ -439,6 +455,7 @@ interface OpenMailProps {
   assist: MailAssistActions;
   settings: Promise<HarnessValues>;
   onAct: MailViewProps["onAct"];
+  related?: RelatedPagesActions;
   onActed: (act: MailAct, message: MailMessage) => void;
   nextIndex: (id: string) => number;
   onOpenIndex: (index: number) => void;
@@ -470,7 +487,7 @@ function ReadingPane({ message, failed, loading, ...rest }: { message?: MailMess
 }
 
 /** One open mail, keyed by it: the acts and what the model wrote about it start again for each mail. */
-function OpenMail({ message, onBack, assist, settings, onAct, onActed, nextIndex, onOpenIndex }: { message: MailMessage } & OpenMailProps) {
+function OpenMail({ message, onBack, assist, settings, onAct, related, onActed, nextIndex, onOpenIndex }: { message: MailMessage } & OpenMailProps) {
   const acts = useMailActs(message.id, message.inInbox, message.archived, onAct, (act) => onActed(act, message));
   const next = nextIndex(message.id);
   const openNext = next >= 0 ? () => onOpenIndex(next) : undefined;
@@ -499,6 +516,7 @@ function OpenMail({ message, onBack, assist, settings, onAct, onActed, nextIndex
         </p>
       </header>
       <MailActsPanel acts={acts} onNext={openNext} />
+      {related && <RelatedPagesPanel mailId={message.id} senderName={sender.name} actions={related} />}
       <MailAssistPane
         mailId={message.id}
         subject={message.subject}

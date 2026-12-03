@@ -80,7 +80,7 @@ async fn a_message_is_answered_by_the_model_server_and_its_facts_are_stored_in_s
     assert!(audit.to_string().contains("I own a canoe."));
     pa_application::port::inbound::Notebook::update(app.services.notebook.as_ref()).await;
     let notebook = call(&app.router, "GET", "/notebook", None).await;
-    assert!(notebook["markdown"].as_str().unwrap().contains("You own a canoe."));
+    assert!(notebook["pages"].to_string().contains("You own a canoe."));
     let page = std::fs::read_to_string(dir.path().join("vault/Threads/Boats.md")).unwrap();
     assert!(page.contains("owned-by: personal-assistant"));
 

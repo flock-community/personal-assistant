@@ -41,6 +41,7 @@ import {
   type ModeCatalog,
   type ModelHealth,
   type ModelList,
+  type NotebookReading,
   type PendingAttachment,
   type ReplyStats,
   type SessionId,
@@ -105,11 +106,12 @@ import { Composer } from "./Composer";
 import { BootSequence } from "./BootSequence";
 import { AssistantName } from "./assistantName";
 import { Header, type BackendStatus } from "./Header";
-import { Markdown } from "./Markdown";
+import { NotebookPages } from "./NotebookPages";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
 import { deriveReactorState } from "./reactorState";
-import { mailHref, parseRoute } from "./route";
+import type { RelatedPagesActions } from "./RelatedPages";
+import { mailHref, parseRoute, type PageKind } from "./route";
 import {
   forgetLastSession,
   loadLastSession,
@@ -261,7 +263,10 @@ export function App() {
     useState<SessionView["mail"]>(undefined);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [settleChoices, setSettleChoices] = useState(loadSettleChoices);
-  const [notebook, setNotebook] = useState<string | undefined>(undefined);
+  const [notebook, setNotebook] = useState<NotebookReading | undefined>(undefined);
+  /** The page of the address (#/notebook/<title>) to move to once the Notebook view shows. */
+  const [notebookAt, setNotebookAt] = useState<{ page: string; kind?: PageKind } | undefined>(undefined);
+  const notebookRef = useRef<HTMLElement>(null);
   const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(
     undefined,
   );
@@ -601,19 +606,39 @@ export function App() {
     setViewError(undefined);
     closeViews();
     setSessionsOpen(false);
-    if ("mail" in route) setMail(true);
-    else setTasksOpen(true);
+    if ("mail" in route || "search" in route) setMail(true);
+    else if ("task" in route) setTasksOpen(true);
+    else void showNotebook(route);
   }, [route]);
 
   // Leaving the tab a route opened drops the address, or a reload would return to that tab.
   useEffect(() => {
-    const shown = route !== undefined && ("mail" in route ? mail : tasksOpen);
+    const shown =
+      route !== undefined && ("task" in route ? tasksOpen : "page" in route ? notebook !== undefined : mail);
     if (routeShown.current && !shown) {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
       setRoute(undefined);
     }
     routeShown.current = shown;
-  }, [route, mail, tasksOpen]);
+  }, [route, mail, tasksOpen, notebook]);
+
+  // A page of the address: the heading that reads as the page's title takes the focus (the model writes the heading).
+  // With none, the view's own heading does, so the user stays in the view.
+  useEffect(() => {
+    if (notebook === undefined || notebookAt === undefined) return;
+    setNotebookAt(undefined);
+    const wanted = notebookAt.page.toLowerCase();
+    // The kind is one of PAGE_KINDS (parseRoute), so it is safe in the selector.
+    const selector = notebookAt.kind ? `section[data-kind="${notebookAt.kind}"] h2` : "h2";
+    const headings = [...(notebookRef.current?.querySelectorAll<HTMLElement>(selector) ?? [])];
+    const heading =
+      headings.find((h) => h.textContent?.trim().toLowerCase() === wanted) ??
+      notebookRef.current?.querySelector<HTMLElement>("h1");
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.focus();
+    heading.scrollIntoView({ block: "start" });
+  }, [notebook, notebookAt]);
 
   /** The Mail tab opened or closed a mail: the address follows, without a step in the browser's history. */
   const onMailOpenId = useCallback((id: string | undefined) => {
@@ -984,6 +1009,19 @@ export function App() {
     closeViews();
     setViewError(undefined);
     setSessionsOpen(false);
+  }
+
+  /** The Notebook view at the page of the address, from a link in the Mail tab. */
+  async function showNotebook(at: { page: string; kind?: PageKind }) {
+    try {
+      setNotebook(await transportRef.current.getNotebook());
+      setNotebookAt(at);
+    } catch (error) {
+      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
+      else if (error instanceof BackendRejected)
+        setViewError(`The backend did not return the Notebook: ${error.message}`);
+      else throw error;
+    }
   }
 
   async function onToggleNotebook() {
@@ -1423,6 +1461,15 @@ export function App() {
         mailCall(() =>
           transportRef.current.createTask(undefined, title, ""),
         ).then(() => undefined),
+    }),
+    [mailCall],
+  );
+  const mailRelated = useMemo<RelatedPagesActions>(
+    () => ({
+      onRelated: (id) => mailCall(() => transportRef.current.relatedPages(id)),
+      onPeople: () => mailCall(() => transportRef.current.listRelations()),
+      onLink: (relationId, address) =>
+        mailCall(() => transportRef.current.addRelationAddress(relationId, address)),
     }),
     [mailCall],
   );
@@ -2366,6 +2413,8 @@ export function App() {
                   onAct={onMailAct}
                   openId={route && "mail" in route ? route.mail : undefined}
                   onOpenId={onMailOpenId}
+                  openQuery={route && "search" in route ? route.search : undefined}
+                  related={mailRelated}
                 />
               ) : tasksOpen ? (
                 <TasksView
@@ -2547,6 +2596,16 @@ export function App() {
                         transportRef.current.renameRelation(relationId, name),
                       )
                     }
+                    onAddAddress={(relationId, address) =>
+                      relationCall(() =>
+                        transportRef.current.addRelationAddress(relationId, address),
+                      )
+                    }
+                    onRemoveAddress={(relationId, address) =>
+                      relationCall(() =>
+                        transportRef.current.removeRelationAddress(relationId, address),
+                      )
+                    }
                   />
                 </>
               ) : privacy !== undefined ? (
@@ -2561,13 +2620,13 @@ export function App() {
               ) : audit !== undefined ? (
                 <AuditView pages={audit} />
               ) : notebook !== undefined ? (
-                <article aria-label="Notebook" className="page hud-frame">
+                <article ref={notebookRef} aria-label="Notebook" className="page hud-frame">
                   <p aria-hidden="true" className="hud-label page-kicker">
                     Notebook <span className="text-accent">//</span> vault
                     projection
                   </p>
                   <div className="prose-hud leading-relaxed break-words text-ink">
-                    <Markdown text={notebook} />
+                    <NotebookPages notebook={notebook} />
                   </div>
                 </article>
               ) : isColdOpen ? (

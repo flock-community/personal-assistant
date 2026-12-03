@@ -9,10 +9,11 @@ pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
 use pa_application::harness::MAX_UPLOAD_MB;
 use pa_application::port::inbound::{
-    AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave, InstallOutcome, Linked,
-    MailAct, MailActOutcome, MailAssistError, MailAssistUnavailable, Rename, RetryOutcome, SendOutcome,
-    SubjectErasure, SubtaskCreation, SyncChange, SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError,
-    Upload, UploadOutcome, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
+    AddressChange, AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave,
+    InstallOutcome, Linked, MailAct, MailActOutcome, MailAssistError, MailAssistUnavailable, Rename,
+    RetryOutcome, SendOutcome, SubjectErasure, SubtaskCreation, SyncChange, SyncView, TaskAssignment,
+    TaskCreation, TaskEdit, TaskError, Upload, UploadOutcome, VaultChange, VaultRefusal, VoiceNote,
+    VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::{InstallRefusal, ModelSwitch, TranscriptionError};
 use pa_domain::attachment::SENT_TYPES;
@@ -53,6 +54,7 @@ mod params {
     topcoat::router::path_param!(pub key);
     topcoat::router::path_param!(pub action);
     topcoat::router::path_param!(pub name);
+    topcoat::router::path_param!(pub address);
 }
 
 /// Registers the API's routes. The router's app context must hold an [`Inbound`].
@@ -81,6 +83,8 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(relation_facts)
         .route(erase_relation)
         .route(rename_relation)
+        .route(add_relation_address)
+        .route(remove_relation_address)
         .route(list_projects)
         .route(create_project)
         .route(move_project)
@@ -122,6 +126,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(mail_labels)
         .route(list_mail)
         .route(get_mail)
+        .route(related_mail_pages)
         .route(get_mail_assist)
         .route(summarize_mail)
         .route(check_mail)
@@ -471,7 +476,7 @@ async fn cancel_reply(cx: &Cx) -> Result<StatusCode> {
 
 #[route(GET "/notebook")]
 async fn get_notebook(cx: &Cx) -> Result<JsonResponse> {
-    Ok(ok(json!({ "markdown": inbound(cx).notebook.read().await? })))
+    Ok(ok(dto::notebook(&inbound(cx).notebook.read().await?)))
 }
 
 #[route(GET "/audit")]
@@ -560,6 +565,40 @@ async fn rename_relation(cx: &Cx, JsonBody(body): JsonBody<NameDto>) -> Result<J
             )),
         ),
     })
+}
+
+/// The answer to a change of a Relation's mail addresses (ADR 0072).
+fn address_changed(change: AddressChange) -> JsonResponse {
+    match change {
+        AddressChange::Changed(listing) => ok(dto::relation_listing(&listing)),
+        AddressChange::Unknown => relation_not_found(),
+        AddressChange::NotHeld => problem(StatusCode::NOT_FOUND, "address-not-held", None),
+        AddressChange::Invalid => problem(
+            StatusCode::BAD_REQUEST,
+            "invalid-address",
+            Some("That is not a mail address the assistant can search for".into()),
+        ),
+        AddressChange::Taken(other) => problem(
+            StatusCode::CONFLICT,
+            "address-taken",
+            Some(format!("{} has this address. Remove it there first", other.name)),
+        ),
+    }
+}
+
+/// The user gives a Relation a mail address (ADR 0072). It is not a Fact.
+#[route(PUT "/relations/{id}/addresses/{address}")]
+async fn add_relation_address(cx: &Cx) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(RelationId) else { return Ok(relation_not_found()) };
+    let address = path_param::<params::Address>(cx).to_string();
+    Ok(address_changed(inbound(cx).relations.add_address(id, &address).await?))
+}
+
+#[route(DELETE "/relations/{id}/addresses/{address}")]
+async fn remove_relation_address(cx: &Cx) -> Result<JsonResponse> {
+    let Some(id) = uuid_param(cx).map(RelationId) else { return Ok(relation_not_found()) };
+    let address = path_param::<params::Address>(cx).to_string();
+    Ok(address_changed(inbound(cx).relations.remove_address(id, &address).await?))
 }
 
 fn project_not_found() -> JsonResponse {
@@ -1151,6 +1190,17 @@ async fn get_mail(cx: &Cx) -> Result<JsonResponse> {
     let id = path_param::<params::Id>(cx).to_string();
     Ok(match inbound(cx).mail.message(&id).await {
         Ok(Some(found)) => ok(dto::mail_message(&found)),
+        Ok(None) => problem(StatusCode::NOT_FOUND, "mail-not-found", None),
+        Err(_) => mail_unavailable(),
+    })
+}
+
+/// The Notebook pages the mail is about (ADR 0072). The mail is read from Gmail and kept nowhere.
+#[route(GET "/mail/{id}/related-pages")]
+async fn related_mail_pages(cx: &Cx) -> Result<JsonResponse> {
+    let id = path_param::<params::Id>(cx).to_string();
+    Ok(match inbound(cx).mail.message(&id).await {
+        Ok(Some(found)) => ok(dto::related_pages(&inbound(cx).notebook.related(&found).await?)),
         Ok(None) => problem(StatusCode::NOT_FOUND, "mail-not-found", None),
         Err(_) => mail_unavailable(),
     })

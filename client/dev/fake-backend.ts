@@ -23,6 +23,7 @@ import type {
   HarnessView,
   TranscriptionView,
   RelationName,
+  RelatedPages,
   RelationSummary,
   StandingApproval,
   AuditPage,
@@ -123,6 +124,8 @@ export interface FakeRelation {
   relationId: string;
   name: string;
   facts: ErasableFact[];
+  /** The mail addresses the user gave the person (ADR 0072), in lower case. */
+  addresses: string[];
 }
 
 export interface ApprovalTemplate {
@@ -165,6 +168,7 @@ export function createStore(): Store {
         relationId: "r-al",
         name: "Al",
         facts: [heldFact("rf-1", "Al plays chess.")],
+        addresses: [],
       },
       {
         relationId: "r-alice",
@@ -173,6 +177,7 @@ export function createStore(): Store {
           heldFact("rf-2", "Alice lives in Lisbon."),
           heldFact("rf-3", "Alice works at a bakery."),
         ],
+        addresses: [],
       },
     ],
     links: [
@@ -400,6 +405,22 @@ function heldFact(factId: string, statement: string): ErasableFact {
   };
 }
 
+/** The person and everyone linked to them, by name. */
+function linkedGroup(store: Store, person: FakeRelation): FakeRelation[] {
+  const ids = new Set([person.relationId]);
+  for (const link of store.links) {
+    if (ids.has(link.a)) ids.add(link.b);
+    if (ids.has(link.b)) ids.add(link.a);
+  }
+  return store.people.filter((p) => ids.has(p.relationId)).sort((x, y) => x.name.localeCompare(y.name));
+}
+
+/** The fake connects Gmail, so a person with an address has a search for their mail. */
+function mailQueryOf(store: Store, person: FakeRelation): string | undefined {
+  const addresses = linkedGroup(store, person).flatMap((p) => p.addresses).sort();
+  return addresses.length === 0 ? undefined : addresses.map((a) => `from:${a} OR to:${a}`).join(" OR ");
+}
+
 export function listRelations(store: Store): RelationSummary[] {
   const name = (id: string) =>
     store.people.find((person) => person.relationId === id)?.name ?? id;
@@ -409,6 +430,8 @@ export function listRelations(store: Store): RelationSummary[] {
       relationId: person.relationId,
       name: person.name,
       facts: person.facts.length,
+      addresses: [...person.addresses].sort(),
+      mailQuery: mailQueryOf(store, person),
       links: store.links
         .filter(
           (link) =>
@@ -425,6 +448,60 @@ export function listRelations(store: Store): RelationSummary[] {
         }),
     }));
 }
+
+const ADDRESS = /^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+
+/** Adds or removes a mail address of a person, by the rules of the backend (ADR 0072). */
+export function changeRelationAddress(
+  store: Store,
+  relationId: string,
+  raw: string,
+  add: boolean,
+): RelationResult<RelationSummary> {
+  const person = store.people.find((p) => p.relationId === relationId);
+  const address = raw.trim().toLowerCase();
+  const notFound = { status: 404, body: { code: "relation-not-found", description: undefined } } as const;
+  if (!person) return notFound;
+  if (add) {
+    if (!ADDRESS.test(address))
+      return { status: 400, body: { code: "invalid-address", description: "That is not a mail address the assistant can search for" } };
+    const holder = store.people.find((p) => p.addresses.includes(address));
+    if (holder && holder !== person)
+      return { status: 409, body: { code: "address-taken", description: `${holder.name} has this address. Remove it there first` } };
+    if (!holder) person.addresses.push(address);
+  } else {
+    if (!person.addresses.includes(address)) return { status: 404, body: { code: "address-not-held", description: undefined } };
+    person.addresses = person.addresses.filter((a) => a !== address);
+  }
+  return { status: 200, body: listRelations(store).find((r) => r.relationId === relationId)! };
+}
+
+/** The pages a fake mail is about: its sender's page when a person holds the address, and House hunting for a viewing. */
+export function relatedPages(store: Store, id: string): { status: number; body: RelatedPages | Problem } {
+  const mail = mailMessage(id, store);
+  if (!mail) return { status: 404, body: problem("mail-not-found") };
+  const address = (/<([^<>]+)>$/.exec(mail.from)?.[1] ?? mail.from).trim().toLowerCase();
+  const person = store.people.find((p) => p.addresses.includes(address));
+  const pages: RelatedPages["pages"] = [];
+  if (person) pages.push({ title: linkedGroup(store, person).map((p) => p.name).join(" · "), kind: "relation", reason: "SENDER" });
+  if (/viewing/i.test(mail.subject)) pages.push({ title: "House hunting", kind: "thread", reason: "TOPIC" });
+  return {
+    status: 200,
+    body: { pages, sender: { address: address.includes("@") ? address : undefined, relationId: person?.relationId, name: person?.name, unconfirmed: false } },
+  };
+}
+
+/** The fake Notebook view: Thread pages with the backend's mail search, the page of Al and Alice, and two pages "Bob". */
+export const NOTEBOOK = {
+  markdown: "# Notebook\n",
+  pages: [
+    { title: "House hunting", kind: "thread", markdown: "## House hunting\n\nYou view Kerkstraat 3 on Thursday.", mailQuery: '"House hunting"' },
+    { title: "Al · Alice", kind: "relation", markdown: "## Al · Alice\n\nAl plays chess. Alice lives in Lisbon.", mailQuery: null },
+    // A Relation and a Thread with the same title: the address names the kind.
+    { title: "Bob", kind: "relation", markdown: "## Bob\n\nBob rows on Sundays.", mailQuery: null },
+    { title: "Bob", kind: "thread", markdown: "## Bob\n\nYou plan Bob's visit in May.", mailQuery: '"Bob"' },
+  ],
+};
 
 function heldBy(store: Store, relationId: string): ErasableFact[] | undefined {
   const person = store.people.find((p) => p.relationId === relationId);
@@ -1040,12 +1117,12 @@ export function mailList(query: string, after?: string, store?: Store): MailList
         : query === "in:sent"
           ? "SENT"
           : folder?.[1];
+  // shortcut: a search is terms joined by OR; from:, to: and quotes are dropped from each term.
+  const terms = query.split(" OR ").map((term) => term.replace(/^(from|to):/, "").replaceAll('"', "").toLowerCase());
   const found = MAILBOX.filter((mail) =>
     wanted
       ? labelsOf(mail, store).includes(wanted)
-      : `${mail.subject} ${mail.from} ${mail.body}`
-          .toLowerCase()
-          .includes(query.toLowerCase()),
+      : terms.some((term) => `${mail.subject} ${mail.from} ${mail.to} ${mail.body}`.toLowerCase().includes(term)),
   );
   return {
     configured: true,
@@ -2172,7 +2249,7 @@ export function fakeBackend(): Plugin {
           url === "/assistant" || url === "/assistant/name" || url === "/modes";
         const mailMatch = /^\/mail(?:\/([^/?]+))?(?:\?(.*))?$/.exec(url);
         const mailAssistMatch =
-          /^\/mail\/([^/?]+)\/(assist|summary|verdict|proposal|archive|unarchive|draft|draft\/revision|discuss)$/.exec(
+          /^\/mail\/([^/?]+)\/(assist|summary|verdict|proposal|archive|unarchive|draft|draft\/revision|discuss|related-pages)$/.exec(
             url,
           );
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
@@ -2180,6 +2257,7 @@ export function fakeBackend(): Plugin {
         const isEraseEverythingRoute = url === "/personal-data/erase";
         const relationMatch =
           /^\/relations(?:\/([^/]+)\/(facts|erase|name))?$/.exec(url);
+        const addressMatch = /^\/relations\/([^/]+)\/addresses\/([^/]+)$/.exec(url);
         if (
           !isMessagesRoute &&
           !isSessionsRoute &&
@@ -2193,6 +2271,7 @@ export function fakeBackend(): Plugin {
           !mailAssistMatch &&
           !isFactsRoute &&
           !relationMatch &&
+          !addressMatch &&
           !isAssistantRoute &&
           !isEraseEverythingRoute
         ) {
@@ -2245,6 +2324,17 @@ export function fakeBackend(): Plugin {
           return;
         }
 
+        if (addressMatch && (method === "PUT" || method === "DELETE")) {
+          const result = changeRelationAddress(
+            store,
+            decodeURIComponent(addressMatch[1]!),
+            decodeURIComponent(addressMatch[2]!),
+            method === "PUT",
+          );
+          sendJson(res, result.status, result.body);
+          log({ method, path: url, status: result.status });
+          return;
+        }
         if (relationMatch) {
           const [, relationId, part] = relationMatch;
           if (!relationId && method === "GET") {
@@ -2300,11 +2390,7 @@ export function fakeBackend(): Plugin {
           return;
         }
         if (method === "GET" && isNotebookRoute) {
-          // The fake backend extracts no Facts, so its Notebook has no pages.
-          sendJson(res, 200, {
-            markdown:
-              "# Notebook\n\nNo pages yet. The assistant writes them from what you tell it.\n",
-          });
+          sendJson(res, 200, NOTEBOOK);
           log({ method, path: url, status: 200 });
           return;
         }
@@ -2376,6 +2462,8 @@ export function fakeBackend(): Plugin {
             setTimeout(() => answer(result()), MAIL_ASSIST_DELAY_MS);
           if (method === "GET" && part === "assist")
             answer({ status: 200, body: mailAssist(store, id) });
+          else if (method === "GET" && part === "related-pages")
+            answer(relatedPages(store, id));
           else if (method === "POST" && part === "summary")
             later(() => summarizeMail(store, id));
           else if (method === "POST" && part === "verdict")
