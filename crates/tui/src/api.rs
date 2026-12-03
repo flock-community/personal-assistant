@@ -1,6 +1,6 @@
-//! The HTTP contract of `contract/session.ws`. The leaf types, `Message` and the batch come from `pa-contract`, which
-//! Wirespec generates; `Session` and `ReplyEvent` are written out by hand until the emitter can say what the wire says
-//! (PER-178).
+//! The HTTP contract of `contract/session.ws`. The leaf types, `Message`, the Sessions and the batch come from
+//! `pa-contract`, which Wirespec generates; `ReplyEvent` is written out by hand until the emitter can say what the wire
+//! says (PER-178).
 
 use std::time::Duration;
 
@@ -28,40 +28,63 @@ pub use pa_contract::model::model_health::ModelHealth;
 pub use pa_contract::model::model_list::ModelList;
 use pa_contract::model::notebook::Notebook;
 use pa_contract::model::problem::Problem;
+#[cfg(test)]
 pub use pa_contract::model::role::Role as Sender;
 pub use pa_contract::model::send_messages::SendMessages;
 pub use pa_contract::model::send_messages_receipt::SendMessagesReceipt as Receipt;
+pub use pa_contract::model::session::Session;
+pub use pa_contract::model::session_summary::SessionSummary;
+#[cfg(test)]
 pub use pa_contract::model::user_message::UserMessage;
+pub use pa_contract::model::user_message_input::UserMessageInput;
 #[cfg(test)]
 pub use pa_contract::model::{
     assistant_message::AssistantMessage, instant::Instant, message_id::MessageId,
     recalled_fact::RecalledFact, session_id::SessionId,
 };
 
-/// A `Session`, or a `SessionSummary` when `messages` is empty.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Session {
-    pub session_id: String,
-    pub opened_at: String,
-    pub closed_at: Option<String>,
-    pub thread: Option<String>,
-    pub title: Option<String>,
-    #[serde(default)]
-    pub messages: Vec<Message>,
+/// What the Session list shows of a Session, whole or as `ListSessions` sums it up.
+pub trait Heading {
+    fn id(&self) -> &str;
+
+    fn is_open(&self) -> bool;
+
+    /// The Session title; until the first Extraction gives one, the Thread (or "Session") and the time it opened.
+    fn label(&self) -> String;
 }
 
-impl Session {
-    pub fn is_open(&self) -> bool {
+fn label(title: Option<&str>, thread: Option<&str>, opened_at: &str) -> String {
+    match title {
+        Some(title) => title.to_string(),
+        None => format!("{} {}", thread.unwrap_or("Session"), clock_of(opened_at)),
+    }
+}
+
+impl Heading for Session {
+    fn id(&self) -> &str {
+        &self.session_id.value
+    }
+
+    fn is_open(&self) -> bool {
         self.closed_at.is_none()
     }
 
-    /// The Session title; until the first Extraction gives one, the Thread (or "Session") and the time it opened.
-    pub fn label(&self) -> String {
-        match &self.title {
-            Some(title) => title.clone(),
-            None => format!("{} {}", self.thread.as_deref().unwrap_or("Session"), clock_of(&self.opened_at)),
-        }
+    fn label(&self) -> String {
+        label(self.title.as_deref(), self.thread.as_deref(), &self.opened_at.value)
+    }
+}
+
+impl Heading for SessionSummary {
+    fn id(&self) -> &str {
+        &self.session_id.value
+    }
+
+    fn is_open(&self) -> bool {
+        self.closed_at.is_none()
+    }
+
+    fn label(&self) -> String {
+        label(self.title.as_deref(), self.thread.as_deref(), &self.opened_at.value)
     }
 }
 
@@ -158,7 +181,7 @@ impl Backend {
         self.call(self.http.post(self.url(&["sessions"])?).json(&body)).await
     }
 
-    pub async fn sessions(&self) -> Result<Vec<Session>, String> {
+    pub async fn sessions(&self) -> Result<Vec<SessionSummary>, String> {
         self.call(self.http.get(self.url(&["sessions"])?)).await
     }
 
@@ -315,18 +338,24 @@ mod tests {
     }
 
     #[test]
-    fn a_summary_has_no_messages() {
-        let json = r#"[{"sessionId": "s-2", "openedAt": "x", "closedAt": "y", "thread": "Work", "title": "Pay rise"}]"#;
-        let list: Vec<Session> = serde_json::from_str(json).unwrap();
-        assert!(!list[0].is_open() && list[0].messages.is_empty());
-        assert_eq!(list[0].label(), "Pay rise");
+    fn the_session_list_reads_as_summaries() {
+        let json = r#"[{"sessionId": "s-2", "openedAt": "x", "closedAt": "y", "thread": "Work", "title": "Pay rise",
+            "lastActivityAt": "z"}]"#;
+        let list: Vec<SessionSummary> = serde_json::from_str(json).unwrap();
+        assert!(!list[0].is_open());
+        assert_eq!((list[0].id(), list[0].label()), ("s-2", "Pay rise".to_string()));
     }
 
     #[test]
     fn an_untitled_session_is_labelled_by_thread_and_time() {
-        let s = Session { thread: Some("Work".into()), opened_at: "x".into(), ..Default::default() };
+        let s = Session {
+            thread: Some("Work".into()),
+            opened_at: Instant { value: "x".into() },
+            ..Default::default()
+        };
         assert_eq!(s.label(), "Work x");
-        assert_eq!(Session { opened_at: "x".into(), ..Default::default() }.label(), "Session x");
+        let summary = SessionSummary { opened_at: Instant { value: "x".into() }, ..Default::default() };
+        assert_eq!(summary.label(), "Session x");
     }
 
     #[test]
@@ -334,20 +363,18 @@ mod tests {
         let batch = SendMessages {
             session_id: Some(SessionId { value: "s-1".into() }),
             client_group_ref: None,
-            messages: vec![UserMessage {
-                role: Sender::USER,
+            messages: vec![UserMessageInput {
                 message_id: MessageId { value: "m".into() },
                 authored_at: Instant { value: "t".into() },
                 text: "hi".into(),
                 mode: None,
                 attachments: None,
-                interrupted: None,
             }],
         };
         assert_eq!(
             serde_json::to_value(&batch).unwrap(),
             serde_json::json!({"sessionId": "s-1", "clientGroupRef": null, "messages": [
-                {"role": "USER", "messageId": "m", "authoredAt": "t", "text": "hi", "mode": null, "attachments": null, "interrupted": null}
+                {"messageId": "m", "authoredAt": "t", "text": "hi", "mode": null, "attachments": null}
             ]})
         );
     }
