@@ -4,8 +4,11 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local};
 use reqwest::{Client, Response, Url};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
+use pa_contract::model::approval_request::ApprovalRequest;
 use pa_contract::model::assistant_name::AssistantName;
 pub use pa_contract::model::audit_export::AuditExport;
 pub use pa_contract::model::audit_page::AuditPage;
@@ -89,12 +92,17 @@ impl Heading for SessionSummary {
     }
 }
 
-/// A frame the client cannot read is skipped: the stored reply still arrives with the next poll. So is a reply the
-/// user stopped, as before the client knew CANCELLED.
+/// A frame the client cannot read is skipped, as the stream is a view: what is stored arrives with the next poll. So
+/// is a reply the user stopped, as before the client knew CANCELLED. The client shows no Approval card, so a request
+/// it cannot read is left out rather than costing it the event.
 pub fn parse_reply_event(frame: &str) -> Option<ReplyEvent> {
-    serde_json::from_str(frame)
-        .ok()
-        .filter(|event: &ReplyEvent| event.failure != Some(FailureReason::CANCELLED))
+    let mut event: Value = serde_json::from_str(frame).ok()?;
+    if let Some(approval) = event.get_mut("approval")
+        && ApprovalRequest::deserialize(&*approval).is_err()
+    {
+        *approval = Value::Null;
+    }
+    ReplyEvent::deserialize(event).ok().filter(|event| event.failure != Some(FailureReason::CANCELLED))
 }
 
 /// HH:MM on this machine's clock; what the backend sent when it is not RFC 3339.
@@ -348,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_that_asks_for_an_approval_parses_and_one_with_half_a_request_does_not() {
+    fn a_frame_that_asks_for_an_approval_parses_and_a_request_the_client_cannot_read_is_left_out() {
         let frame = r#"{"kind": "APPROVAL_NEEDED", "sessionId": "s", "answers": ["m"], "text": "",
             "stats": {"promptTokens": 0, "completionTokens": 0, "window": 0, "tokensPerSecond": 0.0},
             "approval": {"approvalId": "a1", "group": "a1", "sessionId": "s", "connector": "gmail",
@@ -360,7 +368,8 @@ mod tests {
         let half = r#"{"kind": "APPROVAL_NEEDED", "sessionId": "s", "answers": ["m"], "text": "",
             "stats": {"promptTokens": 0, "completionTokens": 0, "window": 0, "tokensPerSecond": 0.0},
             "approval": {"approvalId": "a1", "tool": "search_messages"}}"#;
-        assert_eq!(parse_reply_event(half), None);
+        let event = parse_reply_event(half).unwrap();
+        assert_eq!((event.kind, event.approval), (ReplyEventKind::APPROVALNEEDED, None));
     }
 
     const STATS: &str =

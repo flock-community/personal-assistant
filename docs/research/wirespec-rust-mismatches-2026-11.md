@@ -507,9 +507,9 @@ Fixed in PR #252:
     is a setting, so "not a setting" is no longer answered over HTTP.
 - The ReplyStream event goes through the generated `ReplyEvent` on both Rust sides. The backend (`stream.rs`) writes
   an absent approval, failure and shortfall as null (issue 2); the web client reads null as left out. The terminal
-  client reads strictly (issue 5): an event of a kind or failure reason it does not know, or with an approval the
-  generated type cannot read, is skipped, and the stored reply arrives with the next poll. It skips a CANCELLED
-  reply too, as it did before it knew the reason.
+  client reads strictly (issue 5): an event of a kind or failure reason it does not know is skipped, and what is
+  stored arrives with the next poll. It skips a CANCELLED reply too, as it did before it knew the reason, and leaves
+  out an approval it cannot read, as it shows no Approval card.
 - These stay hand-written:
   - the WebSocket of the ReplyStream on both sides, as a channel has no path (issue 9);
   - the query parameters of GetCalendar and ListMail, which are not models (issues 7 and 13);
