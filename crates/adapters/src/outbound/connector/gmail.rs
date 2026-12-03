@@ -43,6 +43,54 @@ fn tool(
     }
 }
 
+/// The tools of Gmail, as this adapter declares them. The demo mailbox (ADR 0073) offers the same ones.
+pub(crate) fn tools() -> Vec<ConnectorTool> {
+    vec![
+        tool(
+            "search_messages",
+            "Search the user's Gmail with Gmail search syntax. Returns id, from, subject, date and snippet per hit.",
+            r#"{"type":"object","properties":{"query":{"type":"string","description":"Gmail search query, for example: from:anna newer_than:7d"},"max_results":{"type":"integer","description":"Number of hits, 1 to 25. Default 10."}},"required":["query"]}"#,
+            ToolKind::Lookup,
+            &LOOKUP,
+        ),
+        tool(
+            "get_message",
+            "Read one Gmail message by id. Returns its headers and plain-text body.",
+            r#"{"type":"object","properties":{"id":{"type":"string","description":"Message id from search_messages"}},"required":["id"]}"#,
+            ToolKind::Lookup,
+            &LOOKUP,
+        ),
+        tool(
+            "list_labels",
+            "List the user's Gmail labels. Returns id, name and type (system or user) per label.",
+            r#"{"type":"object","properties":{}}"#,
+            ToolKind::Lookup,
+            &LOOKUP,
+        ),
+        tool(
+            "modify_labels",
+            "Apply and remove existing Gmail labels on one message, by label name. User labels, STARRED, IMPORTANT and UNREAD are allowed. Cannot create labels, archive or delete.",
+            r#"{"type":"object","properties":{"message_id":{"type":"string","description":"Message id from search_messages"},"add":{"type":"array","items":{"type":"string"},"description":"Names of labels to apply, at most 5"},"remove":{"type":"array","items":{"type":"string"},"description":"Names of labels to remove, at most 5"}},"required":["message_id"]}"#,
+            ToolKind::OutwardAct,
+            &OUTWARD_ACT,
+        ),
+        tool(
+            "archive_message",
+            "Archive one Gmail message: remove it from the inbox. It stays in All Mail. Changes nothing else.",
+            r#"{"type":"object","properties":{"message_id":{"type":"string","description":"Message id from search_messages"}},"required":["message_id"]}"#,
+            ToolKind::OutwardAct,
+            &OUTWARD_ACT,
+        ),
+        tool(
+            "unarchive_message",
+            "Move one archived Gmail message back to the inbox. Changes nothing else.",
+            r#"{"type":"object","properties":{"message_id":{"type":"string","description":"Message id from search_messages"}},"required":["message_id"]}"#,
+            ToolKind::OutwardAct,
+            &OUTWARD_ACT,
+        ),
+    ]
+}
+
 #[async_trait]
 impl Connector for GmailConnector {
     fn name(&self) -> &str {
@@ -50,50 +98,7 @@ impl Connector for GmailConnector {
     }
 
     fn tools(&self) -> Vec<ConnectorTool> {
-        vec![
-            tool(
-                "search_messages",
-                "Search the user's Gmail with Gmail search syntax. Returns id, from, subject, date and snippet per hit.",
-                r#"{"type":"object","properties":{"query":{"type":"string","description":"Gmail search query, for example: from:anna newer_than:7d"},"max_results":{"type":"integer","description":"Number of hits, 1 to 25. Default 10."}},"required":["query"]}"#,
-                ToolKind::Lookup,
-                &LOOKUP,
-            ),
-            tool(
-                "get_message",
-                "Read one Gmail message by id. Returns its headers and plain-text body.",
-                r#"{"type":"object","properties":{"id":{"type":"string","description":"Message id from search_messages"}},"required":["id"]}"#,
-                ToolKind::Lookup,
-                &LOOKUP,
-            ),
-            tool(
-                "list_labels",
-                "List the user's Gmail labels. Returns id, name and type (system or user) per label.",
-                r#"{"type":"object","properties":{}}"#,
-                ToolKind::Lookup,
-                &LOOKUP,
-            ),
-            tool(
-                "modify_labels",
-                "Apply and remove existing Gmail labels on one message, by label name. User labels, STARRED, IMPORTANT and UNREAD are allowed. Cannot create labels, archive or delete.",
-                r#"{"type":"object","properties":{"message_id":{"type":"string","description":"Message id from search_messages"},"add":{"type":"array","items":{"type":"string"},"description":"Names of labels to apply, at most 5"},"remove":{"type":"array","items":{"type":"string"},"description":"Names of labels to remove, at most 5"}},"required":["message_id"]}"#,
-                ToolKind::OutwardAct,
-                &OUTWARD_ACT,
-            ),
-            tool(
-                "archive_message",
-                "Archive one Gmail message: remove it from the inbox. It stays in All Mail. Changes nothing else.",
-                r#"{"type":"object","properties":{"message_id":{"type":"string","description":"Message id from search_messages"}},"required":["message_id"]}"#,
-                ToolKind::OutwardAct,
-                &OUTWARD_ACT,
-            ),
-            tool(
-                "unarchive_message",
-                "Move one archived Gmail message back to the inbox. Changes nothing else.",
-                r#"{"type":"object","properties":{"message_id":{"type":"string","description":"Message id from search_messages"}},"required":["message_id"]}"#,
-                ToolKind::OutwardAct,
-                &OUTWARD_ACT,
-            ),
-        ]
+        tools()
     }
 
     async fn call(&self, tool: &str, arguments: &str) -> Result<String, ConnectorError> {

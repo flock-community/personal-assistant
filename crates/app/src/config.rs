@@ -34,6 +34,23 @@ pub struct Config {
     pub connectors: ConnectorsConfig,
     pub vault: VaultConfig,
     pub attachments: AttachmentsConfig,
+    pub demo: DemoConfig,
+}
+
+/// Demo mode (ADR 0073): real inference over fixture data. Gmail, the calendar and the Todoist Extension answer from the
+/// files in `fixtures`; the database, the Notebook and a copy of the fixture Vault are kept in `folder`. Off by default.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct DemoConfig {
+    pub enabled: bool,
+    pub fixtures: PathBuf,
+    pub folder: PathBuf,
+}
+
+impl Default for DemoConfig {
+    fn default() -> Self {
+        Self { enabled: false, fixtures: "demo".into(), folder: ".demo".into() }
+    }
 }
 
 /// Attachments (ADR 0059): whether the chat model takes images and videos, and the limits of what the user sends.
@@ -635,8 +652,33 @@ impl Config {
         if let Some(path) = environment.var("PA_VAULT_PATH") {
             self.vault.path = path;
         }
+        if let Some(enabled) = environment.var("PA_DEMO") {
+            self.demo.enabled = enabled == "true";
+        }
         self.calendar.ics_url = environment.var("CALENDAR_ICS_URL").unwrap_or_default();
+        *self = self.with_demo();
         Ok(())
+    }
+
+    /// In demo mode (ADR 0073), this configuration with every place that can hold the user's data moved into the demo
+    /// folder: the database (plain), the Notebook and the Vault. The calendar address and speech to text are switched
+    /// off. Set after the environment overrides, so no `PA_DB_PATH`, `NOTEBOOK_PATH` or `PA_VAULT_PATH` reaches past
+    /// it. Out of demo mode, the configuration as it is.
+    pub fn with_demo(&self) -> Config {
+        let mut config = self.clone();
+        if !config.demo.enabled {
+            return config;
+        }
+        // The Vault takes an absolute path only; the folder is relative to the directory the backend runs in.
+        let folder = std::path::absolute(&config.demo.folder).unwrap_or_else(|_| config.demo.folder.clone());
+        config.database.path = folder.join("demo.db");
+        config.database.encryption = Encryption::Off;
+        config.database.key_file = String::new();
+        config.notebook.path = folder.join("notebook").display().to_string();
+        config.vault.path = folder.join("vault").display().to_string();
+        config.calendar.ics_url = String::new();
+        config.transcription.base_url = String::new();
+        config
     }
 
     /// The model server, with its API key from the environment so the key never lands in a file.
@@ -677,7 +719,8 @@ impl Config {
         environment: &dyn Environment,
     ) -> anyhow::Result<Option<std::collections::HashMap<String, String>>> {
         let gmail = &self.connectors.gmail;
-        if !gmail.enabled {
+        // In demo mode the demo mailbox takes its place: no process, no credentials (ADR 0073).
+        if !gmail.enabled || self.demo.enabled {
             return Ok(None);
         }
         let program = gmail.program();
@@ -884,7 +927,9 @@ impl Config {
     /// Whether each secret is set, and where it comes from. Only presence is read here: no value leaves this function,
     /// and the database key is never read for it.
     pub fn secrets(&self, environment: &dyn Environment) -> Vec<SecretStatus> {
+        let demo = self.demo.enabled;
         let set = |name: &str| environment.var(name).is_some();
+        let demo_source = |file: &str| format!("demo mode: {}", self.demo.fixtures.join(file).display());
         let model_key = if self.inference.engine == "omlx" { "OMLX_API_KEY" } else { "LLAMA_API_KEY" };
         let mut secrets = vec![
             SecretStatus {
@@ -894,8 +939,8 @@ impl Config {
             },
             SecretStatus {
                 name: "Calendar address".into(),
-                source: "CALENDAR_ICS_URL".into(),
-                set: !self.calendar.ics_url.is_empty(),
+                source: if demo { demo_source("calendar.json") } else { "CALENDAR_ICS_URL".into() },
+                set: demo || !self.calendar.ics_url.is_empty(),
             },
         ];
         secrets.extend(GMAIL_CREDENTIALS.map(|name| {
@@ -906,8 +951,8 @@ impl Config {
                     _ => "Gmail refresh token",
                 }
                 .into(),
-                source: name.into(),
-                set: set(name),
+                source: if demo { demo_source("mail.json") } else { name.into() },
+                set: demo || set(name),
             }
         }));
         let (source, encrypted) = match self.database.encryption {

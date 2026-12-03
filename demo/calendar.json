@@ -1,0 +1,21 @@
+{
+  "events": [
+    { "day": -1, "start": "14:00", "minutes": 60, "title": "Sprint planning", "location": "Harbour Labs, room 2" },
+    { "day": 0, "start": "09:30", "minutes": 15, "title": "Standup", "location": "Online" },
+    { "day": 0, "start": "11:00", "minutes": 60, "title": "Pair with Tom on the date picker", "location": "Online" },
+    { "day": 0, "start": "18:30", "minutes": 60, "title": "Run: 8 km easy" },
+    { "day": 1, "start": "08:00", "minutes": 240, "title": "Onderhoud cv-ketel (monteur)", "location": "Thuis" },
+    { "day": 1, "start": "09:30", "minutes": 15, "title": "Standup", "location": "Online" },
+    { "day": 1, "start": "15:00", "minutes": 45, "title": "Call with Priya: meetup logistics", "location": "Online" },
+    { "day": 2, "start": "09:30", "minutes": 15, "title": "Standup", "location": "Online" },
+    { "day": 2, "start": "13:00", "minutes": 90, "title": "Client review: onboarding flow", "location": "Harbour Labs, room 1" },
+    { "day": 2, "start": "19:00", "minutes": 150, "title": "Utrecht Design Meetup: my talk", "location": "De Werkplaats, Utrecht" },
+    { "day": 3, "start": "12:30", "minutes": 60, "title": "Team lunch", "location": "Café Oost" },
+    { "day": 4, "title": "Anouk's birthday" },
+    { "day": 4, "start": "19:00", "minutes": 180, "title": "Dinner at Anouk's", "location": "Amersfoort" },
+    { "day": 5, "start": "10:00", "minutes": 90, "title": "Long run: 14 km" },
+    { "day": 6, "start": "09:30", "minutes": 15, "title": "Standup", "location": "Online" },
+    { "day": 8, "start": "20:00", "minutes": 120, "title": "Book club: Piranesi", "location": "Mo's place" },
+    { "day": 10, "start": "08:30", "minutes": 30, "title": "Dentist: check-up", "location": "Tandartspraktijk De Linde" }
+  ]
+}

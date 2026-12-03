@@ -12,6 +12,7 @@ use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
 use pa_adapters::outbound::calendar::{HttpGet, IcsCalendar};
 use pa_adapters::outbound::connector::{ConnectorProcess, GmailConnector, WebSearchConnector};
+use pa_adapters::outbound::demo::{self, Demo};
 use pa_adapters::outbound::documents::DocumentText;
 use pa_adapters::outbound::model::{EstimatedTokenCounter, ModelServerGateway};
 use pa_adapters::outbound::notebook::NotebookDirectory;
@@ -39,6 +40,13 @@ pub struct App {
 
 /// Wires every port to its adapter and builds the router: the JSON API, the reply stream and the pages.
 pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Result<App> {
+    // Demo mode keeps every path that can hold the user's data in the demo folder, whoever built the configuration.
+    let configured = &configured.with_demo();
+    if configured.demo.enabled {
+        tracing::info!(folder = %configured.demo.folder.display(), "demo mode: fixture mail, calendar and tasks");
+        demo::prepare_folder(&configured.demo.fixtures, &configured.demo.folder)
+            .map_err(anyhow::Error::msg)?;
+    }
     let store = open_store(configured, environment)
         .with_context(|| format!("opening the database at {}", configured.database.path.display()))?;
     let defaults = configured.harness()?;
@@ -49,13 +57,28 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         Arc::new(ModelServerGateway::new(config.model_server(environment)?, Arc::new(store.clone()))?);
     let streams = Arc::new(ReplyStreamHub::default());
     let settings = config.settings()?;
-    let calendar: Arc<dyn Calendar> = Arc::new(IcsCalendar::new(
-        &config.calendar.ics_url,
-        settings.place.zone,
-        Arc::new(
-            HttpGet::new(&config.calendar.ics_url, Arc::new(store.clone())).map_err(anyhow::Error::msg)?,
+    let demo = match config.demo.enabled {
+        true => Some(
+            Demo::load(&config.demo.fixtures, settings.place.zone, chrono::Utc::now())
+                .map_err(anyhow::Error::msg)?,
         ),
-    )?);
+        false => None,
+    };
+    let (demo_mailbox, demo_calendar, demo_tasks) = match demo {
+        Some(Demo { mailbox, calendar, tasks }) => (Some(mailbox), Some(calendar), Some(tasks)),
+        None => (None, None, None),
+    };
+    let calendar: Arc<dyn Calendar> = match demo_calendar {
+        Some(calendar) => Arc::new(calendar),
+        None => Arc::new(IcsCalendar::new(
+            &config.calendar.ics_url,
+            settings.place.zone,
+            Arc::new(
+                HttpGet::new(&config.calendar.ics_url, Arc::new(store.clone()))
+                    .map_err(anyhow::Error::msg)?,
+            ),
+        )?),
+    };
     let (transcriber, speech): (Arc<dyn Transcriber>, Arc<dyn SpeechServer>) =
         match (config.transcription.base_url.trim(), config.speech_models_dir(environment)) {
             ("", _) | (_, None) => (Arc::new(NoTranscriber), Arc::new(NoSpeechServer)),
@@ -81,7 +104,9 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
             }
         };
     let mut connectors: Vec<Arc<dyn Connector>> = Vec::new();
-    if let Some(variables) = config.gmail_environment(environment)? {
+    if let Some(mailbox) = demo_mailbox.filter(|_| config.connectors.gmail.enabled) {
+        connectors.push(Arc::new(mailbox));
+    } else if let Some(variables) = config.gmail_environment(environment)? {
         let command = config.connectors.gmail.program().canonicalize()?.to_string_lossy().to_string();
         let process = ConnectorProcess::new(vec![command], variables, std::time::Duration::from_secs(30));
         connectors.push(Arc::new(GmailConnector::new(process)));
@@ -102,7 +127,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     let vault = VaultDirectory::new(notebook_path, environment.var("HOME").map(Into::into));
     let blocked: Arc<dyn BlockedCallLog> = Arc::new(store.clone());
     let extension_storage: Arc<dyn ExtensionStore> = Arc::new(store.clone());
-    let task_extensions = extensions::registered(config, &extension_storage, &blocked)?;
+    let task_extensions = extensions::registered(config, &extension_storage, &blocked, demo_tasks)?;
     let ports = Ports {
         sessions: Arc::new(store.clone()),
         session_states: Arc::new(store.clone()),

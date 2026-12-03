@@ -57,9 +57,22 @@ make dev          # the model server (or a running one, left running), the dev b
 make backend      # only the dev backend, after `make serve`
 make tui          # the terminal client against the dev backend
 make assistant    # your own assistant: release build on :18080, encrypted database
+make demo         # demo mode: real inference over fixture mail, calendar, tasks and notes; backend :8095, client :5173
 ```
 
 The dev backend keeps its database in `dev.db` and its Notebook in `dev-notebook/` (`DEV_NOTEBOOK_PATH`), both git-ignored, so test conversations never mix with yours.
+
+### 🎬 Demo mode
+
+`make demo` shows the assistant without your data ([ADR-0073](docs/adr/0073-a-demo-mode-runs-real-inference-over-fixture-mail-calendar-tasks-and-notes.md)). The model and web search are real. Gmail, the calendar and Todoist answer from `demo/mail.json`, `demo/calendar.json` and `demo/tasks.json`, and the Vault is a copy of `demo/vault/`. The database, the Notebook and the Vault copy are kept in `.demo/`; `make demo-reset` deletes them. Mail archived and tasks changed in the demo are kept until the backend stops. To show the Linked Tasks, turn on Todoist Tasks on the Features page and keep its projects. `demo/demo.toml` is the demo's configuration; `make demo-backend` runs only the backend.
+
+To run the demo on another machine, such as a desktop with a fast GPU, start `make demo` there and forward the client's port from the machine with the browser:
+
+```
+ssh -L 5173:127.0.0.1:5173 <desktop>
+```
+
+Then open `http://localhost:5173`.
 
 ### 🗣️ Your own assistant
 

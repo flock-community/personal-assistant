@@ -6,5 +6,6 @@ mod process;
 mod web_search;
 
 pub use gmail::GmailConnector;
+pub(crate) use gmail::tools as gmail_tools;
 pub use process::ConnectorProcess;
 pub use web_search::WebSearchConnector;

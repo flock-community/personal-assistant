@@ -151,7 +151,7 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: generate-rust wire-samples whisper searxng android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+.PHONY: generate-rust wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
         desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli stack
 
 help: ## Show this help
@@ -388,6 +388,44 @@ backend: ## Run the dev backend on :8090 with dev.db, against the model server
 	export NOTEBOOK_PATH="$${DEV_NOTEBOOK_PATH:-dev-notebook}"; \
 	cargo build --bin connector-gmail; \
 	$(BACKEND_ENV) cargo run --bin personal-assistant
+
+# Demo mode (ADR 0073): the backend with real inference over the fixture data in demo/, on DEMO_PORT, and the client on
+# :5173 against it. Mail, the calendar and Todoist answer from demo/*.json; nothing reaches Google or Todoist and no
+# secret is read (.env is loaded for the model server's API key only; demo mode ignores the rest). Web search is real:
+# SearXNG is started as for `make assistant`. The database, the Notebook and a copy of demo/vault are kept in .demo/;
+# `make demo-reset` starts again. Everything listens on loopback: from another machine, forward the client's port, e.g.
+# `ssh -L 5173:127.0.0.1:5173 <this machine>`, and open http://localhost:5173.
+DEMO_PORT ?= 8095
+
+demo: choose client/node_modules ## Run the model server (or use a running one), the demo backend (:8095) and the client (:5173)
+	@trap 'kill 0' EXIT; \
+	pids=""; \
+	if $(MODEL_LISTENING); then \
+	  echo "==> a model server listens on :$(MODEL_PORT); using it, and leaving it running afterwards"; \
+	else \
+	  (make serve) & pids=$$!; \
+	fi; \
+	(echo "==> the demo backend starts when the model server answers on :$(MODEL_PORT)"; \
+	 until $(MODEL_UP); do sleep 2; done; \
+	 $(MAKE) --no-print-directory demo-backend) & pids="$$pids $$!"; \
+	(cd client && BACKEND_URL=http://127.0.0.1:$(DEMO_PORT) npm run dev) & pids="$$pids $$!"; \
+	while :; do \
+	  for p in $$pids; do kill -0 $$p 2>/dev/null || { echo "a demo process stopped -- stopping the others"; exit 1; }; done; \
+	  sleep 1; \
+	done
+
+demo-backend: ## Run only the demo backend on :8095 (fixture mail, calendar, tasks and vault), after `make serve`
+	@$(if $(filter omlx,$(ENGINE)),[ -f $(CHOICE_FILE) ] || { echo "no model chosen -- run 'make serve' first"; exit 1; };) \
+	set -a; [ -f .env ] && . ./.env; set +a; \
+	if $(RUNTIME) info >/dev/null 2>&1; then \
+	  $(COMPOSE) up -d --wait searxng || echo "warning: SearXNG did not start, so web search fails until 'make searxng' works"; \
+	else \
+	  echo "note: $(RUNTIME) is not running, so web search fails in the demo. Start it, then 'make searxng'."; \
+	fi; \
+	$(BACKEND_ENV) PA_CONFIG=demo/demo.toml PA_DEMO=true PA_PORT=$(DEMO_PORT) cargo run --bin personal-assistant
+
+demo-reset: ## Delete the demo's database, Notebook and Vault copy (.demo/), so the next demo starts from the fixtures
+	rm -rf .demo
 
 # ADR 0056: speech to text for the voice notes of the Android app, by whisper.cpp's whisper-server on loopback. The
 # backend starts and stops one itself (ADR 0068), installed from the client's Settings; this target runs one in a

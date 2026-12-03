@@ -1,0 +1,113 @@
+{
+  "me": "Sam de Vries <sam@devries.example>",
+  "labels": ["Work", "Home", "Family", "Travel"],
+  "messages": [
+    {
+      "id": "demo-mail-01",
+      "hours_ago": 0.5,
+      "from": "Jules Bakker <jules@harbourlabs.example>",
+      "subject": "Onboarding flow: feedback from the client",
+      "body": "Hi Sam,\n\nThe client went through the new onboarding flow this morning. They like the three-step version a lot, but they want the permissions screen moved to after the first booking, not before it. Their reasoning: people drop off when they are asked for location before they see any value.\n\nCould you send a revised version before Thursday's review? Wireframes are fine, no need for full visuals yet.\n\nAlso: Priya asked whether the empty states are final. I said no.\n\nThanks!\nJules",
+      "labels": ["UNREAD", "IMPORTANT", "Work"]
+    },
+    {
+      "id": "demo-mail-02",
+      "hours_ago": 3,
+      "from": "Anouk de Vries <anouk@devries.example>",
+      "subject": "Zaterdag!",
+      "body": "Hoi Sam,\n\nVoor zaterdag: we eten om 19:00 bij mij, mama en papa komen ook. Neem jij het toetje mee? Niks met noten, Daan is er weer allergisch voor.\n\nEn nee, ik wil echt geen cadeau. (Oké, misschien een boek.)\n\nXx Anouk",
+      "labels": ["UNREAD", "Family"]
+    },
+    {
+      "id": "demo-mail-03",
+      "hours_ago": 7,
+      "from": "Woonstichting Lindehof <onderhoud@lindehof.example>",
+      "subject": "Onderhoud cv-ketel: afspraak bevestigd",
+      "body": "Beste heer De Vries,\n\nHierbij bevestigen wij de afspraak voor het jaarlijkse onderhoud van uw cv-ketel. De monteur komt tussen 08:00 en 12:00 uur.\n\nWilt u zorgen dat de ruimte rond de ketel vrij is en dat iemand thuis is om de monteur binnen te laten? Kunt u niet, laat het ons dan minimaal 24 uur van tevoren weten.\n\nMet vriendelijke groet,\nAfdeling Onderhoud\nWoonstichting Lindehof",
+      "labels": ["Home"]
+    },
+    {
+      "id": "demo-mail-04",
+      "hours_ago": 20,
+      "from": "Priya Raman <priya@harbourlabs.example>",
+      "subject": "Meetup talk: slot confirmed",
+      "body": "Hey Sam,\n\nGood news: your talk \"Design systems that survive the second product\" is confirmed for the Utrecht Design Meetup. You have 25 minutes plus 5 for questions. The venue has an HDMI and a USB-C adapter.\n\nCould you send me a two-line bio and a photo by Wednesday so we can put it on the event page?\n\nCheers,\nPriya",
+      "labels": ["Work"]
+    },
+    {
+      "id": "demo-mail-05",
+      "hours_ago": 26,
+      "from": "SkyLark Travel <bookings@skylark.example>",
+      "subject": "Booking confirmed: Amsterdam to Lisbon",
+      "body": "Dear Sam de Vries,\n\nYour booking is confirmed.\n\nBooking reference: SLK4Q7\nOutbound: Amsterdam (AMS) to Lisbon (LIS), Friday 16 April, departs 07:25, arrives 09:40\nReturn: Lisbon (LIS) to Amsterdam (AMS), Monday 19 April, departs 18:10, arrives 22:20\nPassengers: 2\n\nOnline check-in opens 48 hours before departure.\n\nSkyLark Travel",
+      "labels": ["Travel"]
+    },
+    {
+      "id": "demo-mail-06",
+      "hours_ago": 30,
+      "from": "Mo Haddad <mo@haddad.example>",
+      "subject": "Book club: next pick",
+      "body": "Hi all,\n\nWe finished \"The Overstory\" (finally). For January I propose \"Piranesi\". It's short, so even Sam has no excuse this time ;)\n\nSame place, second Tuesday of the month. Reply if you can't make it.\n\nMo",
+      "labels": []
+    },
+    {
+      "id": "demo-mail-07",
+      "hours_ago": 34,
+      "from": "Parcel Service <notice@parcel-delivery-notice.example>",
+      "subject": "Your parcel could not be delivered",
+      "body": "Dear customer,\n\nWe tried to deliver your parcel today but nobody was home. To arrange a new delivery, confirm your address and pay the redelivery fee of EUR 1.99 within 24 hours:\n\nhttps://parcel-delivery-notice.example/redeliver\n\nIf you do not respond, the parcel will be returned to the sender.",
+      "labels": ["UNREAD"],
+      "dmarc": "fail"
+    },
+    {
+      "id": "demo-mail-08",
+      "hours_ago": 50,
+      "from": "Tandartspraktijk De Linde <balie@tandarts-delinde.example>",
+      "subject": "Herinnering: controle",
+      "body": "Beste Sam,\n\nHet is weer tijd voor uw halfjaarlijkse controle. U kunt een afspraak maken via de telefoon of door op deze mail te reageren. Wij zijn bereikbaar op werkdagen van 08:30 tot 17:00.\n\nMet vriendelijke groet,\nTandartspraktijk De Linde",
+      "labels": []
+    },
+    {
+      "id": "demo-mail-09",
+      "hours_ago": 54,
+      "from": "Jules Bakker <jules@harbourlabs.example>",
+      "subject": "Re: Sprint planning",
+      "body": "Agreed on all points. Let's keep the booking history out of this sprint and do it properly next one. I'll update the board.\n\nOne more thing: can you pair with Tom on the date picker? He is stuck on the accessibility side of it.\n\nJ.",
+      "labels": ["Work"]
+    },
+    {
+      "id": "demo-mail-10",
+      "hours_ago": 75,
+      "from": "Utrecht Running Club <info@utrechtrunning.example>",
+      "subject": "Half marathon: training group starts in January",
+      "body": "Hi runners,\n\nThe training group for the spring half marathon starts on the first Saturday of January. We meet at 09:00 at the park entrance. The schedule builds up from 8 km to 21 km over twelve weeks.\n\nSign up via the club page before 20 December.\n\nSee you on the road!",
+      "labels": []
+    },
+    {
+      "id": "demo-mail-11",
+      "hours_ago": 98,
+      "from": "Anouk de Vries <anouk@devries.example>",
+      "subject": "Foto's van het weekend",
+      "body": "Hier zijn de foto's van de wandeling! Die met de hond in de modder is mijn favoriet.\n\nPS mama vroeg of je kerst bij hen of bij ons wilt vieren. Laat je het haar weten?",
+      "labels": ["Family"]
+    },
+    {
+      "id": "demo-mail-12",
+      "hours_ago": 120,
+      "from": "Design Weekly <hello@designweekly.example>",
+      "subject": "This week: tokens, theming and the end of the hamburger menu",
+      "body": "In this issue: why design tokens are not a design system, a case study on theming for dark mode, and five apps that dropped the hamburger menu and what happened next.\n\nRead online at designweekly.example.",
+      "labels": [],
+      "archived": true
+    },
+    {
+      "id": "demo-mail-13",
+      "hours_ago": 140,
+      "from": "Priya Raman <priya@harbourlabs.example>",
+      "subject": "Team lunch",
+      "body": "Team lunch is moved to Friday this week, same place. Tom is bringing the cake for his last week before parental leave.",
+      "labels": ["Work"],
+      "archived": true
+    }
+  ]
+}

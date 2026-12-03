@@ -159,6 +159,8 @@ fn only_the_outbound_port_calls_a_connector_which_is_how_every_call_gets_its_app
         root.join("crates/application/src/service/mail.rs"),
         root.join("crates/application/src/testing.rs"),
         root.join("crates/adapters/src/outbound/connector"),
+        // The demo mailbox is a Connector adapter itself; only its own tests call it (ADR 0073).
+        root.join("crates/adapters/src/outbound/demo/mail.rs"),
     ];
     let found: Vec<String> = all_sources()
         .into_iter()
@@ -222,6 +224,8 @@ fn only_the_connector_adapters_and_the_wiring_name_them_so_the_application_reach
         &[
             "crates/adapters/src/outbound/connector",
             "crates/adapters/src/outbound/connector.rs",
+            // The demo mailbox offers the Gmail adapter's tool list (ADR 0073).
+            "crates/adapters/src/outbound/demo/mail.rs",
             "crates/app/src/lib.rs",
         ],
     );
@@ -281,6 +285,8 @@ fn only_the_sync_service_reads_from_a_task_extension() {
         "crates/application/src/service.rs",
         "crates/application/src/testing.rs",
         "crates/extension-todoist/src",
+        // The demo task manager is an Extension in Todoist's place (ADR 0073).
+        "crates/adapters/src/outbound/demo/tasks.rs",
         "crates/app/src/extensions.rs",
     ]
     .map(|path| root.join(path));
