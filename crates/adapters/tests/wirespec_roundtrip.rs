@@ -1,4 +1,4 @@
-//! The wire JSON this backend really sends and accepts, read into the types Wirespec 0.23.12 generates for Rust and
+//! The wire JSON this backend really sends and accepts, read into the types Wirespec 0.24.0 generates for Rust and
 //! written back (docs/research/wirespec-rust-mismatches-2026-11.md). The samples in `fixtures/wire/samples.json` were
 //! captured from the `http_api` harness with `PA_WIRE_CAPTURE`. Each table pins what a generated type does to the
 //! wire today: a table that stops matching means the emitter, the contract or the backend changed.
