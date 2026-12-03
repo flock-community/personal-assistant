@@ -1265,6 +1265,7 @@ mod tests {
     use super::*;
     use crate::api::{
         AssistantMessage, Instant as Stamp, MessageId, RecalledFact, Sender, SessionId, UserMessage,
+        parse_reply_event,
     };
 
     pub(crate) fn app() -> App {
@@ -1521,6 +1522,26 @@ mod tests {
         assert!(app.draft.is_none());
         assert!(last_text(&app).starts_with("The assistant asks for an Approval"));
         assert_eq!(app.status().0, Status::Idle);
+    }
+
+    #[test]
+    fn a_frame_the_client_cannot_read_leaves_the_draft_and_the_stored_reply_still_arrives() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        let id = sent_id(&type_line(&mut app, "hello"));
+        app.handle(reply(ReplyKind::Delta, "s-1", std::slice::from_ref(&id), "Hel"));
+        let unknown = format!(
+            r#"{{"kind": "PAUSED", "sessionId": "s-1", "answers": ["{id}"], "text": "",
+                "stats": {{"promptTokens": 0, "completionTokens": 0, "window": 0, "tokensPerSecond": 0.0}}}}"#
+        );
+        assert!(parse_reply_event(&unknown).is_none());
+
+        assert_eq!(app.draft.as_ref().map(|d| d.text.as_str()), Some("Hel"));
+        assert_eq!(app.handle(Event::PollDue), vec![Effect::Poll("s-1".into())]);
+        let stored = session("s-1", vec![user(&id, "hello"), assistant("r1", "Hello", &[&id], Vec::new())]);
+        app.handle(Event::Polled(Ok(stored)));
+        assert_eq!(last_text(&app), "Hello");
+        assert!(app.draft.is_none());
     }
 
     #[test]

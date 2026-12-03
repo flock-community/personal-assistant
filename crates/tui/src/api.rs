@@ -397,6 +397,40 @@ mod tests {
         assert_eq!(parse_reply_event(frame).unwrap().kind, ReplyKind::ApprovalNeeded);
     }
 
+    const STATS: &str =
+        r#""stats": {"promptTokens": 0, "completionTokens": 0, "window": 0, "tokensPerSecond": 0.0}"#;
+
+    #[test]
+    fn a_frame_of_a_kind_or_failure_the_client_does_not_know_is_not_read() {
+        let kind =
+            format!(r#"{{"kind": "PAUSED", "sessionId": "s", "answers": ["m"], "text": "", {STATS}}}"#);
+        let failure = format!(
+            r#"{{"kind": "FAILED", "sessionId": "s", "answers": ["m"], "text": "", {STATS}, "failure": "TIMEOUT"}}"#
+        );
+        assert_eq!(parse_reply_event(&kind), None);
+        assert_eq!(parse_reply_event(&failure), None);
+    }
+
+    #[test]
+    fn a_cancelled_reply_is_not_read() {
+        let frame = format!(
+            r#"{{"kind": "FAILED", "sessionId": "s", "answers": ["m"], "text": "", {STATS}, "failure": "CANCELLED"}}"#
+        );
+        assert_eq!(parse_reply_event(&frame), None);
+    }
+
+    #[test]
+    fn a_null_approval_failure_and_shortfall_read_as_left_out() {
+        let with_nulls = format!(
+            r#"{{"kind": "DONE", "sessionId": "s", "answers": ["m"], "text": "Hi", {STATS},
+                "approval": null, "failure": null, "shortfall": null}}"#
+        );
+        let without =
+            format!(r#"{{"kind": "DONE", "sessionId": "s", "answers": ["m"], "text": "Hi", {STATS}}}"#);
+        assert_eq!(parse_reply_event(&with_nulls), parse_reply_event(&without));
+        assert_eq!(parse_reply_event(&with_nulls).unwrap().failure, None);
+    }
+
     #[test]
     fn a_frame_that_failed_for_memory_carries_the_shortfall() {
         let frame = r#"{"kind": "FAILED", "sessionId": "s", "answers": ["m"], "text": "",

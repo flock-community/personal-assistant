@@ -192,6 +192,8 @@ impl ReplyStreams for ReplyStreamHub {
 
 #[cfg(test)]
 mod tests {
+    use pa_application::port::outbound::MemoryShortfall;
+
     use super::*;
 
     fn stats() -> ReplyStats {
@@ -224,6 +226,39 @@ mod tests {
         hub.failed(&session, &answers, &ReplyFailure::Other);
 
         assert!(hub.subscribe(&session).snapshot.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_failed_reply_says_why_and_what_did_not_fit() {
+        let hub = ReplyStreamHub::default();
+        let session = SessionId("s".into());
+        let answers = [MessageId(uuid::Uuid::nil())];
+        let mut subscription = hub.subscribe(&session);
+        let shortfall = MemoryShortfall {
+            model: "big".into(),
+            model_gb: Some(18.0),
+            ceiling_gb: None,
+            fits: vec!["small".into()],
+            size_unknown: vec![],
+            at: "2026-11-06T13:44:25Z".parse().unwrap(),
+        };
+        hub.failed(&session, &answers, &ReplyFailure::OutOfMemory(shortfall));
+        hub.failed(&session, &answers, &ReplyFailure::Cancelled);
+
+        let mut next = async || serde_json::to_value(subscription.events.recv().await.unwrap()).unwrap();
+        let stats =
+            serde_json::json!({"promptTokens":0,"completionTokens":0,"window":0,"tokensPerSecond":0.0});
+        assert_eq!(
+            next().await,
+            serde_json::json!({"kind":"FAILED","sessionId":"s","answers":["00000000-0000-0000-0000-000000000000"],
+                "text":"","stats":stats,"failure":"OUT_OF_MEMORY","shortfall":{"model":"big","modelGb":18.0,
+                "ceilingGb":null,"fits":["small"],"sizeUnknown":[],"at":"2026-11-06T13:44:25Z"}})
+        );
+        assert_eq!(
+            next().await,
+            serde_json::json!({"kind":"FAILED","sessionId":"s","answers":["00000000-0000-0000-0000-000000000000"],
+                "text":"","stats":stats,"failure":"CANCELLED"})
+        );
     }
 
     #[test]
