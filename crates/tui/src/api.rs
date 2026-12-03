@@ -92,9 +92,8 @@ impl Heading for SessionSummary {
     }
 }
 
-/// A frame the client cannot read is skipped, as the stream is a view: what is stored arrives with the next poll. So
-/// is a reply the user stopped, as before the client knew CANCELLED. The client shows no Approval card, so a request
-/// it cannot read is left out rather than costing it the event.
+/// A frame the client cannot read is skipped, as the stream is a view: what is stored arrives with the next poll. The
+/// client shows no Approval card, so a request it cannot read is left out rather than costing it the event.
 pub fn parse_reply_event(frame: &str) -> Option<ReplyEvent> {
     let mut event: Value = serde_json::from_str(frame).ok()?;
     if let Some(approval) = event.get_mut("approval")
@@ -102,7 +101,7 @@ pub fn parse_reply_event(frame: &str) -> Option<ReplyEvent> {
     {
         *approval = Value::Null;
     }
-    ReplyEvent::deserialize(event).ok().filter(|event| event.failure != Some(FailureReason::CANCELLED))
+    ReplyEvent::deserialize(event).ok()
 }
 
 /// HH:MM on this machine's clock; what the backend sent when it is not RFC 3339.
@@ -207,6 +206,11 @@ impl Backend {
         }
     }
 
+    /// Stops the reply being written in the Session; nothing running is fine.
+    pub async fn cancel_reply(&self, session_id: &str) -> Result<(), String> {
+        self.answer(self.http.post(self.url(&["sessions", session_id, "cancel"])?)).await.map(|_| ())
+    }
+
     pub async fn calendar(&self) -> Result<Calendar, String> {
         self.call(self.http.get(self.url(&["calendar"])?)).await
     }
@@ -250,14 +254,19 @@ impl Backend {
     }
 
     async fn call<T: DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Result<T, String> {
+        let body = self.answer(request).await?;
+        serde_json::from_str(&body).map_err(|e| format!("unexpected answer from the backend: {e}"))
+    }
+
+    async fn answer(&self, request: reqwest::RequestBuilder) -> Result<String, String> {
         let response =
             request.send().await.map_err(|_| format!("the backend at {} does not answer", self.base))?;
-        decode(response).await
+        success(response).await
     }
 }
 
 /// A 5xx says the request failed, not what the backend thinks of it: a proxy in front of a sleeping laptop answers 502.
-async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, String> {
+async fn success(response: Response) -> Result<String, String> {
     let status = response.status();
     let body = response.text().await.map_err(|e| e.to_string())?;
     if status.is_server_error() {
@@ -267,7 +276,7 @@ async fn decode<T: DeserializeOwned>(response: Response) -> Result<T, String> {
         return Err(problem(&body)
             .unwrap_or_else(|| format!("the backend refused the request (HTTP {})", status.as_u16())));
     }
-    serde_json::from_str(&body).map_err(|e| format!("unexpected answer from the backend: {e}"))
+    Ok(body)
 }
 
 fn problem(body: &str) -> Option<String> {
@@ -387,11 +396,19 @@ mod tests {
     }
 
     #[test]
-    fn a_cancelled_reply_is_not_read() {
+    fn a_cancelled_reply_is_read() {
         let frame = format!(
             r#"{{"kind": "FAILED", "sessionId": "s", "answers": ["m"], "text": "", {STATS}, "failure": "CANCELLED"}}"#
         );
-        assert_eq!(parse_reply_event(&frame), None);
+        assert_eq!(parse_reply_event(&frame).unwrap().failure, Some(FailureReason::CANCELLED));
+    }
+
+    #[test]
+    fn a_user_message_reads_whether_it_was_interrupted() {
+        let json =
+            r#"{"role": "USER", "messageId": "m-1", "authoredAt": "t", "text": "hi", "interrupted": true}"#;
+        let Message::UserMessage(m) = serde_json::from_str(json).unwrap() else { panic!() };
+        assert_eq!(m.interrupted, Some(true));
     }
 
     #[test]

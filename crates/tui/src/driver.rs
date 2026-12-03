@@ -112,6 +112,11 @@ impl Driver {
                     let _ = tx.send(Event::Retried(backend.retry_reply(&session_id, &answers).await));
                 });
             }
+            Effect::CancelReply(id) => {
+                tokio::spawn(async move {
+                    let _ = tx.send(Event::Cancelled(backend.cancel_reply(&id).await));
+                });
+            }
             Effect::Calendar => {
                 tokio::spawn(async move {
                     let _ = tx.send(Event::Calendar(backend.calendar().await));
