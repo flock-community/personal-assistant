@@ -1,14 +1,13 @@
-//! The HTTP contract of `contract/session.ws`. The leaf types and the batch come from `pa-contract`, which Wirespec
-//! generates; `Session`, `Message` and `ReplyEvent` are written out by hand until the emitter can say what the wire says
-//! (PER-178): the generated `Message` union reads a reply as a `UserMessage`, which drops its answers and recalled
-//! Facts (`role` tells them apart).
+//! The HTTP contract of `contract/session.ws`. The leaf types, `Message` and the batch come from `pa-contract`, which
+//! Wirespec generates; `Session` and `ReplyEvent` are written out by hand until the emitter can say what the wire says
+//! (PER-178).
 
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
 use reqwest::{Client, Response, Url};
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 
 use pa_contract::model::assistant_name::AssistantName;
 pub use pa_contract::model::audit_export::AuditExport;
@@ -24,6 +23,7 @@ pub use pa_contract::model::mail_message::MailMessage;
 pub use pa_contract::model::mail_summary::MailSummary;
 pub use pa_contract::model::mail_verdict_view::MailVerdictView as MailVerdict;
 pub use pa_contract::model::memory_shortfall::MemoryShortfall;
+pub use pa_contract::model::message::Message;
 pub use pa_contract::model::model_health::ModelHealth;
 pub use pa_contract::model::model_list::ModelList;
 use pa_contract::model::notebook::Notebook;
@@ -33,34 +33,10 @@ pub use pa_contract::model::send_messages::SendMessages;
 pub use pa_contract::model::send_messages_receipt::SendMessagesReceipt as Receipt;
 pub use pa_contract::model::user_message::UserMessage;
 #[cfg(test)]
-pub use pa_contract::model::{instant::Instant, message_id::MessageId, session_id::SessionId};
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-pub enum Role {
-    User,
-    Assistant,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RecalledFact {
-    pub valid_from: String,
-    pub statement: String,
-}
-
-/// Both sides of the `Message` union: `role` tells them apart, and a user Message has no answers or recalled Facts.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Message {
-    pub role: Role,
-    pub message_id: String,
-    pub authored_at: String,
-    pub text: String,
-    #[serde(default)]
-    pub answers: Vec<String>,
-    #[serde(default)]
-    pub recalled: Vec<RecalledFact>,
-}
+pub use pa_contract::model::{
+    assistant_message::AssistantMessage, instant::Instant, message_id::MessageId,
+    recalled_fact::RecalledFact, session_id::SessionId,
+};
 
 /// A `Session`, or a `SessionSummary` when `messages` is empty.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -324,15 +300,18 @@ mod tests {
             "messages": [
                 {"role": "USER", "messageId": "m-1", "authoredAt": "2026-10-25T09:01:00Z", "text": "I bike to work"},
                 {"role": "ASSISTANT", "messageId": "m-2", "authoredAt": "2026-10-25T09:01:05Z", "text": "Why?",
-                 "answers": ["m-1"], "recalled": [{"validFrom": "2026-01-01T00:00:00Z", "statement": "I live in Utrecht"}]}
+                 "answers": ["m-1"], "recalled": [{"validFrom": "2026-01-01T00:00:00Z", "statement": "I live in Utrecht"}],
+                 "links": []}
             ]
         }"#;
         let session: Session = serde_json::from_str(json).unwrap();
         assert!(session.is_open());
-        assert_eq!(session.messages[0].role, Role::User);
-        assert!(session.messages[0].answers.is_empty());
-        assert_eq!(session.messages[1].answers, vec!["m-1"]);
-        assert_eq!(session.messages[1].recalled[0].statement, "I live in Utrecht");
+        assert!(matches!(&session.messages[0], Message::UserMessage(m) if m.text == "I bike to work"));
+        let Message::AssistantMessage(reply) = &session.messages[1] else {
+            panic!("{:?}", session.messages[1])
+        };
+        assert_eq!(reply.answers[0].value, "m-1");
+        assert_eq!(reply.recalled[0].statement, "I live in Utrecht");
     }
 
     #[test]

@@ -74,3 +74,8 @@ answers and recalled Facts. So `role`, not the variant, tells them apart, and th
 `Session` and `Message` through its own types. An absent optional field still goes out as null; the backend reads
 null as left out in a batch and a harness save, so the terminal client sends the generated `SendMessages`. The
 `wirespec_wire` tests pin both, and `wirespec_roundtrip` pins every type against the captured wire.
+
+## Amendment: `AssistantMessage` comes first in `Message` (2026-12-03)
+
+The contract now declares `type Message = AssistantMessage | UserMessage`, so Rust code reads each Message as its own
+variant through the generated union; see the amendment of the same date in ADR 0026.

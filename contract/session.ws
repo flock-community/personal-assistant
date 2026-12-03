@@ -74,8 +74,8 @@ type AssistantMessage {
   links: Link[]
 }
 
-/* No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011). Rust code reads a Message by its role, or as the concrete UserMessage or AssistantMessage, never through the generated union: that union reads every AssistantMessage as a UserMessage (wirespec#803). */
-type Message = UserMessage | AssistantMessage
+/* No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011). AssistantMessage comes first: it has more required fields, and the Rust union is untagged, so it reads the first variant that fits (wirespec#803). */
+type Message = AssistantMessage | UserMessage
 
 /* At most one of sessionId / clientGroupRef. Neither: the server mints a new session for the batch. clientGroupRef: every batch with that ref, in any request, maps to one session, minted on first sight with openedAt preceding the earliest authoredAt (ADR 0011). sessionId: must exist, else 400. The server never assigns a batch to an existing session on its own. */
 type SendMessages {

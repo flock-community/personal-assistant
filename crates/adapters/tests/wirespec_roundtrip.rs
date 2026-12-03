@@ -132,17 +132,6 @@ fn expected(table: &[(&str, &[&str])]) -> BTreeMap<String, Findings> {
     table.iter().map(|(ty, found)| (ty.to_string(), found.iter().map(|f| f.to_string()).collect())).collect()
 }
 
-const ASSISTANT_READ_AS_USER: &[&str] = &[
-    "Lost .messages[].answers",
-    // A sample holds a reply with links (ADR 0071). The Rust union reads a reply as a UserMessage, which has no
-    // links; this line goes when the samples stop holding links or the union reads the reply as itself.
-    "Lost .messages[].links",
-    "Lost .messages[].recalled",
-    "NullForAbsent .messages[].attachments",
-    "NullForAbsent .messages[].interrupted",
-    "NullForAbsent .messages[].mode",
-];
-
 /// Every response body the backend sent in the `http_api` suite, per contract type.
 #[test]
 fn every_captured_response_reads_and_writes_back_as_the_backend_sent_it_but_for_the_pinned_issues() {
@@ -196,8 +185,7 @@ fn every_captured_response_reads_and_writes_back_as_the_backend_sent_it_but_for_
         ("RoundRunResult", clean),
         ("RoundStatus", clean),
         ("SendMessagesReceipt", clean),
-        // Issue 1: the untagged union reads a reply as the UserMessage variant.
-        ("Session", ASSISTANT_READ_AS_USER),
+        ("Session", clean),
         ("SessionSummary[]", clean),
         ("StandingApproval", clean),
         ("StandingApproval[]", clean),
@@ -419,23 +407,24 @@ async fn a_reply_event_writes_back_null_for_the_approval_failure_and_shortfall_t
     );
 }
 
-/// Issue 1. The contract: `type Message = UserMessage | AssistantMessage`, both with `role`, the reply with `answers`
-/// and `recalled` besides. `#[serde(untagged)]` takes the first variant that reads, and every field UserMessage has
-/// beyond the shared ones is optional, so every reply reads as a UserMessage.
+/// Issue 1, worked around by variant order: `type Message = AssistantMessage | UserMessage`. `#[serde(untagged)]`
+/// takes the first variant that reads, and a user Message lacks the `answers`, `recalled` and `links` a reply requires.
 #[test]
-fn issue_1_the_untagged_union_reads_an_assistant_message_as_the_user_message_variant() {
+fn issue_1_the_union_reads_each_message_as_its_own_variant_with_the_reply_first() {
     let reply = json!({ "role": "ASSISTANT", "messageId": "00000000-0000-4000-8000-000000000001",
         "authoredAt": "2026-09-24T08:00:00Z", "text": "ok",
         "answers": ["00000000-0000-4000-8000-000000000000"], "recalled": [], "links": [] });
+    let user = json!({ "role": "USER", "messageId": "00000000-0000-4000-8000-000000000000",
+        "authoredAt": "2026-09-24T07:59:00Z", "text": "hi", "mode": "SPARRING", "attachments": [],
+        "interrupted": false });
 
-    let read: message::Message = serde_json::from_value(reply.clone()).unwrap();
+    let read_reply: message::Message = serde_json::from_value(reply.clone()).unwrap();
+    let read_user: message::Message = serde_json::from_value(user.clone()).unwrap();
 
-    let message::Message::UserMessage(user) = &read else { panic!("now the right variant: {read:?}") };
-    assert_eq!(user.role, role::Role::ASSISTANT);
-    let written = serde_json::to_value(&read).unwrap();
-    assert_eq!(written.get("answers"), None);
-    assert_eq!((written["mode"].clone(), written["attachments"].clone()), (Value::Null, Value::Null));
-    assert!(serde_json::from_value::<assistant_message::AssistantMessage>(reply).is_ok());
+    assert!(matches!(read_reply, message::Message::AssistantMessage(_)), "{read_reply:?}");
+    assert!(matches!(read_user, message::Message::UserMessage(_)), "{read_user:?}");
+    assert_eq!(serde_json::to_value(&read_reply).unwrap(), reply);
+    assert_eq!(serde_json::to_value(&read_user).unwrap(), user);
 }
 
 /// Issue 2. `mode: String?` is `Option<String>` with no `skip_serializing_if`: None goes out as `"mode": null`.
