@@ -950,6 +950,8 @@ export interface Transport {
   getCalendar(from?: string, to?: string): Promise<CalendarListing>;
   /** The Mail tab (ADR 0034): the user's mailbox, read for the user. Empty `query` lists the inbox. */
   listMail(query: string, after?: string): Promise<MailListing>;
+  /** The mails with a saved draft, newest draft first, each with the draft as its snippet (ADR 0038). */
+  listMailDrafts(after?: string): Promise<MailListing>;
   listMailLabels(): Promise<MailLabelListing>;
   /** Resolves to undefined for a mail that is not there. */
   getMail(id: string): Promise<MailMessage | undefined>;

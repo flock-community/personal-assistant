@@ -1,12 +1,14 @@
 use std::sync::Arc;
 
+use chrono::DateTime;
 use futures_util::StreamExt;
 use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
-use pa_application::port::outbound::{ReplyStreams, TranscriptionError};
+use pa_application::port::outbound::{MailAssistStore as _, ReplyStreams, TranscriptionError};
 use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
 use pa_application::testing::{Answer, FakeSpeechServer, Fakes, ScriptedTranscriber};
+use pa_domain::mail::{MailAssistEntry, MailAssistKind};
 use pa_domain::model::{MessageId, SessionId};
 use pa_domain::round::BriefReply;
 use serde_json::{Value, json};
@@ -1772,6 +1774,47 @@ async fn the_mail_assist_routes_compute_store_and_read_back_the_summary_verdict_
     assert_eq!(api.call("DELETE", "/mail/m1/draft", None).await.0, 204);
     let (_, stored) = api.call("GET", "/mail/m1/assist", None).await;
     assert_eq!((stored["draft"].clone(), stored["summary"].clone()), (Value::Null, json!("Mail summary.")));
+}
+
+#[tokio::test]
+async fn the_mails_with_a_saved_draft_are_listed_a_page_at_a_time() {
+    let api = api_on(Fakes::new().with_gmail_mails(0));
+    for n in 1..=26 {
+        api.fakes
+            .store
+            .save(&MailAssistEntry {
+                mail_id: format!("m{n}"),
+                thread_id: format!("t-m{n}"),
+                kind: MailAssistKind::Draft,
+                body: format!("Reply {n}"),
+                model: None,
+                origin: None,
+                created_at: DateTime::from_timestamp(1_800_000_000 + n, 0).unwrap(),
+                updated_at: DateTime::from_timestamp(1_800_000_000 + n, 0).unwrap(),
+            })
+            .unwrap();
+    }
+
+    let (status, first) = api.call("GET", "/mail/drafts", None).await;
+    assert_eq!(
+        (status, first["configured"].clone(), first["capped"].clone()),
+        (200, json!(true), json!(false))
+    );
+    assert_eq!(first["messages"].as_array().unwrap().len(), 25);
+    assert_eq!(
+        first["messages"][0],
+        json!({ "id": "m26", "from": "Anna <anna@example.com>", "subject": "Viewing", "date": "Tue, 22 Sep 2026 09:00:00 +0200", "snippet": "Reply 26" })
+    );
+    let next = first["next"].as_str().unwrap().to_string();
+    let (status, second) = api.call("GET", &format!("/mail/drafts?after={next}"), None).await;
+    assert_eq!(status, 200);
+    assert_eq!((second["messages"][0]["id"].clone(), second["next"].clone()), (json!("m1"), Value::Null));
+
+    let (status, off) = self::api().call("GET", "/mail/drafts", None).await;
+    assert_eq!(
+        (status, off),
+        (200, json!({ "configured": false, "messages": [], "next": null, "capped": false }))
+    );
 }
 
 #[tokio::test]

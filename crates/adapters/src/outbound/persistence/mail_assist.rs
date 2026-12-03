@@ -125,6 +125,24 @@ impl MailAssistStore for SqliteStore {
         .map(|n| n as usize)
     }
 
+    fn drafts(&self, offset: usize, limit: usize) -> Result<Vec<MailAssistEntry>, StoreError> {
+        self.with(|c| {
+            c.prepare(&format!(
+                "SELECT {COLUMNS} FROM mail_assist WHERE kind = ?1
+                 ORDER BY updated_at DESC, rowid DESC LIMIT ?2 OFFSET ?3"
+            ))?
+            .query_map(
+                params![
+                    MailAssistKind::Draft.name(),
+                    limit as i64,
+                    i64::try_from(offset).unwrap_or(i64::MAX)
+                ],
+                to_entry,
+            )?
+            .collect()
+        })
+    }
+
     fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError> {
         self.atomic(|c| {
             c.execute("DELETE FROM mail_assist_failures WHERE mail_id = ?1", [mail_id])?;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BackendRejected } from "../capture/port";
-import { assistFailure, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection, storedFailures, summaryOf, unchanged, withMail, withoutMail } from "./mail";
+import { DRAFT_REPLIES, assistFailure, draftsFullText, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection, storedFailures, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 describe("parseSender", () => {
   it("splits a name and an address, and drops the quotes around a name", () => {
@@ -39,7 +39,7 @@ describe("dates", () => {
 });
 
 describe("folders", () => {
-  it("orders the system labels, drops the rest and sorts the user's labels", () => {
+  it("orders the system labels, drops the rest, lists Draft replies and sorts the user's labels", () => {
     const labels = [
       { id: "CATEGORY_SOCIAL", name: "CATEGORY_SOCIAL", kind: "system" },
       { id: "SENT", name: "SENT", kind: "system" },
@@ -50,12 +50,24 @@ describe("folders", () => {
     expect(folders(labels)).toEqual([
       { query: "in:inbox", name: "Inbox" },
       { query: "in:sent", name: "Sent" },
+      DRAFT_REPLIES,
       { query: 'label:"Houses"', name: 'Ho"uses' },
       { query: 'label:"Zoo"', name: "Zoo" },
     ]);
   });
+  it("lists Draft replies also before the labels are read, under a key no search can be", () => {
+    expect(folders([])).toEqual([{ query: DRAFT_REPLIES.query, name: "Draft replies" }]);
+    expect(DRAFT_REPLIES.query).not.toBe(DRAFT_REPLIES.query.trim());
+  });
   it("quotes a label with spaces", () => {
     expect(labelQuery("Tax 2026")).toBe('label:"Tax 2026"');
+  });
+});
+
+describe("draftsFullText", () => {
+  it("points to Draft replies", () => {
+    expect(draftsFullText(100)).toBe("100 drafts are saved, the most there can be. Discard one under Draft replies to save this.");
+    expect(draftsFullText(1)).toBe("1 draft is saved, the most there can be. Discard one under Draft replies to save this.");
   });
 });
 
@@ -157,6 +169,14 @@ describe("unchanged", () => {
     expect(unchanged(shown, { configured: true, messages: [hit("z"), hit("a")], next: "2", capped: false })).toBe(false);
     expect(unchanged(shown, { configured: true, messages: [hit("a"), hit("b")], capped: false })).toBe(false);
     expect(unchanged(shown, { configured: true, messages: [], capped: false })).toBe(false);
+  });
+
+  it("replaces them when a row's subject, sender, date or snippet changed", () => {
+    const gone = [{ ...hit("a"), subject: "Gmail did not return this mail" }];
+    const fresh = { configured: true, messages: [{ ...hit("a"), from: "Anna <anna@example.com>", subject: "Viewing", date: "2026-12-01T10:00:00Z" }], capped: false };
+
+    expect(unchanged(gone, fresh)).toBe(false);
+    expect(unchanged(shown, { configured: true, messages: [{ ...hit("a"), snippet: "Edited" }], next: "1", capped: false })).toBe(false);
   });
 });
 

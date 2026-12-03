@@ -270,7 +270,8 @@ describe("httpTransport", () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, messages: [], next: null, capped: true }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, labels: [{ id: "INBOX", name: "INBOX", kind: "system" }] }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify(message), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "mail-not-found", description: null }), { status: 404 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "mail-not-found", description: null }), { status: 404 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, messages: [hit], next: null, capped: false }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     const page = await httpTransport().listMail("from:anna newer_than:7d");
@@ -283,6 +284,8 @@ describe("httpTransport", () => {
     expect(await httpTransport().getMail("m1")).toEqual(message);
     expect(fetchMock.mock.calls[3]![0]).toBe("/mail/m1");
     expect(await httpTransport().getMail("gone")).toBeUndefined();
+    expect(await httpTransport().listMailDrafts("25")).toEqual({ configured: true, messages: [hit], next: undefined, capped: false });
+    expect(fetchMock.mock.calls[5]![0]).toBe("/mail/drafts?after=25");
   });
 
   it("archives and moves a mail back with POST /mail/{id}/archive and /unarchive, sends the choice, and rejects a Problem", async () => {

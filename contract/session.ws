@@ -709,6 +709,13 @@ endpoint ListMail GET /mail ?{q: String?, after: String?} -> {
   424 -> Problem
 }
 
+/* The mails with a saved draft (ADR 0038), newest draft first, 25 a page. snippet is the draft. A mail Gmail does not
+   return is listed with an empty from and date and the subject "Gmail did not return this mail", so its draft can
+   still be discarded. capped is always false. */
+endpoint ListMailDrafts GET /mail/drafts ?{after: String?} -> {
+  200 -> MailList
+}
+
 endpoint GetMail GET /mail/{id: String} -> {
   200 -> MailMessage
   404 -> Problem

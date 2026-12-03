@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{
     Approvals as _, HarnessSave, HarnessSettings as _, MailAssist as _, MailAssistError,
-    MailAssistUnavailable, MailDraft, SendMessages, SendOutcome, SessionMail, Sessions, StoredAssist,
+    MailAssistUnavailable, MailDraft, MailSearch, MailSummary, SendMessages, SendOutcome, SessionMail,
+    Sessions, StoredAssist,
 };
 use pa_application::port::outbound::{Clock, MailAssistStore, ModelError};
 use pa_application::service::{Ports, Services};
@@ -1500,5 +1501,84 @@ async fn the_audit_export_lists_the_failure_counts_on_the_mail_assist_page() {
         page.markdown.contains("## Failures\n\n- m1 · summary · tries: 1 · model · last "),
         "{}",
         page.markdown
+    );
+}
+
+#[tokio::test]
+async fn the_drafts_are_listed_newest_update_first_25_a_page_with_the_headers_of_their_mail() {
+    let fakes = Fakes::new().with_gmail_mails(0);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    for n in 1..=27 {
+        services.mail_assist.save_draft(&format!("m{n}"), &format!("Reply {n}")).await.unwrap();
+        clock.advance(1);
+    }
+    services.mail_assist.save_draft("m1", "Dear Anna,\n\n  see you").await.unwrap();
+    services.mail_assist.summary("m30").await.unwrap();
+
+    let first = services.mail_assist.drafts(None).await.unwrap();
+    let second = services.mail_assist.drafts(first.next.as_deref()).await.unwrap();
+
+    let ids = |page: &MailSearch| page.messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+    let mut expected: Vec<String> = vec!["m1".into()];
+    expected.extend((4..=27).rev().map(|n| format!("m{n}")));
+    assert_eq!(ids(&first), expected);
+    assert_eq!(
+        (ids(&second), second.next, second.capped),
+        (vec!["m3".to_string(), "m2".to_string()], None, false)
+    );
+    assert_eq!(
+        first.messages[0],
+        MailSummary {
+            id: "m1".into(),
+            from: "Anna <anna@example.com>".into(),
+            subject: "Viewing".into(),
+            date: "Tue, 22 Sep 2026 09:00:00 +0200".into(),
+            snippet: "Dear Anna, see you".into(),
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_draft_whose_mail_gmail_does_not_return_is_listed_so_the_user_can_still_discard_it() {
+    let fakes = Fakes::new().with_gmail_mails(0);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    services.mail_assist.save_draft("m1", "First").await.unwrap();
+    clock.advance(1);
+    services.mail_assist.save_draft("m2", "Second").await.unwrap();
+    fakes.gmail.as_ref().unwrap().delete("m2");
+
+    let page = services.mail_assist.drafts(None).await.unwrap();
+
+    assert_eq!(
+        page.messages,
+        vec![
+            MailSummary {
+                id: "m2".into(),
+                from: String::new(),
+                subject: "Gmail did not return this mail".into(),
+                date: String::new(),
+                snippet: "Second".into(),
+            },
+            MailSummary {
+                id: "m1".into(),
+                from: "Anna <anna@example.com>".into(),
+                subject: "Viewing".into(),
+                date: "Tue, 22 Sep 2026 09:00:00 +0200".into(),
+                snippet: "First".into(),
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_after_that_is_not_a_number_lists_the_first_page_and_no_drafts_is_an_empty_page() {
+    let fakes = Fakes::new().with_gmail_mails(0);
+    let services = services(&fakes);
+
+    assert_eq!(
+        services.mail_assist.drafts(Some("nope")).await.unwrap(),
+        MailSearch { messages: Vec::new(), next: None, capped: false }
     );
 }

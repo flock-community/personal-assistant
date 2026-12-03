@@ -28,6 +28,7 @@ pub mod remove_speech_model;
 pub mod get_calendar;
 pub mod list_mail_labels;
 pub mod list_mail;
+pub mod list_mail_drafts;
 pub mod get_mail;
 pub mod related_mail_pages;
 pub mod get_mail_assist;

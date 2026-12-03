@@ -58,7 +58,7 @@ describe("DraftPanel", () => {
     );
 
     expect(html).toMatch(/<textarea[^>]*>Thanks, see you Friday.<\/textarea>/);
-    expect(html).toContain('<p role="alert" class="m-0 text-sm text-danger">100 drafts are saved, the most there can be. Discard one to save this.</p>');
+    expect(html).toContain('<p role="alert" class="m-0 text-sm text-danger">100 drafts are saved, the most there can be. Discard one under Draft replies to save this.</p>');
     expect(html).not.toContain("Kept until");
     expect(html).not.toContain("Retry");
   });

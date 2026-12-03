@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApprovalChoice, HarnessValues, MailActOutcome, MailLabel, MailLabelListing, MailListing, MailMessage, MailSummary } from "../capture/port";
-import { MailAssistPane, type MailAssistActions } from "./MailAssist";
+import { BusyButton, MailAssistPane, type MailAssistActions } from "./MailAssist";
 import { MailActsPanel, useMailActs, type MailAct } from "./MailActs";
 import { RelatedPagesPanel, type RelatedPagesActions } from "./RelatedPages";
-import { fullDate, folders, initials, listDate, paragraphs, parseSender, stepSelection, summaryOf, unchanged, withMail, withoutMail } from "./mail";
+import { DRAFT_REPLIES, fullDate, folders, initials, listDate, paragraphs, parseSender, stepSelection, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 export interface MailViewProps {
   onLabels: () => Promise<MailLabelListing>;
   onList: (query: string, after?: string) => Promise<MailListing>;
+  /** The mails with a saved draft, the list of the Draft replies folder. */
+  onDrafts: (after?: string) => Promise<MailListing>;
   onGet: (id: string) => Promise<MailMessage | undefined>;
   assist: MailAssistActions;
   /** A button act on a mail (ADR 0066): Archive, Undo and Move to inbox. */
@@ -48,7 +50,7 @@ function typing(target: EventTarget | null): boolean {
  * The Mail tab (ADR 0034): the user's own mailbox, read for the user. Folders, the list of a search and one mail in
  * a reading pane. The mailbox is read-only; the reading pane asks the local model about the open mail (ADR 0038).
  */
-export function MailView({ onLabels, onList, onGet, assist, onAct, openId, onOpenId, openQuery, related }: MailViewProps) {
+export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, openId, onOpenId, openQuery, related }: MailViewProps) {
   const [labels, setLabels] = useState<MailLabel[]>(() => shownLabels.get(onLabels) ?? []);
   const [configured, setConfigured] = useState<boolean | undefined>(undefined);
   const [query, setQuery] = useState(openQuery ?? INBOX);
@@ -63,6 +65,11 @@ export function MailView({ onLabels, onList, onGet, assist, onAct, openId, onOpe
   const [open, setOpen] = useState<MailMessage | undefined>(undefined);
   const [openFailed, setOpenFailed] = useState(false);
   const [reading, setReading] = useState(false);
+  /** Said in the status line under the list, e.g. after a discard that closed the pane. */
+  const [notice, setNotice] = useState("");
+  /** The index of the row to focus once the list is on screen again; past the end, the last row or the empty state. */
+  const [focusRow, setFocusRow] = useState<number | undefined>(undefined);
+  const emptyRef = useRef<HTMLParagraphElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const requests = useRef(0);
@@ -78,9 +85,51 @@ export function MailView({ onLabels, onList, onGet, assist, onAct, openId, onOpe
   const archived = useRef(new Map<string, { mail: MailSummary; at: number }>());
   const now = useMemo(() => new Date(), [messages]);
   const folderList = useMemo(() => folders(labels), [labels]);
+  const queryRef = useRef(query);
   shownRef.current = messages;
   selectedRef.current = selected;
+  queryRef.current = query;
   const settings = useMemo(() => assist.onSettings().catch((): HarnessValues => ({})), [assist]);
+  const listOf = useCallback(
+    (wanted: string, after?: string) => (wanted === DRAFT_REPLIES.query ? onDrafts(after) : onList(wanted, after)),
+    [onList, onDrafts],
+  );
+
+  /** The draft is gone: out of the shown Draft replies, which the folder reads again when it opens. */
+  const discarded = useCallback(
+    (id: string) => {
+      listsOf(onList).delete(DRAFT_REPLIES.query);
+      if (queryRef.current !== DRAFT_REPLIES.query) return;
+      // shortcut: the next page is read from an offset, so after a discard Load more skips one draft; reopen to see it.
+      const shown = shownRef.current;
+      const openRow = shown[selectedRef.current]?.id;
+      const left = withoutMail(shown, id).messages;
+      setMessages(left);
+      setSelected(left.findIndex((hit) => hit.id === openRow));
+    },
+    [onList],
+  );
+  const assistHere = useMemo<MailAssistActions>(
+    () => ({
+      ...assist,
+      onSave: (id, body) =>
+        assist.onSave(id, body).then((draft) => {
+          listsOf(onList).delete(DRAFT_REPLIES.query);
+          // In Draft replies the saved draft is the row's snippet, and the newest save is listed first.
+          const shown = shownRef.current;
+          const { messages: others, at } = withoutMail(shown, id);
+          if (queryRef.current === DRAFT_REPLIES.query && at >= 0) {
+            const openRow = shown[selectedRef.current]?.id;
+            const moved = [{ ...shown[at]!, snippet: body.replace(/\s+/g, " ").trim() }, ...others];
+            setMessages(moved);
+            setSelected(moved.findIndex((hit) => hit.id === openRow));
+          }
+          return draft;
+        }),
+      onDiscard: (id) => assist.onDiscard(id).then(() => discarded(id)),
+    }),
+    [assist, onList, discarded],
+  );
 
   // The search of the address replaces the list; the address stays, so a reload runs it again. The search field takes
   // the focus: the link that opened it left with its view.
@@ -120,6 +169,7 @@ export function MailView({ onLabels, onList, onGet, assist, onAct, openId, onOpe
     readId.current = undefined;
     reads.current++;
     setReading(false);
+    setNotice("");
     if (cached) {
       setMessages(cached.messages);
       setNext(cached.next);
@@ -128,7 +178,7 @@ export function MailView({ onLabels, onList, onGet, assist, onAct, openId, onOpe
     } else {
       setLoading(true);
     }
-    onList(query).then(
+    listOf(query).then(
       (listing) => {
         if (request !== requests.current) return;
         setConfigured(listing.configured);
@@ -155,13 +205,22 @@ export function MailView({ onLabels, onList, onGet, assist, onAct, openId, onOpe
         setLoading(false);
       },
     );
-  }, [query, onList]);
+  }, [query, onList, listOf]);
+
+  useEffect(() => {
+    if (focusRow === undefined) return;
+    setFocusRow(undefined);
+    const rows = listRef.current?.querySelectorAll<HTMLElement>(".mail-row") ?? [];
+    const at = Math.min(focusRow, rows.length - 1);
+    setSelected(at); // so j and k go on from the focused row
+    (rows[at] ?? emptyRef.current)?.focus();
+  }, [focusRow]);
 
   function loadMore() {
     if (next === undefined || more) return;
     const request = requests.current;
     setMore(true);
-    onList(query, next).then(
+    listOf(query, next).then(
       (listing) => {
         if (request !== requests.current) return;
         setMessages((current) => {
@@ -299,6 +358,20 @@ export function MailView({ onLabels, onList, onGet, assist, onAct, openId, onOpe
     return next >= 0 && next < messages.length ? next : -1;
   }
 
+  /** Discards the draft of a mail that could not be read and closes it; the focus goes to the row now in its place. */
+  function discardUnread(id: string) {
+    return () => {
+      const at = Math.max(0, withoutMail(shownRef.current, id).at);
+      setNotice(""); // a repeat of the same text is announced only after a change
+      return assistHere.onDiscard(id).then(() => {
+        setNotice("Draft reply discarded.");
+        if (readId.current !== id) return; // another mail was opened meanwhile
+        setFocusRow(at);
+        close();
+      });
+    };
+  }
+
   /** Another list closes the open mail, so its address goes too. */
   function list(wanted: string) {
     if (wanted === query) return;
@@ -385,7 +458,15 @@ export function MailView({ onLabels, onList, onGet, assist, onAct, openId, onOpe
               Gmail did not answer. Check the Connector and try again.
             </p>
           )}
-          {!loading && !failed && messages.length === 0 && <p className="m-0 p-4 text-sm text-muted">Nothing found.</p>}
+          {!loading && !failed && messages.length === 0 && (
+            <p ref={emptyRef} tabIndex={-1} className="m-0 p-4 text-sm text-muted">
+              {query === DRAFT_REPLIES.query ? "No draft replies. A reply you save under a mail is listed here." : "Nothing found."}
+            </p>
+          )}
+          {/* Out of the flow while empty, but kept in the tree, so the first announcement is read out. */}
+          <p role="status" className="m-0 px-4 pt-3 text-sm text-muted empty:absolute">
+            {notice}
+          </p>
           <ul ref={listRef} aria-label="Messages" className="m-0 min-h-0 flex-1 list-none overflow-y-auto p-0">
             {messages.map((message, index) => {
               const sender = parseSender(message.from);
@@ -402,7 +483,7 @@ export function MailView({ onLabels, onList, onGet, assist, onAct, openId, onOpe
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline gap-2">
-                        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{sender.name}</span>
+                        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{sender.name || "(unknown sender)"}</span>
                         <span className="flex-none font-mono text-[0.6875rem] text-muted">{listDate(message.date, now)}</span>
                       </span>
                       <span className="block truncate text-sm text-ink">{message.subject || "(no subject)"}</span>
@@ -436,7 +517,12 @@ export function MailView({ onLabels, onList, onGet, assist, onAct, openId, onOpe
             failed={openFailed}
             loading={openId !== undefined}
             onBack={close}
-            assist={assist}
+            onDiscardUnread={
+              openFailed && query === DRAFT_REPLIES.query && readId.current !== undefined
+                ? discardUnread(readId.current)
+                : undefined
+            }
+            assist={assistHere}
             settings={settings}
             onAct={onAct}
             related={related}
@@ -461,7 +547,13 @@ interface OpenMailProps {
   onOpenIndex: (index: number) => void;
 }
 
-function ReadingPane({ message, failed, loading, ...rest }: { message?: MailMessage; failed: boolean; loading: boolean } & OpenMailProps) {
+function ReadingPane({
+  message,
+  failed,
+  loading,
+  onDiscardUnread,
+  ...rest
+}: { message?: MailMessage; failed: boolean; loading: boolean; onDiscardUnread?: () => Promise<void> } & OpenMailProps) {
   if (failed) {
     return (
       <div className="flex flex-col gap-4 p-4">
@@ -471,6 +563,7 @@ function ReadingPane({ message, failed, loading, ...rest }: { message?: MailMess
         <p role="alert" tabIndex={-1} className="m-0 text-sm text-danger">
           That mail could not be read.
         </p>
+        {onDiscardUnread && <DiscardUnread onDiscard={onDiscardUnread} />}
       </div>
     );
   }
@@ -484,6 +577,32 @@ function ReadingPane({ message, failed, loading, ...rest }: { message?: MailMess
     );
   }
   return <OpenMail key={message.id} message={message} {...rest} />;
+}
+
+/** Discards the draft reply of a mail Gmail did not return, which has no reading pane to discard it from. */
+function DiscardUnread({ onDiscard }: { onDiscard: () => Promise<void> }) {
+  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
+  return (
+    <>
+      <p className="m-0 text-sm text-muted">It may be deleted, or Gmail may be down. Its draft reply is kept until you discard it.</p>
+      <BusyButton
+        busy={state === "busy"}
+        running={state === "busy"}
+        onClick={() => {
+          setState("busy");
+          onDiscard().catch(() => setState("failed"));
+        }}
+        className="hud-button hud-button-danger self-start"
+      >
+        Discard draft
+      </BusyButton>
+      {state === "failed" && (
+        <p role="alert" className="m-0 text-sm text-danger">
+          The draft reply was not discarded. Try again.
+        </p>
+      )}
+    </>
+  );
 }
 
 /** One open mail, keyed by it: the acts and what the model wrote about it start again for each mail. */

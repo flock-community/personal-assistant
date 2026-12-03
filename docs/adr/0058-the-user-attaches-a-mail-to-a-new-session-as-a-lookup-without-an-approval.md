@@ -55,4 +55,5 @@ no flag.
 - The sweeper runs only while Gmail is connected (ADR 0038). A mail Session the user never wrote in keeps its copy
   while Gmail is off.
 - Erase Everything (ADR 0041) removes the Session with its exchange.
-- The client cannot list the mails that have a draft. That needs its own decision.
+- The client cannot list the mails that have a draft. That needs its own decision. Amended by ADR 0038 (PER-162): the
+  web client lists them in the Draft replies folder of the Mail tab.

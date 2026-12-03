@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, mailAct, proposeMailAct, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, mailDrafts, mailAct, proposeMailAct, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -348,6 +348,20 @@ describe("mail", () => {
     expect(mailAssist(store, "m1").draft).toBeUndefined();
     expect(mailAssist(store, "m1").summary).toBeDefined();
     expect(summarizeMail(store, "nope").status).toBe(404);
+  });
+  it("lists the mails with a draft, newest save first, and one Gmail does not return with its draft", () => {
+    const store = createStore();
+    saveMailDraft(store, "m1", "First");
+    saveMailDraft(store, "m2", "Second  reply");
+    saveMailDraft(store, "m1", "Edited");
+    store.mailAssist.set("gone", { ...mailAssist(store, "gone"), draft: { body: "Old", keptUntil: "2026-12-01T00:00:00Z" } });
+    summarizeMail(store, "m3");
+
+    const listed = mailDrafts(store).messages;
+
+    expect(listed.map((hit) => [hit.id, hit.snippet])).toEqual([["gone", "Old"], ["m1", "Edited"], ["m2", "Second reply"]]);
+    expect(listed[0]).toMatchObject({ from: "", subject: "Gmail did not return this mail" });
+    expect(listed[1]!.subject).toBe(mailMessage("m1")!.subject);
   });
   it("refuses a new draft past the cap and keeps replacing one that exists", () => {
     const store = createStore();

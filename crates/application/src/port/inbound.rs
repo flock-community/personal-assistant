@@ -899,6 +899,11 @@ pub trait MailAssist: Send + Sync {
     /// Deletes the draft of the mail, if there is one.
     async fn delete_draft(&self, mail_id: &str) -> Result<(), StoreError>;
 
+    /// A page of the mails with a saved draft, newest draft first, each with the headers Gmail returns for it and the
+    /// draft as its snippet. A mail Gmail does not return is listed too, so its draft can be discarded. `after` is the
+    /// `next` of the page before. Empty without Gmail, as a search is.
+    async fn drafts(&self, after: Option<&str>) -> Result<MailSearch, StoreError>;
+
     /// Opens a new Session with the mail, and the saved draft if there is one, attached to its opening Message
     /// (ADR 0058). No model call.
     async fn discuss(&self, mail_id: &str) -> Result<Option<SessionId>, MailAssistError>;

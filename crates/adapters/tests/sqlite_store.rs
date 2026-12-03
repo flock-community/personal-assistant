@@ -1851,6 +1851,23 @@ mod mail_assist {
     }
 
     #[test]
+    fn the_drafts_are_listed_newest_update_first_from_the_offset_and_no_other_kind() {
+        let db = db();
+        for (mail, hour) in [("a", 3), ("b", 1), ("c", 2), ("d", 4)] {
+            store(&db).save(&entry(mail, MailAssistKind::Draft, hour)).unwrap();
+        }
+        store(&db).save(&entry("e", MailAssistKind::Summary, 9)).unwrap();
+
+        let ids = |offset, limit| -> Vec<String> {
+            store(&db).drafts(offset, limit).unwrap().into_iter().map(|e| e.mail_id).collect()
+        };
+        assert_eq!(ids(0, 3), ["d", "a", "c"]);
+        assert_eq!(ids(3, 3), ["b"]);
+        assert!(ids(4, 3).is_empty());
+        assert!(ids(usize::MAX, 3).is_empty(), "an offset past i64 lists nothing, not the first page");
+    }
+
+    #[test]
     fn rows_older_than_the_ttl_are_deleted_for_that_kind_only() {
         let db = db();
         for kind in [MailAssistKind::Summary, MailAssistKind::Verdict] {

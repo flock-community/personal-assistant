@@ -125,6 +125,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(get_calendar)
         .route(mail_labels)
         .route(list_mail)
+        .route(list_mail_drafts)
         .route(get_mail)
         .route(related_mail_pages)
         .route(get_mail_assist)
@@ -1182,6 +1183,15 @@ async fn list_mail(cx: &Cx) -> Result<JsonResponse> {
         Ok(found) => ok(dto::mail_list(mail.configured(), &found)),
         Err(_) => mail_unavailable(),
     })
+}
+
+/// A page of the mails with a saved draft, newest draft first (ADR 0038).
+#[route(GET "/mail/drafts")]
+async fn list_mail_drafts(cx: &Cx) -> Result<JsonResponse> {
+    let query = topcoat::router::parse_query_params::<MailQuery>(cx).unwrap_or_default();
+    let inbound = inbound(cx);
+    let found = inbound.mail_assist.drafts(query.after.as_deref()).await?;
+    Ok(ok(dto::mail_list(inbound.mail.configured(), &found)))
 }
 
 /// One mail with its plain-text body (ADR 0034).
