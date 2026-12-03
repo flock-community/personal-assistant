@@ -72,12 +72,14 @@ required fields first, or let the contract name a discriminator field and emit `
 
 Reproducing test: read the JSON above into `Message` and match on the variant; it is `UserMessage`.
 
-Our references: `issue_1_the_untagged_union_reads_an_assistant_message_as_the_user_message_variant` and the `Session`
-row of the response sweep, both in `crates/adapters/tests/wirespec_roundtrip.rs`.
+Our references: `issue_1_the_union_reads_each_message_as_its_own_variant_with_the_reply_first` and the `Session` row
+of the response sweep, both in `crates/adapters/tests/wirespec_roundtrip.rs`, and
+`a_session_reads_its_reply_through_the_generated_message_union` in `crates/adapters/tests/http_api.rs`.
 
-Our stance: upstream (wirespec#803) keeps the untagged default, so our Rust code never reads through the generated
-`Message`. It reads the concrete `AssistantMessage` or `UserMessage`, or a hand-written type that reads `role`, as
-`crates/tui/src/api.rs` does.
+Our stance: upstream (wirespec#803) keeps the untagged default, so we resolved it on our side by variant order: the
+contract declares `type Message = AssistantMessage | UserMessage`. A user Message lacks the `answers`, `recalled` and
+`links` a reply requires, so it falls through to `UserMessage`, and both variants read as themselves. Rust code,
+the terminal client included, reads through the generated `Message`. The tests above guard the order.
 
 ## 2. An absent optional field is written as null, not left out
 

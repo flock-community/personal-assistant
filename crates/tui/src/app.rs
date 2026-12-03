@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::api::{
     AuditPage, Calendar, CalendarEvent, FailureReason, MailAssist, MailListing, MailMessage, MailSummary,
     MailVerdict, MemoryShortfall, Message, ModelHealth, ModelList, Receipt, ReplyEvent, ReplyKind,
-    ReplyStats, Role as Author, SendMessages, Sender, Session, UserMessage, clock_of,
+    ReplyStats, SendMessages, Sender, Session, UserMessage, clock_of,
 };
 use crate::input::Prompt;
 use crate::markdown::render_markdown;
@@ -578,30 +578,33 @@ impl App {
     }
 
     fn add(&mut self, message: &Message) {
-        if !self.seen.insert(message.message_id.clone()) {
+        let id = match message {
+            Message::UserMessage(m) => &m.message_id,
+            Message::AssistantMessage(m) => &m.message_id,
+        };
+        if !self.seen.insert(id.value.clone()) {
             return;
         }
-        let when = clock_of(&message.authored_at);
-        match message.role {
-            Author::User => {
-                self.asked.push(message.message_id.clone());
-                let body = Body::Lines(message.text.lines().map(|l| Line::raw(l.to_string())).collect());
-                self.push(self.chat(Role::You, when, body));
+        match message {
+            Message::UserMessage(m) => {
+                self.asked.push(m.message_id.value.clone());
+                let body = Body::Lines(m.text.lines().map(|l| Line::raw(l.to_string())).collect());
+                self.push(self.chat(Role::You, clock_of(&m.authored_at.value), body));
             }
-            Author::Assistant => {
-                self.answered.extend(message.answers.iter().cloned());
-                let mut lines = render_markdown(&message.text);
+            Message::AssistantMessage(m) => {
+                self.answered.extend(m.answers.iter().map(|a| a.value.clone()));
+                let mut lines = render_markdown(&m.text);
                 lines.extend(
-                    message
-                        .recalled
+                    m.recalled
                         .iter()
                         .map(|f| Line::styled(format!("↳ {}", f.statement), Style::new().fg(FAINT))),
                 );
-                let mut entry = self.chat(Role::Assistant, when, Body::Lines(lines));
+                let mut entry =
+                    self.chat(Role::Assistant, clock_of(&m.authored_at.value), Body::Lines(lines));
                 if let Entry::Chat { meta, .. } = &mut entry
-                    && !message.recalled.is_empty()
+                    && !m.recalled.is_empty()
                 {
-                    *meta = format!("{} recalled", message.recalled.len());
+                    *meta = format!("{} recalled", m.recalled.len());
                 }
                 self.push(entry);
             }
@@ -1259,8 +1262,7 @@ pub fn role_color(role: Role) -> Option<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::RecalledFact;
-    use crate::api::{Instant as Stamp, MessageId, SessionId};
+    use crate::api::{AssistantMessage, Instant as Stamp, MessageId, RecalledFact, SessionId};
 
     pub(crate) fn app() -> App {
         App::new("http://127.0.0.1:8080", Instant::now(), "09:30".into())
@@ -1289,15 +1291,28 @@ mod tests {
         }
     }
 
-    fn message(role: Author, id: &str, text: &str, answers: &[&str]) -> Message {
-        Message {
-            role,
-            message_id: id.into(),
-            authored_at: "2026-10-25T09:00:00Z".into(),
+    fn user(id: &str, text: &str) -> Message {
+        Message::UserMessage(UserMessage {
+            role: Sender::USER,
+            message_id: MessageId { value: id.into() },
+            authored_at: Stamp { value: "2026-10-25T09:00:00Z".into() },
             text: text.into(),
-            answers: answers.iter().map(|a| a.to_string()).collect(),
-            recalled: Vec::new(),
-        }
+            mode: None,
+            attachments: None,
+            interrupted: None,
+        })
+    }
+
+    fn assistant(id: &str, text: &str, answers: &[&str], recalled: Vec<RecalledFact>) -> Message {
+        Message::AssistantMessage(AssistantMessage {
+            role: Sender::ASSISTANT,
+            message_id: MessageId { value: id.into() },
+            authored_at: Stamp { value: "2026-10-25T09:00:00Z".into() },
+            text: text.into(),
+            answers: answers.iter().map(|a| MessageId { value: a.to_string() }).collect(),
+            recalled,
+            links: Vec::new(),
+        })
     }
 
     fn session(id: &str, messages: Vec<Message>) -> Session {
@@ -1388,15 +1403,14 @@ mod tests {
     #[test]
     fn a_shown_session_lists_its_messages_and_follows_its_replies() {
         let mut app = app();
-        let mut s = session(
+        let recalled = vec![RecalledFact {
+            valid_from: Stamp { value: "x".into() },
+            statement: "I live in Utrecht".into(),
+        }];
+        let s = session(
             "s-1",
-            vec![
-                message(Author::User, "m1", "I bike to work", &[]),
-                message(Author::Assistant, "m2", "**Every** day?", &["m1"]),
-            ],
+            vec![user("m1", "I bike to work"), assistant("m2", "**Every** day?", &["m1"], recalled)],
         );
-        s.messages[1].recalled =
-            vec![RecalledFact { valid_from: "x".into(), statement: "I live in Utrecht".into() }];
         let fx = app.handle(Event::Shown(Ok(s)));
         assert_eq!(fx, vec![Effect::Follow(Some("s-1".into())), Effect::ListSessions]);
         assert_eq!(last_text(&app), "Every day?\n↳ I live in Utrecht");
@@ -1453,13 +1467,8 @@ mod tests {
         );
         assert!(app.draft_entry().is_some(), "still on screen until the stored reply is");
         let before = app.entries.len();
-        let stored = session(
-            "s-1",
-            vec![
-                message(Author::User, &id, "hello", &[]),
-                message(Author::Assistant, "r1", "**Hello**", &[&id]),
-            ],
-        );
+        let stored =
+            session("s-1", vec![user(&id, "hello"), assistant("r1", "**Hello**", &[&id], Vec::new())]);
         app.handle(Event::Polled(Ok(stored)));
         assert_eq!(app.entries.len(), before + 1, "the user's own Message is not listed twice");
         assert_eq!(last_text(&app), "Hello");
@@ -2086,14 +2095,7 @@ mod tests {
         app.handle(reply(ReplyKind::Done, "s-1", &ids, "Hi"));
         app.handle(Event::Polled(Ok(session(
             "s-1",
-            vec![Message {
-                role: Author::Assistant,
-                message_id: "r".into(),
-                authored_at: "2026-10-25T09:02:00Z".into(),
-                text: "Hi".into(),
-                answers: ids.clone(),
-                recalled: vec![],
-            }],
+            vec![assistant("r", "Hi", &ids.iter().map(String::as_str).collect::<Vec<_>>(), Vec::new())],
         ))));
         app.handle(Event::Retried(Ok(None)));
         assert_eq!(app.status().0, Status::Idle);

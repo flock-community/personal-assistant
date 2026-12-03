@@ -780,6 +780,7 @@
      {
       "answers": [],
       "authoredAt": "2026-09-24T10:00:01Z",
+      "links": [],
       "messageId": "3c9e867a-8c16-47ab-ac3a-6e7860db845f",
       "recalled": [],
       "role": "ASSISTANT",
@@ -814,6 +815,7 @@
        "8caffd88-4f86-47b9-b5e3-27cdc193c503"
       ],
       "authoredAt": "2026-09-24T10:00:05Z",
+      "links": [],
       "messageId": "1bec2b45-abfb-46c0-924e-10a2b525de9f",
       "recalled": [],
       "role": "ASSISTANT",
@@ -1292,6 +1294,7 @@
      {
       "answers": [],
       "authoredAt": "2026-09-24T10:00:01Z",
+      "links": [],
       "messageId": "23a630fb-4722-4a9c-a3c3-4cb6df1a3b0a",
       "recalled": [],
       "role": "ASSISTANT",
@@ -2257,6 +2260,7 @@
        "9c582594-6ace-4f86-bc9a-f5a86051ac76"
       ],
       "authoredAt": "2026-09-24T10:00:03Z",
+      "links": [],
       "messageId": "3570cdf6-d082-47e7-8734-1f169a073291",
       "recalled": [],
       "role": "ASSISTANT",
@@ -2280,6 +2284,7 @@
      {
       "attachments": [],
       "authoredAt": "2026-09-24T08:00:00Z",
+      "interrupted": false,
       "messageId": "14376648-bd54-4c06-bf89-b04191a18eb4",
       "mode": "SPARRING",
       "role": "USER",
@@ -3668,6 +3673,7 @@
      {
       "answers": [],
       "authoredAt": "2026-09-24T10:00:01Z",
+      "links": [],
       "messageId": "3c9e867a-8c16-47ab-ac3a-6e7860db845f",
       "recalled": [],
       "role": "ASSISTANT",
@@ -3823,6 +3829,7 @@
      {
       "answers": [],
       "authoredAt": "2026-09-24T10:00:01Z",
+      "links": [],
       "messageId": "23a630fb-4722-4a9c-a3c3-4cb6df1a3b0a",
       "recalled": [],
       "role": "ASSISTANT",

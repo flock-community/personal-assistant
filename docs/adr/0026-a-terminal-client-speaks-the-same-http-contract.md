@@ -68,3 +68,9 @@ answers and recalled Facts. So `role`, not the variant, tells them apart, and th
 `Session` and `Message` through its own types. An absent optional field still goes out as null; the backend reads
 null as left out in a batch and a harness save, so the terminal client sends the generated `SendMessages`. The
 `wirespec_wire` tests pin both, and `wirespec_roundtrip` pins every type against the captured wire.
+
+## Amendment: `AssistantMessage` comes first in `Message` (2026-12-03)
+
+The contract now declares `type Message = AssistantMessage | UserMessage`. A user Message lacks the fields a reply
+requires, so serde reads each Message as its own variant, and the terminal client reads `Message` through the
+generated type. Its `Session` stays hand-written, as it also reads a `SessionSummary`.

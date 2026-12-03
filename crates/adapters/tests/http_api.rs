@@ -2942,14 +2942,13 @@ mod sync {
 }
 
 /// What the types Wirespec 0.23.12 generates for Rust make of this backend's wire (PER-178).
-/// Each test pins today's answer; one that flips means the emitter changed. The union pin is
-/// `wirespec_roundtrip.rs::issue_1`; here a reply is read as the concrete type.
+/// Each test pins today's answer; one that flips means the emitter changed.
 mod wirespec_wire {
-    use pa_contract::model::assistant_message::AssistantMessage;
     use pa_contract::model::context_settings::ContextSettings;
     use pa_contract::model::harness_settings::HarnessSettings;
     use pa_contract::model::harness_view::HarnessView;
     use pa_contract::model::instant::Instant;
+    use pa_contract::model::message::Message;
     use pa_contract::model::message_id::MessageId as WireMessageId;
     use pa_contract::model::model_health::ModelHealth;
     use pa_contract::model::model_list::ModelList;
@@ -2979,7 +2978,7 @@ mod wirespec_wire {
     }
 
     #[tokio::test]
-    async fn a_reply_reads_as_the_generated_assistant_message_not_through_the_union() {
+    async fn a_session_reads_its_reply_through_the_generated_message_union() {
         let api = api();
         let (_, receipt) = api.send(None, "hi").await;
         let id = receipt["sessionId"].as_str().unwrap().to_string();
@@ -2987,9 +2986,10 @@ mod wirespec_wire {
         let (_, session) = api.call("GET", &format!("/sessions/{id}"), None).await;
         assert_eq!(session["messages"][1]["role"], "ASSISTANT", "{session}");
 
-        serde_json::from_value::<Session>(session.clone()).unwrap();
-        let reply = serde_json::from_value::<AssistantMessage>(session["messages"][1].clone()).unwrap();
+        let read = serde_json::from_value::<Session>(session.clone()).unwrap();
 
+        assert!(matches!(&read.messages[0], Message::UserMessage(m) if m.role == Role::USER), "{read:?}");
+        let Message::AssistantMessage(reply) = &read.messages[1] else { panic!("{read:?}") };
         assert_eq!(reply.role, Role::ASSISTANT);
         assert_eq!(reply.answers[0].value, session["messages"][0]["messageId"].as_str().unwrap());
         let (_, list) = api.call("GET", "/sessions", None).await;
