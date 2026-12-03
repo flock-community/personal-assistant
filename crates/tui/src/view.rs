@@ -6,7 +6,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
-use crate::api::clock_of;
+use crate::api::{Heading, clock_of};
 use crate::app::{
     AGENDA_ROWS, AGENDA_TITLE, App, Body, COMMANDS, Entry, MailBox, ModelPicker, Page, Picker, SIDEBAR_WIDTH,
     Status, agenda_notice, agenda_start, ellipsize, mail_row, role_color, session_list,
@@ -153,7 +153,7 @@ fn sidebar_lines(app: &App, width: u16) -> Vec<Line<'static>> {
                 out.push(Line::from(row));
             }
             let mut row = bullet("opened");
-            row.push(Span::styled(clock_of(&s.opened_at), fg(PAPYRUS)));
+            row.push(Span::styled(clock_of(&s.opened_at.value), fg(PAPYRUS)));
             out.push(Line::from(row));
         }
         None => out.push(Line::styled("(none open)", fg(FAINT))),
@@ -455,7 +455,10 @@ mod tests {
     use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
     use super::*;
-    use crate::api::{Calendar, CalendarEvent, Instant as Stamp, ReplyEvent, ReplyKind, ReplyStats, Session};
+    use crate::api::{
+        Calendar, CalendarEvent, Instant as Stamp, ReplyEvent, ReplyKind, ReplyStats, Session, SessionId,
+        SessionSummary,
+    };
     use crate::app::Event;
 
     fn app(width: u16) -> App {
@@ -484,8 +487,17 @@ mod tests {
 
     fn session(title: &str) -> Session {
         Session {
-            session_id: "s-1".into(),
-            opened_at: "x".into(),
+            session_id: SessionId { value: "s-1".into() },
+            opened_at: Stamp { value: "x".into() },
+            title: Some(title.into()),
+            ..Default::default()
+        }
+    }
+
+    fn summary(id: &str, title: &str) -> SessionSummary {
+        SessionSummary {
+            session_id: SessionId { value: id.into() },
+            opened_at: Stamp { value: "x".into() },
             title: Some(title.into()),
             ..Default::default()
         }
@@ -568,7 +580,7 @@ mod tests {
     fn wide_screen_shows_the_registers() {
         let mut app = app(120);
         app.handle(Event::Shown(Ok(Session { thread: Some("Work".into()), ..session("Pay rise") })));
-        app.handle(Event::Sessions(Ok(vec![session("Pay rise")])));
+        app.handle(Event::Sessions(Ok(vec![summary("s-1", "Pay rise")])));
         app.handle(Event::StreamUp);
         app.handle(Event::Calendar(Ok(Calendar {
             configured: true,
@@ -639,10 +651,7 @@ mod tests {
     fn the_picker_marks_the_session_on_screen() {
         let mut app = app(60);
         app.handle(Event::Shown(Ok(session("Pay rise"))));
-        app.handle(Event::Sessions(Ok(vec![
-            Session { session_id: "s-2".into(), title: Some("Move".into()), ..Default::default() },
-            session("Pay rise"),
-        ])));
+        app.handle(Event::Sessions(Ok(vec![summary("s-2", "Move"), summary("s-1", "Pay rise")])));
         app.handle(Event::Key(KeyEvent::new(
             KeyCode::Char('o'),
             ratatui::crossterm::event::KeyModifiers::CONTROL,

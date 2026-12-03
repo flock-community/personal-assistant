@@ -8,9 +8,9 @@ use ratatui::text::{Line, Span};
 use uuid::Uuid;
 
 use crate::api::{
-    AuditPage, Calendar, CalendarEvent, FailureReason, MailAssist, MailListing, MailMessage, MailSummary,
-    MailVerdict, MemoryShortfall, Message, ModelHealth, ModelList, Receipt, ReplyEvent, ReplyKind,
-    ReplyStats, SendMessages, Sender, Session, UserMessage, clock_of,
+    AuditPage, Calendar, CalendarEvent, FailureReason, Heading, MailAssist, MailListing, MailMessage,
+    MailSummary, MailVerdict, MemoryShortfall, Message, ModelHealth, ModelList, Receipt, ReplyEvent,
+    ReplyKind, ReplyStats, SendMessages, Session, SessionSummary, UserMessageInput, clock_of,
 };
 use crate::input::Prompt;
 use crate::markdown::render_markdown;
@@ -129,7 +129,7 @@ pub enum Event {
         result: Result<Receipt, String>,
     },
     Closed(Result<Session, String>),
-    Sessions(Result<Vec<Session>, String>),
+    Sessions(Result<Vec<SessionSummary>, String>),
     StreamUp,
     StreamDown,
     Reply(ReplyEvent),
@@ -267,11 +267,11 @@ fn muted(text: impl Into<String>) -> Vec<Line<'static>> {
 }
 
 /// The open Sessions in the backend's order, newest first. The one on screen is always listed.
-pub fn session_list(sessions: &[Session], current: Option<&Session>) -> Vec<(Option<String>, String)> {
+pub fn session_list(sessions: &[SessionSummary], current: Option<&Session>) -> Vec<(Option<String>, String)> {
     let open: Vec<_> =
-        sessions.iter().filter(|s| s.is_open()).map(|s| (Some(s.session_id.clone()), s.label())).collect();
+        sessions.iter().filter(|s| s.is_open()).map(|s| (Some(s.id().to_string()), s.label())).collect();
     match current {
-        Some(c) if !open.iter().any(|(id, _)| id.as_deref() == Some(c.session_id.as_str())) => {
+        Some(c) if !open.iter().any(|(id, _)| id.as_deref() == Some(c.id())) => {
             let mut items = vec![(None, "New Session".to_string())];
             items.extend(open);
             items
@@ -285,7 +285,7 @@ pub struct App {
     pub entries: Vec<Entry>,
     pub prompt: Prompt,
     pub session: Option<Session>,
-    pub sessions: Vec<Session>,
+    pub sessions: Vec<SessionSummary>,
     pub stats: Option<ReplyStats>,
     pub draft: Option<Draft>,
     pub picker: Option<Picker>,
@@ -389,7 +389,7 @@ impl App {
     }
 
     pub fn session_id(&self) -> Option<String> {
-        self.session.as_ref().map(|s| s.session_id.clone())
+        self.session.as_ref().map(|s| s.id().to_string())
     }
 
     pub fn status(&self) -> (Status, &'static str) {
@@ -546,7 +546,10 @@ impl App {
         self.info(vec![Line::from(vec![
             Span::styled("── ", Style::new().fg(GOLD_DIM)),
             Span::styled(session.label(), Style::new().fg(GOLD)),
-            Span::styled(format!(" · opened {} ──", clock_of(&session.opened_at)), Style::new().fg(GOLD_DIM)),
+            Span::styled(
+                format!(" · opened {} ──", clock_of(&session.opened_at.value)),
+                Style::new().fg(GOLD_DIM),
+            ),
         ])]);
         if session.messages.is_empty() {
             self.info(muted("A new Session. Say what is on your mind."));
@@ -555,14 +558,14 @@ impl App {
             self.add(message);
         }
         self.waiting_since = self.unanswered().then_some(self.now);
-        fx.push(Effect::Follow(Some(session.session_id.clone())));
+        fx.push(Effect::Follow(Some(session.id().to_string())));
         fx.push(Effect::ListSessions);
         self.session = Some(session);
     }
 
     fn polled(&mut self, session: Session) {
         self.backend_error = None;
-        if self.session_id().as_deref() != Some(session.session_id.as_str()) {
+        if self.session_id().as_deref() != Some(session.id()) {
             return;
         }
         for message in &session.messages {
@@ -660,8 +663,8 @@ impl App {
                 if self.session.is_none() {
                     let opened_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
                     self.session = Some(Session {
-                        session_id: receipt.session_id.value.clone(),
-                        opened_at,
+                        session_id: receipt.session_id.clone(),
+                        opened_at: WireInstant { value: opened_at },
                         ..Default::default()
                     });
                     fx.push(Effect::Follow(Some(receipt.session_id.value)));
@@ -689,7 +692,7 @@ impl App {
     }
 
     fn closed(&mut self, session: &Session, fx: &mut Vec<Effect>) {
-        if self.session_id().as_deref() == Some(session.session_id.as_str()) {
+        if self.session_id().as_deref() == Some(session.id()) {
             self.session = None;
             self.draft = None;
             self.waiting_since = None;
@@ -971,14 +974,12 @@ impl App {
         fx.push(Effect::Send(SendMessages {
             session_id: session_id.map(|value| WireSessionId { value }),
             client_group_ref: client_group_ref.map(|value| ClientGroupRef { value }),
-            messages: vec![UserMessage {
-                role: Sender::USER,
+            messages: vec![UserMessageInput {
                 message_id: WireMessageId { value: message_id },
                 authored_at: WireInstant { value: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true) },
                 text,
                 mode: None,
                 attachments: None,
-                interrupted: None,
             }],
         }));
     }
@@ -1262,7 +1263,9 @@ pub fn role_color(role: Role) -> Option<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{AssistantMessage, Instant as Stamp, MessageId, RecalledFact, SessionId};
+    use crate::api::{
+        AssistantMessage, Instant as Stamp, MessageId, RecalledFact, Sender, SessionId, UserMessage,
+    };
 
     pub(crate) fn app() -> App {
         App::new("http://127.0.0.1:8080", Instant::now(), "09:30".into())
@@ -1317,9 +1320,19 @@ mod tests {
 
     fn session(id: &str, messages: Vec<Message>) -> Session {
         Session {
-            session_id: id.into(),
-            opened_at: "2026-10-25T09:00:00Z".into(),
+            session_id: SessionId { value: id.into() },
+            opened_at: Stamp { value: "2026-10-25T09:00:00Z".into() },
             messages,
+            ..Default::default()
+        }
+    }
+
+    fn summary(id: &str, title: &str, closed: bool) -> SessionSummary {
+        SessionSummary {
+            session_id: SessionId { value: id.into() },
+            opened_at: Stamp { value: "2026-10-25T09:00:00Z".into() },
+            closed_at: closed.then(|| Stamp { value: "2026-10-25T10:00:00Z".into() }),
+            title: Some(title.into()),
             ..Default::default()
         }
     }
@@ -1563,12 +1576,10 @@ mod tests {
     fn the_session_list_returns_to_another_open_session() {
         let mut app = app();
         opened(&mut app, "s-new");
-        let titled = |id: &str, title: &str, closed: bool| Session {
-            title: Some(title.into()),
-            closed_at: closed.then(|| "y".into()),
-            ..session(id, vec![])
-        };
-        app.handle(Event::Sessions(Ok(vec![titled("s-2", "Pay rise", false), titled("s-1", "Move", true)])));
+        app.handle(Event::Sessions(Ok(vec![
+            summary("s-2", "Pay rise", false),
+            summary("s-1", "Move", true),
+        ])));
         assert_eq!(app.handle(ctrl('o')), vec![]);
         let picker = app.picker.as_ref().unwrap();
         assert_eq!(picker.items, vec![(None, "New Session".into()), (Some("s-2".into()), "Pay rise".into())]);
@@ -1582,7 +1593,7 @@ mod tests {
     fn picking_the_session_on_screen_or_esc_loads_nothing() {
         let mut app = app();
         opened(&mut app, "s-1");
-        app.handle(Event::Sessions(Ok(vec![session("s-1", vec![])])));
+        app.handle(Event::Sessions(Ok(vec![summary("s-1", "Move", false)])));
         app.handle(ctrl('o'));
         assert!(app.handle(key(KeyCode::Enter)).is_empty());
         app.handle(ctrl('o'));
@@ -1830,11 +1841,7 @@ mod tests {
     fn d_in_the_reader_discusses_the_mail_and_the_session_it_opens_replaces_the_mail() {
         let mut app = reading("Hi");
         assert_eq!(app.handle(key(KeyCode::Char('d'))), vec![Effect::DiscussMail("m2".into())]);
-        let fx = app.handle(Event::Discussed(Ok(Session {
-            session_id: "s-9".into(),
-            opened_at: "x".into(),
-            ..Default::default()
-        })));
+        let fx = app.handle(Event::Discussed(Ok(session("s-9", vec![]))));
         assert!(app.mail.is_none());
         assert_eq!(app.session_id().as_deref(), Some("s-9"));
         assert_eq!(fx, vec![Effect::Follow(Some("s-9".into())), Effect::ListSessions]);
