@@ -3,9 +3,10 @@
 
 use std::sync::Arc;
 
+use pa_adapters::outbound::demo::DemoTasks;
 use pa_application::feature::Media;
 use pa_application::port::outbound::{
-    BlockedCallLog, ExtensionDescription, ExtensionStorage, ExtensionStore, RegisteredExtension,
+    BlockedCallLog, ExtensionDescription, ExtensionStorage, ExtensionStore, RegisteredExtension, TOKEN_KEY,
     TaskExtension,
 };
 use pa_extension_todoist::TodoistExtension;
@@ -40,18 +41,33 @@ pub fn shipped(config: &Config) -> Vec<Shipped> {
     }]
 }
 
+/// The token a demo task manager is stored with, so the Features page offers to connect it (ADR 0073).
+const DEMO_TOKEN: &str = "demo";
+
 /// The shipped Extensions as the core takes them, each built once with the storage bound to its id. One without a token
-/// stored is listed and answers that its credentials are refused.
+/// stored is listed and answers that its credentials are refused. In demo mode `demo` takes the place of the Todoist
+/// client, under Todoist's id, with a token stored when none is (ADR 0073).
 pub fn registered(
     config: &Config,
     store: &Arc<dyn ExtensionStore>,
     blocked: &Arc<dyn BlockedCallLog>,
+    demo: Option<DemoTasks>,
 ) -> anyhow::Result<Vec<RegisteredExtension>> {
+    let demo: Option<Arc<dyn TaskExtension>> = demo.map(|tasks| Arc::new(tasks) as Arc<dyn TaskExtension>);
+    let demo_id = pa_extension_todoist::description().id;
     shipped(config)
         .into_iter()
         .map(|extension| {
             let storage = ExtensionStorage::new(store.clone(), &extension.description.id);
-            let client = (extension.connect)(storage, blocked.clone()).map_err(anyhow::Error::msg)?;
+            let client = match &demo {
+                Some(demo) if extension.description.id == demo_id => {
+                    if storage.get(TOKEN_KEY)?.is_none() {
+                        storage.set(TOKEN_KEY, DEMO_TOKEN)?;
+                    }
+                    demo.clone()
+                }
+                _ => (extension.connect)(storage, blocked.clone()).map_err(anyhow::Error::msg)?,
+            };
             Ok(RegisteredExtension { description: extension.description, client: Some(client) })
         })
         .collect()

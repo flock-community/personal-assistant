@@ -12,6 +12,8 @@ target/
 *.db
 # The Notebook folder of `make backend`.
 dev-notebook/
+# The database, Notebook and Vault copy of `make demo` (ADR 0073).
+.demo/
 *.db-shm
 *.db-wal
 config.toml

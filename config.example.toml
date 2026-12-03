@@ -1,7 +1,7 @@
 # Copy to config.toml (git-ignored) or point PA_CONFIG at a file. Every field is optional; these are the defaults.
 # Environment overrides: PA_HOST, PA_PORT, PA_DB_PATH, PA_DB_ENCRYPTION, PA_DB_KEY_FILE, PA_ENGINE, PA_MODEL_URL, PA_EMBEDDING_URL, PA_MODEL,
 # PA_EMBEDDING_MODEL, PA_TRANSCRIPTION_URL, NOTEBOOK_PATH, PA_GMAIL_ENABLED, PA_WEB_SEARCH_ENABLED, PA_SEARXNG_URL,
-# PA_VAULT_PATH.
+# PA_VAULT_PATH, PA_DEMO.
 # Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (the
 # calendar's secret address), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail Connector.
 # The client's settings page (the gear) stores values of [inference] enable_thinking, [place], [onboarding], [context],
@@ -193,3 +193,12 @@ url = "https://api.todoist.com"
 enabled = true
 path = ""
 writable_folder = "Assistant"
+
+# Demo mode (ADR 0073), off by default: real inference over the fixture data in fixtures. Gmail, the calendar and the
+# Todoist Extension answer from its mail.json, calendar.json and tasks.json, and the database, the Notebook and a copy
+# of its vault/ are kept in folder, whatever the settings above say. PA_DEMO=true switches it on. `make demo` runs it
+# with demo/demo.toml.
+[demo]
+enabled = false
+fixtures = "demo"
+folder = ".demo"

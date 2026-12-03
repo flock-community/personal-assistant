@@ -1,0 +1,48 @@
+# The configuration of `make demo` (ADR 0073): real inference over the fixture data in this folder. Gmail, the calendar
+# and Todoist answer from mail.json, calendar.json and tasks.json; nothing reaches Google or Todoist, and no secret is
+# read. The database, the Notebook and a copy of vault/ are kept in .demo/ (git-ignored); `make demo-reset` deletes it.
+# Web search is real: it goes to SearXNG, with an Approval for every query.
+
+[server]
+host = "127.0.0.1"
+port = 8095
+
+[assistant]
+name = "Milo"
+
+[place]
+location = "Utrecht"
+zone = "Europe/Amsterdam"
+
+[demo]
+enabled = true
+fixtures = "demo"
+folder = ".demo"
+
+[connectors.gmail]
+enabled = true
+
+[connectors.web_search]
+enabled = true
+
+[calendar]
+enabled = true
+days = 7
+
+[mail_assist]
+enabled = true
+# The client summarises and checks a mail when you open it: real inference on the demo mail.
+summarize_on_open = true
+
+# A Round soon after you stop typing, so the Latest developments can be shown in one sitting.
+[rounds]
+enabled = true
+interval_minutes = 15
+idle_minutes = 2
+quiet_start = 23
+quiet_end = 6
+sources = { vault = true, note_tasks = true, calendar = true, mail = true }
+
+[vault]
+enabled = true
+writable_folder = "Assistant"
