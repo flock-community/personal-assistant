@@ -510,7 +510,7 @@ test: ## Run the workspace's tests
 
 # The Rust types of contract/session.ws (crates/contract). Checked in, as client/src/generated is, so a build needs no
 # Node.
-WIRESPEC_RUST := 0.23.12
+WIRESPEC_RUST := 0.24.0
 wire-samples: ## Capture the http_api wire again into crates/adapters/tests/fixtures/wire/samples.json
 	capture=$$(mktemp) && trap 'rm -f "$$capture"' EXIT && \
 	PA_WIRE_CAPTURE="$$capture" cargo test -q -p pa-adapters --test http_api && \

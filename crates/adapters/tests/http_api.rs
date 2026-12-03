@@ -2941,7 +2941,7 @@ mod sync {
     }
 }
 
-/// What the types Wirespec 0.23.12 generates for Rust make of this backend's wire (PER-178).
+/// What the types Wirespec 0.24.0 generates for Rust make of this backend's wire (PER-178).
 /// Each test pins today's answer; one that flips means the emitter changed.
 mod wirespec_wire {
     use pa_contract::model::context_settings::ContextSettings;

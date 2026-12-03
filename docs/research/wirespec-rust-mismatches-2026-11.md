@@ -6,7 +6,9 @@ at the end of each section points into this repository and is not part of the is
 ## Summary
 
 Wirespec version: 0.23.12, Rust emitter with serde (`compile -l Rust -e RustSerde --shared`). The TypeScript emitter of
-the same version was used for comparison.
+the same version was used for comparison. 0.24.0, which this repository uses since, generates the same Rust and
+TypeScript for this contract, so every issue below stands upstream. Issue 1 is worked around here by variant order;
+its reproduction needs the original `UserMessage | AssistantMessage` order.
 
 How we tested: we captured the real HTTP traffic of a backend whose wire the contract describes, 441 request and
 response exchanges from its test suite, covering 84 of its 86 endpoints (the other two, a bytes upload and download,

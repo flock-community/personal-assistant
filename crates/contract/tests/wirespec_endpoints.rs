@@ -1,4 +1,4 @@
-//! What the endpoint code Wirespec 0.23.12 generates for Rust puts in a raw request and makes of a raw response, through
+//! What the endpoint code Wirespec 0.24.0 generates for Rust puts in a raw request and makes of a raw response, through
 //! the plainest serialization a caller would write: serde_json for bodies, Display and FromStr for paths
 //! (docs/research/wirespec-rust-mismatches-2026-11.md, issues 6, 7 and 11 to 13).
 
