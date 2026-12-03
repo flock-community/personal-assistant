@@ -2796,6 +2796,23 @@ mod sync {
     }
 
     #[tokio::test]
+    async fn a_token_that_is_not_a_string_is_refused_by_its_field_and_another_field_is_ignored() {
+        let api = with_extension();
+        api.call("DELETE", "/sync/acme/token", None).await;
+
+        for body in [json!({ "token": 5 }), json!({ "token": null }), json!({})] {
+            let (status, problem) = api.call("PUT", "/sync/acme/token", Some(body.clone())).await;
+            assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")), "{body}");
+        }
+        let (status, problem) = api.call("PUT", "/sync/acme/token", Some(json!({ "token": 5 }))).await;
+        assert_eq!((status, problem["description"].as_str()), (400, Some("token")));
+        assert_eq!(api.sync_view().await.1["tokenSet"], false);
+        let (status, view) =
+            api.call("PUT", "/sync/acme/token", Some(json!({ "token": "secret-value", "extra": 1 }))).await;
+        assert_eq!((status, view["tokenSet"].clone()), (200, json!(true)));
+    }
+
+    #[tokio::test]
     async fn the_token_cannot_be_replaced_or_removed_while_connected_and_disconnecting_keeps_it() {
         let api = with_extension();
         api.call("POST", "/sync/acme/connect", None).await;
@@ -2938,6 +2955,145 @@ mod sync {
             (status, saved["keptIds"].clone(), saved["intervalMinutes"].clone()),
             (200, json!(["p1"]), json!(10))
         );
+    }
+}
+
+/// What the routes that read their body through a request type of their own take and refuse: older clients keep
+/// sending what they sent, and each refusal keeps its status.
+mod request_bodies {
+    use pa_application::testing::StubConnector;
+    use pa_domain::model::AttachmentId;
+
+    use super::*;
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n-pixels-";
+
+    async fn upload(api: &Api) -> String {
+        let id = AttachmentId::mint().to_string();
+        let request = topcoat::router::request::Request::builder()
+            .method("PUT")
+            .uri(format!("/attachments/{id}"))
+            .header("content-type", "image/png")
+            .header("attachment-name", "cat.png")
+            .body(Body::from(PNG.to_vec()))
+            .unwrap();
+        assert_eq!(api.router.handle(request).await.status().as_u16(), 200);
+        id
+    }
+
+    async fn post_text(api: &Api, path: &str, body: &str) -> (u16, Value) {
+        let request = topcoat::router::request::Request::builder()
+            .method("POST")
+            .uri(path)
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = api.router.handle(request).await;
+        let status = response.status().as_u16();
+        let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    async fn attachments_of(api: &Api, receipt: &Value) -> Value {
+        let id = receipt["sessionId"].as_str().unwrap();
+        let (_, session) = api.call("GET", &format!("/sessions/{id}"), None).await;
+        session["messages"][0]["attachments"].clone()
+    }
+
+    #[tokio::test]
+    async fn a_batch_is_taken_with_the_role_and_full_attachments_older_clients_send_and_with_ids_only() {
+        let api = api();
+        let (first, second) = (upload(&api).await, upload(&api).await);
+        let stored = |id: &str| json!([{ "attachmentId": id, "name": "cat.png", "mediaType": "image/png", "size": PNG.len(), "kind": "IMAGE" }]);
+
+        let (status, old) = api
+            .call(
+                "POST",
+                "/messages",
+                Some(json!({ "sessionId": null, "clientGroupRef": null, "messages": [{
+                    "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00Z",
+                    "text": "Look", "mode": null, "interrupted": null,
+                    "attachments": [{ "attachmentId": first, "name": "x", "mediaType": "x/y", "size": 0, "kind": "FILE" }],
+                }] })),
+            )
+            .await;
+        assert_eq!(status, 200, "{old}");
+        assert_eq!(attachments_of(&api, &old).await, stored(&first));
+
+        let (status, new) = api
+            .call(
+                "POST",
+                "/messages",
+                Some(json!({ "messages": [{
+                    "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00Z", "text": "Look",
+                    "attachments": [{ "attachmentId": second }],
+                }] })),
+            )
+            .await;
+        assert_eq!(status, 200, "{new}");
+        assert_eq!(attachments_of(&api, &new).await, stored(&second));
+    }
+
+    #[tokio::test]
+    async fn a_batch_names_every_malformed_id_and_refuses_a_time_that_is_not_rfc_3339() {
+        let api = api();
+        let message = |id: &str, at: &str, attachment: &str| json!({ "messages": [{ "messageId": id, "authoredAt": at, "text": "hi", "attachments": [{ "attachmentId": attachment }] }] });
+        let valid = MessageId::mint().to_string();
+
+        let (status, problem) =
+            api.call("POST", "/messages", Some(message("m-1", "2026-09-24T10:00:00Z", "a-1"))).await;
+        assert_eq!(
+            (status, problem),
+            (
+                400,
+                json!({ "code": "invalid-fields", "description": "messages[0].messageId, messages[0].attachments[0].attachmentId" })
+            )
+        );
+        let (status, problem) =
+            api.call("POST", "/messages", Some(message(&valid, "yesterday", &valid))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-authored-at")));
+        let (status, problem) = api
+            .call(
+                "POST",
+                "/messages",
+                Some(json!({ "messages": [{ "messageId": valid, "authoredAt": "x" }] })),
+            )
+            .await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")), "{problem}");
+    }
+
+    #[tokio::test]
+    async fn an_answer_to_an_unknown_approval_is_404_before_its_choice_is_read_unless_its_id_is_a_uuid() {
+        let api = api_on(Fakes::new().with_connector(StubConnector::new()));
+        let unknown = format!("/approvals/{}/answer", MessageId::mint());
+
+        let (status, _) =
+            api.call("POST", "/approvals/nope/answer", Some(json!({ "choice": "NEVER" }))).await;
+        assert_eq!(status, 404);
+        let (status, problem) = api.call("POST", &unknown, Some(json!({ "choice": "NEVER" }))).await;
+        assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "choice" })));
+        let (status, problem) =
+            api.call("POST", &unknown, Some(json!({ "choice": "ONCE", "reason": 1 }))).await;
+        assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "reason" })));
+        let (status, problem) =
+            api.call("POST", &unknown, Some(json!({ "choice": "ONCE", "extra": 1 }))).await;
+        assert_eq!((status, problem["code"].as_str()), (404, Some("approval-not-found")));
+        let (status, _) = api.call("POST", "/approvals/nope/answer", Some(json!({}))).await;
+        assert_eq!(status, 400);
+        let (status, _) = post_text(&api, "/approvals/nope/answer", "not json").await;
+        assert_eq!(status, 400);
+    }
+
+    #[tokio::test]
+    async fn a_mail_act_refuses_an_unknown_choice_before_it_looks_for_the_mail() {
+        let api = api();
+
+        let (status, problem) =
+            api.call("POST", "/mail/m1/archive", Some(json!({ "choice": "NEVER" }))).await;
+        assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "choice" })));
+        for body in [json!({}), json!({ "choice": null }), json!({ "choice": "ONCE", "extra": 1 })] {
+            let (status, problem) = api.call("POST", "/mail/m1/unarchive", Some(body.clone())).await;
+            assert_eq!((status, problem["code"].as_str()), (424, Some("mail-unavailable")), "{body}");
+        }
     }
 }
 
