@@ -107,6 +107,24 @@ async fn a_secret_is_stored_but_never_sent_back_and_switching_on_first_asks_for_
 }
 
 #[tokio::test]
+async fn a_secret_that_is_not_a_string_is_refused_by_its_field_and_another_field_is_ignored() {
+    let api = api().await;
+    api.call("DELETE", &api.path("/secrets/token"), None).await;
+
+    for body in [json!({ "value": 5 }), json!({ "value": null }), json!({})] {
+        let (status, problem) = api.call("PUT", &api.path("/secrets/token"), Some(body.clone())).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")), "{body}");
+    }
+    let (status, problem) = api.call("PUT", &api.path("/secrets/token"), Some(json!({ "value": 5 }))).await;
+    assert_eq!((status, problem["description"].as_str()), (400, Some("value")));
+    let (status, stored) = api
+        .call("PUT", &api.path("/secrets/token"), Some(json!({ "value": "very-secret", "extra": 1 })))
+        .await;
+    assert_eq!((status, stored["stage"].as_str()), (200, Some("READY")));
+    assert!(!stored.to_string().contains("very-secret"));
+}
+
+#[tokio::test]
 async fn an_invalid_value_is_refused_by_its_key_and_an_unknown_feature_or_action_is_404() {
     let api = api().await;
     api.call("PUT", &api.path("/secrets/token"), Some(json!({ "value": "t" }))).await;
