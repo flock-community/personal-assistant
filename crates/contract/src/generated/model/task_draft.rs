@@ -7,7 +7,7 @@ pub struct TaskDraft {
     #[serde(rename = "title")]
     pub title: String,
     #[serde(rename = "description")]
-    pub description: String,
+    pub description: Option<String>,
     #[serde(rename = "projectId")]
     pub project_id: Option<String>,
     #[serde(rename = "due")]

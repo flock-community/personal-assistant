@@ -4,7 +4,7 @@ import type {Wirespec} from '../Wirespec';
 export type FeatureFieldInput = {
   "key": string,
   "value": string | undefined,
-  "values": string[],
+  "values": string[] | undefined,
 }
 export function validateFeatureFieldInput(obj: FeatureFieldInput): string[] {
   return [] as string[];

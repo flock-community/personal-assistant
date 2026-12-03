@@ -100,7 +100,8 @@ fn through(name: &str, wire: &Value) -> Findings {
         mail_act_answer::MailActAnswer, mail_act_outcome::MailActOutcome, mail_proposal::MailProposal,
         mail_assist::MailAssist, mail_draft::MailDraft, mail_draft_body::MailDraftBody, mail_labels::MailLabels,
         mail_list::MailList, mail_message::MailMessage, mail_summary_text::MailSummaryText,
-        mail_verdict_view::MailVerdictView, mode_catalog::ModeCatalog, model_choice::ModelChoice,
+        mail_verdict_view::MailVerdictView, mode_catalog::ModeCatalog,
+        mode_catalog_input::ModeCatalogInput, model_choice::ModelChoice,
         model_health::ModelHealth, model_list::ModelList, notebook::Notebook,
         open_session_request::OpenSessionRequest, position::Position, problem::Problem, project::Project,
         project_archived::ProjectArchived, project_draft::ProjectDraft, relation_name::RelationName,
@@ -274,7 +275,8 @@ fn every_captured_request_reads_into_the_generated_type_and_writes_back_with_nul
         ),
         ("MailActAnswer", clean),
         ("MailDraftBody", clean),
-        ("ModeCatalog", &["NullForAbsent .modes[].builtIn"]),
+        // The suite sends the catalog back as it read it; SaveModes does not read builtIn.
+        ("ModeCatalogInput", &["Lost .modes[].builtIn"]),
         ("ModelChoice", clean),
         ("OpenSessionRequest", clean),
         ("Position", clean),
@@ -293,18 +295,17 @@ fn every_captured_request_reads_into_the_generated_type_and_writes_back_with_nul
         ),
         ("SyncSettings", &["NullForAbsent .unkept"]),
         ("SyncToken", clean),
-        // The backend reads a missing description as empty; the contract and every client send one.
         (
             "TaskChange",
             &[
                 "NullForAbsent .base",
                 "NullForAbsent .base.due",
+                "NullForAbsent .description",
                 "NullForAbsent .due",
-                "Refused missing field `description`",
             ],
         ),
         ("TaskDone", clean),
-        ("TaskDraft", &["NullForAbsent .due", "Refused missing field `description`"]),
+        ("TaskDraft", &["NullForAbsent .description", "NullForAbsent .due", "NullForAbsent .projectId"]),
         ("TaskProject", clean),
         ("VaultChoice", clean),
     ];

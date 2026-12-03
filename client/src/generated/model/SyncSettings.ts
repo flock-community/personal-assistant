@@ -3,7 +3,7 @@ import type {Wirespec} from '../Wirespec';
 
 export type SyncSettings = {
   "keepAll": boolean,
-  "projectIds": string[],
+  "projectIds": string[] | undefined,
   "intervalMinutes": number,
   "unkept": string | undefined,
 }

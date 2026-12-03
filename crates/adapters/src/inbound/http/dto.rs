@@ -14,7 +14,9 @@ use pa_application::port::inbound::{
 use pa_application::port::outbound::{InstallState, MemoryShortfall, ServedModels, SpeechServerState};
 use pa_application::transcription::SPEECH_MODELS;
 use pa_contract::model as wire;
+use pa_contract::model::mode_catalog_input::ModeCatalogInput;
 use pa_contract::model::retry_request::RetryRequest;
+use pa_contract::model::sync_settings::SyncSettings;
 use pa_domain::attachment::Attachment;
 use pa_domain::connector::{ApprovalChoice, Disclosure, LinkKind, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
@@ -161,39 +163,6 @@ pub(super) fn relation(relation: &Relation) -> Value {
 }
 
 #[derive(Deserialize)]
-pub(super) struct DraftDto {
-    pub title: String,
-    #[serde(default)]
-    pub description: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct TaskDraftDto {
-    pub title: String,
-    #[serde(default)]
-    pub description: String,
-    pub project_id: Option<String>,
-    pub due: Option<String>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct TaskChangeDto {
-    pub title: String,
-    #[serde(default)]
-    pub description: String,
-    pub due: Option<String>,
-    pub base: Option<TaskBaseDto>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct TaskBaseDto {
-    pub title: String,
-    pub description: String,
-    pub due: Option<String>,
-}
-
-#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AssignmentDto {
     pub project_id: Option<String>,
@@ -207,11 +176,6 @@ pub(super) struct DoneDto {
 #[derive(Deserialize)]
 pub(super) struct ArchivedDto {
     pub archived: bool,
-}
-
-#[derive(Deserialize)]
-pub(super) struct PositionDto {
-    pub position: usize,
 }
 
 pub(super) fn project(project: &Project) -> Value {
@@ -836,31 +800,18 @@ pub(super) struct TokenDto {
     pub token: String,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct SyncSettingsDto {
-    pub keep_all: bool,
-    #[serde(default)]
-    pub project_ids: Vec<String>,
-    pub interval_minutes: u32,
-    #[serde(default)]
-    pub unkept: Option<String>,
+/// The answer for the Tasks of a project no longer kept: Ok(None) when absent, Err for a word that is neither.
+pub(super) fn unkept(settings: &SyncSettings) -> Result<Option<Unkept>, ()> {
+    match settings.unkept.as_deref() {
+        None => Ok(None),
+        Some("keep") => Ok(Some(Unkept::Keep)),
+        Some("remove") => Ok(Some(Unkept::Remove)),
+        Some(_) => Err(()),
+    }
 }
 
-impl SyncSettingsDto {
-    /// The answer for the Tasks of a project no longer kept: Ok(None) when absent, Err for a word that is neither.
-    pub(super) fn unkept(&self) -> Result<Option<Unkept>, ()> {
-        match self.unkept.as_deref() {
-            None => Ok(None),
-            Some("keep") => Ok(Some(Unkept::Keep)),
-            Some("remove") => Ok(Some(Unkept::Remove)),
-            Some(_) => Err(()),
-        }
-    }
-
-    pub(super) fn kept(&self) -> Kept {
-        if self.keep_all { Kept::All } else { Kept::Some(self.project_ids.clone()) }
-    }
+pub(super) fn kept(settings: SyncSettings) -> Kept {
+    if settings.keep_all { Kept::All } else { Kept::Some(settings.project_ids.unwrap_or_default()) }
 }
 
 pub(super) fn sync(view: &SyncView) -> Value {
@@ -944,48 +895,24 @@ pub(super) fn round_run(run: &RoundRun) -> Value {
     }
 }
 
-/// One Mode as the client sends it (ADR 0043).
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ModeDto {
-    pub id: String,
-    pub name: String,
-    pub symbol: String,
-    #[serde(default)]
-    pub description: String,
-    pub command: String,
-    pub prompt: String,
-    #[serde(default)]
-    pub retired: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ModeCatalogDto {
-    pub modes: Vec<ModeDto>,
-    pub session_default: String,
-    pub voice_note_default: String,
-}
-
-impl ModeCatalogDto {
-    pub fn into_catalog(self) -> pa_domain::modes::ModeCatalog {
-        pa_domain::modes::ModeCatalog {
-            modes: self
-                .modes
-                .into_iter()
-                .map(|m| pa_domain::modes::ModeDefinition {
-                    id: ModeId(m.id),
-                    name: m.name,
-                    symbol: m.symbol,
-                    description: m.description,
-                    command: m.command,
-                    prompt: m.prompt,
-                    retired: m.retired,
-                })
-                .collect(),
-            session_default: ModeId(self.session_default),
-            voice_note_default: ModeId(self.voice_note_default),
-        }
+/// The Modes as the client sends them (ADR 0043).
+pub(super) fn into_mode_catalog(input: ModeCatalogInput) -> pa_domain::modes::ModeCatalog {
+    pa_domain::modes::ModeCatalog {
+        modes: input
+            .modes
+            .into_iter()
+            .map(|m| pa_domain::modes::ModeDefinition {
+                id: ModeId(m.id),
+                name: m.name,
+                symbol: m.symbol,
+                description: m.description.unwrap_or_default(),
+                command: m.command,
+                prompt: m.prompt,
+                retired: m.retired.unwrap_or_default(),
+            })
+            .collect(),
+        session_default: ModeId(input.session_default),
+        voice_note_default: ModeId(input.voice_note_default),
     }
 }
 

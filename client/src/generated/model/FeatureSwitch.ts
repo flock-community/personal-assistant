@@ -3,7 +3,7 @@ import type {Wirespec} from '../Wirespec';
 
 export type FeatureSwitch = {
   "on": boolean,
-  "confirmed": boolean,
+  "confirmed": boolean | undefined,
 }
 export function validateFeatureSwitch(obj: FeatureSwitch): string[] {
   return [] as string[];

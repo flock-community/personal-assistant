@@ -5,7 +5,7 @@ import {validateTaskBase} from './TaskBase'
 
 export type TaskChange = {
   "title": string,
-  "description": string,
+  "description": string | undefined,
   "due": string | undefined,
   "base": TaskBase | undefined,
 }

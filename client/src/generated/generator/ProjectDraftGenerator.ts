@@ -4,6 +4,6 @@ import type {ProjectDraft} from '../model/ProjectDraft';
 
 export namespace ProjectDraftGenerator {
   export function generate(generator: Wirespec.Generator, path: string[]): ProjectDraft {
-    return { title: generator.generate([...path, ...['title']], { kind: 'string', regex: undefined, annotations: [] as Record<string, any>[] }), description: generator.generate([...path, ...['description']], { kind: 'string', regex: undefined, annotations: [] as Record<string, any>[] }) };
+    return { title: generator.generate([...path, ...['title']], { kind: 'string', regex: undefined, annotations: [] as Record<string, any>[] }), description: generator.generate([...path, ...['description']], { kind: 'nullable', generate: (p0: string[]) => generator.generate(p0, { kind: 'string', regex: undefined, annotations: [] as Record<string, any>[] }) }) };
   }
 }

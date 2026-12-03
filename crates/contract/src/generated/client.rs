@@ -119,6 +119,7 @@ use super::model::notebook::Notebook;
 use super::model::audit_export::AuditExport;
 use super::model::assistant_name::AssistantName;
 use super::model::mode_catalog::ModeCatalog;
+use super::model::mode_catalog_input::ModeCatalogInput;
 use super::model::model_health::ModelHealth;
 use super::model::model_list::ModelList;
 use super::model::model_choice::ModelChoice;
@@ -492,7 +493,7 @@ impl<S: Serialization, T: Transportation> get_modes::GetModes::Call for Client<S
     }
 }
 impl<S: Serialization, T: Transportation> save_modes::SaveModes::Call for Client<S, T> {
-    async fn save_modes(&self, body: ModeCatalog) -> Result<save_modes::Response, WirespecError> {
+    async fn save_modes(&self, body: ModeCatalogInput) -> Result<save_modes::Response, WirespecError> {
         SaveModesClient { serialization: &self.serialization, transportation: &self.transportation }
             .save_modes(body).await
     }

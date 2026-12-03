@@ -3,7 +3,7 @@ import type {Wirespec} from '../Wirespec';
 
 export type ProjectDraft = {
   "title": string,
-  "description": string,
+  "description": string | undefined,
 }
 export function validateProjectDraft(obj: ProjectDraft): string[] {
   return [] as string[];

@@ -304,7 +304,7 @@ type BuiltInMode {
 /* One mode (ADR 0043). id: a built-in code such as PLAN, or lowercase letters, digits and dashes minted by the client
    for a mode the user added. command: the slash command without the slash. prompt: the Stance the System Framing holds
    while a session is in this mode. retired: out of the menu, kept because messages name it; a session in it continues
-   in sessionDefault. builtIn: absent for a mode the user added; ignored on PUT. */
+   in sessionDefault. builtIn: absent for a mode the user added. */
 type ModeDefinition {
   id: String,
   name: String,
@@ -327,10 +327,29 @@ endpoint GetModes GET /modes -> {
   200 -> ModeCatalog
 }
 
+/* One mode as SaveModes reads it: a ModeDefinition without builtIn, which is not read. An absent description reads as
+   empty, an absent retired as false. */
+type ModeInput {
+  id: String,
+  name: String,
+  symbol: String,
+  description: String?,
+  command: String,
+  prompt: String,
+  retired: Boolean?
+}
+
+/* A ModeCatalog as SaveModes reads it. */
+type ModeCatalogInput {
+  modes: ModeInput[],
+  sessionDefault: String,
+  voiceNoteDefault: String
+}
+
 /* Saves every mode at once, or none. A mode is never dropped, only retired; every built-in stays. 400 with code
    invalid-fields: description names the field, such as modes[2].command; a prompt is refused when the System Framing
    would go over its cap. The stance applies from the next turn. */
-endpoint SaveModes PUT ModeCatalog /modes -> {
+endpoint SaveModes PUT ModeCatalogInput /modes -> {
   200 -> ModeCatalog
   400 -> Problem
 }
@@ -1025,13 +1044,13 @@ type SyncView {
   projects: SyncProject[]
 }
 
-/* keepAll true keeps every project and ignores projectIds. keepAll false with no projectIds keeps none.
-   intervalMinutes is 1 to 1440. unkept answers what happens to the Tasks of a project that has a local Project and is no
-   longer kept: keep leaves them as Tasks that are not linked, remove deletes them with the local Project. The Connector
-   keeps everything either way. Absent when no such project is dropped. */
+/* keepAll true keeps every project and ignores projectIds. keepAll false with no projectIds, or with them left out,
+   keeps none. intervalMinutes is 1 to 1440. unkept answers what happens to the Tasks of a project that has a local
+   Project and is no longer kept: keep leaves them as Tasks that are not linked, remove deletes them with the local
+   Project. The Connector keeps everything either way. Absent when no such project is dropped. */
 type SyncSettings {
   keepAll: Boolean,
-  projectIds: String[],
+  projectIds: String[]?,
   intervalMinutes: Integer,
   unkept: String?
 }
@@ -1230,17 +1249,17 @@ type FeatureProblem {
   question: FeatureQuestion?
 }
 
-/* confirmed: the user confirmed the reach the client showed. */
+/* confirmed: the user confirmed the reach the client showed. Absent reads as false. */
 type FeatureSwitch {
   on: Boolean,
-  confirmed: Boolean
+  confirmed: Boolean?
 }
 
-/* value for every kind but MULTI, values for MULTI. */
+/* value for every kind but MULTI, values for MULTI. An absent values reads as empty. */
 type FeatureFieldInput {
   key: String,
   value: String?,
-  values: String[]
+  values: String[]?
 }
 
 type FeatureSettings {
@@ -1813,27 +1832,29 @@ type Subtask {
   below: String[]
 }
 
-/* title must not be blank; both are trimmed. An edit of a Task takes TaskChange. */
+/* title must not be blank; both are trimmed. An absent description reads as empty. An edit of a Task takes
+   TaskChange. */
 type ProjectDraft {
   title: String,
-  description: String
+  description: String?
 }
 
 /* due is a day as YYYY-MM-DD, no time, or null for none; anything else is 400 with code invalid-fields and
-   description due. */
+   description due. An absent description reads as empty. */
 type TaskDraft {
   title: String,
-  description: String,
+  description: String?,
   projectId: String?,
   due: String?
 }
 
 /* Replaces all three: a due left out or null clears the due day. base: the values the edit form was opened with. A field
    sent unchanged from base keeps the value stored now, so a Sync's change made while the form was open is not written
-   back; left out, every field sent counts as changed. Only EditTask and EditSubtask read it. */
+   back; left out, every field sent counts as changed. Only EditTask and EditSubtask read it. An absent description
+   reads as empty. */
 type TaskChange {
   title: String,
-  description: String,
+  description: String?,
   due: String?,
   base: TaskBase?
 }
@@ -1856,7 +1877,8 @@ type TaskProject {
   projectId: String?
 }
 
-/* The place to move to in the order, 0 first. A position past the end moves it last. */
+/* The place to move to in the order, 0 first. A position past the end moves it last. A negative one is 400 with code
+   invalid-fields and description position. */
 type Position {
   position: Integer
 }

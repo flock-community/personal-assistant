@@ -7,7 +7,7 @@ pub struct FeatureSwitch {
     #[serde(rename = "on")]
     pub on: bool,
     #[serde(rename = "confirmed")]
-    pub confirmed: bool,
+    pub confirmed: Option<bool>,
 }
 impl FeatureSwitch {
     pub fn validate(&self) -> Vec<String> {

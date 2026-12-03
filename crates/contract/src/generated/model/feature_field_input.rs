@@ -9,7 +9,7 @@ pub struct FeatureFieldInput {
     #[serde(rename = "value")]
     pub value: Option<String>,
     #[serde(rename = "values")]
-    pub values: Vec<String>,
+    pub values: Option<Vec<String>>,
 }
 impl FeatureFieldInput {
     pub fn validate(&self) -> Vec<String> {

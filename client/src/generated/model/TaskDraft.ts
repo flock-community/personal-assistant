@@ -3,7 +3,7 @@ import type {Wirespec} from '../Wirespec';
 
 export type TaskDraft = {
   "title": string,
-  "description": string,
+  "description": string | undefined,
   "projectId": string | undefined,
   "due": string | undefined,
 }

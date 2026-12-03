@@ -4,6 +4,8 @@ use pa_application::feature::{
     Action, ActionPlace, Applies, FeatureChange, FeatureGroup, FeatureView, Field, FieldInput, FieldKind,
     FieldOption, Question, Refusal, SecretSource, Stage,
 };
+use pa_contract::model::feature_settings::FeatureSettings;
+use pa_contract::model::feature_switch::FeatureSwitch;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use topcoat::Result;
@@ -33,41 +35,24 @@ pub(super) async fn get_feature(cx: &Cx) -> Result<JsonResponse> {
     Ok(inbound(cx).features.get(&id(cx)).await?.map_or_else(not_found, |found| ok(view(&found))))
 }
 
-#[derive(Deserialize)]
-struct SwitchDto {
-    on: bool,
-    #[serde(default)]
-    confirmed: bool,
-}
-
 #[route(POST "/features/{id}/switch")]
-pub(super) async fn switch_feature(cx: &Cx, JsonBody(body): JsonBody<SwitchDto>) -> Result<JsonResponse> {
-    Ok(changed(inbound(cx).features.switch(&id(cx), body.on, body.confirmed).await?))
-}
-
-#[derive(Deserialize)]
-struct FieldInputDto {
-    key: String,
-    #[serde(default)]
-    value: Option<String>,
-    #[serde(default)]
-    values: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct SettingsDto {
-    values: Vec<FieldInputDto>,
+pub(super) async fn switch_feature(cx: &Cx, JsonBody(body): JsonBody<FeatureSwitch>) -> Result<JsonResponse> {
+    Ok(changed(inbound(cx).features.switch(&id(cx), body.on, body.confirmed.unwrap_or_default()).await?))
 }
 
 #[route(PUT "/features/{id}/settings")]
 pub(super) async fn save_feature_settings(
     cx: &Cx,
-    JsonBody(body): JsonBody<SettingsDto>,
+    JsonBody(body): JsonBody<FeatureSettings>,
 ) -> Result<JsonResponse> {
     let inputs: Vec<FieldInput> = body
         .values
         .into_iter()
-        .map(|input| FieldInput { key: input.key, value: input.value, values: Some(input.values) })
+        .map(|input| FieldInput {
+            key: input.key,
+            value: input.value,
+            values: Some(input.values.unwrap_or_default()),
+        })
         .collect();
     Ok(changed(inbound(cx).features.save(&id(cx), &inputs).await?))
 }
