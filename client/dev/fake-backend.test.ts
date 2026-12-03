@@ -8,7 +8,7 @@ import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, ma
 describe("postMessages idempotency", () => {
   it("stores a repeated messageId once and returns the same sessionId", () => {
     const store = createStore();
-    const message = { role: "USER" as const, messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "hi", mode: undefined, attachments: undefined, interrupted: undefined };
+    const message = { messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "hi", mode: undefined, attachments: undefined };
 
     const first = postMessages(store, { sessionId: undefined, clientGroupRef: undefined, messages: [message] });
     expect(first.status).toBe(200);
@@ -51,7 +51,7 @@ describe("replies", () => {
     vi.useFakeTimers();
     try {
       const store = createStore();
-      const message = { role: "USER" as const, messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "hi", mode: undefined, attachments: undefined, interrupted: undefined };
+      const message = { messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "hi", mode: undefined, attachments: undefined };
 
       const first = postMessages(store, { sessionId: undefined, clientGroupRef: "g", messages: [message] });
       postMessages(store, { sessionId: undefined, clientGroupRef: "g", messages: [message] });
@@ -81,8 +81,8 @@ describe("authoredAt ordering", () => {
     try {
       const store = createStore();
       const messages = [
-        { role: "USER" as const, messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "a", mode: undefined, attachments: undefined, interrupted: undefined },
-        { role: "USER" as const, messageId: "m2", authoredAt: "2026-09-23T10:00:01Z", text: "b", mode: undefined, attachments: undefined, interrupted: undefined },
+        { messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "a", mode: undefined, attachments: undefined },
+        { messageId: "m2", authoredAt: "2026-09-23T10:00:01Z", text: "b", mode: undefined, attachments: undefined },
       ];
 
       const posted = postMessages(store, { sessionId: undefined, clientGroupRef: undefined, messages });
@@ -117,7 +117,7 @@ describe("listing sessions", () => {
       postMessages(store, {
         sessionId: undefined,
         clientGroupRef: undefined,
-        messages: [{ role: "USER", messageId: crypto.randomUUID(), authoredAt, text, mode: undefined, attachments: undefined, interrupted: undefined }],
+        messages: [{ messageId: crypto.randomUUID(), authoredAt, text, mode: undefined, attachments: undefined }],
       });
     const older = send("Help me choose a new bike for commuting", "2026-09-23T10:00:00Z");
     const newer = send("Plan the garden", "2026-09-24T10:00:00Z");
@@ -148,7 +148,7 @@ describe("approvals", () => {
       const sent = postMessages(store, {
         sessionId: undefined,
         clientGroupRef: undefined,
-        messages: [{ role: "USER", messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "plan", mode: undefined, attachments: undefined, interrupted: undefined }],
+        messages: [{ messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "plan", mode: undefined, attachments: undefined }],
       });
       const task = (title: string) => ({ connector: "tasks", tool: "create_task", kind: "OUTWARD_ACT" as const, arguments: JSON.stringify({ title }), offered: ["ONCE" as const, "DENY" as const] });
       store.nextApproval = [task("A"), task("B")];
@@ -177,7 +177,7 @@ describe("approvals", () => {
       const sent = postMessages(store, {
         sessionId: undefined,
         clientGroupRef: undefined,
-        messages: [{ role: "USER", messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "hi", mode: undefined, attachments: undefined, interrupted: undefined }],
+        messages: [{ messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "hi", mode: undefined, attachments: undefined }],
       });
       store.nextApproval = template;
       vi.advanceTimersByTime(REPLY_DELAY_MS);
@@ -209,7 +209,7 @@ describe("switching the model", () => {
 
 describe("a reply refused for memory", () => {
   const shortfall = { model: "gemma", modelGb: 15, ceilingGb: 14.6, fits: ["qwen"], sizeUnknown: [], at: "2026-11-06T13:44:25Z" };
-  const message = { role: "USER" as const, messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "hi", mode: undefined, attachments: undefined, interrupted: undefined };
+  const message = { messageId: "m1", authoredAt: "2026-09-23T10:00:00Z", text: "hi", mode: undefined, attachments: undefined };
 
   it("fails the next reply, reports the shortfall, and answers once on retry", () => {
     vi.useFakeTimers();
@@ -256,7 +256,7 @@ describe("calendar", () => {
 describe("erasing Facts", () => {
   it("finds the user messages that share a word with the request, and erases only those it holds", () => {
     const store = createStore();
-    const message = (messageId: string, text: string) => ({ role: "USER" as const, messageId, authoredAt: "2026-09-23T10:00:00Z", text, mode: undefined, attachments: undefined, interrupted: undefined });
+    const message = (messageId: string, text: string) => ({ messageId, authoredAt: "2026-09-23T10:00:00Z", text, mode: undefined, attachments: undefined });
     postMessages(store, { sessionId: undefined, clientGroupRef: undefined, messages: [message("m1", "Mary lives in Lisbon"), message("m2", "I bike to work")] });
 
     expect(findFacts(store, "what I said about Mary").map((fact) => fact.factId)).toEqual(["m1"]);
@@ -268,7 +268,7 @@ describe("erasing Facts", () => {
 describe("Erase Everything", () => {
   it("erases nothing without ERASE, and with it every Session, Fact and person while the tools always allowed stay", () => {
     const store = createStore();
-    const message = (id: string, text: string) => ({ role: "USER" as const, messageId: id, authoredAt: "2026-09-23T10:00:00Z", text, mode: undefined, attachments: undefined, interrupted: undefined });
+    const message = (id: string, text: string) => ({ messageId: id, authoredAt: "2026-09-23T10:00:00Z", text, mode: undefined, attachments: undefined });
     postMessages(store, { sessionId: undefined, clientGroupRef: undefined, messages: [message("m1", "Mary lives in Lisbon")] });
     const standing = [...store.standing];
 

@@ -17,7 +17,6 @@ use pa_application::port::inbound::{
 };
 use pa_application::port::outbound::{InstallRefusal, ModelSwitch, TranscriptionError};
 use pa_domain::attachment::SENT_TYPES;
-use pa_domain::connector::ApprovalChoice;
 use pa_domain::model::{
     ApprovalId, AttachmentId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, SubtaskId, TaskId,
 };
@@ -37,13 +36,13 @@ use topcoat::router::{
 };
 
 use super::Inbound;
-use dto::{ApprovalAnswerDto, MailActAnswerDto, SendMessagesDto, TokenDto};
-
+use pa_contract::model::approval_answer::ApprovalAnswer;
 use pa_contract::model::assistant_name::AssistantName;
 use pa_contract::model::draft_revision_request::DraftRevisionRequest;
 use pa_contract::model::erase_everything_request::EraseEverythingRequest;
 use pa_contract::model::erase_facts_request::EraseFactsRequest;
 use pa_contract::model::find_facts_request::FindFactsRequest;
+use pa_contract::model::mail_act_answer::MailActAnswer;
 use pa_contract::model::mail_draft_body::MailDraftBody;
 use pa_contract::model::mode_catalog_input::ModeCatalogInput;
 use pa_contract::model::model_choice::ModelChoice;
@@ -53,7 +52,9 @@ use pa_contract::model::project_archived::ProjectArchived;
 use pa_contract::model::project_draft::ProjectDraft;
 use pa_contract::model::relation_name::RelationName;
 use pa_contract::model::retry_request::RetryRequest;
+use pa_contract::model::send_messages::SendMessages;
 use pa_contract::model::sync_settings::SyncSettings;
+use pa_contract::model::sync_token::SyncToken;
 use pa_contract::model::task_base::TaskBase;
 use pa_contract::model::task_change::TaskChange;
 use pa_contract::model::task_done::TaskDone;
@@ -217,9 +218,12 @@ struct JsonBody<T>(T);
 
 impl<T: DeserializeOwned> FromRequest for JsonBody<T> {
     async fn from_request(cx: &Cx, body: Body) -> Result<Self> {
-        let bytes = Bytes::from_request(cx, body).await?;
-        Json::from_bytes(&bytes).map(|Json(value)| Self(value))
+        read(&Bytes::from_request(cx, body).await?).map(Self)
     }
+}
+
+fn read<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    Json::from_bytes(bytes).map(|Json(value)| value)
 }
 
 fn ok(value: Value) -> JsonResponse {
@@ -240,8 +244,8 @@ fn session_id(cx: &Cx) -> SessionId {
 
 /// The ack is a durable-write acknowledgement (ADR 0010); it does not wait for the reply (ADR 0011).
 #[route(POST "/messages")]
-async fn post_messages(cx: &Cx, JsonBody(body): JsonBody<SendMessagesDto>) -> Result<JsonResponse> {
-    let command = match body.into_command() {
+async fn post_messages(cx: &Cx, JsonBody(body): JsonBody<SendMessages>) -> Result<JsonResponse> {
+    let command = match dto::send_messages(body) {
         Ok(command) => command,
         Err((code, description)) => return Ok(problem(StatusCode::BAD_REQUEST, code, Some(description))),
     };
@@ -1374,27 +1378,20 @@ async fn propose_mail_act(cx: &Cx) -> Result<JsonResponse> {
 
 /// Removes INBOX from the mail, after an Approval (ADR 0066).
 #[route(POST "/mail/{id}/archive")]
-async fn archive_mail(cx: &Cx, JsonBody(body): JsonBody<MailActAnswerDto>) -> Result<JsonResponse> {
+async fn archive_mail(cx: &Cx, JsonBody(body): JsonBody<MailActAnswer>) -> Result<JsonResponse> {
     mail_act(cx, MailAct::Archive, body).await
 }
 
 /// Adds INBOX to the mail, after an Approval: Undo and Move to inbox (ADR 0066).
 #[route(POST "/mail/{id}/unarchive")]
-async fn unarchive_mail(cx: &Cx, JsonBody(body): JsonBody<MailActAnswerDto>) -> Result<JsonResponse> {
+async fn unarchive_mail(cx: &Cx, JsonBody(body): JsonBody<MailActAnswer>) -> Result<JsonResponse> {
     mail_act(cx, MailAct::Unarchive, body).await
 }
 
 /// The first request has no choice; the second carries the user's answer. The backend decides what it offers each time.
-async fn mail_act(cx: &Cx, act: MailAct, body: MailActAnswerDto) -> Result<JsonResponse> {
+async fn mail_act(cx: &Cx, act: MailAct, body: MailActAnswer) -> Result<JsonResponse> {
     let id = path_param::<params::Id>(cx).to_string();
-    let choice = match body.choice.as_deref() {
-        None => None,
-        Some(name) => match ApprovalChoice::parse(name) {
-            Some(choice) => Some(choice),
-            None => return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("choice".into()))),
-        },
-    };
-    Ok(match inbound(cx).mail_acts.act(&id, act, choice).await? {
+    Ok(match inbound(cx).mail_acts.act(&id, act, body.choice.map(dto::approval_choice)).await? {
         MailActOutcome::Done(request) => ok(dto::mail_act("DONE", &request)),
         MailActOutcome::ApprovalNeeded(request) => ok(dto::mail_act("APPROVAL_NEEDED", &request)),
         MailActOutcome::Denied(request) => ok(dto::mail_act("DENIED", &request)),
@@ -1470,8 +1467,8 @@ async fn save_sync_settings(cx: &Cx, JsonBody(body): JsonBody<SyncSettings>) -> 
 
 /// Stores the token for the Extension (ADR 0051). The answer is the view, which says only that a token is set.
 #[route(PUT "/sync/{extension}/token")]
-async fn set_sync_token(cx: &Cx, JsonBody(body): JsonBody<TokenDto>) -> Result<JsonResponse> {
-    Ok(match inbound(cx).sync.set_token(&extension_param(cx), &body.token).await? {
+async fn set_sync_token(cx: &Cx, JsonBody(SyncToken { token }): JsonBody<SyncToken>) -> Result<JsonResponse> {
+    Ok(match inbound(cx).sync.set_token(&extension_param(cx), &token).await? {
         SyncChange::Invalid => problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("token".into())),
         change => sync_change(change),
     })
@@ -1551,13 +1548,12 @@ async fn run_round(cx: &Cx) -> Result<JsonResponse> {
 
 /// Only the first answer counts (ADR 0020). The reply to an answer streams over the ReplyStream and is stored.
 #[route(POST "/approvals/{id}/answer")]
-async fn answer_approval(cx: &Cx, JsonBody(body): JsonBody<ApprovalAnswerDto>) -> Result<JsonResponse> {
+async fn answer_approval(cx: &Cx, body: Bytes) -> Result<JsonResponse> {
     let not_found = || problem(StatusCode::NOT_FOUND, "approval-not-found", None);
     let Some(id) = uuid_param(cx).map(ApprovalId) else { return Ok(not_found()) };
-    let Some(choice) = ApprovalChoice::parse(&body.choice) else {
-        return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("choice".into())));
-    };
-    Ok(match inbound(cx).approvals.answer(id, choice, body.reason).await? {
+    let ApprovalAnswer { choice, reason } = read(&body)?;
+    let choice = dto::approval_choice(choice);
+    Ok(match inbound(cx).approvals.answer(id, choice, reason).await? {
         AnswerOutcome::Unknown => not_found(),
         AnswerOutcome::NotOffered => problem(
             StatusCode::BAD_REQUEST,

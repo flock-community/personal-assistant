@@ -2,16 +2,16 @@
 import type {Wirespec} from '../Wirespec';
 import type {SessionId} from './SessionId';
 import type {ClientGroupRef} from './ClientGroupRef';
-import type {UserMessage} from './UserMessage';
+import type {UserMessageInput} from './UserMessageInput';
 import {validateSessionId} from './SessionId'
 import {validateClientGroupRef} from './ClientGroupRef'
-import {validateUserMessage} from './UserMessage'
+import {validateUserMessageInput} from './UserMessageInput'
 
 export type SendMessages = {
   "sessionId": SessionId | undefined,
   "clientGroupRef": ClientGroupRef | undefined,
-  "messages": UserMessage[],
+  "messages": UserMessageInput[],
 }
 export function validateSendMessages(obj: SendMessages): string[] {
-  return [...obj.sessionId != null ? (!validateSessionId(obj.sessionId) ? ['sessionId'] : [] as string[]) : [] as string[], ...obj.clientGroupRef != null ? (!validateClientGroupRef(obj.clientGroupRef) ? ['clientGroupRef'] : [] as string[]) : [] as string[], ...obj.messages.flatMap((el, i) => validateUserMessage(el).map(e => `messages[${i}].${e}`))];
+  return [...obj.sessionId != null ? (!validateSessionId(obj.sessionId) ? ['sessionId'] : [] as string[]) : [] as string[], ...obj.clientGroupRef != null ? (!validateClientGroupRef(obj.clientGroupRef) ? ['clientGroupRef'] : [] as string[]) : [] as string[], ...obj.messages.flatMap((el, i) => validateUserMessageInput(el).map(e => `messages[${i}].${e}`))];
 }

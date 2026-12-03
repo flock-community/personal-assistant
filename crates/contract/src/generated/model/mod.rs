@@ -31,6 +31,8 @@ pub mod user_message;
 pub mod recalled_fact;
 pub mod link;
 pub mod assistant_message;
+pub mod attachment_ref;
+pub mod user_message_input;
 pub mod send_messages;
 pub mod send_messages_receipt;
 pub mod session;

@@ -150,18 +150,7 @@ fn every_captured_response_reads_and_writes_back_as_the_backend_sent_it_but_for_
         ("ErasedCount", clean),
         ("ErasedEverything", clean),
         ("ErasedFacts", clean),
-        // The backend leaves an unset optional switch out.
-        (
-            "HarnessView",
-            &[
-                "NullForAbsent .defaults.calendar.enabled",
-                "NullForAbsent .defaults.mailAssist.enabled",
-                "NullForAbsent .defaults.vault",
-                "NullForAbsent .settings.calendar.enabled",
-                "NullForAbsent .settings.mailAssist.enabled",
-                "NullForAbsent .settings.vault",
-            ],
-        ),
+        ("HarnessView", clean),
         ("MailActOutcome", clean),
         ("MailAssist", clean),
         ("MailDraft", clean),
@@ -271,18 +260,26 @@ fn every_captured_request_reads_into_the_generated_type_and_writes_back_with_nul
         ("ProjectArchived", clean),
         ("ProjectDraft", clean),
         ("RelationName", clean),
+        // The suite also sends a batch as older clients do: the whole UserMessage, which SendMessages reads only the
+        // ids of.
         (
             "SendMessages",
             &[
+                "Lost .messages[].attachments[].kind",
+                "Lost .messages[].attachments[].mediaType",
+                "Lost .messages[].attachments[].name",
+                "Lost .messages[].attachments[].size",
+                "Lost .messages[].interrupted",
+                "Lost .messages[].role",
                 "NullForAbsent .clientGroupRef",
                 "NullForAbsent .messages[].attachments",
-                "NullForAbsent .messages[].interrupted",
                 "NullForAbsent .messages[].mode",
                 "NullForAbsent .sessionId",
             ],
         ),
-        ("SyncSettings", &["NullForAbsent .unkept"]),
-        ("SyncToken", clean),
+        ("SyncSettings", &["NullForAbsent .projectIds", "NullForAbsent .unkept"]),
+        // The suite sends a field the backend ignores.
+        ("SyncToken", &["Lost .extra"]),
         (
             "TaskChange",
             &[
@@ -354,7 +351,7 @@ async fn an_upload_and_the_message_it_is_attached_to_read_and_write_back_as_sent
     assert_eq!(status, 200, "{attachment}");
     assert_eq!(through("Attachment", &attachment), Findings::new());
 
-    let message = json!({ "role": "USER", "messageId": MessageId::mint().to_string(),
+    let message = json!({ "messageId": MessageId::mint().to_string(),
         "authoredAt": "2026-09-24T10:00:00+02:00", "text": "see", "attachments": [{ "attachmentId": id }] });
     let (status, receipt) = api.call("POST", "/messages", Some(json!({ "messages": [message] }))).await;
     assert_eq!(status, 200, "{receipt}");

@@ -82,6 +82,21 @@ describe("httpTransport", () => {
     expect(JSON.parse(fetch.mock.calls[0]![1].body).messages[0].mode).toBe("DECIDE");
   });
 
+  it("names each attachment by its id and sends no role", async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ sessionId: "s1", accepted: ["a"] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    const attachment = { attachmentId: "f1", name: "cat.png", mediaType: "image/png", size: 3, blob: new Blob(["png"]) };
+
+    await httpTransport().postMessages({ messages: [{ ...batch.messages[0]!, attachments: [attachment] }] });
+
+    expect(JSON.parse(fetch.mock.calls[0]![1].body).messages[0]).toEqual({
+      messageId: "a",
+      authoredAt: "2026-09-23T10:00:00Z",
+      text: "hi",
+      attachments: [{ attachmentId: "f1" }],
+    });
+  });
+
   it("maps a 200 receipt to the port's Receipt shape", async () => {
     vi.stubGlobal(
       "fetch",
