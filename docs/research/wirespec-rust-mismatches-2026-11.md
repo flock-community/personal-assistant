@@ -118,8 +118,7 @@ both emitters put the same JSON on the wire. If writing null must stay possible,
 
 Reproducing test: read `{"current":"draft me"}` into `DraftRequest` and write it back.
 
-Our references: `issue_2_an_absent_optional_field_is_written_as_null_not_left_out`, the request sweep and
-`a_reply_event_writes_back_null_for_the_approval_failure_and_shortfall_the_backend_leaves_out`, in
+Our references: `issue_2_an_absent_optional_field_is_written_as_null_not_left_out` and the request sweep, in
 `crates/adapters/tests/wirespec_roundtrip.rs`.
 
 ## 3. Integer is always a signed i64
@@ -480,17 +479,17 @@ Fixed in PR #252:
 
 ## Not for upstream: left on purpose
 
-- `TranscriptionView.install` and `ReplyEvent` leave an absent field out, where every other view sends null. Both are
-  valid against the contract and both clients read either.
+- `TranscriptionView.install` leaves an absent field out, where every other view sends null. It is valid against the
+  contract and both clients read either.
 - The `GetAttachment` response headers (`Content-Type`, `Content-Disposition`, `Content-Range`) and the 403 that
   `TrustedOrigins` answers on every route are not in the contract.
 - The backend reads its JSON request bodies through the generated types: names, done and archived flags, a Task's
   Project, base, draft and change, a Project draft, a Vault choice, a mail draft and its revision, the erase requests,
-  a Feature's action, switch, settings and secret, the Mode catalog, the Sync settings and token, a position, a batch
-  of messages and the answers to an Approval and to a mail act. The contract makes optional what the backend reads as
-  empty or false when it is left out, and SaveModes takes `ModeCatalogInput`, so the `ModeCatalog` the clients read
-  stays as strict as it was. The generated Integer is an i64 (issue 3): the backend refuses a negative position, and
-  an interval a u32 cannot hold, with the Problem it answered when it read them unsigned. Three of them read what the
+  a Feature's action, switch, settings and secret, the Mode catalog, the Harness Settings, the Sync settings and
+  token, a position, a batch of messages and the answers to an Approval and to a mail act. The contract makes
+  optional what the backend reads as empty or false when it is left out, and SaveModes takes `ModeCatalogInput`, so
+  the `ModeCatalog` the clients read stays as strict as it was. The generated Integer is an i64 (issue 3): the backend refuses a negative position, and
+  an interval a u32 cannot hold, with the Problem it answered when it read them unsigned. Four of them read what the
   backend read before in a way of their own:
   - SendMessages takes `UserMessageInput`, which names an upload by its `attachmentId` alone and has no role or
     interrupted. A client that sends the whole `UserMessage`, as older clients do, is read the same: serde ignores the
@@ -501,13 +500,18 @@ Fixed in PR #252:
   - The Sync token and a Feature secret derive Debug, as every generated type does. The routes destructure them in the
     extractor's pattern, so no value of the type is bound to print, and a body that is not one is answered with the
     field's name, never its value. The secret was a plain String inside the hand-written bodies too.
+  - SaveHarness reads `HarnessSettings` and saves its values by their key in `config.toml`. A value of the wrong JSON
+    type is answered invalid-fields with its path, where it was invalid-setting with its key, and a field the type
+    does not have is ignored, where it was refused as not a setting. A value out of range, or one the backend refuses
+    otherwise, is still invalid-setting with its key, which the settings screen highlights. Every field of the type
+    is a setting, so "not a setting" is no longer answered over HTTP.
+- The ReplyStream event goes through the generated `ReplyEvent` on both Rust sides. The backend (`stream.rs`) writes
+  an absent approval, failure and shortfall as null (issue 2); the web client reads null as left out. The terminal
+  client reads strictly (issue 5): an event of a kind or failure reason it does not know, or with an approval the
+  generated type cannot read, is skipped, and the stored reply arrives with the next poll. It skips a CANCELLED
+  reply too, as it did before it knew the reason.
 - These stay hand-written:
-  - the Harness Settings that SaveHarness reads, as a JSON value: a value of the wrong type is refused as
-    invalid-setting with its key in `config.toml`, where the generated type would answer invalid-fields with its path;
-  - the ReplyStream event the backend writes (`stream.rs`), which leaves an absent field out where the generated type
-    writes null (issue 2);
-  - the ReplyStream event the terminal client reads, with its kinds and failure reasons, until the open decision on
-    how leniently the client reads a kind it does not know;
+  - the WebSocket of the ReplyStream on both sides, as a channel has no path (issue 9);
   - the query parameters of GetCalendar and ListMail, which are not models (issues 7 and 13);
   - the outbound adapters' types, which are the wire of other services (Whisper, the model server, Gmail, the
     Extensions), and the stored rows in `persistence`.

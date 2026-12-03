@@ -599,7 +599,9 @@ endpoint GetHarness GET /harness -> {
   200 -> HarnessView
 }
 
-/* All or none. 400 with code invalid-setting: the description starts with the key that refused it, then ": ". */
+/* All or none. 400 with code invalid-setting: a value the backend refuses, and the description starts with its key in
+   config.toml, then ": ". A value of the wrong JSON type is 400 with code invalid-fields and its path. A field the body
+   names that HarnessSettings does not have is ignored. */
 endpoint SaveHarness PUT HarnessSettings /harness -> {
   200 -> HarnessView
   400 -> Problem
@@ -1496,7 +1498,9 @@ type ReplyEvent {
 }
 
 /* Pushed over a WebSocket at /sessions/{id}/stream. Channels carry no path in Wirespec, so the socket is hand-rolled on
-   both sides; the message type is this one. The stream is a view: the stored reply stays the one GetSession returns. */
+   both sides; the message type is this one, and an absent approval, failure or shortfall is null. The stream is a view:
+   the stored reply stays the one GetSession returns, so a client that skips an event it cannot read, such as one of a
+   kind it does not know, still gets the reply from GetSession. */
 channel ReplyStream -> ReplyEvent
 
 /* The user's answer to an ApprovalRequest. reason is only kept with DENY and goes to the model with the refusal. */
