@@ -77,7 +77,7 @@ impl Api {
         let body = json!({
             "sessionId": session_id,
             "clientGroupRef": null,
-            "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00+02:00", "text": text }],
+            "messages": [{ "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00+02:00", "text": text }],
         });
         self.call("POST", "/messages", Some(body)).await
     }
@@ -120,7 +120,8 @@ async fn an_unknown_session_is_a_bad_request_and_not_found() {
 #[tokio::test]
 async fn a_message_id_that_is_not_a_lowercase_uuid_or_a_time_without_offset_is_a_bad_request() {
     let api = api();
-    let message = |id: &str, at: &str| json!({ "messages": [{ "role": "USER", "messageId": id, "authoredAt": at, "text": "x" }] });
+    let message =
+        |id: &str, at: &str| json!({ "messages": [{ "messageId": id, "authoredAt": at, "text": "x" }] });
 
     let (status, problem) = api
         .call(
@@ -389,7 +390,7 @@ fn a_trusted_origin_that_is_not_an_origin_or_pattern_stops_the_start() {
 #[tokio::test]
 async fn a_message_sent_in_braindump_reads_back_with_its_mode_and_the_framing_holds_the_braindump_stance() {
     let api = api();
-    let body = json!({ "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "groceries, call mum", "mode": "BRAINDUMP" }] });
+    let body = json!({ "messages": [{ "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "groceries, call mum", "mode": "BRAINDUMP" }] });
     let (_, receipt) = api.call("POST", "/messages", Some(body)).await;
     let id = receipt["sessionId"].as_str().unwrap().to_string();
     api.services.replies.idle(&SessionId(id.clone())).await;
@@ -406,7 +407,7 @@ async fn a_message_sent_in_braindump_reads_back_with_its_mode_and_the_framing_ho
 async fn a_message_without_a_mode_or_in_an_unknown_one_is_stored_in_the_default_never_refused() {
     let api = api();
     for mode in [None, Some("SHOUTING")] {
-        let mut message = json!({ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hello" });
+        let mut message = json!({ "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hello" });
         if let Some(mode) = mode {
             message["mode"] = json!(mode);
         }
@@ -444,7 +445,7 @@ mod modes {
         assert_eq!(saved["modes"][6]["builtIn"], Value::Null);
         assert_eq!(saved["sessionDefault"], "c0ffee");
 
-        let plain = json!({ "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hi" }] });
+        let plain = json!({ "messages": [{ "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hi" }] });
         let (_, receipt) = api.call("POST", "/messages", Some(plain)).await;
         let id = receipt["sessionId"].as_str().unwrap().to_string();
         api.services.replies.idle(&SessionId(id.clone())).await;
@@ -2216,6 +2217,26 @@ mod approvals {
         assert_eq!(frame["approval"]["tool"], "search");
         assert_eq!(frame["approval"]["arguments"], r#"{"query":"visa"}"#);
         assert_eq!(frame["answers"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            frame.as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(),
+            ["answers", "approval", "failure", "kind", "sessionId", "shortfall", "stats", "text"]
+        );
+        assert_eq!((&frame["failure"], &frame["shortfall"]), (&Value::Null, &Value::Null));
+        assert_eq!(
+            frame["approval"].as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "approvalId",
+                "arguments",
+                "connector",
+                "diff",
+                "group",
+                "kind",
+                "offered",
+                "requestedAt",
+                "sessionId",
+                "tool"
+            ]
+        );
     }
 
     #[tokio::test]
@@ -2555,6 +2576,39 @@ async fn the_harness_settings_are_nested_as_in_the_configuration_and_a_save_appl
 }
 
 #[tokio::test]
+async fn a_harness_save_names_the_key_a_value_is_refused_for_or_the_path_of_a_value_of_the_wrong_type() {
+    let api = api();
+    let refused = |body: Value| {
+        let api = &api;
+        async move {
+            let (status, problem) = api.call("PUT", "/harness", Some(body)).await;
+            (
+                status,
+                problem["code"].as_str().map(String::from),
+                problem["description"].as_str().map(String::from),
+            )
+        }
+    };
+    let setting =
+        |description: &str| (400, Some("invalid-setting".to_string()), Some(description.to_string()));
+
+    assert_eq!(
+        refused(json!({ "context": { "recall": { "maxDistance": 5 } } })).await,
+        setting("context.recall.max_distance: must be from 0 to 2")
+    );
+    assert_eq!(
+        refused(json!({ "place": { "zone": "Mars/Base" } })).await,
+        setting("place.zone: must be an IANA time zone, such as Europe/Athens")
+    );
+    let fields = |path: &str| (400, Some("invalid-fields".to_string()), Some(path.to_string()));
+    assert_eq!(refused(json!({ "context": { "window": true } })).await, fields("context.window"));
+    assert_eq!(refused(json!({ "context": { "window": [1] } })).await, fields("context.window"));
+    assert_eq!(refused(json!({ "context": { "window": "20000" } })).await, fields("context.window"));
+    assert_eq!(refused(json!({ "inference": true })).await, fields("inference"));
+    assert_eq!(refused(json!([])).await.1.as_deref(), Some("invalid-fields"));
+}
+
+#[tokio::test]
 async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
     let fakes = Fakes::new();
     fakes.vault.folder("/home/me/vault");
@@ -2796,6 +2850,23 @@ mod sync {
     }
 
     #[tokio::test]
+    async fn a_token_that_is_not_a_string_is_refused_by_its_field_and_another_field_is_ignored() {
+        let api = with_extension();
+        api.call("DELETE", "/sync/acme/token", None).await;
+
+        for body in [json!({ "token": 5 }), json!({ "token": null }), json!({})] {
+            let (status, problem) = api.call("PUT", "/sync/acme/token", Some(body.clone())).await;
+            assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")), "{body}");
+        }
+        let (status, problem) = api.call("PUT", "/sync/acme/token", Some(json!({ "token": 5 }))).await;
+        assert_eq!((status, problem["description"].as_str()), (400, Some("token")));
+        assert_eq!(api.sync_view().await.1["tokenSet"], false);
+        let (status, view) =
+            api.call("PUT", "/sync/acme/token", Some(json!({ "token": "secret-value", "extra": 1 }))).await;
+        assert_eq!((status, view["tokenSet"].clone()), (200, json!(true)));
+    }
+
+    #[tokio::test]
     async fn the_token_cannot_be_replaced_or_removed_while_connected_and_disconnecting_keeps_it() {
         let api = with_extension();
         api.call("POST", "/sync/acme/connect", None).await;
@@ -2941,6 +3012,147 @@ mod sync {
     }
 }
 
+/// What the routes that read their body through a request type of their own take and refuse: older clients keep
+/// sending what they sent, and each refusal keeps its status.
+mod request_bodies {
+    use pa_application::testing::StubConnector;
+    use pa_domain::model::AttachmentId;
+
+    use super::*;
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n-pixels-";
+
+    async fn upload(api: &Api) -> String {
+        let id = AttachmentId::mint().to_string();
+        let request = topcoat::router::request::Request::builder()
+            .method("PUT")
+            .uri(format!("/attachments/{id}"))
+            .header("content-type", "image/png")
+            .header("attachment-name", "cat.png")
+            .body(Body::from(PNG.to_vec()))
+            .unwrap();
+        assert_eq!(api.router.handle(request).await.status().as_u16(), 200);
+        id
+    }
+
+    async fn post_text(api: &Api, path: &str, body: &str) -> (u16, Value) {
+        let request = topcoat::router::request::Request::builder()
+            .method("POST")
+            .uri(path)
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = api.router.handle(request).await;
+        let status = response.status().as_u16();
+        let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    async fn attachments_of(api: &Api, receipt: &Value) -> Value {
+        let id = receipt["sessionId"].as_str().unwrap();
+        let (_, session) = api.call("GET", &format!("/sessions/{id}"), None).await;
+        session["messages"][0]["attachments"].clone()
+    }
+
+    #[tokio::test]
+    async fn a_batch_is_taken_with_the_role_and_full_attachments_older_clients_send_and_with_ids_only() {
+        let api = api();
+        let (first, second) = (upload(&api).await, upload(&api).await);
+        let stored = |id: &str| json!([{ "attachmentId": id, "name": "cat.png", "mediaType": "image/png", "size": PNG.len(), "kind": "IMAGE" }]);
+
+        let (status, old) = api
+            .call(
+                "POST",
+                "/messages",
+                Some(json!({ "sessionId": null, "clientGroupRef": null, "messages": [{
+                    "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00Z",
+                    "text": "Look", "mode": null, "interrupted": null,
+                    "attachments": [{ "attachmentId": first, "name": "x", "mediaType": "x/y", "size": 0, "kind": "FILE" }],
+                }] })),
+            )
+            .await;
+        assert_eq!(status, 200, "{old}");
+        assert_eq!(attachments_of(&api, &old).await, stored(&first));
+
+        let (status, new) = api
+            .call(
+                "POST",
+                "/messages",
+                Some(json!({ "messages": [{
+                    "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00Z", "text": "Look",
+                    "attachments": [{ "attachmentId": second }],
+                }] })),
+            )
+            .await;
+        assert_eq!(status, 200, "{new}");
+        assert_eq!(attachments_of(&api, &new).await, stored(&second));
+    }
+
+    #[tokio::test]
+    async fn a_batch_names_every_malformed_id_and_refuses_a_time_that_is_not_rfc_3339() {
+        let api = api();
+        let message = |id: &str, at: &str, attachment: &str| json!({ "messages": [{ "messageId": id, "authoredAt": at, "text": "hi", "attachments": [{ "attachmentId": attachment }] }] });
+        let valid = MessageId::mint().to_string();
+
+        let (status, problem) =
+            api.call("POST", "/messages", Some(message("m-1", "2026-09-24T10:00:00Z", "a-1"))).await;
+        assert_eq!(
+            (status, problem),
+            (
+                400,
+                json!({ "code": "invalid-fields", "description": "messages[0].messageId, messages[0].attachments[0].attachmentId" })
+            )
+        );
+        let (status, problem) =
+            api.call("POST", "/messages", Some(message(&valid, "yesterday", &valid))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-authored-at")));
+        let (status, problem) = api
+            .call(
+                "POST",
+                "/messages",
+                Some(json!({ "messages": [{ "messageId": valid, "authoredAt": "x" }] })),
+            )
+            .await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")), "{problem}");
+    }
+
+    #[tokio::test]
+    async fn an_id_that_is_not_a_uuid_is_404_whatever_the_body_and_an_unknown_uuid_has_its_body_read_first() {
+        let api = api_on(Fakes::new().with_connector(StubConnector::new()));
+        let unknown = format!("/approvals/{}/answer", MessageId::mint());
+
+        let (status, _) =
+            api.call("POST", "/approvals/nope/answer", Some(json!({ "choice": "NEVER" }))).await;
+        assert_eq!(status, 404);
+        let (status, problem) = api.call("POST", &unknown, Some(json!({ "choice": "NEVER" }))).await;
+        assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "choice" })));
+        let (status, problem) =
+            api.call("POST", &unknown, Some(json!({ "choice": "ONCE", "reason": 1 }))).await;
+        assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "reason" })));
+        let (status, problem) =
+            api.call("POST", &unknown, Some(json!({ "choice": "ONCE", "extra": 1 }))).await;
+        assert_eq!((status, problem["code"].as_str()), (404, Some("approval-not-found")));
+        let (status, _) = api.call("POST", "/approvals/nope/answer", Some(json!({}))).await;
+        assert_eq!(status, 404);
+        let (status, _) = post_text(&api, "/approvals/nope/answer", "not json").await;
+        assert_eq!(status, 404);
+        let (status, problem) = post_text(&api, &unknown, "not json").await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+    }
+
+    #[tokio::test]
+    async fn a_mail_act_refuses_an_unknown_choice_before_it_looks_for_the_mail() {
+        let api = api();
+
+        let (status, problem) =
+            api.call("POST", "/mail/m1/archive", Some(json!({ "choice": "NEVER" }))).await;
+        assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "choice" })));
+        for body in [json!({}), json!({ "choice": null }), json!({ "choice": "ONCE", "extra": 1 })] {
+            let (status, problem) = api.call("POST", "/mail/m1/unarchive", Some(body.clone())).await;
+            assert_eq!((status, problem["code"].as_str()), (424, Some("mail-unavailable")), "{body}");
+        }
+    }
+}
+
 /// What the types Wirespec 0.24.0 generates for Rust make of this backend's wire (PER-178).
 /// Each test pins today's answer; one that flips means the emitter changed.
 mod wirespec_wire {
@@ -2957,22 +3169,20 @@ mod wirespec_wire {
     use pa_contract::model::send_messages_receipt::SendMessagesReceipt;
     use pa_contract::model::session::Session;
     use pa_contract::model::session_summary::SessionSummary;
-    use pa_contract::model::user_message::UserMessage;
+    use pa_contract::model::user_message_input::UserMessageInput;
 
     use super::*;
 
-    fn batch(attachments: Option<Vec<pa_contract::model::attachment::Attachment>>) -> SendMessages {
+    fn batch() -> SendMessages {
         SendMessages {
             session_id: None,
             client_group_ref: None,
-            messages: vec![UserMessage {
-                role: Role::USER,
+            messages: vec![UserMessageInput {
                 message_id: WireMessageId { value: MessageId::mint().to_string() },
                 authored_at: Instant { value: "2026-09-24T10:00:00+02:00".into() },
                 text: "hi".into(),
                 mode: None,
-                attachments,
-                interrupted: None,
+                attachments: None,
             }],
         }
     }
@@ -2999,7 +3209,7 @@ mod wirespec_wire {
     #[tokio::test]
     async fn a_generated_batch_is_taken_with_its_absent_fields_sent_as_null() {
         let api = api();
-        let sent = serde_json::to_value(batch(None)).unwrap();
+        let sent = serde_json::to_value(batch()).unwrap();
         assert_eq!(sent["messages"][0]["attachments"], Value::Null);
         assert_eq!(sent["clientGroupRef"], Value::Null);
 

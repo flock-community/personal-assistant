@@ -34,7 +34,7 @@ type Attachment {
   kind: AttachmentKind
 }
 
-/* messageId is minted by the client (the capture id of ADR 0010) and is the idempotency key; a repeated messageId is acknowledged again and stored once. mode: the id of the mode the user sent this message in (ADR 0042, ADR 0043): a built-in code such as PLAN, or the id of a mode the user added. Absent, or a mode the catalog does not know, means the default for a new session; never refused. The backend always returns it. interrupted: the user stopped the reply to this message with CancelReply before it was stored; the message stays unanswered and the model is told on the next turn. Only the backend sets it; ignored in SendMessages. */
+/* messageId is minted by the client (the capture id of ADR 0010) and is the idempotency key; a repeated messageId is acknowledged again and stored once. mode: the id of the mode the user sent this message in (ADR 0042, ADR 0043): a built-in code such as PLAN, or the id of a mode the user added. Absent, or a mode the catalog does not know, means the default for a new session; never refused. The backend always returns it. interrupted: the user stopped the reply to this message with CancelReply before it was stored; the message stays unanswered and the model is told on the next turn. Only the backend sets it. */
 type UserMessage {
   role: Role,
   messageId: MessageId,
@@ -77,11 +77,26 @@ type AssistantMessage {
 /* No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011). AssistantMessage comes first: it has more required fields, and the Rust union is untagged, so it reads the first variant that fits (wirespec#803). */
 type Message = AssistantMessage | UserMessage
 
+/* An upload a UserMessageInput names, by its id. */
+type AttachmentRef {
+  attachmentId: AttachmentId
+}
+
+/* A UserMessage as SendMessages reads it: the role is USER and interrupted is the backend's, so the client sends
+   neither, and an Attachment is named by its id. A client that sends the whole UserMessage is read the same. */
+type UserMessageInput {
+  messageId: MessageId,
+  authoredAt: Instant,
+  text: String,
+  mode: String?,
+  attachments: AttachmentRef[]?
+}
+
 /* At most one of sessionId / clientGroupRef. Neither: the server mints a new session for the batch. clientGroupRef: every batch with that ref, in any request, maps to one session, minted on first sight with openedAt preceding the earliest authoredAt (ADR 0011). sessionId: must exist, else 400. The server never assigns a batch to an existing session on its own. */
 type SendMessages {
   sessionId: SessionId?,
   clientGroupRef: ClientGroupRef?,
-  messages: UserMessage[]
+  messages: UserMessageInput[]
 }
 
 type SendMessagesReceipt {
@@ -152,7 +167,7 @@ type Problem {
   description: String?
 }
 
-/* The ack is a durable-write acknowledgement (ADR 0010); it does not wait for the reply (ADR 0011). A closed session takes no new messages: 400 with code session-closed. A UserMessage names its uploads in attachments; only attachmentId is read. 400 with code invalid-attachments: an upload is unknown, was sent with another message, or the message names more than attachments.maxPerMessage; nothing of the batch is stored. */
+/* The ack is a durable-write acknowledgement (ADR 0010); it does not wait for the reply (ADR 0011). A closed session takes no new messages: 400 with code session-closed. A message names its uploads in attachments by attachmentId. 400 with code invalid-attachments: an upload is unknown, was sent with another message, or the message names more than attachments.maxPerMessage; nothing of the batch is stored. */
 endpoint PostMessages POST SendMessages /messages -> {
   200 -> SendMessagesReceipt
   400 -> Problem
@@ -584,7 +599,9 @@ endpoint GetHarness GET /harness -> {
   200 -> HarnessView
 }
 
-/* All or none. 400 with code invalid-setting: the description starts with the key that refused it, then ": ". */
+/* All or none. 400 with code invalid-setting: a value the backend refuses, and the description starts with its key in
+   config.toml, then ": ". A value of the wrong JSON type is 400 with code invalid-fields and its path. A field the body
+   names that HarnessSettings does not have is ignored. */
 endpoint SaveHarness PUT HarnessSettings /harness -> {
   200 -> HarnessView
   400 -> Problem
@@ -1481,7 +1498,9 @@ type ReplyEvent {
 }
 
 /* Pushed over a WebSocket at /sessions/{id}/stream. Channels carry no path in Wirespec, so the socket is hand-rolled on
-   both sides; the message type is this one. The stream is a view: the stored reply stays the one GetSession returns. */
+   both sides; the message type is this one, and an absent approval, failure or shortfall is null. The stream is a view:
+   the stored reply stays the one GetSession returns, so a client that skips an event it cannot read, such as one of a
+   kind it does not know, still gets the reply from GetSession. */
 channel ReplyStream -> ReplyEvent
 
 /* The user's answer to an ApprovalRequest. reason is only kept with DENY and goes to the model with the refusal. */

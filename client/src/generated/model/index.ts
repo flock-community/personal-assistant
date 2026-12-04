@@ -13,6 +13,8 @@ export type {LinkKind} from './LinkKind';
 export type {Link} from './Link';
 export type {AssistantMessage} from './AssistantMessage';
 export type {Message} from './Message';
+export type {AttachmentRef} from './AttachmentRef';
+export type {UserMessageInput} from './UserMessageInput';
 export type {SendMessages} from './SendMessages';
 export type {SendMessagesReceipt} from './SendMessagesReceipt';
 export type {Session} from './Session';

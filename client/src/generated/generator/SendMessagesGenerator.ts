@@ -3,13 +3,13 @@ import type {Wirespec} from '../Wirespec';
 import type {SendMessages} from '../model/SendMessages';
 import type {SessionId} from '../model/SessionId';
 import type {ClientGroupRef} from '../model/ClientGroupRef';
-import type {UserMessage} from '../model/UserMessage';
+import type {UserMessageInput} from '../model/UserMessageInput';
 import {SessionIdGenerator} from './SessionIdGenerator'
 import {ClientGroupRefGenerator} from './ClientGroupRefGenerator'
-import {UserMessageGenerator} from './UserMessageGenerator'
+import {UserMessageInputGenerator} from './UserMessageInputGenerator'
 
 export namespace SendMessagesGenerator {
   export function generate(generator: Wirespec.Generator, path: string[]): SendMessages {
-    return { sessionId: generator.generate([...path, ...['sessionId']], { kind: 'nullable', generate: (p0: string[]) => generator.generate(p0, { kind: 'shape', annotations: {}, generate: (p1: string[]) => SessionIdGenerator.generate(generator, p1), type: "SessionId" }) }), clientGroupRef: generator.generate([...path, ...['clientGroupRef']], { kind: 'nullable', generate: (p0: string[]) => generator.generate(p0, { kind: 'shape', annotations: {}, generate: (p1: string[]) => ClientGroupRefGenerator.generate(generator, p1), type: "ClientGroupRef" }) }), messages: generator.generate([...path, ...['messages']], { kind: 'array', generate: (p0: string[]) => generator.generate(p0, { kind: 'shape', annotations: { 'role': [] as Record<string, any>[], 'messageId': [] as Record<string, any>[], 'authoredAt': [] as Record<string, any>[], 'text': [] as Record<string, any>[], 'mode': [] as Record<string, any>[], 'attachments': [] as Record<string, any>[], 'interrupted': [] as Record<string, any>[] }, generate: (p1: string[]) => UserMessageGenerator.generate(generator, p1), type: "UserMessage" }) }) };
+    return { sessionId: generator.generate([...path, ...['sessionId']], { kind: 'nullable', generate: (p0: string[]) => generator.generate(p0, { kind: 'shape', annotations: {}, generate: (p1: string[]) => SessionIdGenerator.generate(generator, p1), type: "SessionId" }) }), clientGroupRef: generator.generate([...path, ...['clientGroupRef']], { kind: 'nullable', generate: (p0: string[]) => generator.generate(p0, { kind: 'shape', annotations: {}, generate: (p1: string[]) => ClientGroupRefGenerator.generate(generator, p1), type: "ClientGroupRef" }) }), messages: generator.generate([...path, ...['messages']], { kind: 'array', generate: (p0: string[]) => generator.generate(p0, { kind: 'shape', annotations: { 'messageId': [] as Record<string, any>[], 'authoredAt': [] as Record<string, any>[], 'text': [] as Record<string, any>[], 'mode': [] as Record<string, any>[], 'attachments': [] as Record<string, any>[] }, generate: (p1: string[]) => UserMessageInputGenerator.generate(generator, p1), type: "UserMessageInput" }) }) };
   }
 }

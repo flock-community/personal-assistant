@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use pa_application::harness::{Applies, Harness, InvalidSetting, Kind, SPECS, spec_of};
+use pa_application::harness::{Applies, Harness, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
     AlwaysWithheld, HarnessView, MailActRequest, MailDraft, MailLabel, MailMessage, MailSearch, ModelHealth,
     NotebookReading, RelatedPages, RelatedReason, RelationListing, RoundRun, RoundStatus, SendMessages,
@@ -15,11 +15,14 @@ use pa_application::port::outbound::{InstallState, MemoryShortfall, ServedModels
 use pa_application::transcription::SPEECH_MODELS;
 use pa_contract::model as wire;
 use pa_contract::model::erase_facts_request::EraseFactsRequest;
+use pa_contract::model::harness_settings::HarnessSettings;
 use pa_contract::model::mode_catalog_input::ModeCatalogInput;
 use pa_contract::model::retry_request::RetryRequest;
 use pa_contract::model::sync_settings::SyncSettings;
 use pa_domain::attachment::Attachment;
-use pa_domain::connector::{ApprovalChoice, Disclosure, LinkKind, PendingApproval, StandingApproval};
+use pa_domain::connector::{
+    ApprovalChoice, Disclosure, LinkKind, PendingApproval, StandingApproval, ToolKind,
+};
 use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{MailAssistFailure, MailProposal, MailVerdict};
 use pa_domain::model::{
@@ -29,7 +32,6 @@ use pa_domain::model::{
 use pa_domain::round::{Round, RoundBrief};
 use pa_domain::tasks::{Kept, Project, Subtask, Task, Unkept};
 use regex::Regex;
-use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 static MESSAGE_ID: LazyLock<Regex> = LazyLock::new(|| {
@@ -69,33 +71,6 @@ pub(super) fn percent_encoded(text: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect()
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct SendMessagesDto {
-    session_id: Option<String>,
-    client_group_ref: Option<String>,
-    messages: Vec<UserMessageDto>,
-}
-
-/// `messageId` is minted by the client and is the idempotency key. `authoredAt` is capture time on the device.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UserMessageDto {
-    message_id: String,
-    authored_at: String,
-    text: String,
-    /// Absent, or a Mode the catalog does not know, means the default for a new Session; never refused (ADR 0042).
-    mode: Option<String>,
-    /// The uploads sent with the Message (ADR 0059). Only `attachmentId` is read: the rest is what the upload stored.
-    attachments: Option<Vec<AttachmentRefDto>>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AttachmentRefDto {
-    attachment_id: String,
 }
 
 /// The user Messages a failed reply answered, to answer again (ADR 0052): the ids, or the description of the Problem
@@ -251,65 +226,66 @@ pub(super) fn related_pages(related: &RelatedPages) -> Value {
     })
 }
 
-impl SendMessagesDto {
-    /// The command, or the code and description of the Problem that refuses it.
-    pub fn into_command(self) -> Result<SendMessages, (&'static str, String)> {
-        let invalid: Vec<String> = self
-            .messages
-            .iter()
-            .enumerate()
-            .flat_map(|(i, m)| {
-                let message =
-                    (!MESSAGE_ID.is_match(&m.message_id)).then(|| format!("messages[{i}].messageId"));
-                let attachments = m
-                    .attachments
-                    .iter()
-                    .flatten()
-                    .enumerate()
-                    .filter(|(_, a)| !MESSAGE_ID.is_match(&a.attachment_id))
-                    .map(move |(j, _)| format!("messages[{i}].attachments[{j}].attachmentId"));
-                message.into_iter().chain(attachments)
-            })
-            .collect();
-        if !invalid.is_empty() {
-            return Err(("invalid-fields", invalid.join(", ")));
-        }
-        let mut attached = HashMap::new();
-        let messages = self
-            .messages
-            .into_iter()
-            .map(|m| {
-                let authored_at = DateTime::parse_from_rfc3339(&m.authored_at)
-                    .map_err(|e| ("invalid-authored-at", e.to_string()))?
-                    .with_timezone(&Utc);
-                let id = m.message_id.parse().map_err(|_| ("invalid-fields", "messageId".to_string()))?;
-                let ids: Vec<AttachmentId> = m
-                    .attachments
-                    .iter()
-                    .flatten()
-                    .map(|a| a.attachment_id.parse().map(AttachmentId))
-                    .collect::<Result<_, _>>()
-                    .map_err(|_| ("invalid-fields", "attachmentId".to_string()))?;
-                if !ids.is_empty() {
-                    attached.insert(MessageId(id), ids);
-                }
-                Ok(UserMessage {
-                    id: MessageId(id),
-                    authored_at,
-                    text: m.text,
-                    // An unknown Mode is stored in the default, never refused: the capture must not be lost (ADR 0043).
-                    mode: m.mode.map_or_else(ModeId::unspecified, ModeId),
-                    attachments: Vec::new(),
-                })
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(SendMessages {
-            attached,
-            session_id: self.session_id.map(SessionId),
-            client_group_ref: self.client_group_ref.map(ClientGroupRef),
-            messages,
+/// The command of a batch, or the code and description of the Problem that refuses it. `messageId` is minted by the
+/// client and is the idempotency key; `authoredAt` is capture time on the device.
+pub(super) fn send_messages(
+    batch: wire::send_messages::SendMessages,
+) -> Result<SendMessages, (&'static str, String)> {
+    let invalid: Vec<String> = batch
+        .messages
+        .iter()
+        .enumerate()
+        .flat_map(|(i, m)| {
+            let message =
+                (!MESSAGE_ID.is_match(&m.message_id.value)).then(|| format!("messages[{i}].messageId"));
+            let attachments = m
+                .attachments
+                .iter()
+                .flatten()
+                .enumerate()
+                .filter(|(_, a)| !MESSAGE_ID.is_match(&a.attachment_id.value))
+                .map(move |(j, _)| format!("messages[{i}].attachments[{j}].attachmentId"));
+            message.into_iter().chain(attachments)
         })
+        .collect();
+    if !invalid.is_empty() {
+        return Err(("invalid-fields", invalid.join(", ")));
     }
+    let mut attached = HashMap::new();
+    let messages = batch
+        .messages
+        .into_iter()
+        .map(|m| {
+            let authored_at = DateTime::parse_from_rfc3339(&m.authored_at.value)
+                .map_err(|e| ("invalid-authored-at", e.to_string()))?
+                .with_timezone(&Utc);
+            let id = m.message_id.value.parse().map_err(|_| ("invalid-fields", "messageId".to_string()))?;
+            let ids: Vec<AttachmentId> = m
+                .attachments
+                .iter()
+                .flatten()
+                .map(|a| a.attachment_id.value.parse().map(AttachmentId))
+                .collect::<Result<_, _>>()
+                .map_err(|_| ("invalid-fields", "attachmentId".to_string()))?;
+            if !ids.is_empty() {
+                attached.insert(MessageId(id), ids);
+            }
+            Ok(UserMessage {
+                id: MessageId(id),
+                authored_at,
+                text: m.text,
+                // An unknown Mode is stored in the default, never refused: the capture must not be lost (ADR 0043).
+                mode: m.mode.map_or_else(ModeId::unspecified, ModeId),
+                attachments: Vec::new(),
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(SendMessages {
+        attached,
+        session_id: batch.session_id.map(|id| SessionId(id.value)),
+        client_group_ref: batch.client_group_ref.map(|r| ClientGroupRef(r.value)),
+        messages,
+    })
 }
 
 pub(crate) fn instant(at: DateTime<Utc>) -> String {
@@ -424,26 +400,45 @@ pub(super) fn session_summary(listed: &SessionListItem) -> Value {
     })
 }
 
-#[derive(Deserialize)]
-pub(super) struct ApprovalAnswerDto {
-    pub choice: String,
-    pub reason: Option<String>,
+pub(super) fn approval_choice(choice: wire::approval_choice::ApprovalChoice) -> ApprovalChoice {
+    use wire::approval_choice::ApprovalChoice as Wire;
+    match choice {
+        Wire::ONCE => ApprovalChoice::Once,
+        Wire::SESSION => ApprovalChoice::Session,
+        Wire::ALWAYS => ApprovalChoice::Always,
+        Wire::DENY => ApprovalChoice::Deny,
+    }
 }
 
 /// What the user is asked to approve: the exact arguments the Connector receives, keys sorted, to be shown in full.
-pub(crate) fn approval_request(approval: &PendingApproval) -> Value {
-    json!({
-        "approvalId": approval.id.to_string(),
-        "group": approval.group.to_string(),
-        "sessionId": approval.session_id.0,
-        "connector": approval.connector,
-        "tool": approval.tool,
-        "kind": approval.kind.name(),
-        "arguments": approval.call.arguments,
-        "diff": approval.diff,
-        "offered": ApprovalChoice::ALL.iter().filter(|c| approval.offered.contains(c)).map(|c| c.name()).collect::<Vec<_>>(),
-        "requestedAt": instant(approval.requested_at),
-    })
+pub(crate) fn approval_request(approval: &PendingApproval) -> wire::approval_request::ApprovalRequest {
+    use wire::approval_choice::ApprovalChoice as WireChoice;
+    use wire::approval_id::ApprovalId;
+    use wire::tool_kind::ToolKind as WireKind;
+    wire::approval_request::ApprovalRequest {
+        approval_id: ApprovalId { value: approval.id.to_string() },
+        group: ApprovalId { value: approval.group.to_string() },
+        session_id: wire::session_id::SessionId { value: approval.session_id.0.clone() },
+        connector: approval.connector.clone(),
+        tool: approval.tool.clone(),
+        kind: match approval.kind {
+            ToolKind::Lookup => WireKind::LOOKUP,
+            ToolKind::OutwardAct => WireKind::OUTWARDACT,
+        },
+        arguments: approval.call.arguments.clone(),
+        diff: approval.diff.clone(),
+        offered: ApprovalChoice::ALL
+            .iter()
+            .filter(|c| approval.offered.contains(c))
+            .map(|c| match c {
+                ApprovalChoice::Once => WireChoice::ONCE,
+                ApprovalChoice::Session => WireChoice::SESSION,
+                ApprovalChoice::Always => WireChoice::ALWAYS,
+                ApprovalChoice::Deny => WireChoice::DENY,
+            })
+            .collect(),
+        requested_at: wire_instant(approval.requested_at),
+    }
 }
 
 /// The recorded answer. `choice` is absent for a withdrawn request.
@@ -496,15 +491,15 @@ pub(super) fn model_list(models: &ServedModels) -> Value {
 }
 
 /// A refusal for memory as the contract's MemoryShortfall (ADR 0052).
-pub(crate) fn memory_shortfall(shortfall: &MemoryShortfall) -> Value {
-    json!({
-        "model": shortfall.model,
-        "modelGb": shortfall.model_gb,
-        "ceilingGb": shortfall.ceiling_gb,
-        "fits": shortfall.fits,
-        "sizeUnknown": shortfall.size_unknown,
-        "at": instant(shortfall.at),
-    })
+pub(crate) fn memory_shortfall(shortfall: &MemoryShortfall) -> wire::memory_shortfall::MemoryShortfall {
+    wire::memory_shortfall::MemoryShortfall {
+        model: shortfall.model.clone(),
+        model_gb: shortfall.model_gb,
+        ceiling_gb: shortfall.ceiling_gb,
+        fits: shortfall.fits.clone(),
+        size_unknown: shortfall.size_unknown.clone(),
+        at: wire_instant(shortfall.at),
+    }
 }
 
 pub(super) fn model_health(health: &ModelHealth) -> Value {
@@ -597,11 +592,6 @@ pub(super) fn mail_act(status: &str, r: &MailActRequest) -> Value {
     })
 }
 
-#[derive(Deserialize)]
-pub(super) struct MailActAnswerDto {
-    pub choice: Option<String>,
-}
-
 fn camel(snake: &str) -> String {
     let mut out = String::with_capacity(snake.len());
     let mut upper = false;
@@ -667,32 +657,26 @@ pub(super) fn harness_view(view: &HarnessView) -> Value {
     })
 }
 
-/// The values of a HarnessSettings body, by their key in `config.toml`. Any part of it may be left out or null.
-pub(super) fn harness_values(body: &Value) -> Result<Vec<(String, String)>, InvalidSetting> {
-    fn walk(prefix: &str, value: &Value, out: &mut Vec<(String, String)>) -> Result<(), InvalidSetting> {
-        let refused = |reason: &str| InvalidSetting { key: prefix.to_string(), reason: reason.to_string() };
+/// The values of a HarnessSettings body, by their key in `config.toml`. What is left out or null is not among them.
+pub(super) fn harness_values(body: &HarnessSettings) -> Vec<(String, String)> {
+    fn walk(prefix: &str, value: &Value, out: &mut Vec<(String, String)>) {
         match value {
             Value::Object(fields) => {
                 for (name, field) in fields {
                     let key =
                         if prefix.is_empty() { snake(name) } else { format!("{prefix}.{}", snake(name)) };
-                    walk(&key, field, out)?;
+                    walk(&key, field, out);
                 }
             }
             Value::Bool(b) => out.push((prefix.to_string(), b.to_string())),
             Value::Number(n) => out.push((prefix.to_string(), n.to_string())),
             Value::String(text) => out.push((prefix.to_string(), text.clone())),
-            Value::Null => {}
-            Value::Array(_) => return Err(refused("must be a value")),
+            Value::Null | Value::Array(_) => {}
         }
-        Ok(())
     }
     let mut out = Vec::new();
-    if !body.is_object() {
-        return Err(InvalidSetting { key: String::new(), reason: "must be an object".into() });
-    }
-    walk("", body, &mut out)?;
-    Ok(out)
+    walk("", &to_wire(body), &mut out);
+    out
 }
 
 /// The contract's TranscriptionView (ADR 0068).
@@ -730,12 +714,6 @@ pub(super) fn transcription(view: &TranscriptionView) -> Value {
         "serverModel": server_model,
         "install": install,
     })
-}
-
-/// The token the user enters for an Extension (ADR 0051). No Debug: nothing prints it.
-#[derive(Deserialize)]
-pub(super) struct TokenDto {
-    pub token: String,
 }
 
 /// The answer for the Tasks of a project no longer kept: Ok(None) when absent, Err for a word that is neither.

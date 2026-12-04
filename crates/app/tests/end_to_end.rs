@@ -292,8 +292,9 @@ async fn the_settings_say_whether_each_secret_is_set_and_hold_no_secret_value() 
         view["fixed"].as_array().unwrap().iter().all(|f| !f["key"].as_str().unwrap().starts_with("server."))
     );
 
-    let refused = call(&app.router, "PUT", "/harness", Some(json!({ "inference": { "apiKey": "x" } }))).await;
-    assert_eq!(refused["code"], "invalid-setting");
+    let ignored = call(&app.router, "PUT", "/harness", Some(json!({ "inference": { "apiKey": "x" } }))).await;
+    assert_eq!(ignored["overridden"], json!([]));
+    assert!(!ignored.to_string().contains("apiKey"));
 }
 
 #[tokio::test]

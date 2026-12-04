@@ -5,9 +5,9 @@ use pa_application::feature::{
     FieldOption, Question, Refusal, SecretSource, Stage,
 };
 use pa_contract::model::feature_action_request::FeatureActionRequest;
+use pa_contract::model::feature_secret::FeatureSecret;
 use pa_contract::model::feature_settings::FeatureSettings;
 use pa_contract::model::feature_switch::FeatureSwitch;
-use serde::Deserialize;
 use serde_json::{Value, json};
 use topcoat::Result;
 use topcoat::context::Cx;
@@ -58,16 +58,14 @@ pub(super) async fn save_feature_settings(
     Ok(changed(inbound(cx).features.save(&id(cx), &inputs).await?))
 }
 
-/// A secret the user enters. No Debug: nothing prints it.
-#[derive(Deserialize)]
-struct SecretDto {
-    value: String,
-}
-
+/// The generated body derives Debug, so it is taken apart where it is read and never held whole.
 #[route(PUT "/features/{id}/secrets/{key}")]
-pub(super) async fn set_feature_secret(cx: &Cx, JsonBody(body): JsonBody<SecretDto>) -> Result<JsonResponse> {
+pub(super) async fn set_feature_secret(
+    cx: &Cx,
+    JsonBody(FeatureSecret { value }): JsonBody<FeatureSecret>,
+) -> Result<JsonResponse> {
     let key = path_param::<params::Key>(cx).to_string();
-    Ok(changed(inbound(cx).features.set_secret(&id(cx), &key, &body.value).await?))
+    Ok(changed(inbound(cx).features.set_secret(&id(cx), &key, &value).await?))
 }
 
 #[route(DELETE "/features/{id}/secrets/{key}")]

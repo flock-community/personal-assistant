@@ -6,7 +6,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
-use crate::api::clock_of;
+use crate::api::{Heading, clock_of};
 use crate::app::{
     AGENDA_ROWS, AGENDA_TITLE, App, Body, COMMANDS, Entry, MailBox, ModelPicker, Page, Picker, SIDEBAR_WIDTH,
     Status, agenda_notice, agenda_start, ellipsize, mail_row, role_color, session_list,
@@ -17,8 +17,8 @@ use crate::palette::{
 use crate::reply::{CONTEXT_CELLS, Level, filled_cells, level, meters};
 
 const SPINNER: [&str; 4] = ["◐", "◓", "◑", "◒"];
-const KEYS: [(&str, &str); 5] =
-    [("esc", "back"), ("^o", "sessions"), ("^n", "new session"), ("^b", "sidebar"), ("^q", "quit")];
+const KEYS: [(&str, &str); 4] =
+    [("^o", "sessions"), ("^n", "new session"), ("^b", "sidebar"), ("^q", "quit")];
 
 fn fg(color: Color) -> Style {
     Style::new().fg(color)
@@ -30,7 +30,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     let [top, body, footer] =
         Layout::vertical([Constraint::Length(1), Constraint::Fill(1), Constraint::Length(1)]).areas(area);
     top_bar(frame, app, top);
-    footer_keys(frame, footer);
+    footer_keys(frame, app, footer);
     let main = if app.sidebar_shown() {
         let [side, main] =
             Layout::horizontal([Constraint::Length(SIDEBAR_WIDTH), Constraint::Fill(1)]).areas(body);
@@ -100,9 +100,13 @@ fn state_color(status: Status) -> Color {
     }
 }
 
-fn footer_keys(frame: &mut Frame, area: Rect) {
-    let spans: Vec<Span> = KEYS
+fn footer_keys(frame: &mut Frame, app: &App, area: Rect) {
+    let overlay =
+        app.page.is_some() || app.mail.is_some() || app.picker.is_some() || app.model_picker.is_some();
+    let esc = if app.replying() && !overlay { "interrupt" } else { "back" };
+    let spans: Vec<Span> = [("esc", esc)]
         .iter()
+        .chain(&KEYS)
         .flat_map(|(k, what)| {
             [Span::styled(format!(" {k} "), fg(GOLD).bg(BAR)), Span::styled(format!(" {what}  "), fg(MUTED))]
         })
@@ -153,7 +157,7 @@ fn sidebar_lines(app: &App, width: u16) -> Vec<Line<'static>> {
                 out.push(Line::from(row));
             }
             let mut row = bullet("opened");
-            row.push(Span::styled(clock_of(&s.opened_at), fg(PAPYRUS)));
+            row.push(Span::styled(clock_of(&s.opened_at.value), fg(PAPYRUS)));
             out.push(Line::from(row));
         }
         None => out.push(Line::styled("(none open)", fg(FAINT))),
@@ -229,7 +233,7 @@ fn waiting_line(since: Instant, now: Instant) -> Line<'static> {
 fn entry_lines(entry: &Entry, height: u16, out: &mut Vec<Line<'static>>) {
     match entry {
         Entry::Spacer => out.extend((0..height.saturating_sub(2)).map(|_| Line::raw(""))),
-        Entry::Chat { role, label, when, body, meta } => {
+        Entry::Chat { role, label, when, body, meta, interrupted } => {
             if !out.is_empty() {
                 out.push(Line::raw(""));
             }
@@ -248,6 +252,9 @@ fn entry_lines(entry: &Entry, height: u16, out: &mut Vec<Line<'static>>) {
             match body {
                 Body::Streaming(text) => out.extend(text.split('\n').map(|l| Line::raw(l.to_string()))),
                 Body::Lines(lines) => out.extend(lines.iter().cloned()),
+            }
+            if *interrupted {
+                out.push(Line::styled("  ⎿ Interrupted", fg(FAINT)));
             }
         }
     }
@@ -455,8 +462,11 @@ mod tests {
     use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
     use super::*;
-    use crate::api::{Calendar, CalendarEvent, Instant as Stamp, ReplyEvent, ReplyKind, ReplyStats, Session};
-    use crate::app::Event;
+    use crate::api::{
+        Calendar, CalendarEvent, FailureReason, Instant as Stamp, MessageId, ReplyEvent, ReplyEventKind,
+        ReplyStats, Session, SessionId, SessionSummary,
+    };
+    use crate::app::{Effect, Event};
 
     fn app(width: u16) -> App {
         let mut app = App::new("http://127.0.0.1:8080", Instant::now(), "09:30".into());
@@ -484,8 +494,17 @@ mod tests {
 
     fn session(title: &str) -> Session {
         Session {
-            session_id: "s-1".into(),
-            opened_at: "x".into(),
+            session_id: SessionId { value: "s-1".into() },
+            opened_at: Stamp { value: "x".into() },
+            title: Some(title.into()),
+            ..Default::default()
+        }
+    }
+
+    fn summary(id: &str, title: &str) -> SessionSummary {
+        SessionSummary {
+            session_id: SessionId { value: id.into() },
+            opened_at: Stamp { value: "x".into() },
             title: Some(title.into()),
             ..Default::default()
         }
@@ -568,7 +587,7 @@ mod tests {
     fn wide_screen_shows_the_registers() {
         let mut app = app(120);
         app.handle(Event::Shown(Ok(Session { thread: Some("Work".into()), ..session("Pay rise") })));
-        app.handle(Event::Sessions(Ok(vec![session("Pay rise")])));
+        app.handle(Event::Sessions(Ok(vec![summary("s-1", "Pay rise")])));
         app.handle(Event::StreamUp);
         app.handle(Event::Calendar(Ok(Calendar {
             configured: true,
@@ -580,9 +599,9 @@ mod tests {
             }]),
         })));
         app.handle(Event::Reply(ReplyEvent {
-            kind: ReplyKind::Delta,
-            session_id: "s-1".into(),
-            answers: vec!["m".into()],
+            kind: ReplyEventKind::DELTA,
+            session_id: SessionId { value: "s-1".into() },
+            answers: vec![MessageId { value: "m".into() }],
             text: "Why".into(),
             stats: ReplyStats {
                 prompt_tokens: 5440,
@@ -625,6 +644,27 @@ mod tests {
     }
 
     #[test]
+    fn the_footer_offers_esc_interrupt_while_the_reply_runs_and_a_stopped_reply_says_so() {
+        let mut app = app(60);
+        app.handle(Event::Shown(Ok(session("Pay rise"))));
+        app.handle(Event::Paste("hello".into()));
+        let [Effect::Send(batch)] = &app.handle(Event::Key(KeyEvent::from(KeyCode::Enter)))[..] else {
+            panic!()
+        };
+        assert!(text(&app, 60, 16).contains(" esc  interrupt "));
+        app.handle(Event::Reply(ReplyEvent {
+            kind: ReplyEventKind::FAILED,
+            session_id: SessionId { value: "s-1".into() },
+            answers: vec![batch.messages[0].message_id.clone()],
+            failure: Some(FailureReason::CANCELLED),
+            ..Default::default()
+        }));
+        let text = text(&app, 60, 16);
+        assert!(text.contains("hello\n   ⎿ Interrupted") && text.contains(" esc  back "), "{text}");
+        assert!(!text.contains("waiting for the reply"), "{text}");
+    }
+
+    #[test]
     fn the_notebook_page_covers_the_transcript() {
         let mut app = app(80);
         app.handle(Event::Notebook(Ok("# Session log\n\n- I bike to work".into())));
@@ -639,10 +679,7 @@ mod tests {
     fn the_picker_marks_the_session_on_screen() {
         let mut app = app(60);
         app.handle(Event::Shown(Ok(session("Pay rise"))));
-        app.handle(Event::Sessions(Ok(vec![
-            Session { session_id: "s-2".into(), title: Some("Move".into()), ..Default::default() },
-            session("Pay rise"),
-        ])));
+        app.handle(Event::Sessions(Ok(vec![summary("s-2", "Move"), summary("s-1", "Pay rise")])));
         app.handle(Event::Key(KeyEvent::new(
             KeyCode::Char('o'),
             ratatui::crossterm::event::KeyModifiers::CONTROL,

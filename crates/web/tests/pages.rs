@@ -228,6 +228,21 @@ mod connectors_and_settings {
     }
 
     #[tokio::test]
+    async fn the_reply_events_are_named_by_their_kind() {
+        let web = web_on(Fakes::new().with_connector(StubConnector::new()));
+        let url = web.open(false).await;
+        let request = Request::builder().uri(format!("{url}/events")).body(Body::empty()).unwrap();
+        let mut events = web.router.handle(request).await.into_body().into_data_stream();
+        events.next().await.unwrap().unwrap();
+        web.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
+
+        web.say(&url, "find my visa mail").await;
+
+        let next = String::from_utf8_lossy(&events.next().await.unwrap().unwrap()).into_owned();
+        assert!(next.starts_with("event: approval_needed\ndata: {\"kind\":\"APPROVAL_NEEDED\""), "{next}");
+    }
+
+    #[tokio::test]
     async fn a_disclosure_is_erased_from_under_its_reply() {
         let web = web_on(Fakes::new().with_connector(StubConnector::new()));
         let url = web.open(false).await;

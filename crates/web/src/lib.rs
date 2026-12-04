@@ -484,7 +484,7 @@ async fn reply_events(cx: &Cx) -> Result<Sse<impl Stream<Item = Result<Event, In
 }
 
 fn event(reply: &pa_adapters::inbound::stream::ReplyEvent) -> Event {
-    let name = serde_json::to_value(reply.kind)
+    let name = serde_json::to_value(&reply.kind)
         .ok()
         .and_then(|v| v.as_str().map(str::to_lowercase))
         .unwrap_or_default();
