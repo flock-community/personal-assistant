@@ -71,7 +71,7 @@ BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA
               PA_EMBEDDING_URL=http://127.0.0.1:$(EMBED_PORT)
 endif
 
-LLAMA_CPP_TAG := v1.1.0
+LLAMA_CPP_TAG := v1.1.1
 LLAMA_CPP_DIR := vendor/llama.cpp/$(LLAMA_CPP_TAG)
 LLAMA_SERVER  := $(LLAMA_CPP_DIR)/build/bin/llama-server
 # 89 is Ada, the RTX 4070.
@@ -97,7 +97,12 @@ EMBED_THREADS ?= 4
 # Measured 2026-11-28 on v1.1.0 with the embedding server on the CPU and ~1.0 GB of desktop apps, vision projector on the
 # GPU, a 920x2000 screenshot and a 24.8k-token prompt: 28 peaks at 11.0 GB, prefills 739 tok/s, decodes 55-64 and reads
 # the screenshot in 2.5 s; 27 peaks at 11.4 GB for 1 tok/s more; 26 runs out of memory on the long prompt.
-CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M ?= 28
+# Qwen4 35B-A3B (41 blocks, 36 GB) replaced Qwen3.6, whose 28 was measured above; each block's experts take ~420 MB.
+# Measured 2026-12-05 on v1.1.1 under the same conditions with a 920x2000 test image and a 22.4k-token prompt:
+# 31 peaks at 10.9 GB, prefills 590 tok/s and decodes 48-53; 30 peaks at 11.5 GB for no gain; 29 runs out of memory on
+# the image; 41 peaks at 5.9 GB and decodes 41-44. Its MTP head (unsloth's MTP/ folder) is left out: at 37 it cost
+# 2.3 GB, accepted 34% of drafts, decoded no faster and read the image in 35 s instead of 13.
+CPU_MOE_Qwen4-35B-A3B-Q4_K_XL ?= 31
 CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
 # Inkling 2 Mini has 24 blocks and runs blocks 6-17 three times, so CPU_MOE above 24 changes nothing; each block's
 # experts take ~790 MB.
