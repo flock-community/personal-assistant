@@ -360,7 +360,7 @@ FEAT.forEach(([n,s],i)=>{const a=i*36*D,R=4.1,p=V(Math.sin(a)*R,0,Math.cos(a)*R)
   const node=add(new T.Mesh(new T.SphereGeometry(.11,16,8),new T.MeshBasicMaterial({color:i===8?PEACH:0xe8f6ff,transparent:true})),featG);node.position.copy(p);
   const gl=add(sprite(i===8?WARM:VIO,.9,.9),featG);gl.position.copy(p);
   featG.add(line([V(0,0,0),p],CY,.28));
-  const pu=add(sprite(CORE,.32),featG);pulses.push({s:pu,a:V(0,0,0),b:p,o:i/10,sp:.35});
+  const pu=add(sprite(CORE,.32),featG);pulses.push({s:pu,a:p,b:V(0,0,0),o:i/10,sp:.35});
   label(`<span class="ic" aria-hidden="true">${ICONS[i]}</span>${n}<small>${s}</small>`,p,['features'],'feat'+(i===8?' warm':''),true);});
 {const r=arc(4.1,.006,0,360,basic(MAUVE,.25));r.rotation.x=90*D;featG.add(r);}
 
