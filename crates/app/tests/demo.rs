@@ -85,6 +85,36 @@ fn demo_mode_keeps_the_database_notebook_and_vault_in_the_demo_folder() {
     assert_eq!(config.gmail_environment(&UsersOwn).unwrap(), None);
 }
 
+/// `tailscale serve --https=10000` in front of the demo client: the page's origin carries the port.
+#[tokio::test]
+async fn the_demo_configuration_trusts_the_tailnet_name_on_any_port_and_no_other_site() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../demo/demo.toml");
+    let mut config = Config::parse(&std::fs::read_to_string(file).unwrap()).unwrap();
+    config.demo.fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../demo");
+    config.demo.folder = dir.path().join("run");
+    let app = pa_app::compose(&config, &UsersOwn).unwrap();
+    let post_from = |origin: &'static str| {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/sessions")
+            .header("origin", origin)
+            .header("sec-fetch-site", "cross-site")
+            .body(Body::empty())
+            .unwrap();
+        let router = app.router.clone();
+        async move { router.handle(request).await.status().as_u16() }
+    };
+    for origin in
+        ["https://desktop.tail1234.ts.net:10000", "https://desktop.tail1234.ts.net", "http://localhost:5173"]
+    {
+        assert_ne!(post_from(origin).await, 403, "{origin}");
+    }
+    for origin in ["https://evil.example:10000", "http://desktop.tail1234.ts.net:10000"] {
+        assert_eq!(post_from(origin).await, 403, "{origin}");
+    }
+}
+
 #[tokio::test]
 async fn the_mail_tab_and_the_calendar_answer_from_the_fixtures() {
     let dir = tempfile::TempDir::new().unwrap();

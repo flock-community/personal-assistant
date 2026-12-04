@@ -6,6 +6,9 @@
 [server]
 host = "127.0.0.1"
 port = 8095
+# As the default, but the tailnet name on any port: `tailscale serve --bg --https=10000 5173` puts the demo next to
+# your own assistant on the same machine name, and the page's origin then carries the port.
+trusted_origins = ["http://localhost:[*]", "http://127.0.0.1:[*]", "https://*.ts.net:[*]"]
 
 [assistant]
 name = "Milo"

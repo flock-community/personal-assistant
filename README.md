@@ -66,13 +66,13 @@ The dev backend keeps its database in `dev.db` and its Notebook in `dev-notebook
 
 `make demo` shows the assistant without your data ([ADR-0073](docs/adr/0073-a-demo-mode-runs-real-inference-over-fixture-mail-calendar-tasks-and-notes.md)). The model and web search are real. Gmail, the calendar and Todoist answer from `demo/mail.json`, `demo/calendar.json` and `demo/tasks.json`, and the Vault is a copy of `demo/vault/`. The database, the Notebook and the Vault copy are kept in `.demo/`; `make demo-reset` deletes them. Mail archived and tasks changed in the demo are kept until the backend stops. To show the Linked Tasks, turn on Todoist Tasks on the Features page and keep its projects. `demo/demo.toml` is the demo's configuration; `make demo-backend` runs only the backend.
 
-To run the demo on another machine, such as a desktop with a fast GPU, start `make demo` there and forward the client's port from the machine with the browser:
+To run the demo on another machine, such as a desktop with a fast GPU, start `make demo` there and put the client on your tailnet next to your own assistant, on another port:
 
 ```
-ssh -L 5173:127.0.0.1:5173 <desktop>
+tailscale serve --bg --https=10000 5173   # https://<machine>.<tailnet>.ts.net:10000
 ```
 
-Then open `http://localhost:5173`.
+`demo/demo.toml` trusts the tailnet name on any port, so the page may send messages and open the reply stream. The demo has its own origin, so the browser keeps its storage apart from your own assistant's. `tailscale serve --https=10000 off` takes it off again. Without Tailscale, forward the port over SSH (`ssh -L 5173:127.0.0.1:5173 <desktop>`) and open `http://localhost:5173`.
 
 ### 🗣️ Your own assistant
 

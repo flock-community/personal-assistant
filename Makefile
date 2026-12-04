@@ -393,8 +393,9 @@ backend: ## Run the dev backend on :8090 with dev.db, against the model server
 # :5173 against it. Mail, the calendar and Todoist answer from demo/*.json; nothing reaches Google or Todoist and no
 # secret is read (.env is loaded for the model server's API key only; demo mode ignores the rest). Web search is real:
 # SearXNG is started as for `make assistant`. The database, the Notebook and a copy of demo/vault are kept in .demo/;
-# `make demo-reset` starts again. Everything listens on loopback: from another machine, forward the client's port, e.g.
-# `ssh -L 5173:127.0.0.1:5173 <this machine>`, and open http://localhost:5173.
+# `make demo-reset` starts again. Everything listens on loopback. From another device on the tailnet:
+# `tailscale serve --bg --https=10000 5173` and open https://<machine>.<tailnet>.ts.net:10000; demo/demo.toml trusts the
+# tailnet name on any port. Without Tailscale, forward the port: `ssh -L 5173:127.0.0.1:5173 <this machine>`.
 DEMO_PORT ?= 8095
 
 demo: choose client/node_modules ## Run the model server (or use a running one), the demo backend (:8095) and the client (:5173)
