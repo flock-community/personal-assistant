@@ -40,12 +40,17 @@ MODEL_API_KEY_VAR := LLAMA_API_KEY
 MODEL_MARKER := *.gguf
 
 # Gemma first: the MoE fits a 12 GB GPU with its expert tensors on the CPU. Qwen is dense and fits only partly (NGL_<name>).
-MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen3.8-27B-Q4_K_M Inkling-2-Mini-Q4_K_M
+MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen3.6-35B-A3B-Q4_K_M Qwen3.8-27B-Q4_K_M Inkling-2-Mini-Q4_K_M
 
 REPO_gemma-4-26b-a4b-it-Q4_K_M := unsloth/gemma-4-26B-A4B-it-GGUF
 FILE_gemma-4-26b-a4b-it-Q4_K_M := gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
 MMPROJ_gemma-4-26b-a4b-it-Q4_K_M := mmproj-F16.gguf
 SIZE_gemma-4-26b-a4b-it-Q4_K_M := 16.9 GB
+
+REPO_Qwen3.6-35B-A3B-Q4_K_M := unsloth/Qwen3.6-35B-A3B-GGUF
+FILE_Qwen3.6-35B-A3B-Q4_K_M := Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
+MMPROJ_Qwen3.6-35B-A3B-Q4_K_M := mmproj-F16.gguf
+SIZE_Qwen3.6-35B-A3B-Q4_K_M := 23.0 GB
 
 REPO_Qwen3.8-27B-Q4_K_M := unsloth/Qwen3.8-27B-GGUF
 FILE_Qwen3.8-27B-Q4_K_M := Qwen3.8-27B-UD-Q4_K_M.gguf
@@ -97,7 +102,8 @@ EMBED_THREADS ?= 4
 # Measured 2026-11-28 on v1.1.0 with the embedding server on the CPU and ~1.0 GB of desktop apps, vision projector on the
 # GPU, a 920x2000 screenshot and a 24.8k-token prompt: 28 peaks at 11.0 GB, prefills 739 tok/s, decodes 55-64 and reads
 # the screenshot in 2.5 s; 27 peaks at 11.4 GB for 1 tok/s more; 26 runs out of memory on the long prompt.
-# Qwen4 35B-A3B (41 blocks, 36 GB) replaced Qwen3.6, whose 28 was measured above; each block's experts take ~420 MB.
+CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M ?= 28
+# Qwen4 35B-A3B (41 blocks, 36 GB), measured the same way; each block's experts take ~420 MB.
 # Measured 2026-12-05 on v1.1.1 under the same conditions with a 920x2000 test image and a 22.4k-token prompt:
 # 31 peaks at 10.9 GB, prefills 590 tok/s and decodes 48-53; 30 peaks at 11.5 GB for no gain; 29 runs out of memory on
 # the image; 41 peaks at 5.9 GB and decodes 41-44. Its MTP head (unsloth's MTP/ folder) is left out: at 37 it cost
