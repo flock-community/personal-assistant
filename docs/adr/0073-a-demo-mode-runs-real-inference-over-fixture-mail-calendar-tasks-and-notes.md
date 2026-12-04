@@ -29,8 +29,9 @@ and deletes. Both keep their changes in memory until the backend stops. Calendar
 today; mail times are relative to the start.
 
 `make demo` runs the model server (or uses a running one), the backend in demo mode on port 8095 with
-`demo/demo.toml`, and the client on 5173 against it. Everything listens on loopback. From another machine the user
-forwards the client's port over SSH.
+`demo/demo.toml`, and the client on 15173 against it, apart from the ports of `make dev` and of the user's own
+assistant. Everything listens on loopback. From another device the user puts the client on the tailnet with
+`tailscale serve` on a port of its own, or forwards it over SSH.
 
 ## Why
 

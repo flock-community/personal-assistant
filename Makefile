@@ -390,15 +390,18 @@ backend: ## Run the dev backend on :8090 with dev.db, against the model server
 	$(BACKEND_ENV) cargo run --bin personal-assistant
 
 # Demo mode (ADR 0073): the backend with real inference over the fixture data in demo/, on DEMO_PORT, and the client on
-# :5173 against it. Mail, the calendar and Todoist answer from demo/*.json; nothing reaches Google or Todoist and no
+# DEMO_CLIENT_PORT against it. Mail, the calendar and Todoist answer from demo/*.json; nothing reaches Google or Todoist and no
 # secret is read (.env is loaded for the model server's API key only; demo mode ignores the rest). Web search is real:
 # SearXNG is started as for `make assistant`. The database, the Notebook and a copy of demo/vault are kept in .demo/;
 # `make demo-reset` starts again. Everything listens on loopback. From another device on the tailnet:
-# `tailscale serve --bg --https=10000 5173` and open https://<machine>.<tailnet>.ts.net:10000; demo/demo.toml trusts the
-# tailnet name on any port. Without Tailscale, forward the port: `ssh -L 5173:127.0.0.1:5173 <this machine>`.
+# `tailscale serve --bg --https=10000 15173` and open https://<machine>.<tailnet>.ts.net:10000; demo/demo.toml trusts the
+# tailnet name on any port. Without Tailscale, forward the port: `ssh -L 15173:127.0.0.1:15173 <this machine>`.
 DEMO_PORT ?= 8095
+# Apart from `make dev` (5173) and your own assistant's client (14173); --strictPort stops instead of moving, so
+# `tailscale serve` never points at another client.
+DEMO_CLIENT_PORT ?= 15173
 
-demo: choose client/node_modules ## Run the model server (or use a running one), the demo backend (:8095) and the client (:5173)
+demo: choose client/node_modules ## Run the model server (or use a running one), the demo backend (:8095) and the demo client (:15173)
 	@trap 'kill 0' EXIT; \
 	pids=""; \
 	if $(MODEL_LISTENING); then \
@@ -409,7 +412,7 @@ demo: choose client/node_modules ## Run the model server (or use a running one),
 	(echo "==> the demo backend starts when the model server answers on :$(MODEL_PORT)"; \
 	 until $(MODEL_UP); do sleep 2; done; \
 	 $(MAKE) --no-print-directory demo-backend) & pids="$$pids $$!"; \
-	(cd client && BACKEND_URL=http://127.0.0.1:$(DEMO_PORT) npm run dev) & pids="$$pids $$!"; \
+	(cd client && BACKEND_URL=http://127.0.0.1:$(DEMO_PORT) npm run dev -- --port $(DEMO_CLIENT_PORT) --strictPort) & pids="$$pids $$!"; \
 	while :; do \
 	  for p in $$pids; do kill -0 $$p 2>/dev/null || { echo "a demo process stopped -- stopping the others"; exit 1; }; done; \
 	  sleep 1; \

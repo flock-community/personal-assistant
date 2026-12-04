@@ -57,7 +57,7 @@ make dev          # the model server (or a running one, left running), the dev b
 make backend      # only the dev backend, after `make serve`
 make tui          # the terminal client against the dev backend
 make assistant    # your own assistant: release build on :18080, encrypted database
-make demo         # demo mode: real inference over fixture mail, calendar, tasks and notes; backend :8095, client :5173
+make demo         # demo mode: real inference over fixture mail, calendar, tasks and notes; backend :8095, client :15173
 ```
 
 The dev backend keeps its database in `dev.db` and its Notebook in `dev-notebook/` (`DEV_NOTEBOOK_PATH`), both git-ignored, so test conversations never mix with yours.
@@ -69,10 +69,10 @@ The dev backend keeps its database in `dev.db` and its Notebook in `dev-notebook
 To run the demo on another machine, such as a desktop with a fast GPU, start `make demo` there and put the client on your tailnet next to your own assistant, on another port:
 
 ```
-tailscale serve --bg --https=10000 5173   # https://<machine>.<tailnet>.ts.net:10000
+tailscale serve --bg --https=10000 15173   # https://<machine>.<tailnet>.ts.net:10000
 ```
 
-`demo/demo.toml` trusts the tailnet name on any port, so the page may send messages and open the reply stream. The demo has its own origin, so the browser keeps its storage apart from your own assistant's. `tailscale serve --https=10000 off` takes it off again. Without Tailscale, forward the port over SSH (`ssh -L 5173:127.0.0.1:5173 <desktop>`) and open `http://localhost:5173`.
+`demo/demo.toml` trusts the tailnet name on any port, so the page may send messages and open the reply stream. The demo has its own origin, so the browser keeps its storage apart from your own assistant's. `tailscale serve --https=10000 off` takes it off again. Without Tailscale, forward the port over SSH (`ssh -L 15173:127.0.0.1:15173 <desktop>`) and open `http://localhost:15173`.
 
 ### 🗣️ Your own assistant
 
