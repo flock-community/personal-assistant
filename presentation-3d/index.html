@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Personal Assistant · 3D</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400..700&family=Inter:wght@400;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: the deck's own: calm, confident, Dutch, a little cinematic.
+   IDEA: one orb in space; every slide is a camera move to another side of it.
+   PICTURE: the logo built in 3D (core, rings, cells), with satellites per slide.
+   COLOUR and TYPE: crust night, logo cyan #4fd8ff, Catppuccin mauve and peach; Space Grotesk, Inter, JetBrains Mono.
+   LAYOUT: full-bleed scene, glass card on the left (bottom on phones), nav at the foot. */
+:root{color-scheme:dark;--crust:#0b0b14;--base:#1e1e2e;--surface:#2a2a3c;--line:#45475a;--text:#cdd6f4;--sub:#a6adc8;--mauve:#cba6f7;--peach:#fab387;--cyan:#4fd8ff;--red:#f38ba8;--green:#a6e3a1;
+--head:'Space Grotesk',Arial,sans-serif;--body:'Inter',Arial,sans-serif;--mono:'JetBrains Mono','Courier New',monospace}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:radial-gradient(ellipse at 60% 45%,#16172a 0%,#0b0b14 60%,#06060b 100%);color:var(--text);font:16px/1.55 var(--body)}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+#labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+.lb{position:absolute;left:0;top:0;transform:translate(-50%,-50%);opacity:0;transition:opacity .5s;white-space:nowrap;text-align:center;font:600 14px/1.25 var(--body);color:var(--text);text-shadow:0 1px 8px #000,0 0 2px #000}
+.lb small{display:block;font:400 12px/1.3 var(--body);color:var(--sub)}
+.lb.on{opacity:1}
+.lb.big{font:600 13px var(--mono);letter-spacing:.06em;color:var(--mauve)}
+.lb.warm{color:var(--peach)}.lb.bad{color:var(--red)}.lb.cy{color:var(--cyan)}
+#card{position:fixed;left:clamp(16px,3.2vw,56px);top:50%;transform:translateY(-50%);width:min(440px,34vw);max-height:calc(100% - 140px);overflow:auto;padding:30px 30px 26px;border-radius:22px;background:rgba(20,20,34,.62);border:1px solid rgba(203,166,247,.18);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 30px 80px rgba(0,0,0,.45)}
+#card .in{transition:opacity .35s,transform .35s}
+#card .in.out{opacity:0;transform:translateY(10px)}
+.eye{font:600 12px var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--mauve);margin-bottom:12px}
+h1,h2{font-family:var(--head);font-weight:700;line-height:1.05;margin:0 0 14px;text-wrap:balance}
+h1{font-size:clamp(36px,4vw,56px)}h2{font-size:clamp(26px,2.6vw,36px)}
+p{margin:0 0 12px;color:var(--sub)}p.lead{color:var(--text);font-size:17px}
+.tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.tag{font:13px var(--mono);padding:6px 12px;border:1px solid var(--line);border-radius:99px}
+.rows{display:grid;gap:10px;margin-top:6px}
+.row{padding:10px 12px;border-radius:12px;background:rgba(255,255,255,.035);border:1px solid transparent;transition:border-color .3s,background .3s}
+.row b{display:block;font-family:var(--head);font-size:16px;color:var(--text)}
+.row span{font-size:14px;color:var(--sub)}
+.row.act{border-color:rgba(203,166,247,.55);background:rgba(203,166,247,.09)}
+pre{margin:10px 0 14px;padding:12px 14px;border-radius:12px;background:#11111b;border:1px solid var(--line);font:13px/1.5 var(--mono);color:var(--text);overflow-x:auto}
+pre .k{color:var(--mauve)}pre .c{color:#7f849c}pre .t{color:var(--peach)}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:4px}
+.stats div{font-size:13px;color:var(--sub);line-height:1.3}
+.stats b{display:block;font:700 24px var(--head);color:var(--cyan)}
+.cmd{position:relative}.cmd pre{padding-top:42px}
+.copy{position:absolute;right:8px;top:8px;font:600 12px var(--body);color:var(--crust);background:var(--mauve);border:0;border-radius:8px;padding:6px 10px;cursor:pointer;min-height:32px}
+.copy:focus-visible,nav button:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+nav{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:6px;border-radius:99px;background:rgba(20,20,34,.6);border:1px solid rgba(255,255,255,.08);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+nav button{width:44px;height:44px;border-radius:99px;border:0;background:transparent;color:var(--text);font-size:20px;cursor:pointer}
+nav button:hover{background:rgba(255,255,255,.07)}
+#dots{display:flex;gap:4px}
+#dots button{width:22px;height:44px;padding:0;position:relative}
+#dots button::after{content:"";position:absolute;left:7px;top:19px;width:8px;height:8px;border-radius:99px;background:var(--line);transition:background .3s,transform .3s}
+#dots button[aria-current=true]::after{background:var(--cyan);transform:scale(1.35)}
+#count{white-space:nowrap;font:12px var(--mono);color:var(--sub);padding:0 8px 0 2px;min-width:48px;text-align:right}
+#notes{position:fixed;right:16px;bottom:80px;width:min(520px,calc(100% - 32px));max-height:40vh;overflow:auto;padding:16px 18px;border-radius:14px;background:rgba(11,11,20,.92);border:1px solid var(--line);font-size:15px;color:var(--text);display:none}
+#notes.on{display:block}
+#notes .eye{margin-bottom:6px}
+#hint{position:fixed;right:18px;top:16px;font:12px var(--mono);color:#6c7086}
+#hint kbd{font:inherit;padding:1px 5px;border:1px solid var(--line);border-radius:4px}
+#boot{position:fixed;right:18px;bottom:22px;font:12px var(--mono);color:var(--sub)}
+@media (max-width:760px),(max-aspect-ratio:1/1){
+  #card{left:12px;right:12px;width:auto;top:auto;bottom:76px;transform:none;max-height:44vh;padding:20px 20px 16px}
+  h1{font-size:34px}h2{font-size:24px}
+  .lb small{display:none}.lb{font-size:12px}
+  #hint{display:none}
+  nav{bottom:12px}#dots button{width:16px}#dots button::after{left:4px}
+}
+@media (prefers-reduced-motion:reduce){#card .in,.lb{transition:none}}
+</style>
+</head>
+<body>
+<canvas id="gl" aria-hidden="true"></canvas>
+<div id="labels"></div>
+<aside id="card" aria-live="polite"><div class="in" id="cardIn"><div class="eye">Flock. // Personal Assistant</div><h1>Personal Assistant</h1><p class="lead">Een sparringpartner die onthoudt waar je de vorige keer uitkwam.</p></div></aside>
+<div id="notes" role="note"></div>
+<div id="hint"><kbd>←</kbd> <kbd>→</kbd> navigeren · <kbd>N</kbd> notities · <kbd>F</kbd> volledig scherm</div>
+<div id="boot">3D laden…</div>
+<nav aria-label="Slides">
+  <button id="prev" aria-label="Vorige slide">‹</button>
+  <div id="dots"></div>
+  <span id="count">1 / 10</span>
+  <button id="next" aria-label="Volgende slide">›</button>
+</nav>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+/* ---------- Slides: content from the "Personal Assistant (NL)" deck ---------- */
+const SLIDES = [
+ {id:'cover', cam:{t:[0,0,0],r:6.6,az:0,el:2},
+  html:`<div class="eye">Flock. // Personal Assistant</div><h1>Personal Assistant</h1><p class="lead">Een sparringpartner die onthoudt waar je de vorige keer uitkwam, op je eigen hardware draait en overal bij de hand is.</p><div class="tags"><span class="tag">Rust</span><span class="tag">Wirespec</span><span class="tag">Lokaal model</span><span class="tag">Elk apparaat</span></div>`,
+  notes:`De Personal Assistant: je zegt iets, onderweg of aan je bureau; hij spart erover met je en onthoudt waar je uitkwam. Weken later, als het onderwerp terugkomt, begint het gesprek al bij waar je gebleven was. Twee eigenschappen dragen het geheel: soeverein en altijd bij de hand.`},
+ {id:'features', cam:{t:[0,-0.3,0],r:14,az:18,el:50},
+  html:`<div class="eye">Wat hij doet</div><h2>Eén assistent, vele handen</h2><p class="lead">Alles vertakt vanuit één kern.</p><p>Geheugen, het Notebook, spraakmemo’s, mail, agenda, taken, je eigen notities en websearch. Elke uitgaande call vraagt eerst om goedkeuring.</p><p>En met Rounds werkt hij door terwijl jij er even niet bent.</p>`,
+  notes:`Alles vertakt vanuit één kern. Geheugen: na elk antwoord worden feiten vastgelegd en voor het volgende weer opgehaald. Het Notebook is een markdown-wiki die het model zelf schrijft, leesbaar in Obsidian. Spraakmemo’s via de zijknop van je Android-telefoon, uitgeschreven door Whisper op de laptop. Gmail alleen-lezen en Mail assist; de komende 7 dagen uit je agenda bij elke beurt; Todoist-taken als Linked Tasks; je eigen Obsidian-vault; websearch via SearXNG. Elke uitgaande call vraagt om goedkeuring. Modi bepalen hoe hij zich opstelt, en die beheer je zelf. En met Rounds werkt hij door terwijl jij er even niet bent.`},
+ {id:'privacy', cam:{t:[1.9,0,0],r:13.5,az:-6,el:10},
+  html:`<div class="eye">Privacy by design</div><h2>Het model draait op je eigen hardware</h2><div class="rows"><div class="row"><b>Eerst approval, dan egress</b><span>Elke uitgaande call wacht op jouw akkoord</span></div><div class="row"><b>Blocked en gelogd</b><span>Wat niet mag, gaat er nooit uit</span></div><div class="row"><b>Encrypted at rest</b><span>SQLCipher, de key in je Keychain</span></div></div>`,
+  notes:`Drie lagen, allemaal op je eigen machine. De harness is de Rust-backend: die stelt de context samen (opgehaalde feiten, je agenda, je notities), roept tools aan, bewaart het geheugen en neemt bijlagen aan. Hij stuurt de prompt naar de inferentie-engine, llama.cpp op Linux of oMLX op een Mac, die alleen op loopback luistert en open weights zoals Gemma 4 of Qwen 3.8 draait. Het brein is uitwisselbaar: Gemma, Qwen, Inkling of Ornith; in Settings wissel je van model. Je gesprek komt nooit bij een cloudmodel. De enige uitgang is één poort in de harness: Gmail, de agenda en websearch vragen elk om goedkeuring en worden gemeld; wat niet mag wordt geblokkeerd en gelogd, en een test laat de build falen als iets anders een verbinding zou kunnen openen.`},
+ {id:'built', cam:{t:[0,-1.9,0],r:15,az:-32,el:30},
+  html:`<div class="eye">Onder de motorkap</div><h2>Rust in de kern, Wirespec aan de randen</h2><p>Hexagonale architectuur: één workspace, één <code>personal-assistant</code>-binary. Eén contract levert de types voor Rust én TypeScript.</p><pre><span class="c">// contract/session.ws</span>
+<span class="k">type</span> SessionSummary {
+  title: <span class="t">String?</span>,
+  lastActivityAt: <span class="t">Instant</span>
+}
+<span class="k">endpoint</span> ListSessions GET /sessions -> {
+  200 -> SessionSummary[]
+}</pre><div class="stats"><div><b>~110k</b>regels Rust</div><div><b>98</b>endpoints, één contract</div><div><b>70</b>ADR’s: eerst beslissen</div></div>`,
+  notes:`De backend is een Rust-workspace: een puur domein-crate, een applicatie-crate die de ports bezit, adapters aan beide kanten, en een composition root die één binary bouwt. De HTTP-API is één Wirespec-contract; zowel de Rust-types als de TypeScript-types van de client worden daaruit gegenereerd, zodat client en backend niet ongemerkt uit elkaar kunnen lopen. We dogfooden Wirespec en melden wat we vinden upstream.`},
+ {id:'surfaces', cam:{t:[0,-0.2,0],r:16,az:0,el:24},
+  html:`<div class="eye">Waar hij draait</div><h2>Eén backend, elk apparaat</h2><p class="lead">Mac en Linux als Tauri-app, de PWA op je iPhone, elke browser in je tailnet, Android en de terminal.</p><p>Via Tailscale. Alles luistert alleen op loopback; <code>tailscale serve</code> is de enige weg naar binnen vanaf een ander apparaat.</p>`,
+  notes:`De laptop of een thuisserver draait de backend en het model. Elke client spreekt hetzelfde Wirespec-contract: de Tauri-desktop-app op macOS en Linux, de PWA die je vanuit Safari installeert, elke browser in je tailnet, de Android-app (die ook spraakmemo’s opneemt met de zijknop, zelfs vergrendeld, en wacht tot de laptop bereikbaar is), en de terminalclient.`},
+ {id:'gui', cam:{dev:'mac',r:3.5,daz:-6,el:5},
+  html:`<div class="eye">De Mac-desktop-app</div><h2>Een cockpit voor je eigen denken</h2><div class="rows"><div class="row"><b>Thema’s</b><span>Catppuccin Mocha, Jarvis en Gilded</span></div><div class="row"><b>Je ziet wat hij doet</b><span>Model, recall- en egress-feed, live naast de Session</span></div><div class="row"><b>Keyboard-first</b><span>⌘K command palette, ⌘1–9 om tussen Sessions te springen</span></div></div>`,
+  notes:`De client in het thema Catppuccin Mocha. Let op het paneel rechts: de egress-feed zegt “Nothing left this machine in this Session”. Privacy is zichtbaar, niet alleen beloofd.`},
+ {id:'settled', cam:{dev:'mac',r:3.4,daz:10,el:9},
+  html:`<div class="eye">Demo</div><h2>De hoogtepunten</h2><div class="rows" id="hl"><div class="row"><b>Sparren, dan navigeren</b><span>Een vraag, dan met ⌘K naar de agenda</span></div><div class="row"><b>Eerst vragen, dan doen</b><span>Een mail archiveren wacht op jouw goedkeuring</span></div><div class="row"><b>Tasks en features</b><span>Todoist-taken; features die je zelf aanzet</span></div><div class="row"><b>Maak het je eigen</b><span>Thema’s, en de nieuwe Settled-groep</span></div></div>`,
+  notes:`Hier speelt normaal de video van 40 seconden. Hij loopt de belangrijkste functies langs: een sparvraag, de ⌘K command palette die de agenda opent, een mail archiveren achter een goedkeuring (Allow once of Deny), de takenlijst, de featurepagina waar je websearch, spraakmemo’s, Mail assist en Rounds aanzet, de drie thema’s (Jarvis, Gilded, Catppuccin Mocha), en tot slot Sessions opbergen in de nieuwe Settled-groep onderaan de zijbalk.`},
+ {id:'user', cam:{t:[0,0.1,-3.4],r:9,az:180,el:6},
+  html:`<div class="eye">Zo werken we</div><h2>We bouwen vanuit de stoel van de gebruiker</h2><p class="lead">Elke beslissing beschrijft wat de gebruiker ervaart. Onze ADR’s lezen als zinnen over de gebruiker, niet over modules.</p><p><code>CONTEXT.md</code> houdt de woordenlijst bij: de woorden van de gebruiker, en de woorden die we vermijden. Open vragen werken we één voor één uit in Linear, voordat er iets gebouwd wordt.</p>`,
+  notes:`We werken vanuit het perspectief van de gebruiker. ADR-titels zijn zinnen over de gebruiker, niet over modules (de ADR’s zelf zijn in het Engels). De woordenlijst houdt onze woorden die van de gebruiker. Eerst besluiten, dan bouwen: moeilijk terug te draaien keuzes worden ADR’s.`},
+ {id:'demos', cam:{t:[2.6,-0.3,0],r:9.6,az:78,el:22},
+  html:`<div class="eye">Zo delen we</div><h2>Elke functie komt met een video</h2><p class="lead">Een halve minuut van de echte app vertelt het team beter dan een changelog wat er voor de gebruiker veranderde.</p><p>De skills <code>demo-video</code> en <code>tauri-demo-video</code> nemen de browserclient of de desktop-app op; <code>demo-music</code> legt de Midnight Bossa Nova eronder.</p>`,
+  notes:`Met demovideo’s laten we elkaar zien wat er is toegevoegd. De skills demo-video en tauri-demo-video nemen de browserclient of de desktop-app op; demo-music legt de Midnight Bossa Nova eronder. De hoogtepuntenvideo is op dezelfde manier opgenomen.`},
+ {id:'try', cam:{t:[1.6,0,0.6],r:8.6,az:-14,el:4},
+  html:`<div class="eye">Jouw beurt · install script</div><h2>Probeer het, en maak het van jou</h2><p class="lead">Installeer het op je eigen machine, gebruik het een week en kom terug met wat je zou veranderen.</p><div class="cmd"><pre id="cmd">bash -c "$(gh api \\
+  repos/flock-community/personal-assistant/\\
+  contents/install.sh \\
+  -H 'Accept: application/vnd.github.raw')"</pre><button class="copy" id="copy">Kopieer</button></div><div class="rows"><div class="row"><b>Mac met Apple Silicon</b><span>24 GB unified memory of meer</span></div><div class="row"><b>Of Linux</b><span>Arch, Debian/Ubuntu, Fedora; NVIDIA-GPU met 12 GB VRAM</span></div><div class="row"><b>GitHub CLI, ingelogd</b><span>Optioneel: Tailscale voor je telefoon, Docker voor websearch</span></div></div>`,
+  notes:`De oproep aan collega-consultants: probeer het uit, en bouw erop door. De wizard controleert je tools, installeert de modelserver, downloadt een model en bouwt de assistent, de terminalclient en de desktop-app. Hij vraagt toestemming voordat hij iets installeert. Stel je vragen in het Linear-team Personal Assistant, of open een pull request.`}
+];
+const IDS = SLIDES.map(s=>s.id);
+const $ = s=>document.querySelector(s);
+const cardIn=$('#cardIn'), notesEl=$('#notes'), dotsEl=$('#dots'), countEl=$('#count'), labelsEl=$('#labels');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let cur = Math.max(0, IDS.indexOf(location.hash.slice(1)));
+let hlIndex = 0;
+
+dotsEl.innerHTML = SLIDES.map((s,i)=>`<button aria-label="Slide ${i+1}" data-i="${i}"></button>`).join('');
+let swapTimer;
+function renderCard(instant){
+  const s=SLIDES[cur];
+  const apply=()=>{cardIn.innerHTML=s.html;cardIn.classList.remove('out');bindCard();};
+  clearTimeout(swapTimer);
+  if(instant||reduce) apply(); else {cardIn.classList.add('out');swapTimer=setTimeout(apply,280);}
+  notesEl.innerHTML=`<div class="eye">Notities · ${cur+1}</div>`; notesEl.appendChild(document.createTextNode(s.notes));
+  dotsEl.querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-current',i===cur));
+  countEl.textContent=`${cur+1} / ${SLIDES.length}`;
+}
+function bindCard(){
+  const c=$('#copy');
+  if(c) c.onclick=()=>{const txt=$('#cmd').textContent;
+    (navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>{c.textContent='Gekopieerd';},()=>{c.textContent='Selecteer en kopieer';});
+    setTimeout(()=>{c.textContent='Kopieer';},1800);};
+  markHl();
+}
+function markHl(){const h=$('#hl');if(h)[...h.children].forEach((r,i)=>r.classList.toggle('act',i===hlIndex));}
+function go(i,fromHash){
+  i=Math.max(0,Math.min(SLIDES.length-1,i)); if(i===cur&&!fromHash)return;
+  cur=i; renderCard(); startTween();
+  if(location.hash.slice(1)!==IDS[cur]) history.replaceState(null,'','#'+IDS[cur]);
+}
+$('#prev').onclick=()=>go(cur-1); $('#next').onclick=()=>go(cur+1);
+dotsEl.onclick=e=>{const b=e.target.closest('button');if(b)go(+b.dataset.i);};
+addEventListener('hashchange',()=>{const i=IDS.indexOf(location.hash.slice(1));if(i>=0&&i!==cur)go(i,true);});
+addEventListener('keydown',e=>{
+  if(e.target.closest&&e.target.closest('input,textarea'))return;
+  const k=e.key;
+  if(k==='ArrowRight'||k==='PageDown'||k===' '){e.preventDefault();go(cur+1);}
+  else if(k==='ArrowLeft'||k==='PageUp'){e.preventDefault();go(cur-1);}
+  else if(k==='Home')go(0); else if(k==='End')go(SLIDES.length-1);
+  else if(k==='n'||k==='N')notesEl.classList.toggle('on');
+  else if(k==='f'||k==='F'){try{document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>{});}catch(_){}}
+});
+let tx0=null;
+addEventListener('touchstart',e=>{tx0=e.touches[0].clientX;},{passive:true});
+addEventListener('touchend',e=>{if(tx0==null)return;const dx=e.changedTouches[0].clientX-tx0;if(Math.abs(dx)>60&&!e.target.closest('#card'))go(cur+(dx<0?1:-1));tx0=null;});
+renderCard(true);
+
+/* ---------- 3D ---------- */
+let startTween=()=>{};
+if(!window.THREE){ $('#boot').textContent='3D kon niet laden: de slides werken wel.'; }
+else try { (()=>{
+const T=THREE, D=Math.PI/180, CY=0x4fd8ff, MAUVE=0xcba6f7, PEACH=0xfab387, RED=0xf38ba8;
+const canvas=$('#gl');
+const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+const scene=new T.Scene(); scene.fog=new T.FogExp2(0x0b0b14,0.028);
+const camera=new T.PerspectiveCamera(40,1,0.1,200);
+const maxAniso=renderer.capabilities.getMaxAnisotropy();
+
+const add=(o,p)=>{(p||scene).add(o);return o;};
+const basic=(c,o=1,extra={})=>new T.MeshBasicMaterial(Object.assign({color:c,transparent:true,opacity:o,depthWrite:false,blending:T.AdditiveBlending},extra));
+function glowTex(stops){const c=document.createElement('canvas');c.width=c.height=256;const g=c.getContext('2d');const gr=g.createRadialGradient(128,128,0,128,128,128);stops.forEach(([o,col])=>gr.addColorStop(o,col));g.fillStyle=gr;g.fillRect(0,0,256,256);return new T.CanvasTexture(c);}
+const HALO=glowTex([[0,'rgba(79,216,255,.55)'],[.4,'rgba(79,216,255,.14)'],[1,'rgba(79,216,255,0)']]);
+const CORE=glowTex([[0,'rgba(239,252,255,1)'],[.38,'rgba(79,216,255,.95)'],[1,'rgba(79,216,255,0)']]);
+const WARM=glowTex([[0,'rgba(255,236,220,1)'],[.35,'rgba(250,179,135,.8)'],[1,'rgba(250,179,135,0)']]);
+const VIO=glowTex([[0,'rgba(245,235,255,1)'],[.35,'rgba(203,166,247,.75)'],[1,'rgba(203,166,247,0)']]);
+const sprite=(tex,s,o=1)=>{const m=new T.Sprite(new T.SpriteMaterial({map:tex,transparent:true,opacity:o,depthWrite:false,blending:T.AdditiveBlending}));m.scale.set(s,s,1);return m;};
+function arc(r,tube,start,len,mat){const g=new T.TorusGeometry(r,tube,6,Math.max(6,Math.ceil(len/2.5)),len*D);const m=new T.Mesh(g,mat);m.rotation.z=start*D;return m;}
+const line=(pts,c,o=1,dashed)=>{const g=new T.BufferGeometry().setFromPoints(pts);const m=dashed?new T.LineDashedMaterial({color:c,transparent:true,opacity:o,dashSize:.18,gapSize:.14,depthWrite:false}):new T.LineBasicMaterial({color:c,transparent:true,opacity:o,depthWrite:false});const l=new T.Line(g,m);if(dashed)l.computeLineDistances();return l;};
+const V=(x,y,z)=>new T.Vector3(x,y,z);
+
+/* Fade groups per slide */
+const fades=[];
+function fadeGroup(slides,parent){const g=new T.Group();(parent||scene).add(g);fades.push({g,set:new Set(slides),f:0});return g;}
+function setOpacity(f){f.g.traverse(o=>{const ms=o.material?(Array.isArray(o.material)?o.material:[o.material]):[];ms.forEach(m=>{if(m.userData.base===undefined)m.userData.base=m.opacity;m.transparent=true;m.opacity=m.userData.base*f.f;});});f.g.visible=f.f>0.01;}
+
+/* Labels */
+const labels=[];
+function label(html,pos,slides,cls=''){const el=document.createElement('div');el.className='lb '+cls;el.innerHTML=html;labelsEl.appendChild(el);const L={el,pos,set:new Set(slides)};labels.push(L);return L;}
+
+/* ---------- The orb (logo in 3D) ---------- */
+const orb=add(new T.Group());
+const spin=[];
+const core=add(new T.Mesh(new T.SphereGeometry(.3,32,16),new T.MeshBasicMaterial({color:0xeffcff})),orb);
+const coreGlow=add(sprite(CORE,1.7),orb), halo=add(sprite(HALO,5.6,.9),orb);
+add(arc(1.55,.006,0,360,basic(CY,.35)),orb);
+{ const g=add(new T.Group(),orb); g.position.z=.05; spin.push([g,'z',360/90]);
+  for(let a=0;a<360;a+=5){const major=a%30===0;const b=new T.Mesh(new T.BoxGeometry(.016,major?.15:.07,.016),basic(CY,major?.9:.45));const r=major?1.39:1.43;b.position.set(Math.sin(a*D)*r,Math.cos(a*D)*r,0);b.rotation.z=-a*D;g.add(b);} }
+{ const g=add(new T.Group(),orb); g.position.z=.12; spin.push([g,'z',360/40]);
+  let a=-24; [[58,12],[22,12],[74,12],[34,12],[58,66]].forEach(([on,off])=>{g.add(arc(1.2,.04,a,on,basic(CY,.8)));a+=on+off;}); }
+{ const g=add(new T.Group(),orb); g.position.z=-.12; spin.push([g,'z',-360/24]); g.add(arc(1.4,.075,-70,34,basic(CY,.32))); }
+{ const g=add(new T.Group(),orb); g.position.z=-.2; spin.push([g,'z',-360/60]); for(let a=0;a<360;a+=6)g.add(arc(1.02,.025,a,2,basic(CY,.6))); }
+{ const g=add(new T.Group(),orb); g.position.z=.22; spin.push([g,'z',360/30]);
+  for(let i=0;i<10;i++){const a=i*36*D;const p=new T.Group();p.position.set(Math.sin(a)*.79,Math.cos(a)*.79,0);p.rotation.z=-a;const box=new T.BoxGeometry(.23,.25,.07);p.add(new T.Mesh(box,basic(CY,.2)));p.add(new T.LineSegments(new T.EdgesGeometry(box),new T.LineBasicMaterial({color:CY,transparent:true,opacity:.75})));g.add(p);} }
+add(arc(.63,.012,0,360,basic(CY,.9)),orb);
+{ const g=add(new T.Group(),orb); spin.push([g,'y',360/50]); const t1=arc(1.62,.006,0,360,basic(CY,.22)); t1.rotation.x=90*D; g.add(t1); const t2=arc(1.68,.005,20,300,basic(MAUVE,.25)); t2.rotation.y=90*D; g.add(t2); }
+add(new T.LineSegments(new T.EdgesGeometry(new T.IcosahedronGeometry(1.75,2)),new T.LineBasicMaterial({color:CY,transparent:true,opacity:.05})),orb);
+
+/* Dust */
+{ const n=700,p=new Float32Array(n*3);for(let i=0;i<n;i++){const r=6+Math.random()*30,a=Math.random()*Math.PI*2,b=Math.acos(2*Math.random()-1);p.set([r*Math.sin(b)*Math.cos(a),r*Math.cos(b)*.6,r*Math.sin(b)*Math.sin(a)],i*3);}
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(p,3));
+  add(new T.Points(g,new T.PointsMaterial({color:0x8fa8ff,size:.05,transparent:true,opacity:.55,depthWrite:false}))); }
+
+/* Canvas-textured panels */
+const panels=[];
+function panel(w,h,px,draw,st0=null){const c=document.createElement('canvas');c.width=px;c.height=Math.round(px*h/w);const ctx=c.getContext('2d');const tex=new T.CanvasTexture(c);tex.anisotropy=maxAniso;
+  const m=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map:tex,transparent:true}));const P={m,c,ctx,tex,draw,state:st0,redraw(s){if(s!==undefined)P.state=s;draw(ctx,c.width,c.height,P.state);tex.needsUpdate=true;}};panels.push(P);P.redraw();return P;}
+function rr(g,x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.arcTo(x+w,y,x+w,y+h,r);g.arcTo(x+w,y+h,x,y+h,r);g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath();}
+function wrap(g,text,x,y,maxW,lh){const words=text.split(' ');let ln='';for(const w of words){const t=ln?ln+' '+w:w;if(g.measureText(t).width>maxW&&ln){g.fillText(ln,x,y);y+=lh;ln=w;}else ln=t;}g.fillText(ln,x,y);return y+lh;}
+const F=(w,s,f)=>`${w} ${s}px ${f==='m'?"'JetBrains Mono',monospace":f==='h'?"'Space Grotesk',sans-serif":"'Inter',sans-serif"}`;
+
+const PAL={
+ mocha:{bg:'#1e1e2e',side:'#181825',crust:'#11111b',s0:'#313244',s1:'#45475a',tx:'#cdd6f4',sub:'#a6adc8',ac:'#cba6f7',ok:'#a6e3a1',warn:'#fab387'},
+ jarvis:{bg:'#07121e',side:'#050d16',crust:'#03070d',s0:'#0f2236',s1:'#1b3a55',tx:'#d6f6ff',sub:'#7fb5c9',ac:'#4fd8ff',ok:'#6ff0c0',warn:'#ffcf6b'},
+ gilded:{bg:'#14110b',side:'#0f0c07',crust:'#0a0805',s0:'#262014',s1:'#3b311e',tx:'#f3e7c9',sub:'#b5a57f',ac:'#e2b85c',ok:'#c9d98a',warn:'#e2875c'}};
+
+function drawCockpit(g,W,H,st){
+  const p=PAL[(st&&st.pal)||'mocha'], mode=(st&&st.mode)||'chat', k=W/1600;
+  g.save();g.scale(k,k);W=1600;H=1000;
+  g.fillStyle=p.bg;g.fillRect(0,0,W,H);
+  g.fillStyle=p.side;g.fillRect(0,0,W,46);
+  ['#f38ba8','#f9e2af','#a6e3a1'].forEach((c,i)=>{g.fillStyle=c;g.beginPath();g.arc(26+i*24,23,7,0,7);g.fill();});
+  g.fillStyle=p.sub;g.font=F(500,16,'b');g.textAlign='center';g.fillText('Personal Assistant',W/2,29);g.textAlign='left';
+  g.fillStyle=p.side;g.fillRect(0,46,300,H-46);
+  g.fillStyle=p.tx;g.font=F(700,24,'h');g.fillText('Assistant',28,96);
+  g.font=F(600,13,'m');g.fillStyle=p.sub;g.fillText('SESSIONS',28,140);
+  ['Klantworkshop voorbereiden','Kwartaalplanning','Braindump dinsdag','Agenda deze week','Nieuwe opdracht?'].forEach((t,i)=>{const y=160+i*48;if(i===0){g.fillStyle=p.s0;rr(g,14,y,272,40,10);g.fill();}g.fillStyle=i===0?p.tx:p.sub;g.font=F(i===0?600:400,17,'b');g.fillText(t,28,y+26);});
+  g.font=F(600,13,'m');g.fillStyle=p.sub;g.fillText('SETTLED',28,H-130);
+  ['Offerte afgerond','Verhuizing'].forEach((t,i)=>{g.fillStyle=p.s1;g.font=F(400,16,'b');g.fillText(t,28,H-96+i*38);});
+  // Session
+  const cx=330,cw=880;
+  g.fillStyle=p.s0;rr(g,cx+cw-520,90,520,92,18);g.fill();
+  g.fillStyle=p.tx;g.font=F(400,19,'b');wrap(g,'Wat zei ik vorige maand over de klantworkshop?',cx+cw-496,128,470,28);
+  g.fillStyle=p.ac;g.globalAlpha=.16;rr(g,cx,214,210,32,16);g.fill();g.globalAlpha=1;
+  g.fillStyle=p.ac;g.font=F(600,14,'m');g.fillText('2 feiten opgehaald',cx+16,236);
+  g.fillStyle=p.tx;g.font=F(400,20,'b');
+  let y=wrap(g,'Je kwam uit op twee sessies van een halve dag, met de demo als opener. De vragen van het team wilde je vooraf ophalen.',cx,290,cw-40,32);
+  wrap(g,'Zal ik de twee sessies in je agenda zetten voor volgende week?',cx,y+12,cw-40,32);
+  if(mode==='approval'){const ax=cx,ay=500;g.fillStyle=p.s0;rr(g,ax,ay,600,170,18);g.fill();g.strokeStyle=p.warn;g.lineWidth=2;rr(g,ax,ay,600,170,18);g.stroke();
+    g.fillStyle=p.warn;g.font=F(600,14,'m');g.fillText('APPROVAL',ax+24,ay+36);g.fillStyle=p.tx;g.font=F(600,21,'b');g.fillText('Mail archiveren: “Factuur november”',ax+24,ay+72);
+    g.fillStyle=p.ac;rr(g,ax+24,ay+100,150,46,12);g.fill();g.fillStyle=p.crust;g.font=F(600,17,'b');g.fillText('Allow once',ax+48,ay+130);
+    g.strokeStyle=p.s1;rr(g,ax+190,ay+100,110,46,12);g.stroke();g.fillStyle=p.tx;g.fillText('Deny',ax+222,ay+130);}
+  g.fillStyle=p.s0;rr(g,cx,H-110,cw-30,62,16);g.fill();g.fillStyle=p.sub;g.font=F(400,18,'b');g.fillText('Spar verder…',cx+24,H-71);g.font=F(500,15,'m');g.fillText('⌘K',cx+cw-90,H-71);
+  // Right panel
+  const rx=1240;g.fillStyle=p.crust;g.fillRect(rx,46,W-rx,H-46);
+  const sec=(t,yy)=>{g.fillStyle=p.sub;g.font=F(600,13,'m');g.fillText(t,rx+28,yy);};
+  sec('MODEL',96);g.fillStyle=p.tx;g.font=F(600,19,'b');g.fillText('gemma-4 · lokaal',rx+28,128);g.fillStyle=p.sub;g.font=F(400,15,'m');g.fillText('127.0.0.1:8000',rx+28,154);
+  sec('RECALL',214);['Workshop: 2 × halve dag','Demo als opener'].forEach((t,i)=>{g.fillStyle=p.s0;rr(g,rx+24,232+i*54,310,42,10);g.fill();g.fillStyle=p.tx;g.font=F(400,16,'b');g.fillText(t,rx+40,259+i*54);});
+  sec('EGRESS',380);g.fillStyle=p.ok;g.beginPath();g.arc(rx+36,412,7,0,7);g.fill();g.fillStyle=p.tx;g.font=F(500,17,'b');wrap(g,'Nothing left this machine in this Session',rx+54,418,270,26);
+  // Overlays
+  if(mode==='palette'){g.fillStyle='rgba(0,0,0,.5)';g.fillRect(0,46,W,H-46);const px=420,py=200,pw=760;g.fillStyle=p.side;rr(g,px,py,pw,380,20);g.fill();g.strokeStyle=p.s1;g.lineWidth=2;g.stroke();
+    g.fillStyle=p.tx;g.font=F(400,24,'b');g.fillText('agenda',px+32,py+56);g.fillStyle=p.ac;g.fillRect(px+122,py+34,2,28);
+    [['Agenda','komende 7 dagen'],['Mail','inbox'],['Taken','Todoist'],['Settings','thema’s en features']].forEach(([a,b],i)=>{const yy=py+96+i*66;if(!i){g.fillStyle=p.s0;rr(g,px+16,yy,pw-32,54,12);g.fill();}g.fillStyle=i?p.sub:p.tx;g.font=F(600,20,'b');g.fillText(a,px+36,yy+35);g.font=F(400,17,'b');g.fillStyle=p.sub;g.fillText(b,px+180,yy+35);});}
+  if(mode==='tasks'){const px=360,py=120,pw=820;g.fillStyle=p.side;rr(g,px,py,pw,640,20);g.fill();g.fillStyle=p.tx;g.font=F(700,28,'h');g.fillText('Taken',px+32,py+56);
+    ['Offerte sturen naar klant','Workshop-agenda delen','Demo opnemen'].forEach((t,i)=>{const yy=py+90+i*56;g.strokeStyle=p.ac;g.lineWidth=2;rr(g,px+32,yy,24,24,6);g.stroke();g.fillStyle=p.tx;g.font=F(400,19,'b');g.fillText(t,px+72,yy+19);});
+    g.fillStyle=p.tx;g.font=F(700,28,'h');g.fillText('Features',px+32,py+330);
+    [['Websearch',1],['Spraakmemo’s',1],['Mail assist',0],['Rounds',1]].forEach(([t,on],i)=>{const yy=py+360+i*60;g.fillStyle=p.tx;g.font=F(400,19,'b');g.fillText(t,px+32,yy+26);g.fillStyle=on?p.ac:p.s1;rr(g,px+pw-110,yy+4,64,32,16);g.fill();g.fillStyle=p.crust;g.beginPath();g.arc(px+pw-110+(on?48:16),yy+20,12,0,7);g.fill();});}
+  if(mode==='themes'){g.fillStyle='rgba(0,0,0,.55)';g.fillRect(0,46,W,H-46);[['Catppuccin Mocha','mocha'],['Jarvis','jarvis'],['Gilded','gilded']].forEach(([n,key],i)=>{const q=PAL[key],x=200+i*420,yy=280;g.fillStyle=q.bg;rr(g,x,yy,380,300,20);g.fill();g.strokeStyle=key==='mocha'?p.ac:q.s1;g.lineWidth=key==='mocha'?4:2;g.stroke();
+    g.fillStyle=q.side;rr(g,x+20,yy+20,90,260,10);g.fill();g.fillStyle=q.s0;rr(g,x+130,yy+40,220,40,10);g.fill();g.fillStyle=q.ac;rr(g,x+130,yy+100,140,14,7);g.fill();g.fillStyle=q.tx;g.font=F(700,24,'h');g.fillText(n,x+130,yy+250);});}
+  g.restore();
+}
+function drawPhone(g,W,H,st){const p=PAL.mocha;g.fillStyle=p.bg;g.fillRect(0,0,W,H);const s=W/400;g.save();g.scale(s,s);
+  g.fillStyle=p.tx;g.font=F(700,26,'h');g.fillText('Assistant',24,70);
+  if(st==='voice'){g.fillStyle=p.s0;rr(g,24,120,352,120,22);g.fill();g.fillStyle=p.warn;g.font=F(600,15,'m');g.fillText('SPRAAKMEMO · 0:14',46,160);g.fillStyle=p.ac;for(let i=0;i<34;i++){const h=8+Math.abs(Math.sin(i*1.7))*40;g.fillRect(46+i*9,205-h/2,5,h);}
+    g.fillStyle=p.sub;g.font=F(400,17,'b');wrap(g,'Wacht tot de laptop bereikbaar is, dan schrijft Whisper hem uit.',24,300,350,26);}
+  else{g.fillStyle=p.s0;rr(g,110,120,266,70,18);g.fill();g.fillStyle=p.tx;g.font=F(400,18,'b');g.fillText('Wat staat er morgen?',128,162);g.fillStyle=p.tx;wrap(g,'Om 10:00 de workshop bij de klant, daarna vrij. Zal ik de demo klaarzetten?',24,240,350,28);}
+  g.fillStyle=p.s0;rr(g,20,H/s-90,360,56,28);g.fill();g.restore();}
+function drawBrowser(g,W,H){const p=PAL.mocha;g.fillStyle=p.crust;g.fillRect(0,0,W,H);const s=W/1000;g.save();g.scale(s,s);
+  g.fillStyle=p.s0;rr(g,90,14,240,40,10);g.fill();g.fillStyle=p.tx;g.font=F(500,18,'b');g.fillText('Assistant',110,41);
+  g.fillStyle=p.side;rr(g,20,66,960,44,22);g.fill();g.fillStyle=p.sub;g.font=F(400,18,'m');g.fillText('https://laptop.tailnet.ts.net',44,95);
+  g.fillStyle=p.bg;g.fillRect(0,124,1000,H/s-124);g.fillStyle=p.side;g.fillRect(0,124,220,H/s-124);
+  for(let i=0;i<5;i++){g.fillStyle=i?p.s1:p.ac;rr(g,20,150+i*44,170-i*14,16,8);g.fill();}
+  g.fillStyle=p.tx;g.font=F(400,22,'b');wrap(g,'Elke browser in je tailnet spreekt hetzelfde contract.',260,190,680,34);g.restore();}
+function drawTerm(g,W,H,st){g.fillStyle='#11111b';g.fillRect(0,0,W,H);const s=W/1000;g.save();g.scale(s,s);
+  ['#f38ba8','#f9e2af','#a6e3a1'].forEach((c,i)=>{g.fillStyle=c;g.beginPath();g.arc(30+i*26,30,8,0,7);g.fill();});
+  const lines=st&&st.lines||[['$ ','pa-tui','#cdd6f4'],['> ','Wat staat er morgen?','#cba6f7'],['','Om 10:00 de workshop bij de klant.','#cdd6f4'],['','Daarna is je middag vrij.','#cdd6f4'],['> ','_','#cba6f7']];
+  g.font=F(400,30,'m');lines.forEach(([a,b,c],i)=>{g.fillStyle='#7f849c';g.fillText(a,40,110+i*48);g.fillStyle=c;g.fillText(b,40+g.measureText(a).width,110+i*48);});g.restore();}
+
+/* ---------- Devices ring (surfaces, gui, settled) ---------- */
+const devG=fadeGroup(['surfaces','gui','settled']);
+const devices={};
+function laptop(drawer,st){const g=new T.Group();const body=new T.MeshBasicMaterial({color:0x2a2b3d});
+  const base=new T.Mesh(new T.BoxGeometry(2.5,.06,1.65),body);base.position.set(0,-.78,.78);g.add(base);
+  const lid=new T.Mesh(new T.BoxGeometry(2.5,1.6,.05),new T.MeshBasicMaterial({color:0x1b1c2a}));g.add(lid);
+  const scr=panel(2.38,1.4875,1600,drawer,st);scr.m.position.z=.03;g.add(scr.m);
+  g.add(new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(2.5,1.6,.05)),new T.LineBasicMaterial({color:CY,transparent:true,opacity:.35})));
+  const kb=new T.Mesh(new T.PlaneGeometry(2.2,1.1),new T.MeshBasicMaterial({color:0x34364a}));kb.rotation.x=-90*D;kb.position.set(0,-.745,.82);g.add(kb);
+  return {g,scr};}
+function slab(w,h,px,drawer,st,col=0x1b1c2a,side){const g=new T.Group();const box=new T.BoxGeometry(w+.08,h+.08,.06);g.add(new T.Mesh(box,new T.MeshBasicMaterial({color:col})));
+  g.add(new T.LineSegments(new T.EdgesGeometry(box),new T.LineBasicMaterial({color:CY,transparent:true,opacity:.35})));
+  const scr=panel(w,h,px,drawer,st);scr.m.position.z=.035;g.add(scr.m);
+  if(side){const b=new T.Mesh(new T.BoxGeometry(.04,.3,.04),new T.MeshBasicMaterial({color:PEACH}));b.position.set(w/2+.06,.3,0);g.add(b);}
+  return {g,scr};}
+const DEV=[
+ ['mac', 'Mac-desktop','Tauri-app draait de hele stack', ()=>laptop(drawCockpit,{pal:'mocha',mode:'chat'})],
+ ['pwa', 'PWA','Op je iPhone-homescreen', ()=>slab(.72,1.5,400,drawPhone,'chat')],
+ ['browser','Browser','Elke machine in je tailnet', ()=>slab(1.9,1.25,1000,drawBrowser)],
+ ['android','Android','Spraakmemo via de zijknop', ()=>slab(.72,1.5,400,drawPhone,'voice',0x1b1c2a,true)],
+ ['terminal','Terminal','Hetzelfde HTTP-contract', ()=>slab(1.7,1.05,1000,drawTerm)],
+ ['linux','Linux-desktop','Tauri, of headless als server', ()=>laptop(drawCockpit,{pal:'jarvis'})]];
+const RING=5.2;
+DEV.forEach(([id,name,sub,mk],i)=>{const a=(28+i*60)*D;const d=mk();d.g.position.set(Math.sin(a)*RING,0,Math.cos(a)*RING);d.g.rotation.y=a;devG.add(d.g);
+  devices[id]={...d,a,pos:d.g.position.clone()};
+  const l=line([V(0,0,0),V(Math.sin(a)*(RING-.6),-.2,Math.cos(a)*(RING-.6))],MAUVE,.5,true);devG.add(l);
+  label(`${name}<small>${sub}</small>`,V(Math.sin(a)*RING,-1.25,Math.cos(a)*RING),['surfaces']);});
+label('tailscale serve',V(0,-1.95,0),['surfaces'],'big');
+
+/* ---------- Features ring ---------- */
+const featG=fadeGroup(['features']);
+const FEAT=[['Geheugen','Facts & recall'],['Notebook','Wiki in markdown'],['Spraakmemo’s','Via de zijknop'],['Mail','Leest Gmail'],['Agenda','Komende 7 dagen'],['Taken','Todoist-sync'],['Jouw notities','Obsidian-vault'],['Websearch','Via SearXNG'],['Approvals','Vraagt eerst'],['Modi','Sparren, Braindump']];
+const pulses=[];
+FEAT.forEach(([n,s],i)=>{const a=i*36*D,R=4.1,p=V(Math.sin(a)*R,0,Math.cos(a)*R);
+  const node=add(new T.Mesh(new T.SphereGeometry(.11,16,8),new T.MeshBasicMaterial({color:i===8?PEACH:0xe8f6ff,transparent:true})),featG);node.position.copy(p);
+  const gl=add(sprite(i===8?WARM:VIO,.9,.9),featG);gl.position.copy(p);
+  featG.add(line([V(0,0,0),p],CY,.28));
+  const pu=add(sprite(CORE,.32),featG);pulses.push({s:pu,a:V(0,0,0),b:p,o:i/10,sp:.35});
+  label(`${n}<small>${s}</small>`,p.clone().add(V(0,-.42,0)),['features'],i===8?'warm':'');});
+{const r=arc(4.1,.006,0,360,basic(MAUVE,.25));r.rotation.x=90*D;featG.add(r);}
+
+/* ---------- Privacy ---------- */
+const privG=fadeGroup(['privacy']);
+privG.add(new T.LineSegments(new T.EdgesGeometry(new T.IcosahedronGeometry(3.1,1)),new T.LineBasicMaterial({color:MAUVE,transparent:true,opacity:.28})));
+{const sh=new T.Mesh(new T.SphereGeometry(3.08,32,16),new T.MeshBasicMaterial({color:MAUVE,transparent:true,opacity:.035,depthWrite:false,side:T.BackSide}));privG.add(sh);}
+const gate=V(3.1,0,0);
+{const t=new T.Mesh(new T.TorusGeometry(.26,.035,8,40),basic(PEACH,1));t.position.copy(gate);t.rotation.y=90*D;privG.add(t);const s=sprite(WARM,1.2,.8);s.position.copy(gate);privG.add(s);}
+privG.add(line([V(.4,0,0),gate],PEACH,.7));
+[['Gmail',V(6.6,1.6,0)],['Agenda',V(7.1,0,0)],['Websearch',V(6.6,-1.6,0)]].forEach(([n,p],i)=>{privG.add(line([gate,p],PEACH,.6));
+  const nd=new T.Mesh(new T.SphereGeometry(.13,16,8),new T.MeshBasicMaterial({color:PEACH,transparent:true}));nd.position.copy(p);privG.add(nd);
+  const pu=sprite(WARM,.38);privG.add(pu);pulses.push({s:pu,a:gate,b:p,o:i/3,sp:.5});
+  label(n,p.clone().add(V(.75,0,0)),['privacy'],'warm');});
+{const a=V(-.9,.9,0),b=V(-2.15,2.15,0);privG.add(line([a,b],RED,.8));
+  const x=new T.Group();[45,-45].forEach(r=>{const m=new T.Mesh(new T.BoxGeometry(.5,.06,.06),basic(RED,1));m.rotation.z=r*D;x.add(m);});x.position.copy(b);privG.add(x);
+  label('Blocked en gelogd',V(-2.55,2.65,0),['privacy'],'bad');}
+label('Jouw machine · loopback only',V(0,3.45,0),['privacy'],'big');
+label('One way out',V(3.1,-.62,0),['privacy'],'warm');
+label('Harness<small>Rust-backend: context, recall, tools, approvals</small>',V(0,-1.95,0),['privacy']);
+label('Inference<small>llama.cpp of oMLX · 127.0.0.1:8000</small>',V(-.2,2.15,.8),['privacy'],'cy');
+label('Model · swappable<small>Gemma, Qwen, Inkling of Ornith</small>',V(1.15,-1.05,1.3),['privacy']);
+
+/* ---------- Built: hexagonal layers ---------- */
+const hexG=fadeGroup(['built']);
+[['Domain','puur, geen I/O',2.0,-1.75,CY],['Application','services en ports',3.1,-2.35,MAUVE],['Adapters','HTTP, SQLite, model gateway, Gmail',4.2,-2.95,PEACH]].forEach(([n,s,r,y,c],i)=>{
+  const geo=new T.CylinderGeometry(r,r,.08,6);const m=new T.Mesh(geo,new T.MeshBasicMaterial({color:c,transparent:true,opacity:.07,depthWrite:false}));m.position.y=y;hexG.add(m);
+  const e=new T.LineSegments(new T.EdgesGeometry(geo),new T.LineBasicMaterial({color:c,transparent:true,opacity:.75}));e.position.y=y;hexG.add(e);
+  label(`${n}<small>${s}</small>`,V(Math.sin(-60*D)*r*.93,y-.15,Math.cos(-60*D)*r*.93),['built'],i===0?'cy':i===2?'warm':'');});
+['HTTP','SQLite','Model gateway','Gmail'].forEach((n,i)=>{const a=(60+i*60)*D,p=V(Math.sin(a)*4.2,-2.95,Math.cos(a)*4.2);const s=sprite(WARM,.7);s.position.copy(p);hexG.add(s);label(n,p.clone().add(V(0,-.35,0)),['built'],'warm');});
+hexG.add(line([V(0,-.9,0),V(0,-2.95,0)],CY,.4,true));
+
+/* ---------- User: ADR cards ---------- */
+const adrG=fadeGroup(['user']);
+function drawCard(g,W,H,st){g.fillStyle='#202033';rr(g,0,0,W,H,36);g.fill();g.strokeStyle=st.c;g.lineWidth=4;rr(g,2,2,W-4,H-4,34);g.stroke();
+  g.fillStyle=st.c;g.font=F(600,30,'m');g.fillText(st.k,48,78);g.fillStyle='#cdd6f4';g.font=F(600,44,'h');wrap(g,st.t,48,160,W-96,56);}
+[['ADR 0066','“The user archives a mail from the Mail tab with a button act and an approval”'],['ADR 0067','“A reply the user stops leaves its messages unanswered and marked interrupted”'],['ADR 0055','“The user renames the assistant in the client or in a session”'],['CONTEXT.md','Session · niet: chat, thread. Recall · niet: memory store.']].forEach(([k,t],i)=>{
+  const P=panel(2.25,1.45,900,drawCard,{k,t,c:i===3?'#fab387':'#cba6f7'});
+  const x=[-2.5,0,2.5,0][i],y=[.75,.95,.75,-.95][i],z=-3.4-(i===1?.3:0)+(i===3?-.1:0);
+  P.m.position.set(x,y,z);P.m.rotation.y=Math.PI+(-x*.09);P.m.userData.bob=i;adrG.add(P.m);});
+{const s=sprite(VIO,4,.5);s.position.set(0,0,-3.8);adrG.add(s);}
+
+/* ---------- Demos: film frames ---------- */
+const filmG=fadeGroup(['demos']);
+const frames=[];
+function drawFrame(g,W,H,st){g.fillStyle=st.on?'#2b2440':'#1a1a2a';g.fillRect(0,0,W,H);g.fillStyle='#0b0b14';for(let x=20;x<W;x+=48){g.fillRect(x,10,26,22);g.fillRect(x,H-32,26,22);}
+  g.fillStyle=st.on?'#fab387':'#cba6f7';g.font=F(700,110,'h');g.fillText(st.n,48,170);g.fillStyle='#cdd6f4';g.font=F(700,54,'h');g.fillText(st.t,48,250);g.fillStyle='#a6adc8';g.font=F(400,30,'b');wrap(g,st.s,48,300,W-96,40);}
+[['01','Bouwen','Een slice, getest of met de hand nagelopen'],['02','Opnemen','Playwright bedient de echte client, in Catppuccin Mocha'],['03','Muziek','Een soundtrack die op het laatste frame eindigt'],['04','Delen','In de pull request, voor elkaar om te bekijken']].forEach(([n,t,s],i)=>{
+  const a=(51+i*26)*D,P=panel(1.7,1.06,760,drawFrame,{n,t,s,on:false});P.m.position.set(Math.sin(a)*4.4,-.3,Math.cos(a)*4.4);P.m.rotation.y=a;filmG.add(P.m);frames.push(P);});
+{const pts=[];for(let a=40;a<=140;a+=2)pts.push(V(Math.sin(a*D)*4.4,-1.05,Math.cos(a*D)*4.4));filmG.add(line(pts,MAUVE,.5));}
+
+/* ---------- Try: install wizard terminal ---------- */
+const tryG=fadeGroup(['try']);
+const WIZ=[['$ ','bash -c "$(gh api …/install.sh)"','#cdd6f4'],['✔ ','Tools gecontroleerd','#a6e3a1'],['? ','oMLX installeren? [Y/n] y','#fab387'],['✔ ','Modelserver geïnstalleerd','#a6e3a1'],['↓ ','Model downloaden… 16 GB','#89b4fa'],['⚙ ','Assistent, TUI en desktop-app bouwen','#cba6f7'],['✔ ','Klaar. make assistant','#a6e3a1']];
+const term=slab(2.9,1.75,1000,drawTerm,{lines:[]});term.g.position.set(3.0,-.1,1.7);term.g.rotation.y=-18*D;tryG.add(term.g);
+let wizN=-1;
+
+/* ---------- Camera ---------- */
+function poseOf(i){const c=SLIDES[i].cam;
+  if(c.dev){const d=devices[c.dev];const t=d.pos.clone();return {t,r:c.r,az:d.a/D+(c.daz||0),el:c.el};}
+  return {t:V(...c.t),r:c.r,az:c.az,el:c.el};}
+let from=poseOf(cur),to=from,tw=1,TD=1.9;
+startTween=()=>{from=curPose();to=poseOf(cur);let d=to.az-from.az;d=((d+540)%360)-180;to={...to,az:from.az+d};tw=reduce?1:0;};
+let live=from;
+function curPose(){return {t:live.t.clone(),r:live.r,az:live.az,el:live.el};}
+const ease=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+let mx=0,my=0;addEventListener('pointermove',e=>{mx=e.clientX/innerWidth-.5;my=e.clientY/innerHeight-.5;});
+
+function resize(){const w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;
+  const narrow=w<=760||w/h<=1;
+  if(narrow) camera.setViewOffset(w,h,0,h*.2,w,h); else camera.setViewOffset(w,h,-w*.14,0,w,h);
+  camera.updateProjectionMatrix();}
+addEventListener('resize',resize);resize();
+
+const clock=new T.Clock();let tt=0;const tmp=new T.Vector3();
+let hlT=0;
+function frame(){
+  const dt=Math.min(clock.getDelta(),.05);tt+=dt;
+  const slow=reduce?.15:1;
+  spin.forEach(([g,ax,s])=>{g.rotation[ax]+=s*D*dt*slow;});
+  const pul=.8+.2*Math.sin(tt*Math.PI/2);halo.material.opacity=.9*pul;coreGlow.scale.setScalar(1.6+.15*pul);
+  // camera
+  if(tw<1){tw=Math.min(1,tw+dt/TD);const k=ease(tw),arcK=Math.sin(Math.PI*k);
+    live={t:from.t.clone().lerp(to.t,k),r:from.r+(to.r-from.r)*k+arcK*Math.min(4,Math.abs(to.r-from.r)*.4+1.2),az:from.az+(to.az-from.az)*k,el:from.el+(to.el-from.el)*k};}
+  else live=to;
+  const narrow=innerWidth<=760||innerWidth/innerHeight<=1;
+  const rs=narrow?Math.min(2.1,Math.max(1,1.25/camera.aspect)):1;
+  const az=(live.az+(reduce?0:Math.sin(tt*.12)*2.2+mx*5))*D,el=(live.el+(reduce?0:my*-3))*D,r=live.r*rs;
+  camera.position.set(live.t.x+r*Math.cos(el)*Math.sin(az),live.t.y+r*Math.sin(el),live.t.z+r*Math.cos(el)*Math.cos(az));
+  camera.lookAt(live.t);
+  // fades
+  const id=IDS[cur];
+  fades.forEach(f=>{const tg=f.set.has(id)?1:0;if(Math.abs(tg-f.f)>.001){f.f+=(tg-f.f)*Math.min(1,dt*2.6);setOpacity(f);}});
+  // pulses
+  pulses.forEach(p=>{const k=(tt*p.sp+p.o)%1;p.s.position.copy(p.a).lerp(p.b,k);p.s.material.opacity=Math.sin(k*Math.PI)*(p.s.material.userData.base??1)*(p.s.parent.visible?1:0);});
+  adrG.children.forEach(m=>{if(m.userData.bob!==undefined)m.position.y+=Math.sin(tt*.8+m.userData.bob)*.0015;});
+  // highlights on the Mac screen
+  if(id==='settled'){hlT+=dt;const n=Math.floor(hlT/3.2)%4;if(n!==hlIndex||devices.mac.scr.state.mode==='chat'){hlIndex=n;devices.mac.scr.redraw({pal:'mocha',mode:['palette','approval','tasks','themes'][n]});markHl();}}
+  else if(devices.mac.scr.state.mode!=='chat'){hlT=0;hlIndex=0;devices.mac.scr.redraw({pal:'mocha',mode:'chat'});}
+  if(id==='demos'){const n=Math.floor(tt/1.6)%4;frames.forEach((P,i)=>{if(P.state.on!==(i===n))P.redraw({...P.state,on:i===n});});}
+  if(id==='try'){const n=Math.min(WIZ.length,Math.floor((tt%14)/1.3));if(n!==wizN){wizN=n;term.scr.redraw({lines:WIZ.slice(0,n)});}}else wizN=-1;
+  // labels
+  const w=innerWidth,h=innerHeight;
+  labels.forEach(L=>{const on=L.set.has(id)&&tw>.55;tmp.copy(L.pos).project(camera);
+    const vis=on&&tmp.z<1&&Math.abs(tmp.x)<1.1&&Math.abs(tmp.y)<1.1;
+    L.el.classList.toggle('on',vis);if(vis)L.el.style.transform=`translate(${(tmp.x*.5+.5)*w}px,${(-tmp.y*.5+.5)*h}px) translate(-50%,-50%)`;});
+  renderer.render(scene,camera);
+  requestAnimationFrame(frame);
+}
+fades.forEach(setOpacity);
+startTween();tw=1;live=to;
+document.fonts&&document.fonts.ready.then(()=>panels.forEach(P=>P.redraw()));
+$('#boot').remove();
+frame();
+})(); } catch(err){ console.error(err); $('#boot').textContent='3D kon niet starten: de slides werken wel.'; }
+}
+</script>
+</body>
