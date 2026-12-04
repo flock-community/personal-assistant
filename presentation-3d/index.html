@@ -114,12 +114,9 @@ const SLIDES = [
  {id:'surfaces', cam:{t:[0,-0.2,0],r:16,az:0,el:24},
   html:`<div class="eye">Waar hij draait</div><h2>Eén backend, elk apparaat</h2><p class="lead">Mac en Linux als Tauri-app, de PWA op je iPhone, elke browser in je tailnet, Android en de terminal.</p><p>Via Tailscale. Alles luistert alleen op loopback; <code>tailscale serve</code> is de enige weg naar binnen vanaf een ander apparaat.</p>`,
   notes:`De laptop of een thuisserver draait de backend en het model. Elke client spreekt hetzelfde Wirespec-contract: de Tauri-desktop-app op macOS en Linux, de PWA die je vanuit Safari installeert, elke browser in je tailnet, de Android-app (die ook spraakmemo’s opneemt met de zijknop, zelfs vergrendeld, en wacht tot de laptop bereikbaar is), en de terminalclient.`},
- {id:'workspace', cam:{dev:'mac',r:8.2,daz:0,el:7},
-  html:`<div class="eye">Eén werkplek</div><h2>Je notities, mail en taken in één vertrouwde omgeving</h2><p class="lead">Niet vijf tabbladen en vijf cloud-diensten, maar één plek op je eigen machine waar alles naast elkaar ligt.</p><div class="rows"><div class="row"><b>Notities</b><span>Je Obsidian-vault, en het Notebook dat hij zelf bijhoudt</span></div><div class="row"><b>Mail</b><span>Gmail, alleen-lezen, met Mail assist</span></div><div class="row"><b>Taken</b><span>Todoist-taken als Linked Tasks</span></div><div class="row"><b>Agenda</b><span>De komende 7 dagen, bij elke beurt</span></div></div>`,
-  notes:`Het punt is niet een nieuwe app naast je andere apps, maar één werkplek die ze samenbrengt. Je Obsidian-vault, het Notebook dat de assistent zelf schrijft, je Gmail, je Todoist-taken en je agenda staan naast elkaar, in één omgeving die op je eigen machine draait. Wat de assistent leest, blijft daar.`},
- {id:'session', cam:{dev:'mac',r:3.5,daz:-6,el:5},
-  html:`<div class="eye">Eén Session</div><h2>Alles komt samen waar je denkt</h2><div class="rows"><div class="row"><b>Eén antwoord, al je bronnen</b><span>Een notitie, een mail en een taak, en je ziet welke hij gebruikte</span></div><div class="row"><b>Eerst vragen, dan doen</b><span>Een mail archiveren wacht op jouw Allow once</span></div><div class="row"><b>Vertrouwd, want zichtbaar</b><span>De egress-feed: “Nothing left this machine in this Session”</span></div></div>`,
-  notes:`In de Session komt het samen: je stelt een vraag, en het antwoord put uit je notities, je mail en je taken tegelijk, met de bronnen erbij. Wil hij iets doen, zoals een mail archiveren, dan vraagt hij eerst: Allow once of Deny. En rechts zie je live wat er gebeurt: welk model, wat hij ophaalde, en dat er niets van je machine af ging. Vertrouwen omdat je het kunt zien, niet omdat het beloofd wordt.`},
+ {id:'workspace', cam:{dev:'mac',r:7.6,daz:0,el:7},
+  html:`<div class="eye">Eén werkplek</div><h2>Je notities, mail en taken in één vertrouwde omgeving</h2><p class="lead">Niet vijf tabbladen en vijf cloud-diensten, maar één plek op je eigen machine waar alles samenkomt.</p><div class="rows"><div class="row"><b>Al je bronnen naast elkaar</b><span>Obsidian-vault en Notebook, Gmail, Todoist-taken en je agenda</span></div><div class="row"><b>Eén antwoord, al je bronnen</b><span>Een notitie, een mail en een taak, en je ziet welke hij gebruikte</span></div><div class="row"><b>Eerst vragen, dan doen</b><span>Een mail archiveren wacht op jouw Allow once</span></div><div class="row"><b>Vertrouwd, want zichtbaar</b><span>De egress-feed: “Nothing left this machine in this Session”</span></div></div>`,
+  notes:`Het punt is niet een nieuwe app naast je andere apps, maar één werkplek die ze samenbrengt. Je Obsidian-vault, het Notebook dat de assistent zelf schrijft, je Gmail, je Todoist-taken en je agenda staan naast elkaar, in één omgeving die op je eigen machine draait. In de Session komt het samen: het antwoord put uit je notities, je mail en je taken tegelijk, met de bronnen erbij. Wil hij iets doen, zoals een mail archiveren, dan vraagt hij eerst: Allow once of Deny. En rechts zie je live dat er niets van je machine af ging. Vertrouwen omdat je het kunt zien, niet omdat het beloofd wordt.`},
  {id:'try', cam:{t:[1.6,0,0.6],r:8.6,az:-14,el:4},
   html:`<div class="eye">Jouw beurt · install script</div><h2>Probeer het, en maak het van jou</h2><p class="lead">Installeer het op je eigen machine, gebruik het een week en kom terug met wat je zou veranderen.</p><div class="cmd"><pre id="cmd">bash -c "$(gh api \\
   repos/flock-community/personal-assistant/\\
@@ -300,7 +297,7 @@ function drawTerm(g,W,H,st){g.fillStyle='#11111b';g.fillRect(0,0,W,H);const s=W/
   g.font=F(400,30,'m');lines.forEach(([a,b,c],i)=>{g.fillStyle='#7f849c';g.fillText(a,40,110+i*48);g.fillStyle=c;g.fillText(b,40+g.measureText(a).width,110+i*48);});g.restore();}
 
 /* ---------- Devices ring (surfaces, gui, settled) ---------- */
-const devG=fadeGroup(['surfaces','workspace','session']);
+const devG=fadeGroup(['surfaces','workspace']);
 const devices={};
 function laptop(drawer,st){const g=new T.Group();const body=new T.MeshBasicMaterial({color:0x2a2b3d});
   const base=new T.Mesh(new T.BoxGeometry(2.5,.06,1.65),body);base.position.set(0,-.78,.78);g.add(base);
@@ -448,7 +445,7 @@ function frame(){
   // pulses
   pulses.forEach(p=>{const k=(tt*p.sp+p.o)%1;p.s.position.copy(p.a).lerp(p.b,k);p.s.material.opacity=Math.sin(k*Math.PI)*(p.s.material.userData.base??1)*(p.s.parent.visible?1:0);});
   // Mac screen follows the slide
-  {const want=id==='workspace'?'workspace':id==='session'?'sources':'chat';if(devices.mac.scr.state.mode!==want)devices.mac.scr.redraw({pal:'mocha',mode:want});}
+  {const want=id==='workspace'?'sources':'chat';if(devices.mac.scr.state.mode!==want)devices.mac.scr.redraw({pal:'mocha',mode:want});}
   if(id==='try'){const n=Math.min(WIZ.length,Math.floor((tt%14)/1.3));if(n!==wizN){wizN=n;term.scr.redraw({lines:WIZ.slice(0,n)});}}else wizN=-1;
   // labels
   const w=innerWidth,h=innerHeight;
