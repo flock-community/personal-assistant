@@ -108,7 +108,11 @@ CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M ?= 28
 # 31 peaks at 10.9 GB, prefills 590 tok/s and decodes 48-53; 30 peaks at 11.5 GB for no gain; 29 runs out of memory on
 # the image; 41 peaks at 5.9 GB and decodes 41-44. Its MTP head (unsloth's MTP/ folder) is left out: at 37 it cost
 # 2.3 GB, accepted 34% of drafts, decoded no faster and read the image in 35 s instead of 13.
-CPU_MOE_Qwen4-35B-A3B-Q4_K_XL ?= 31
+# Re-measured 2026-12-05 at 131072 context, ubatch 2048, a 920x2000 image and a 21.7k-token prompt: every expert on the
+# CPU plus a 3072 MiB GPU expert cache peaks at 11.1 GB and decodes 52-53 (33 decodes 47-48); a 4096 MiB cache runs out
+# of memory on the image. MTP with 2 drafts at 40 decodes 51-52 and does not fit next to a cache.
+CPU_MOE_Qwen4-35B-A3B-Q4_K_XL ?= 99
+PRESET_Qwen4-35B-A3B-Q4_K_XL ?= moe-cache-mib=3072 moe-cache-cpu-share=0.5
 CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
 # Inkling 2 Mini has 24 blocks and runs blocks 6-17 three times, so CPU_MOE above 24 changes nothing; each block's
 # experts take ~790 MB.
