@@ -24,7 +24,7 @@ test("a draft reply is listed under Draft replies, opens with j and Enter, and l
   await folders.getByRole("button", { name: "Draft replies" }).click();
   await expect(mail.getByText("No draft replies. A reply you save under a mail is listed here.")).toBeVisible();
 
-  await folders.getByRole("button", { name: "Inbox" }).click();
+  await folders.getByRole("button", { name: "Inbox", exact: true }).click();
   await list.getByRole("button", { name: /Viewing on Thursday/ }).click();
   await message.getByRole("textbox", { name: "Draft" }).fill("See you then.");
   await message.getByRole("button", { name: "Save" }).click();

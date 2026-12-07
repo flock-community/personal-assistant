@@ -143,6 +143,8 @@ fn render(records: &Records) -> Vec<AuditPage> {
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
         place: &place(),
     })
@@ -304,6 +306,8 @@ fn a_thread_page_without_a_thread_summary_says_so() {
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
         place: &place(),
     });
@@ -373,6 +377,8 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
         place: &place(),
     });
@@ -432,6 +438,8 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
         place: &place(),
     });
@@ -479,6 +487,8 @@ fn a_disclosure_of_a_sync_has_no_session_and_no_reply_and_shows_on_the_disclosur
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
         place: &place(),
     });
@@ -515,6 +525,8 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
         place: &place(),
     });
@@ -554,6 +566,8 @@ fn a_relations_page_lists_the_mail_addresses_the_user_gave_it_also_without_facts
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
         place: &place(),
     });
@@ -595,6 +609,8 @@ fn render_mail_assist(rows: &[MailAssistEntry], runs: &[MailAssistRun]) -> Vec<A
         mail_assist: rows,
         mail_runs: runs,
         mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
         place: &place(),
     })
@@ -679,6 +695,8 @@ fn render_briefs(briefs: &[RoundBrief]) -> Vec<AuditPage> {
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs,
         place: &place(),
     })
@@ -746,6 +764,8 @@ fn render_sessions(
         mail_assist: &[],
         mail_runs: &[],
         mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
         place: &place(),
     })
@@ -845,4 +865,59 @@ fn a_fact_line_names_the_part_of_the_model_it_belongs_to() {
     let pages = render_sessions(std::slice::from_ref(&records.first), &[backstory], &HashMap::new());
 
     assert!(page(&pages, "The user").contains(" · asserted · Backstory · I live in Utrecht. · "));
+}
+
+#[test]
+fn the_mail_inbox_runs_page_lists_each_run_with_its_summary_and_the_mails_it_took() {
+    use pa_domain::mail::{InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin};
+    let run = InboxRun {
+        id: 1,
+        origin: InboxRunOrigin::User,
+        started_at: at(16, 1),
+        ended_at: Some(at(16, 4)),
+        outcome: Some(MailRunOutcome::Done),
+        summary: Some("Anna asks for a viewing.".into()),
+        older_not_read: true,
+    };
+    let mail = |id: &str, state, closed_as| InboxRunMail {
+        mail_id: id.into(),
+        run_id: 1,
+        thread_id: format!("t-{id}"),
+        position: 1,
+        state,
+        closed_as,
+        closed_at: closed_as.map(|_| at(16, 6)),
+    };
+    let mails = [
+        mail("m1", InboxRowState::Proposed, None),
+        mail("m2", InboxRowState::Instructing, Some(InboxRowClosed::Skipped)),
+    ];
+
+    let pages = audit_export(&AuditRecords {
+        sessions: &[],
+        facts: &[],
+        threads: &HashMap::new(),
+        summaries: &HashMap::new(),
+        session_states: &HashMap::new(),
+        disclosures: &[],
+        exchanges: &HashMap::new(),
+        relations: &HashMap::new(),
+        addresses: &[],
+        mail_assist: &[],
+        mail_runs: &[],
+        mail_failures: &[],
+        inbox_runs: &[run],
+        inbox_mails: &mails,
+        briefs: &[],
+        place: &place(),
+    });
+
+    assert_eq!(
+        page(&pages, "Mail inbox runs"),
+        "# Mail inbox runs\n\n## Run 1 · user · started 2026-09-16 08:01 · ended 2026-09-16 08:04 · done\n\n\
+         Older mail was not read.\n\n> Anna asks for a viewing.\n\n\
+         - m1 · thread t-m1 · proposed · open\n\
+         - m2 · thread t-m2 · instructing · skipped 2026-09-16 08:06\n"
+    );
+    assert!(page(&pages, "Index").contains("## Mail inbox runs (1)\n\n- [[Mail inbox runs]]\n"));
 }

@@ -58,6 +58,37 @@ pub struct MailAssistSettings {
     pub summarize_on_open: bool,
 }
 
+/// The Mail Inbox Run (ADR 0074): off until the user switches it on. `max_mails` is the most open rows its report
+/// holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailInboxRunSettings {
+    pub enabled: bool,
+    pub max_mails: u32,
+    /// The hours of the day, in the place's zone, at which a run starts: 1 to 24 different hours, 0 to 23.
+    pub hours: Vec<u32>,
+}
+
+/// The hours a Mail Inbox Run may start at: 1 to 24 different hours of the day, 0 to 23.
+pub fn check_hours(hours: &[u32]) -> Result<(), &'static str> {
+    let distinct: std::collections::HashSet<_> = hours.iter().collect();
+    if hours.is_empty() || hours.len() > 24 || distinct.len() != hours.len() || hours.iter().any(|h| *h > 23)
+    {
+        return Err("must be 1 to 24 different hours, each 0 to 23");
+    }
+    Ok(())
+}
+
+/// The hours of `"8, 13"`, checked by [`check_hours`].
+pub fn parse_hours(text: &str) -> Result<Vec<u32>, &'static str> {
+    let hours: Vec<u32> = text
+        .split(',')
+        .map(|part| part.trim().parse::<u32>())
+        .collect::<Result<_, _>>()
+        .map_err(|_| "must be hours such as 8, 13")?;
+    check_hours(&hours)?;
+    Ok(hours)
+}
+
 /// The sources a Round reads (ADR 0040). The mail source is off until the user switches it on: it sends a fixed
 /// inbox query to the mail provider in the background.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +150,7 @@ pub struct Settings {
     /// How many days ahead the calendar block reads (ADR 0023).
     pub calendar_days: u32,
     pub mail_assist: MailAssistSettings,
+    pub mail_inbox_run: MailInboxRunSettings,
     pub rounds: RoundSettings,
     /// The assistant's name until the user gives another (ADR 0055).
     pub assistant_name: String,
@@ -170,6 +202,7 @@ impl Default for Settings {
                 prefetch_max_mails: 25,
                 summarize_on_open: false,
             },
+            mail_inbox_run: MailInboxRunSettings { enabled: false, max_mails: 20, hours: vec![8] },
             rounds: RoundSettings {
                 enabled: false,
                 interval_minutes: 60,

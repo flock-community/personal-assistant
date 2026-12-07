@@ -17,8 +17,9 @@ use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{
-    MailAssistEntry, MailAssistFailure, MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt,
-    MailProposal, MailVerdict, VerdictReply,
+    InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistEntry, MailAssistFailure,
+    MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt, MailProposal, MailRunOutcome, MailVerdict,
+    VerdictReply,
 };
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
@@ -754,6 +755,52 @@ pub trait MailAssistStore: Send + Sync {
 
     /// Deletes the oldest runs by start until `keep` are left, and returns how many it deleted.
     fn trim_run_log(&self, keep: usize) -> Result<usize, StoreError>;
+}
+
+/// The Mail Inbox Runs and the mails each took (ADR 0074). A mail is in at most one run: that is how it is taken once.
+pub trait MailInboxRunStore: Send + Sync {
+    /// Adds a run that has not ended and returns its id.
+    fn start(
+        &self,
+        origin: InboxRunOrigin,
+        at: DateTime<Utc>,
+        older_not_read: bool,
+    ) -> Result<i64, StoreError>;
+
+    fn end(
+        &self,
+        id: i64,
+        outcome: MailRunOutcome,
+        summary: Option<&str>,
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError>;
+
+    /// Adds the mail to its run. A mail that a run took already is left as it is.
+    fn add_mail(&self, mail: &InboxRunMail) -> Result<(), StoreError>;
+
+    /// The ids of every mail a run took.
+    fn taken(&self) -> Result<std::collections::HashSet<String>, StoreError>;
+
+    /// The run with the highest id.
+    fn latest(&self) -> Result<Option<InboxRun>, StoreError>;
+
+    /// The mails of every run, by run and position, oldest first.
+    fn mails(&self) -> Result<Vec<InboxRunMail>, StoreError>;
+
+    /// Every run, oldest first, for the Audit Export.
+    fn runs(&self) -> Result<Vec<InboxRun>, StoreError>;
+
+    /// Deletes the summary of every run but the newest `keep`. A row stays: its mail id is how the mail stays taken.
+    fn trim_runs(&self, keep: usize) -> Result<(), StoreError>;
+
+    /// Sets what the user did with the mail's row. With None it clears the mark only when it is `Archived`: Undo
+    /// after Archive. Returns whether the mail is in a run.
+    fn close(
+        &self,
+        mail_id: &str,
+        closed: Option<InboxRowClosed>,
+        at: DateTime<Utc>,
+    ) -> Result<bool, StoreError>;
 }
 
 /// The Rounds that ran and the Watermark of each source (ADR 0040).

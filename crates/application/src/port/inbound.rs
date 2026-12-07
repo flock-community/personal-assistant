@@ -10,7 +10,9 @@ use pa_domain::audit::AuditPage;
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{ApprovalChoice, Disclosure, Link, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
-use pa_domain::mail::{MailAssistFailure, MailProposal, MailVerdict};
+use pa_domain::mail::{
+    InboxRowClosed, InboxRowState, InboxRun, MailAssistFailure, MailFailureCause, MailProposal, MailVerdict,
+};
 use pa_domain::model::{
     ApprovalId, AttachmentId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation,
     RelationId, Session, SessionId, SubtaskId, TaskId, UserMessage,
@@ -1003,6 +1005,86 @@ pub trait MailActs: Send + Sync {
         act: MailAct,
         choice: Option<ApprovalChoice>,
     ) -> Result<MailActOutcome, StoreError>;
+}
+
+/// One row of the Mail Inbox Run Report: a mail a run took, with what Gmail returns for it now. `found` is false
+/// when Gmail did not return the mail: `from` and `subject` are then empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InboxRow {
+    pub mail_id: String,
+    pub run_id: i64,
+    pub from: String,
+    pub subject: String,
+    pub date: String,
+    pub found: bool,
+    pub state: InboxRowState,
+    /// Set for a `Proposed` row: Archive, or Keep for any other act. The reason is empty for spam or phishing.
+    pub proposal: Option<MailProposal>,
+    /// The verdict flags the mail as spam or phishing: the row offers Archive only.
+    pub spam: bool,
+    /// Why a `NoVerdict` row has none, when a failure is stored.
+    pub failure: Option<MailFailureCause>,
+    pub closed_as: Option<InboxRowClosed>,
+}
+
+/// The Mail Inbox Run Report (ADR 0074): the latest run, and its rows with the open rows of earlier runs, oldest
+/// first. `open` counts the rows that no act or Skip closed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InboxReport {
+    pub run: InboxRun,
+    pub rows: Vec<InboxRow>,
+    pub open: usize,
+    /// A run is going now. Its rows appear as it takes them.
+    pub running: bool,
+}
+
+/// Why a run did not start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunRefusal {
+    /// Another run is going.
+    Running,
+    /// The Mail Inbox Run feature is off.
+    Off,
+    /// A reply is running.
+    Turn,
+    /// The model server refused for memory.
+    Memory,
+    /// Gmail is not connected, or did not answer.
+    Mailbox,
+}
+
+impl RunRefusal {
+    /// The code for the client, and its words: the one place both inbound adapters take them from.
+    pub fn code_and_text(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Running => ("mail-run-running", "No run started: a run is going."),
+            Self::Off => ("mail-run-off", "No run started: the Mail inbox run is off."),
+            Self::Turn => ("mail-run-turn", "No run started: a reply is running."),
+            Self::Memory => ("mail-run-memory", "No run started: the model server is out of memory."),
+            Self::Mailbox => ("mail-run-mailbox", "No run started: Gmail is off or did not answer."),
+        }
+    }
+}
+
+/// The Mail Inbox Run (ADR 0074): a pass over a batch of inbox mail that proposes and changes nothing.
+#[async_trait]
+pub trait MailInboxRuns: Send + Sync {
+    /// Starts a run in the background and answers at once; `running` and the report show how it goes. A run with no
+    /// mail to take ends at once and leaves no run row.
+    async fn run_now(&self) -> Result<Result<(), RunRefusal>, StoreError>;
+
+    /// One wake of the background task: starts a run when a set hour has passed since the last scheduled one, and
+    /// waits for it to end. Does nothing while a run is going or the feature is off.
+    async fn wake(&self);
+
+    /// Whether a run is going.
+    fn running(&self) -> bool;
+
+    /// None before the first run that took a mail, and while the first run goes.
+    async fn report(&self) -> Result<Option<InboxReport>, StoreError>;
+
+    /// Marks the row of the mail as kept or skipped. Sends nothing to Gmail. False: the mail is in no run.
+    async fn close(&self, mail_id: &str, closed: InboxRowClosed) -> Result<bool, StoreError>;
 }
 
 /// Where the Vault in use comes from (ADR 0037): chosen in the client, or the configuration, or neither.

@@ -134,6 +134,17 @@ prefetch_max_mails = 25
 # The client summarises and checks a mail when you open it. Off: press the button in the mail.
 summarize_on_open = false
 
+# The Mail Inbox Run (ADR 0074): a pass over a batch of inbox mail that ends in a report on the Mail tab, with a short
+# summary and, for each mail, a Proposal to archive or keep it. It only reads and proposes. max_mails is the most open
+# mails the report holds; a run takes only as many as bring it up to that number. enabled is its switch on the client's
+# Features page (ADR 0069) and needs Gmail and Mail assist. hours are the hours of the day (0 to 23, in place.zone) at
+# which a run starts: 1 to 24 different hours. A run starts up to mail_assist.wake_minutes after its hour; hours missed
+# while the backend was off or a run was going start one run. The Features page changes the hours without a restart.
+[mail_inbox_run]
+enabled = false
+max_mails = 20
+hours = [8]
+
 # Rounds (ADR 0040): while you are idle, the assistant reads the Vault notes you changed in the last lookback_hours,
 # the open `- [ ]` note tasks in them, the calendar events of the next 24 hours and, with sources.mail, the newest inbox
 # mails, and writes itself a short brief of the latest developments. The next turn reads that brief next to today's

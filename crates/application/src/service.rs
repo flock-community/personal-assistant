@@ -10,6 +10,7 @@ mod harness;
 mod mail;
 mod mail_acts;
 mod mail_assist;
+mod mail_inbox_run;
 mod memory;
 mod models;
 mod modes;
@@ -36,6 +37,7 @@ pub use harness::{HarnessService, HarnessStart};
 pub use mail::MailService;
 pub use mail_acts::MailActService;
 pub use mail_assist::{ChatModelDetector, MailAssistService};
+pub use mail_inbox_run::{MailInboxRunService, RunHold};
 pub use memory::{Backlog, MemoryWatch};
 pub use models::ModelService;
 pub use modes::ModeService;
@@ -59,9 +61,10 @@ use crate::harness::Harness;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, Clock,
     Connector, DisclosureStore, DocumentReader, ExtensionStore, FactStore, HarnessStore, MailAssistStore,
-    ModeStore, ModelGateway, NotebookFolder, PageSources, PersonalDataStore, RegisteredExtension,
-    RelationStore, ReplyStreams, RoundStore, SessionRepository, SessionStateStore, SpeechServer, SyncStore,
-    TaskStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
+    MailInboxRunStore, ModeStore, ModelGateway, NotebookFolder, PageSources, PersonalDataStore,
+    RegisteredExtension, RelationStore, ReplyStreams, RoundStore, SessionRepository, SessionStateStore,
+    SpeechServer, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber,
+    VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -80,6 +83,7 @@ pub struct Ports {
     pub disclosures: Arc<dyn DisclosureStore>,
     pub blocked: Arc<dyn BlockedCallLog>,
     pub mail_assist: Arc<dyn MailAssistStore>,
+    pub mail_inbox_runs: Arc<dyn MailInboxRunStore>,
     pub rounds: Arc<dyn RoundStore>,
     pub briefs: Arc<dyn BriefStore>,
     pub assistant_name: Arc<dyn AssistantNameStore>,
@@ -151,6 +155,7 @@ pub struct Services {
     pub mail: Arc<MailService>,
     pub mail_acts: Arc<MailActService>,
     pub mail_assist: Arc<MailAssistService>,
+    pub mail_inbox_runs: Arc<MailInboxRunService>,
     pub rounds: Arc<RoundService>,
     pub harness: Arc<HarnessService>,
     pub vault: Arc<VaultService>,
@@ -206,6 +211,7 @@ impl Services {
             outbound.clone(),
             ports.approvals.clone(),
             ports.mail_assist.clone(),
+            ports.mail_inbox_runs.clone(),
             ports.clock.clone(),
             crate::port::inbound::Mail::configured(mail.as_ref()),
         ));
@@ -237,11 +243,20 @@ impl Services {
             mail.clone(),
             Arc::new(ChatModelDetector::new(ports.model.clone(), tokens.clone(), settings.clone())),
             &ports,
-            tokens,
+            tokens.clone(),
             settings.clone(),
             memory.clone(),
             replies.turns(),
         ));
+        let mail_inbox_runs = MailInboxRunService::new(
+            mail.clone(),
+            mail_assist.clone(),
+            &ports,
+            tokens.clone(),
+            settings.clone(),
+            memory.clone(),
+            replies.turns(),
+        );
         let rounds = Arc::new(RoundService::new(
             &ports,
             vault.clone(),
@@ -304,6 +319,7 @@ impl Services {
                 rounds.clone(),
                 sync.clone(),
                 vault.clone(),
+                mail_inbox_runs.clone(),
                 settings,
             )),
             relations: Arc::new(RelationService::new(ports.clone(), notebook.clone())),
@@ -315,6 +331,7 @@ impl Services {
             mail,
             mail_acts,
             mail_assist,
+            mail_inbox_runs,
             rounds,
             harness,
             assistant,

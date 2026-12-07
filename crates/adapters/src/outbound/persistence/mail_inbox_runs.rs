@@ -1,0 +1,193 @@
+use std::collections::HashSet;
+
+use chrono::{DateTime, Utc};
+use pa_application::port::outbound::{MailInboxRunStore, StoreError};
+use pa_domain::mail::{
+    InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin, MailRunOutcome,
+};
+use rusqlite::types::Type;
+use rusqlite::{OptionalExtension, Row, params};
+
+use super::SqliteStore;
+use super::codec::{decode_instant, encode_instant};
+
+const RUN_COLUMNS: &str = "id, origin, started_at, ended_at, outcome, summary, older_not_read";
+const MAIL_COLUMNS: &str = "mail_id, run_id, thread_id, position, state, closed_as, closed_at";
+
+fn invalid(column: usize, name: &str) -> rusqlite::Error {
+    rusqlite::Error::InvalidColumnType(column, name.into(), Type::Text)
+}
+
+fn to_run(row: &Row<'_>) -> rusqlite::Result<InboxRun> {
+    let origin: String = row.get(1)?;
+    let outcome: Option<String> = row.get(4)?;
+    Ok(InboxRun {
+        id: row.get(0)?,
+        origin: InboxRunOrigin::from_name(&origin).ok_or_else(|| invalid(1, "origin"))?,
+        started_at: decode_instant(row.get(2)?),
+        ended_at: row.get::<_, Option<i64>>(3)?.map(decode_instant),
+        outcome: outcome
+            .map(|o| MailRunOutcome::from_name(&o).ok_or_else(|| invalid(4, "outcome")))
+            .transpose()?,
+        summary: row.get(5)?,
+        older_not_read: row.get(6)?,
+    })
+}
+
+fn to_mail(row: &Row<'_>) -> rusqlite::Result<InboxRunMail> {
+    let state: String = row.get(4)?;
+    let closed: Option<String> = row.get(5)?;
+    Ok(InboxRunMail {
+        mail_id: row.get(0)?,
+        run_id: row.get(1)?,
+        thread_id: row.get(2)?,
+        position: row.get(3)?,
+        state: InboxRowState::from_name(&state).ok_or_else(|| invalid(4, "state"))?,
+        closed_as: closed
+            .map(|c| InboxRowClosed::from_name(&c).ok_or_else(|| invalid(5, "closed_as")))
+            .transpose()?,
+        closed_at: row.get::<_, Option<i64>>(6)?.map(decode_instant),
+    })
+}
+
+impl MailInboxRunStore for SqliteStore {
+    fn start(
+        &self,
+        origin: InboxRunOrigin,
+        at: DateTime<Utc>,
+        older_not_read: bool,
+    ) -> Result<i64, StoreError> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO mail_inbox_runs (origin, started_at, older_not_read) VALUES (?1, ?2, ?3)",
+                params![origin.name(), encode_instant(at), older_not_read],
+            )?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
+    fn end(
+        &self,
+        id: i64,
+        outcome: MailRunOutcome,
+        summary: Option<&str>,
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE mail_inbox_runs SET ended_at = ?2, outcome = ?3, summary = ?4 WHERE id = ?1",
+                params![id, encode_instant(at), outcome.name(), summary],
+            )
+        })
+        .map(drop)
+    }
+
+    fn add_mail(&self, mail: &InboxRunMail) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                &format!(
+                    "INSERT OR IGNORE INTO mail_inbox_run_mails ({MAIL_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+                ),
+                params![
+                    mail.mail_id,
+                    mail.run_id,
+                    mail.thread_id,
+                    mail.position,
+                    mail.state.name(),
+                    mail.closed_as.map(InboxRowClosed::name),
+                    mail.closed_at.map(encode_instant)
+                ],
+            )
+        })
+        .map(drop)
+    }
+
+    fn taken(&self) -> Result<HashSet<String>, StoreError> {
+        self.with(|c| {
+            c.prepare("SELECT mail_id FROM mail_inbox_run_mails")?.query_map([], |row| row.get(0))?.collect()
+        })
+    }
+
+    fn latest(&self) -> Result<Option<InboxRun>, StoreError> {
+        self.with(|c| {
+            c.query_row(
+                // A run that took no mail leaves no report: the latest one with mails is shown.
+                &format!(
+                    "SELECT {RUN_COLUMNS} FROM mail_inbox_runs r
+                     WHERE EXISTS (SELECT 1 FROM mail_inbox_run_mails m WHERE m.run_id = r.id)
+                     ORDER BY id DESC LIMIT 1"
+                ),
+                [],
+                to_run,
+            )
+            .optional()
+        })
+    }
+
+    fn mails(&self) -> Result<Vec<InboxRunMail>, StoreError> {
+        self.with(|c| {
+            c.prepare(&format!("SELECT {MAIL_COLUMNS} FROM mail_inbox_run_mails ORDER BY run_id, position"))?
+                .query_map([], to_mail)?
+                .collect()
+        })
+    }
+
+    fn runs(&self) -> Result<Vec<InboxRun>, StoreError> {
+        self.with(|c| {
+            c.prepare(&format!("SELECT {RUN_COLUMNS} FROM mail_inbox_runs ORDER BY id"))?
+                .query_map([], to_run)?
+                .collect()
+        })
+    }
+
+    fn trim_runs(&self, keep: usize) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE mail_inbox_runs SET summary = NULL WHERE summary IS NOT NULL
+                 AND id NOT IN (SELECT id FROM mail_inbox_runs
+                                WHERE id IN (SELECT run_id FROM mail_inbox_run_mails) ORDER BY id DESC LIMIT ?1)",
+                [keep as i64],
+            )
+        })
+        .map(drop)
+    }
+
+    fn close(
+        &self,
+        mail_id: &str,
+        closed: Option<InboxRowClosed>,
+        at: DateTime<Utc>,
+    ) -> Result<bool, StoreError> {
+        self.with(|c| {
+            let changed = match closed {
+                Some(closed) => {
+                    // Keep and Skip never overwrite an archive; only Undo does.
+                    c.execute(
+                        "UPDATE mail_inbox_run_mails SET closed_as = ?2, closed_at = ?3 WHERE mail_id = ?1
+                         AND (?2 = 'archived' OR closed_as IS NULL OR closed_as != 'archived')
+                         AND (?2 != 'gone' OR closed_as IS NULL)",
+                        params![mail_id, closed.name(), encode_instant(at)],
+                    )?;
+                    c.query_row(
+                        "SELECT count(*) FROM mail_inbox_run_mails WHERE mail_id = ?1",
+                        [mail_id],
+                        |r| r.get::<_, i64>(0),
+                    )? as usize
+                }
+                None => {
+                    c.execute(
+                        "UPDATE mail_inbox_run_mails SET closed_as = NULL, closed_at = NULL
+                         WHERE mail_id = ?1 AND closed_as = 'archived'",
+                        [mail_id],
+                    )?;
+                    c.query_row(
+                        "SELECT count(*) FROM mail_inbox_run_mails WHERE mail_id = ?1",
+                        [mail_id],
+                        |r| r.get::<_, i64>(0),
+                    )? as usize
+                }
+            };
+            Ok(changed > 0)
+        })
+    }
+}

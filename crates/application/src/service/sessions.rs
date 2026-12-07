@@ -355,6 +355,8 @@ impl Sessions for SessionService {
             mail_assist: &self.ports.mail_assist.all()?,
             mail_runs: &self.ports.mail_assist.run_log()?,
             mail_failures: &self.ports.mail_assist.failures()?,
+            inbox_runs: &self.ports.mail_inbox_runs.runs()?,
+            inbox_mails: &self.ports.mail_inbox_runs.mails()?,
             briefs: &self.ports.briefs.briefs()?,
             place: &self.replies.place(),
         });

@@ -37,7 +37,7 @@ const NOT_RETURNED: &str = "Gmail did not return this mail";
 ///
 /// shortcut: a margin of 25% of the room, because `EstimatedTokenCounter` undercounts text in CJK scripts and emoji;
 /// upgrade by counting with the model server's own tokenizer.
-fn room(settings: &LiveSettings) -> usize {
+pub(crate) fn room(settings: &LiveSettings) -> usize {
     let budget = settings.get().budget;
     let room = budget.window.saturating_sub(budget.reply);
     room - room / 4
@@ -116,7 +116,7 @@ fn proposal_body(proposal: &MailProposal) -> String {
     json!({ "act": proposal.act.name(), "reason": proposal.reason }).to_string()
 }
 
-fn parse_proposal(body: &str) -> Option<MailProposal> {
+pub(crate) fn parse_proposal(body: &str) -> Option<MailProposal> {
     let stored: Value = serde_json::from_str(body).ok()?;
     Some(MailProposal {
         act: ProposedAct::from_name(stored.get("act")?.as_str()?)?,

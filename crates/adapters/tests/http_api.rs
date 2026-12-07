@@ -1888,6 +1888,60 @@ async fn the_mails_with_a_saved_draft_are_listed_a_page_at_a_time() {
 }
 
 #[tokio::test]
+async fn the_mail_inbox_run_is_run_read_as_a_report_and_closed_row_by_row() {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    let api = api_with(Fakes::new().with_gmail_mails(2), settings.clone());
+    let (status, none) = api.call("GET", "/mail/runs/latest", None).await;
+    assert_eq!((status, none["code"].clone()), (404, json!("mail-run-not-found")));
+
+    // The run goes on in the background: 202 answers at once, and the report is read until the run ended.
+    let (status, started) = api.call("POST", "/mail/runs", None).await;
+    assert_eq!(status, 202);
+    let mut report = started;
+    while report["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        report = api.call("GET", "/mail/runs/latest", None).await.1;
+    }
+
+    assert_eq!(
+        (
+            report["id"].clone(),
+            report["outcome"].clone(),
+            report["open"].clone(),
+            report["olderNotRead"].clone()
+        ),
+        (json!(1), json!("DONE"), json!(2), json!(false))
+    );
+    assert_eq!(report["summary"], json!("Mail summary."));
+    assert_eq!(
+        report["rows"][0],
+        json!({
+            "mailId": "m2", "runId": 1, "from": "Anna <anna@example.com>", "subject": "Viewing",
+            "date": "Tue, 22 Sep 2026 09:00:00 +0200", "found": true, "state": "PROPOSED",
+            "proposal": { "act": "KEEP", "reason": "ok" }, "spam": false, "failure": null, "closed": null
+        })
+    );
+    let (status, again) = api.call("GET", "/mail/runs/latest", None).await;
+    assert_eq!((status, again), (200, report));
+
+    let (status, closed) =
+        api.call("POST", "/mail/runs/mails/m2/close", Some(json!({ "closed": "KEPT" }))).await;
+    assert_eq!(
+        (status, closed["rows"][0]["closed"].clone(), closed["open"].clone()),
+        (200, json!("KEPT"), json!(1))
+    );
+    let (status, missing) =
+        api.call("POST", "/mail/runs/mails/m9/close", Some(json!({ "closed": "SKIPPED" }))).await;
+    assert_eq!((status, missing["code"].clone()), (404, json!("mail-run-not-found")));
+
+    let (status, off) = self::api().call("POST", "/mail/runs", None).await;
+    assert_eq!((status, off["code"].clone()), (409, json!("mail-run-off")));
+    let (status, unavailable) = api_with(Fakes::new(), settings).call("POST", "/mail/runs", None).await;
+    assert_eq!((status, unavailable["code"].clone()), (424, json!("mail-unavailable")));
+}
+
+#[tokio::test]
 async fn the_mail_assist_routes_answer_each_failure_with_its_own_problem() {
     let off = api();
     for (method, path) in [("POST", "/mail/m1/summary"), ("POST", "/mail/m1/verdict")] {

@@ -6,10 +6,10 @@ use std::sync::LazyLock;
 use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
-    AlwaysWithheld, HarnessView, MailActRequest, MailDraft, MailLabel, MailMessage, MailSearch, ModelHealth,
-    NotebookReading, RelatedPages, RelatedReason, RelationListing, RoundRun, RoundStatus, SendMessages,
-    SessionListItem, SessionView, StoredAssist, SyncView, TranscriptionView, Upcoming, VaultSource,
-    VaultView,
+    AlwaysWithheld, HarnessView, InboxReport, MailActRequest, MailDraft, MailLabel, MailMessage, MailSearch,
+    ModelHealth, NotebookReading, RelatedPages, RelatedReason, RelationListing, RoundRun, RoundStatus,
+    SendMessages, SessionListItem, SessionView, StoredAssist, SyncView, TranscriptionView, Upcoming,
+    VaultSource, VaultView,
 };
 use pa_application::port::outbound::{InstallState, MemoryShortfall, ServedModels, SpeechServerState};
 use pa_application::transcription::SPEECH_MODELS;
@@ -571,6 +571,39 @@ pub(super) fn mail_assist(s: &StoredAssist) -> Value {
 
 fn mail_assist_failure(f: &MailAssistFailure) -> Value {
     json!({ "cause": f.cause.name().to_uppercase(), "tries": f.tries, "failedAt": instant(f.last_failed_at) })
+}
+
+pub(super) fn mail_run_report(r: &InboxReport) -> Value {
+    let rows: Vec<Value> = r
+        .rows
+        .iter()
+        .map(|row| {
+            json!({
+                "mailId": row.mail_id,
+                "runId": row.run_id,
+                "from": row.from,
+                "subject": row.subject,
+                "date": row.date,
+                "found": row.found,
+                "state": row.state.name().to_uppercase(),
+                "proposal": row.proposal.as_ref().map(mail_proposal),
+                "spam": row.spam,
+                "failure": row.failure.map(|cause| cause.name().to_uppercase()),
+                "closed": row.closed_as.map(|closed| closed.name().to_uppercase()),
+            })
+        })
+        .collect();
+    json!({
+        "id": r.run.id,
+        "startedAt": instant(r.run.started_at),
+        "endedAt": r.run.ended_at.map(instant),
+        "outcome": r.run.outcome.map(|outcome| outcome.name().to_uppercase()),
+        "summary": r.run.summary,
+        "olderNotRead": r.run.older_not_read,
+        "open": r.open,
+        "running": r.running,
+        "rows": rows,
+    })
 }
 
 pub(super) fn mail_proposal(p: &MailProposal) -> Value {

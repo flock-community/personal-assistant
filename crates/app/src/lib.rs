@@ -141,6 +141,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         disclosures: Arc::new(store.clone()),
         blocked: Arc::new(store.clone()),
         mail_assist: Arc::new(store.clone()),
+        mail_inbox_runs: Arc::new(store.clone()),
         rounds: Arc::new(store.clone()),
         briefs: Arc::new(store.clone()),
         assistant_name: Arc::new(store.clone()),
@@ -272,6 +273,8 @@ fn watch_mail(services: Arc<Services>) {
             let minutes = u64::from(services.mail_assist.wake_minutes());
             tokio::time::sleep(std::time::Duration::from_secs(60 * minutes)).await;
             services.mail_assist.wake().await;
+            // After the prefetch, one after the other, so the two never overlap (ADR 0074).
+            pa_application::port::inbound::MailInboxRuns::wake(&*services.mail_inbox_runs).await;
         }
     });
 }

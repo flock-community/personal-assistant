@@ -42,6 +42,9 @@ import {deleteMailDraftClient} from './client/DeleteMailDraftClient'
 import {proposeMailActClient} from './client/ProposeMailActClient'
 import {archiveMailClient} from './client/ArchiveMailClient'
 import {unarchiveMailClient} from './client/UnarchiveMailClient'
+import {runMailInboxClient} from './client/RunMailInboxClient'
+import {getMailRunClient} from './client/GetMailRunClient'
+import {closeMailRunRowClient} from './client/CloseMailRunRowClient'
 import {discussMailClient} from './client/DiscussMailClient'
 import {getVaultClient} from './client/GetVaultClient'
 import {chooseVaultClient} from './client/ChooseVaultClient'
@@ -146,6 +149,9 @@ export const client = (serialization: Wirespec.Serialization, transportation: Wi
   ...proposeMailActClient(serialization, transportation),
   ...archiveMailClient(serialization, transportation),
   ...unarchiveMailClient(serialization, transportation),
+  ...runMailInboxClient(serialization, transportation),
+  ...getMailRunClient(serialization, transportation),
+  ...closeMailRunRowClient(serialization, transportation),
   ...discussMailClient(serialization, transportation),
   ...getVaultClient(serialization, transportation),
   ...chooseVaultClient(serialization, transportation),

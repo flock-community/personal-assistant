@@ -40,6 +40,9 @@ pub mod delete_mail_draft_client;
 pub mod propose_mail_act_client;
 pub mod archive_mail_client;
 pub mod unarchive_mail_client;
+pub mod run_mail_inbox_client;
+pub mod get_mail_run_client;
+pub mod close_mail_run_row_client;
 pub mod discuss_mail_client;
 pub mod get_vault_client;
 pub mod choose_vault_client;
@@ -141,6 +144,8 @@ use super::model::mail_draft::MailDraft;
 use super::model::mail_proposal::MailProposal;
 use super::model::mail_act_answer::MailActAnswer;
 use super::model::mail_act_outcome::MailActOutcome;
+use super::model::mail_run_report::MailRunReport;
+use super::model::mail_run_close_request::MailRunCloseRequest;
 use super::model::vault_setting::VaultSetting;
 use super::model::vault_choice::VaultChoice;
 use super::model::sync_view::SyncView;
@@ -265,6 +270,12 @@ use super::endpoint::archive_mail;
 use archive_mail_client::ArchiveMailClient;
 use super::endpoint::unarchive_mail;
 use unarchive_mail_client::UnarchiveMailClient;
+use super::endpoint::run_mail_inbox;
+use run_mail_inbox_client::RunMailInboxClient;
+use super::endpoint::get_mail_run;
+use get_mail_run_client::GetMailRunClient;
+use super::endpoint::close_mail_run_row;
+use close_mail_run_row_client::CloseMailRunRowClient;
 use super::endpoint::discuss_mail;
 use discuss_mail_client::DiscussMailClient;
 use super::endpoint::get_vault;
@@ -640,6 +651,24 @@ impl<S: Serialization, T: Transportation> unarchive_mail::UnarchiveMail::Call fo
     async fn unarchive_mail(&self, id: String, body: MailActAnswer) -> Result<unarchive_mail::Response, WirespecError> {
         UnarchiveMailClient { serialization: &self.serialization, transportation: &self.transportation }
             .unarchive_mail(id, body).await
+    }
+}
+impl<S: Serialization, T: Transportation> run_mail_inbox::RunMailInbox::Call for Client<S, T> {
+    async fn run_mail_inbox(&self) -> Result<run_mail_inbox::Response, WirespecError> {
+        RunMailInboxClient { serialization: &self.serialization, transportation: &self.transportation }
+            .run_mail_inbox().await
+    }
+}
+impl<S: Serialization, T: Transportation> get_mail_run::GetMailRun::Call for Client<S, T> {
+    async fn get_mail_run(&self) -> Result<get_mail_run::Response, WirespecError> {
+        GetMailRunClient { serialization: &self.serialization, transportation: &self.transportation }
+            .get_mail_run().await
+    }
+}
+impl<S: Serialization, T: Transportation> close_mail_run_row::CloseMailRunRow::Call for Client<S, T> {
+    async fn close_mail_run_row(&self, id: String, body: MailRunCloseRequest) -> Result<close_mail_run_row::Response, WirespecError> {
+        CloseMailRunRowClient { serialization: &self.serialization, transportation: &self.transportation }
+            .close_mail_run_row(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> discuss_mail::DiscussMail::Call for Client<S, T> {

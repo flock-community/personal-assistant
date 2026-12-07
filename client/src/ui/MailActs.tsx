@@ -129,6 +129,8 @@ export function useMailActs(
   onChanged: (act: MailAct) => void,
 ): MailActsView {
   const [inbox, setInbox] = useState(inInbox);
+  // The mail was archived or moved back somewhere else too, e.g. in the reading pane: follow what the caller knows.
+  useEffect(() => setInbox(inInbox), [inInbox]);
   const [archivedHere, setArchivedHere] = useState(false);
   const [state, setState] = useState<MailActState>({ kind: "idle" });
   const stateRef = useRef(state);

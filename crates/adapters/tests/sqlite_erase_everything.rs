@@ -5,9 +5,9 @@ use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, DisclosureStore,
-    ErasedData, ExtensionStore, FactStore, HarnessStore, MailAssistStore, PageSources, PersonalDataStore,
-    RelationStore, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore, ThreadStore,
-    ThreadSummaryStore, VaultSettingStore, WrittenPage,
+    ErasedData, ExtensionStore, FactStore, HarnessStore, MailAssistStore, MailInboxRunStore, PageSources,
+    PersonalDataStore, RelationStore, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore,
+    ThreadStore, ThreadSummaryStore, VaultSettingStore, WrittenPage,
 };
 use pa_domain::attachment::{Attachment, AttachmentKind};
 use pa_domain::connector::{
@@ -17,7 +17,8 @@ use pa_domain::connector::{
 use pa_domain::context::SessionState;
 use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{
-    MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailFailureCause, MailRunOutcome,
+    InboxRowState, InboxRunMail, InboxRunOrigin, MailAssistEntry, MailAssistKind, MailAssistOrigin,
+    MailAssistRun, MailFailureCause, MailRunOutcome,
 };
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, DisclosureId, Fact, FactId, Message, MessageId, ProjectId,
@@ -259,6 +260,29 @@ fn fill(store: &SqliteStore) -> SessionId {
             blanked: 0,
         })
         .unwrap();
+    let inbox_run =
+        MailInboxRunStore::start(store, InboxRunOrigin::User, at("2026-09-25T06:03:00Z"), false).unwrap();
+    MailInboxRunStore::add_mail(
+        store,
+        &InboxRunMail {
+            mail_id: "m1".into(),
+            run_id: inbox_run,
+            thread_id: "t1".into(),
+            position: 1,
+            state: InboxRowState::Proposed,
+            closed_as: None,
+            closed_at: None,
+        },
+    )
+    .unwrap();
+    MailInboxRunStore::end(
+        store,
+        inbox_run,
+        MailRunOutcome::Done,
+        Some(&format!("Anouk writes about {TOKEN}.")),
+        at("2026-09-25T06:04:00Z"),
+    )
+    .unwrap();
     let round = Round {
         id: RoundId::mint(),
         started_at: at("2026-09-25T06:05:00Z"),

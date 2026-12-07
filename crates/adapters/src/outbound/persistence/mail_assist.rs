@@ -12,6 +12,10 @@ use super::codec::{decode_instant, encode_instant};
 
 const COLUMNS: &str = "mail_id, thread_id, kind, body, model, created_at, updated_at, origin";
 const RUN_COLUMNS: &str = "task, started_at, ended_at, outcome, handled, skipped, deleted, blanked";
+/// The verdict and Proposal of a mail in an open row of a Mail Inbox Run outlive their TTL and cap (ADR 0074): the
+/// report shows them until the user closes the row.
+const NOT_HELD: &str = "(kind NOT IN ('verdict', 'triage') OR mail_id NOT IN
+    (SELECT mail_id FROM mail_inbox_run_mails WHERE closed_as IS NULL))";
 const FAILURE_COLUMNS: &str = "mail_id, kind, tries, cause, last_failed_at";
 
 fn to_failure(row: &Row<'_>) -> rusqlite::Result<MailAssistFailure> {
@@ -219,7 +223,7 @@ impl MailAssistStore for SqliteStore {
     fn delete_older_than(&self, kind: MailAssistKind, before: DateTime<Utc>) -> Result<usize, StoreError> {
         self.with(|c| {
             c.execute(
-                "DELETE FROM mail_assist WHERE kind = ?1 AND updated_at < ?2",
+                &format!("DELETE FROM mail_assist WHERE kind = ?1 AND updated_at < ?2 AND {NOT_HELD}"),
                 params![kind.name(), encode_instant(before)],
             )
         })
@@ -228,9 +232,11 @@ impl MailAssistStore for SqliteStore {
     fn delete_oldest_over(&self, kind: MailAssistKind, cap: usize) -> Result<usize, StoreError> {
         self.with(|c| {
             c.execute(
-                "DELETE FROM mail_assist WHERE kind = ?1 AND rowid IN (
+                &format!(
+                    "DELETE FROM mail_assist WHERE kind = ?1 AND {NOT_HELD} AND rowid IN (
                      SELECT rowid FROM mail_assist WHERE kind = ?1
-                     ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET ?2)",
+                     ORDER BY updated_at DESC, rowid DESC LIMIT -1 OFFSET ?2)"
+                ),
                 params![kind.name(), cap as i64],
             )
         })

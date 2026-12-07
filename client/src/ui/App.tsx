@@ -96,6 +96,7 @@ import {
 import { AuditView } from "./AuditView";
 import type { MailAssistActions } from "./MailAssist";
 import { MailView } from "./MailView";
+import type { MailRunActions } from "./MailRun";
 import { SettingsView } from "./SettingsView";
 import {
   FeaturesView,
@@ -1469,6 +1470,15 @@ export function App() {
     }),
     [mailCall],
   );
+  const mailRun = useMemo<MailRunActions>(
+    () => ({
+      onReport: () => mailCall(() => transportRef.current.getMailRun()),
+      onRun: () => mailCall(() => transportRef.current.runMailInbox()),
+      onClose: (id, closed) =>
+        mailCall(() => transportRef.current.closeMailRunRow(id, closed)),
+    }),
+    [mailCall],
+  );
   const mailRelated = useMemo<RelatedPagesActions>(
     () => ({
       onRelated: (id) => mailCall(() => transportRef.current.relatedPages(id)),
@@ -2417,6 +2427,7 @@ export function App() {
                   onGet={onMailGet}
                   assist={mailAssist}
                   onAct={onMailAct}
+                  run={mailRun}
                   openId={route && "mail" in route ? route.mail : undefined}
                   onOpenId={onMailOpenId}
                   openQuery={route && "search" in route ? route.search : undefined}

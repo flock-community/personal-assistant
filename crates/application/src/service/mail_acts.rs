@@ -2,15 +2,15 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
-use pa_domain::mail::{AuthResult, MailAssistKind};
+use pa_domain::mail::{AuthResult, InboxRowClosed, MailAssistKind};
 use pa_domain::model::ApprovalId;
 use serde_json::json;
 
 use super::mail_assist::parse_verdict;
 use super::outbound::ButtonAct;
 use crate::port::inbound::{AlwaysWithheld, MailAct, MailActOutcome, MailActRequest, MailActs};
-use crate::port::outbound::{ApprovalStore, Clock, MailAssistStore, StoreError};
-use crate::service::OutboundPort;
+use crate::port::outbound::{ApprovalStore, Clock, MailAssistStore, MailInboxRunStore, StoreError};
+use crate::service::{OutboundPort, kind};
 
 const CONNECTOR: &str = "gmail";
 
@@ -25,6 +25,7 @@ pub struct MailActService {
     outbound: Arc<OutboundPort>,
     approvals: Arc<dyn ApprovalStore>,
     assist: Arc<dyn MailAssistStore>,
+    runs: Arc<dyn MailInboxRunStore>,
     clock: Arc<dyn Clock>,
     configured: bool,
 }
@@ -34,10 +35,11 @@ impl MailActService {
         outbound: Arc<OutboundPort>,
         approvals: Arc<dyn ApprovalStore>,
         assist: Arc<dyn MailAssistStore>,
+        runs: Arc<dyn MailInboxRunStore>,
         clock: Arc<dyn Clock>,
         configured: bool,
     ) -> Self {
-        Self { outbound, approvals, assist, clock, configured }
+        Self { outbound, approvals, assist, runs, clock, configured }
     }
 
     /// Always only for a mail with a stored verdict that flags nothing and whose sender check did not fail. The model's
@@ -96,7 +98,18 @@ impl MailActs for MailActService {
             self.outbound.send_button_act(CONNECTOR, tool, &request.arguments, approval, choice).await?;
         tracing::debug!(tool, choice = choice.name(), "mail act");
         let outcome = match sent {
-            ButtonAct::Sent => MailActOutcome::Done(request),
+            ButtonAct::Sent => {
+                // The row of a Mail Inbox Run follows the act (ADR 0074): Archive closes it, Undo opens it again.
+                let closed = (act == MailAct::Archive).then_some(InboxRowClosed::Archived);
+                // The act was sent: a row that cannot be marked must not turn it into an error.
+                if let Err(error) = self.runs.close(mail_id, closed, self.clock.now()) {
+                    tracing::warn!(
+                        error = kind(&error),
+                        "the row of the mail inbox run could not follow the act"
+                    );
+                }
+                MailActOutcome::Done(request)
+            }
             ButtonAct::Failed => MailActOutcome::Failed,
             ButtonAct::Refused => return Ok(MailActOutcome::Refused),
             ButtonAct::NotOnOffer => return Ok(MailActOutcome::Unavailable),

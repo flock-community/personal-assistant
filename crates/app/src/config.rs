@@ -8,8 +8,8 @@ use pa_adapters::outbound::model::{Engine, ModelServer};
 use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
 use pa_application::settings::{
-    AttachmentSettings, ContextParts, KindLimit, MailAssistSettings, RecallSettings, RoundSettings,
-    RoundSources, Settings,
+    AttachmentSettings, ContextParts, KindLimit, MailAssistSettings, MailInboxRunSettings, RecallSettings,
+    RoundSettings, RoundSources, Settings,
 };
 use pa_application::transcription::TranscriptionSettings;
 use pa_domain::context::{Budget, OnboardingLength, Place, assistant_name};
@@ -30,6 +30,7 @@ pub struct Config {
     pub notebook: NotebookConfig,
     pub calendar: CalendarConfig,
     pub mail_assist: MailAssistConfig,
+    pub mail_inbox_run: MailInboxRunConfig,
     pub rounds: RoundsConfig,
     pub connectors: ConnectorsConfig,
     pub vault: VaultConfig,
@@ -179,6 +180,29 @@ impl From<MailAssistSettings> for MailAssistConfig {
 impl Default for MailAssistConfig {
     fn default() -> Self {
         Settings::default().mail_assist.into()
+    }
+}
+
+/// The Mail Inbox Run (ADR 0074).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct MailInboxRunConfig {
+    /// The switch of the Features page (ADR 0069).
+    pub enabled: bool,
+    pub max_mails: u32,
+    /// The hours of the day, in `place.zone`, at which a run starts: 1 to 24 different hours, 0 to 23.
+    pub hours: Vec<u32>,
+}
+
+impl From<MailInboxRunSettings> for MailInboxRunConfig {
+    fn from(m: MailInboxRunSettings) -> Self {
+        Self { enabled: m.enabled, max_mails: m.max_mails, hours: m.hours }
+    }
+}
+
+impl Default for MailInboxRunConfig {
+    fn default() -> Self {
+        Settings::default().mail_inbox_run.into()
     }
 }
 
@@ -808,6 +832,17 @@ impl Config {
                     summarize_on_open: m.summarize_on_open,
                 }
             },
+            mail_inbox_run: {
+                let hours = &self.mail_inbox_run.hours;
+                if let Err(reason) = pa_application::settings::check_hours(hours) {
+                    anyhow::bail!("mail_inbox_run.hours {reason}");
+                }
+                MailInboxRunSettings {
+                    enabled: self.mail_inbox_run.enabled,
+                    max_mails: self.mail_inbox_run.max_mails,
+                    hours: hours.clone(),
+                }
+            },
             rounds: (&self.rounds).into(),
             assistant_name: assistant_name(&self.assistant.name)
                 .context("assistant.name must be 1 to 40 characters on one line")?,
@@ -886,6 +921,7 @@ impl Config {
         config.calendar.days = s.calendar_days;
         config.vault.enabled = s.vault_enabled;
         config.mail_assist = s.mail_assist.into();
+        config.mail_inbox_run = s.mail_inbox_run.clone().into();
         config.rounds = s.rounds.into();
         config.attachments = s.attachments.into();
         config.transcription.enabled = s.transcription.enabled;

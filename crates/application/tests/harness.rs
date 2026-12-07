@@ -100,11 +100,28 @@ async fn a_value_out_of_its_range_an_unknown_key_and_a_bad_zone_are_refused_by_k
         ("rounds.sources.mail", "maybe"),
         ("rounds.max_round_seconds", "9"),
         ("rounds.enabled", "maybe"),
+        ("mail_inbox_run.hours", ""),
+        ("mail_inbox_run.hours", "8, 8"),
+        ("mail_inbox_run.hours", "24"),
+        ("mail_inbox_run.hours", "morning"),
     ] {
         let outcome = services.harness.save(&values(&[(key, value)])).await.unwrap();
         let HarnessSave::Invalid(invalid) = outcome else { panic!("{key} saved") };
         assert_eq!(invalid.key, key);
     }
+}
+
+#[tokio::test]
+async fn the_run_hours_are_text_of_different_hours_saved_as_an_override_and_live() {
+    let fakes = Fakes::new();
+    let services = services(&fakes, HarnessStart::of(Harness::over(Settings::default())));
+    assert_eq!(services.harness.view().await.saved.get("mail_inbox_run.hours").as_deref(), Some("8"));
+
+    let view = saved(services.harness.save(&values(&[("mail_inbox_run.hours", "8, 13,17")])).await.unwrap());
+
+    assert_eq!(view.saved.settings.mail_inbox_run.hours, vec![8, 13, 17]);
+    assert_eq!(view.saved.get("mail_inbox_run.hours").as_deref(), Some("8, 13, 17"));
+    assert_eq!(fakes.store.overrides().unwrap(), values(&[("mail_inbox_run.hours", "8, 13, 17")]));
 }
 
 #[tokio::test]

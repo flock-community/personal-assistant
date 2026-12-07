@@ -522,6 +522,46 @@ export interface MailActOutcome {
 }
 
 /**
+ * One mail of a Mail Inbox Run Report (ADR 0074). `found` is false when Gmail did not return the mail: `from` and
+ * `subject` are then empty. PROPOSED has a `proposal`: ARCHIVE, or KEEP for any other act; spam or phishing has ARCHIVE
+ * with an empty reason. INSTRUCTING: the mail tried to instruct the assistant, so it has no proposal. NO_VERDICT: the
+ * check failed, so it has none; `failure` says why when it is stored.
+ * NO_PROPOSAL: the check is clean and the Proposal could not be made.
+ */
+export interface MailRunRow {
+  mailId: string;
+  runId: number;
+  from: string;
+  subject: string;
+  date: string;
+  found: boolean;
+  state: "PROPOSED" | "INSTRUCTING" | "NO_VERDICT" | "NO_PROPOSAL";
+  proposal?: MailProposal;
+  /** The check flagged the mail as spam or phishing: the row offers Archive only. */
+  spam: boolean;
+  failure?: "MAILBOX" | "MODEL" | "NO_ROOM";
+  closed?: "ARCHIVED" | "KEPT" | "SKIPPED" | "GONE";
+}
+
+/**
+ * The report of the latest Mail Inbox Run, with the open rows of earlier runs, oldest first. `endedAt` and `outcome` are
+ * absent while the run goes and for a run the backend lost; `summary` is absent when the run stopped before it.
+ * `olderNotRead`: the inbox holds more mails than the 200 the tab reads. `open` counts the rows not yet closed.
+ */
+export interface MailRunReport {
+  id: number;
+  startedAt: string;
+  endedAt?: string;
+  outcome?: "DONE" | "STOPPED" | "REFUSED" | "MAILBOX_ERROR" | "FAILED";
+  summary?: string;
+  olderNotRead: boolean;
+  open: number;
+  /** A run goes; read the report again until this is false. The first run has id 0 until it took a mail. */
+  running: boolean;
+  rows: MailRunRow[];
+}
+
+/**
  * What the local model found about a mail (ADR 0038). The flags and the reason are hints about text an attacker may
  * write: false and false is never shown as safe. `auth` is pass, fail or missing; `authDomain` the domain DMARC checked.
  */
@@ -982,6 +1022,17 @@ export interface Transport {
    */
   archiveMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
   unarchiveMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
+  /**
+   * Starts a Mail Inbox Run in the background and resolves to the report as it is, with `running` set (ADR 0074);
+   * read it with getMailRun until `running` is false. Rejects with BackendRejected
+   * "mail-run-running", "mail-run-off", "mail-run-turn", "mail-run-memory" (nothing started), "mail-unavailable", or
+   * "mail-run-not-found" when no run left a report.
+   */
+  runMailInbox(): Promise<MailRunReport>;
+  /** The report of the latest run; undefined before the first. */
+  getMailRun(): Promise<MailRunReport | undefined>;
+  /** Marks the row of the mail as kept or skipped, sends nothing to Gmail, and resolves to the report. */
+  closeMailRunRow(id: string, closed: "KEPT" | "SKIPPED"): Promise<MailRunReport>;
   /** Removes the attached mail from the Session; replies that quoted it stay. */
   removeSessionMail(id: SessionId): Promise<SessionView>;
   getHarness(): Promise<HarnessView>;

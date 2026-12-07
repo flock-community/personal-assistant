@@ -9,6 +9,9 @@ export const SHORTCUT_EVENT = "pa:shortcut";
 
 export type MenuCommand = "new-chat" | "palette" | "mail" | "calendar" | "notebook" | "settings";
 
+/** The keys of the Inbox run view (ADR 0074): move between open rows, and Archive, Keep or Skip the focused one. */
+export const RUN_KEYS = { next: "j", previous: "k", archive: "e", keep: "l", skip: "s" } as const;
+
 export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
 
 /** What the user sees for Mod (+Shift) + key: "⇧⌘M" on macOS, "Ctrl+Shift+M" elsewhere. */
