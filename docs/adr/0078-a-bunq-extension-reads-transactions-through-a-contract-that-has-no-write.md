@@ -1,0 +1,75 @@
+# A bunq Extension reads Transactions through a contract that has no write
+
+Proposed. Not yet accepted. The facts about the bunq API below are from memory and are checked in a spike against the
+bunq sandbox before this decision is accepted.
+
+Amends ADR 0046 and ADR 0074.
+
+## Context
+
+- The user banks with bunq and wants the Transactions to stay up to date without downloading files.
+- ADR 0046 defines one contract for each kind of data and says a contract is written when its first Extension is built.
+- bunq has a public API for its own customers. To be checked in the spike:
+  - The user makes an API key in the bunq app. The key can be limited to a set of IP addresses.
+  - A client registers once: it sends its own RSA public key to make an installation, registers a device with the API
+    key, and then opens a session. Requests are signed with the client's private key, and the client checks the
+    signature on each response.
+  - The payments of an account are read in pages of at most 200, newest first, with `newer_id` and `older_id`. A
+    payment id is unique.
+  - A notification filter calls back only a public HTTPS address.
+  - The API limits how many requests a client sends in a few seconds.
+  - An API key gives full access to the account, payments included. Whether OAuth or another way gives read-only access
+    is open.
+  - bunq has a sandbox with test users.
+- The backend listens on loopback. Every outbound client is built over an Egress Allowlist (ADR 0031).
+- An Extension keeps its secrets in its own storage, and no route returns a value (ADR 0051).
+
+## Decision
+
+The contract for Transactions has reads only:
+
+- the Money accounts at the Connector, each with its id, name, IBAN, currency and current balance;
+- the Transactions of one account after a point, with the next point. The answer says when it returns everything.
+
+The contract has no write. No Extension for Transactions can make a payment, move money or change anything at the bank.
+
+The bunq Extension is the crate `extension-bunq`. It implements the contract. It is a Feature that crosses the Custody
+Boundary, so it switches on only after the user confirmed what it reaches (ADR 0069). That dialog says that a bunq API key
+can make payments, that this Extension has no way to use that access, and that the user can limit the key to the IP
+address of this machine.
+
+The Extension keeps the API key, its private key and the session token in its own storage. Its Egress Allowlist holds
+only the bunq API host. Apart from the calls that register it and open a session, it sends only GET requests. A test
+fails when the crate builds another request.
+
+The user chooses which bunq accounts are kept. Each kept account is a Money account whose Account source is the
+Extension. The Transaction key is the bunq payment id. The point is the highest payment id read for each account. A Sync
+runs in the background on its own interval, 15 minutes at the start, outside any Session and outside a Round. The first
+Sync reads back as far as the user chose, one year at the start. The read is a fixed Lookup: it needs no further Approval
+and writes no Disclosure (ADR 0047).
+
+## Why
+
+- A contract with no write makes "the assistant cannot move money" a property of the code. It does not depend on what
+  the key allows.
+- A payment id is the key bunq keeps unique, so a Sync never adds a Transaction twice.
+- One allowed host and GET only limit what a fault or an injected instruction can make the backend send.
+- The interval is needed because bunq calls back only a public address, as with Todoist (ADR 0047).
+
+## Considered options
+
+- **A contract with writes, as for Tasks.** Rejected. The user asked for help to decide, and a payment made by the
+  assistant is an Outward Act with money.
+- **bunq's own SDK.** Rejected for now. It brings its own HTTP client, which the Egress Allowlist does not cover.
+- **A notification filter instead of an interval.** Rejected. The backend has no public address.
+- **Wait for a read-only key.** Open. If the spike finds read-only access, the Extension uses it, and the dialog says so.
+
+## Consequences
+
+- The Transactions of a kept account stay after the user disconnects, as Transactions with no source until the user
+  chooses a new source or removes them.
+- Erase Everything keeps the kept accounts as setup. The next Sync brings the Transactions back.
+- The Extension's tests use recorded answers from the sandbox and the demo mode gets fixture accounts (ADR 0073). No
+  test uses a real account.
+- A bank with an API is a new crate for the same contract. A bank without one keeps Transaction files (ADR 0074).
+- We open this decision again after the spike, and when a user asks for a PSD2 aggregator.

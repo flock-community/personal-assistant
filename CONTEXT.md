@@ -349,3 +349,87 @@ _Avoid_: Synced task, imported task, external task, remote task
 The single global order of priority over every Task, in a Project or not, first priority first. A new Task goes last. Moving a Task within a Project's backlog moves it in the global Rank, just before or after the Task of that Project it is dropped on.
 _Avoid_: Position, per-project order, priority number
 _Avoid_: Todo, ticket, issue
+
+### Money
+
+Proposed with ADR 0074 to ADR 0078; not yet accepted.
+
+**Finance page**:
+The client page where the user keeps their Money accounts, drops Transaction files, sets Categories, Budgets, Savings goals and Expected items, confirms Recurring payments and mutes Money signals. Finance is a Feature; a bank Extension is a Feature that requires it.
+_Avoid_: Money tab, wallet, dashboard
+
+**Money account**:
+A place where the user holds money or debt: a bank account, a savings account, investments, a pension, crypto, property, a loan, a mortgage or a credit card. It has exactly one Account source. A debt counts as negative in the Net worth. It is Personal Data and not a Fact.
+_Avoid_: Account (alone; the word also means the user's login), wallet, pocket, monetary account
+
+**Account source**:
+Where a Money account's data comes from: Transaction files, an Extension such as bunq, or the user. One account has one source, so a Transaction never arrives twice under two keys.
+_Avoid_: Feed, provider, origin
+
+**Transaction**:
+One booking on a Money account: a booking date, a signed amount in cents, a currency, a counterparty, a description and a Transaction key. Its description and counterparty name are text written by someone other than the user. It never enters Recall.
+_Avoid_: Payment (one kind of Transaction), mutation, booking, entry
+
+**Transaction key**:
+What makes a Transaction unique within its Money account: the bank's own reference or id when there is one, else a hash of its fields with a count of equal ones in the same file. A second Transaction with a kept key is not added.
+_Avoid_: Fingerprint, dedup hash, id
+
+**Transaction file**:
+A file of Transactions the user downloads from their bank and drops on the Finance page: CAMT.053, MT940 or a bank's CSV. The file is read and not kept.
+_Avoid_: Statement (a Statement is a Fact's sentence), bank statement, export, import file
+
+**CSV profile**:
+How the CSV of one bank is read: its columns, date format and decimal sign. A new bank needs a new profile and no new code.
+_Avoid_: Mapping, template, parser
+
+**Manual account**:
+A Money account whose source is the user. It has no Transactions, only Balance entries the user gives on the Finance page or confirms when the model offers one.
+_Avoid_: Offline account, external account
+
+**Balance entry**:
+The amount of a Manual account on a day, optionally marked approximate. A new entry never replaces an old one; the latest is the current balance. One older than 90 days is stale.
+_Avoid_: Snapshot, valuation, balance update
+
+**Net worth**:
+The sum of the current balances of all Money accounts, debts negative, computed by the backend. An amount in another currency is listed apart.
+_Avoid_: Total, wealth, vermogen
+
+**Category**:
+What a Transaction was for, such as groceries or housing. A Transaction has at most one. Category rules give most; the user confirms the rest.
+_Avoid_: Tag, label, type
+
+**Category rule**:
+A rule that gives a Category to each Transaction that matches a counterparty or a word in the description. The user makes it, often from one Transaction they categorised.
+_Avoid_: Filter, auto-tag
+
+**Budget**:
+A limit the user sets for one Category in a calendar month. Its status is what was spent, the limit and the Pace.
+_Avoid_: Allowance, envelope, cap
+
+**Pace**:
+What a Budget has spent compared with the share of the month that has passed, so "too much" means the same on the 5th as on the 28th.
+_Avoid_: Burn rate, velocity
+
+**Savings goal**:
+A target amount, with an optional day, that the balances of the Money accounts the user names count towards.
+_Avoid_: Goal (alone), target, pot, savings plan
+
+**Expected item**:
+An amount the user expects to pay or receive on a day, once or monthly. The user names it, or confirms a Recurring payment.
+_Avoid_: Forecast, scheduled payment, upcoming transaction
+
+**Recurring payment**:
+A pattern the backend finds in the Transactions: the same counterparty, about the same amount, about the same day of the month, three times or more. It becomes an Expected item only when the user confirms it.
+_Avoid_: Subscription (one kind of it), standing order, direct debit
+
+**Room to spend**:
+What the user can spend until the next expected income, computed by the backend: the checking balances minus the Expected items before it, minus what the Savings goals with a day need. It lists each part.
+_Avoid_: Free to spend, disposable income, safe-to-spend
+
+**Money stance**:
+The Preference for how the assistant speaks about money: Informative (the numbers and what follows), Coach (also what it would do) or Strict (it says no to a purchase that breaks a Budget, the Room to spend or a Savings goal's day). It always shows the numbers it rests on. Informative is the default.
+_Avoid_: Strictness, money mode, coaching level
+
+**Money signal**:
+One fact about the user's money that the backend computes with a fixed threshold, such as a Budget ahead of its Pace, a Savings goal reached or a large Expected item next week. A Round carries it into the Latest developments, and the assistant brings it up once in the next conversation. The user can mute each kind.
+_Avoid_: Alert, nudge, notification, insight
