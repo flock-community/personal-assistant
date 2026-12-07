@@ -2152,7 +2152,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 38);
+        assert_eq!(versions, 39);
     }
 
     #[test]
@@ -2170,7 +2170,24 @@ mod migrations {
         );
         assert!(store.addresses().unwrap().is_empty());
         let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(after, before + 1);
+        assert_eq!(after, before + 2);
+    }
+
+    #[test]
+    fn v39_adds_the_empty_tables_of_the_mail_inbox_runs_and_keeps_every_mail_assist_row() {
+        use pa_application::port::outbound::{MailAssistStore, MailInboxRunStore};
+        let (_dir, path, raw) = database_at(38);
+        raw.execute(
+            "INSERT INTO mail_assist (mail_id, thread_id, kind, body, created_at, updated_at) VALUES ('m1', 't', 'summary', 'b', 0, 0)",
+            [],
+        )
+        .unwrap();
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        assert_eq!(MailAssistStore::all(&store).unwrap().len(), 1);
+        assert!(store.latest().unwrap().is_none());
+        assert!(store.taken().unwrap().is_empty());
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.
@@ -2485,7 +2502,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 38);
+        assert_eq!(versions, 39);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);
@@ -2776,5 +2793,170 @@ mod migrations {
             .collect::<Result<_, _>>()
             .unwrap();
         assert!(!columns.contains(&"intent".to_string()), "{columns:?}");
+    }
+}
+
+mod mail_inbox_runs {
+    use std::collections::HashSet;
+
+    use pa_application::port::outbound::MailInboxRunStore;
+    use pa_domain::mail::{InboxRowClosed, InboxRowState, InboxRunMail, InboxRunOrigin, MailRunOutcome};
+
+    use super::*;
+
+    fn at(hour: u32) -> DateTime<Utc> {
+        format!("2026-11-01T{hour:02}:00:00Z").parse().unwrap()
+    }
+
+    fn mail(id: &str, run: i64, position: u32) -> InboxRunMail {
+        InboxRunMail {
+            mail_id: id.into(),
+            run_id: run,
+            thread_id: format!("t-{id}"),
+            position,
+            state: InboxRowState::Proposed,
+            closed_as: None,
+            closed_at: None,
+        }
+    }
+
+    #[test]
+    fn a_run_its_summary_and_its_mails_are_stored_and_a_mail_is_taken_once() {
+        let db = db();
+        let store = &db.store;
+        let first = store.start(InboxRunOrigin::User, at(1), true).unwrap();
+        store.add_mail(&mail("m1", first, 1)).unwrap();
+        store.add_mail(&mail("m2", first, 2)).unwrap();
+        store.end(first, MailRunOutcome::Done, Some("The batch."), at(2)).unwrap();
+        let second = store.start(InboxRunOrigin::Schedule, at(3), false).unwrap();
+        store.add_mail(&mail("m1", second, 1)).unwrap();
+        store.add_mail(&mail("m3", second, 2)).unwrap();
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+
+        let latest = reopened.latest().unwrap().unwrap();
+        assert_eq!(
+            (latest.id, latest.origin, latest.ended_at, latest.outcome),
+            (second, InboxRunOrigin::Schedule, None, None)
+        );
+        let runs = reopened.runs().unwrap();
+        assert_eq!(runs[0].summary.as_deref(), Some("The batch."));
+        assert_eq!(
+            (runs[0].outcome, runs[0].ended_at, runs[0].older_not_read),
+            (Some(MailRunOutcome::Done), Some(at(2)), true)
+        );
+        let mails: Vec<(String, i64)> =
+            reopened.mails().unwrap().into_iter().map(|m| (m.mail_id, m.run_id)).collect();
+        assert_eq!(mails, [("m1".into(), first), ("m2".into(), first), ("m3".into(), second)]);
+        assert_eq!(reopened.taken().unwrap(), HashSet::from(["m1".to_string(), "m2".into(), "m3".into()]));
+    }
+
+    #[test]
+    fn trimming_counts_only_runs_that_have_mails() {
+        let db = db();
+        let store = &db.store;
+        let old = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", old, 1)).unwrap();
+        store.end(old, MailRunOutcome::Done, Some("Old."), at(2)).unwrap();
+        let newer = store.start(InboxRunOrigin::User, at(3), false).unwrap();
+        store.add_mail(&mail("m2", newer, 1)).unwrap();
+        store.end(newer, MailRunOutcome::Done, Some("Newer."), at(4)).unwrap();
+        // A run that took no mail does not use up a place.
+        let empty = store.start(InboxRunOrigin::User, at(5), false).unwrap();
+        store.end(empty, MailRunOutcome::Stopped, None, at(6)).unwrap();
+
+        store.trim_runs(1).unwrap();
+
+        let summaries: Vec<Option<String>> = store.runs().unwrap().into_iter().map(|r| r.summary).collect();
+        assert_eq!(summaries, [None, Some("Newer.".to_string()), None]);
+    }
+
+    #[test]
+    fn closing_a_row_marks_it_and_undo_clears_only_an_archived_mark() {
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", run, 1)).unwrap();
+        store.add_mail(&mail("m2", run, 2)).unwrap();
+
+        assert!(store.close("m1", Some(InboxRowClosed::Archived), at(2)).unwrap());
+        assert!(store.close("m2", Some(InboxRowClosed::Kept), at(2)).unwrap());
+        assert!(!store.close("m9", Some(InboxRowClosed::Skipped), at(2)).unwrap());
+        assert!(store.close("m1", None, at(3)).unwrap());
+        assert!(store.close("m2", None, at(3)).unwrap());
+
+        let closed: Vec<(Option<InboxRowClosed>, bool)> =
+            store.mails().unwrap().into_iter().map(|m| (m.closed_as, m.closed_at.is_some())).collect();
+        assert_eq!(closed, [(None, false), (Some(InboxRowClosed::Kept), true)]);
+    }
+
+    #[test]
+    fn the_latest_run_is_the_latest_that_took_a_mail() {
+        let db = db();
+        let store = &db.store;
+        let first = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", first, 1)).unwrap();
+        let empty = store.start(InboxRunOrigin::Schedule, at(2), false).unwrap();
+        store.end(empty, MailRunOutcome::Stopped, None, at(3)).unwrap();
+
+        assert_eq!(store.latest().unwrap().unwrap().id, first);
+        assert_eq!(store.runs().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn keep_and_skip_leave_an_archived_row_alone_and_archive_replaces_them() {
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", run, 1)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Archived), at(2)).unwrap();
+
+        assert!(store.close("m1", Some(InboxRowClosed::Kept), at(3)).unwrap());
+        let row = store.mails().unwrap().remove(0);
+        assert_eq!((row.closed_as, row.closed_at), (Some(InboxRowClosed::Archived), Some(at(2))));
+
+        store.close("m1", None, at(4)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Skipped), at(5)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Archived), at(6)).unwrap();
+        assert_eq!(store.mails().unwrap()[0].closed_as, Some(InboxRowClosed::Archived));
+    }
+
+    #[test]
+    fn the_sweep_leaves_the_verdict_and_proposal_of_a_mail_in_an_open_row() {
+        use pa_application::port::outbound::MailAssistStore;
+        use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin};
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("held", run, 1)).unwrap();
+        let assist: &dyn MailAssistStore = store;
+        for id in ["held", "free"] {
+            for kind in [MailAssistKind::Verdict, MailAssistKind::Triage, MailAssistKind::Summary] {
+                assist
+                    .save(&MailAssistEntry {
+                        mail_id: id.into(),
+                        thread_id: format!("t-{id}"),
+                        kind,
+                        body: "b".into(),
+                        model: None,
+                        origin: Some(MailAssistOrigin::User),
+                        created_at: at(1),
+                        updated_at: at(1),
+                    })
+                    .unwrap();
+            }
+        }
+
+        let gone = assist.delete_older_than(MailAssistKind::Verdict, at(9)).unwrap()
+            + assist.delete_older_than(MailAssistKind::Triage, at(9)).unwrap()
+            + assist.delete_older_than(MailAssistKind::Summary, at(9)).unwrap()
+            + assist.delete_oldest_over(MailAssistKind::Verdict, 0).unwrap();
+
+        // Both summaries and the free mail's verdict and Proposal; the held mail keeps its verdict and Proposal.
+        assert_eq!(gone, 4);
+        assert!(assist.find("held", MailAssistKind::Verdict).unwrap().is_some());
+        assert!(assist.find("held", MailAssistKind::Triage).unwrap().is_some());
+        store.close("held", Some(InboxRowClosed::Skipped), at(10)).unwrap();
+        assert_eq!(assist.delete_older_than(MailAssistKind::Verdict, at(11)).unwrap(), 1);
     }
 }

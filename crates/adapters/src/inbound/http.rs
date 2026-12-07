@@ -11,12 +11,13 @@ use pa_application::harness::MAX_UPLOAD_MB;
 use pa_application::port::inbound::{
     AddressChange, AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave,
     InstallOutcome, Linked, MailAct, MailActOutcome, MailAssistError, MailAssistUnavailable, Rename,
-    RetryOutcome, SendOutcome, SubjectErasure, SubtaskCreation, SyncChange, SyncView, TaskAssignment,
-    TaskCreation, TaskEdit, TaskError, Upload, UploadOutcome, VaultChange, VaultRefusal, VoiceNote,
-    VoiceNoteContent, VoiceNoteOutcome,
+    RetryOutcome, RunRefusal, SendOutcome, SubjectErasure, SubtaskCreation, SyncChange, SyncView,
+    TaskAssignment, TaskCreation, TaskEdit, TaskError, Upload, UploadOutcome, VaultChange, VaultRefusal,
+    VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::{InstallRefusal, ModelSwitch, TranscriptionError};
 use pa_domain::attachment::SENT_TYPES;
+use pa_domain::mail::InboxRowClosed;
 use pa_domain::model::{
     ApprovalId, AttachmentId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, SubtaskId, TaskId,
 };
@@ -45,6 +46,8 @@ use pa_contract::model::find_facts_request::FindFactsRequest;
 use pa_contract::model::harness_settings::HarnessSettings;
 use pa_contract::model::mail_act_answer::MailActAnswer;
 use pa_contract::model::mail_draft_body::MailDraftBody;
+use pa_contract::model::mail_run_close::MailRunClose;
+use pa_contract::model::mail_run_close_request::MailRunCloseRequest;
 use pa_contract::model::mode_catalog_input::ModeCatalogInput;
 use pa_contract::model::model_choice::ModelChoice;
 use pa_contract::model::open_session_request::OpenSessionRequest;
@@ -153,6 +156,9 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(propose_mail_act)
         .route(archive_mail)
         .route(unarchive_mail)
+        .route(run_mail_inbox)
+        .route(get_mail_run)
+        .route(close_mail_run_row)
         .route(get_syncs)
         .route(connect_sync)
         .route(disconnect_sync)
@@ -1409,6 +1415,50 @@ async fn mail_act(cx: &Cx, act: MailAct, body: MailActAnswer) -> Result<JsonResp
         ),
         MailActOutcome::Unavailable => mail_unavailable(),
     })
+}
+
+/// Starts a Mail Inbox Run in the background and answers 202 with the report as it is (ADR 0074).
+#[route(POST "/mail/runs")]
+async fn run_mail_inbox(cx: &Cx) -> Result<JsonResponse> {
+    Ok(match inbound(cx).mail_inbox_runs.run_now().await? {
+        Ok(()) => match mail_run_report(cx).await? {
+            (StatusCode::OK, body) => (StatusCode::ACCEPTED, body),
+            other => other,
+        },
+        Err(RunRefusal::Mailbox) => mail_unavailable(),
+        Err(refusal) => {
+            let (code, text) = refusal.code_and_text();
+            problem(StatusCode::CONFLICT, code, Some(text.into()))
+        }
+    })
+}
+
+/// The report of the latest Mail Inbox Run (ADR 0074).
+#[route(GET "/mail/runs/latest")]
+async fn get_mail_run(cx: &Cx) -> Result<JsonResponse> {
+    mail_run_report(cx).await
+}
+
+async fn mail_run_report(cx: &Cx) -> Result<JsonResponse> {
+    Ok(match inbound(cx).mail_inbox_runs.report().await? {
+        Some(report) => ok(dto::mail_run_report(&report)),
+        None => problem(StatusCode::NOT_FOUND, "mail-run-not-found", None),
+    })
+}
+
+/// Marks the row of a mail in a report as kept or skipped, and answers the report. Nothing is sent to Gmail (ADR 0074).
+#[route(POST "/mail/runs/mails/{id}/close")]
+async fn close_mail_run_row(cx: &Cx, JsonBody(body): JsonBody<MailRunCloseRequest>) -> Result<JsonResponse> {
+    let id = path_param::<params::Id>(cx).to_string();
+    let closed = match body.closed {
+        MailRunClose::KEPT => InboxRowClosed::Kept,
+        MailRunClose::SKIPPED => InboxRowClosed::Skipped,
+    };
+    if inbound(cx).mail_inbox_runs.close(&id, closed).await? {
+        mail_run_report(cx).await
+    } else {
+        Ok(problem(StatusCode::NOT_FOUND, "mail-run-not-found", None))
+    }
 }
 
 /// A new Session with the mail, and the saved draft, attached to its opening Message (ADR 0058).

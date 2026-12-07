@@ -328,6 +328,20 @@ _Avoid_: Preference, option, config
 A time-boxed, user-initiated, visible window in which content-bearing traces may be recorded. The traces are Personal Data and are subject to Erase.
 _Avoid_: Debug mode, verbose logging
 
+### Mail inbox
+
+**Mail Inbox Run**:
+One pass the assistant makes over a batch of the user's Gmail inbox, at the hours of the day the user set or when the user presses Run now. The batch is the oldest inbox mails no earlier run took, among the 200 most recent; a run takes only as many as bring the open mails of the report up to a number the user sets, and a mail left over waits for the next run. A mail the user handled elsewhere has left the inbox and drops out. The run only reads and proposes: it changes nothing in the mailbox, the Tasks or the Vault. It gives way to a reply and ends in a Mail Inbox Run Report. It is not a Round: a Round proposes nothing.
+_Avoid_: Run (alone), inbox run, triage, sweep, digest, Inbox (a Project can have that name)
+
+**Mail Inbox Run Report**:
+What the latest Mail Inbox Run leaves for the user on the Mail tab: one short summary of its batch, and for each mail a Proposal, with the open mails of earlier runs. From it the user opens a single mail, archives it, keeps it or skips it. A mail that tries to instruct the assistant gets no Proposal, and the report says the assistant does not process it. A mail whose check failed has none either, and the report says why.
+_Avoid_: Digest, brief, executive summary, Latest developments
+
+**Proposal**:
+What the assistant suggests for one mail in a Mail Inbox Run Report: Archive, or Keep, which is any other act. For spam or phishing it is Archive with no reason. The user applies Archive with its button, which asks its own Approval, and can undo it; Keep and Skip mark the row and change nothing in Gmail. A Proposal is not a reply.
+_Avoid_: Suggestion, recommendation, action, triage
+
 ### Projects and tasks
 
 **Project**:

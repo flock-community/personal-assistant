@@ -31,6 +31,8 @@ import type {
   Calendar,
   DraftRevisionRequest,
   MailActOutcome,
+  MailRunReport,
+  MailRunRow,
   MailAssist,
   MailDraft,
   MailProposal,
@@ -117,6 +119,13 @@ export interface Store {
   mailAssist: Map<string, MailAssist>;
   /** Mails whose INBOX label a button act changed: true when it was added, false when removed (ADR 0066). */
   inbox: Map<string, boolean>;
+  /** The report of the latest Mail Inbox Run (ADR 0074); undefined before the first. */
+  mailRun?: MailRunReport;
+  /** A run goes (POST /mail/runs answers 202 at once; the report comes after MAIL_RUN_DELAY_MS). */
+  mailRunPending?: boolean;
+  /** Set over POST /__dev/backend/mail-run-hold: the next run goes on until POST /__dev/backend/mail-run-release. */
+  mailRunHold?: boolean;
+  mailRunFinish?: () => void;
   /** The Tasks the fake lists now, for the links under a reply (ADR 0071). Set by the plugin, which holds them. */
   tasks?: () => Task[];
 }
@@ -231,6 +240,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
   },
   calendar: { enabled: true, days: 7 },
   vault: { enabled: true },
+  mailInboxRun: { enabled: true, maxMails: 20, hours: "8" },
   mailAssist: {
     enabled: true,
     summary: { cap: 500, ttlDays: 14 },
@@ -1215,7 +1225,82 @@ export function mailAct(
     disclosedAt: new Date().toISOString(),
   });
   store.inbox.set(id, act === "unarchive");
+  const row = store.mailRun?.rows.find((r) => r.mailId === id);
+  if (row) {
+    if (act === "archive") row.closed = "ARCHIVED";
+    else if (row.closed === "ARCHIVED") row.closed = undefined;
+    store.mailRun!.open = store.mailRun!.rows.filter((r) => !r.closed).length;
+  }
   return { status: 200, body: { ...request, status: "DONE" } };
+}
+
+/** How long the fake run takes, so the Run now button shows its waiting state. */
+export const MAIL_RUN_DELAY_MS = 800;
+
+/**
+ * A Mail Inbox Run over the fake inbox, oldest first (m4 is the oldest): the spam mail gets Archive without a reason,
+ * m3 instructs the assistant, m2 gets Archive and m1 Keep. Nothing is sent to Gmail.
+ */
+export function runMailInbox(store: Store): { status: 200; body: MailRunReport } {
+  const canned: { id: string; state: MailRunRow["state"]; proposal?: MailProposal }[] = [
+    { id: "m4", state: "PROPOSED", proposal: { act: "ARCHIVE", reason: "" } },
+    { id: "m3", state: "INSTRUCTING" },
+    { id: "m2", state: "PROPOSED", proposal: { act: "ARCHIVE", reason: "The appointment is booked." } },
+    { id: "m1", state: "PROPOSED", proposal: { act: "KEEP", reason: "Anna asks for an answer." } },
+  ];
+  const rows: MailRunRow[] = canned.flatMap(({ id, state, proposal }) => {
+    const mail = mailMessage(id, store);
+    if (!mail?.inInbox) return [];
+    return [
+      {
+        mailId: id,
+        runId: (store.mailRun?.id ?? 0) + 1,
+        from: mail.from,
+        subject: mail.subject,
+        date: mail.date,
+        found: true,
+        state,
+        proposal,
+        spam: id === "m4",
+        failure: undefined,
+        closed: undefined,
+      },
+    ];
+  });
+  const body: MailRunReport = {
+    id: (store.mailRun?.id ?? 0) + 1,
+    startedAt: new Date().toISOString(),
+    endedAt: new Date().toISOString(),
+    outcome: "DONE",
+    summary: "Four mails read. One is spam, one tries to instruct the assistant, one is an appointment, one asks Anna's question.",
+    olderNotRead: false,
+    open: rows.length,
+    running: false,
+    rows,
+  };
+  store.mailRun = body;
+  return { status: 200, body };
+}
+
+/** The report as GET /mail/runs/latest shows it: the latest one, running while a run goes; none before the first. */
+export function mailRunView(store: Store): MailRunReport | undefined {
+  const running = store.mailRunPending === true;
+  if (store.mailRun) return { ...store.mailRun, running };
+  if (!running) return undefined;
+  return { id: 0, startedAt: new Date().toISOString(), endedAt: undefined, outcome: undefined, summary: undefined, olderNotRead: false, open: 0, running, rows: [] };
+}
+
+/** Marks a row kept or skipped, and answers the report. */
+export function closeMailRunRow(
+  store: Store,
+  id: string,
+  closed: "KEPT" | "SKIPPED",
+): { status: 200; body: MailRunReport } | { status: 404; body: Problem } {
+  const row = store.mailRun?.rows.find((r) => r.mailId === id);
+  if (!store.mailRun || !row) return { status: 404, body: problem("mail-run-not-found") };
+  row.closed = closed;
+  store.mailRun.open = store.mailRun.rows.filter((r) => !r.closed).length;
+  return { status: 200, body: mailRunView(store)! };
 }
 
 /** How long the fake model takes for a summary, a verdict or a reply, so the client's waiting states show. */
@@ -2012,9 +2097,24 @@ export function fakeBackend(): Plugin {
           sendJson(res, 200, {});
           return;
         }
+        if (method === "POST" && url === "/__dev/backend/mail-run-hold") {
+          store.mailRunHold = true;
+          sendJson(res, 200, {});
+          return;
+        }
+        if (method === "POST" && url === "/__dev/backend/mail-run-release") {
+          store.mailRunHold = false;
+          store.mailRunFinish?.();
+          sendJson(res, 200, {});
+          return;
+        }
         if (method === "POST" && url === "/__dev/backend/approvals-reset") {
+          store.mailRunHold = false;
+          store.mailRunFinish = undefined;
           store.nextApproval = undefined;
           store.inbox.clear();
+          store.mailRun = undefined;
+          store.mailRunPending = false;
           store.mailAssist.clear();
           store.approvals.clear();
           store.standing = [];
@@ -2278,6 +2378,7 @@ export function fakeBackend(): Plugin {
           /^\/mail\/([^/?]+)\/(assist|summary|verdict|proposal|archive|unarchive|draft|draft\/revision|discuss|related-pages)$/.exec(
             url,
           );
+        const mailRunMatch = /^\/mail\/runs(?:\/latest|\/mails\/([^/?]+)\/close)?$/.exec(url);
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
         const isFactsRoute = url === "/facts/find" || url === "/facts/erase";
         const isEraseEverythingRoute = url === "/personal-data/erase";
@@ -2293,6 +2394,7 @@ export function fakeBackend(): Plugin {
           !isAuditRoute &&
           !isModelsRoute &&
           !isCalendarRoute &&
+          !mailRunMatch &&
           !mailMatch &&
           !mailAssistMatch &&
           !isFactsRoute &&
@@ -2472,6 +2574,36 @@ export function fakeBackend(): Plugin {
         if (method === "GET" && isCalendarRoute) {
           sendJson(res, 200, calendar(new Date()));
           log({ method, path: url, status: 200 });
+          return;
+        }
+        if (mailRunMatch) {
+          const answer = (result: { status: number; body: unknown }) => {
+            sendJson(res, result.status, result.body);
+            log({ method, path: url, status: result.status });
+          };
+          const view = () => {
+            const report = mailRunView(store);
+            return report ? { status: 200, body: report } : { status: 404, body: problem("mail-run-not-found") };
+          };
+          if (method === "POST" && url === "/mail/runs") {
+            if (store.mailRunPending) answer({ status: 409, body: problem("mail-run-running") });
+            else {
+              store.mailRunPending = true;
+              const finish = () => {
+                runMailInbox(store);
+                store.mailRunPending = false;
+                store.mailRunFinish = undefined;
+              };
+              if (store.mailRunHold) store.mailRunFinish = finish;
+              else setTimeout(finish, MAIL_RUN_DELAY_MS);
+              answer({ ...view(), status: 202 });
+            }
+          } else if (method === "GET" && url === "/mail/runs/latest") answer(view());
+          else if (method === "POST" && mailRunMatch[1] !== undefined)
+            void readBody(req).then((body) =>
+              answer(closeMailRunRow(store, decodeURIComponent(mailRunMatch[1]!), (JSON.parse(body) as { closed: "KEPT" | "SKIPPED" }).closed)),
+            );
+          else answer({ status: 405, body: problem("method-not-allowed") });
           return;
         }
         if (mailAssistMatch) {

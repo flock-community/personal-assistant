@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BackendRejected } from "../capture/port";
-import { DRAFT_REPLIES, assistFailure, draftsFullText, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection, storedFailures, summaryOf, unchanged, withMail, withoutMail } from "./mail";
+import { DRAFT_REPLIES, INBOX_RUN, assistFailure, draftsFullText, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection, storedFailures, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 describe("parseSender", () => {
   it("splits a name and an address, and drops the quotes around a name", () => {
@@ -50,14 +50,16 @@ describe("folders", () => {
     expect(folders(labels)).toEqual([
       { query: "in:inbox", name: "Inbox" },
       { query: "in:sent", name: "Sent" },
+      INBOX_RUN,
       DRAFT_REPLIES,
       { query: 'label:"Houses"', name: 'Ho"uses' },
       { query: 'label:"Zoo"', name: "Zoo" },
     ]);
   });
   it("lists Draft replies also before the labels are read, under a key no search can be", () => {
-    expect(folders([])).toEqual([{ query: DRAFT_REPLIES.query, name: "Draft replies" }]);
+    expect(folders([])).toEqual([INBOX_RUN, { query: DRAFT_REPLIES.query, name: "Draft replies" }]);
     expect(DRAFT_REPLIES.query).not.toBe(DRAFT_REPLIES.query.trim());
+    expect(INBOX_RUN.query).not.toBe(INBOX_RUN.query.trim());
   });
   it("quotes a label with spaces", () => {
     expect(labelQuery("Tax 2026")).toBe('label:"Tax 2026"');

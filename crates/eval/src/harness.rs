@@ -296,6 +296,7 @@ impl Backend {
             disclosures: Arc::new(store.clone()),
             blocked: Arc::new(store.clone()),
             mail_assist: Arc::new(store.clone()),
+            mail_inbox_runs: Arc::new(store.clone()),
             rounds: Arc::new(store.clone()),
             briefs: Arc::new(store.clone()),
             assistant_name: Arc::new(store.clone()),

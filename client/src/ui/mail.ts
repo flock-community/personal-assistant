@@ -81,6 +81,12 @@ export interface Folder {
 export const DRAFT_REPLIES: Folder = { query: " draft-replies", name: "Draft replies" };
 
 /**
+ * The report of the Mail Inbox Run (ADR 0074): a Run view in place of a list. The key starts with a space, as the one of
+ * Draft replies does, so no search is this key.
+ */
+export const INBOX_RUN: Folder = { query: " inbox-run", name: "Inbox run" };
+
+/**
  * The folders the label column shows: the few system labels a person reads from, in a fixed order, Draft replies,
  * then the user's labels by name. Gmail's categories, chat, spam and trash are left out.
  */
@@ -93,7 +99,7 @@ export function folders(labels: MailLabel[]): Folder[] {
     .filter((l) => l.kind === "user")
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((l) => ({ query: labelQuery(l.name), name: l.name }));
-  return [...system, DRAFT_REPLIES, ...user];
+  return [...system, INBOX_RUN, DRAFT_REPLIES, ...user];
 }
 
 function systemQuery(id: string): string {

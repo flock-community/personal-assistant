@@ -326,6 +326,32 @@ describe("httpTransport", () => {
     await expect(httpTransport().unarchiveMail("m1", "ONCE")).rejects.toMatchObject({ code: "mail-act-refused" });
   });
 
+  it("runs the Mail Inbox Run, reads its report with nulls as absent, closes a row and says so when there is no report", async () => {
+    const row = {
+      mailId: "m1", runId: 1, from: "Anna", subject: "Viewing", date: "", found: true, state: "PROPOSED", spam: false,
+      proposal: { act: "KEEP", reason: "Anna asks." }, failure: null, closed: null,
+    };
+    const report = { id: 1, startedAt: "2026-11-01T08:00:00Z", endedAt: null, outcome: null, summary: null, olderNotRead: false, open: 1, running: true, rows: [row] };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(report), { status: 202 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "mail-run-off" }), { status: 409 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "mail-run-not-found" }), { status: 404 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...report, rows: [{ ...row, closed: "KEPT" }] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const ran = await httpTransport().runMailInbox();
+    expect(ran.summary).toBeUndefined();
+    expect(ran.rows[0]).toMatchObject({ mailId: "m1", failure: undefined, closed: undefined });
+    expect(fetchMock.mock.calls[0]).toEqual(["/mail/runs", expect.objectContaining({ method: "POST" })]);
+    await expect(httpTransport().runMailInbox()).rejects.toMatchObject({ code: "mail-run-off" });
+    expect(await httpTransport().getMailRun()).toBeUndefined();
+    expect(fetchMock.mock.calls[2]![0]).toBe("/mail/runs/latest");
+    expect((await httpTransport().closeMailRunRow("m1", "KEPT")).rows[0]!.closed).toBe("KEPT");
+    expect(fetchMock.mock.calls[3]![0]).toBe("/mail/runs/mails/m1/close");
+    expect(JSON.parse(fetchMock.mock.calls[3]![1].body)).toEqual({ closed: "KEPT" });
+  });
+
   it("switches the model with PUT /models/current and returns the new list", async () => {
     const fetchMock = vi
       .fn()

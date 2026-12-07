@@ -4,7 +4,7 @@
 use chrono_tz::Tz;
 use pa_domain::context::Place;
 
-use crate::settings::Settings;
+use crate::settings::{Settings, parse_hours};
 use crate::transcription::{SPEECH_MODELS, speech_model};
 
 /// Which Connectors the backend starts. A Connector starts only at a start of the backend.
@@ -70,7 +70,7 @@ const fn tokens(key: &'static str, min: f64) -> Spec {
 }
 
 /// In the order of `config.example.toml`.
-pub const SPECS: [Spec; 66] = [
+pub const SPECS: [Spec; 69] = [
     switch("inference.enable_thinking", Applies::Live),
     spec("place.location", Kind::Text, 1.0, 100.0, Applies::Live),
     spec("place.zone", Kind::Zone, 0.0, 0.0, Applies::AtRestart),
@@ -115,6 +115,9 @@ pub const SPECS: [Spec; 66] = [
     switch("mail_assist.summarize_on_open", Applies::Live),
     spec("mail_assist.prefetch_every_hours", Kind::Count, 1.0, 168.0, Applies::Live),
     spec("mail_assist.prefetch_max_mails", Kind::Count, 1.0, 200.0, Applies::Live),
+    switch("mail_inbox_run.enabled", Applies::Live),
+    spec("mail_inbox_run.max_mails", Kind::Count, 1.0, 200.0, Applies::Live),
+    spec("mail_inbox_run.hours", Kind::Text, 1.0, 100.0, Applies::Live),
     switch("rounds.enabled", Applies::Live),
     spec("rounds.interval_minutes", Kind::Count, 15.0, 1_440.0, Applies::Live),
     spec("rounds.idle_minutes", Kind::Count, 0.0, 1_440.0, Applies::Live),
@@ -167,6 +170,7 @@ enum Slot<'a> {
     Small(&'a mut u32),
     Number(&'a mut f64),
     Location(&'a mut String),
+    Hours(&'a mut Vec<u32>),
     Zone(&'a mut Place),
     SpeechModel(&'a mut String),
 }
@@ -229,6 +233,9 @@ impl Harness {
             "mail_assist.summarize_on_open" => Slot::Switch(&mut s.mail_assist.summarize_on_open),
             "mail_assist.prefetch_every_hours" => Slot::Small(&mut s.mail_assist.prefetch_every_hours),
             "mail_assist.prefetch_max_mails" => Slot::Small(&mut s.mail_assist.prefetch_max_mails),
+            "mail_inbox_run.enabled" => Slot::Switch(&mut s.mail_inbox_run.enabled),
+            "mail_inbox_run.max_mails" => Slot::Small(&mut s.mail_inbox_run.max_mails),
+            "mail_inbox_run.hours" => Slot::Hours(&mut s.mail_inbox_run.hours),
             "rounds.enabled" => Slot::Switch(&mut s.rounds.enabled),
             "rounds.interval_minutes" => Slot::Small(&mut s.rounds.interval_minutes),
             "rounds.idle_minutes" => Slot::Small(&mut s.rounds.idle_minutes),
@@ -264,6 +271,7 @@ impl Harness {
             Slot::Small(v) => v.to_string(),
             Slot::Number(v) => v.to_string(),
             Slot::Location(v) => v.clone(),
+            Slot::Hours(v) => v.iter().map(u32::to_string).collect::<Vec<_>>().join(", "),
             Slot::Zone(place) => place.zone.name().to_string(),
             Slot::SpeechModel(v) => v.clone(),
         })
@@ -300,6 +308,7 @@ impl Harness {
                 }
                 *v = trimmed.to_string();
             }
+            Slot::Hours(v) => *v = parse_hours(value).map_err(|reason| InvalidSetting::new(key, reason))?,
             Slot::Zone(place) => {
                 place.zone = value.trim().parse::<Tz>().map_err(|_| {
                     InvalidSetting::new(key, "must be an IANA time zone, such as Europe/Athens")

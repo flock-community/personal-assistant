@@ -39,17 +39,18 @@ use crate::port::outbound::{
     AddressAdd, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
     CONNECTOR_REFUSED, Calendar, Clock, Connector, ConnectorError, DisclosureStore, DocumentReader,
     ErasedData, ExtensionDescription, ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem,
-    LinkedProject, ListedSession, MailAssistStore, ModeStore, ModelError, ModelGateway, ModelSizes,
-    ModelSwitch, ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, PageSources, PendingExtraction,
-    PersonalDataStore, RegisteredExtension, RelationRename, RelationStore, ReplyFailure, ReplyStats,
-    ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply,
-    SyncConflict, SyncStore, TOKEN_KEY, TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore,
-    Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder, VaultSettingStore, VaultText, WholeNote,
-    WrittenNote, WrittenPage,
+    LinkedProject, ListedSession, MailAssistStore, MailInboxRunStore, ModeStore, ModelError, ModelGateway,
+    ModelSizes, ModelSwitch, ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, PageSources,
+    PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore, ReplyFailure,
+    ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore, StoreError,
+    StreamedReply, SyncConflict, SyncStore, TOKEN_KEY, TaskExtension, TaskStore, ThreadStore,
+    ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder, VaultSettingStore,
+    VaultText, WholeNote, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{
-    MailAssistEntry, MailAssistFailure, MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt,
-    MailProposal, ProposedAct, VerdictReply,
+    InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistEntry, MailAssistFailure,
+    MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt, MailProposal, MailRunOutcome, ProposedAct,
+    VerdictReply,
 };
 
 use crate::service::Ports;
@@ -92,6 +93,8 @@ struct State {
     mail_assist_run_log: Vec<MailAssistRun>,
     mail_assist_failures: Vec<MailAssistFailure>,
     failing_record_run: bool,
+    inbox_runs: Vec<InboxRun>,
+    inbox_mails: Vec<InboxRunMail>,
     rounds: Vec<Round>,
     watermarks: HashMap<String, DateTime<Utc>>,
     briefs: Vec<RoundBrief>,
@@ -2158,6 +2161,123 @@ impl BlockedCallLog for InMemoryStore {
     }
 }
 
+/// Whether the verdict or Proposal row is held by an open row of a Mail Inbox Run (ADR 0074).
+fn held_by_runs(mails: &[InboxRunMail]) -> impl Fn(&MailAssistEntry) -> bool {
+    let open: HashSet<String> =
+        mails.iter().filter(|m| m.closed_as.is_none()).map(|m| m.mail_id.clone()).collect();
+    move |e| matches!(e.kind, MailAssistKind::Verdict | MailAssistKind::Triage) && open.contains(&e.mail_id)
+}
+
+impl MailInboxRunStore for InMemoryStore {
+    fn start(
+        &self,
+        origin: InboxRunOrigin,
+        at: DateTime<Utc>,
+        older_not_read: bool,
+    ) -> Result<i64, StoreError> {
+        Ok(self.with(|s| {
+            let id = s.inbox_runs.len() as i64 + 1;
+            s.inbox_runs.push(InboxRun {
+                id,
+                origin,
+                started_at: at,
+                ended_at: None,
+                outcome: None,
+                summary: None,
+                older_not_read,
+            });
+            id
+        }))
+    }
+
+    fn end(
+        &self,
+        id: i64,
+        outcome: MailRunOutcome,
+        summary: Option<&str>,
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        self.with(|s| {
+            if let Some(run) = s.inbox_runs.iter_mut().find(|r| r.id == id) {
+                (run.ended_at, run.outcome, run.summary) =
+                    (Some(at), Some(outcome), summary.map(str::to_string));
+            }
+        });
+        Ok(())
+    }
+
+    fn add_mail(&self, mail: &InboxRunMail) -> Result<(), StoreError> {
+        self.with(|s| {
+            if !s.inbox_mails.iter().any(|m| m.mail_id == mail.mail_id) {
+                s.inbox_mails.push(mail.clone());
+            }
+        });
+        Ok(())
+    }
+
+    fn taken(&self) -> Result<HashSet<String>, StoreError> {
+        Ok(self.with(|s| s.inbox_mails.iter().map(|m| m.mail_id.clone()).collect()))
+    }
+
+    fn latest(&self) -> Result<Option<InboxRun>, StoreError> {
+        Ok(self.with(|s| {
+            s.inbox_runs.iter().rev().find(|r| s.inbox_mails.iter().any(|m| m.run_id == r.id)).cloned()
+        }))
+    }
+
+    fn mails(&self) -> Result<Vec<InboxRunMail>, StoreError> {
+        Ok(self.with(|s| {
+            let mut mails = s.inbox_mails.clone();
+            mails.sort_by_key(|m| (m.run_id, m.position));
+            mails
+        }))
+    }
+
+    fn runs(&self) -> Result<Vec<InboxRun>, StoreError> {
+        Ok(self.with(|s| s.inbox_runs.clone()))
+    }
+
+    fn trim_runs(&self, keep: usize) -> Result<(), StoreError> {
+        self.with(|s| {
+            let with_mails: Vec<i64> = s
+                .inbox_runs
+                .iter()
+                .map(|r| r.id)
+                .filter(|id| s.inbox_mails.iter().any(|m| m.run_id == *id))
+                .collect();
+            let kept = &with_mails[with_mails.len().saturating_sub(keep)..];
+            s.inbox_runs.iter_mut().filter(|r| !kept.contains(&r.id)).for_each(|r| r.summary = None);
+        });
+        Ok(())
+    }
+
+    fn close(
+        &self,
+        mail_id: &str,
+        closed: Option<InboxRowClosed>,
+        at: DateTime<Utc>,
+    ) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let Some(row) = s.inbox_mails.iter_mut().find(|m| m.mail_id == mail_id) else { return false };
+            match closed {
+                Some(closed)
+                    if (closed == InboxRowClosed::Archived
+                        || row.closed_as != Some(InboxRowClosed::Archived))
+                        && (closed != InboxRowClosed::Gone || row.closed_as.is_none()) =>
+                {
+                    (row.closed_as, row.closed_at) = (Some(closed), Some(at))
+                }
+                Some(_) => {}
+                None if row.closed_as == Some(InboxRowClosed::Archived) => {
+                    (row.closed_as, row.closed_at) = (None, None)
+                }
+                None => {}
+            }
+            true
+        }))
+    }
+}
+
 impl MailAssistStore for InMemoryStore {
     fn find(&self, mail_id: &str, kind: MailAssistKind) -> Result<Option<MailAssistEntry>, StoreError> {
         Ok(self.with(|s| s.mail_assist.iter().find(|e| e.mail_id == mail_id && e.kind == kind).cloned()))
@@ -2270,22 +2390,25 @@ impl MailAssistStore for InMemoryStore {
     fn delete_older_than(&self, kind: MailAssistKind, before: DateTime<Utc>) -> Result<usize, StoreError> {
         Ok(self.with(|s| {
             let count = s.mail_assist.len();
-            s.mail_assist.retain(|e| e.kind != kind || e.updated_at >= before);
+            let held = held_by_runs(&s.inbox_mails);
+            s.mail_assist.retain(|e| e.kind != kind || e.updated_at >= before || held(e));
             count - s.mail_assist.len()
         }))
     }
 
     fn delete_oldest_over(&self, kind: MailAssistKind, cap: usize) -> Result<usize, StoreError> {
         Ok(self.with(|s| {
-            let mut of_kind: Vec<(usize, DateTime<Utc>)> = s
+            let held = held_by_runs(&s.inbox_mails);
+            let mut of_kind: Vec<(usize, DateTime<Utc>, bool)> = s
                 .mail_assist
                 .iter()
                 .enumerate()
                 .filter(|(_, e)| e.kind == kind)
-                .map(|(i, e)| (i, e.updated_at))
+                .map(|(i, e)| (i, e.updated_at, held(e)))
                 .collect();
-            of_kind.sort_by_key(|(i, at)| std::cmp::Reverse((*at, *i)));
-            let mut gone: Vec<usize> = of_kind.into_iter().skip(cap).map(|(i, _)| i).collect();
+            of_kind.sort_by_key(|(i, at, _)| std::cmp::Reverse((*at, *i)));
+            let mut gone: Vec<usize> =
+                of_kind.into_iter().skip(cap).filter(|(_, _, held)| !held).map(|(i, _, _)| i).collect();
             gone.sort_unstable_by(|a, b| b.cmp(a));
             gone.iter().for_each(|i| {
                 s.mail_assist.remove(*i);
@@ -2818,11 +2941,14 @@ pub struct FakeGmail {
     total: usize,
     archived: Mutex<std::collections::HashSet<String>>,
     gone: Mutex<HashSet<String>>,
+    /// Mails `n1`, `n2`, ... that arrived after the mailbox was made; they are listed before `m1`.
+    newer: std::sync::atomic::AtomicUsize,
     failing: Mutex<Option<String>>,
     refusing: Mutex<Option<String>>,
     disclosures: Mutex<Option<Arc<dyn DisclosureStore>>>,
     disclosures_at_call: Mutex<Vec<usize>>,
     off: std::sync::atomic::AtomicBool,
+    hold_get: Mutex<Option<PageHold>>,
 }
 
 impl FakeGmail {
@@ -2838,16 +2964,30 @@ impl FakeGmail {
             total,
             archived: Mutex::default(),
             gone: Mutex::default(),
+            newer: Default::default(),
             failing: Mutex::new(None),
             refusing: Mutex::new(None),
             disclosures: Mutex::new(None),
             disclosures_at_call: Mutex::new(Vec::new()),
             off: Default::default(),
+            hold_get: Mutex::new(None),
         }
+    }
+
+    /// The next `get_message` waits until the hold is released.
+    pub fn hold_next_get(&self) -> PageHold {
+        let hold = PageHold::default();
+        *self.hold_get.lock().unwrap() = Some(hold.clone());
+        hold
     }
 
     pub fn calls(&self) -> Vec<(String, String)> {
         self.calls.lock().unwrap().clone()
+    }
+
+    /// `count` mails arrive, newer than every mail so far.
+    pub fn arrive(&self, count: usize) {
+        self.newer.fetch_add(count, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// The Connector is not usable from now on, as when the user switched Gmail off: its tools are not on offer.
@@ -2953,17 +3093,35 @@ impl Connector for FakeGmail {
                     .and_then(|n| n.parse().ok())
                     .unwrap_or(0);
                 let size = asked["max_results"].as_u64().unwrap_or(10) as usize;
-                let end = (start + size).min(self.total);
+                // The inbox: a mail that was archived is no longer listed.
+                let inbox: Vec<String> = {
+                    let archived = self.archived.lock().unwrap();
+                    let newer = self.newer.load(std::sync::atomic::Ordering::SeqCst);
+                    (1..=newer)
+                        .rev()
+                        .map(|n| format!("n{n}"))
+                        .chain((1..=self.total).map(|n| format!("m{n}")))
+                        .filter(|id| !archived.contains(id))
+                        .collect()
+                };
+                let total = inbox.len();
+                let end = (start + size).min(total);
                 let mut messages: Vec<serde_json::Value> = (start..end)
-                    .map(|n| serde_json::json!({ "id": format!("m{}", n + 1), "from": "Anna <anna@example.com>", "subject": "Viewing", "date": "Tue, 22 Sep 2026 09:00:00 +0200", "snippet": "See you at 14:00" }))
+                    .map(|n| &inbox[n])
+                    .map(|id| serde_json::json!({ "id": id, "from": "Anna <anna@example.com>", "subject": "Viewing", "date": "Tue, 22 Sep 2026 09:00:00 +0200", "snippet": "See you at 14:00" }))
                     .collect();
                 if start == 0 {
                     messages.push(serde_json::json!({ "nope": 1 }));
                 }
-                let next = (end < self.total).then(|| format!("after-{end}"));
+                let next = (end < total).then(|| format!("after-{end}"));
                 return Ok(serde_json::json!({ "messages": messages, "next_page_token": next }).to_string());
             }
             "get_message" => {
+                let hold = self.hold_get.lock().unwrap().take();
+                if let Some(hold) = hold {
+                    hold.started.notify_one();
+                    hold.released.notified().await;
+                }
                 let asked: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
                 let id = asked["id"].as_str().unwrap_or("m1");
                 if self.gone.lock().unwrap().contains(id) {
@@ -3702,6 +3860,7 @@ impl Fakes {
             disclosures: self.store.clone(),
             blocked: self.store.clone(),
             mail_assist: self.store.clone(),
+            mail_inbox_runs: self.store.clone(),
             rounds: self.store.clone(),
             briefs: self.store.clone(),
             assistant_name: self.store.clone(),

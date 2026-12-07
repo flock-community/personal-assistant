@@ -58,6 +58,7 @@ import {
   type MailLabelListing,
   type MailListing,
   type MailMessage,
+  type MailRunReport,
   type MessageId,
   type ModeCatalog,
   type ModelHealth,
@@ -810,6 +811,24 @@ export function httpTransport(): Transport {
     async unarchiveMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
       const response = await answered(() => api.unarchiveMail({ id: encodeURIComponent(id), body: { choice } }));
       if (response.status === 200) return withoutNulls(response.body) as MailActOutcome;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async runMailInbox(): Promise<MailRunReport> {
+      const response = await answered(() => api.runMailInbox());
+      if (response.status === 202) return withoutNulls(response.body) as MailRunReport;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async getMailRun(): Promise<MailRunReport | undefined> {
+      const response = await answered(() => api.getMailRun());
+      if (response.status === 200) return withoutNulls(response.body) as MailRunReport;
+      return undefined; // 404 mail-run-not-found: no run yet
+    },
+
+    async closeMailRunRow(id: string, closed: "KEPT" | "SKIPPED"): Promise<MailRunReport> {
+      const response = await answered(() => api.closeMailRunRow({ id: encodeURIComponent(id), body: { closed } }));
+      if (response.status === 200) return withoutNulls(response.body) as MailRunReport;
       throw new BackendRejected(response.body.code, response.body.description);
     },
 

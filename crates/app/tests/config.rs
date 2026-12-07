@@ -43,6 +43,22 @@ fn the_mail_assist_defaults_are_the_ones_of_the_decision() {
 }
 
 #[test]
+fn the_mail_inbox_run_is_off_by_default_and_takes_twenty_mails() {
+    let r = Config::parse(EXAMPLE).unwrap().settings().unwrap().mail_inbox_run;
+    assert_eq!((r.enabled, r.max_mails, r.hours), (false, 20, vec![8]));
+}
+
+#[test]
+fn the_mail_inbox_run_hours_are_one_to_twenty_four_different_hours_of_the_day() {
+    let with =
+        |hours: &str| Config::parse(&format!("[mail_inbox_run]\nhours = {hours}\n")).unwrap().settings();
+    assert_eq!(with("[6, 12, 18]").unwrap().mail_inbox_run.hours, vec![6, 12, 18]);
+    for bad in ["[]", "[8, 8]", "[24]"] {
+        assert!(with(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
 fn rounds_are_off_by_default_with_the_defaults_of_the_decision() {
     let r = Config::parse(EXAMPLE).unwrap().settings().unwrap().rounds;
     assert!(!r.enabled);

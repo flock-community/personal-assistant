@@ -502,6 +502,15 @@ type MailAssistSettings {
   summarizeOnOpen: Boolean?
 }
 
+/* enabled: the switch of the Mail Inbox Run on the Features page (ADR 0069, ADR 0074), off by default. maxMails: the most
+   open mails its report holds; a run takes only as many as bring the report up to it. hours: the hours of the day, in
+   place.zone, at which a run starts, as "8, 13": 1 to 24 different hours, 0 to 23. */
+type MailInboxRunSettings {
+  enabled: Boolean?,
+  maxMails: Integer?,
+  hours: String?
+}
+
 /* mail is off by default: it sends a fixed inbox query to Gmail in the background. */
 type RoundSources {
   vault: Boolean?,
@@ -559,6 +568,7 @@ type HarnessSettings {
   calendar: CalendarSettings?,
   vault: VaultSwitch?,
   mailAssist: MailAssistSettings?,
+  mailInboxRun: MailInboxRunSettings?,
   rounds: RoundSettings?,
   attachments: AttachmentSettings?,
   transcription: TranscriptionSettings?,
@@ -986,6 +996,101 @@ endpoint UnarchiveMail POST MailActAnswer /mail/{id: String}/unarchive -> {
   400 -> Problem
   409 -> Problem
   424 -> Problem
+}
+
+/* The Mail Inbox Run (ADR 0074): a pass over a batch of inbox mail that proposes and changes nothing. It ends in a report: one
+   short summary of the batch, and for each mail one Proposal, Archive or Keep. The report holds the rows of the latest
+   run and the open rows of earlier runs, oldest first. A mail that left the inbox elsewhere is not listed; one archived
+   from the report stays, closed as ARCHIVED, with Undo. Sender, subject and date are read from Gmail when the report is
+   shown; found is false, and they are empty, when Gmail did not return the mail. */
+enum MailRunOutcome {
+  DONE,
+  STOPPED,
+  REFUSED,
+  MAILBOX_ERROR,
+  FAILED
+}
+
+/* PROPOSED: proposal is set (for spam or phishing it is ARCHIVE with an empty reason). INSTRUCTING: the check flagged the
+   mail as instructing the assistant, so it has no Proposal and the client says the assistant does not process it.
+   NO_VERDICT: the check failed, so it has no Proposal; failure says why when it is stored. NO_PROPOSAL: the check is
+   clean and the Proposal could not be made. */
+enum MailRunRowState {
+  PROPOSED,
+  INSTRUCTING,
+  NO_VERDICT,
+  NO_PROPOSAL
+}
+
+/* What the user did with the row: ARCHIVED after the Archive act, KEPT and SKIPPED after Keep and Skip. */
+enum MailRunRowClosed {
+  ARCHIVED,
+  KEPT,
+  SKIPPED,
+  GONE
+}
+
+type MailRunRow {
+  mailId: String,
+  runId: Integer,
+  from: String,
+  subject: String,
+  date: String,
+  found: Boolean,
+  state: MailRunRowState,
+  proposal: MailProposal?,
+  spam: Boolean,
+  failure: MailAssistFailureCause?,
+  closed: MailRunRowClosed?
+}
+
+/* id, startedAt and outcome are those of the latest run. endedAt and outcome are absent while it runs, and for a run the
+   backend lost. summary is absent when the run stopped before it. olderNotRead is true when the inbox holds more mails than
+   the 200 the listing reaches. open counts the rows no act, Keep or Skip closed. running is true while a run goes; the
+   rows then are those of the report so far, and the first run has id 0 until it took a mail. */
+type MailRunReport {
+  id: Integer,
+  startedAt: Instant,
+  endedAt: Instant?,
+  outcome: MailRunOutcome?,
+  summary: String?,
+  olderNotRead: Boolean,
+  open: Integer,
+  running: Boolean,
+  rows: MailRunRow[]
+}
+
+enum MailRunClose {
+  KEPT,
+  SKIPPED
+}
+
+type MailRunCloseRequest {
+  closed: MailRunClose
+}
+
+/* Starts a run in the background and answers 202 with the report as it is, with running set; the client reads
+   GetMailRun until running is false. A run with no mail to take answers the report as it is, not running. 404
+   mail-run-not-found: no run left a report. 409 mail-run-running, mail-run-off, mail-run-turn (a reply is running) or
+   mail-run-memory: nothing is queued. 424 mail-unavailable. */
+endpoint RunMailInbox POST /mail/runs -> {
+  202 -> MailRunReport
+  404 -> Problem
+  409 -> Problem
+  424 -> Problem
+}
+
+/* The report of the latest run. 404 mail-run-not-found before the first run. */
+endpoint GetMailRun GET /mail/runs/latest -> {
+  200 -> MailRunReport
+  404 -> Problem
+}
+
+/* Marks the row of the mail as kept or skipped and answers the report. Sends nothing to Gmail. 404 mail-run-not-found:
+   the mail is in no run. */
+endpoint CloseMailRunRow POST MailRunCloseRequest /mail/runs/mails/{id: String}/close -> {
+  200 -> MailRunReport
+  404 -> Problem
 }
 
 /* Opens a new Session with the mail, and the saved draft if there is one, attached to its opening Message for the model to read (ADR 0058). No model call; the reply comes when the user writes. Like any Session, it is left out of ListSessions until the user writes in it. 404 mail-not-found. 424 mail-unavailable. */

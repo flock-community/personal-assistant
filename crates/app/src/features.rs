@@ -5,6 +5,7 @@
 mod calendar;
 mod gmail;
 mod mail_assist;
+mod mail_inbox_run;
 mod rounds;
 mod vault;
 mod voice_notes;
@@ -20,8 +21,16 @@ use crate::extensions;
 
 /// The built-in Features whose code is still in the composition root. The test below keeps it true.
 #[cfg(test)]
-const NOT_YET_IN_A_CRATE: [&str; 7] =
-    [gmail::ID, web_search::ID, calendar::ID, voice_notes::ID, vault::ID, mail_assist::ID, rounds::ID];
+const NOT_YET_IN_A_CRATE: [&str; 8] = [
+    gmail::ID,
+    web_search::ID,
+    calendar::ID,
+    voice_notes::ID,
+    vault::ID,
+    mail_assist::ID,
+    mail_inbox_run::ID,
+    rounds::ID,
+];
 
 /// Every Feature of the build: the built-in ones over the services, and one for each shipped task Extension.
 pub fn registry(config: &Config, services: &Services) -> FeatureRegistry {
@@ -39,10 +48,11 @@ pub fn registry(config: &Config, services: &Services) -> FeatureRegistry {
             Vec::new(),
         )));
     }
-    features.extend::<[Arc<dyn Feature>; 4]>([
+    features.extend::<[Arc<dyn Feature>; 5]>([
         Arc::new(voice_notes::VoiceNotesFeature::new(services.transcription.clone(), harness.clone())),
         Arc::new(vault::VaultFeature::new(services.vault.clone(), harness.clone())),
         Arc::new(mail_assist::feature(harness.clone())),
+        Arc::new(mail_inbox_run::MailInboxRunFeature::new(harness.clone(), services.mail_inbox_runs.clone())),
         Arc::new(rounds::RoundsFeature::new(harness, services.rounds.clone())),
     ]);
     FeatureRegistry::new(features)

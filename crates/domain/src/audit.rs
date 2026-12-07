@@ -11,7 +11,7 @@ use regex::Regex;
 use crate::connector::Disclosure;
 use crate::context::{DayFocus, Place, SessionState, focus_by_day};
 use crate::format::{day, minute};
-use crate::mail::{MailAssistEntry, MailAssistFailure, MailAssistRun};
+use crate::mail::{InboxRun, InboxRunMail, MailAssistEntry, MailAssistFailure, MailAssistRun};
 use crate::model::{
     ConnectorExchange, Fact, FactId, Message, MessageId, ModelPart, Provenance, Relation, RelationId,
     Session, SessionId, Subject, Thread, ThreadId, ThreadSummary,
@@ -21,6 +21,7 @@ use crate::round::RoundBrief;
 const NO_THREAD: &str = "No thread";
 const DISCLOSURES: &str = "Disclosures";
 const MAIL_ASSIST: &str = "Mail assist";
+const INBOX_RUNS: &str = "Mail inbox runs";
 const DEVELOPMENTS: &str = "Latest developments";
 const FOCUS: &str = "Focus by day";
 
@@ -52,6 +53,9 @@ pub struct AuditRecords<'a> {
     pub mail_runs: &'a [MailAssistRun],
     /// The failed tries of summaries and verdicts (PER-151): counts and cause codes only.
     pub mail_failures: &'a [MailAssistFailure],
+    /// The Mail Inbox Runs (ADR 0074), oldest first, and the mails they took by run and position.
+    pub inbox_runs: &'a [InboxRun],
+    pub inbox_mails: &'a [InboxRunMail],
     /// The Latest developments that Rounds wrote and that are still kept (ADR 0040).
     pub briefs: &'a [RoundBrief],
     /// Where the user is: a day's focus is the check-in of that day in the user's zone.
@@ -67,6 +71,7 @@ pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
     result.extend(pages.focus_page());
     result.extend(pages.disclosures_page());
     result.extend(pages.mail_assist_page());
+    result.extend(pages.inbox_runs_page());
     result.extend(pages.developments_page());
     result
 }
@@ -87,6 +92,8 @@ struct Pages<'a> {
     mail_assist: Vec<&'a MailAssistEntry>,
     mail_runs: Vec<&'a MailAssistRun>,
     mail_failures: Vec<&'a MailAssistFailure>,
+    inbox_runs: &'a [InboxRun],
+    inbox_mails: &'a [InboxRunMail],
     briefs: Vec<&'a RoundBrief>,
     session_by_message: HashMap<MessageId, &'a Session>,
     facts_by_message: HashMap<MessageId, Vec<&'a Fact>>,
@@ -145,6 +152,8 @@ impl<'a> Pages<'a> {
             mail_assist,
             mail_runs,
             mail_failures,
+            inbox_runs: records.inbox_runs,
+            inbox_mails: records.inbox_mails,
             briefs,
             session_by_message,
             facts_by_message,
@@ -203,6 +212,9 @@ impl<'a> Pages<'a> {
                 link(MAIL_ASSIST),
                 self.mail_runs.len()
             );
+        }
+        if !self.inbox_runs.is_empty() {
+            let _ = write!(body, "\n## {INBOX_RUNS} ({})\n\n- {}\n", self.inbox_runs.len(), link(INBOX_RUNS));
         }
         if !self.briefs.is_empty() {
             let _ = write!(body, "\n## {DEVELOPMENTS} ({})\n\n- {}\n", self.briefs.len(), link(DEVELOPMENTS));
@@ -379,6 +391,51 @@ impl<'a> Pages<'a> {
             let _ = writeln!(body, "- {}", self.disclosure_line(disclosure));
         }
         Some(page(DISCLOSURES.into(), format!("{DISCLOSURES}.md"), body))
+    }
+
+    fn inbox_runs_page(&self) -> Option<AuditPage> {
+        if self.inbox_runs.is_empty() {
+            return None;
+        }
+        let mut blocks = Vec::new();
+        for run in self.inbox_runs {
+            let mut block = format!(
+                "## Run {} · {} · started {} · {} · {}\n",
+                run.id,
+                run.origin.name(),
+                minute(run.started_at),
+                run.ended_at.map_or("not ended".into(), |at| format!("ended {}", minute(at))),
+                run.outcome.map_or("no outcome", |outcome| outcome.name()),
+            );
+            if run.older_not_read {
+                block.push_str("\nOlder mail was not read.\n");
+            }
+            if let Some(summary) = &run.summary {
+                let _ = write!(block, "\n{}\n", quote(summary));
+            }
+            let mails: Vec<&InboxRunMail> = self.inbox_mails.iter().filter(|m| m.run_id == run.id).collect();
+            if !mails.is_empty() {
+                block.push('\n');
+            }
+            for mail in mails {
+                let _ = writeln!(
+                    block,
+                    "- {} · thread {} · {} · {}",
+                    mail.mail_id,
+                    mail.thread_id,
+                    mail.state.name(),
+                    mail.closed_as.map_or("open".into(), |closed| {
+                        format!(
+                            "{}{}",
+                            closed.name(),
+                            mail.closed_at.map_or(String::new(), |at| format!(" {}", minute(at)))
+                        )
+                    })
+                );
+            }
+            blocks.push(block);
+        }
+        Some(page(INBOX_RUNS.into(), format!("{INBOX_RUNS}.md"), blocks.join("\n")))
     }
 
     fn mail_assist_page(&self) -> Option<AuditPage> {

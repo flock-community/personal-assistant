@@ -128,7 +128,7 @@ async fn the_mail_tab_and_the_calendar_answer_from_the_fixtures() {
     assert_eq!(inbox["messages"][0]["subject"], "Onboarding flow: feedback from the client");
     assert_eq!(
         inbox["messages"].as_array().unwrap().len(),
-        11,
+        12,
         "the two archived mails are not in the inbox"
     );
     let id = inbox["messages"][0]["id"].as_str().unwrap();

@@ -13,6 +13,7 @@ mod facts;
 mod fts;
 mod harness;
 mod mail_assist;
+mod mail_inbox_runs;
 mod migrations;
 mod modes;
 mod pages;
