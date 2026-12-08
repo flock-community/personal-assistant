@@ -5,6 +5,8 @@ import type {MailProposalAct} from './MailProposalAct';
 export type MailProposal = {
   "act": MailProposalAct,
   "reason": string,
+  "title": string | undefined,
+  "due": string | undefined,
 }
 export function validateMailProposal(obj: MailProposal): string[] {
   return [] as string[];

@@ -1580,6 +1580,18 @@ impl TaskService {
             .or_else(|| tasks.iter().find_map(|t| t.link.as_ref()))
             .or_else(|| subtasks.iter().find_map(|s| s.link.as_ref()))
             .map(|link| link.connector.clone());
+        // A Task a Mail Inbox Run made carries the mail's link as its description: the listing holds mail content as
+        // well (ADR 0048), and so its Tasks ask for an Approval (ADR 0065).
+        let from = match from {
+            None => {
+                let made = self.ports.mail_inbox_runs.acts()?;
+                tasks
+                    .iter()
+                    .any(|t| made.iter().any(|a| a.task_id == t.id))
+                    .then(|| super::mail::CONNECTOR.to_string())
+            }
+            from => from,
+        };
         let name_of = |connector: &str| self.name_of(connector);
         let mut links = Vec::new();
         let mut task_lines = |listed: &mut String, task: &Task, indent: &str| {

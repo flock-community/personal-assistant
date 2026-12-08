@@ -339,7 +339,7 @@ What the latest Mail Inbox Run leaves for the user on the Mail tab: one short su
 _Avoid_: Digest, brief, executive summary, Latest developments
 
 **Proposal**:
-What the assistant suggests for one mail in a Mail Inbox Run Report: Archive, or Keep, which is any other act. For spam or phishing it is Archive with no reason. The user applies Archive with its button, which asks its own Approval, and can undo it; Keep and Skip mark the row and change nothing in Gmail. A Proposal is not a reply.
+What the assistant suggests for one mail in a Mail Inbox Run Report: Archive, a Task with a title and a due day, a Waiting-for, or Keep, which is any other act. A mail can have several. A Waiting-for is a Task "Waiting for <who>", due 3 working days ahead, for a mail whose thread the user answered last. For spam or phishing it is Archive with no reason. The user ticks the ones to keep, changes a Task's title and day, and presses Apply: each Task is local and asks no Approval, and Archive asks its own, after the Tasks. Undo all removes the Tasks and brings the mail back to the inbox. Keep and Skip mark the row and change nothing in Gmail. A Proposal is not a reply.
 _Avoid_: Suggestion, recommendation, action, triage
 
 ### Projects and tasks

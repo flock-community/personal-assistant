@@ -3,13 +3,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Datelike, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Days, FixedOffset, NaiveDate, TimeZone, Utc};
 use chrono_tz::Tz;
 use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
     InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistKind, MailProposal,
-    MailRunOutcome, ProposedAct, mail_run_summary_prompt,
+    MailRunOutcome, ProposedAct, add_working_days, mail_run_summary_prompt, sender_name, task_title,
 };
 use pa_domain::model::ApprovalId;
 use serde_json::json;
@@ -33,6 +33,17 @@ const KEEP_RUNS: usize = 30;
 
 /// The Gmail tool that applies the label "Assistant" (ADR 0075).
 const LABEL_TOOL: &str = "label_assistant";
+
+/// How many pages of the Sent folder a run reads for Waiting-for: the newest 25 mails each.
+// shortcut: a reply older than the newest 100 sent mails is not seen; read more pages if that misses replies.
+const SENT_PAGES: usize = 4;
+
+/// Working days from the report to the due day of a Waiting-for Task.
+const WAITING_DAYS: u32 = 3;
+
+/// The inbox ids, newest first; whether the inbox holds more mails than the listing reaches; the date of the newest
+/// inbox mail of each thread.
+type Inbox = (Vec<String>, bool, HashMap<String, DateTime<FixedOffset>>);
 
 /// Sender, subject and date of a mail, as a row shows them.
 type Texts = (String, String, String);
@@ -75,6 +86,8 @@ struct Started {
     _running: Running,
     run_id: i64,
     batch: Vec<String>,
+    /// The date of the newest inbox mail of each thread: a Sent mail older than it is not the last of its thread.
+    inbox_newest: HashMap<String, DateTime<FixedOffset>>,
 }
 
 /// The latest instant at or before `now` at which one of `hours` (0 to 23, in `zone`) began, today or yesterday.
@@ -181,17 +194,43 @@ impl MailInboxRunService {
     }
 
     /// The inbox ids, newest first, and whether the inbox holds more mails than the listing reaches.
-    async fn inbox(&self) -> Result<(Vec<String>, bool), ()> {
+    async fn inbox(&self) -> Result<Inbox, ()> {
         let (mut ids, mut after, mut capped) = (Vec::new(), None::<String>, false);
+        let mut newest: HashMap<String, DateTime<FixedOffset>> = HashMap::new();
         loop {
             let page = self.mail.search("", after.as_deref()).await.map_err(drop)?;
-            ids.extend(page.messages.into_iter().map(|m| m.id));
+            for hit in page.messages {
+                if let Ok(date) = DateTime::parse_from_rfc2822(&hit.date) {
+                    let at = newest.entry(hit.thread_id).or_insert(date);
+                    *at = (*at).max(date);
+                }
+                ids.push(hit.id);
+            }
             capped |= page.capped;
             match page.next {
                 Some(next) => after = Some(next),
-                None => return Ok((ids, capped)),
+                None => return Ok((ids, capped, newest)),
             }
         }
+    }
+
+    /// The date of the newest mail the user sent in each thread, from the Sent folder. A search that fails leaves the
+    /// map short: no Waiting-for is proposed, and the run goes on.
+    async fn sent_threads(&self) -> HashMap<String, DateTime<FixedOffset>> {
+        let (mut latest, mut after) = (HashMap::new(), None::<String>);
+        for _ in 0..SENT_PAGES {
+            let Ok(page) = self.mail.search("in:sent", after.as_deref()).await else { break };
+            for sent in page.messages {
+                let Ok(date) = DateTime::parse_from_rfc2822(&sent.date) else { continue };
+                let newest: &mut DateTime<FixedOffset> = latest.entry(sent.thread_id).or_insert(date);
+                *newest = (*newest).max(date);
+            }
+            match page.next {
+                Some(next) => after = Some(next),
+                None => break,
+            }
+        }
+        latest
     }
 
     /// The outcome that ends the run when `error` is not a failure of this mail. A model that does not answer ends
@@ -280,7 +319,9 @@ impl MailInboxRunService {
         if *self.turns.borrow() > 0 {
             return Ok(Err(RunRefusal::Turn));
         }
-        let Ok((inbox, older_not_read)) = self.inbox().await else { return Ok(Err(RunRefusal::Mailbox)) };
+        let Ok((inbox, older_not_read, inbox_newest)) = self.inbox().await else {
+            return Ok(Err(RunRefusal::Mailbox));
+        };
         // The report holds at most max_mails open rows: the run only tops it up. A row whose mail is not in the
         // listing may still be in the inbox, further back than the listing reaches: Gmail says.
         let max = settings.mail_inbox_run.max_mails as usize;
@@ -316,7 +357,7 @@ impl MailInboxRunService {
             return Ok(Ok(None));
         }
         let run_id = self.store.start(origin, self.clock.now(), older_not_read)?;
-        Ok(Ok(Some(Started { _running: running, run_id, batch })))
+        Ok(Ok(Some(Started { _running: running, run_id, batch, inbox_newest })))
     }
 
     /// Runs the batch and ends the run row. A database failure ends the run as failed.
@@ -331,8 +372,9 @@ impl MailInboxRunService {
     }
 
     async fn go(&self, started: Started) -> Result<(), StoreError> {
-        let Started { run_id, batch, .. } = started;
+        let Started { run_id, batch, inbox_newest, .. } = started;
         let mut turns = self.turns.clone();
+        let sent = self.sent_threads().await;
         let (mut outcome, mut summaries, mut position) = (MailRunOutcome::Done, Vec::new(), 0);
         for id in batch {
             if *turns.borrow() > 0 || self.stopping.load(Ordering::SeqCst) {
@@ -359,6 +401,13 @@ impl MailInboxRunService {
                     Some(Step::Taken(state, summary)) => {
                         position += 1;
                         summaries.extend(summary);
+                        // shortcut: only the user's newest mail of the thread is seen, not a later mail of the other side
+                        // that is no longer in the inbox; the Proposal is only a hint the user can leave.
+                        let waiting_for = state == InboxRowState::Proposed
+                            && DateTime::parse_from_rfc2822(&texts.2).is_ok_and(|date| {
+                                let newest = inbox_newest.get(&thread_id).map_or(date, |n| (*n).max(date));
+                                sent.get(&thread_id).is_some_and(|last| *last > newest)
+                            });
                         self.texts.lock().unwrap().insert(id.clone(), texts);
                         self.store.add_mail(&InboxRunMail {
                             mail_id: id.clone(),
@@ -366,6 +415,7 @@ impl MailInboxRunService {
                             thread_id,
                             position,
                             state,
+                            waiting_for,
                             closed_as: None,
                             closed_at: None,
                         })?;
@@ -416,20 +466,58 @@ impl MailInboxRunService {
         }
     }
 
-    /// The Proposal the report shows for a mail that has one: Archive for spam or phishing, without a reason, else
-    /// the stored act with Archive as itself and any other act as Keep (PER-183 and PER-186 give them their own).
-    fn proposal_of(&self, mail_id: &str, spam: bool) -> Result<Option<MailProposal>, StoreError> {
-        if spam {
-            return Ok(Some(MailProposal { act: ProposedAct::Archive, reason: String::new() }));
+    /// The Proposals the report shows for a mail that has them (ADR 0076). Spam or phishing: Archive, without a reason.
+    /// Else by the stored act: `archive` is Archive; `task` is a Task and Archive; any other act is Keep (PER-186
+    /// gives `reply` its own). A mail the user already answered also gets Waiting-for first, and it takes the place
+    /// of Keep with Archive.
+    fn proposals_of(
+        &self,
+        mail: &InboxRunMail,
+        spam: bool,
+        from: &str,
+        subject: &str,
+    ) -> Result<Vec<MailProposal>, StoreError> {
+        let today = self.clock.now().with_timezone(&self.settings.get().place.zone).date_naive();
+        // A day in the past, or more than a year ahead, is a misreading of the mail: the Task has none.
+        let sane = |day: Option<NaiveDate>| day.filter(|d| *d >= today && *d <= today + Days::new(366));
+        let archive = |reason: String| MailProposal::new(ProposedAct::Archive, reason);
+        let mut proposals = if spam {
+            vec![archive(String::new())]
+        } else {
+            match self
+                .assist_store
+                .find(&mail.mail_id, MailAssistKind::Triage)?
+                .and_then(|row| parse_proposal(&row.body))
+            {
+                None => Vec::new(),
+                Some(p) => match p.act {
+                    ProposedAct::Archive => vec![archive(p.reason)],
+                    ProposedAct::Task => vec![
+                        MailProposal {
+                            title: p.title.or_else(|| task_title(subject)),
+                            due: sane(p.due),
+                            ..p
+                        },
+                        archive(String::new()),
+                    ],
+                    _ => vec![MailProposal::new(ProposedAct::Keep, p.reason)],
+                },
+            }
+        };
+        if mail.waiting_for && !spam {
+            if proposals.iter().all(|p| p.act == ProposedAct::Keep) {
+                proposals = vec![archive(String::new())];
+            }
+            proposals.insert(
+                0,
+                MailProposal {
+                    title: task_title(&format!("Waiting for {}", sender_name(from))),
+                    due: Some(add_working_days(today, WAITING_DAYS)),
+                    ..MailProposal::new(ProposedAct::WaitingFor, "You wrote the last message of this thread.")
+                },
+            );
         }
-        let stored = self
-            .assist_store
-            .find(mail_id, MailAssistKind::Triage)?
-            .and_then(|row| parse_proposal(&row.body));
-        Ok(stored.map(|p| MailProposal {
-            act: if p.act == ProposedAct::Archive { ProposedAct::Archive } else { ProposedAct::Keep },
-            reason: p.reason,
-        }))
+        Ok(proposals)
     }
 }
 
@@ -490,6 +578,7 @@ impl MailInboxRuns for MailInboxRunService {
         };
         let mut rows = Vec::new();
         let mut shown = HashMap::new();
+        let acts = self.store.acts()?;
         // shortcut: one Gmail read after another, the rows of the latest run and the open rows of earlier ones; read
         // them at the same time if the report is slow.
         for mail in self.store.mails()? {
@@ -537,11 +626,13 @@ impl MailInboxRuns for MailInboxRunService {
                 }
                 _ => None,
             };
-            let proposal = if mail.state == InboxRowState::Proposed {
-                self.proposal_of(&mail.mail_id, spam)?
+            let proposals = if mail.state == InboxRowState::Proposed {
+                let (from, subject, _) = texts.clone().unwrap_or_default();
+                self.proposals_of(&mail, spam, &from, &subject)?
             } else {
-                None
+                Vec::new()
             };
+            let done = acts.iter().filter(|a| a.mail_id == mail.mail_id).map(|a| a.act).collect();
             let found = texts.is_some();
             let (from, subject, date) = texts.clone().unwrap_or_default();
             if let Some(texts) = texts {
@@ -555,7 +646,8 @@ impl MailInboxRuns for MailInboxRunService {
                 date,
                 found,
                 state: mail.state,
-                proposal,
+                proposals,
+                applied: done,
                 spam,
                 failure,
                 closed_as: mail.closed_as,

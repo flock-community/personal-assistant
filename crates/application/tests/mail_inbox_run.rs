@@ -147,7 +147,7 @@ async fn an_instructing_mail_gets_no_proposal_and_its_text_reaches_no_later_prom
     let report = report(&services).await;
     assert_eq!(row_ids(&report), ["m3", "m2", "m1"]);
     assert_eq!(report.rows[0].state, InboxRowState::Instructing);
-    assert!(report.rows[0].proposal.is_none());
+    assert!(report.rows[0].proposals.is_empty());
     assert_eq!(report.rows[1].state, InboxRowState::Proposed);
     assert!(fakes.store.find("m3", MailAssistKind::Triage).unwrap().is_none());
     assert!(fakes.store.find("m3", MailAssistKind::Summary).unwrap().is_none());
@@ -196,7 +196,7 @@ async fn a_mail_too_long_for_the_model_has_no_verdict_and_the_report_says_why() 
     let report = report(&services).await;
     assert_eq!(report.rows[0].state, InboxRowState::NoVerdict);
     assert_eq!(report.rows[0].failure, Some(MailFailureCause::NoRoom));
-    assert!(report.rows[0].proposal.is_none());
+    assert!(report.rows[0].proposals.is_empty());
     assert!(fakes.store.find("m1", MailAssistKind::Triage).unwrap().is_none());
 }
 
@@ -223,7 +223,7 @@ async fn a_proposal_that_cannot_be_made_is_its_own_state_and_never_shows_a_summa
     let report = report(&services).await;
     assert_eq!(report.rows[0].state, InboxRowState::NoProposal);
     assert_eq!(report.rows[0].failure, None);
-    assert!(report.rows[0].proposal.is_none());
+    assert!(report.rows[0].proposals.is_empty());
 }
 
 #[tokio::test]
@@ -249,7 +249,7 @@ async fn a_spam_mail_gets_archive_without_a_reason_and_no_other_model_call() {
     run(&services).await;
 
     let report = report(&services).await;
-    let proposal = report.rows[0].proposal.clone().expect("a Proposal");
+    let proposal = report.rows[0].proposals[0].clone();
     assert_eq!((proposal.act, proposal.reason.as_str()), (ProposedAct::Archive, ""));
     assert!(report.rows[0].spam);
     assert_eq!(fakes.model.mail_prompts.lock().unwrap().len(), 1);
@@ -260,12 +260,8 @@ async fn a_spam_mail_gets_archive_without_a_reason_and_no_other_model_call() {
 #[tokio::test]
 async fn a_proposal_to_reply_is_shown_as_keep_with_the_models_reason() {
     let fakes = Fakes::new().with_gmail_mails(2);
-    fakes
-        .model
-        .proposal(Ok(pa_domain::mail::MailProposal { act: ProposedAct::Reply, reason: "Anna asks.".into() }));
-    fakes
-        .model
-        .proposal(Ok(pa_domain::mail::MailProposal { act: ProposedAct::Archive, reason: "Old.".into() }));
+    fakes.model.proposal(Ok(pa_domain::mail::MailProposal::new(ProposedAct::Reply, "Anna asks.")));
+    fakes.model.proposal(Ok(pa_domain::mail::MailProposal::new(ProposedAct::Archive, "Old.")));
     let services = services_with(&fakes, &[]).await;
 
     run(&services).await;
@@ -274,7 +270,10 @@ async fn a_proposal_to_reply_is_shown_as_keep_with_the_models_reason() {
     let acts: Vec<(ProposedAct, &str)> = report
         .rows
         .iter()
-        .map(|r| r.proposal.as_ref().map(|p| (p.act, p.reason.as_str())).unwrap())
+        .map(|r| {
+            let p = &r.proposals[0];
+            (p.act, p.reason.as_str())
+        })
         .collect();
     assert_eq!(acts, [(ProposedAct::Keep, "Anna asks."), (ProposedAct::Archive, "Old.")]);
     assert!(report.rows.iter().all(|r| !r.spam));

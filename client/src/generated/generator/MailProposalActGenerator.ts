@@ -4,6 +4,6 @@ import type {MailProposalAct} from '../model/MailProposalAct';
 
 export namespace MailProposalActGenerator {
   export function generate(generator: Wirespec.Generator, path: string[]): MailProposalAct {
-    return generator.generate([...path, ...['value']], { kind: 'enum', values: ['ARCHIVE', 'REPLY', 'TASK', 'KEEP'], annotations: [] as Record<string, any>[], type: "MailProposalAct" });
+    return generator.generate([...path, ...['value']], { kind: 'enum', values: ['ARCHIVE', 'REPLY', 'TASK', 'KEEP', 'WAITING_FOR'], annotations: [] as Record<string, any>[], type: "MailProposalAct" });
   }
 }

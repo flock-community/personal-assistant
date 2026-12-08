@@ -8,6 +8,7 @@ pub enum MailProposalAct {
     REPLY,
     TASK,
     KEEP,
+    WAITINGFOR,
 }
 impl Enum for MailProposalAct {
     fn label(&self) -> &str {
@@ -16,6 +17,7 @@ impl Enum for MailProposalAct {
             MailProposalAct::REPLY => "REPLY",
             MailProposalAct::TASK => "TASK",
             MailProposalAct::KEEP => "KEEP",
+            MailProposalAct::WAITINGFOR => "WAITING_FOR",
         }
     }
     fn from_label(s: &str) -> Option<Self> {
@@ -24,6 +26,7 @@ impl Enum for MailProposalAct {
             "REPLY" => Some(MailProposalAct::REPLY),
             "TASK" => Some(MailProposalAct::TASK),
             "KEEP" => Some(MailProposalAct::KEEP),
+            "WAITING_FOR" => Some(MailProposalAct::WAITINGFOR),
             _ => None,
         }
     }

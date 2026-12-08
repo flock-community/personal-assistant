@@ -3,8 +3,10 @@ use std::collections::HashSet;
 use chrono::{DateTime, Utc};
 use pa_application::port::outbound::{MailInboxRunStore, StoreError};
 use pa_domain::mail::{
-    InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin, MailRunOutcome,
+    AppliedAct, InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin, MailRunOutcome,
+    ProposedAct,
 };
+use pa_domain::model::TaskId;
 use rusqlite::types::Type;
 use rusqlite::{OptionalExtension, Row, params};
 
@@ -12,7 +14,7 @@ use super::SqliteStore;
 use super::codec::{decode_instant, encode_instant};
 
 const RUN_COLUMNS: &str = "id, origin, started_at, ended_at, outcome, summary, older_not_read";
-const MAIL_COLUMNS: &str = "mail_id, run_id, thread_id, position, state, closed_as, closed_at";
+const MAIL_COLUMNS: &str = "mail_id, run_id, thread_id, position, state, closed_as, closed_at, waiting_for";
 
 fn invalid(column: usize, name: &str) -> rusqlite::Error {
     rusqlite::Error::InvalidColumnType(column, name.into(), Type::Text)
@@ -47,6 +49,18 @@ fn to_mail(row: &Row<'_>) -> rusqlite::Result<InboxRunMail> {
             .map(|c| InboxRowClosed::from_name(&c).ok_or_else(|| invalid(5, "closed_as")))
             .transpose()?,
         closed_at: row.get::<_, Option<i64>>(6)?.map(decode_instant),
+        waiting_for: row.get(7)?,
+    })
+}
+
+fn to_act(row: &Row<'_>) -> rusqlite::Result<AppliedAct> {
+    let act: String = row.get(1)?;
+    let task: String = row.get(2)?;
+    Ok(AppliedAct {
+        mail_id: row.get(0)?,
+        act: ProposedAct::from_name(&act).ok_or_else(|| invalid(1, "act"))?,
+        task_id: TaskId(task.parse().map_err(|_| invalid(2, "task_id"))?),
+        applied_at: decode_instant(row.get(3)?),
     })
 }
 
@@ -86,7 +100,7 @@ impl MailInboxRunStore for SqliteStore {
         self.with(|c| {
             c.execute(
                 &format!(
-                    "INSERT OR IGNORE INTO mail_inbox_run_mails ({MAIL_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+                    "INSERT OR IGNORE INTO mail_inbox_run_mails ({MAIL_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"
                 ),
                 params![
                     mail.mail_id,
@@ -95,7 +109,8 @@ impl MailInboxRunStore for SqliteStore {
                     mail.position,
                     mail.state.name(),
                     mail.closed_as.map(InboxRowClosed::name),
-                    mail.closed_at.map(encode_instant)
+                    mail.closed_at.map(encode_instant),
+                    mail.waiting_for
                 ],
             )
         })
@@ -161,10 +176,10 @@ impl MailInboxRunStore for SqliteStore {
         self.with(|c| {
             let changed = match closed {
                 Some(closed) => {
-                    // Keep and Skip never overwrite an archive; only Undo does.
+                    // Keep and Skip never overwrite an archive or an apply; only Undo does.
                     c.execute(
                         "UPDATE mail_inbox_run_mails SET closed_as = ?2, closed_at = ?3 WHERE mail_id = ?1
-                         AND (?2 = 'archived' OR closed_as IS NULL OR closed_as != 'archived')
+                         AND (?2 = 'archived' OR closed_as IS NULL OR closed_as NOT IN ('archived', 'applied'))
                          AND (?2 != 'gone' OR closed_as IS NULL)",
                         params![mail_id, closed.name(), encode_instant(at)],
                     )?;
@@ -177,7 +192,7 @@ impl MailInboxRunStore for SqliteStore {
                 None => {
                     c.execute(
                         "UPDATE mail_inbox_run_mails SET closed_as = NULL, closed_at = NULL
-                         WHERE mail_id = ?1 AND closed_as = 'archived'",
+                         WHERE mail_id = ?1 AND closed_as IN ('archived', 'applied')",
                         [mail_id],
                     )?;
                     c.query_row(
@@ -189,5 +204,38 @@ impl MailInboxRunStore for SqliteStore {
             };
             Ok(changed > 0)
         })
+    }
+
+    fn add_act(&self, act: &AppliedAct) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO mail_inbox_run_acts (mail_id, act, task_id, applied_at) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    act.mail_id,
+                    act.act.name(),
+                    act.task_id.0.to_string(),
+                    encode_instant(act.applied_at)
+                ],
+            )
+        })
+        .map(drop)
+    }
+
+    fn acts(&self) -> Result<Vec<AppliedAct>, StoreError> {
+        self.with(|c| {
+            c.prepare("SELECT mail_id, act, task_id, applied_at FROM mail_inbox_run_acts ORDER BY id")?
+                .query_map([], to_act)?
+                .collect()
+        })
+    }
+
+    fn remove_act(&self, mail_id: &str, task_id: TaskId) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "DELETE FROM mail_inbox_run_acts WHERE mail_id = ?1 AND task_id = ?2",
+                params![mail_id, task_id.0.to_string()],
+            )
+        })
+        .map(drop)
     }
 }

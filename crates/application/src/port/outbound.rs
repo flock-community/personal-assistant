@@ -17,7 +17,7 @@ use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{
-    InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistEntry, MailAssistFailure,
+    AppliedAct, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistEntry, MailAssistFailure,
     MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt, MailProposal, MailRunOutcome, MailVerdict,
     VerdictReply,
 };
@@ -793,14 +793,23 @@ pub trait MailInboxRunStore: Send + Sync {
     /// Deletes the summary of every run but the newest `keep`. A row stays: its mail id is how the mail stays taken.
     fn trim_runs(&self, keep: usize) -> Result<(), StoreError>;
 
-    /// Sets what the user did with the mail's row. With None it clears the mark only when it is `Archived`: Undo
-    /// after Archive. Returns whether the mail is in a run.
+    /// Sets what the user did with the mail's row. With None it clears the mark only when it is `Archived` or
+    /// `Applied`: Undo after Archive, and Undo all. Returns whether the mail is in a run.
     fn close(
         &self,
         mail_id: &str,
         closed: Option<InboxRowClosed>,
         at: DateTime<Utc>,
     ) -> Result<bool, StoreError>;
+
+    /// Records a Task an Apply made for the mail.
+    fn add_act(&self, act: &AppliedAct) -> Result<(), StoreError>;
+
+    /// The applied acts of every mail, oldest first.
+    fn acts(&self) -> Result<Vec<AppliedAct>, StoreError>;
+
+    /// Forgets the applied act that made the Task, after the Task was removed.
+    fn remove_act(&self, mail_id: &str, task_id: TaskId) -> Result<(), StoreError>;
 }
 
 /// The Rounds that ran and the Watermark of each source (ADR 0040).

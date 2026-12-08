@@ -179,7 +179,16 @@ export function useMailActs(
 }
 
 /** The buttons of the acts, the Approval in place, and the result, announced. `onNext` is absent when no mail follows. */
-export function MailActsPanel({ acts, onNext }: { acts: MailActsView; onNext?: () => void }) {
+export function MailActsPanel({
+  acts,
+  onNext,
+  hideArchive,
+}: {
+  acts: MailActsView;
+  onNext?: () => void;
+  /** The row has an Archive checkbox of its own: the button would show Archive twice. */
+  hideArchive?: boolean;
+}) {
   const { inInbox, archived, archivedHere, state } = acts;
   const busy = state.kind === "busy" || state.kind === "asking";
   const button = (label: string, onClick: () => void) => (
@@ -196,7 +205,7 @@ export function MailActsPanel({ acts, onNext }: { acts: MailActsView; onNext?: (
   return (
     <div ref={acts.panelRef} tabIndex={-1} role="group" aria-label="Mail actions" className="flex flex-col gap-3">
       <div className="flex flex-wrap gap-2">
-        {inInbox && button("Archive", acts.archive)}
+        {inInbox && !hideArchive && button("Archive", acts.archive)}
         {!inInbox && archivedHere && button("Undo", acts.unarchive)}
         {!inInbox && !archivedHere && archived && button("Move to inbox", acts.unarchive)}
         {archivedHere && onNext && button("Next mail", onNext)}

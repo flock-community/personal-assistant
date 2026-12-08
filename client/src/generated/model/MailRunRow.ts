@@ -2,6 +2,7 @@
 import type {Wirespec} from '../Wirespec';
 import type {MailRunRowState} from './MailRunRowState';
 import type {MailProposal} from './MailProposal';
+import type {MailProposalAct} from './MailProposalAct';
 import type {MailAssistFailureCause} from './MailAssistFailureCause';
 import type {MailRunRowClosed} from './MailRunRowClosed';
 import {validateMailProposal} from './MailProposal'
@@ -14,11 +15,12 @@ export type MailRunRow = {
   "date": string,
   "found": boolean,
   "state": MailRunRowState,
-  "proposal": MailProposal | undefined,
+  "proposals": MailProposal[],
+  "applied": MailProposalAct[],
   "spam": boolean,
   "failure": MailAssistFailureCause | undefined,
   "closed": MailRunRowClosed | undefined,
 }
 export function validateMailRunRow(obj: MailRunRow): string[] {
-  return obj.proposal != null ? validateMailProposal(obj.proposal).map(e => `proposal.${e}`) : [] as string[];
+  return obj.proposals.flatMap((el, i) => validateMailProposal(el).map(e => `proposals[${i}].${e}`));
 }

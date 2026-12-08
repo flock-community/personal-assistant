@@ -1476,6 +1476,8 @@ export function App() {
       onRun: () => mailCall(() => transportRef.current.runMailInbox()),
       onClose: (id, closed) =>
         mailCall(() => transportRef.current.closeMailRunRow(id, closed)),
+      onApply: (id, tasks) => mailCall(() => transportRef.current.applyMailRunRow(id, tasks)),
+      onUndo: (id) => mailCall(() => transportRef.current.undoMailRunRow(id)),
     }),
     [mailCall],
   );

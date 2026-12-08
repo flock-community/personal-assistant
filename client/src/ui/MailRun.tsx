@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { BackendRejected, type ApprovalChoice, type MailActOutcome, type MailRunReport, type MailRunRow } from "../capture/port";
+import {
+  BackendRejected,
+  type ApprovalChoice,
+  type MailActOutcome,
+  type MailProposal,
+  type MailRunReport,
+  type MailRunRow,
+  type MailRunTask,
+} from "../capture/port";
 import { useAssistantName } from "./assistantName";
 import { BusyButton } from "./MailAssist";
 import { MailActsPanel, useMailActs, type MailAct } from "./MailActs";
@@ -15,6 +23,10 @@ export interface MailRunActions {
   onRun: () => Promise<MailRunReport>;
   /** Marks a row as kept or skipped. Nothing reaches Gmail. */
   onClose: (id: string, closed: "KEPT" | "SKIPPED") => Promise<MailRunReport>;
+  /** Makes a local Task for each of `tasks`: no Approval. Archive is sent apart by the row (ADR 0076). */
+  onApply: (id: string, tasks: MailRunTask[]) => Promise<MailRunReport>;
+  /** Removes the Tasks Apply made for the mail. */
+  onUndo: (id: string) => Promise<MailRunReport>;
 }
 
 /** Why a run did not start, in words. */
@@ -56,6 +68,27 @@ export function outcomeNote(report: Pick<MailRunReport, "endedAt" | "outcome" | 
   }
 }
 
+/** Why Apply made no Task, in words. The backend removes the Tasks it made before the failure. */
+export function applyRefusal(error: unknown): string {
+  switch (error instanceof BackendRejected ? error.code : undefined) {
+    case "invalid-fields":
+      return "The Tasks were not made. Check the titles and the due days.";
+    case "mail-run-apply-refused":
+      return "This mail was applied or closed already. The list shows its state now.";
+    case "mail-run-not-found":
+      return "This mail is no longer in the report.";
+    default:
+      return "The Tasks were not made, and none was kept. Try again.";
+  }
+}
+
+/** Why Undo all removed no more Tasks, in words. */
+export function undoRefusal(error: unknown): string {
+  return error instanceof BackendRejected && error.code === "mail-run-undo-archived"
+    ? "A Task is in an archived Project. Bring the Project back, then Undo all."
+    : "The Tasks were not removed. Try again.";
+}
+
 const NO_VERDICT_CAUSE = {
   MAILBOX: "Gmail did not answer.",
   MODEL: "The model did not answer with a usable result.",
@@ -73,16 +106,40 @@ export function ProposalLine({ row, assistant }: { row: MailRunRow; assistant: s
     );
   }
   if (row.state === "NO_PROPOSAL") return <p className="m-0 text-sm text-muted">No Proposal could be made.</p>;
-  if (!row.proposal) return null;
+  // A Task and a Waiting-for are the form of their own (TaskProposals): ticked, edited and applied there.
+  // A row with Tasks offers its Archive as the checkbox of that form.
+  const withTasks = row.proposals.some((p) => p.act === "TASK" || p.act === "WAITING_FOR");
+  const shown = row.proposals.filter((p) => p.act !== "TASK" && p.act !== "WAITING_FOR" && !(withTasks && p.act === "ARCHIVE"));
   return (
-    <p className="m-0 text-sm text-ink">
-      <span className="hud-label">Proposal</span> {row.proposal.act === "ARCHIVE" ? "Archive" : "Keep"}
-      {row.proposal.reason && <span className="text-muted"> · {row.proposal.reason}</span>}
-    </p>
+    <>
+      {shown.map((p) => (
+        <p key={p.act} className="m-0 text-sm text-ink">
+          <span className="hud-label">Proposal</span> {p.act === "ARCHIVE" ? "Archive" : "Keep"}
+          {p.reason && <span className="text-muted"> · {p.reason}</span>}
+        </p>
+      ))}
+    </>
   );
 }
 
-const CLOSED_LABEL = { ARCHIVED: "Archived", KEPT: "Kept", SKIPPED: "Skipped", GONE: "Gone" } as const;
+const CLOSED_LABEL = { ARCHIVED: "Archived", KEPT: "Kept", SKIPPED: "Skipped", APPLIED: "Applied", GONE: "Gone" } as const;
+
+const TASK_LABEL = { TASK: "Task", WAITING_FOR: "Waiting for" } as const;
+
+/** One Task of a Proposal, as the user edits it before Apply. */
+interface TaskEdit {
+  act: "TASK" | "WAITING_FOR";
+  on: boolean;
+  title: string;
+  due: string;
+  reason: string;
+}
+
+function taskEdits(row: MailRunRow): TaskEdit[] {
+  return row.proposals
+    .filter((p): p is MailProposal & { act: "TASK" | "WAITING_FOR" } => p.act === "TASK" || p.act === "WAITING_FOR")
+    .map((p) => ({ act: p.act, on: true, title: p.title ?? row.subject, due: p.due ?? "", reason: p.reason }));
+}
 
 /** What a row offers to the keys of the view; each render of a row sets it again. */
 interface RowKeys {
@@ -102,6 +159,9 @@ function RunRow({
   onActed,
   onClosed,
   onClose,
+  onApply,
+  onUndo,
+  onFocus,
 }: {
   row: MailRunRow;
   now: Date;
@@ -112,12 +172,87 @@ function RunRow({
   onActed: (id: string, act: MailAct) => void;
   onClosed: (id: string) => void;
   onClose: MailRunActions["onClose"];
+  onApply: MailRunActions["onApply"];
+  onUndo: MailRunActions["onUndo"];
+  onFocus: (id: string) => void;
 }) {
   const assistant = useAssistantName();
   const archived = row.closed === "ARCHIVED";
-  const acts = useMailActs(row.mailId, !archived, archived, onAct, (act) => onActed(row.mailId, act));
+  const applied = row.closed === "APPLIED";
+  const [undoing, setUndoing] = useState<"idle" | "busy" | "failed">("idle");
+  const [undoProblem, setUndoProblem] = useState("");
+  /** Undo all of an archived mail: the Task comes off once the unarchive, which asks its own Approval, went through. */
+  const undoAfterUnarchive = useRef(false);
+  const undoTasks = () => {
+    setUndoing("busy");
+    onUndo(row.mailId).then(
+      () => {
+        setUndoing("idle");
+        onFocus(row.mailId); // the row is open again: the keys act on it
+        rowRef.current?.focus(); // the Undo all button is gone, and the focus must not fall to the page
+      },
+      (error: unknown) => {
+        setUndoProblem(undoRefusal(error));
+        setUndoing("failed");
+      },
+    );
+  };
+  const acts = useMailActs(row.mailId, !archived, archived, onAct, (act) => {
+    onActed(row.mailId, act);
+    if (act === "unarchive" && undoAfterUnarchive.current) {
+      undoAfterUnarchive.current = false;
+      undoTasks();
+    }
+  });
+  // A denied or failed unarchive ends the wait: the Tasks stay.
+  useEffect(() => {
+    if (acts.state.kind === "done" || acts.state.kind === "failed") undoAfterUnarchive.current = false;
+  }, [acts.state.kind]);
+  const undoAll = () => {
+    if (undoing === "busy") return;
+    setArchivedWithApply(false);
+    if (!acts.inInbox && (archived || acts.archivedHere)) {
+      undoAfterUnarchive.current = true;
+      acts.unarchive();
+    } else undoTasks();
+  };
+  const rowRef = useRef<HTMLLIElement>(null);
+  const [edits, setEdits] = useState<TaskEdit[]>(() => taskEdits(row));
+  const [archiveOn, setArchiveOn] = useState(true);
+  const [applying, setApplying] = useState<"idle" | "busy" | "failed">("idle");
+  const [applyProblem, setApplyProblem] = useState("");
+  /** The archive was sent with the Tasks: if it is denied, the Tasks stay and the mail too. */
+  const [archivedWithApply, setArchivedWithApply] = useState(false);
   const [closing, setClosing] = useState<"idle" | "busy" | "failed">("idle");
   const open = row.closed === undefined;
+  const hasArchive = row.proposals.some((p) => p.act === "ARCHIVE");
+  const canApply = open && row.state === "PROPOSED" && edits.length > 0 && row.applied.length === 0;
+  const ticked = edits.filter((edit) => edit.on);
+  const archiveNow = hasArchive && archiveOn && acts.inInbox;
+  const blank = ticked.some((edit) => !edit.title.trim());
+  /** The Tasks first, then the archive, which asks its own Approval; a denied archive leaves the Tasks (ADR 0076). */
+  const applySet = async () => {
+    if (applying === "busy" || blank || (ticked.length === 0 && !archiveNow)) return;
+    setApplying("busy");
+    if (ticked.length > 0) {
+      try {
+        await onApply(
+          row.mailId,
+          ticked.map((edit) => ({ act: edit.act, title: edit.title.trim(), due: edit.due || undefined })),
+        );
+      } catch (error) {
+        setApplyProblem(applyRefusal(error));
+        setApplying("failed");
+        return;
+      }
+    }
+    setApplying("idle");
+    setApplyProblem("");
+    if (archiveNow) {
+      setArchivedWithApply(ticked.length > 0);
+      acts.archive();
+    } else onClosed(row.mailId); // the row is applied: the focus goes on to the next open row
+  };
   const sender = parseSender(row.from);
   const close = (closed: "KEPT" | "SKIPPED") => {
     if (closing === "busy") return;
@@ -131,14 +266,21 @@ function RunRow({
     );
   };
   const canKeep = open && row.state === "PROPOSED" && !row.spam;
+  // On a row with a ticked Task, e is Apply: the Archive of the row follows the Tasks, and never goes ahead of them.
+  const applyKey = canApply && ticked.length > 0; // applySet ignores a press while it is busy
   keys.set(row.mailId, {
-    archive: open && acts.inInbox && acts.state.kind === "idle" ? acts.archive : undefined,
+    archive: applyKey
+      ? () => void applySet()
+      : (open || applied) && acts.inInbox && acts.state.kind === "idle"
+        ? acts.archive
+        : undefined,
     keep: canKeep ? () => close("KEPT") : undefined,
     skip: open ? () => close("SKIPPED") : undefined,
     undo: acts.unarchive, // the toast offers it before the report shows the row archived
   });
   return (
     <li
+      ref={rowRef}
       tabIndex={-1}
       data-mail-id={row.mailId}
       aria-current={focused ? "true" : undefined}
@@ -156,10 +298,97 @@ function RunRow({
         </span>
       </button>
       <ProposalLine row={row} assistant={assistant} />
+      {canApply && (
+        <form
+          aria-label="Apply Proposals"
+          className="flex flex-col gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void applySet();
+          }}
+        >
+          {edits.map((edit, i) => {
+            const set = (change: Partial<TaskEdit>) =>
+              setEdits((all) => all.map((each, at) => (at === i ? { ...each, ...change } : each)));
+            return (
+              <div key={edit.act} className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-2 text-sm text-ink">
+                  <input type="checkbox" checked={edit.on} onChange={(event) => set({ on: event.target.checked })} />
+                  {TASK_LABEL[edit.act]}
+                </label>
+                <input
+                  aria-label={`${TASK_LABEL[edit.act]} title`}
+                  value={edit.title}
+                  onChange={(event) => set({ title: event.target.value })}
+                  aria-invalid={edit.on && !edit.title.trim() ? true : undefined}
+                  aria-describedby={edit.on && !edit.title.trim() ? `${row.mailId}-blank` : undefined}
+                  className="hud-input min-w-0 flex-1"
+                  autoComplete="off"
+                />
+                <input
+                  type="date"
+                  aria-label={`${TASK_LABEL[edit.act]} due day`}
+                  value={edit.due}
+                  onChange={(event) => set({ due: event.target.value })}
+                  className="hud-input"
+                />
+                {edit.reason && <span className="basis-full text-sm text-muted">{edit.reason}</span>}
+              </div>
+            );
+          })}
+          {blank && (
+            <p id={`${row.mailId}-blank`} className="m-0 text-sm text-danger">
+              Give each ticked Task a title.
+            </p>
+          )}
+          {hasArchive && acts.inInbox && (
+            <label className="flex items-center gap-2 text-sm text-ink">
+              <input type="checkbox" checked={archiveOn} onChange={(event) => setArchiveOn(event.target.checked)} />
+              Archive
+            </label>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="submit"
+              aria-disabled={applying === "busy" || blank || (ticked.length === 0 && !archiveNow) || undefined}
+              className="hud-button aria-disabled:cursor-default aria-disabled:opacity-40"
+            >
+              Apply
+            </button>
+            {archiveNow && <span className="text-sm text-muted">Archive asks its own Approval.</span>}
+          </div>
+          {applying === "failed" && (
+            <p role="alert" className="m-0 text-sm text-danger">
+              {applyProblem}
+            </p>
+          )}
+        </form>
+      )}
       {row.closed && <p className="hud-label m-0">{CLOSED_LABEL[row.closed]}</p>}
-      {(open || archived) && (
+      {row.applied.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="m-0 text-sm text-ink">
+            <span className="hud-label">Made</span> {row.applied.map((act) => (act === "WAITING_FOR" ? "Waiting for" : "Task")).join(", ")}
+          </p>
+          {/* Not while the Archive of the same Apply asks its Approval: the Tasks would go and the mail be archived. */}
+          {acts.state.kind !== "busy" && acts.state.kind !== "asking" && (
+            <BusyButton busy={undoing === "busy"} onClick={undoAll} className="hud-button">
+              Undo all
+            </BusyButton>
+          )}
+        </div>
+      )}
+      {archivedWithApply && acts.state.kind === "done" && !acts.archivedHere && (
+        <p role="status" className="m-0 text-sm text-ink">The Tasks were made. The mail stays in the inbox.</p>
+      )}
+      {undoing === "failed" && (
+        <p role="alert" className="m-0 text-sm text-danger">
+          {undoProblem}
+        </p>
+      )}
+      {(open || archived || applied) && (
         <div className="flex flex-wrap items-start gap-2">
-          <MailActsPanel acts={acts} />
+          <MailActsPanel acts={acts} hideArchive={canApply && hasArchive && acts.inInbox} />
           {open && (
             <>
               {canKeep && (
@@ -382,7 +611,7 @@ export function MailRun({
         </BusyButton>
       </div>
       <p aria-hidden="true" className="m-0 px-3 pt-2 font-mono text-[0.625rem] tracking-[0.14em] text-muted uppercase">
-        {RUN_KEYS.next} {RUN_KEYS.previous} move · {RUN_KEYS.archive} archive · {RUN_KEYS.keep} keep · {RUN_KEYS.skip} skip
+        {RUN_KEYS.next} {RUN_KEYS.previous} move · {RUN_KEYS.archive} archive (apply, on a row with Tasks) · {RUN_KEYS.keep} keep · {RUN_KEYS.skip} skip
       </p>
       <p role="status" className="m-0 px-3 pt-2 text-sm text-muted empty:absolute">
         {running ? "Reading your inbox. This can take a few minutes." : said}
@@ -444,6 +673,33 @@ export function MailRun({
                     return closedReport;
                   });
                 }}
+                onApply={(id, tasks) => {
+                  const request = ++reads.current;
+                  return latest.current.actions.onApply(id, tasks).then(
+                    (next) => {
+                      apply(request, next);
+                      return next;
+                    },
+                    (error: unknown) => {
+                      void read(); // the row may have changed under the user: show it as it is
+                      throw error;
+                    },
+                  );
+                }}
+                onUndo={(id) => {
+                  const request = ++reads.current;
+                  return latest.current.actions.onUndo(id).then(
+                    (next) => {
+                      apply(request, next);
+                      return next;
+                    },
+                    (error: unknown) => {
+                      void read(); // the backend may have removed some Tasks: show what is left
+                      throw error;
+                    },
+                  );
+                }}
+                onFocus={setFocusId}
               />
             ))}
           </ul>

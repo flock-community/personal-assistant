@@ -12,6 +12,7 @@ use pa_domain::connector::{ApprovalChoice, Disclosure, Link, PendingApproval, St
 use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{
     InboxRowClosed, InboxRowState, InboxRun, MailAssistFailure, MailFailureCause, MailProposal, MailVerdict,
+    ProposedAct,
 };
 use pa_domain::model::{
     ApprovalId, AttachmentId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation,
@@ -785,6 +786,8 @@ pub trait CalendarEvents: Send + Sync {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailSummary {
     pub id: String,
+    /// Empty when the Connector does not say.
+    pub thread_id: String,
     pub from: String,
     pub subject: String,
     pub date: String,
@@ -1018,8 +1021,11 @@ pub struct InboxRow {
     pub date: String,
     pub found: bool,
     pub state: InboxRowState,
-    /// Set for a `Proposed` row: Archive, or Keep for any other act. The reason is empty for spam or phishing.
-    pub proposal: Option<MailProposal>,
+    /// Set for a `Proposed` row, in the order the report offers them: Waiting-for, the Task, Archive, or Keep when
+    /// nothing else fits. The reason is empty for spam or phishing.
+    pub proposals: Vec<MailProposal>,
+    /// The acts the user applied from the report and not yet undone: the Tasks made (ADR 0076).
+    pub applied: Vec<ProposedAct>,
     /// The verdict flags the mail as spam or phishing: the row offers Archive only.
     pub spam: bool,
     /// Why a `NoVerdict` row has none, when a failure is stored.
@@ -1094,6 +1100,52 @@ pub trait MailInboxRuns: Send + Sync {
 
     /// Takes that standing Approval back. Labels already put on stay.
     fn label_off(&self) -> Result<(), StoreError>;
+}
+
+/// A Task to make from a Proposal of the report: the user's title and due day, after any change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProposedTask {
+    /// `Task` or `WaitingFor`.
+    pub act: ProposedAct,
+    pub title: String,
+    pub due: Option<chrono::NaiveDate>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApplyOutcome {
+    Applied,
+    /// The mail is in no run.
+    NotInRun,
+    /// The row has no Proposal to apply (it instructs the assistant, or no check passed), or its acts were applied
+    /// already: Undo all comes first. Also a row the user kept, skipped or that is gone.
+    Refused,
+    /// No Task, a blank title, or an act that makes no Task. Nothing was made.
+    Blank,
+    /// A Task could not be made. Those made before it are removed again and the row stays open.
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UndoOutcome {
+    Undone,
+    NotInRun,
+    /// A Task is in an archived Project, where it cannot be deleted: the user brings the Project back first. Those
+    /// removed before it stay removed; the others stay recorded.
+    ProjectArchived,
+    /// A Task could not be removed. Those removed stay removed; the others stay recorded for another try.
+    Failed,
+}
+
+/// Apply and Undo all of the Mail Inbox Run Report (ADR 0076): the Tasks of the Proposals the user ticked. Archive is
+/// not part of it: it is a button act of `MailActs` with its own Approval, and the client sends it after Apply.
+#[async_trait]
+pub trait MailRunActs: Send + Sync {
+    /// Makes one local Task for each of `tasks` in no Project, linked to the mail, and closes the row as applied
+    /// unless the mail was archived. Nothing is made unless every title is usable.
+    async fn apply(&self, mail_id: &str, tasks: &[ProposedTask]) -> Result<ApplyOutcome, StoreError>;
+
+    /// Removes every Task made for the mail, also one the user changed since, and opens an applied row again.
+    async fn undo(&self, mail_id: &str) -> Result<UndoOutcome, StoreError>;
 }
 
 /// Where the Vault in use comes from (ADR 0037): chosen in the client, or the configuration, or neither.

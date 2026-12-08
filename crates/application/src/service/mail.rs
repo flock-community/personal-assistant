@@ -89,6 +89,7 @@ impl Mail for MailService {
             .filter(|hit| hit.get("id").is_some_and(Value::is_string))
             .map(|hit| MailSummary {
                 id: text(hit, "id"),
+                thread_id: text(hit, "thread_id"),
                 from: text(hit, "from"),
                 subject: text(hit, "subject"),
                 date: text(hit, "date"),

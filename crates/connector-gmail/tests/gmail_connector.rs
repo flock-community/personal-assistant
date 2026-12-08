@@ -86,7 +86,8 @@ async fn search_messages_returns_id_from_subject_date_and_snippet_per_hit() {
     let hits = hits.as_array().unwrap();
     assert_eq!(hits.len(), 2);
     let first = &hits[0];
-    assert_eq!(keys(first), set(&["id", "from", "subject", "date", "snippet"]));
+    assert_eq!(keys(first), set(&["id", "thread_id", "from", "subject", "date", "snippet"]));
+    assert_eq!(first["thread_id"], "t-m-plain");
     assert_eq!(first["id"], "m-plain");
     assert_eq!(first["from"], "Fake Sender <fake.sender@example.invalid>");
     assert_eq!(first["subject"], "Invoice INV-0001");

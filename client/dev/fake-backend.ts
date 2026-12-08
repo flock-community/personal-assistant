@@ -85,6 +85,10 @@ export interface Store {
   nextApproval?: ApprovalTemplate | ApprovalTemplate[];
   /** Runs a task write the user allowed. Set by the dev server, which holds the fake Tasks. */
   applyTaskWrite?: (tool: string, args: string) => void;
+  /** The fake Tasks routes, for the Tasks Apply makes and Undo all removes. */
+  taskCall?: (method: string, url: string, body?: unknown) => { status: number; body?: unknown } | undefined;
+  /** The Task ids Apply made, by mail id. */
+  mailRunTasks?: Map<string, string[]>;
   approvals: Map<string, StoredApproval>;
   standing: StandingApproval[];
   disclosures: Disclosure[];
@@ -1242,13 +1246,23 @@ export const MAIL_RUN_DELAY_MS = 800;
  * m3 instructs the assistant, m2 gets Archive and m1 Keep. Nothing is sent to Gmail.
  */
 export function runMailInbox(store: Store): { status: 200; body: MailRunReport } {
-  const canned: { id: string; state: MailRunRow["state"]; proposal?: MailProposal }[] = [
-    { id: "m4", state: "PROPOSED", proposal: { act: "ARCHIVE", reason: "" } },
-    { id: "m3", state: "INSTRUCTING" },
-    { id: "m2", state: "PROPOSED", proposal: { act: "ARCHIVE", reason: "The appointment is booked." } },
-    { id: "m1", state: "PROPOSED", proposal: { act: "KEEP", reason: "Anna asks for an answer." } },
+  const proposal = (act: MailProposal["act"], reason: string, title?: string, due?: string): MailProposal => ({ act, reason, title, due });
+  const canned: { id: string; state: MailRunRow["state"]; proposals: MailProposal[] }[] = [
+    { id: "m4", state: "PROPOSED", proposals: [proposal("ARCHIVE", "")] },
+    { id: "m3", state: "INSTRUCTING", proposals: [] },
+    {
+      id: "m2",
+      state: "PROPOSED",
+      proposals: [
+        proposal("WAITING_FOR", "You wrote the last message of this thread.", "Waiting for Passport office", "2026-09-29"),
+        proposal("TASK", "The appointment needs your old passport.", "Bring the old passport to the appointment", "2026-10-01"),
+        proposal("ARCHIVE", ""),
+      ],
+    },
+    { id: "m1", state: "PROPOSED", proposals: [proposal("KEEP", "Anna asks for an answer.")] },
   ];
-  const rows: MailRunRow[] = canned.flatMap(({ id, state, proposal }) => {
+  store.mailRunTasks = new Map();
+  const rows: MailRunRow[] = canned.flatMap(({ id, state, proposals }) => {
     const mail = mailMessage(id, store);
     if (!mail?.inInbox) return [];
     return [
@@ -1260,7 +1274,8 @@ export function runMailInbox(store: Store): { status: 200; body: MailRunReport }
         date: mail.date,
         found: true,
         state,
-        proposal,
+        proposals,
+        applied: [],
         spam: id === "m4",
         failure: undefined,
         closed: undefined,
@@ -1299,6 +1314,42 @@ export function closeMailRunRow(
   const row = store.mailRun?.rows.find((r) => r.mailId === id);
   if (!store.mailRun || !row) return { status: 404, body: problem("mail-run-not-found") };
   row.closed = closed;
+  store.mailRun.open = store.mailRun.rows.filter((r) => !r.closed).length;
+  return { status: 200, body: mailRunView(store)! };
+}
+
+/** Apply: a Task for each of `tasks`, in the fake Tasks, and the row closed as applied unless the mail was archived. */
+export function applyMailRunRow(
+  store: Store,
+  id: string,
+  tasks: { act: string; title: string; due?: string }[],
+): { status: 200; body: MailRunReport } | { status: 400 | 404 | 409; body: Problem } {
+  const row = store.mailRun?.rows.find((r) => r.mailId === id);
+  if (!store.mailRun || !row) return { status: 404, body: problem("mail-run-not-found") };
+  if (row.state !== "PROPOSED" || row.applied.length > 0 || (row.closed && row.closed !== "ARCHIVED"))
+    return { status: 409, body: problem("mail-run-apply-refused") };
+  if (tasks.length === 0 || tasks.some((t) => !t.title.trim() || !["TASK", "WAITING_FOR"].includes(t.act)))
+    return { status: 400, body: problem("invalid-fields") };
+  const made: string[] = [];
+  for (const task of tasks) {
+    const created = store.taskCall?.("POST", "/tasks", { title: task.title.trim(), description: `#/mail/${id}`, due: task.due });
+    made.push((created?.body as { taskId: string }).taskId);
+  }
+  store.mailRunTasks?.set(id, made);
+  row.applied = tasks.map((t) => t.act as MailProposal["act"]);
+  if (!row.closed) row.closed = "APPLIED";
+  store.mailRun.open = store.mailRun.rows.filter((r) => !r.closed).length;
+  return { status: 200, body: mailRunView(store)! };
+}
+
+/** Undo all: removes the Tasks Apply made, and opens an applied row again. */
+export function undoMailRunRow(store: Store, id: string): { status: 200; body: MailRunReport } | { status: 404; body: Problem } {
+  const row = store.mailRun?.rows.find((r) => r.mailId === id);
+  if (!store.mailRun || !row) return { status: 404, body: problem("mail-run-not-found") };
+  for (const taskId of store.mailRunTasks?.get(id) ?? []) store.taskCall?.("DELETE", `/tasks/${taskId}`);
+  store.mailRunTasks?.delete(id);
+  row.applied = [];
+  if (row.closed === "APPLIED") row.closed = undefined;
   store.mailRun.open = store.mailRun.rows.filter((r) => !r.closed).length;
   return { status: 200, body: mailRunView(store)! };
 }
@@ -1348,8 +1399,8 @@ export function proposeMailAct(
   return assisted(store, id, (mail, stored) => {
     const proposal: MailProposal = stored.proposal ??
       (mail.id === "m2"
-        ? { act: "ARCHIVE", reason: "An appointment confirmation that asks nothing of you." }
-        : { act: "REPLY", reason: "The sender asks you a question." });
+        ? { act: "ARCHIVE", reason: "An appointment confirmation that asks nothing of you.", title: undefined, due: undefined }
+        : { act: "REPLY", reason: "The sender asks you a question.", title: undefined, due: undefined });
     store.mailAssist.set(id, { ...stored, proposal });
     return proposal;
   });
@@ -1884,6 +1935,7 @@ export function fakeBackend(): Plugin {
   let tasks = createTaskData();
   store.applyTaskWrite = (tool, args) => applyTaskWrite(tasks, tool, args);
   store.tasks = () => tasks.tasks;
+  store.taskCall = (method, url, body) => answerTasks(tasks, method, url, body === undefined ? "" : JSON.stringify(body));
   let asleep = false;
 
   async function handlePostMessages(
@@ -2378,7 +2430,7 @@ export function fakeBackend(): Plugin {
           /^\/mail\/([^/?]+)\/(assist|summary|verdict|proposal|archive|unarchive|draft|draft\/revision|discuss|related-pages)$/.exec(
             url,
           );
-        const mailRunMatch = /^\/mail\/runs(?:\/latest|\/mails\/([^/?]+)\/close)?$/.exec(url);
+        const mailRunMatch = /^\/mail\/runs(?:\/latest|\/mails\/([^/?]+)\/(close|apply|undo))?$/.exec(url);
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
         const isFactsRoute = url === "/facts/find" || url === "/facts/erase";
         const isEraseEverythingRoute = url === "/personal-data/erase";
@@ -2599,6 +2651,12 @@ export function fakeBackend(): Plugin {
               answer({ ...view(), status: 202 });
             }
           } else if (method === "GET" && url === "/mail/runs/latest") answer(view());
+          else if (method === "POST" && mailRunMatch[1] !== undefined && mailRunMatch[2] === "undo")
+            answer(undoMailRunRow(store, decodeURIComponent(mailRunMatch[1])));
+          else if (method === "POST" && mailRunMatch[1] !== undefined && mailRunMatch[2] === "apply")
+            void readBody(req).then((body) =>
+              answer(applyMailRunRow(store, decodeURIComponent(mailRunMatch[1]!), (JSON.parse(body) as { tasks: { act: string; title: string; due?: string }[] }).tasks)),
+            );
           else if (method === "POST" && mailRunMatch[1] !== undefined)
             void readBody(req).then((body) =>
               answer(closeMailRunRow(store, decodeURIComponent(mailRunMatch[1]!), (JSON.parse(body) as { closed: "KEPT" | "SKIPPED" }).closed)),

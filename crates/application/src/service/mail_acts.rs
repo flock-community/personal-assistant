@@ -102,7 +102,15 @@ impl MailActs for MailActService {
                 // The row of a Mail Inbox Run follows the act (ADR 0074): Archive closes it, Undo opens it again.
                 let closed = (act == MailAct::Archive).then_some(InboxRowClosed::Archived);
                 // The act was sent: a row that cannot be marked must not turn it into an error.
-                if let Err(error) = self.runs.close(mail_id, closed, self.clock.now()) {
+                let followed = self.runs.close(mail_id, closed, self.clock.now()).and_then(|_| {
+                    // The Undo of an Archive after Apply leaves the row applied: its Tasks are still there.
+                    let applied =
+                        act == MailAct::Unarchive && self.runs.acts()?.iter().any(|a| a.mail_id == mail_id);
+                    applied
+                        .then(|| self.runs.close(mail_id, Some(InboxRowClosed::Applied), self.clock.now()))
+                        .transpose()
+                });
+                if let Err(error) = followed {
                     tracing::warn!(
                         error = kind(&error),
                         "the row of the mail inbox run could not follow the act"

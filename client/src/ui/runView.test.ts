@@ -10,6 +10,8 @@ const row = (mailId: string, closed?: MailRunRow["closed"]): MailRunRow => ({
   date: "",
   found: true,
   state: "PROPOSED",
+  proposals: [],
+  applied: [],
   spam: false,
   closed,
 });

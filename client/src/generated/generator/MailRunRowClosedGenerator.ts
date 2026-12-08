@@ -4,6 +4,6 @@ import type {MailRunRowClosed} from '../model/MailRunRowClosed';
 
 export namespace MailRunRowClosedGenerator {
   export function generate(generator: Wirespec.Generator, path: string[]): MailRunRowClosed {
-    return generator.generate([...path, ...['value']], { kind: 'enum', values: ['ARCHIVED', 'KEPT', 'SKIPPED', 'GONE'], annotations: [] as Record<string, any>[], type: "MailRunRowClosed" });
+    return generator.generate([...path, ...['value']], { kind: 'enum', values: ['ARCHIVED', 'KEPT', 'SKIPPED', 'APPLIED', 'GONE'], annotations: [] as Record<string, any>[], type: "MailRunRowClosed" });
   }
 }

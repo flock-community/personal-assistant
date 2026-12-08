@@ -40,6 +40,7 @@ static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9_-]{1,64}$"
 #[derive(Debug, Serialize)]
 pub struct MessageSummary {
     pub id: String,
+    pub thread_id: String,
     pub from: String,
     pub subject: String,
     pub date: String,
@@ -149,6 +150,7 @@ impl GmailApi {
             let payload = message.get("payload").cloned().unwrap_or(Value::Null);
             hits.push(MessageSummary {
                 id: id.to_string(),
+                thread_id: message.get("threadId").and_then(Value::as_str).unwrap_or_default().to_string(),
                 from: message_text::header(&payload, "From"),
                 subject: message_text::header(&payload, "Subject"),
                 date: message_text::header(&payload, "Date"),
