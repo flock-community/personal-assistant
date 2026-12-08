@@ -1,7 +1,8 @@
 # A bunq Extension reads Transactions through a contract that has no write
 
-Proposed. Not yet accepted. The facts about the bunq API below are from memory and are checked in a spike against the
-bunq sandbox before this decision is accepted.
+Proposed. Not yet accepted. The Extension was run against the bunq sandbox on 2026-12-08: the installation, the
+device, the session, the signatures both ways, the accounts and the payments behave as written below. Whether a
+read-only key exists is still open.
 
 Amends ADR 0046 and ADR 0074.
 
@@ -9,15 +10,17 @@ Amends ADR 0046 and ADR 0074.
 
 - The user banks with bunq and wants the Transactions to stay up to date without downloading files.
 - ADR 0046 defines one contract for each kind of data and says a contract is written when its first Extension is built.
-- bunq has a public API for its own customers. To be checked in the spike:
-  - The user makes an API key in the bunq app. The key can be limited to a set of IP addresses.
+- bunq has a public API for its own customers. Checked against the sandbox, except where marked:
+  - The user makes an API key in the bunq app. A device registered with no permitted IPs is bound to the address of
+    the registration: a second registration of the same key from another address was refused in the sandbox. A device
+    registered with `permitted_ips: ["*"]` works from any address.
   - A client registers once: it sends its own RSA public key to make an installation, registers a device with the API
     key, and then opens a session. Requests are signed with the client's private key, and the client checks the
     signature on each response.
   - The payments of an account are read in pages of at most 200, newest first, with `newer_id` and `older_id`. A
     payment id is unique.
-  - A notification filter calls back only a public HTTPS address.
-  - The API limits how many requests a client sends in a few seconds.
+  - A notification filter calls back only a public HTTPS address (not checked).
+  - The API limits how many requests a client sends in a few seconds (not checked).
   - An API key gives full access to the account, payments included. Whether OAuth or another way gives read-only access
     is open.
   - bunq has a sandbox with test users.
@@ -72,4 +75,7 @@ and writes no Disclosure (ADR 0047).
 - The Extension's tests use recorded answers from the sandbox and the demo mode gets fixture accounts (ADR 0073). No
   test uses a real account.
 - A bank with an API is a new crate for the same contract. A bank without one keeps Transaction files (ADR 0074).
-- We open this decision again after the spike, and when a user asks for a PSD2 aggregator.
+- The setting `connectors.bunq.any_address` registers the device for any address. It is off by default. A laptop that
+  changes networks needs it, and the key must then be one bunq made for any address.
+- The test `bunq_sandbox` runs the Extension against the sandbox when it is given a sandbox key. CI does not run it.
+- We open this decision again when bunq offers a read-only key, and when a user asks for a PSD2 aggregator.

@@ -64,11 +64,15 @@ pub struct BunqConfig {
     pub url: String,
     /// The wait before each read, so a Sync stays under bunq's limit of three reads in three seconds.
     pub pause_ms: u64,
+    /// Registers the device for any address (`permitted_ips: ["*"]`). Off, bunq binds it to the address of the
+    /// registration, and a laptop on another network is refused. bunq accepts it only for an API key made for any
+    /// address.
+    pub any_address: bool,
 }
 
 impl Default for BunqConfig {
     fn default() -> Self {
-        Self { url: "https://api.bunq.com".into(), pause_ms: 1100 }
+        Self { url: "https://api.bunq.com".into(), pause_ms: 1100, any_address: false }
     }
 }
 
@@ -96,6 +100,7 @@ pub struct BunqExtension {
     storage: ExtensionStorage,
     pause: Duration,
     page_size: usize,
+    any_address: bool,
 }
 
 fn failure(text: &str) -> ExtensionError {
@@ -132,6 +137,7 @@ impl BunqExtension {
             storage,
             pause: Duration::from_millis(config.pause_ms),
             page_size: PAGE_SIZE,
+            any_address: config.any_address,
         })
     }
 
@@ -273,12 +279,11 @@ impl BunqExtension {
         };
         if self.stored(DEVICE_REGISTERED)?.is_none() {
             // With no permitted IPs, bunq binds the device to the address this request comes from.
-            self.register(
-                Registration::Device,
-                &json!({ "description": "Personal Assistant", "secret": api_key }),
-                Some(&installation),
-            )
-            .await?;
+            let mut device = json!({ "description": "Personal Assistant", "secret": api_key });
+            if self.any_address {
+                device["permitted_ips"] = json!(["*"]);
+            }
+            self.register(Registration::Device, &device, Some(&installation)).await?;
             self.storage.set(DEVICE_REGISTERED, "yes").map_err(storage_failed)?;
         }
         let answer =

@@ -147,7 +147,7 @@ async fn payments(server: &MockServer) {
 }
 
 fn extension(server: &MockServer, store: &Arc<InMemoryStore>) -> BunqExtension {
-    let config = BunqConfig { url: server.uri(), pause_ms: 0 };
+    let config = BunqConfig { url: server.uri(), pause_ms: 0, any_address: false };
     BunqExtension::new(&config, ExtensionStorage::new(store.clone(), "bunq"), store.clone())
         .unwrap()
         .with_page_size(2)
@@ -300,7 +300,7 @@ async fn an_account_id_that_is_not_a_number_is_refused_before_any_request() {
 #[test]
 fn an_address_that_is_not_https_is_refused() {
     let store = Arc::new(InMemoryStore::default());
-    let config = BunqConfig { url: "http://api.bunq.com".into(), pause_ms: 0 };
+    let config = BunqConfig { url: "http://api.bunq.com".into(), pause_ms: 0, any_address: false };
     assert!(BunqExtension::new(&config, ExtensionStorage::new(store.clone(), "bunq"), store).is_err());
 }
 
@@ -309,4 +309,22 @@ fn the_stored_key_round_trips() {
     let pem = client_key().to_pkcs8_pem(LineEnding::LF).unwrap();
     assert_eq!(&RsaPrivateKey::from_pkcs8_pem(&pem).unwrap(), client_key());
     let _: RsaPublicKey = client_key().to_public_key();
+}
+
+#[tokio::test]
+async fn the_device_names_no_address_unless_any_address_is_set() {
+    for any_address in [false, true] {
+        let server = bank().await;
+        let store = store();
+        let config = BunqConfig { url: server.uri(), pause_ms: 0, any_address };
+        let bunq =
+            BunqExtension::new(&config, ExtensionStorage::new(store.clone(), "bunq"), store.clone()).unwrap();
+        bunq.accounts().await.unwrap();
+        let device: Value =
+            serde_json::from_slice(&requests_to(&server, "/v1/device-server").await[0].body).unwrap();
+        assert_eq!(device.get("permitted_ips").is_some(), any_address);
+        if any_address {
+            assert_eq!(device["permitted_ips"], json!(["*"]));
+        }
+    }
 }
