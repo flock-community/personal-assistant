@@ -565,6 +565,7 @@ pub(super) fn mail_message(m: &MailMessage) -> Value {
     json!({
         "id": m.id, "from": m.from, "to": m.to, "subject": m.subject, "date": m.date, "body": m.body,
         "truncated": m.truncated, "inInbox": m.in_inbox, "archived": m.archived,
+        "inSpam": m.in_spam,
     })
 }
 
@@ -648,6 +649,7 @@ pub(super) fn mail_act(status: &str, r: &MailActRequest) -> Value {
         "alwaysWithheld": r.always_withheld.map(|w| match w {
             AlwaysWithheld::Flagged => "FLAGGED",
             AlwaysWithheld::Unchecked => "UNCHECKED",
+            AlwaysWithheld::Never => "NEVER",
         }),
     })
 }

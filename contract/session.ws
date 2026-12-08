@@ -848,7 +848,8 @@ type MailList {
 
 /* truncated is true when the Connector cut the body. inInbox is true when the mail has the INBOX label: Archive
    applies to it. archived is true when the mail is out of the inbox and in none of Trash, Spam and Drafts: Move
-   to inbox applies to it only (ADR 0066). */
+   to inbox applies to it only (ADR 0066). inSpam is true when the mail has the SPAM label: Not spam applies to it
+   (ADR 0078). */
 type MailMessage {
   id: String,
   from: String,
@@ -858,7 +859,8 @@ type MailMessage {
   body: String,
   truncated: Boolean,
   inInbox: Boolean,
-  archived: Boolean
+  archived: Boolean,
+  inSpam: Boolean
 }
 
 endpoint ListMailLabels GET /mail/labels -> {
@@ -1083,9 +1085,11 @@ enum MailActStatus {
   DENIED
 }
 
+/* NEVER: Report spam and Not spam never offer ALWAYS, whatever the verdict says (ADR 0078). */
 enum AlwaysWithheld {
   FLAGGED,
-  UNCHECKED
+  UNCHECKED,
+  NEVER
 }
 
 type MailActAnswer {
@@ -1121,6 +1125,25 @@ endpoint UnarchiveMail POST MailActAnswer /mail/{id: String}/unarchive -> {
   424 -> Problem
 }
 
+/* Moves the mail to Spam in Gmail: adds SPAM and removes INBOX (ADR 0078). Only ONCE and DENY are offered, for every
+   mail; ALWAYS answers 400 approval-choice-not-offered. Gmail deletes mail in Spam after 30 days. Errors as ArchiveMail. */
+endpoint ReportSpam POST MailActAnswer /mail/{id: String}/spam -> {
+  200 -> MailActOutcome
+  400 -> Problem
+  409 -> Problem
+  424 -> Problem
+}
+
+/* Moves a mail in Spam back to the inbox: Undo after Report spam, and Not spam. Errors as ArchiveMail. The Connector
+   refuses a mail without the SPAM label before any change, which answers 409 mail-act-refused. The backend reads the
+   mail first: for a mail that is not in Spam it asks nothing, writes no Disclosure and answers 409 mail-not-in-spam. */
+endpoint UnreportSpam POST MailActAnswer /mail/{id: String}/unspam -> {
+  200 -> MailActOutcome
+  400 -> Problem
+  409 -> Problem
+  424 -> Problem
+}
+
 /* The Mail Inbox Run (ADR 0074): a pass over a batch of inbox mail that proposes and changes nothing. It ends in a report: one
    short summary of the batch, and for each mail its Proposals: Waiting-for, Task, Archive, or Keep when nothing else fits.
    proposals is empty for a row without a Proposal; applied lists the Tasks Apply made for the row and Undo all has not
@@ -1147,13 +1170,14 @@ enum MailRunRowState {
   NO_PROPOSAL
 }
 
-/* What the user did with the row: ARCHIVED after the Archive act, KEPT and SKIPPED after Keep and Skip, APPLIED after
-   Apply made the Tasks and the mail stayed in the inbox. */
+/* What the user did with the row: ARCHIVED after the Archive act, SPAM after Report spam (ADR 0078), KEPT and SKIPPED
+   after Keep and Skip, APPLIED after Apply made the Tasks and the mail stayed in the inbox. */
 enum MailRunRowClosed {
   ARCHIVED,
   KEPT,
   SKIPPED,
   APPLIED,
+  SPAM,
   GONE
 }
 

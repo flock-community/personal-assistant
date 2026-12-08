@@ -440,6 +440,8 @@ test("Apply makes the ticked Tasks first and asks the Archive its own Approval; 
   await expect(passport).toContainText("Applied");
   await expect(passport).toContainText("Made Waiting for, Task");
   await expect(passport.getByRole("button", { name: "Archive", exact: true })).toBeVisible();
+  // Report spam would replace the Undo all of the Tasks (ADR 0078).
+  await expect(passport.getByRole("button", { name: "Report spam" })).toHaveCount(0);
 
   await passport.getByRole("button", { name: "Undo all" }).click();
   await expect(passport).not.toContainText("Applied");
@@ -638,4 +640,125 @@ test("Undo all of a Task in an archived Project says to bring the Project back",
   await passport.getByRole("button", { name: "Undo all" }).click();
 
   await expect(passport.getByRole("alert")).toContainText("Bring the Project back");
+});
+
+// Report spam (ADR 0078): a button act that offers once and deny only, for a flagged and an unflagged mail alike.
+test("Report spam on a flagged and on an unflagged row asks with once and deny only, says 30 days, closes the row and offers Undo", async ({
+  page,
+}) => {
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  await expect(rows.getByRole("listitem")).toHaveCount(4);
+
+  for (const [title, after] of [
+    ["Newsletter", "3 open"],
+    ["Viewing on Thursday", "2 open"],
+  ] as const) {
+    const row = rows.getByRole("listitem").filter({ hasText: title });
+    await row.getByRole("button", { name: "Report spam" }).click();
+    const approval = row.getByRole("region", { name: "Approval request" });
+    await expect(approval).toContainText("report_spam");
+    await expect(approval).toContainText("Gmail deletes mail in Spam after 30 days.");
+    await expect(approval).toContainText("Always allow is not offered for this act.");
+    await expect(approval.getByRole("button", { name: "Always allow" })).toHaveCount(0);
+    await expect(approval.getByRole("button", { name: "Allow once" })).toBeVisible();
+    await approval.getByRole("button", { name: "Allow once" }).click();
+    await expect(row).toContainText("Reported as spam");
+    await expect(run).toContainText(after);
+    await expect(row.getByRole("button", { name: "Report spam" })).toHaveCount(0);
+  }
+
+  const newsletter = rows.getByRole("listitem").filter({ hasText: "Newsletter" });
+  await newsletter.getByRole("button", { name: "Undo" }).click();
+  await newsletter.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  await expect(newsletter).not.toContainText("Reported as spam");
+  await expect(newsletter.getByRole("button", { name: "Report spam" })).toBeVisible();
+});
+
+test("Deny on Report spam leaves the row open, and the toast after Report spam offers Undo", async ({ page }) => {
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  await expect(rows.getByRole("listitem")).toHaveCount(4);
+  const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
+
+  await anna.getByRole("button", { name: "Report spam" }).click();
+  await anna.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Deny" }).click();
+  await expect(anna).not.toContainText("Reported as spam");
+  await expect(run).toContainText("4 open");
+
+  await anna.getByRole("button", { name: "Report spam" }).click();
+  await anna.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  const toast = run.getByRole("status").filter({ hasText: "Reported as spam." });
+  await toast.getByRole("button", { name: "Undo" }).click();
+  const undo = anna.getByRole("region", { name: "Approval request" });
+  await expect(undo).toContainText("unreport_spam");
+  await undo.getByRole("button", { name: "Allow once" }).click();
+  await expect(anna).not.toContainText("Reported as spam");
+});
+
+test("a flagged mail proposes Archive or Report spam, and a kept row offers Report spam but no Archive, an archived row neither", async ({
+  page,
+}) => {
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  await expect(rows.getByRole("listitem")).toHaveCount(4);
+  await expect(rows.getByRole("listitem").filter({ hasText: "Newsletter" })).toContainText("Archive or Report spam");
+  await expect(rows.getByRole("listitem").filter({ hasText: "new passport" })).not.toContainText("Report spam.");
+
+  const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
+  await anna.getByRole("button", { name: "Keep" }).click();
+  await expect(anna).toContainText("Kept");
+  await expect(anna.getByRole("button", { name: "Archive", exact: true })).toHaveCount(0);
+  await anna.getByRole("button", { name: "Report spam" }).click();
+  await anna.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  await expect(anna).toContainText("Reported as spam");
+
+  const newsletter = rows.getByRole("listitem").filter({ hasText: "Newsletter" });
+  await newsletter.getByRole("button", { name: "Archive", exact: true }).click();
+  await newsletter.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  await expect(newsletter).toContainText("Archived");
+  await expect(newsletter.getByRole("button", { name: "Report spam" })).toHaveCount(0);
+});
+
+test("Not spam on a row whose mail already left Spam says nothing was changed and asks no Approval", async ({ page }) => {
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  await expect(rows.getByRole("listitem")).toHaveCount(4);
+  const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
+  await anna.getByRole("button", { name: "Report spam" }).click();
+  await anna.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  await expect(anna).toContainText("Reported as spam");
+  // The mail leaves Spam elsewhere, for example in Gmail; the open report does not know yet.
+  await page.request.post("/mail/m1/unspam", { data: { choice: "ONCE" } });
+
+  await anna.getByRole("button", { name: "Undo" }).click();
+
+  await expect(anna.getByRole("alert")).toContainText("Nothing was changed: the mail is not in Spam.");
+  await expect(anna.getByRole("region", { name: "Approval request" })).toHaveCount(0);
+  await expect(anna.getByRole("button", { name: "Retry" })).toHaveCount(0);
+});
+
+test("a mail in Spam shows Not spam in the reading pane, and Not spam moves it back to the inbox", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Mail/ }).click();
+  const mail = page.getByRole("region", { name: "Mail" });
+  await mail.getByRole("searchbox", { name: "Search mail" }).fill("in:spam");
+  await page.keyboard.press("Enter");
+  await mail.getByRole("button", { name: /You won a prize/ }).click();
+  const pane = page.getByRole("article", { name: "Message" });
+
+  await expect(pane.getByRole("button", { name: "Archive", exact: true })).toHaveCount(0);
+  await expect(pane.getByRole("button", { name: "Report spam" })).toHaveCount(0);
+  await pane.getByRole("button", { name: "Not spam" }).click();
+  const approval = pane.getByRole("region", { name: "Approval request" });
+  await expect(approval).toContainText("unreport_spam");
+  await expect(approval.getByRole("button", { name: "Always allow" })).toHaveCount(0);
+  await approval.getByRole("button", { name: "Allow once" }).click();
+
+  await expect(pane.getByRole("status").filter({ hasText: "Back in the inbox." })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Archive", exact: true }).first()).toBeVisible();
 });

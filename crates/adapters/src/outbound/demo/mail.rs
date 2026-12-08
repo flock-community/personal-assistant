@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::outbound::connector::gmail_tools;
 
 const INBOX: &str = "INBOX";
+const SPAM: &str = "SPAM";
 /// The system labels modify_labels may change, as the Gmail Connector allows.
 const ALLOWED_SYSTEM_LABELS: [&str; 3] = ["STARRED", "IMPORTANT", "UNREAD"];
 const MAX_RESULTS: usize = 25;
@@ -118,6 +119,8 @@ impl DemoMailbox {
             "archive_message" => self.inbox(&string(arguments, "message_id")?, false),
             "unarchive_message" => self.inbox(&string(arguments, "message_id")?, true),
             "label_assistant" => self.label_assistant(&string(arguments, "message_id")?),
+            "report_spam" => self.spam(&string(arguments, "message_id")?, true),
+            "unreport_spam" => self.spam(&string(arguments, "message_id")?, false),
             _ => Err(refused()),
         }
     }
@@ -177,6 +180,7 @@ impl DemoMailbox {
         let mail = mails.iter().find(|mail| mail.id == id).ok_or_else(refused)?;
         let domain = address(&mail.from).and_then(|a| a.split_once('@').map(|(_, d)| d.to_string()));
         let in_inbox = mail.labels.contains(INBOX);
+        let in_spam = mail.labels.contains(SPAM);
         Ok(json!({
             "id": mail.id,
             "thread_id": format!("thread-{}", mail.id),
@@ -191,7 +195,8 @@ impl DemoMailbox {
                 domain.unwrap_or_default()
             )],
             "in_inbox": in_inbox,
-            "archived": !in_inbox,
+            "archived": !in_inbox && !in_spam,
+            "in_spam": in_spam,
         }))
     }
 
@@ -239,6 +244,19 @@ impl DemoMailbox {
         let mail = mails.iter_mut().find(|mail| mail.id == id).ok_or_else(refused)?;
         mail.labels.insert("Assistant".into());
         Ok(json!({ "id": id, "added": ["Assistant"], "removed": [] }))
+    }
+
+    fn spam(&self, id: &str, report: bool) -> Result<Value, ConnectorError> {
+        let mut mails = self.mails.lock().expect("not poisoned");
+        let mail = mails.iter_mut().find(|mail| mail.id == id).ok_or_else(refused)?;
+        // As the Gmail Connector: the undo of a mail that is not in Spam is refused.
+        if !report && !mail.labels.contains(SPAM) {
+            return Err(refused());
+        }
+        let (add, remove) = if report { (SPAM, INBOX) } else { (INBOX, SPAM) };
+        mail.labels.insert(add.into());
+        mail.labels.remove(remove);
+        Ok(json!({ "id": id, "in_spam": report }))
     }
 
     fn inbox(&self, id: &str, in_inbox: bool) -> Result<Value, ConnectorError> {
@@ -341,6 +359,7 @@ fn holds(mail: &Mail, term: &str, now: DateTime<Utc>) -> bool {
     let contains = |text: &str, needle: &str| text.to_lowercase().contains(&needle.to_lowercase());
     match term.split_once(':') {
         Some(("in", "inbox")) => has(INBOX),
+        Some(("in", "spam")) => has(SPAM),
         Some(("in", _)) => true,
         Some(("is", "unread")) => has("UNREAD"),
         Some(("is", "read")) => !has("UNREAD"),
@@ -444,6 +463,24 @@ mod tests {
         call(&mailbox, "unarchive_message", json!({ "message_id": "m1" })).await.unwrap();
         let inbox = call(&mailbox, "search_messages", json!({ "query": "in:inbox" })).await.unwrap();
         assert_eq!(ids(&inbox), ["m1", "m2"]);
+    }
+
+    #[tokio::test]
+    async fn report_spam_moves_a_mail_to_spam_and_its_undo_puts_it_back_and_refuses_a_mail_not_in_spam() {
+        let mailbox = mailbox();
+        assert!(call(&mailbox, "unreport_spam", json!({ "message_id": "m1" })).await.is_err());
+        call(&mailbox, "report_spam", json!({ "message_id": "m1" })).await.unwrap();
+        let mail = call(&mailbox, "get_message", json!({ "id": "m1" })).await.unwrap();
+        assert_eq!(
+            (mail["in_inbox"].as_bool(), mail["archived"].as_bool(), mail["in_spam"].as_bool()),
+            (Some(false), Some(false), Some(true))
+        );
+        let spam = call(&mailbox, "search_messages", json!({ "query": "in:spam" })).await.unwrap();
+        assert_eq!(ids(&spam), ["m1"]);
+        call(&mailbox, "unreport_spam", json!({ "message_id": "m1" })).await.unwrap();
+        let inbox = call(&mailbox, "search_messages", json!({ "query": "in:inbox" })).await.unwrap();
+        assert_eq!(ids(&inbox), ["m1", "m2"]);
+        assert!(call(&mailbox, "report_spam", json!({ "message_id": "m9" })).await.is_err());
     }
 
     #[tokio::test]

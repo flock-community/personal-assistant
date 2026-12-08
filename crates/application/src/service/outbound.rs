@@ -45,13 +45,20 @@ pub enum Assessment {
 }
 
 /// The acts a button in the client may send through the port (ADR 0066), by Connector and tool, and the label a Mail
-/// Inbox Run puts on the mails it took, under the standing Approval the user gave a button (ADR 0075).
-const BUTTON_ACTS: [(&str, &str); 3] =
-    [("gmail", "archive_message"), ("gmail", "unarchive_message"), ("gmail", "label_assistant")];
+/// Inbox Run puts on the mails it took, under the standing Approval the user gave a button (ADR 0075), and Report spam
+/// and its undo (ADR 0078).
+const BUTTON_ACTS: [(&str, &str); 5] = [
+    ("gmail", "archive_message"),
+    ("gmail", "unarchive_message"),
+    ("gmail", "label_assistant"),
+    ("gmail", "report_spam"),
+    ("gmail", "unreport_spam"),
+];
 
 /// Tools only a button path sends, never the model: it is not offered them, and a call it makes anyway is a Blocked
-/// Call (ADR 0075).
-const BUTTON_ONLY: [(&str, &str); 1] = [("gmail", "label_assistant")];
+/// Call (ADR 0075, ADR 0078).
+const BUTTON_ONLY: [(&str, &str); 3] =
+    [("gmail", "label_assistant"), ("gmail", "report_spam"), ("gmail", "unreport_spam")];
 
 /// What came of a button act.
 #[derive(Clone, Debug, PartialEq, Eq)]

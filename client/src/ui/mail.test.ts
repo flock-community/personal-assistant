@@ -201,7 +201,7 @@ describe("the inbox list around a button act", () => {
   });
 
   it("makes a list entry of an open mail, with the start of its body as the snippet", () => {
-    const message = { id: "m5", from: "Sam <s@example.com>", to: "", subject: "Hi", date: "Mon", body: "Line one\n\nline   two", truncated: false, inInbox: false, archived: true };
+    const message = { id: "m5", from: "Sam <s@example.com>", to: "", subject: "Hi", date: "Mon", body: "Line one\n\nline   two", truncated: false, inInbox: false, archived: true, inSpam: false };
 
     expect(summaryOf(message)).toEqual({ id: "m5", from: "Sam <s@example.com>", subject: "Hi", date: "Mon", snippet: "Line one line two" });
   });

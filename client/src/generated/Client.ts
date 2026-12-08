@@ -52,6 +52,8 @@ import {deleteMailDraftClient} from './client/DeleteMailDraftClient'
 import {proposeMailActClient} from './client/ProposeMailActClient'
 import {archiveMailClient} from './client/ArchiveMailClient'
 import {unarchiveMailClient} from './client/UnarchiveMailClient'
+import {reportSpamClient} from './client/ReportSpamClient'
+import {unreportSpamClient} from './client/UnreportSpamClient'
 import {runMailInboxClient} from './client/RunMailInboxClient'
 import {getMailRunClient} from './client/GetMailRunClient'
 import {closeMailRunRowClient} from './client/CloseMailRunRowClient'
@@ -171,6 +173,8 @@ export const client = (serialization: Wirespec.Serialization, transportation: Wi
   ...proposeMailActClient(serialization, transportation),
   ...archiveMailClient(serialization, transportation),
   ...unarchiveMailClient(serialization, transportation),
+  ...reportSpamClient(serialization, transportation),
+  ...unreportSpamClient(serialization, transportation),
   ...runMailInboxClient(serialization, transportation),
   ...getMailRunClient(serialization, transportation),
   ...closeMailRunRowClient(serialization, transportation),

@@ -573,6 +573,8 @@ pub enum InboxRowClosed {
     /// The Tasks of the Proposals were made and the mail stays in the inbox (ADR 0076). Archive turns it into
     /// `Archived`; Undo all opens the row again.
     Applied,
+    /// Moved to Spam from the report (ADR 0078). The row stays, with Undo.
+    Spam,
     /// A run or the report saw the mail out of the inbox, archived elsewhere. The row is out of the report and its
     /// mail is not read again.
     Gone,
@@ -585,12 +587,13 @@ impl InboxRowClosed {
             Self::Kept => "kept",
             Self::Skipped => "skipped",
             Self::Applied => "applied",
+            Self::Spam => "spam",
             Self::Gone => "gone",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::Archived, Self::Kept, Self::Skipped, Self::Applied, Self::Gone]
+        [Self::Archived, Self::Kept, Self::Skipped, Self::Applied, Self::Spam, Self::Gone]
             .into_iter()
             .find(|c| c.name() == name)
     }

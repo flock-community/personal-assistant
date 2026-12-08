@@ -348,6 +348,24 @@ describe("httpTransport", () => {
     await expect(httpTransport().unarchiveMail("m1", "ONCE")).rejects.toMatchObject({ code: "mail-act-refused" });
   });
 
+  it("reports a mail as spam and moves it back with POST /mail/{id}/spam and /unspam, reads NEVER, and rejects a Problem", async () => {
+    const outcome = { status: "APPROVAL_NEEDED", connector: "gmail", tool: "report_spam", arguments: '{"message_id":"m1"}', offered: ["ONCE", "DENY"], alwaysWithheld: "NEVER" };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(outcome), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...outcome, status: "DONE", tool: "unreport_spam" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "approval-choice-not-offered" }), { status: 400 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().reportSpamMail("m1")).toEqual(outcome);
+    expect(fetchMock.mock.calls[0]![0]).toBe("/mail/m1/spam");
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({});
+    expect((await httpTransport().unreportSpamMail("m1", "ONCE")).tool).toBe("unreport_spam");
+    expect(fetchMock.mock.calls[1]![0]).toBe("/mail/m1/unspam");
+    expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toEqual({ choice: "ONCE" });
+    await expect(httpTransport().reportSpamMail("m1", "ALWAYS")).rejects.toMatchObject({ code: "approval-choice-not-offered" });
+  });
+
   it("runs the Mail Inbox Run, reads its report with nulls as absent, closes a row and says so when there is no report", async () => {
     const row = {
       mailId: "m1", runId: 1, from: "Anna", subject: "Viewing", date: "", found: true, state: "PROPOSED", spam: false,

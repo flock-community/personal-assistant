@@ -542,6 +542,8 @@ export interface MailMessage {
   inInbox: boolean;
   /** Out of the inbox and in none of Trash, Spam and Drafts: Move to inbox applies to it only. */
   archived: boolean;
+  /** The mail has the SPAM label: Not spam applies (ADR 0078). */
+  inSpam: boolean;
 }
 
 /**
@@ -558,7 +560,8 @@ export interface MailProposal {
 
 /**
  * The answer to a button act on a mail (ADR 0066). APPROVAL_NEEDED shows the exact request and the choices the backend
- * offers; `alwaysWithheld` says why ALWAYS is missing: the check flagged the mail, or it was not checked.
+ * offers; `alwaysWithheld` says why ALWAYS is missing: the check flagged the mail, or it was not checked, or the act
+ * (Report spam, Not spam) never offers it (ADR 0078).
  */
 export interface MailActOutcome {
   status: "DONE" | "APPROVAL_NEEDED" | "DENIED";
@@ -566,7 +569,7 @@ export interface MailActOutcome {
   tool: string;
   arguments: string;
   offered: ApprovalChoice[];
-  alwaysWithheld?: "FLAGGED" | "UNCHECKED";
+  alwaysWithheld?: "FLAGGED" | "UNCHECKED" | "NEVER";
 }
 
 /**
@@ -590,7 +593,7 @@ export interface MailRunRow {
   /** The check flagged the mail as spam or phishing: the row offers Archive only. */
   spam: boolean;
   failure?: "MAILBOX" | "MODEL" | "NO_ROOM";
-  closed?: "ARCHIVED" | "KEPT" | "SKIPPED" | "APPLIED" | "GONE";
+  closed?: "ARCHIVED" | "KEPT" | "SKIPPED" | "APPLIED" | "SPAM" | "GONE";
 }
 
 /** The Task of a Proposal the user ticked, with the title and due day after any change (ADR 0076). */
@@ -1096,6 +1099,12 @@ export interface Transport {
    */
   archiveMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
   unarchiveMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
+  /**
+   * Moves the mail to Spam, or a mail in Spam back to the inbox, a button act that offers ONCE and DENY only (ADR 0078).
+   * Rejects as archiveMail does.
+   */
+  reportSpamMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
+  unreportSpamMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
   /**
    * Starts a Mail Inbox Run in the background and resolves to the report as it is, with `running` set (ADR 0074);
    * read it with getMailRun until `running` is false. Rejects with BackendRejected

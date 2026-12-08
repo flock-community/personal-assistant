@@ -50,6 +50,8 @@ pub mod delete_mail_draft;
 pub mod propose_mail_act;
 pub mod archive_mail;
 pub mod unarchive_mail;
+pub mod report_spam;
+pub mod unreport_spam;
 pub mod run_mail_inbox;
 pub mod get_mail_run;
 pub mod close_mail_run_row;

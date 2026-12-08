@@ -6,18 +6,21 @@ pub enum AlwaysWithheld {
     #[default]
     FLAGGED,
     UNCHECKED,
+    NEVER,
 }
 impl Enum for AlwaysWithheld {
     fn label(&self) -> &str {
         match self {
             AlwaysWithheld::FLAGGED => "FLAGGED",
             AlwaysWithheld::UNCHECKED => "UNCHECKED",
+            AlwaysWithheld::NEVER => "NEVER",
         }
     }
     fn from_label(s: &str) -> Option<Self> {
         match s {
             "FLAGGED" => Some(AlwaysWithheld::FLAGGED),
             "UNCHECKED" => Some(AlwaysWithheld::UNCHECKED),
+            "NEVER" => Some(AlwaysWithheld::NEVER),
             _ => None,
         }
     }

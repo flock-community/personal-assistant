@@ -8,6 +8,7 @@ pub enum MailRunRowClosed {
     KEPT,
     SKIPPED,
     APPLIED,
+    SPAM,
     GONE,
 }
 impl Enum for MailRunRowClosed {
@@ -17,6 +18,7 @@ impl Enum for MailRunRowClosed {
             MailRunRowClosed::KEPT => "KEPT",
             MailRunRowClosed::SKIPPED => "SKIPPED",
             MailRunRowClosed::APPLIED => "APPLIED",
+            MailRunRowClosed::SPAM => "SPAM",
             MailRunRowClosed::GONE => "GONE",
         }
     }
@@ -26,6 +28,7 @@ impl Enum for MailRunRowClosed {
             "KEPT" => Some(MailRunRowClosed::KEPT),
             "SKIPPED" => Some(MailRunRowClosed::SKIPPED),
             "APPLIED" => Some(MailRunRowClosed::APPLIED),
+            "SPAM" => Some(MailRunRowClosed::SPAM),
             "GONE" => Some(MailRunRowClosed::GONE),
             _ => None,
         }

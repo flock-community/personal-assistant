@@ -123,6 +123,8 @@ export interface Store {
   mailAssist: Map<string, MailAssist>;
   /** Mails whose INBOX label a button act changed: true when it was added, false when removed (ADR 0066). */
   inbox: Map<string, boolean>;
+  /** Mails moved to Spam by Report spam, and moved back by Not spam (false). */
+  spam: Map<string, boolean>;
   /** The report of the latest Mail Inbox Run (ADR 0074); undefined before the first. */
   mailRun?: MailRunReport;
   /** A run goes (POST /mail/runs answers 202 at once; the report comes after MAIL_RUN_DELAY_MS). */
@@ -210,6 +212,7 @@ export function createStore(): Store {
     },
     mailAssist: new Map(),
     inbox: new Map(),
+    spam: new Map(),
   };
 }
 
@@ -1056,7 +1059,7 @@ function requestApproval(
   log({ event: "approval-requested", sessionId });
 }
 
-const MAILBOX: (Omit<MailMessage, "inInbox" | "archived"> & { labels: string[] })[] = [
+const MAILBOX: (Omit<MailMessage, "inInbox" | "archived" | "inSpam"> & { labels: string[] })[] = [
   {
     id: "m1",
     from: "Anna de Vries <anna@example.com>",
@@ -1097,6 +1100,16 @@ const MAILBOX: (Omit<MailMessage, "inInbox" | "archived"> & { labels: string[] }
     truncated: true,
     labels: ["INBOX"],
   },
+  {
+    id: "m5",
+    from: "Prize Desk <win@example.net>",
+    to: "me@example.com",
+    subject: "You won a prize, claim it now",
+    date: "Sun, 08 Nov 2026 03:12:00 +0100",
+    body: "Click the link to claim your prize.",
+    truncated: false,
+    labels: ["SPAM"],
+  },
 ];
 
 const MAIL_LABELS: MailLabels = {
@@ -1110,18 +1123,20 @@ const MAIL_LABELS: MailLabels = {
   ],
 };
 
-/** The labels of the mail, with the INBOX change of a button act in `store`. */
+/** The labels of the mail, with the INBOX and SPAM changes of the button acts in `store`. */
 function labelsOf(mail: (typeof MAILBOX)[number], store?: Store): string[] {
   const inbox = store?.inbox.get(mail.id);
-  if (inbox === undefined) return mail.labels;
-  const others = mail.labels.filter((label) => label !== "INBOX");
-  return inbox ? ["INBOX", ...others] : others;
+  const spam = store?.spam.get(mail.id);
+  const others = mail.labels.filter((label) => label !== "INBOX" && label !== "SPAM");
+  const inInbox = spam === true ? false : (inbox ?? (spam === false || mail.labels.includes("INBOX")));
+  const inSpam = spam ?? (mail.labels.includes("SPAM") && inbox !== true);
+  return [...(inInbox ? ["INBOX"] : []), ...(inSpam ? ["SPAM"] : []), ...others];
 }
 
 /** The fake mailbox answers the folder queries the Mail tab sends and a plain-word search over subject and sender. */
 export function mailList(query: string, after?: string, store?: Store): MailList {
   if (query === "many") return manyMails(after);
-  const folder = /^in:inbox$|^is:starred$|^label:"([^"]*)"$|^in:sent$/.exec(
+  const folder = /^in:inbox$|^in:spam$|^is:starred$|^label:"([^"]*)"$|^in:sent$/.exec(
     query,
   );
   const wanted =
@@ -1131,7 +1146,9 @@ export function mailList(query: string, after?: string, store?: Store): MailList
         ? "STARRED"
         : query === "in:sent"
           ? "SENT"
-          : folder?.[1];
+          : query === "in:spam"
+            ? "SPAM"
+            : folder?.[1];
   // shortcut: a search is terms joined by OR; from:, to: and quotes are dropped from each term.
   const terms = query.split(" OR ").map((term) => term.replace(/^(from|to):/, "").replaceAll('"', "").toLowerCase());
   const found = MAILBOX.filter((mail) =>
@@ -1181,27 +1198,42 @@ export function mailMessage(id: string, store?: Store): MailMessage | undefined 
   const { labels: _labels, ...message } = found;
   const labels = labelsOf(found, store);
   const elsewhere = ["INBOX", "TRASH", "SPAM", "DRAFT"].some((label) => labels.includes(label));
-  return { ...message, inInbox: labels.includes("INBOX"), archived: !elsewhere };
+  return { ...message, inInbox: labels.includes("INBOX"), archived: !elsewhere, inSpam: labels.includes("SPAM") };
 }
 
-const ACT_TOOL = { archive: "archive_message", unarchive: "unarchive_message" } as const;
+const ACT_TOOL = {
+  archive: "archive_message",
+  unarchive: "unarchive_message",
+  spam: "report_spam",
+  unspam: "unreport_spam",
+} as const;
 
 /**
  * A button act on a mail (ADR 0066), decided again on every request: ONCE, ALWAYS and DENY for a mail whose stored
  * verdict flags nothing and whose sender check did not fail, ONCE and DENY otherwise. An always for the button covers the next first request of that tool
- * on such a mail. A sent act writes a Disclosure without a Session. Nothing is stored while the user decides.
+ * on such a mail. Report spam and Not spam offer ONCE and DENY for every mail, and never keep a grant (ADR 0078). A sent
+ * act writes a Disclosure without a Session. Nothing is stored while the user decides.
  */
 export function mailAct(
   store: Store,
   id: string,
   act: keyof typeof ACT_TOOL,
   choice?: ApprovalChoice,
-): { status: 200; body: MailActOutcome } | { status: 400 | 424; body: Problem } {
+): { status: 200; body: MailActOutcome } | { status: 400 | 409 | 424; body: Problem } {
   if (!mailMessage(id)) return { status: 424, body: problem("mail-unavailable") };
   const tool = ACT_TOOL[act];
+  const spamAct = act === "spam" || act === "unspam";
+  // As the backend: Not spam for a mail that is not in Spam asks nothing and writes no Disclosure.
+  if (act === "unspam" && !mailMessage(id, store)?.inSpam) return { status: 409, body: problem("mail-not-in-spam") };
   const verdict = mailAssist(store, id).verdict;
   const flagged = verdict && (verdict.spamOrPhishing || verdict.assistantInstructions || verdict.auth === "fail");
-  const alwaysWithheld: MailActOutcome["alwaysWithheld"] = !verdict ? "UNCHECKED" : flagged ? "FLAGGED" : undefined;
+  const alwaysWithheld: MailActOutcome["alwaysWithheld"] = spamAct
+    ? "NEVER"
+    : !verdict
+      ? "UNCHECKED"
+      : flagged
+        ? "FLAGGED"
+        : undefined;
   const offered: ApprovalChoice[] = alwaysWithheld ? ["ONCE", "DENY"] : ["ONCE", "ALWAYS", "DENY"];
   const request = { connector: "gmail", tool, arguments: JSON.stringify({ message_id: id }), offered, alwaysWithheld };
   const always = store.standing.find((s) => s.origin === "BUTTON" && s.connector === "gmail" && s.tool === tool);
@@ -1228,11 +1260,13 @@ export function mailAct(
     choice: choice ?? "ALWAYS",
     disclosedAt: new Date().toISOString(),
   });
-  store.inbox.set(id, act === "unarchive");
+  if (spamAct) store.spam.set(id, act === "spam");
+  else store.inbox.set(id, act === "unarchive");
   const row = store.mailRun?.rows.find((r) => r.mailId === id);
   if (row) {
     if (act === "archive") row.closed = "ARCHIVED";
-    else if (row.closed === "ARCHIVED") row.closed = undefined;
+    else if (act === "spam") row.closed = "SPAM";
+    else if (row.closed === "ARCHIVED" || row.closed === "SPAM") row.closed = undefined;
     store.mailRun!.open = store.mailRun!.rows.filter((r) => !r.closed).length;
   }
   return { status: 200, body: { ...request, status: "DONE" } };
@@ -2091,6 +2125,7 @@ export function fakeBackend(): Plugin {
           store.mailRunFinish = undefined;
           store.nextApproval = undefined;
           store.inbox.clear();
+          store.spam.clear();
           store.mailRun = undefined;
           store.mailRunPending = false;
           store.mailAssist.clear();
@@ -2353,7 +2388,7 @@ export function fakeBackend(): Plugin {
           url === "/assistant" || url === "/assistant/name" || url === "/modes";
         const mailMatch = /^\/mail(?:\/([^/?]+))?(?:\?(.*))?$/.exec(url);
         const mailAssistMatch =
-          /^\/mail\/([^/?]+)\/(assist|summary|verdict|proposal|archive|unarchive|draft|draft\/revision|discuss|related-pages)$/.exec(
+          /^\/mail\/([^/?]+)\/(assist|summary|verdict|proposal|archive|unarchive|spam|unspam|draft|draft\/revision|discuss|related-pages)$/.exec(
             url,
           );
         const mailRunMatch = /^\/mail\/runs(?:\/latest|\/mails\/([^/?]+)\/(close|apply|undo))?$/.exec(url);
@@ -2619,7 +2654,7 @@ export function fakeBackend(): Plugin {
             later(() => checkMail(store, id));
           else if (method === "POST" && part === "proposal")
             later(() => proposeMailAct(store, id));
-          else if (method === "POST" && (part === "archive" || part === "unarchive"))
+          else if (method === "POST" && (part === "archive" || part === "unarchive" || part === "spam" || part === "unspam"))
             void readBody(req).then((body) =>
               answer(
                 mailAct(

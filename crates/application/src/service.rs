@@ -219,6 +219,7 @@ impl Services {
             ports.approvals.clone(),
             ports.mail_assist.clone(),
             ports.mail_inbox_runs.clone(),
+            mail.clone(),
             ports.clock.clone(),
             crate::port::inbound::Mail::configured(mail.as_ref()),
         ));

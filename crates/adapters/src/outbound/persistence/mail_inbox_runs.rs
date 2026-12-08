@@ -176,10 +176,12 @@ impl MailInboxRunStore for SqliteStore {
         self.with(|c| {
             let changed = match closed {
                 Some(closed) => {
-                    // Keep and Skip never overwrite an archive or an apply; only Undo does.
+                    // Keep and Skip never overwrite an archive, an apply or a report as spam; only Undo does. Archive replaces
+                    // any of them, and a report as spam replaces an archive or a report: an apply keeps its Tasks.
                     c.execute(
                         "UPDATE mail_inbox_run_mails SET closed_as = ?2, closed_at = ?3 WHERE mail_id = ?1
-                         AND (?2 = 'archived' OR closed_as IS NULL OR closed_as NOT IN ('archived', 'applied'))
+                         AND (?2 = 'archived' OR closed_as IS NULL OR closed_as NOT IN ('archived', 'applied', 'spam')
+                              OR (?2 = 'spam' AND closed_as IN ('archived', 'spam')))
                          AND (?2 != 'gone' OR closed_as IS NULL)",
                         params![mail_id, closed.name(), encode_instant(at)],
                     )?;
@@ -192,7 +194,7 @@ impl MailInboxRunStore for SqliteStore {
                 None => {
                     c.execute(
                         "UPDATE mail_inbox_run_mails SET closed_as = NULL, closed_at = NULL
-                         WHERE mail_id = ?1 AND closed_as IN ('archived', 'applied')",
+                         WHERE mail_id = ?1 AND closed_as IN ('archived', 'applied', 'spam')",
                         [mail_id],
                     )?;
                     c.query_row(

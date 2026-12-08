@@ -1160,3 +1160,59 @@ async fn the_model_is_not_offered_the_label_tool_and_the_button_path_still_sends
     );
     assert!(matches!(sent.await.unwrap(), ButtonAct::Sent));
 }
+
+/// ADR 0078: Report spam and its undo are for the button only, as the label is. The model is not offered them, a call it
+/// makes anyway is a Blocked Call, and the button path sends them.
+#[tokio::test]
+async fn the_model_is_not_offered_report_spam_or_its_undo_and_the_button_path_sends_them() {
+    use pa_application::service::outbound::{Assessment, ButtonAct, TurnInProgress};
+    use pa_domain::connector::ToolCall;
+    let tool = |name: &str| ConnectorTool {
+        name: name.into(),
+        description: String::new(),
+        parameters_schema: "{}".into(),
+        kind: ToolKind::OutwardAct,
+        choices: vec![ApprovalChoice::Once, ApprovalChoice::Session],
+    };
+    let fakes = Fakes::new();
+    let gmail = Arc::new(StubConnector::with_tools(
+        "gmail",
+        vec![tool("archive_message"), tool("report_spam"), tool("unreport_spam")],
+    ));
+    let connectors: Vec<Arc<dyn pa_application::port::outbound::Connector>> = vec![gmail.clone()];
+    let port = OutboundPort::new(
+        &connectors,
+        fakes.store.clone(),
+        fakes.store.clone(),
+        fakes.store.clone(),
+        fakes.ports().clock,
+    )
+    .unwrap();
+
+    let names: Vec<String> = port.tools().into_iter().map(|t| t.name).collect();
+    assert_eq!(names, ["gmail_archive_message"]);
+    let session = SessionId::mint();
+    let turn = TurnInProgress {
+        session_id: &session,
+        answers: &[],
+        reply_id: MessageId::mint(),
+        exchanges: &[],
+        context_tainted: false,
+    };
+    let arguments = r#"{"message_id":"m1"}"#;
+    for name in ["gmail_report_spam", "gmail_unreport_spam"] {
+        let call = ToolCall { id: "c1".into(), name: name.into(), arguments: arguments.into() };
+        assert_eq!(port.assess(&turn, &call).unwrap(), Assessment::Refused, "{name}");
+    }
+    let blocked = fakes.store.blocked_calls();
+    assert_eq!(
+        blocked.iter().map(|b| (b.kind, b.target.as_str())).collect::<Vec<_>>(),
+        [(BlockedKind::Tool, "gmail_report_spam"), (BlockedKind::Tool, "gmail_unreport_spam")]
+    );
+    assert!(gmail.calls().is_empty());
+
+    for name in ["report_spam", "unreport_spam"] {
+        let sent = port.send_button_act("gmail", name, arguments, ApprovalId::mint(), ApprovalChoice::Once);
+        assert!(matches!(sent.await.unwrap(), ButtonAct::Sent), "{name}");
+    }
+}

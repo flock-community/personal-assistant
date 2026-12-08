@@ -100,6 +100,7 @@ import {
 } from "./approvals";
 import { AuditView } from "./AuditView";
 import type { MailAssistActions } from "./MailAssist";
+import type { MailAct } from "./MailActs";
 import { MailView } from "./MailView";
 import type { MailRunActions } from "./MailRun";
 import { SettingsView } from "./SettingsView";
@@ -1662,12 +1663,13 @@ export function App() {
     [mailCall],
   );
   const onMailAct = useCallback(
-    (id: string, act: "archive" | "unarchive", choice?: ApprovalChoice) =>
-      mailCall(() =>
-        act === "archive"
-          ? transportRef.current.archiveMail(id, choice)
-          : transportRef.current.unarchiveMail(id, choice),
-      ),
+    (id: string, act: MailAct, choice?: ApprovalChoice) =>
+      mailCall(() => {
+        const transport = transportRef.current;
+        if (act === "archive") return transport.archiveMail(id, choice);
+        if (act === "unarchive") return transport.unarchiveMail(id, choice);
+        return act === "spam" ? transport.reportSpamMail(id, choice) : transport.unreportSpamMail(id, choice);
+      }),
     [mailCall],
   );
   const onMailGet = useCallback(

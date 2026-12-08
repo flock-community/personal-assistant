@@ -22,6 +22,8 @@ const MODIFY_LABELS: &str = "modify_labels";
 const ARCHIVE_MESSAGE: &str = "archive_message";
 const UNARCHIVE_MESSAGE: &str = "unarchive_message";
 const LABEL_ASSISTANT: &str = "label_assistant";
+const REPORT_SPAM: &str = "report_spam";
+const UNREPORT_SPAM: &str = "unreport_spam";
 
 fn tools() -> Value {
     json!([
@@ -96,6 +98,24 @@ fn tools() -> Value {
         {
             "name": LABEL_ASSISTANT,
             "description": "Apply the Gmail label \"Assistant\" to one message, and create the label when it does not exist. Takes no label name. Changes nothing else.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "message_id": { "type": "string", "description": "Message id from search_messages" } },
+                "required": ["message_id"]
+            }
+        },
+        {
+            "name": REPORT_SPAM,
+            "description": "Move one Gmail message to Spam: take it out of the inbox. Gmail deletes mail in Spam after 30 days. Changes nothing else.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "message_id": { "type": "string", "description": "Message id from search_messages" } },
+                "required": ["message_id"]
+            }
+        },
+        {
+            "name": UNREPORT_SPAM,
+            "description": "Move one Gmail message in Spam back to the inbox. Changes nothing else.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "message_id": { "type": "string", "description": "Message id from search_messages" } },
@@ -181,6 +201,8 @@ async fn call(gmail: &GmailApi, name: &str, arguments: &Value) -> Value {
         ARCHIVE_MESSAGE => inbox(gmail, arguments, false).await,
         UNARCHIVE_MESSAGE => inbox(gmail, arguments, true).await,
         LABEL_ASSISTANT => label_assistant(gmail, arguments).await,
+        REPORT_SPAM => spam(gmail, arguments, true).await,
+        UNREPORT_SPAM => spam(gmail, arguments, false).await,
         unknown => return text_result(format!("Tool {unknown} not found"), true),
     };
     eprintln!("tool={name} ok={} ms={}", outcome.is_ok(), started.elapsed().as_millis());
@@ -234,6 +256,16 @@ async fn inbox(gmail: &GmailApi, arguments: &Value, in_inbox: bool) -> Result<St
         to_json(gmail.unarchive(&message_id).await)
     } else {
         to_json(gmail.archive(&message_id).await)
+    }
+}
+
+/// Reads `message_id` only: any other argument is ignored.
+async fn spam(gmail: &GmailApi, arguments: &Value, report: bool) -> Result<String, Failure> {
+    let message_id = string_argument(arguments, "message_id")?;
+    if report {
+        to_json(gmail.report_spam(&message_id).await)
+    } else {
+        to_json(gmail.unreport_spam(&message_id).await)
     }
 }
 

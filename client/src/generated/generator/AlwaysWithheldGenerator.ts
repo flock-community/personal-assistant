@@ -4,6 +4,6 @@ import type {AlwaysWithheld} from '../model/AlwaysWithheld';
 
 export namespace AlwaysWithheldGenerator {
   export function generate(generator: Wirespec.Generator, path: string[]): AlwaysWithheld {
-    return generator.generate([...path, ...['value']], { kind: 'enum', values: ['FLAGGED', 'UNCHECKED'], annotations: [] as Record<string, any>[], type: "AlwaysWithheld" });
+    return generator.generate([...path, ...['value']], { kind: 'enum', values: ['FLAGGED', 'UNCHECKED', 'NEVER'], annotations: [] as Record<string, any>[], type: "AlwaysWithheld" });
   }
 }

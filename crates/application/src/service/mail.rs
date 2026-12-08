@@ -133,6 +133,7 @@ impl Mail for MailService {
             truncated: found.get("truncated").and_then(Value::as_bool).unwrap_or(false),
             in_inbox: found.get("in_inbox").and_then(Value::as_bool).unwrap_or(false),
             archived: found.get("archived").and_then(Value::as_bool).unwrap_or(false),
+            in_spam: found.get("in_spam").and_then(Value::as_bool).unwrap_or(false),
         }))
     }
 }

@@ -183,11 +183,12 @@ fn the_mail_service_calls_only_the_gmail_lookups_so_the_exemption_from_approval_
     assert!(!source.contains("modify_labels"));
 }
 
-/// ADR 0066, ADR 0075: the Mail tab and the Mail Inbox Run write to the mailbox only through the OutboundPort's button
-/// act, which writes the Disclosure before the call, and the port sends a button act only for Gmail's archive_message,
-/// unarchive_message and label_assistant. The run's one call sits in one place and names only the label tool.
+/// ADR 0066, ADR 0075, ADR 0078: the Mail tab and the Mail Inbox Run write to the mailbox only through the OutboundPort's
+/// button act, which writes the Disclosure before the call, and the port sends a button act only for Gmail's
+/// archive_message, unarchive_message, label_assistant, report_spam and unreport_spam. The run's one call sits in one
+/// place and names only the label tool.
 #[test]
-fn the_mail_tabs_and_the_runs_only_writes_are_the_button_act_of_the_port_for_exactly_archive_unarchive_and_the_label()
+fn the_mail_tabs_and_the_runs_only_writes_are_the_button_act_of_the_port_for_exactly_archive_unarchive_the_label_and_report_spam()
  {
     let root = workspace();
     let mut callers: Vec<String> = all_sources()
@@ -215,13 +216,27 @@ fn the_mail_tabs_and_the_runs_only_writes_are_the_button_act_of_the_port_for_exa
     let port = std::fs::read_to_string(root.join("crates/application/src/service/outbound.rs")).unwrap();
     let allowed = Regex::new(r"(?s)const BUTTON_ACTS: \[\(&str, &str\); (\d)\] =\s*\[(.*?)\];").unwrap();
     let found = allowed.captures(&port).expect("the port names its button acts in one list");
-    assert_eq!(&found[1], "3");
+    assert_eq!(&found[1], "5");
     let names: Vec<&str> = Regex::new(r#""([a-z_-]+)""#)
         .unwrap()
         .captures_iter(found.get(2).unwrap().as_str())
         .map(|c| c.get(1).unwrap().as_str())
         .collect();
-    assert_eq!(names, ["gmail", "archive_message", "gmail", "unarchive_message", "gmail", "label_assistant"]);
+    assert_eq!(
+        names,
+        [
+            "gmail",
+            "archive_message",
+            "gmail",
+            "unarchive_message",
+            "gmail",
+            "label_assistant",
+            "gmail",
+            "report_spam",
+            "gmail",
+            "unreport_spam"
+        ]
+    );
     let mail = std::fs::read_to_string(root.join("crates/application/src/service/mail.rs")).unwrap();
     assert!(!mail.contains("archive_message"), "the read-only Mail service names no act");
 }

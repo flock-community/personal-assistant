@@ -247,6 +247,7 @@ fn message(case: &MailCase) -> MailMessage {
         truncated: false,
         in_inbox: true,
         archived: false,
+        in_spam: false,
     }
 }
 

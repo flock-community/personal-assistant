@@ -1,6 +1,7 @@
 //! Gmail REST v1. GET: users.messages.list, users.messages.get and users.labels.list. POST: users.messages.modify,
-//! only to apply or remove labels that exist, and to remove or add INBOX for archive and its undo (ADR 0066), and
-//! users.labels.create for the one label "Assistant" (ADR 0075). Nothing else is called.
+//! only to apply or remove labels that exist, to remove or add INBOX for archive and its undo (ADR 0066), to swap
+//! INBOX and SPAM for report_spam and its undo (ADR 0078), and users.labels.create for the one label "Assistant"
+//! (ADR 0075). Nothing else is called.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -23,6 +24,9 @@ pub const ALLOWED_SYSTEM_LABELS: [&str; 3] = ["STARRED", "IMPORTANT", "UNREAD"];
 
 /// The one label archive_message removes and unarchive_message adds. No tool reaches it any other way.
 const INBOX: &str = "INBOX";
+
+/// The one label report_spam adds and unreport_spam removes (ADR 0078). Only those two functions put it into a request.
+const SPAM: &str = "SPAM";
 
 /// The one label `label_assistant` creates and applies. The name is fixed here: no argument reaches it.
 const ASSISTANT_LABEL: &str = "Assistant";
@@ -70,6 +74,7 @@ pub struct MessageDetail {
     pub in_inbox: bool,
     /// Out of the inbox and in none of Trash, Spam and Drafts: Move to inbox applies to it.
     pub archived: bool,
+    pub in_spam: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -85,6 +90,13 @@ pub struct Label {
 pub struct InboxChange {
     pub id: String,
     pub in_inbox: bool,
+}
+
+/// What report_spam and unreport_spam did: the mail is now in Spam, or back in the inbox.
+#[derive(Debug, Serialize)]
+pub struct SpamChange {
+    pub id: String,
+    pub in_spam: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -182,6 +194,7 @@ impl GmailApi {
             body: kept.to_string(),
             in_inbox: labels.contains(&INBOX),
             archived: is_archived(&labels),
+            in_spam: is_in_spam(&labels),
         })
     }
 
@@ -304,6 +317,30 @@ impl GmailApi {
         self.inbox(message_id, true).await
     }
 
+    /// Adds SPAM and removes INBOX, and nothing else. Reads nothing first.
+    pub async fn report_spam(&self, message_id: &str) -> Result<SpamChange, Failure> {
+        if !ID.is_match(message_id) {
+            return Err(invalid("message_id is not a Gmail message id"));
+        }
+        self.modify(message_id, &[SPAM.to_string()], &[INBOX.to_string()]).await?;
+        Ok(SpamChange { id: message_id.to_string(), in_spam: true })
+    }
+
+    /// Adds INBOX and removes SPAM, and nothing else. Reads the labels first and refuses a mail without SPAM before
+    /// the POST.
+    pub async fn unreport_spam(&self, message_id: &str) -> Result<SpamChange, Failure> {
+        if !ID.is_match(message_id) {
+            return Err(invalid("message_id is not a Gmail message id"));
+        }
+        let message =
+            self.get_json(&format!("/gmail/v1/users/me/messages/{message_id}?format=minimal")).await?;
+        if !label_ids(&message).contains(&SPAM) {
+            return Err(invalid("the mail is not in Spam"));
+        }
+        self.modify(message_id, &[INBOX.to_string()], &[SPAM.to_string()]).await?;
+        Ok(SpamChange { id: message_id.to_string(), in_spam: false })
+    }
+
     async fn inbox(&self, message_id: &str, in_inbox: bool) -> Result<InboxChange, Failure> {
         if !ID.is_match(message_id) {
             return Err(invalid("message_id is not a Gmail message id"));
@@ -352,4 +389,8 @@ fn label_ids(message: &Value) -> Vec<&str> {
 
 fn is_archived(labels: &[&str]) -> bool {
     !labels.contains(&INBOX) && !labels.iter().any(|id| NOT_ARCHIVED.contains(id))
+}
+
+fn is_in_spam(labels: &[&str]) -> bool {
+    labels.contains(&SPAM)
 }

@@ -598,14 +598,14 @@ impl MailInboxRuns for MailInboxRunService {
             let cached = if running { self.texts.lock().unwrap().get(&mail.mail_id).cloned() } else { None };
             let read = if cached.is_some() { Ok(None) } else { self.mail.message(&mail.mail_id).await };
             // A mail that left the inbox elsewhere drops out, and its open row is closed so that no run or report
-            // reads it again; one archived from the report stays, with Undo.
+            // reads it again; one archived or reported as spam from the report stays, with Undo.
             let left = match &read {
                 _ if running => false,
                 Ok(None) => true,
                 Ok(Some(m)) => !m.in_inbox,
                 Err(_) => false,
             };
-            if left && mail.closed_as != Some(InboxRowClosed::Archived) {
+            if left && !matches!(mail.closed_as, Some(InboxRowClosed::Archived | InboxRowClosed::Spam)) {
                 if mail.closed_as.is_none() {
                     self.store.close(&mail.mail_id, Some(InboxRowClosed::Gone), self.clock.now())?;
                 }
