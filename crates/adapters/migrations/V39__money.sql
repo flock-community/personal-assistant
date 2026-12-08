@@ -36,3 +36,11 @@ CREATE TABLE money_transactions (
     PRIMARY KEY (account_id, key)
 );
 CREATE INDEX money_transactions_by_day ON money_transactions (account_id, booked);
+
+-- The user's setup of each Transactions Extension (ADR 0078), the same for every bank. Setup: Erase Everything keeps it.
+CREATE TABLE money_extension_settings (
+    extension        TEXT PRIMARY KEY,
+    switched_on      INTEGER NOT NULL,
+    confirmed        INTEGER NOT NULL,
+    interval_minutes INTEGER NOT NULL
+);

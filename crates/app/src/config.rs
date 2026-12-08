@@ -280,6 +280,8 @@ pub struct ConnectorsConfig {
     pub web_search: WebSearchConfig,
     /// The section of the Todoist Extension; another task Extension adds its own next to it.
     pub todoist: pa_extension_todoist::TodoistConfig,
+    /// The section of the bunq Extension; another bank adds its own next to it (ADR 0078).
+    pub bunq: pa_extension_bunq::BunqConfig,
 }
 
 /// The web search Connector (ADR 0054), off by default: a SearXNG instance at `url`.

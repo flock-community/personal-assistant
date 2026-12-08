@@ -3,6 +3,7 @@
 //! shows every Feature without knowing any. The registry is the one place the core keeps them; the composition root
 //! lists which ones the build ships.
 
+mod bank;
 mod harness_backed;
 mod tasks;
 
@@ -12,6 +13,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
+pub use bank::BankSyncFeature;
 pub use harness_backed::{HarnessFeature, Secret, Setting};
 pub use tasks::TaskSyncFeature;
 

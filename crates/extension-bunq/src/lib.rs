@@ -370,6 +370,15 @@ impl MoneyExtension for BunqExtension {
         collected.sort_by_key(|(id, _)| *id);
         Ok(RemoteBookings { bookings: collected.into_iter().map(|(_, fields)| fields).collect(), point })
     }
+
+    fn forget(&self) -> Result<(), pa_application::port::outbound::StoreError> {
+        for key in
+            [PRIVATE_KEY, INSTALLATION_TOKEN, SERVER_PUBLIC_KEY, DEVICE_REGISTERED, SESSION_TOKEN, USER_ID]
+        {
+            self.storage.remove(key)?;
+        }
+        Ok(())
+    }
 }
 
 fn sign(key: &RsaPrivateKey, body: &[u8]) -> String {

@@ -184,6 +184,15 @@ url = "http://127.0.0.1:8888"
 [connectors.todoist]
 url = "https://api.todoist.com"
 
+# The bunq Extension (ADR 0078): reads the payments of the bunq accounts you choose on the Features page, where you
+# also give the API key. It cannot make a payment. bunq's sandbox is https://public-api.sandbox.bunq.com. any_address
+# registers the device for any address, for an API key made for any address; off, bunq binds it to this network's
+# address. Another bank adds a section like this one.
+[connectors.bunq]
+url = "https://api.bunq.com"
+pause_ms = 1100
+any_address = false
+
 # Your Vault (ADR 0037): your own folder of notes, such as an Obsidian vault, off while path is empty. The assistant
 # reads it (no Approval: the notes stay on this machine) and sees the notes you changed last on every turn. It writes
 # only new notes, only in writable_folder inside the Vault, and asks for an Approval for each. A Vault you choose on the

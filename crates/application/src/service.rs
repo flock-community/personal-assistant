@@ -42,7 +42,7 @@ pub use memory::{Backlog, MemoryWatch};
 pub use models::ModelService;
 pub use modes::ModeService;
 pub use money::{AccountDraft, AccountRefusal, ImportOutcome, ImportReport, MoneyService};
-pub use money_sync::{FIRST_READ_DAYS, KeepReport, MoneySync, MoneySyncFailure, MoneySyncReport};
+pub use money_sync::{FIRST_READ_DAYS, KeepReport, LastSync, MoneySync, MoneySyncFailure, MoneySyncReport};
 pub use notebook::NotebookService;
 pub use outbound::OutboundPort;
 pub use relations::RelationService;

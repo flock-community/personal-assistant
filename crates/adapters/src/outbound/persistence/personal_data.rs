@@ -5,7 +5,7 @@ use super::SqliteStore;
 
 /// Every table that holds Personal Data, in an order the foreign keys and the Relation trigger allow. The tables of
 /// the user's settings are left out: `standing_approvals` keeps its rows for every Session, and `harness_overrides`,
-/// `vault_setting`, `assistant_name`, `modes`, `mode_defaults`, `extension_settings` and `extension_storage` are not touched (ADR 0041, ADR 0043). `tests/sqlite_erase_everything.rs` fails when a new
+/// `vault_setting`, `assistant_name`, `modes`, `mode_defaults`, `extension_settings`, `extension_storage` and `money_extension_settings` are not touched (ADR 0041, ADR 0043). `tests/sqlite_erase_everything.rs` fails when a new
 /// table is in neither list.
 const ERASED: &[&str] = &[
     "DELETE FROM notebook_page_sources",

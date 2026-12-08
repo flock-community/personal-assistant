@@ -1,7 +1,9 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use pa_application::port::outbound::{MoneyStore, StoreError};
 use pa_domain::model::MoneyAccountId;
-use pa_domain::money::{AccountKind, AccountSource, MoneyAccount, Transaction, TransactionFields};
+use pa_domain::money::{
+    AccountKind, AccountSource, BankSyncSettings, MoneyAccount, Transaction, TransactionFields,
+};
 use rusqlite::types::Type;
 use rusqlite::{OptionalExtension, Row, params};
 
@@ -145,6 +147,50 @@ impl MoneyStore for SqliteStore {
                 params![point, balance_cents, encode_instant(arrived), Id(account.0)],
             )?;
             Ok(added)
+        })
+    }
+
+    fn release_account(&self, account: MoneyAccountId) -> Result<bool, StoreError> {
+        self.atomic(|c| {
+            let changed = c.execute(
+                "UPDATE money_accounts SET source = ?1, external_id = NULL, sync_point = NULL WHERE id = ?2",
+                params![AccountSource::TransactionFiles.encode(), Id(account.0)],
+            )?;
+            Ok(changed > 0)
+        })
+    }
+
+    fn bank_sync_settings(&self, extension: &str) -> Result<BankSyncSettings, StoreError> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT switched_on, confirmed, interval_minutes FROM money_extension_settings WHERE extension = ?1",
+                [extension],
+                |row| {
+                    Ok(BankSyncSettings {
+                        on: row.get(0)?,
+                        confirmed: row.get(1)?,
+                        interval_minutes: row.get(2)?,
+                    })
+                },
+            )
+            .optional()
+            .map(Option::unwrap_or_default)
+        })
+    }
+
+    fn save_bank_sync_settings(
+        &self,
+        extension: &str,
+        settings: &BankSyncSettings,
+    ) -> Result<(), StoreError> {
+        self.atomic(|c| {
+            c.execute(
+                "INSERT INTO money_extension_settings (extension, switched_on, confirmed, interval_minutes) \
+                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT (extension) DO UPDATE SET switched_on = ?2, confirmed = ?3, \
+                 interval_minutes = ?4",
+                params![extension, settings.on, settings.confirmed, settings.interval_minutes],
+            )?;
+            Ok(())
         })
     }
 

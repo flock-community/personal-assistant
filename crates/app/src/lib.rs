@@ -3,6 +3,7 @@
 pub mod config;
 mod extensions;
 mod features;
+mod money_extensions;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -28,7 +29,7 @@ use pa_application::port::outbound::{
     SystemClock, Transcriber,
 };
 use pa_application::port::outbound::{ExtensionStore, HarnessStore};
-use pa_application::service::{HarnessStart, Ports, Services};
+use pa_application::service::{HarnessStart, MoneySync, Ports, Services};
 use topcoat::router::Router;
 
 use config::{Config, Encryption, Environment};
@@ -36,6 +37,8 @@ use config::{Config, Encryption, Environment};
 pub struct App {
     pub router: Router,
     pub services: Arc<Services>,
+    /// The Sync of each shipped bank (ADR 0078).
+    pub money: Vec<Arc<MoneySync>>,
 }
 
 /// Wires every port to its adapter and builds the router: the JSON API, the reply stream and the pages.
@@ -128,6 +131,9 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     let blocked: Arc<dyn BlockedCallLog> = Arc::new(store.clone());
     let extension_storage: Arc<dyn ExtensionStore> = Arc::new(store.clone());
     let task_extensions = extensions::registered(config, &extension_storage, &blocked, demo_tasks)?;
+    let money_store: Arc<dyn pa_application::port::outbound::MoneyStore> = Arc::new(store.clone());
+    let clock: Arc<dyn pa_application::port::outbound::Clock> = Arc::new(SystemClock);
+    let banks = money_extensions::syncs(config, &money_store, &extension_storage, &blocked, &clock)?;
     let ports = Ports {
         sessions: Arc::new(store.clone()),
         session_states: Arc::new(store.clone()),
@@ -174,12 +180,13 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     let services = Arc::new(Services::with_harness(ports, start, Arc::new(EstimatedTokenCounter))?);
     services.harness.on_thinking_changed(Arc::new(move |on| model.set_thinking(on)));
     let trusted = TrustedOrigins::new(&config.server.trusted_origins)?;
-    let features = Arc::new(features::registry(config, &services));
+    let features = Arc::new(features::registry(config, &services, &banks));
     let builder = trusted
         .guard(Router::builder())
         .app_context(Inbound::over(&services, streams).with_features(features));
     let router = pa_web::pages(http::routes(builder)).build();
-    Ok(App { router, services })
+    let money = banks.into_iter().map(|bank| bank.sync).collect();
+    Ok(App { router, services, money })
 }
 
 /// Where the backend looks for `whisper-server` and the programs of its install (ADR 0068): its `PATH`, then the
@@ -307,6 +314,20 @@ fn watch_sync(services: Arc<Services>) {
                     _ = tick.tick() => sync.run_if_due().await,
                     () = sync.woken() => sync.run().await,
                 }
+            }
+        });
+    }
+}
+
+/// The Sync of each bank (ADR 0078). Without a key, switched off or before its interval passed, a wake reads nothing.
+pub fn start_money_sync(syncs: &[Arc<MoneySync>]) {
+    for sync in syncs {
+        let sync = sync.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(SYNC_TICK);
+            loop {
+                tick.tick().await;
+                sync.run_if_due().await;
             }
         });
     }

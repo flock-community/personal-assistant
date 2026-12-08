@@ -57,3 +57,35 @@ fn the_word_todoist_is_in_no_file_of_the_core() {
     }
     assert!(found.is_empty(), "the core names a task Extension:\n{}", found.join("\n"));
 }
+
+/// The banks the build ships an Extension for (ADR 0078). Like a task Extension, the core knows one only through its
+/// port. A bank's export format is another thing: the Transaction file reader knows each CSV profile by the bank that
+/// writes it (ADR 0074), so that reader, its tests and their fixtures may name one.
+const BANKS: [&str; 1] = ["bunq"];
+
+const FILE_FORMATS: [&str; 3] = [
+    "crates/adapters/src/outbound/transaction_files.rs",
+    "crates/adapters/tests/money.rs",
+    "crates/adapters/tests/fixtures/money",
+];
+
+#[test]
+fn no_file_of_the_core_names_a_bank_extension_except_where_its_export_is_read() {
+    let root = workspace();
+    let mut found = Vec::new();
+    for dir in CORE {
+        let mut all = Vec::new();
+        files(&root.join(dir), &mut all);
+        for file in all {
+            if FILE_FORMATS.iter().any(|allowed| file.starts_with(root.join(allowed))) {
+                continue;
+            }
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                for bank in BANKS {
+                    found.extend(lines_with(bank, &file, &text, &root));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "the core names a bank Extension:\n{}", found.join("\n"));
+}

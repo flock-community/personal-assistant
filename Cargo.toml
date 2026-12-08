@@ -16,6 +16,7 @@ pa-domain = { path = "crates/domain" }
 pa-application = { path = "crates/application" }
 pa-adapters = { path = "crates/adapters" }
 pa-extension-todoist = { path = "crates/extension-todoist" }
+pa-extension-bunq = { path = "crates/extension-bunq" }
 pa-web = { path = "crates/web" }
 pa-app = { path = "crates/app" }
 pa-contract = { path = "crates/contract" }

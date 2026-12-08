@@ -12,19 +12,20 @@ mod web_search;
 
 use std::sync::Arc;
 
-use pa_application::feature::{Feature, FeatureRegistry, TaskSyncFeature};
+use pa_application::feature::{BankSyncFeature, Feature, FeatureRegistry, TaskSyncFeature};
 use pa_application::service::Services;
 
 use crate::config::Config;
-use crate::extensions;
+use crate::{extensions, money_extensions};
 
 /// The built-in Features whose code is still in the composition root. The test below keeps it true.
 #[cfg(test)]
 const NOT_YET_IN_A_CRATE: [&str; 7] =
     [gmail::ID, web_search::ID, calendar::ID, voice_notes::ID, vault::ID, mail_assist::ID, rounds::ID];
 
-/// Every Feature of the build: the built-in ones over the services, and one for each shipped task Extension.
-pub fn registry(config: &Config, services: &Services) -> FeatureRegistry {
+/// Every Feature of the build: the built-in ones over the services, one for each shipped task Extension and one for each
+/// shipped bank.
+pub fn registry(config: &Config, services: &Services, banks: &[money_extensions::Bank]) -> FeatureRegistry {
     let harness = services.harness.clone();
     let mut features: Vec<Arc<dyn Feature>> = vec![
         Arc::new(gmail::feature(harness.clone())),
@@ -38,6 +39,9 @@ pub fn registry(config: &Config, services: &Services) -> FeatureRegistry {
             shipped.icon,
             Vec::new(),
         )));
+    }
+    for bank in banks {
+        features.push(Arc::new(BankSyncFeature::new(bank.sync.clone(), bank.icon)));
     }
     features.extend::<[Arc<dyn Feature>; 4]>([
         Arc::new(voice_notes::VoiceNotesFeature::new(services.transcription.clone(), harness.clone())),

@@ -2058,6 +2058,7 @@ dependencies = [
  "pa-adapters",
  "pa-application",
  "pa-domain",
+ "pa-extension-bunq",
  "pa-extension-todoist",
  "pa-web",
  "regex",

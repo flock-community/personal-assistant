@@ -117,6 +117,27 @@ pub struct MoneyAccount {
     pub data_arrived: Option<DateTime<Utc>>,
 }
 
+/// The user's setup of one Transactions Extension (ADR 0078): the same for every bank.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BankSyncSettings {
+    /// The user's switch.
+    pub on: bool,
+    /// The user confirmed what the Extension reads.
+    pub confirmed: bool,
+    pub interval_minutes: u32,
+}
+
+impl BankSyncSettings {
+    pub const DEFAULT_INTERVAL_MINUTES: u32 = 15;
+    pub const INTERVAL_RANGE: std::ops::RangeInclusive<u32> = 5..=1440;
+}
+
+impl Default for BankSyncSettings {
+    fn default() -> Self {
+        Self { on: false, confirmed: false, interval_minutes: Self::DEFAULT_INTERVAL_MINUTES }
+    }
+}
+
 /// One booking on a Money account, as it is kept.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Transaction {
@@ -316,7 +337,7 @@ mod tests {
     #[test]
     fn a_source_survives_its_encoding() {
         for source in
-            [AccountSource::TransactionFiles, AccountSource::User, AccountSource::Extension("bunq".into())]
+            [AccountSource::TransactionFiles, AccountSource::User, AccountSource::Extension("acme".into())]
         {
             assert_eq!(AccountSource::decode(&source.encode()), Some(source));
         }

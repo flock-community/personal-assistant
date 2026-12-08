@@ -167,7 +167,7 @@ async fn an_import_is_refused_for_another_account_another_source_or_another_curr
     assert_eq!(service.import_file(other.id, CAMT).await.unwrap(), ImportOutcome::OtherAccount);
 
     let synced =
-        service.add_account(draft(None, AccountSource::Extension("bunq".into()))).await.unwrap().unwrap();
+        service.add_account(draft(None, AccountSource::Extension("acme".into()))).await.unwrap().unwrap();
     assert_eq!(service.import_file(synced.id, CAMT).await.unwrap(), ImportOutcome::NotFromFiles);
 
     let mut dollars = draft(None, AccountSource::TransactionFiles);
@@ -209,10 +209,13 @@ mod sync {
     use std::sync::Mutex;
 
     use async_trait::async_trait;
+    use pa_application::feature::{BankSyncFeature, Feature, FieldInput, Refusal, Stage};
     use pa_application::port::outbound::{
-        ExtensionDescription, ExtensionError, MoneyExtension, RemoteBookings, RemoteMoneyAccount,
+        ExtensionDescription, ExtensionError, ExtensionStorage, MoneyExtension, RemoteBookings,
+        RemoteMoneyAccount,
     };
     use pa_application::service::MoneySync;
+    use pa_domain::money::BankSyncSettings;
     use pa_domain::money::TransactionFields;
 
     use super::*;
@@ -221,6 +224,7 @@ mod sync {
     struct Bank {
         reads: Mutex<Vec<(String, Option<String>, NaiveDate)>>,
         payments: Mutex<Vec<u64>>,
+        forgotten: Mutex<usize>,
     }
 
     fn remote(id: &str, iban: &str, active: bool) -> RemoteMoneyAccount {
@@ -266,16 +270,26 @@ mod sync {
                 point: new.iter().max().map(|id| id.to_string()).or(Some(since.to_string())),
             })
         }
+
+        fn forget(&self) -> Result<(), pa_application::port::outbound::StoreError> {
+            *self.forgotten.lock().unwrap() += 1;
+            Ok(())
+        }
     }
 
     fn sync(store: &SqliteStore, bank: &Arc<Bank>) -> MoneySync {
         let clock = Arc::new(SteppingClock::starting_at("2026-12-01T08:00:00Z".parse().unwrap()));
         let description = ExtensionDescription { id: "acme".into(), name: "Acme Bank".into() };
-        MoneySync::new(Arc::new(store.clone()), description, bank.clone(), clock)
+        let storage = ExtensionStorage::new(Arc::new(store.clone()), "acme");
+        MoneySync::new(Arc::new(store.clone()), description, bank.clone(), storage, clock)
     }
 
     fn bank() -> Arc<Bank> {
-        Arc::new(Bank { reads: Mutex::default(), payments: Mutex::new(vec![1, 2, 3]) })
+        Arc::new(Bank {
+            reads: Mutex::default(),
+            payments: Mutex::new(vec![1, 2, 3]),
+            forgotten: Mutex::default(),
+        })
     }
 
     #[tokio::test]
@@ -347,4 +361,137 @@ mod sync {
         assert_eq!(taken.taken, ["11"]);
         assert_eq!(store.accounts().unwrap().len(), 1);
     }
+
+    #[tokio::test]
+    async fn a_sync_runs_on_its_own_only_when_on_with_a_key_and_the_interval_passed() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let bank = bank();
+        let sync = sync(&store, &bank);
+        sync.keep(&["11".into()]).await.unwrap();
+        assert_eq!(sync.settings().unwrap(), BankSyncSettings::default());
+
+        sync.run_if_due().await;
+        assert!(bank.reads.lock().unwrap().is_empty(), "off and without a key");
+
+        sync.set_token(Some(" key ")).unwrap();
+        sync.save_settings(&BankSyncSettings { on: true, confirmed: true, interval_minutes: 15 }).unwrap();
+        sync.run_if_due().await;
+        assert_eq!(bank.reads.lock().unwrap().len(), 1);
+        assert_eq!(
+            sync.last().unwrap().outcome,
+            Ok(pa_application::service::MoneySyncReport { accounts: 1, added: 3 })
+        );
+
+        sync.run_if_due().await;
+        assert_eq!(bank.reads.lock().unwrap().len(), 1, "the interval has not passed");
+    }
+
+    #[tokio::test]
+    async fn a_released_account_keeps_its_transactions_and_takes_files_from_then_on() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let sync = sync(&store, &bank());
+        let account = sync.keep(&["11".into()]).await.unwrap().kept.remove(0);
+        sync.run().await.unwrap();
+
+        assert_eq!(sync.release(&["11".into()]).unwrap(), 1);
+
+        let held = store.account(account.id).unwrap().unwrap();
+        assert_eq!(held.source, AccountSource::TransactionFiles);
+        assert_eq!(held.external_id, None);
+        assert_eq!(store.sync_point(account.id).unwrap(), None);
+        assert_eq!(store.transactions(account.id, None, None).unwrap().len(), 3);
+        assert!(sync.kept().unwrap().is_empty());
+        assert_eq!(sync.run().await.unwrap().accounts, 0);
+    }
+
+    #[tokio::test]
+    async fn removing_the_key_makes_the_extension_forget_what_it_keeps() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let bank = bank();
+        let sync = sync(&store, &bank);
+        sync.set_token(Some("key")).unwrap();
+        assert!(sync.token_stored().unwrap());
+
+        sync.set_token(None).unwrap();
+
+        assert!(!sync.token_stored().unwrap());
+        assert_eq!(*bank.forgotten.lock().unwrap(), 1);
+    }
+
+    fn input(key: &str, value: Option<&str>, values: Option<&[&str]>) -> FieldInput {
+        FieldInput {
+            key: key.into(),
+            value: value.map(String::from),
+            values: values.map(|v| v.iter().map(|s| s.to_string()).collect()),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_feature_names_the_bank_it_is_given_and_keeps_the_accounts_chosen() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let bank = bank();
+        let feature = BankSyncFeature::new(Arc::new(sync(&store, &bank)), None);
+        assert_eq!(feature.description().id, "acme-money");
+        assert_eq!(feature.description().name, "Acme Bank accounts");
+        assert!(feature.description().crosses);
+        assert_eq!(feature.detail().await.unwrap().state.stage, Stage::NotSetUp);
+
+        assert_eq!(feature.set_secret("token", "key").await.unwrap(), Ok(()));
+        assert_eq!(feature.detail().await.unwrap().state.stage, Stage::Ready);
+        assert_eq!(feature.act("read-accounts", None).await.unwrap(), Ok(()));
+        let detail = feature.detail().await.unwrap();
+        let accounts = detail.fields.iter().find(|f| f.key == "accounts").unwrap();
+        assert_eq!(accounts.options.len(), 2);
+
+        let closed = feature.save(&[input("accounts", None, Some(&["12"]))]).await.unwrap();
+        assert!(matches!(closed, Err(Refusal::Invalid { .. })), "a closed account cannot be kept");
+        let slow = feature.save(&[input("interval", Some("2"), None)]).await.unwrap();
+        assert!(matches!(slow, Err(Refusal::Invalid { .. })));
+
+        let saved = feature
+            .save(&[input("accounts", None, Some(&["11"])), input("interval", Some("30"), None)])
+            .await;
+        assert_eq!(saved.unwrap(), Ok(()));
+        assert_eq!(store.accounts().unwrap().len(), 1);
+        assert_eq!(store.bank_sync_settings("acme").unwrap().interval_minutes, 30);
+
+        assert_eq!(feature.switch(true).await.unwrap(), Ok(()));
+        assert!(matches!(feature.set_secret("token", "other").await.unwrap(), Err(Refusal::Conflict { .. })));
+        assert_eq!(feature.act("sync", None).await.unwrap(), Ok(()));
+        let detail = feature.detail().await.unwrap();
+        assert!(detail.state.on && detail.state.confirmed);
+        assert_eq!(detail.state.status.as_deref(), Some("Last Sync: 3 new payments in 1 accounts."));
+
+        assert_eq!(feature.switch(false).await.unwrap(), Ok(()));
+        assert_eq!(feature.save(&[input("accounts", None, Some(&[]))]).await.unwrap(), Ok(()));
+        assert_eq!(store.accounts().unwrap()[0].source, AccountSource::TransactionFiles);
+    }
+}
+
+#[test]
+fn an_ing_csv_signs_each_amount_by_its_af_bij_column() {
+    let file = TransactionFiles.read(include_bytes!("fixtures/money/ing.csv")).unwrap();
+
+    assert_eq!(file.format, TransactionFileFormat::Csv("ing"));
+    assert_eq!(file.iban.as_deref(), Some("NL02TEST0123456789"));
+    let [salary, groceries] = file.bookings.as_slice() else { panic!("two rows") };
+    assert_eq!((salary.amount_cents, groceries.amount_cents), (250_000, -4210));
+    assert_eq!(salary.booked, day("2026-11-25"));
+    assert_eq!(groceries.counterparty_name.as_deref(), Some("Groceries & More"));
+    assert_eq!(groceries.kind.as_deref(), Some("Betaalautomaat"));
+    assert_eq!(groceries.balance_after_cents, Some(255_790));
+}
+
+#[test]
+fn a_rabobank_csv_keys_each_booking_by_its_sequence_number_and_joins_the_descriptions() {
+    let file = TransactionFiles.read(include_bytes!("fixtures/money/rabobank.csv")).unwrap();
+
+    assert_eq!(file.format, TransactionFileFormat::Csv("rabobank"));
+    let [salary, groceries] = file.bookings.as_slice() else { panic!("two rows") };
+    assert_eq!(salary.description, "Salary November");
+    assert_eq!(salary.bank_reference.as_deref(), Some("000000000000000101"));
+    assert_eq!(groceries.amount_cents, -4210);
+    assert_eq!(groceries.currency, "EUR");
+    let keys = pa_domain::money::keyed(MoneyAccountId::mint(), file.bookings);
+    assert_eq!(keys[0].key, "ref:000000000000000101");
 }

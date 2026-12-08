@@ -1705,6 +1705,19 @@ pub trait MoneyStore: Send + Sync {
         arrived: DateTime<Utc>,
     ) -> Result<usize, StoreError>;
 
+    /// The account stops being fed by its Extension: its Transactions stay, and it takes Transaction files from now
+    /// on. False for an unknown account.
+    fn release_account(&self, account: pa_domain::model::MoneyAccountId) -> Result<bool, StoreError>;
+
+    /// The setup of a Transactions Extension; the default before the user changed it.
+    fn bank_sync_settings(&self, extension: &str) -> Result<pa_domain::money::BankSyncSettings, StoreError>;
+
+    fn save_bank_sync_settings(
+        &self,
+        extension: &str,
+        settings: &pa_domain::money::BankSyncSettings,
+    ) -> Result<(), StoreError>;
+
     /// The account's Transactions booked from `from` to `to`, both days included, newest first.
     fn transactions(
         &self,
@@ -1787,4 +1800,10 @@ pub trait MoneyExtension: Send + Sync {
         since: Option<&str>,
         from: NaiveDate,
     ) -> Result<RemoteBookings, ExtensionError>;
+
+    /// Removes what the Extension keeps in its storage besides the key under `TOKEN_KEY`, such as its own key pair or
+    /// a session, when the user forgets its setup. Sends nothing.
+    fn forget(&self) -> Result<(), StoreError> {
+        Ok(())
+    }
 }

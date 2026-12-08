@@ -51,6 +51,26 @@ runs in the background on its own interval, 15 minutes at the start, outside any
 Sync reads back as far as the user chose, one year at the start. The read is a fixed Lookup: it needs no further Approval
 and writes no Disclosure (ADR 0047).
 
+### One way for every bank
+
+bunq is the first bank, not the only one. The core names no bank (a test checks this). Only the Transaction file reader
+knows each CSV profile by the bank that writes it (ADR 0074). Everything that is not the bank's own API is shared:
+
+- `MoneySync` runs the Sync of one bank. It keeps the switch, the confirmation and the interval, the accounts kept, the
+  last result and the key. It is the same for every bank.
+- `BankSyncFeature` is the Feature of one bank. All its text comes from the name the Extension gives. Its fields are the
+  API key, the accounts to keep and the interval. Its actions are "Read accounts", "Sync now" and "Forget setup".
+- The table `money_extension_settings` holds the switch, the confirmation and the interval of each bank.
+
+To add a bank:
+
+1. Make a crate `extension-<bank>` that implements `MoneyExtension`: `accounts`, `bookings` and, if the crate keeps more
+   than the key, `forget`. It builds its client from `Egress` and allows only the bank's host.
+2. Add one entry to `shipped` in `crates/app/src/money_extensions.rs`.
+3. Add a section `[connectors.<bank>]` to `ConnectorsConfig` and to `config.example.toml`.
+4. Add the bank's name to `BANKS` in `crates/app/tests/extension_names.rs`, and the crate's `lib.rs` to the files that
+   may open connections in `crates/app/tests/egress.rs`.
+
 ## Why
 
 - A contract with no write makes "the assistant cannot move money" a property of the code. It does not depend on what
@@ -69,8 +89,7 @@ and writes no Disclosure (ADR 0047).
 
 ## Consequences
 
-- The Transactions of a kept account stay after the user disconnects, as Transactions with no source until the user
-  chooses a new source or removes them.
+- When the user stops keeping an account, its Transactions stay. The account takes Transaction files from then on.
 - Erase Everything keeps the kept accounts as setup. The next Sync brings the Transactions back.
 - The Extension's tests use recorded answers from the sandbox and the demo mode gets fixture accounts (ADR 0073). No
   test uses a real account.

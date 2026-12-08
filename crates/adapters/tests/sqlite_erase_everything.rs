@@ -45,6 +45,7 @@ const KEPT: &[&str] = &[
     "mode_defaults",
     "extension_settings",
     "extension_storage",
+    "money_extension_settings",
     "schema_history",
 ];
 

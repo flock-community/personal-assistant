@@ -50,9 +50,10 @@ same key, and a refused one is counted as already kept. The key is:
 
 **Transaction file.** The user drops a Transaction file on the Finance page, or picks one, and names the Money account it
 belongs to. A file that names an IBAN is matched to the account with that IBAN, and the user confirms the match. The
-backend detects the format from the bytes. The first readers are CAMT.053 and the CSV of bunq. Then MT940 and the CSVs of
-ING, ABN AMRO and Rabobank follow. A CSV reader is a CSV profile: a description of the columns, the date format and the
-decimal sign of one bank. A new bank needs a new profile, and no new code. The import is one transaction in the
+backend detects the format from the bytes. The first readers are CAMT.053 and the CSVs of bunq, ING and Rabobank. Then MT940
+and the CSV of ABN AMRO follow. A CSV reader is a CSV profile: a description of the columns, the date format and the
+decimal sign of one bank. A new bank needs a new profile in the list `PROFILES`, and no new code. A test
+checks that no file matches two profiles. The import is one transaction in the
 database: it adds every new Transaction, or none. The answer says how many Transactions were added, how many were kept
 already, and the first and last booking dates. The file is not stored.
 

@@ -219,39 +219,94 @@ fn camt_day(text: &str) -> Option<NaiveDate> {
 
 // --- CSV -------------------------------------------------------------------------------------------------------------
 
-/// How the CSV of one bank is read: the names its header gives each column, in lower case. A column with no name is
-/// not in that bank's export. A new bank needs a new profile and no new code.
-struct CsvProfile {
-    name: &'static str,
-    date: &'static [&'static str],
-    value_date: &'static [&'static str],
-    amount: &'static [&'static str],
-    currency: &'static [&'static str],
-    account: &'static [&'static str],
-    counterparty_iban: &'static [&'static str],
-    counterparty_name: &'static [&'static str],
-    description: &'static [&'static str],
-    balance: &'static [&'static str],
+/// How the CSV of one bank is read: the names its header gives each column, in lower case. A field with no names is
+/// not in that bank's export. A new bank needs a new profile in `PROFILES`, and no new code.
+pub struct CsvProfile {
+    pub name: &'static str,
+    pub date: &'static [&'static str],
+    pub value_date: &'static [&'static str],
+    pub amount: &'static [&'static str],
+    /// A column that says whether the amount goes out, for a bank that writes every amount without a sign.
+    pub direction: &'static [&'static str],
+    /// The values of `direction` that mean money out, in lower case.
+    pub out: &'static [&'static str],
+    pub currency: &'static [&'static str],
+    pub account: &'static [&'static str],
+    pub counterparty_iban: &'static [&'static str],
+    pub counterparty_name: &'static [&'static str],
+    /// Every one of these columns the file has, joined with a space; at least one must be there.
+    pub description: &'static [&'static str],
+    pub kind: &'static [&'static str],
+    pub balance: &'static [&'static str],
+    /// The bank's own unique reference of a booking, which becomes its Transaction key.
+    pub reference: &'static [&'static str],
     /// Columns that tell this bank's export apart from others with the same required ones.
-    marks: &'static [&'static str],
+    pub marks: &'static [&'static str],
 }
 
-/// The CSV the bunq app exports. Its columns were taken from bunq's export as we know it; a real export checks them.
-const BUNQ: CsvProfile = CsvProfile {
+const NONE: &[&str] = &[];
+
+/// The CSV the bunq app exports.
+pub const BUNQ: CsvProfile = CsvProfile {
     name: "bunq",
     date: &["date"],
     value_date: &["interest date"],
     amount: &["amount"],
-    currency: &[],
+    direction: NONE,
+    out: NONE,
+    currency: NONE,
     account: &["account"],
     counterparty_iban: &["counterparty"],
     counterparty_name: &["name"],
     description: &["description"],
+    kind: NONE,
     balance: &["balance"],
+    reference: NONE,
     marks: &["interest date", "counterparty"],
 };
 
-const PROFILES: &[&CsvProfile] = &[&BUNQ];
+/// The CSV of ING in the Netherlands ("Af Bij" export): amounts without a sign, and a column that says "Af" or "Bij".
+pub const ING: CsvProfile = CsvProfile {
+    name: "ing",
+    date: &["datum"],
+    value_date: NONE,
+    amount: &["bedrag (eur)"],
+    direction: &["af bij"],
+    out: &["af", "debit"],
+    currency: NONE,
+    account: &["rekening"],
+    counterparty_iban: &["tegenrekening"],
+    counterparty_name: &["naam / omschrijving"],
+    description: &["mededelingen"],
+    kind: &["mutatiesoort"],
+    balance: &["saldo na mutatie"],
+    reference: NONE,
+    marks: &["af bij"],
+};
+
+/// The CSV of Rabobank: signed amounts, a sequence number for each booking, and up to three description columns.
+pub const RABOBANK: CsvProfile = CsvProfile {
+    name: "rabobank",
+    date: &["datum"],
+    value_date: &["rentedatum"],
+    amount: &["bedrag"],
+    direction: NONE,
+    out: NONE,
+    currency: &["munt"],
+    account: &["iban/bban"],
+    counterparty_iban: &["tegenrekening iban/bban"],
+    counterparty_name: &["naam tegenpartij"],
+    description: &["omschrijving-1", "omschrijving-2", "omschrijving-3"],
+    kind: &["code"],
+    balance: &["saldo na trn"],
+    reference: &["volgnr"],
+    marks: &["volgnr", "iban/bban"],
+};
+
+/// Every bank whose CSV the assistant reads. The columns were written from the banks' exports as we know them; each
+/// profile's test file is made up in that shape, and a real export is the check. Banks not listed here read through
+/// CAMT.053, which most banks in the EU export.
+pub const PROFILES: &[&CsvProfile] = &[&BUNQ, &ING, &RABOBANK];
 
 const DATE_FORMATS: &[&str] = &["%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d", "%d.%m.%Y", "%Y%m%d"];
 
@@ -276,15 +331,13 @@ fn read_csv(text: &str) -> Result<TransactionFile, FileRefusal> {
         .find(|p| {
             column(p.date).is_some()
                 && column(p.amount).is_some()
-                && column(p.description).is_some()
+                && p.description.iter().any(|d| column(&[d]).is_some())
                 && p.marks.iter().all(|m| header.iter().any(|h| h == m))
         })
         .ok_or(FileRefusal::UnknownFormat)?;
-    let (date, amount, description) = (
-        column(profile.date).unwrap_or(0),
-        column(profile.amount).unwrap_or(0),
-        column(profile.description).unwrap_or(0),
-    );
+    let date = column(profile.date).unwrap_or_default();
+    let amount = column(profile.amount).unwrap_or_default();
+    let descriptions: Vec<usize> = profile.description.iter().filter_map(|d| column(&[d])).collect();
     let mut ibans: BTreeSet<String> = BTreeSet::new();
     let mut bookings = Vec::new();
     for (index, record) in reader.records().enumerate() {
@@ -298,11 +351,22 @@ fn read_csv(text: &str) -> Result<TransactionFile, FileRefusal> {
             |at: Option<usize>| at.and_then(|i| record.get(i)).map(str::trim).filter(|v| !v.is_empty());
         let refuse = |name: &str| malformed(format!("line {line}: column `{name}` is missing or not valid"));
         let booked = cell(Some(date)).and_then(csv_day).ok_or_else(|| refuse(profile.date[0]))?;
-        let amount_cents =
+        let mut amount_cents =
             cell(Some(amount)).and_then(parse_amount).ok_or_else(|| refuse(profile.amount[0]))?;
+        if !profile.direction.is_empty() {
+            let direction = cell(column(profile.direction))
+                .map(str::to_lowercase)
+                .ok_or_else(|| refuse(profile.direction[0]))?;
+            if profile.out.contains(&direction.as_str()) {
+                amount_cents = -amount_cents.abs();
+            } else {
+                amount_cents = amount_cents.abs();
+            }
+        }
         if let Some(account) = cell(column(profile.account)) {
             ibans.insert(normalize_iban(account));
         }
+        let description: Vec<&str> = descriptions.iter().filter_map(|&at| cell(Some(at))).collect();
         bookings.push(TransactionFields {
             booked,
             value_date: cell(column(profile.value_date)).and_then(csv_day),
@@ -311,10 +375,10 @@ fn read_csv(text: &str) -> Result<TransactionFile, FileRefusal> {
             currency: cell(column(profile.currency)).map(str::to_uppercase).unwrap_or_default(),
             counterparty_name: cell(column(profile.counterparty_name)).map(String::from),
             counterparty_iban: cell(column(profile.counterparty_iban)).map(normalize_iban),
-            description: cell(Some(description)).unwrap_or_default().to_string(),
-            kind: None,
+            description: description.join(" "),
+            kind: cell(column(profile.kind)).map(String::from),
             balance_after_cents: cell(column(profile.balance)).and_then(parse_amount),
-            bank_reference: None,
+            bank_reference: cell(column(profile.reference)).map(String::from),
         });
     }
     if ibans.len() > 1 {
@@ -331,4 +395,28 @@ fn csv_day(text: &str) -> Option<NaiveDate> {
     // A date with a time keeps its day.
     let day = text.split([' ', 'T']).next()?;
     DATE_FORMATS.iter().find_map(|format| NaiveDate::parse_from_str(day, format).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two profiles that both match one header would read a file by whichever comes first.
+    #[test]
+    fn no_two_profiles_have_the_same_name_or_could_read_each_others_header() {
+        for (i, a) in PROFILES.iter().enumerate() {
+            for b in &PROFILES[i + 1..] {
+                assert_ne!(a.name, b.name);
+                let header_of_a: Vec<&str> = [a.date, a.amount, a.description, a.marks, a.direction]
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .collect();
+                let b_reads_it = b.marks.iter().all(|m| header_of_a.contains(m))
+                    && b.date.iter().any(|d| header_of_a.contains(d))
+                    && b.amount.iter().any(|d| header_of_a.contains(d));
+                assert!(!b_reads_it, "{} could read a file of {}", b.name, a.name);
+            }
+        }
+    }
 }
