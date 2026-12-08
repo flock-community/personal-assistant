@@ -37,6 +37,26 @@ describe("the Privacy Status", () => {
   });
 });
 
+describe("the label of a Mail Inbox Run", () => {
+  it("names the Mail inbox run, not the Mail tab, for its standing Approval and its Disclosures", () => {
+    const html = renderToStaticMarkup(
+      <PrivacyView
+        disclosures={[]}
+        standing={[{ standingId: "s3", connector: "gmail", tool: "label_assistant", origin: "BUTTON", grantedAt: "2026-12-08T10:00:00Z" }]}
+        onRevoke={noop}
+        onErase={noop}
+        onEraseEverything={async () => ({ kind: "failed", message: "" }) as never}
+      />,
+    );
+
+    expect(html).toContain("gmail · label_assistant · Mail inbox run");
+    expect(html).toContain('aria-label="Revoke gmail label_assistant for the Mail inbox run"');
+    expect(renderToStaticMarkup(<DisclosureEntry disclosure={{ ...sent, tool: "label_assistant" }} />)).toContain(
+      "Sent to gmail · label_assistant · Mail inbox run",
+    );
+  });
+});
+
 describe("DisclosureEntry", () => {
   it("names the Mail tab for a button act, which has no Session", () => {
     expect(renderToStaticMarkup(<DisclosureEntry disclosure={sent} />)).toContain("Sent to gmail · archive_message · Mail tab");

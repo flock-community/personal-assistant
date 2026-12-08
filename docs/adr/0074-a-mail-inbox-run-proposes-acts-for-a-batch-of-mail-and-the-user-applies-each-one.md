@@ -1,5 +1,8 @@
 # A Mail Inbox Run proposes acts for a batch of mail, and the user applies each one
 
+Amended by ADR 0075: with the user's standing Approval, a run puts the Gmail label "Assistant" on each mail it takes.
+It is the only change a run makes in Gmail.
+
 ## Context
 
 - The user wants to reach inbox zero with the assistant: a short summary of the mail of a period, and for each mail
@@ -20,11 +23,12 @@
 
 A Mail Inbox Run takes the oldest inbox mails that no earlier run took, up to a number the user sets (20 by default).
 It starts when the user presses Run now, which answers at once while the run goes on, and at the hours of the day the
-user sets on the Features page or in `config.toml` (one a day by default, at most 24). Hours missed while the backend was off or a run was going
-start one run. It reads, and writes one short summary of the
-batch and a Proposal for each mail. A Proposal is Archive or Keep. The run changes nothing in Gmail, the Tasks or the
-Vault. The user applies a Proposal with a button on the Mail tab. Each Outward Act and each Vault change asks its own
-Approval and writes a Disclosure; one Approval never covers a set. The user can undo every act applied to a mail.
+user sets on the Features page or in `config.toml` (one a day by default, at most 24). Hours missed while the backend
+was off or a run was going start one run. It reads, and writes one short summary of the batch and a Proposal for each
+mail. A Proposal is Archive or Keep. The run changes nothing in the Tasks or the Vault, and nothing in Gmail except
+the label of ADR 0075. The user applies a Proposal with a button on the Mail tab. Each Outward Act and each Vault
+change asks its own Approval and writes a Disclosure; one Approval never covers a set. The user can undo every act
+applied to a mail.
 
 A run reads the 200 most recent inbox mails and takes the oldest of them that no run took. When the inbox holds more,
 the report says that older mail was not read. A mail a run took is never taken again, including a mail the user kept.
@@ -37,9 +41,10 @@ verdict gets one first; if that fails, it gets no Proposal and the report says w
 A run stops when a chat turn starts, and ends as failed when the model does not answer. The mails it did not finish
 stay untaken for the next run. One run goes at a time; a second request is refused and nothing is queued. The report
 shows the latest run that took a mail. A closed row of an earlier run stays in it while it was closed after the latest
-run started, so an Archive keeps its Undo. Keep and Skip never replace an Archive. A row whose mail left the inbox elsewhere is closed as gone when a run or the
-report sees it. A run keeps the summaries of the newest 30 runs; the rows stay, because a mail id is how a mail stays
-taken. Erase Everything stops a running run after the mail in hand and waits for it.
+run started, so an Archive keeps its Undo. Keep and Skip never replace an Archive. A row whose mail left the inbox
+elsewhere is closed as gone when a run or the report sees it. A run keeps the summaries of the newest 30 runs; the
+rows stay, because a mail id is how a mail stays taken. Erase Everything stops a running run after the mail in hand
+and waits for it.
 
 ## Why
 

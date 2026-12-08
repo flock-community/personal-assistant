@@ -232,7 +232,7 @@ impl Services {
             settings.clone(),
             tokens.clone(),
             consolidation.clone(),
-            outbound,
+            outbound.clone(),
             memory.clone(),
             assistant.clone(),
             tasks.clone(),
@@ -256,6 +256,7 @@ impl Services {
             settings.clone(),
             memory.clone(),
             replies.turns(),
+            outbound.clone(),
         );
         let rounds = Arc::new(RoundService::new(
             &ports,

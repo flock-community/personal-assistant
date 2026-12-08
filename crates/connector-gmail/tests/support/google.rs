@@ -198,6 +198,14 @@ impl FakeGoogle {
         self.requests().await.into_iter().filter(|r| r.path.starts_with("/gmail/")).collect()
     }
 
+    pub async fn label_creations(&self) -> Vec<Request> {
+        self.requests()
+            .await
+            .into_iter()
+            .filter(|r| r.method == "POST" && r.path == "/gmail/v1/users/me/labels")
+            .collect()
+    }
+
     pub async fn modify_requests(&self) -> Vec<Request> {
         self.requests()
             .await
@@ -225,6 +233,8 @@ impl Respond for Google {
             (401, json!({ "error": { "code": 401 } }).to_string())
         } else if method == "POST" && is_modify_path(path) {
             modify(&mut state, path, &body)
+        } else if method == "POST" && path == "/gmail/v1/users/me/labels" {
+            create_label(&mut state, &body)
         } else if method != "GET" {
             (405, "{}".into())
         } else if path == "/gmail/v1/users/me/labels" {
@@ -277,6 +287,18 @@ fn token_response(state: &State, form: &HashMap<String, Vec<String>>) -> (u16, S
         ),
         _ => (400, json!({ "error": "unsupported_grant_type" }).to_string()),
     }
+}
+
+/// users.labels.create: a name that exists answers 409, as Gmail does.
+fn create_label(state: &mut State, body: &str) -> (u16, String) {
+    let body: Value = serde_json::from_str(body).unwrap();
+    let name = body["name"].as_str().unwrap_or_default().to_string();
+    if state.labels.iter().any(|l| l.name.eq_ignore_ascii_case(&name)) {
+        return (409, json!({ "error": { "code": 409 } }).to_string());
+    }
+    let id = format!("Label_{}", state.labels.len() + 1);
+    state.labels.push(LabelDef { id: id.clone(), name: name.clone(), kind: "user".into() });
+    (200, json!({ "id": id, "name": name, "type": "user" }).to_string())
 }
 
 fn modify(state: &mut State, path: &str, body: &str) -> (u16, String) {

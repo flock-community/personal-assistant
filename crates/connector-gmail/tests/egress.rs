@@ -107,6 +107,10 @@ fn the_http_module_sends_get_and_post_only_and_only_the_gmail_module_posts_to_gm
         Regex::new(r"/gmail/v1/users/me/messages/\{\w+\}/modify").unwrap().find_iter(&gmail).count(),
         1
     );
+    // ADR 0075: the one other write creates the label "Assistant", with a name fixed in the source.
+    assert_eq!(gmail.matches("self.post(").count(), 2);
+    assert_eq!(gmail.matches("\"/gmail/v1/users/me/labels\"").count(), 2, "one read, one creation");
+    assert_eq!(gmail.matches("\"name\": ASSISTANT_LABEL").count(), 1);
 }
 
 #[test]

@@ -21,6 +21,7 @@ const LIST_LABELS: &str = "list_labels";
 const MODIFY_LABELS: &str = "modify_labels";
 const ARCHIVE_MESSAGE: &str = "archive_message";
 const UNARCHIVE_MESSAGE: &str = "unarchive_message";
+const LABEL_ASSISTANT: &str = "label_assistant";
 
 fn tools() -> Value {
     json!([
@@ -86,6 +87,15 @@ fn tools() -> Value {
         {
             "name": UNARCHIVE_MESSAGE,
             "description": "Move one archived Gmail message back to the inbox. Changes nothing else.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "message_id": { "type": "string", "description": "Message id from search_messages" } },
+                "required": ["message_id"]
+            }
+        },
+        {
+            "name": LABEL_ASSISTANT,
+            "description": "Apply the Gmail label \"Assistant\" to one message, and create the label when it does not exist. Takes no label name. Changes nothing else.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "message_id": { "type": "string", "description": "Message id from search_messages" } },
@@ -170,6 +180,7 @@ async fn call(gmail: &GmailApi, name: &str, arguments: &Value) -> Value {
         MODIFY_LABELS => modify_labels(gmail, arguments).await,
         ARCHIVE_MESSAGE => inbox(gmail, arguments, false).await,
         UNARCHIVE_MESSAGE => inbox(gmail, arguments, true).await,
+        LABEL_ASSISTANT => label_assistant(gmail, arguments).await,
         unknown => return text_result(format!("Tool {unknown} not found"), true),
     };
     eprintln!("tool={name} ok={} ms={}", outcome.is_ok(), started.elapsed().as_millis());
@@ -209,6 +220,11 @@ async fn modify_labels(gmail: &GmailApi, arguments: &Value) -> Result<String, Fa
     let add = string_list_argument(arguments, "add")?;
     let remove = string_list_argument(arguments, "remove")?;
     to_json(gmail.modify_labels(&message_id, &add, &remove).await)
+}
+
+/// Reads `message_id` only: any other argument, a label name included, is ignored.
+async fn label_assistant(gmail: &GmailApi, arguments: &Value) -> Result<String, Failure> {
+    to_json(gmail.label_assistant(&string_argument(arguments, "message_id")?).await)
 }
 
 /// Reads `message_id` only: any other argument is ignored.

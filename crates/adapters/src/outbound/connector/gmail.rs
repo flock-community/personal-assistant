@@ -11,8 +11,9 @@ const LOOKUP: [ApprovalChoice; 3] = [ApprovalChoice::Once, ApprovalChoice::Sessi
 const OUTWARD_ACT: [ApprovalChoice; 2] = [ApprovalChoice::Once, ApprovalChoice::Session];
 
 /// Gmail (ADR 0022). The tool list is fixed here and not read from the process: the process cannot offer the model a
-/// tool this adapter does not name. Three tools are Lookups. Applying and removing labels, archive and its undo are
-/// the Outward Acts, and the model is never offered Always for them (ADR 0020, ADR 0066).
+/// tool this adapter does not name. Three tools are Lookups. Applying and removing labels, archive and its undo, and
+/// the label "Assistant" are the Outward Acts, and the model is never offered Always for them (ADR 0020, ADR 0066,
+/// ADR 0075).
 pub struct GmailConnector {
     process: ConnectorProcess,
 }
@@ -84,6 +85,13 @@ pub(crate) fn tools() -> Vec<ConnectorTool> {
         tool(
             "unarchive_message",
             "Move one archived Gmail message back to the inbox. Changes nothing else.",
+            r#"{"type":"object","properties":{"message_id":{"type":"string","description":"Message id from search_messages"}},"required":["message_id"]}"#,
+            ToolKind::OutwardAct,
+            &OUTWARD_ACT,
+        ),
+        tool(
+            "label_assistant",
+            "Apply the Gmail label \"Assistant\" to one message, and create the label when it does not exist. Takes no label name. Changes nothing else.",
             r#"{"type":"object","properties":{"message_id":{"type":"string","description":"Message id from search_messages"}},"required":["message_id"]}"#,
             ToolKind::OutwardAct,
             &OUTWARD_ACT,

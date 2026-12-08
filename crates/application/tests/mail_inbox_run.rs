@@ -5,8 +5,9 @@
 
 use std::sync::Arc;
 
+use chrono::Utc;
 use pa_application::port::inbound::{
-    HarnessSave, HarnessSettings as _, InboxReport, MailAct, MailActs as _, MailAssist as _,
+    Approvals as _, HarnessSave, HarnessSettings as _, InboxReport, MailAct, MailActs as _, MailAssist as _,
     MailInboxRuns as _, RunRefusal, SendMessages, Sessions as _,
 };
 use pa_application::port::outbound::{
@@ -15,13 +16,13 @@ use pa_application::port::outbound::{
 use pa_application::service::Services;
 use pa_application::settings::Settings;
 use pa_application::testing::Fakes;
-use pa_domain::connector::ApprovalChoice;
+use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
     InboxRowClosed, InboxRowState, MailAssistKind, MailFailureCause, MailRunOutcome, ProposedAct,
     VerdictReply,
 };
-use pa_domain::model::{MessageId, SessionId, UserMessage};
+use pa_domain::model::{ApprovalId, MessageId, SessionId, UserMessage};
 
 const BODY: &str = "See you at 14:00";
 
@@ -797,4 +798,117 @@ async fn only_the_summaries_of_the_newest_thirty_runs_are_kept_and_every_mail_st
     assert_eq!(runs[0].summary, None);
     assert!(runs[1..].iter().all(|r| r.summary.is_some()));
     assert_eq!(taken_ids(&fakes).len(), 31);
+}
+
+/// PER-184, ADR 0075: the label "Assistant" on each mail a run took, behind the user's standing Approval for it.
+const LABEL: &str = "label_assistant";
+
+fn grant(fakes: &Fakes, origin: ApprovalOrigin) -> StandingApproval {
+    pa_application::port::outbound::ApprovalStore::grant(
+        &*fakes.store,
+        &StandingApproval {
+            id: ApprovalId::mint(),
+            connector: "gmail".into(),
+            tool: LABEL.into(),
+            session_id: None,
+            origin,
+            granted_at: Utc::now(),
+        },
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn without_the_standing_approval_the_run_labels_nothing_and_still_works() {
+    let fakes = Fakes::new().with_gmail_mails(2);
+    let services = services_with(&fakes, &[]).await;
+    // A grant the model holds does not count: only the button's counts (ADR 0066).
+    grant(&fakes, ApprovalOrigin::Model);
+
+    run(&services).await;
+
+    assert_eq!(gmail_calls(&fakes, LABEL), 0);
+    assert!(DisclosureStore::all(&*fakes.store).unwrap().is_empty());
+    assert_eq!(row_ids(&report(&services).await), ["m2", "m1"]);
+}
+
+#[tokio::test]
+async fn with_the_standing_approval_each_taken_mail_gets_one_call_after_its_disclosure_and_the_row_is_stored()
+{
+    let fakes = Fakes::new().with_gmail_mails(2);
+    let services = services_with(&fakes, &[]).await;
+    let standing = grant(&fakes, ApprovalOrigin::Button);
+
+    run(&services).await;
+
+    assert_eq!(gmail_calls(&fakes, LABEL), 2);
+    let sent: Vec<String> = fakes
+        .gmail
+        .as_ref()
+        .unwrap()
+        .calls()
+        .into_iter()
+        .filter(|(tool, _)| tool == LABEL)
+        .map(|(_, arguments)| arguments)
+        .collect();
+    assert_eq!(sent, [r#"{"message_id":"m2"}"#, r#"{"message_id":"m1"}"#]);
+    let disclosures = DisclosureStore::all(&*fakes.store).unwrap();
+    assert_eq!(disclosures.len(), 2);
+    for disclosure in &disclosures {
+        assert_eq!((disclosure.connector.as_str(), disclosure.tool.as_str()), ("gmail", LABEL));
+        assert_eq!((disclosure.session_id.as_ref(), disclosure.reply_id), (None, None));
+        assert_eq!((disclosure.approval_id, disclosure.choice), (standing.id, ApprovalChoice::Always));
+    }
+    // Each Disclosure was stored before its call.
+    assert_eq!(fakes.gmail.as_ref().unwrap().disclosures_at_call(), [1, 2]);
+    assert_eq!(fakes.store.runs().unwrap()[0].outcome, Some(MailRunOutcome::Done));
+    assert_eq!(row_ids(&report(&services).await), ["m2", "m1"]);
+}
+
+#[tokio::test]
+async fn a_failed_or_refused_label_call_does_not_fail_the_run_and_a_later_run_does_not_label_again() {
+    for refuse in [false, true] {
+        let fakes = Fakes::new().with_gmail_mails(2);
+        let gmail = fakes.gmail.as_ref().unwrap();
+        if refuse {
+            gmail.refuse(LABEL)
+        } else {
+            gmail.fail(LABEL)
+        }
+        let services = services_with(&fakes, &[]).await;
+        grant(&fakes, ApprovalOrigin::Button);
+
+        run(&services).await;
+
+        assert_eq!(fakes.store.runs().unwrap()[0].outcome, Some(MailRunOutcome::Done), "refuse={refuse}");
+        assert_eq!(row_ids(&report(&services).await), ["m2", "m1"]);
+        assert_eq!(gmail_calls(&fakes, LABEL), 2);
+        run(&services).await;
+        assert_eq!(gmail_calls(&fakes, LABEL), 2, "a taken mail is not taken, nor labelled, again");
+    }
+}
+
+#[tokio::test]
+async fn the_label_setting_stores_and_revokes_a_button_grant_for_the_one_tool() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    let services = services_with(&fakes, &[]).await;
+    assert!(!services.mail_inbox_runs.labelling().unwrap());
+
+    services.mail_inbox_runs.label_on().unwrap();
+    services.mail_inbox_runs.label_on().unwrap();
+
+    let standing = services.approvals.standing_always().await.unwrap();
+    assert_eq!(standing.len(), 1);
+    assert_eq!(
+        (standing[0].connector.as_str(), standing[0].tool.as_str(), standing[0].origin),
+        ("gmail", LABEL, ApprovalOrigin::Button)
+    );
+    assert!(services.mail_inbox_runs.labelling().unwrap());
+    run(&services).await;
+    assert_eq!(gmail_calls(&fakes, LABEL), 1);
+
+    services.mail_inbox_runs.label_off().unwrap();
+
+    assert!(!services.mail_inbox_runs.labelling().unwrap());
+    assert!(services.approvals.standing_always().await.unwrap().is_empty());
 }

@@ -331,7 +331,7 @@ _Avoid_: Debug mode, verbose logging
 ### Mail inbox
 
 **Mail Inbox Run**:
-One pass the assistant makes over a batch of the user's Gmail inbox, at the hours of the day the user set or when the user presses Run now. The batch is the oldest inbox mails no earlier run took, among the 200 most recent; a run takes only as many as bring the open mails of the report up to a number the user sets, and a mail left over waits for the next run. A mail the user handled elsewhere has left the inbox and drops out. The run only reads and proposes: it changes nothing in the mailbox, the Tasks or the Vault. It gives way to a reply and ends in a Mail Inbox Run Report. It is not a Round: a Round proposes nothing.
+One pass the assistant makes over a batch of the user's Gmail inbox, at the hours of the day the user set or when the user presses Run now. The batch is the oldest inbox mails no earlier run took, among the 200 most recent; a run takes only as many as bring the open mails of the report up to a number the user sets, and a mail left over waits for the next run. A mail the user handled elsewhere has left the inbox and drops out. The run only reads and proposes: it changes nothing in the Tasks or the Vault, and nothing in the mailbox except the Gmail label "Assistant" it puts on each mail it takes when the user gave the standing Approval for that label (ADR 0075). It gives way to a reply and ends in a Mail Inbox Run Report. It is not a Round: a Round proposes nothing.
 _Avoid_: Run (alone), inbox run, triage, sweep, digest, Inbox (a Project can have that name)
 
 **Mail Inbox Run Report**:

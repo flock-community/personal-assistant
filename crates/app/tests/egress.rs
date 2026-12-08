@@ -183,10 +183,12 @@ fn the_mail_service_calls_only_the_gmail_lookups_so_the_exemption_from_approval_
     assert!(!source.contains("modify_labels"));
 }
 
-/// ADR 0066: the Mail tab writes to the mailbox only through the OutboundPort's button act, which writes the
-/// Disclosure before the call, and the port sends a button act only for Gmail's archive_message and unarchive_message.
+/// ADR 0066, ADR 0075: the Mail tab and the Mail Inbox Run write to the mailbox only through the OutboundPort's button
+/// act, which writes the Disclosure before the call, and the port sends a button act only for Gmail's archive_message,
+/// unarchive_message and label_assistant. The run's one call sits in one place and names only the label tool.
 #[test]
-fn the_mail_tabs_only_write_is_the_button_act_of_the_port_for_exactly_archive_and_unarchive() {
+fn the_mail_tabs_and_the_runs_only_writes_are_the_button_act_of_the_port_for_exactly_archive_unarchive_and_the_label()
+ {
     let root = workspace();
     let mut callers: Vec<String> = all_sources()
         .into_iter()
@@ -197,21 +199,29 @@ fn the_mail_tabs_only_write_is_the_button_act_of_the_port_for_exactly_archive_an
     callers.sort();
     assert_eq!(
         callers,
-        ["crates/application/src/service/mail_acts.rs", "crates/application/src/service/outbound.rs"]
+        [
+            "crates/application/src/service/mail_acts.rs",
+            "crates/application/src/service/mail_inbox_run.rs",
+            "crates/application/src/service/outbound.rs"
+        ]
     );
     let acts = std::fs::read_to_string(root.join("crates/application/src/service/mail_acts.rs")).unwrap();
     assert!(!calls_a_connector(&acts), "the acts never call a Connector themselves");
     assert_eq!(acts.matches("send_button_act(").count(), 1);
+    let run = std::fs::read_to_string(root.join("crates/application/src/service/mail_inbox_run.rs")).unwrap();
+    assert!(!calls_a_connector(&run), "the run never calls a Connector itself");
+    assert_eq!(run.matches("send_button_act(").count(), 1);
+    assert!(!run.contains("archive_message") && !run.contains("modify_labels"));
     let port = std::fs::read_to_string(root.join("crates/application/src/service/outbound.rs")).unwrap();
     let allowed = Regex::new(r"(?s)const BUTTON_ACTS: \[\(&str, &str\); (\d)\] =\s*\[(.*?)\];").unwrap();
     let found = allowed.captures(&port).expect("the port names its button acts in one list");
-    assert_eq!(&found[1], "2");
+    assert_eq!(&found[1], "3");
     let names: Vec<&str> = Regex::new(r#""([a-z_-]+)""#)
         .unwrap()
         .captures_iter(found.get(2).unwrap().as_str())
         .map(|c| c.get(1).unwrap().as_str())
         .collect();
-    assert_eq!(names, ["gmail", "archive_message", "gmail", "unarchive_message"]);
+    assert_eq!(names, ["gmail", "archive_message", "gmail", "unarchive_message", "gmail", "label_assistant"]);
     let mail = std::fs::read_to_string(root.join("crates/application/src/service/mail.rs")).unwrap();
     assert!(!mail.contains("archive_message"), "the read-only Mail service names no act");
 }

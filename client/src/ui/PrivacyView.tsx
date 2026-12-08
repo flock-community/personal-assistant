@@ -1,6 +1,6 @@
 import type { Disclosure, ErasedEverything, StandingApproval } from "../capture/port";
 import { useState } from "react";
-import { DisclosureEntry } from "./DisclosureList";
+import { DisclosureEntry, LABEL_TOOL } from "./DisclosureList";
 import { EraseEverything } from "./EraseEverything";
 import type { Outcome } from "./EraseView";
 
@@ -31,22 +31,30 @@ export function PrivacyView({
         <p className="m-0 mb-6 text-muted">No tool is allowed without asking.</p>
       ) : (
         <ul aria-label="Always allowed" className="m-0 mb-6 list-none space-y-2 p-0">
-          {standing.map((approval) => (
-            <li key={approval.standingId} className="record flex flex-wrap items-center gap-3">
-              <span className="min-w-0 flex-1 break-words">
-                {approval.connector} · {approval.tool} · {approval.origin === "BUTTON" ? "Mail tab button" : "Assistant"}
-                <span className="block font-mono text-xs text-muted">Granted {approval.grantedAt.slice(0, 10)}. Applies to any arguments.</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => onRevoke(approval.standingId)}
-                aria-label={`Revoke ${approval.connector} ${approval.tool} for ${approval.origin === "BUTTON" ? "the Mail tab button" : "the assistant"}`}
-                className="hud-button hud-button-warn"
-              >
-                Revoke
-              </button>
-            </li>
-          ))}
+          {standing.map((approval) => {
+            const [holder, holderForRevoke] =
+              approval.origin !== "BUTTON"
+                ? ["Assistant", "the assistant"]
+                : approval.tool === LABEL_TOOL
+                  ? ["Mail inbox run", "the Mail inbox run"]
+                  : ["Mail tab button", "the Mail tab button"];
+            return (
+              <li key={approval.standingId} className="record flex flex-wrap items-center gap-3">
+                <span className="min-w-0 flex-1 break-words">
+                  {approval.connector} · {approval.tool} · {holder}
+                  <span className="block font-mono text-xs text-muted">Granted {approval.grantedAt.slice(0, 10)}. Applies to any arguments.</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onRevoke(approval.standingId)}
+                  aria-label={`Revoke ${approval.connector} ${approval.tool} for ${holderForRevoke}`}
+                  className="hud-button hud-button-warn"
+                >
+                  Revoke
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
       {error && (

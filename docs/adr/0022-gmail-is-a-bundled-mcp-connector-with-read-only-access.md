@@ -6,6 +6,9 @@ Amended by ADR 0039: an Outward Act the user starts with a button offers "always
 
 Amended by ADR 0066: `archive_message` and `unarchive_message` remove and add INBOX; no other tool reaches it.
 
+Amended by ADR 0075: `label_assistant` creates the label "Assistant" when it is missing and applies it to one message.
+It is the one tool that creates a label, and the name is fixed in the Connector.
+
 ## Context
 
 - The first Connector is the user's Gmail account.
