@@ -4,10 +4,11 @@
 use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, DisclosureStore,
-    ErasedData, ExtensionStore, FactStore, HarnessStore, MailAssistStore, MailInboxRunStore, PageSources,
-    PersonalDataStore, RelationStore, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore,
-    ThreadStore, ThreadSummaryStore, VaultSettingStore, WrittenPage,
+    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, CalendarStore,
+    DisclosureStore, ErasedData, EventChanges, EventWindow, ExtensionStore, FactStore, HarnessStore,
+    MailAssistStore, MailInboxRunStore, PageSources, PersonalDataStore, RelationStore, RemoteCalendar,
+    RemoteEvent, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore, ThreadStore,
+    ThreadSummaryStore, VaultSettingStore, WrittenPage,
 };
 use pa_domain::attachment::{Attachment, AttachmentKind};
 use pa_domain::connector::{
@@ -44,6 +45,8 @@ const KEPT: &[&str] = &[
     "mode_defaults",
     "extension_settings",
     "extension_storage",
+    // The Calendars are setup (ADR 0077); their Events and points are erased.
+    "calendars",
     "schema_history",
 ];
 
@@ -365,6 +368,38 @@ fn fill(store: &SqliteStore) -> SessionId {
         .unwrap();
     // Linked rows: the link and the rule text are Personal Data too.
     store.save_sync_point("acme", TOKEN).unwrap();
+    // A Linked Calendar is setup; its Events and its point are Personal Data (ADR 0077).
+    let calendar = &store
+        .put_linked_calendars(
+            "ics",
+            &[RemoteCalendar { id: "work".into(), name: "Work".into(), colour: None, writable: false }],
+        )
+        .unwrap()[0];
+    let start = at("2026-11-19T09:00:00Z");
+    store
+        .apply_event_changes(
+            &calendar.id,
+            EventWindow { from: at("2026-01-01T00:00:00Z"), until: at("2027-01-01T00:00:00Z") },
+            &EventChanges {
+                events: vec![RemoteEvent {
+                    id: format!("uid-{TOKEN}"),
+                    title: format!("Meeting {TOKEN}"),
+                    start,
+                    end: start,
+                    all_day: false,
+                    location: None,
+                    notes: String::new(),
+                    series: None,
+                    original_start: None,
+                    version: None,
+                    attendees: vec![TOKEN.into()],
+                }],
+                removed: Vec::new(),
+                point: Some(TOKEN.into()),
+                everything: true,
+            },
+        )
+        .unwrap();
     store
         .put_connector_project(
             "acme",
@@ -530,6 +565,9 @@ fn every_table_of_personal_data_is_emptied_and_leaves_no_trace_in_the_file_while
         }
     );
     assert_eq!(store.get("acme", "token").unwrap().as_deref(), Some("stored-secret-value"));
+    let calendars: Vec<String> = store.calendars().unwrap().into_iter().map(|c| c.name).collect();
+    assert_eq!(calendars, ["Personal", "Work"]);
+    assert!(store.event_point(&store.calendars().unwrap()[1].id).unwrap().is_none());
     assert!(ThreadStore::all(&store).unwrap().is_empty());
     assert!(BlockedCallLog::all(&store).unwrap().is_empty());
 

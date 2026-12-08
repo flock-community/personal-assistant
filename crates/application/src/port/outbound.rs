@@ -991,6 +991,212 @@ impl Calendar for NoCalendar {
     }
 }
 
+/// One calendar an Extension serves (ADR 0077). `id` is the Extension's own; the core keeps it next to the Extension's
+/// id and passes it back only to that Extension.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteCalendar {
+    pub id: String,
+    pub name: String,
+    /// `#rrggbb`, when the Connector has one.
+    pub colour: Option<String>,
+    pub writable: bool,
+}
+
+/// One occurrence of an event at a Connector (ADR 0077). A series is expanded by the Extension: each occurrence names
+/// its series and its original start. Text fields are written by others, often whoever sent an invitation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteEvent {
+    /// Unique among the occurrences of its calendar.
+    pub id: String,
+    pub title: String,
+    pub start: DateTime<Utc>,
+    /// Exclusive; equals `start` for an event without length.
+    pub end: DateTime<Utc>,
+    pub all_day: bool,
+    pub location: Option<String>,
+    pub notes: String,
+    pub series: Option<String>,
+    pub original_start: Option<DateTime<Utc>>,
+    /// The Connector's version of the occurrence (an etag), sent back with a write.
+    pub version: Option<String>,
+    /// Read only: never written (ADR 0077).
+    pub attendees: Vec<String>,
+}
+
+/// The span of time a read of the changes covers: the core keeps the occurrences from one year back to one year ahead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EventWindow {
+    pub from: DateTime<Utc>,
+    pub until: DateTime<Utc>,
+}
+
+/// What `changes` answers. With `everything`, `events` are all the occurrences in the window and the core removes the
+/// ones it holds that are absent; otherwise `events` changed and `removed` names the occurrences that are gone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EventChanges {
+    pub events: Vec<RemoteEvent>,
+    pub removed: Vec<String>,
+    /// The point to read the next changes from. None for a Connector that has no change history.
+    pub point: Option<String>,
+    pub everything: bool,
+}
+
+/// The fields a create or change writes. Attendees are never written (ADR 0077).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventFields {
+    pub title: String,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    pub all_day: bool,
+    pub location: Option<String>,
+    pub notes: String,
+}
+
+/// The contract for calendars (ADR 0077). One Extension serves several calendars; every call names one by the id
+/// `calendars` gave, and the core passes an Extension no other id. The reads are a fixed Lookup.
+#[async_trait]
+pub trait CalendarExtension: Send + Sync {
+    async fn calendars(&self) -> Result<Vec<RemoteCalendar>, ExtensionError>;
+
+    /// The occurrences in `window` that changed since `since`, or all of them for None. A point the Connector no longer
+    /// accepts is an error for which `is_expired_point` holds; the core then reads again with None.
+    async fn changes(
+        &self,
+        calendar: &str,
+        since: Option<&str>,
+        window: EventWindow,
+    ) -> Result<EventChanges, ExtensionError>;
+
+    /// Adds one event. `key` is made once per create and sent on every retry, so the Connector makes it once.
+    async fn create(
+        &self,
+        calendar: &str,
+        event: &EventFields,
+        key: &str,
+    ) -> Result<RemoteEvent, ExtensionError>;
+
+    /// Changes one occurrence. `version` is the one the core last read; a Connector with a newer one refuses. None when
+    /// the Connector says the occurrence is gone.
+    async fn change(
+        &self,
+        calendar: &str,
+        id: &str,
+        event: &EventFields,
+        version: Option<&str>,
+        key: &str,
+    ) -> Result<Option<RemoteEvent>, ExtensionError>;
+
+    /// Deletes one occurrence. Ok also when it is already gone.
+    async fn delete(
+        &self,
+        calendar: &str,
+        id: &str,
+        version: Option<&str>,
+        key: &str,
+    ) -> Result<(), ExtensionError>;
+}
+
+/// A calendar Extension the backend ships.
+#[derive(Clone)]
+pub struct RegisteredCalendarExtension {
+    pub description: ExtensionDescription,
+    pub client: Arc<dyn CalendarExtension>,
+}
+
+/// A Calendar as the store holds it (ADR 0077).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredCalendar {
+    pub id: String,
+    pub name: String,
+    pub colour: Option<String>,
+    /// Whether the model and a Round read it.
+    pub assistant_reads: bool,
+    /// The Extension's id and its id for the calendar; None for a Local Calendar.
+    pub link: Option<(String, String)>,
+    pub writable: bool,
+}
+
+/// An Event as the Calendar tab lists it (ADR 0077): with its id, its Calendar and whether it can be changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedEvent {
+    pub id: String,
+    pub calendar_id: String,
+    pub event: CalendarEvent,
+    pub notes: String,
+    /// The Calendar is writable and, in a Linked Calendar, the Event has no attendees.
+    pub writable: bool,
+    pub attendees: Vec<String>,
+}
+
+/// The Calendars and their Events (ADR 0077).
+pub trait CalendarStore: Send + Sync {
+    fn calendars(&self) -> Result<Vec<StoredCalendar>, StoreError>;
+
+    /// Makes the Linked Calendars of `extension` the ones in `listed`: a new one is added, a known one renamed, and one
+    /// no longer listed removed with its Events. Returns the Linked Calendars of `extension` as stored.
+    fn put_linked_calendars(
+        &self,
+        extension: &str,
+        listed: &[RemoteCalendar],
+    ) -> Result<Vec<StoredCalendar>, StoreError>;
+
+    /// Applies one read of the changes to the Calendar `calendar` and saves its point, in one transaction.
+    fn apply_event_changes(
+        &self,
+        calendar: &str,
+        window: EventWindow,
+        changes: &EventChanges,
+    ) -> Result<(), StoreError>;
+
+    fn event_point(&self, calendar: &str) -> Result<Option<String>, StoreError>;
+
+    /// Sets whether the model and a Round read the Calendar `calendar`.
+    fn set_assistant_reads(&self, calendar: &str, reads: bool) -> Result<(), StoreError>;
+
+    /// A new Local Calendar.
+    fn create_calendar(&self, name: &str, colour: Option<&str>) -> Result<StoredCalendar, StoreError>;
+
+    /// Sets the name, colour and switch of a Calendar. None when there is none with `id`.
+    fn edit_calendar(
+        &self,
+        id: &str,
+        name: &str,
+        colour: Option<&str>,
+        assistant_reads: bool,
+    ) -> Result<Option<StoredCalendar>, StoreError>;
+
+    /// Deletes a Calendar with its Events.
+    fn delete_calendar(&self, id: &str) -> Result<(), StoreError>;
+
+    /// Every Event that overlaps `from` to `until`, of every Calendar, soonest first.
+    fn listed_between(
+        &self,
+        from: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> Result<Vec<ListedEvent>, StoreError>;
+
+    fn event(&self, id: &str) -> Result<Option<ListedEvent>, StoreError>;
+
+    /// Writes a Local Event: a new one for `id` None, else the one with `id`, moved to `calendar`.
+    fn put_local_event(
+        &self,
+        id: Option<&str>,
+        calendar: &str,
+        fields: &EventFields,
+    ) -> Result<ListedEvent, StoreError>;
+
+    fn delete_event(&self, id: &str) -> Result<(), StoreError>;
+
+    /// The Events that overlap `from` to `until`, of every Calendar or, with `assistant_only`, of the ones the assistant
+    /// reads. Soonest first.
+    fn events_between(
+        &self,
+        from: DateTime<Utc>,
+        until: DateTime<Utc>,
+        assistant_only: bool,
+    ) -> Result<Vec<CalendarEvent>, StoreError>;
+}
+
 /// A failure of an Extension as a log line may show it: fixed text and a status, never a token or task text.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -1014,6 +1220,20 @@ impl ExtensionError {
 
     pub fn is_credentials_refused(&self) -> bool {
         self.0 == "credentials refused"
+    }
+
+    /// The Connector no longer accepts the point of the last read (ADR 0077): read everything again.
+    pub fn expired_point() -> Self {
+        Self("expired point".into())
+    }
+
+    pub fn is_expired_point(&self) -> bool {
+        self.0 == "expired point"
+    }
+
+    /// The calendar cannot be written, as an ICS address cannot.
+    pub fn read_only() -> Self {
+        Self("read only".into())
     }
 }
 

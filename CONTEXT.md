@@ -226,12 +226,24 @@ Where the user installs, sets up and switches on the Features: a list of the Ins
 _Avoid_: Marketplace, store, plugin manager
 
 **Sync**:
-Bringing the Linked Tasks and their counterparts at a Connector into agreement, in the background and outside any Session: the assistant takes in what changed at the Connector with a fixed Lookup, and sends each change the user made to a Linked Task as an Outward Act, under the Approval the user gave when they connected that Connector. A change the model made asks the user first. The model never starts one and never reads the Connector in a turn: it reads the local Tasks. It is not a Round: a Round only reads and never acts.
+Bringing the Linked Tasks or the Events of a Linked Calendar and their counterparts at a Connector into agreement, in the background and outside any Session: the assistant takes in what changed at the Connector with a fixed Lookup, and sends each change the user made to a Linked Task or Event as an Outward Act, under the Approval the user gave when they connected that Connector. A change the model made asks the user first. The model never starts one and never reads the Connector in a turn: it reads the local Tasks. It is not a Round: a Round only reads and never acts.
 _Avoid_: Import, mirror, write-back, replication
 
 **Calendar**:
-The user's calendar as a Connector. The assistant reads it with a fixed Lookup that carries nothing from the conversation, and shows the coming events at the start of the current Message. It cannot change the calendar.
-_Avoid_: Agenda, schedule
+A named list of Events that the assistant keeps in its own store, with a colour and a switch for whether the assistant reads it. It is a Local Calendar or a Linked Calendar. The user shows and hides each one in the Calendar tab; the model reads the ones whose switch is on with its calendar tools (ADR 0077).
+_Avoid_: Agenda, schedule, feed
+
+**Local Calendar**:
+A Calendar that exists only on this machine. "Personal" exists from the start; the user adds, renames and removes others. The user and the model create, change and delete its Events.
+_Avoid_: Internal calendar, own calendar
+
+**Linked Calendar**:
+A Calendar that is the local copy of one calendar at a Connector, which an Extension lists and a Sync keeps in agreement. One Extension can serve several. It can be read-only, as an ICS address is. Its Events can be text written by someone other than the user.
+_Avoid_: Synced calendar, imported calendar, subscription, remote calendar
+
+**Event**:
+One entry in a Calendar: a title, a start and an end or a whole day, a place and notes. An Event of a Local Calendar does not repeat and may name the mail or Task it came from. An Event of a Linked Calendar can be one occurrence of a series at the Connector; a change acts on that occurrence only. Attendees are shown and never written.
+_Avoid_: Appointment, meeting, item
 
 **Lookup**:
 Reading from a Connector. What the request carries, such as search words, leaves the Custody Boundary; what comes back is text written by someone other than the user.
