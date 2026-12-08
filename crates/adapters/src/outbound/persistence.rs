@@ -15,6 +15,7 @@ mod harness;
 mod mail_assist;
 mod migrations;
 mod modes;
+mod money;
 mod pages;
 mod personal_data;
 mod relations;

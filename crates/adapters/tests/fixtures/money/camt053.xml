@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Made-up data in the shape of a CAMT.053 export; no real account. -->
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02">
+  <BkToCstmrStmt>
+    <GrpHdr><MsgId>TEST-1</MsgId><CreDtTm>2026-11-30T23:00:00</CreDtTm></GrpHdr>
+    <Stmt>
+      <Id>TEST-STMT-1</Id>
+      <Acct><Id><IBAN>NL02 TEST 0123 4567 89</IBAN></Id><Ccy>EUR</Ccy></Acct>
+      <Ntry>
+        <Amt Ccy="EUR">2500.00</Amt>
+        <CdtDbtInd>CRDT</CdtDbtInd>
+        <BookgDt><Dt>2026-11-25</Dt></BookgDt>
+        <ValDt><Dt>2026-11-25</Dt></ValDt>
+        <AcctSvcrRef>REF-0001</AcctSvcrRef>
+        <NtryDtls><TxDtls>
+          <RltdPties>
+            <Dbtr><Nm>Example Employer B.V.</Nm></Dbtr>
+            <DbtrAcct><Id><IBAN>NL91TEST0417164300</IBAN></Id></DbtrAcct>
+          </RltdPties>
+          <RmtInf><Ustrd>Salary November</Ustrd></RmtInf>
+        </TxDtls></NtryDtls>
+      </Ntry>
+      <Ntry>
+        <Amt Ccy="EUR">42.10</Amt>
+        <CdtDbtInd>DBIT</CdtDbtInd>
+        <BookgDt><DtTm>2026-11-26T10:15:00+01:00</DtTm></BookgDt>
+        <NtryRef>ENTRY-2</NtryRef>
+        <BkTxCd><Prtry><Cd>iDEAL</Cd></Prtry></BkTxCd>
+        <NtryDtls><TxDtls>
+          <RltdPties>
+            <Cdtr><Nm>Groceries &amp; More</Nm></Cdtr>
+            <CdtrAcct><Id><IBAN>NL20TEST0123456789</IBAN></Id></CdtrAcct>
+          </RltdPties>
+          <RmtInf><Ustrd>Order 1234</Ustrd><Ustrd>week 48</Ustrd></RmtInf>
+        </TxDtls></NtryDtls>
+      </Ntry>
+      <Ntry>
+        <Amt Ccy="EUR">4.50</Amt>
+        <CdtDbtInd>DBIT</CdtDbtInd>
+        <BookgDt><Dt>2026-11-27</Dt></BookgDt>
+        <AddtlNtryInf>Coffee corner</AddtlNtryInf>
+      </Ntry>
+    </Stmt>
+  </BkToCstmrStmt>
+</Document>

@@ -1668,3 +1668,69 @@ pub trait AttachmentStore: Send + Sync {
 pub trait DocumentReader: Send + Sync {
     fn text(&self, format: DocumentFormat, bytes: &[u8]) -> Option<String>;
 }
+
+/// The user's Money accounts and their Transactions (ADR 0074).
+pub trait MoneyStore: Send + Sync {
+    /// Stores a new Money account, after the ones there are.
+    fn add_account(&self, account: &pa_domain::money::MoneyAccount) -> Result<(), StoreError>;
+
+    /// Every Money account, in the order they were added.
+    fn accounts(&self) -> Result<Vec<pa_domain::money::MoneyAccount>, StoreError>;
+
+    fn account(
+        &self,
+        id: pa_domain::model::MoneyAccountId,
+    ) -> Result<Option<pa_domain::money::MoneyAccount>, StoreError>;
+
+    /// Adds every Transaction whose key the account does not hold yet, all or none, and records `arrived` as when the
+    /// account's newest data arrived. Answers how many were added; the rest were kept already.
+    fn add_transactions(
+        &self,
+        account: pa_domain::model::MoneyAccountId,
+        transactions: &[pa_domain::money::Transaction],
+        arrived: DateTime<Utc>,
+    ) -> Result<usize, StoreError>;
+
+    /// The account's Transactions booked from `from` to `to`, both days included, newest first.
+    fn transactions(
+        &self,
+        account: pa_domain::model::MoneyAccountId,
+        from: Option<NaiveDate>,
+        to: Option<NaiveDate>,
+    ) -> Result<Vec<pa_domain::money::Transaction>, StoreError>;
+}
+
+/// The format of a Transaction file, as its reader detected it from the bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransactionFileFormat {
+    Camt053,
+    /// A CSV read with the named CSV profile.
+    Csv(&'static str),
+}
+
+/// What a Transaction file holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TransactionFile {
+    pub format: TransactionFileFormat,
+    /// The account the file names, normalized, when it names exactly one.
+    pub iban: Option<String>,
+    /// In the order of the file.
+    pub bookings: Vec<pa_domain::money::TransactionFields>,
+}
+
+/// Why a Transaction file was not read. A reason names a line, a column or an element, never a value from the file:
+/// the file is Personal Data.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum FileRefusal {
+    #[error("the file is not a Transaction file of a format the assistant reads")]
+    UnknownFormat,
+    #[error("the file names more than one account")]
+    SeveralAccounts,
+    #[error("the file could not be read: {0}")]
+    Malformed(String),
+}
+
+/// Reads a Transaction file: CAMT.053, or a CSV of a bank the assistant has a CSV profile for (ADR 0074).
+pub trait TransactionFileReader: Send + Sync {
+    fn read(&self, bytes: &[u8]) -> Result<TransactionFile, FileRefusal>;
+}

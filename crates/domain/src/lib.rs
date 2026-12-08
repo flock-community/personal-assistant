@@ -13,6 +13,7 @@ pub mod extraction;
 pub mod mail;
 pub mod model;
 pub mod modes;
+pub mod money;
 pub mod notebook;
 pub mod recall;
 pub mod round;

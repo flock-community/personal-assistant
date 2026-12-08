@@ -2152,7 +2152,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 38);
+        assert_eq!(versions, 39);
     }
 
     #[test]
@@ -2169,6 +2169,28 @@ mod migrations {
             ["Anna"]
         );
         assert!(store.addresses().unwrap().is_empty());
+        let v38: i64 = raw
+            .query_row("SELECT count(*) FROM schema_history WHERE version = 38", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v38, 1);
+        let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
+        assert!(after > before);
+    }
+
+    #[test]
+    fn v39_adds_empty_tables_of_money_accounts_and_transactions_and_keeps_every_relation() {
+        let (_dir, path, raw) = database_at(38);
+        raw.execute("INSERT INTO relations (id, name) VALUES (?1, 'Anna')", [RelationId::mint().to_string()])
+            .unwrap();
+        let before: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        assert_eq!(RelationStore::all(&store).unwrap().len(), 1);
+        assert!(pa_application::port::outbound::MoneyStore::accounts(&store).unwrap().is_empty());
+        let transactions: i64 =
+            raw.query_row("SELECT count(*) FROM money_transactions", [], |r| r.get(0)).unwrap();
+        assert_eq!(transactions, 0);
         let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
         assert_eq!(after, before + 1);
     }
@@ -2485,7 +2507,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 38);
+        assert_eq!(versions, 39);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);

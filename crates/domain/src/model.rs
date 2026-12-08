@@ -38,6 +38,7 @@ uuid_id!(TaskId);
 uuid_id!(SubtaskId);
 uuid_id!(RoundId);
 uuid_id!(AttachmentId);
+uuid_id!(MoneyAccountId);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SessionId(pub String);

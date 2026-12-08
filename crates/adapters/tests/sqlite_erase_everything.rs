@@ -5,9 +5,9 @@ use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, DisclosureStore,
-    ErasedData, ExtensionStore, FactStore, HarnessStore, MailAssistStore, PageSources, PersonalDataStore,
-    RelationStore, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore, ThreadStore,
-    ThreadSummaryStore, VaultSettingStore, WrittenPage,
+    ErasedData, ExtensionStore, FactStore, HarnessStore, MailAssistStore, MoneyStore, PageSources,
+    PersonalDataStore, RelationStore, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore,
+    ThreadStore, ThreadSummaryStore, VaultSettingStore, WrittenPage,
 };
 use pa_domain::attachment::{Attachment, AttachmentKind};
 use pa_domain::connector::{
@@ -19,11 +19,13 @@ use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{
     MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailFailureCause, MailRunOutcome,
 };
+use pa_domain::model::MoneyAccountId;
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, DisclosureId, Fact, FactId, Message, MessageId, ProjectId,
     Provenance, RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
     UserMessage,
 };
+use pa_domain::money::{AccountKind, AccountSource, MoneyAccount, TransactionFields, keyed};
 use pa_domain::round::{Round, RoundBrief, RoundOutcome};
 use pa_domain::tasks::{
     Author, Change, Consent, ExtensionSettings, Fields, Kept, PendingChange, Project, RemoteProject,
@@ -435,7 +437,49 @@ fn fill(store: &SqliteStore) -> SessionId {
         },
     )
     .unwrap();
+    add_money(store, AccountSource::TransactionFiles);
     session
+}
+
+/// A Money account with one Transaction, each carrying the token where it holds text.
+fn add_money(store: &SqliteStore, source: AccountSource) -> MoneyAccountId {
+    let account = MoneyAccount {
+        id: MoneyAccountId::mint(),
+        name: format!("Savings {TOKEN}"),
+        kind: AccountKind::Savings,
+        currency: "EUR".into(),
+        iban: Some(format!("NL{}", MoneyAccountId::mint().0.simple())),
+        bank: Some(format!("Bank {TOKEN}")),
+        source,
+        data_arrived: None,
+    };
+    MoneyStore::add_account(store, &account).unwrap();
+    let booking = TransactionFields {
+        booked: "2026-11-20".parse().unwrap(),
+        amount_cents: -1234,
+        currency: "EUR".into(),
+        counterparty_name: Some(format!("Shop {TOKEN}")),
+        description: format!("Groceries {TOKEN}"),
+        ..TransactionFields::default()
+    };
+    store
+        .add_transactions(account.id, &keyed(account.id, vec![booking]), at("2026-11-20T09:00:00Z"))
+        .unwrap();
+    account.id
+}
+
+#[test]
+fn a_money_account_that_an_extension_feeds_stays_and_loses_its_transactions() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let fed = add_money(&store, AccountSource::Extension("acme".into()));
+    let from_files = add_money(&store, AccountSource::TransactionFiles);
+
+    store.erase_personal_data().unwrap();
+
+    let kept: Vec<MoneyAccountId> = store.accounts().unwrap().iter().map(|a| a.id).collect();
+    assert_eq!(kept, [fed]);
+    assert!(store.transactions(fed, None, None).unwrap().is_empty());
+    assert!(store.account(from_files).unwrap().is_none());
 }
 
 #[test]

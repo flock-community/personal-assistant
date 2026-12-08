@@ -32,6 +32,9 @@ rrule.workspace = true
 base64.workspace = true
 pdf-extract.workspace = true
 zip.workspace = true
+quick-xml.workspace = true
+csv.workspace = true
+encoding_rs.workspace = true
 rust-stemmers.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
