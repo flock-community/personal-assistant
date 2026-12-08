@@ -204,3 +204,147 @@ async fn an_account_needs_a_name_a_currency_and_an_iban_of_its_own() {
     let listed: Vec<MoneyAccountId> = service.accounts().await.unwrap().iter().map(|a| a.id).collect();
     assert_eq!(listed, [first.id]);
 }
+
+mod sync {
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
+    use pa_application::port::outbound::{
+        ExtensionDescription, ExtensionError, MoneyExtension, RemoteBookings, RemoteMoneyAccount,
+    };
+    use pa_application::service::MoneySync;
+    use pa_domain::money::TransactionFields;
+
+    use super::*;
+
+    /// A bank with one active account, one closed one, and payments 1 to 3 on the first; it records each read.
+    struct Bank {
+        reads: Mutex<Vec<(String, Option<String>, NaiveDate)>>,
+        payments: Mutex<Vec<u64>>,
+    }
+
+    fn remote(id: &str, iban: &str, active: bool) -> RemoteMoneyAccount {
+        RemoteMoneyAccount {
+            id: id.into(),
+            name: format!("Account {id}"),
+            kind: AccountKind::Checking,
+            currency: "EUR".into(),
+            iban: Some(iban.into()),
+            balance_cents: Some(50_000),
+            active,
+        }
+    }
+
+    #[async_trait]
+    impl MoneyExtension for Bank {
+        async fn accounts(&self) -> Result<Vec<RemoteMoneyAccount>, ExtensionError> {
+            Ok(vec![remote("11", "NL02TEST0123456789", true), remote("12", "NL03TEST0123456789", false)])
+        }
+
+        async fn bookings(
+            &self,
+            account: &str,
+            since: Option<&str>,
+            from: NaiveDate,
+        ) -> Result<RemoteBookings, ExtensionError> {
+            self.reads.lock().unwrap().push((account.into(), since.map(String::from), from));
+            let since: u64 = since.map(|s| s.parse().unwrap()).unwrap_or(0);
+            let new: Vec<u64> =
+                self.payments.lock().unwrap().iter().copied().filter(|id| *id > since).collect();
+            Ok(RemoteBookings {
+                bookings: new
+                    .iter()
+                    .map(|id| TransactionFields {
+                        booked: day("2026-11-20"),
+                        amount_cents: -100 * *id as i64,
+                        currency: "EUR".into(),
+                        description: "Same text every time".into(),
+                        bank_reference: Some(id.to_string()),
+                        ..TransactionFields::default()
+                    })
+                    .collect(),
+                point: new.iter().max().map(|id| id.to_string()).or(Some(since.to_string())),
+            })
+        }
+    }
+
+    fn sync(store: &SqliteStore, bank: &Arc<Bank>) -> MoneySync {
+        let clock = Arc::new(SteppingClock::starting_at("2026-12-01T08:00:00Z".parse().unwrap()));
+        let description = ExtensionDescription { id: "acme".into(), name: "Acme Bank".into() };
+        MoneySync::new(Arc::new(store.clone()), description, bank.clone(), clock)
+    }
+
+    fn bank() -> Arc<Bank> {
+        Arc::new(Bank { reads: Mutex::default(), payments: Mutex::new(vec![1, 2, 3]) })
+    }
+
+    #[tokio::test]
+    async fn a_kept_account_gets_a_year_of_bookings_then_only_what_is_new() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let bank = bank();
+        let sync = sync(&store, &bank);
+
+        let kept = sync.keep(&["11".into()]).await.unwrap();
+        let account = &kept.kept[0];
+        assert_eq!(account.source, AccountSource::Extension("acme".into()));
+        assert_eq!(account.external_id.as_deref(), Some("11"));
+        assert_eq!(account.bank.as_deref(), Some("Acme Bank"));
+
+        let first = sync.run().await.unwrap();
+        bank.payments.lock().unwrap().push(4);
+        let second = sync.run().await.unwrap();
+        let third = sync.run().await.unwrap();
+
+        assert_eq!((first.accounts, first.added), (1, 3));
+        assert_eq!(second.added, 1);
+        assert_eq!(third.added, 0);
+        let reads = bank.reads.lock().unwrap().clone();
+        assert_eq!(reads[0], ("11".into(), None, day("2025-12-01")), "the first read goes a year back");
+        assert_eq!(reads[1].1.as_deref(), Some("3"));
+        assert_eq!(reads[2].1.as_deref(), Some("4"));
+        assert_eq!(store.transactions(account.id, None, None).unwrap().len(), 4);
+        let held = store.account(account.id).unwrap().unwrap();
+        assert_eq!(held.balance_cents, Some(50_000));
+        assert!(held.data_arrived.is_some());
+    }
+
+    #[tokio::test]
+    async fn after_erase_everything_the_next_sync_brings_the_transactions_back() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let bank = bank();
+        let sync = sync(&store, &bank);
+        let account = sync.keep(&["11".into()]).await.unwrap().kept.remove(0);
+        sync.run().await.unwrap();
+
+        pa_application::port::outbound::PersonalDataStore::erase_personal_data(&store).unwrap();
+        assert!(store.transactions(account.id, None, None).unwrap().is_empty());
+        assert_eq!(store.account(account.id).unwrap().unwrap().balance_cents, None);
+
+        assert_eq!(sync.run().await.unwrap().added, 3);
+    }
+
+    #[tokio::test]
+    async fn keep_skips_what_is_kept_closed_unknown_or_has_the_iban_of_another_account() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let sync = sync(&store, &bank());
+        sync.keep(&["11".into()]).await.unwrap();
+
+        let again = sync.keep(&["11".into(), "12".into(), "99".into()]).await.unwrap();
+
+        assert!(again.kept.is_empty());
+        assert_eq!(again.already, ["11"]);
+        assert_eq!(again.inactive, ["12"]);
+        assert_eq!(again.unknown, ["99"]);
+    }
+
+    #[tokio::test]
+    async fn an_account_fed_by_files_keeps_its_iban_because_one_account_has_one_source() {
+        let (files, store) = super::service();
+        super::account(&files, Some("NL02TEST0123456789")).await;
+
+        let taken = sync(&store, &bank()).keep(&["11".into()]).await.unwrap();
+
+        assert_eq!(taken.taken, ["11"]);
+        assert_eq!(store.accounts().unwrap().len(), 1);
+    }
+}

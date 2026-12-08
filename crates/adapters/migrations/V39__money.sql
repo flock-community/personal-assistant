@@ -9,9 +9,15 @@ CREATE TABLE money_accounts (
     iban         TEXT UNIQUE,
     bank         TEXT,
     -- files, user, or extension:<id>
-    source       TEXT    NOT NULL,
-    data_arrived INTEGER,
-    position     INTEGER NOT NULL
+    source        TEXT    NOT NULL,
+    -- For an account an Extension feeds (ADR 0078): its id at the Connector, the point of its last read and the
+    -- balance read last.
+    external_id   TEXT,
+    sync_point    TEXT,
+    balance_cents INTEGER,
+    data_arrived  INTEGER,
+    position      INTEGER NOT NULL,
+    UNIQUE (source, external_id)
 );
 
 CREATE TABLE money_transactions (

@@ -52,6 +52,7 @@ wiremock = "0.6"
 tempfile = "3"
 pdf-extract = "0.12"
 quick-xml = "0.42"
+rsa = { version = "0.9", features = ["sha2", "getrandom"] }
 csv = "1.4"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 

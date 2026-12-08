@@ -98,6 +98,8 @@ impl MoneyService {
             iban,
             bank: draft.bank.map(|b| b.trim().to_string()).filter(|b| !b.is_empty()),
             source: draft.source,
+            external_id: None,
+            balance_cents: None,
             data_arrived: None,
         };
         self.store.add_account(&account)?;

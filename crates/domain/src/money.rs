@@ -109,6 +109,10 @@ pub struct MoneyAccount {
     pub iban: Option<String>,
     pub bank: Option<String>,
     pub source: AccountSource,
+    /// The id of its counterpart at the Connector, for an account an Extension feeds (ADR 0078).
+    pub external_id: Option<String>,
+    /// The balance its Extension read last, in minor units.
+    pub balance_cents: Option<i64>,
     /// When its newest data arrived: every answer from its Transactions says how fresh they are.
     pub data_arrived: Option<DateTime<Utc>>,
 }

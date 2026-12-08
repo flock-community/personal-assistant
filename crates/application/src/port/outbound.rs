@@ -1691,6 +1691,20 @@ pub trait MoneyStore: Send + Sync {
         arrived: DateTime<Utc>,
     ) -> Result<usize, StoreError>;
 
+    /// The point of the last read of an account an Extension feeds (ADR 0078). None before the first.
+    fn sync_point(&self, account: pa_domain::model::MoneyAccountId) -> Result<Option<String>, StoreError>;
+
+    /// What a Sync read for one account, all or none: the Transactions whose key the account does not hold yet, the
+    /// next point, the balance read, and when the data arrived. Answers how many Transactions were added.
+    fn add_synced(
+        &self,
+        account: pa_domain::model::MoneyAccountId,
+        transactions: &[pa_domain::money::Transaction],
+        point: Option<&str>,
+        balance_cents: Option<i64>,
+        arrived: DateTime<Utc>,
+    ) -> Result<usize, StoreError>;
+
     /// The account's Transactions booked from `from` to `to`, both days included, newest first.
     fn transactions(
         &self,
@@ -1733,4 +1747,44 @@ pub enum FileRefusal {
 /// Reads a Transaction file: CAMT.053, or a CSV of a bank the assistant has a CSV profile for (ADR 0074).
 pub trait TransactionFileReader: Send + Sync {
     fn read(&self, bytes: &[u8]) -> Result<TransactionFile, FileRefusal>;
+}
+
+/// An account at a Connector, as a Transactions Extension reads it (ADR 0078).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteMoneyAccount {
+    /// Stable at the Connector; a kept Money account stores it.
+    pub id: String,
+    pub name: String,
+    pub kind: pa_domain::money::AccountKind,
+    pub currency: String,
+    /// Normalized.
+    pub iban: Option<String>,
+    pub balance_cents: Option<i64>,
+    /// A closed or blocked account is listed, and not offered to keep.
+    pub active: bool,
+}
+
+/// What one read of an account's bookings gives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteBookings {
+    /// After the point given, oldest first. Each carries the Connector's id as its `bank_reference`.
+    pub bookings: Vec<pa_domain::money::TransactionFields>,
+    /// The point to give the next read. The point given when nothing is new.
+    pub point: Option<String>,
+}
+
+/// The contract for Transactions (ADR 0078). It has reads only: no Extension for Transactions can make a payment, move
+/// money or change anything at the bank. A fixed Lookup: nothing from a Session is sent.
+#[async_trait]
+pub trait MoneyExtension: Send + Sync {
+    /// The accounts at the Connector.
+    async fn accounts(&self) -> Result<Vec<RemoteMoneyAccount>, ExtensionError>;
+
+    /// The bookings of one account after `since`; with no point, those booked on `from` or later.
+    async fn bookings(
+        &self,
+        account: &str,
+        since: Option<&str>,
+        from: NaiveDate,
+    ) -> Result<RemoteBookings, ExtensionError>;
 }

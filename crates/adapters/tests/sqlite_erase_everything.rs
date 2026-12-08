@@ -451,6 +451,8 @@ fn add_money(store: &SqliteStore, source: AccountSource) -> MoneyAccountId {
         iban: Some(format!("NL{}", MoneyAccountId::mint().0.simple())),
         bank: Some(format!("Bank {TOKEN}")),
         source,
+        external_id: None,
+        balance_cents: None,
         data_arrived: None,
     };
     MoneyStore::add_account(store, &account).unwrap();

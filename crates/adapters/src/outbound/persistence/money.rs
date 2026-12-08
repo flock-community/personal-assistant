@@ -8,7 +8,8 @@ use rusqlite::{OptionalExtension, Row, params};
 use super::SqliteStore;
 use super::codec::{Id, decode_instant, encode_instant};
 
-const ACCOUNT_COLUMNS: &str = "id, name, kind, currency, iban, bank, source, data_arrived";
+const ACCOUNT_COLUMNS: &str =
+    "id, name, kind, currency, iban, bank, source, external_id, balance_cents, data_arrived";
 
 const TRANSACTION_COLUMNS: &str = "account_id, key, booked, value_date, amount_cents, currency, counterparty_name, \
      counterparty_iban, description, kind, balance_after_cents, bank_reference";
@@ -28,7 +29,9 @@ fn to_account(row: &Row<'_>) -> rusqlite::Result<MoneyAccount> {
         iban: row.get(4)?,
         bank: row.get(5)?,
         source: AccountSource::decode(&source).ok_or_else(|| unreadable(6))?,
-        data_arrived: row.get::<_, Option<i64>>(7)?.map(decode_instant),
+        external_id: row.get(7)?,
+        balance_cents: row.get(8)?,
+        data_arrived: row.get::<_, Option<i64>>(9)?.map(decode_instant),
     })
 }
 
@@ -61,8 +64,9 @@ impl MoneyStore for SqliteStore {
     fn add_account(&self, account: &MoneyAccount) -> Result<(), StoreError> {
         self.atomic(|c| {
             c.execute(
-                "INSERT INTO money_accounts (id, name, kind, currency, iban, bank, source, data_arrived, position) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, (SELECT COALESCE(MAX(position) + 1, 0) FROM money_accounts))",
+                "INSERT INTO money_accounts (id, name, kind, currency, iban, bank, source, external_id, balance_cents, \
+                 data_arrived, position) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, \
+                 (SELECT COALESCE(MAX(position) + 1, 0) FROM money_accounts))",
                 params![
                     Id(account.id.0),
                     account.name,
@@ -71,6 +75,8 @@ impl MoneyStore for SqliteStore {
                     account.iban,
                     account.bank,
                     account.source.encode(),
+                    account.external_id,
+                    account.balance_cents,
                     account.data_arrived.map(encode_instant),
                 ],
             )?;
@@ -104,31 +110,39 @@ impl MoneyStore for SqliteStore {
         arrived: DateTime<Utc>,
     ) -> Result<usize, StoreError> {
         self.atomic(|c| {
-            let mut insert = c.prepare(&format!(
-                "INSERT OR IGNORE INTO money_transactions ({TRANSACTION_COLUMNS}) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
-            ))?;
-            let mut added = 0;
-            for transaction in transactions {
-                let f = &transaction.fields;
-                added += insert.execute(params![
-                    Id(account.0),
-                    transaction.key,
-                    f.booked.to_string(),
-                    f.value_date.map(|d| d.to_string()),
-                    f.amount_cents,
-                    f.currency,
-                    f.counterparty_name,
-                    f.counterparty_iban,
-                    f.description,
-                    f.kind,
-                    f.balance_after_cents,
-                    f.bank_reference,
-                ])?;
-            }
+            let added = insert(c, account, transactions)?;
             c.execute(
                 "UPDATE money_accounts SET data_arrived = ?1 WHERE id = ?2",
                 params![encode_instant(arrived), Id(account.0)],
+            )?;
+            Ok(added)
+        })
+    }
+
+    fn sync_point(&self, account: MoneyAccountId) -> Result<Option<String>, StoreError> {
+        self.with(|c| {
+            c.query_row("SELECT sync_point FROM money_accounts WHERE id = ?1", [Id(account.0)], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map(Option::flatten)
+        })
+    }
+
+    fn add_synced(
+        &self,
+        account: MoneyAccountId,
+        transactions: &[Transaction],
+        point: Option<&str>,
+        balance_cents: Option<i64>,
+        arrived: DateTime<Utc>,
+    ) -> Result<usize, StoreError> {
+        self.atomic(|c| {
+            let added = insert(c, account, transactions)?;
+            c.execute(
+                "UPDATE money_accounts SET sync_point = ?1, balance_cents = COALESCE(?2, balance_cents), \
+                 data_arrived = ?3 WHERE id = ?4",
+                params![point, balance_cents, encode_instant(arrived), Id(account.0)],
             )?;
             Ok(added)
         })
@@ -153,4 +167,35 @@ impl MoneyStore for SqliteStore {
             .collect()
         })
     }
+}
+
+/// Adds each Transaction whose key the account does not hold yet. How many were added.
+fn insert(
+    c: &rusqlite::Connection,
+    account: MoneyAccountId,
+    transactions: &[Transaction],
+) -> rusqlite::Result<usize> {
+    let mut insert = c.prepare(&format!(
+        "INSERT OR IGNORE INTO money_transactions ({TRANSACTION_COLUMNS}) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
+    ))?;
+    let mut added = 0;
+    for transaction in transactions {
+        let f = &transaction.fields;
+        added += insert.execute(params![
+            Id(account.0),
+            transaction.key,
+            f.booked.to_string(),
+            f.value_date.map(|d| d.to_string()),
+            f.amount_cents,
+            f.currency,
+            f.counterparty_name,
+            f.counterparty_iban,
+            f.description,
+            f.kind,
+            f.balance_after_cents,
+            f.bank_reference,
+        ])?;
+    }
+    Ok(added)
 }

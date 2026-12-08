@@ -44,6 +44,7 @@ const ERASED: &[&str] = &[
     // A Money account whose source is an Extension is setup: its next Sync brings its Transactions back (ADR 0074).
     "DELETE FROM money_transactions",
     "DELETE FROM money_accounts WHERE source NOT LIKE 'extension:%'",
+    "UPDATE money_accounts SET sync_point = NULL, balance_cents = NULL, data_arrived = NULL",
 ];
 
 fn count(c: &Connection, table: &str) -> rusqlite::Result<usize> {

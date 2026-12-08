@@ -76,6 +76,7 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_
             "crates/adapters/src/outbound/transcription.rs",
             "crates/adapters/src/outbound/connector/web_search.rs",
             "crates/extension-todoist/src/lib.rs",
+            "crates/extension-bunq/src/lib.rs",
             "crates/connector-gmail/src/http.rs",
         ],
     );
@@ -119,6 +120,7 @@ fn the_model_gateway_the_calendar_adapter_and_the_todoist_extension_get_their_cl
         "crates/adapters/src/outbound/transcription.rs",
         "crates/adapters/src/outbound/transcription/server.rs",
         "crates/extension-todoist/src/lib.rs",
+        "crates/extension-bunq/src/lib.rs",
     ] {
         let source = std::fs::read_to_string(workspace().join(file)).unwrap();
         assert!(source.contains("Egress::allowing("), "{file}");
