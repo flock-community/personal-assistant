@@ -5,11 +5,14 @@ use std::sync::{Arc, Mutex, Weak};
 use async_trait::async_trait;
 use chrono::{DateTime, Datelike, TimeZone, Utc};
 use chrono_tz::Tz;
+use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
     InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistKind, MailProposal,
     MailRunOutcome, ProposedAct, mail_run_summary_prompt,
 };
+use pa_domain::model::ApprovalId;
+use serde_json::json;
 use tokio::sync::watch;
 
 use super::mail_assist::{parse_proposal, parse_verdict, room};
@@ -17,13 +20,19 @@ use crate::port::inbound::{
     InboxReport, InboxRow, Mail, MailAssist, MailAssistError, MailAssistUnavailable, MailInboxRuns,
     RunRefusal,
 };
-use crate::port::outbound::{Clock, MailAssistStore, MailInboxRunStore, ModelGateway, StoreError};
+use crate::port::outbound::{
+    ApprovalStore, Clock, MailAssistStore, MailInboxRunStore, ModelGateway, StoreError,
+};
 use crate::service::background::until_turn;
-use crate::service::{MailService, MemoryWatch, Ports, kind};
+use crate::service::outbound::ButtonAct;
+use crate::service::{MailService, MemoryWatch, OutboundPort, Ports, kind};
 use crate::settings::LiveSettings;
 
 /// The runs whose summary is kept (ADR 0074). The rows stay: a mail id is how a mail stays taken.
 const KEEP_RUNS: usize = 30;
+
+/// The Gmail tool that applies the label "Assistant" (ADR 0075).
+const LABEL_TOOL: &str = "label_assistant";
 
 /// Sender, subject and date of a mail, as a row shows them.
 type Texts = (String, String, String);
@@ -84,14 +93,17 @@ fn due_hour(now: DateTime<Utc>, hours: &[u32], zone: Tz) -> Option<DateTime<Utc>
 }
 
 /// A Mail Inbox Run (ADR 0074): takes a batch of inbox mail, gets each one its verdict, summary and Proposal through
-/// [`MailAssist`], and writes one summary of the batch. It reads through the Mail port and has no OutboundPort, so
-/// it cannot change the mailbox, the Tasks or the Vault.
+/// [`MailAssist`], and writes one summary of the batch. It reads through the Mail port. Its one write is the label
+/// "Assistant" on each mail it took, sent through the OutboundPort under the user's standing Approval for that tool
+/// (ADR 0075); without that Approval it changes nothing in the mailbox, the Tasks or the Vault.
 pub struct MailInboxRunService {
     me: Weak<Self>,
     mail: Arc<MailService>,
     assist: Arc<dyn MailAssist>,
     assist_store: Arc<dyn MailAssistStore>,
     store: Arc<dyn MailInboxRunStore>,
+    approvals: Arc<dyn ApprovalStore>,
+    outbound: Arc<OutboundPort>,
     model: Arc<dyn ModelGateway>,
     clock: Arc<dyn Clock>,
     tokens: Arc<dyn TokenCounter>,
@@ -111,6 +123,7 @@ pub struct MailInboxRunService {
 }
 
 impl MailInboxRunService {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         mail: Arc<MailService>,
         assist: Arc<dyn MailAssist>,
@@ -119,6 +132,7 @@ impl MailInboxRunService {
         settings: LiveSettings,
         memory: Arc<MemoryWatch>,
         turns: watch::Receiver<usize>,
+        outbound: Arc<OutboundPort>,
     ) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
@@ -126,6 +140,8 @@ impl MailInboxRunService {
             assist,
             assist_store: ports.mail_assist.clone(),
             store: ports.mail_inbox_runs.clone(),
+            approvals: ports.approvals.clone(),
+            outbound,
             model: ports.model.clone(),
             clock: ports.clock.clone(),
             tokens,
@@ -345,7 +361,7 @@ impl MailInboxRunService {
                         summaries.extend(summary);
                         self.texts.lock().unwrap().insert(id.clone(), texts);
                         self.store.add_mail(&InboxRunMail {
-                            mail_id: id,
+                            mail_id: id.clone(),
                             run_id,
                             thread_id,
                             position,
@@ -353,6 +369,7 @@ impl MailInboxRunService {
                             closed_as: None,
                             closed_at: None,
                         })?;
+                        self.label(&id).await;
                         continue;
                     }
                 }
@@ -373,6 +390,30 @@ impl MailInboxRunService {
         tracing::info!(outcome = outcome.name(), mails = position, "the mail inbox run ended");
         self.store.end(run_id, outcome, summary.as_deref(), self.clock.now())?;
         self.store.trim_runs(KEEP_RUNS)
+    }
+
+    /// Puts the label "Assistant" on a mail the run took, when the user gave the standing Approval for it. The write
+    /// goes through the OutboundPort, which stores the Disclosure first. A label that cannot be put on does not fail
+    /// the run: the mail stays taken.
+    async fn label(&self, mail_id: &str) {
+        let standing = match self.approvals.button_always("gmail", LABEL_TOOL) {
+            Ok(Some(standing)) => standing,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(error = kind(&error), "the standing Approval for the label could not be read");
+                return;
+            }
+        };
+        let arguments = json!({ "message_id": mail_id }).to_string();
+        match self
+            .outbound
+            .send_button_act("gmail", LABEL_TOOL, &arguments, standing.id, ApprovalChoice::Always)
+            .await
+        {
+            Ok(ButtonAct::Sent) => {}
+            Ok(other) => tracing::warn!(result = ?other, "the label was not put on a mail of the run"),
+            Err(error) => tracing::warn!(error = kind(&error), "the label could not be put on a mail"),
+        }
     }
 
     /// The Proposal the report shows for a mail that has one: Archive for spam or phishing, without a reason, else
@@ -536,5 +577,29 @@ impl MailInboxRuns for MailInboxRunService {
 
     async fn close(&self, mail_id: &str, closed: InboxRowClosed) -> Result<bool, StoreError> {
         self.store.close(mail_id, Some(closed), self.clock.now())
+    }
+
+    fn labelling(&self) -> Result<bool, StoreError> {
+        Ok(self.approvals.button_always("gmail", LABEL_TOOL)?.is_some())
+    }
+
+    fn label_on(&self) -> Result<(), StoreError> {
+        self.approvals
+            .grant(&StandingApproval {
+                id: ApprovalId::mint(),
+                connector: "gmail".into(),
+                tool: LABEL_TOOL.into(),
+                session_id: None,
+                origin: ApprovalOrigin::Button,
+                granted_at: self.clock.now(),
+            })
+            .map(drop)
+    }
+
+    fn label_off(&self) -> Result<(), StoreError> {
+        if let Some(standing) = self.approvals.button_always("gmail", LABEL_TOOL)? {
+            self.approvals.revoke_always(standing.id)?;
+        }
+        Ok(())
     }
 }

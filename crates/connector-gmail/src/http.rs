@@ -7,9 +7,10 @@ use reqwest::redirect::Policy;
 
 use crate::Failure;
 
-// The backend gives a Connector call 30 s. The longest chain is a token refresh, labels.list and messages.modify, and
-// each can take a connect plus a request timeout: 3 * (3 + 6) = 27 s. The backend then hears a result from the
-// Connector, not a timeout, whenever Gmail answers or fails inside this bound.
+// The backend gives a Connector call 30 s. The longest chain is label_assistant's: a token refresh, labels.list,
+// labels.create and messages.modify. Each can take a connect plus a request timeout: 4 * (3 + 6) = 36 s, more than the
+// backend waits. Every other chain is at most 3 requests (27 s). When label_assistant times out after creating the
+// label, the next call finds the label and makes only the modify.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(6);
 

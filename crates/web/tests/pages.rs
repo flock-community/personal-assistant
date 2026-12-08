@@ -310,8 +310,11 @@ mod connectors_and_settings {
     async fn the_settings_say_which_always_is_for_the_mail_tab_button_and_which_for_the_assistant() {
         use pa_domain::connector::{ApprovalOrigin, StandingApproval};
         let web = web();
-        for (tool, origin) in [("archive_message", ApprovalOrigin::Button), ("label", ApprovalOrigin::Model)]
-        {
+        for (tool, origin) in [
+            ("archive_message", ApprovalOrigin::Button),
+            ("label", ApprovalOrigin::Model),
+            ("label_assistant", ApprovalOrigin::Button),
+        ] {
             pa_application::port::outbound::ApprovalStore::grant(
                 &*web.fakes.store,
                 &StandingApproval {
@@ -330,6 +333,7 @@ mod connectors_and_settings {
 
         assert!(page.contains("gmail archive_message · Mail tab button · since"), "{page}");
         assert!(page.contains("gmail label · Assistant · since"), "{page}");
+        assert!(page.contains("gmail label_assistant · Mail inbox run · since"), "{page}");
     }
 
     #[tokio::test]

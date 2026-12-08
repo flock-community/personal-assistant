@@ -44,8 +44,14 @@ pub enum Assessment {
     Declined(ToolExchange),
 }
 
-/// The acts a button in the client may send through the port (ADR 0066), by Connector and tool.
-const BUTTON_ACTS: [(&str, &str); 2] = [("gmail", "archive_message"), ("gmail", "unarchive_message")];
+/// The acts a button in the client may send through the port (ADR 0066), by Connector and tool, and the label a Mail
+/// Inbox Run puts on the mails it took, under the standing Approval the user gave a button (ADR 0075).
+const BUTTON_ACTS: [(&str, &str); 3] =
+    [("gmail", "archive_message"), ("gmail", "unarchive_message"), ("gmail", "label_assistant")];
+
+/// Tools only a button path sends, never the model: it is not offered them, and a call it makes anyway is a Blocked
+/// Call (ADR 0075).
+const BUTTON_ONLY: [(&str, &str); 1] = [("gmail", "label_assistant")];
 
 /// What came of a button act.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,6 +95,13 @@ pub struct OutboundPort {
     clock: Arc<dyn Clock>,
 }
 
+impl Offered {
+    /// Whether the model is offered the tool: its Connector is usable and no button path keeps it for itself.
+    fn for_model(&self) -> bool {
+        self.connector.enabled() && !BUTTON_ONLY.contains(&(self.connector.name(), self.tool.name.as_str()))
+    }
+}
+
 impl OutboundPort {
     pub fn new(
         connectors: &[Arc<dyn Connector>],
@@ -126,7 +139,7 @@ impl OutboundPort {
     pub fn tools(&self) -> Vec<ModelTool> {
         self.order
             .iter()
-            .filter(|name| self.offered[*name].connector.enabled())
+            .filter(|name| self.offered[*name].for_model())
             .map(|name| {
                 let offered = &self.offered[name];
                 ModelTool {
@@ -140,7 +153,7 @@ impl OutboundPort {
 
     /// Decides what the model's call needs in the turn. Nothing is sent.
     pub fn assess(&self, turn: &TurnInProgress<'_>, call: &ToolCall) -> Result<Assessment, StoreError> {
-        let Some(target) = self.offered.get(&call.name).filter(|t| t.connector.enabled()) else {
+        let Some(target) = self.offered.get(&call.name).filter(|t| t.for_model()) else {
             self.blocked.record(&BlockedCall::tool(
                 turn.session_id,
                 &call.name,

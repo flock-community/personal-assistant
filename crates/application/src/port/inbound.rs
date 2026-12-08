@@ -1085,6 +1085,15 @@ pub trait MailInboxRuns: Send + Sync {
 
     /// Marks the row of the mail as kept or skipped. Sends nothing to Gmail. False: the mail is in no run.
     async fn close(&self, mail_id: &str, closed: InboxRowClosed) -> Result<bool, StoreError>;
+
+    /// Whether the user gave the standing Approval for the Gmail label "Assistant" on the mails a run takes (ADR 0075).
+    fn labelling(&self) -> Result<bool, StoreError>;
+
+    /// Stores that standing Approval, unless it is stored already.
+    fn label_on(&self) -> Result<(), StoreError>;
+
+    /// Takes that standing Approval back. Labels already put on stay.
+    fn label_off(&self) -> Result<(), StoreError>;
 }
 
 /// Where the Vault in use comes from (ADR 0037): chosen in the client, or the configuration, or neither.

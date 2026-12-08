@@ -1103,3 +1103,60 @@ async fn the_port_sends_a_button_act_for_archive_and_unarchive_of_gmail_only() {
     assert_eq!(gmail.calls(), [("unarchive_message".to_string(), arguments.to_string())]);
     assert_eq!(pa_application::port::outbound::DisclosureStore::all(&*fakes.store).unwrap().len(), 1);
 }
+
+/// ADR 0075: the label of a Mail Inbox Run is for the run only. The model is not offered it, a call it makes anyway is
+/// a Blocked Call, and the button path still sends it.
+#[tokio::test]
+async fn the_model_is_not_offered_the_label_tool_and_the_button_path_still_sends_it() {
+    use pa_application::service::outbound::{Assessment, ButtonAct, TurnInProgress};
+    use pa_domain::connector::ToolCall;
+    let tool = |name: &str| ConnectorTool {
+        name: name.into(),
+        description: String::new(),
+        parameters_schema: "{}".into(),
+        kind: ToolKind::OutwardAct,
+        choices: vec![ApprovalChoice::Once, ApprovalChoice::Session],
+    };
+    let fakes = Fakes::new();
+    let gmail =
+        Arc::new(StubConnector::with_tools("gmail", vec![tool("archive_message"), tool("label_assistant")]));
+    let connectors: Vec<Arc<dyn pa_application::port::outbound::Connector>> = vec![gmail.clone()];
+    let port = OutboundPort::new(
+        &connectors,
+        fakes.store.clone(),
+        fakes.store.clone(),
+        fakes.store.clone(),
+        fakes.ports().clock,
+    )
+    .unwrap();
+
+    let names: Vec<String> = port.tools().into_iter().map(|t| t.name).collect();
+    assert_eq!(names, ["gmail_archive_message"]);
+    let session = SessionId::mint();
+    let turn = TurnInProgress {
+        session_id: &session,
+        answers: &[],
+        reply_id: MessageId::mint(),
+        exchanges: &[],
+        context_tainted: false,
+    };
+    let call = ToolCall {
+        id: "c1".into(),
+        name: "gmail_label_assistant".into(),
+        arguments: r#"{"message_id":"m1"}"#.into(),
+    };
+    assert_eq!(port.assess(&turn, &call).unwrap(), Assessment::Refused);
+    let blocked = fakes.store.blocked_calls();
+    assert_eq!(blocked.len(), 1);
+    assert_eq!((blocked[0].kind, blocked[0].target.as_str()), (BlockedKind::Tool, "gmail_label_assistant"));
+
+    let arguments = r#"{"message_id":"m1"}"#;
+    let sent = port.send_button_act(
+        "gmail",
+        "label_assistant",
+        arguments,
+        ApprovalId::mint(),
+        ApprovalChoice::Always,
+    );
+    assert!(matches!(sent.await.unwrap(), ButtonAct::Sent));
+}

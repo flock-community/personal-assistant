@@ -108,7 +108,7 @@ impl Stand {
 }
 
 #[tokio::test]
-async fn the_connector_offers_three_lookups_and_three_outward_acts_and_modify_labels_without_always() {
+async fn the_connector_offers_three_lookups_and_four_outward_acts_and_modify_labels_without_always() {
     let connector = gmail(Duration::from_secs(5)).await.connector;
     let tools = connector.tools();
 
@@ -122,7 +122,8 @@ async fn the_connector_offers_three_lookups_and_three_outward_acts_and_modify_la
             "list_labels",
             "modify_labels",
             "archive_message",
-            "unarchive_message"
+            "unarchive_message",
+            "label_assistant"
         ]
     );
     for lookup in tools.iter().filter(|t| t.kind == ToolKind::Lookup) {
@@ -139,7 +140,7 @@ async fn the_connector_offers_three_lookups_and_three_outward_acts_and_modify_la
 async fn the_model_is_offered_archive_and_unarchive_as_outward_acts_with_once_session_and_deny() {
     let tools = gmail(Duration::from_secs(5)).await.connector.tools();
 
-    for name in ["archive_message", "unarchive_message"] {
+    for name in ["archive_message", "unarchive_message", "label_assistant"] {
         let tool = tools.iter().find(|t| t.name == name).unwrap();
         assert_eq!(tool.kind, ToolKind::OutwardAct, "{name}");
         assert_eq!(
@@ -319,4 +320,46 @@ async fn a_process_that_ended_is_started_again_by_the_next_call() {
 
     assert!(stand.connector.call("list_labels", "{}").await.is_ok());
     assert_eq!(stand.starts(), 2);
+}
+
+/// ADR 0075: a label call that created the label "Assistant" and then got a 4xx from Gmail changed something, so it is
+/// not a refusal; the same 4xx with the label already there changed nothing, and is one.
+#[tokio::test]
+async fn a_label_call_that_created_the_label_before_gmail_refused_the_mail_is_a_failure_and_not_a_refusal() {
+    let gmail = gmail(Duration::from_secs(5)).await;
+    Mock::given(method("GET"))
+        .and(path("/gmail/v1/users/me/labels"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "labels": [] })))
+        .up_to_n_times(1)
+        .mount(&gmail.google)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/gmail/v1/users/me/labels"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "id": "Label_1", "name": "Assistant" })),
+        )
+        .expect(1)
+        .mount(&gmail.google)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/gmail/v1/users/me/messages/m-gone/modify"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&gmail.google)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/gmail/v1/users/me/labels"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({ "labels": [{ "id": "Label_1", "name": "Assistant", "type": "user" }] }),
+            ),
+        )
+        .mount(&gmail.google)
+        .await;
+
+    let created_then_refused =
+        gmail.connector.call("label_assistant", r#"{"message_id":"m-gone"}"#).await.unwrap_err();
+    let refused = gmail.connector.call("label_assistant", r#"{"message_id":"m-gone"}"#).await.unwrap_err();
+
+    assert_ne!(created_then_refused.0, CONNECTOR_REFUSED);
+    assert_eq!(refused.0, CONNECTOR_REFUSED);
 }

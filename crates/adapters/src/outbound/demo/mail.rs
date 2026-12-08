@@ -117,6 +117,7 @@ impl DemoMailbox {
             "modify_labels" => self.modify_labels(arguments),
             "archive_message" => self.inbox(&string(arguments, "message_id")?, false),
             "unarchive_message" => self.inbox(&string(arguments, "message_id")?, true),
+            "label_assistant" => self.label_assistant(&string(arguments, "message_id")?),
             _ => Err(refused()),
         }
     }
@@ -231,6 +232,13 @@ impl DemoMailbox {
             mail.labels.remove(name);
         }
         Ok(json!({ "id": id, "added": add, "removed": remove }))
+    }
+
+    fn label_assistant(&self, id: &str) -> Result<Value, ConnectorError> {
+        let mut mails = self.mails.lock().expect("not poisoned");
+        let mail = mails.iter_mut().find(|mail| mail.id == id).ok_or_else(refused)?;
+        mail.labels.insert("Assistant".into());
+        Ok(json!({ "id": id, "added": ["Assistant"], "removed": [] }))
     }
 
     fn inbox(&self, id: &str, in_inbox: bool) -> Result<Value, ConnectorError> {
@@ -436,6 +444,17 @@ mod tests {
         call(&mailbox, "unarchive_message", json!({ "message_id": "m1" })).await.unwrap();
         let inbox = call(&mailbox, "search_messages", json!({ "query": "in:inbox" })).await.unwrap();
         assert_eq!(ids(&inbox), ["m1", "m2"]);
+    }
+
+    #[tokio::test]
+    async fn label_assistant_puts_the_label_on_the_mail_and_keeps_it_in_the_inbox() {
+        let mailbox = mailbox();
+        call(&mailbox, "label_assistant", json!({ "message_id": "m2" })).await.unwrap();
+        let found = call(&mailbox, "search_messages", json!({ "query": "label:assistant" })).await.unwrap();
+        assert_eq!(ids(&found), ["m2"]);
+        let inbox = call(&mailbox, "search_messages", json!({ "query": "in:inbox" })).await.unwrap();
+        assert_eq!(ids(&inbox), ["m1", "m2"]);
+        assert!(call(&mailbox, "label_assistant", json!({ "message_id": "m9" })).await.is_err());
     }
 
     #[tokio::test]

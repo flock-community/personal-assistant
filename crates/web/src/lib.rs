@@ -514,9 +514,10 @@ struct SettingsQuery {
     problem: Option<String>,
 }
 
-/// Who an Always covers (ADR 0066): the Mail tab's button, or the assistant's own calls.
-fn granted_to(origin: pa_domain::connector::ApprovalOrigin) -> &'static str {
+/// Who an Always covers (ADR 0066, ADR 0075): the Mail tab's button, the Mail Inbox Run, or the assistant's own calls.
+fn granted_to(origin: pa_domain::connector::ApprovalOrigin, tool: &str) -> &'static str {
     match origin {
+        pa_domain::connector::ApprovalOrigin::Button if tool == "label_assistant" => "Mail inbox run",
         pa_domain::connector::ApprovalOrigin::Button => "Mail tab button",
         pa_domain::connector::ApprovalOrigin::Model => "Assistant",
     }
@@ -577,7 +578,7 @@ async fn settings(cx: &Cx) -> Result<impl View> {
             <ul class="standing">
                 for approval in standing {
                     <li>
-                        (approval.connector.clone()) " " (approval.tool.clone()) " · " (granted_to(approval.origin)) " · since " (day(approval.granted_at))
+                        (approval.connector.clone()) " " (approval.tool.clone()) " · " (granted_to(approval.origin, &approval.tool)) " · since " (day(approval.granted_at))
                         <form method="post" action=(format!("/approvals/standing/{}/revoke", approval.id))>
                             <button type="submit" class="secondary small">"Revoke"</button>
                         </form>

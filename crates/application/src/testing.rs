@@ -2934,8 +2934,8 @@ impl Connector for StubConnector {
     }
 }
 
-/// A Connector named `gmail` that answers the Lookups the Mail tab names with fixed mail, archives and unarchives, and
-/// records its calls and how many Disclosures were stored when each act arrived.
+/// A Connector named `gmail` that answers the Lookups the Mail tab names with fixed mail, archives and unarchives,
+/// labels, and records its calls and how many Disclosures were stored when each act arrived.
 pub struct FakeGmail {
     pub calls: Mutex<Vec<(String, String)>>,
     total: usize,
@@ -3040,9 +3040,10 @@ impl Connector for FakeGmail {
         !self.off.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// The two acts the Mail tab sends, as the Gmail adapter declares them. The Lookups are not offered to the model.
+    /// The acts the Mail tab and the Mail Inbox Run send, as the Gmail adapter declares them. The Lookups are not
+    /// offered to the model.
     fn tools(&self) -> Vec<ConnectorTool> {
-        ["archive_message", "unarchive_message"]
+        ["archive_message", "unarchive_message", "label_assistant"]
             .into_iter()
             .map(|name| ConnectorTool {
                 name: name.into(),
@@ -3062,7 +3063,7 @@ impl Connector for FakeGmail {
             "unarchive_message" => Some(true),
             _ => None,
         };
-        if in_inbox.is_some() {
+        if in_inbox.is_some() || tool == "label_assistant" {
             let disclosures = self.disclosures.lock().unwrap().clone();
             let stored = disclosures.map_or(0, |d| d.all().map(|all| all.len()).unwrap_or(0));
             self.disclosures_at_call.lock().unwrap().push(stored);
@@ -3085,6 +3086,11 @@ impl Connector for FakeGmail {
             return Ok(serde_json::json!({ "id": id, "in_inbox": in_inbox }).to_string());
         }
         Ok(match tool {
+            "label_assistant" => {
+                let asked: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
+                let id = asked["message_id"].as_str().unwrap_or_default();
+                return Ok(serde_json::json!({ "id": id, "added": ["Assistant"], "removed": [] }).to_string());
+            }
             "search_messages" => {
                 let asked: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
                 let start: usize = asked["page_token"]

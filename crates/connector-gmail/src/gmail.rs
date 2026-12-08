@@ -1,6 +1,6 @@
 //! Gmail REST v1. GET: users.messages.list, users.messages.get and users.labels.list. POST: users.messages.modify,
-//! only to apply or remove labels that exist, and to remove or add INBOX for archive and its undo (ADR 0066). Nothing
-//! else is called.
+//! only to apply or remove labels that exist, and to remove or add INBOX for archive and its undo (ADR 0066), and
+//! users.labels.create for the one label "Assistant" (ADR 0075). Nothing else is called.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -23,6 +23,9 @@ pub const ALLOWED_SYSTEM_LABELS: [&str; 3] = ["STARRED", "IMPORTANT", "UNREAD"];
 
 /// The one label archive_message removes and unarchive_message adds. No tool reaches it any other way.
 const INBOX: &str = "INBOX";
+
+/// The one label `label_assistant` creates and applies. The name is fixed here: no argument reaches it.
+const ASSISTANT_LABEL: &str = "Assistant";
 
 /// A mail with one of these labels is not archived, so unarchive_message refuses it before the POST (ADR 0066). The
 /// list is only read; no request adds or removes these labels. SENT is left out: a mail sent to yourself is archived
@@ -243,6 +246,43 @@ impl GmailApi {
         Ok(LabelChange { id: message_id.to_string(), added: names(adding), removed: names(removing) })
     }
 
+    /// Applies the label "Assistant" to the message, and creates the label first when the user has none by that name
+    /// (Gmail compares label names without regard to case). Nothing else is added or removed. The labels are listed on
+    /// every call and no id is kept, so a label the user renamed or deleted is never written.
+    pub async fn label_assistant(&self, message_id: &str) -> Result<LabelChange, Failure> {
+        if !ID.is_match(message_id) {
+            return Err(invalid("message_id is not a Gmail message id"));
+        }
+        let done = LabelChange {
+            id: message_id.to_string(),
+            added: vec![ASSISTANT_LABEL.to_string()],
+            removed: Vec::new(),
+        };
+        let existing = self
+            .list_labels()
+            .await?
+            .into_iter()
+            .find(|label| label.kind == "user" && label.name.eq_ignore_ascii_case(ASSISTANT_LABEL));
+        let (id, created) = match existing {
+            Some(label) => (label.id, false),
+            None => {
+                let body = json!({
+                    "name": ASSISTANT_LABEL,
+                    "labelListVisibility": "labelShow",
+                    "messageListVisibility": "show"
+                })
+                .to_string();
+                let label = self.post("/gmail/v1/users/me/labels", body).await?;
+                (label.get("id").and_then(Value::as_str).ok_or(Failure::Unusable)?.to_string(), true)
+            }
+        };
+        // A 4xx here would read as "Gmail changed nothing", which is false once the label was created.
+        match self.modify(message_id, &[id], &[]).await {
+            Err(_) if created => Err(Failure::Unusable),
+            other => other.map(|()| done),
+        }
+    }
+
     /// Removes INBOX from the message, and nothing else.
     pub async fn archive(&self, message_id: &str) -> Result<InboxChange, Failure> {
         self.inbox(message_id, false).await
@@ -272,16 +312,20 @@ impl GmailApi {
         Ok(InboxChange { id: message_id.to_string(), in_inbox })
     }
 
-    /// The one POST of the Connector. `message_id` is checked by the caller.
+    /// The POST of users.messages.modify. `message_id` is checked by the caller.
     async fn modify(&self, message_id: &str, add: &[String], remove: &[String]) -> Result<(), Failure> {
         let body = json!({ "addLabelIds": add, "removeLabelIds": remove }).to_string();
+        self.post(&format!("/gmail/v1/users/me/messages/{message_id}/modify"), body).await.map(drop)
+    }
+
+    /// The one place the Connector sends a POST. Its callers are `modify` and `label_assistant`.
+    async fn post(&self, path: &str, body: String) -> Result<Value, Failure> {
         let token = self.tokens.current().await?;
-        let url = format!("{}/gmail/v1/users/me/messages/{message_id}/modify", self.base_url);
-        let response = self.http.post_json(&url, &token, body).await?;
+        let response = self.http.post_json(&format!("{}{path}", self.base_url), &token, body).await?;
         if response.status != 200 {
             return Err(Failure::Gmail(response.status));
         }
-        Ok(())
+        serde_json::from_str::<Value>(&response.body).ok().filter(Value::is_object).ok_or(Failure::Unusable)
     }
 
     async fn get_json(&self, path: &str) -> Result<Value, Failure> {

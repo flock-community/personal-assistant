@@ -1,6 +1,6 @@
 //! The Mail Inbox Run as a Feature (ADR 0074, ADR 0069): a pass over a batch of inbox mail that ends in a report on the
 //! Mail tab. It requires Mail assist, which gives each mail its summary, check and Proposal. Its switch and settings
-//! are Harness Settings; this adds "Run now".
+//! are Harness Settings; this adds "Run now" and the switch for the Gmail label "Assistant" (ADR 0075).
 
 use std::sync::Arc;
 
@@ -33,9 +33,18 @@ impl MailInboxRunFeature {
             requires: vec![super::mail_assist::ID.into()],
             reach: vec![
                 Reach::new(
-                    "Local only",
+                    "The model is local",
                     "Each mail goes to the model on this laptop, as with Mail assist. A run proposes only: it \
-                     changes nothing in Gmail, your Tasks or your Vault.",
+                     changes nothing in your Tasks or your Vault, and nothing in Gmail unless you switch on \
+                     the label below.",
+                ),
+                Reach::new(
+                    "Writes to Gmail (optional)",
+                    "With \"Label the mails a run took\" on, a run asks Gmail to put the label \"Assistant\" on \
+                     each mail it takes, and to create the label once if you have none. Gmail learns which \
+                     mails the run took. The call carries the mail id only, and each one is written to your \
+                     Disclosures. It is off until you give the standing Approval, and you take it back under \
+                     Approvals.",
                 ),
                 Reach::new(
                     "Reads mail",
@@ -74,11 +83,25 @@ impl Feature for MailInboxRunFeature {
 
     async fn detail(&self) -> Result<FeatureDetail, StoreError> {
         let mut detail = self.settings.detail().await?;
+        let label = if self.runs.labelling()? {
+            Action::new("label_off", "Stop labelling mails", ActionPlace::Settings).note(
+                "A run puts the Gmail label \"Assistant\" on each mail it takes. Labels already put on stay.",
+            )
+        } else {
+            Action::new("label_on", "Label the mails a run took", ActionPlace::Settings)
+                .note("Off. A run changes nothing in Gmail.")
+                .confirm(
+                    "Always let a run put the Gmail label \"Assistant\" on each mail it takes, and create the \
+                     label if you have none? Each call is the Gmail tool label_assistant with {\"message_id\": \
+                     the mail's id}, written to your Disclosures. You can take this back under Approvals.",
+                )
+        };
         detail.actions.insert(
             0,
             Action::new("run", "Run now", ActionPlace::Settings)
                 .note("Reads a batch of inbox mail now. It gives way to a reply."),
         );
+        detail.actions.insert(1, label);
         Ok(detail)
     }
 
@@ -99,12 +122,99 @@ impl Feature for MailInboxRunFeature {
     }
 
     async fn act(&self, action: &str, argument: Option<&str>) -> Result<Outcome, StoreError> {
-        if action != "run" {
-            return self.settings.act(action, argument).await;
+        match action {
+            "run" => {}
+            "label_on" => return self.runs.label_on().map(|()| Ok(())),
+            "label_off" => return self.runs.label_off().map(|()| Ok(())),
+            _ => return self.settings.act(action, argument).await,
         }
         Ok(self.runs.run_now().await?.map_err(|refusal| {
             let (code, reason) = refusal.code_and_text();
             Refusal::Conflict { code: code.into(), reason: reason.into() }
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pa_application::port::inbound::Approvals as _;
+    use pa_application::settings::Settings;
+    use pa_application::testing::Fakes;
+    use pa_domain::context::TokenCounter;
+
+    use super::*;
+
+    fn feature() -> (MailInboxRunFeature, pa_application::service::Services) {
+        let tokens: Arc<dyn TokenCounter> = Arc::new(|text: &str| text.len());
+        let services = pa_application::service::Services::new(
+            Fakes::new().with_gmail().ports(),
+            Settings::default(),
+            tokens,
+        )
+        .unwrap();
+        (MailInboxRunFeature::new(services.harness.clone(), services.mail_inbox_runs.clone()), services)
+    }
+
+    async fn labelling_action(feature: &MailInboxRunFeature) -> Action {
+        let detail = feature.detail().await.unwrap();
+        detail.actions.into_iter().find(|a| a.id.starts_with("label_")).expect("a label action")
+    }
+
+    #[tokio::test]
+    async fn the_label_is_off_until_its_action_asks_the_exact_request_and_stores_the_standing_approval() {
+        let (feature, services) = feature();
+
+        let off = labelling_action(&feature).await;
+        assert_eq!(off.id, "label_on");
+        let question = off.confirm.expect("the client asks first");
+        assert!(question.contains("label_assistant") && question.contains("message_id"), "{question}");
+        assert!(services.approvals.standing_always().await.unwrap().is_empty());
+
+        feature.act("label_on", None).await.unwrap().unwrap();
+
+        assert_eq!(labelling_action(&feature).await.id, "label_off");
+        assert_eq!(services.approvals.standing_always().await.unwrap().len(), 1);
+
+        feature.act("label_off", None).await.unwrap().unwrap();
+
+        assert_eq!(labelling_action(&feature).await.id, "label_on");
+        assert!(services.approvals.standing_always().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_features_page_drives_the_label_action_both_ways_through_the_registry() {
+        use pa_application::feature::{FeatureChange, FeatureRegistry, Features as _};
+        let (feature, services) = feature();
+        let registry = FeatureRegistry::new(vec![
+            Arc::new(crate::features::gmail::feature(services.harness.clone())),
+            Arc::new(crate::features::mail_assist::feature(services.harness.clone())),
+            Arc::new(feature),
+        ]);
+        let ids = |change: FeatureChange| match change {
+            FeatureChange::Changed(view) => view.detail.actions.into_iter().map(|a| a.id).collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+
+        let on = registry.act(ID, "label_on", None).await.unwrap();
+
+        assert!(ids(on).contains(&"label_off".to_string()));
+        assert_eq!(services.approvals.standing_always().await.unwrap().len(), 1);
+        let off = registry.act(ID, "label_off", None).await.unwrap();
+        assert!(ids(off).contains(&"label_on".to_string()));
+        assert!(services.approvals.standing_always().await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_reach_says_that_a_run_can_write_to_gmail() {
+        let (feature, _) = feature();
+
+        let reach: Vec<String> =
+            feature.description().reach.iter().map(|r| format!("{} {}", r.kind, r.text)).collect();
+
+        assert!(
+            reach.iter().any(|r| r.contains("Writes to Gmail") && r.contains("\"Assistant\"")),
+            "{reach:?}"
+        );
+        assert!(reach.iter().all(|r| !r.contains("changes nothing in Gmail, your Tasks")));
     }
 }
