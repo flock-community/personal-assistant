@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { DraftForm, NoticeNote, Origin, ReplacedNote, submittedDraft } from "./TasksView";
+import { DraftForm, Entry, NoticeNote, Origin, ReplacedNote, submittedDraft } from "./TasksView";
 
 const names = { acme: "Acme" };
 
@@ -82,5 +82,20 @@ describe("what the edit form submits", () => {
   it("sends no base for a new item and an absent due day as undefined", () => {
     expect(submittedDraft({ title: "New", description: "", projectId: "p1", due: "" }).base).toBeUndefined();
     expect(submittedDraft({ title: "x", description: "", projectId: "", due: "" }, { title: "x", description: "", due: null }).base).toEqual({ title: "x", description: "", due: undefined });
+  });
+});
+
+describe("the description of a Task a Mail Inbox Run made", () => {
+  const shown = (description: string) => renderToStaticMarkup(<Entry title="Pay" description={description} />);
+
+  it("is a link to the mail, also for an id that needs URL-encoding", () => {
+    expect(shown("#/mail/18c2f")).toContain('<a href="#/mail/18c2f"');
+    expect(shown("#/mail/a b/c")).toContain('<a href="#/mail/a%20b%2Fc"');
+    expect(shown("#/mail/18c2f")).toContain(">Open the mail</a>");
+  });
+
+  it("is text for any other description", () => {
+    expect(shown("See #/mail/m1 for it")).not.toContain("<a ");
+    expect(shown("Call back")).toContain("Call back");
   });
 });

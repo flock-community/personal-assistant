@@ -48,7 +48,7 @@ use crate::port::outbound::{
     VaultText, WholeNote, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{
-    InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistEntry, MailAssistFailure,
+    AppliedAct, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistEntry, MailAssistFailure,
     MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt, MailProposal, MailRunOutcome, ProposedAct,
     VerdictReply,
 };
@@ -95,6 +95,7 @@ struct State {
     failing_record_run: bool,
     inbox_runs: Vec<InboxRun>,
     inbox_mails: Vec<InboxRunMail>,
+    inbox_acts: Vec<AppliedAct>,
     rounds: Vec<Round>,
     watermarks: HashMap<String, DateTime<Utc>>,
     briefs: Vec<RoundBrief>,
@@ -2262,19 +2263,36 @@ impl MailInboxRunStore for InMemoryStore {
             match closed {
                 Some(closed)
                     if (closed == InboxRowClosed::Archived
-                        || row.closed_as != Some(InboxRowClosed::Archived))
+                        || !matches!(
+                            row.closed_as,
+                            Some(InboxRowClosed::Archived | InboxRowClosed::Applied)
+                        ))
                         && (closed != InboxRowClosed::Gone || row.closed_as.is_none()) =>
                 {
                     (row.closed_as, row.closed_at) = (Some(closed), Some(at))
                 }
                 Some(_) => {}
-                None if row.closed_as == Some(InboxRowClosed::Archived) => {
+                None if matches!(row.closed_as, Some(InboxRowClosed::Archived | InboxRowClosed::Applied)) => {
                     (row.closed_as, row.closed_at) = (None, None)
                 }
                 None => {}
             }
             true
         }))
+    }
+
+    fn add_act(&self, act: &AppliedAct) -> Result<(), StoreError> {
+        self.with(|s| s.inbox_acts.push(act.clone()));
+        Ok(())
+    }
+
+    fn acts(&self) -> Result<Vec<AppliedAct>, StoreError> {
+        Ok(self.with(|s| s.inbox_acts.clone()))
+    }
+
+    fn remove_act(&self, mail_id: &str, task_id: TaskId) -> Result<(), StoreError> {
+        self.with(|s| s.inbox_acts.retain(|a| !(a.mail_id == mail_id && a.task_id == task_id)));
+        Ok(())
     }
 }
 
@@ -2949,6 +2967,11 @@ pub struct FakeGmail {
     disclosures_at_call: Mutex<Vec<usize>>,
     off: std::sync::atomic::AtomicBool,
     hold_get: Mutex<Option<PageHold>>,
+    /// Mails the user sent: id, thread id, Date header. The search `in:sent` lists them.
+    sent: Mutex<Vec<(String, String, String)>>,
+    /// Inbox mails moved to another thread, and given another Date header.
+    threads: Mutex<std::collections::HashMap<String, String>>,
+    dates: Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl FakeGmail {
@@ -2971,7 +2994,34 @@ impl FakeGmail {
             disclosures_at_call: Mutex::new(Vec::new()),
             off: Default::default(),
             hold_get: Mutex::new(None),
+            sent: Mutex::default(),
+            threads: Mutex::default(),
+            dates: Mutex::default(),
         }
+    }
+
+    /// Mail `id` belongs to `thread` and carries the Date header `date`.
+    pub fn placed(&self, id: &str, thread: &str, date: &str) {
+        self.threads.lock().unwrap().insert(id.into(), thread.into());
+        self.dates.lock().unwrap().insert(id.into(), date.into());
+    }
+
+    fn thread_of(&self, id: &str) -> String {
+        self.threads.lock().unwrap().get(id).cloned().unwrap_or_else(|| format!("t-{id}"))
+    }
+
+    fn date_of(&self, id: &str) -> String {
+        self.dates
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| "Tue, 22 Sep 2026 09:00:00 +0200".into())
+    }
+
+    /// The user sent mail `id` in `thread` on `date`: it is listed by the search `in:sent`.
+    pub fn sent(&self, id: &str, thread: &str, date: &str) {
+        self.sent.lock().unwrap().push((id.into(), thread.into(), date.into()));
     }
 
     /// The next `get_message` waits until the hold is released.
@@ -3099,6 +3149,10 @@ impl Connector for FakeGmail {
                     .and_then(|n| n.parse().ok())
                     .unwrap_or(0);
                 let size = asked["max_results"].as_u64().unwrap_or(10) as usize;
+                if asked["query"].as_str() == Some("in:sent") {
+                    let messages: Vec<serde_json::Value> = self.sent.lock().unwrap().iter().map(|(id, thread, date)| serde_json::json!({ "id": id, "thread_id": thread, "from": "Me <me@example.com>", "subject": "Re: Viewing", "date": date, "snippet": "Thanks" })).collect();
+                    return Ok(serde_json::json!({ "messages": messages, "next_page_token": null }).to_string());
+                }
                 // The inbox: a mail that was archived is no longer listed.
                 let inbox: Vec<String> = {
                     let archived = self.archived.lock().unwrap();
@@ -3114,7 +3168,7 @@ impl Connector for FakeGmail {
                 let end = (start + size).min(total);
                 let mut messages: Vec<serde_json::Value> = (start..end)
                     .map(|n| &inbox[n])
-                    .map(|id| serde_json::json!({ "id": id, "from": "Anna <anna@example.com>", "subject": "Viewing", "date": "Tue, 22 Sep 2026 09:00:00 +0200", "snippet": "See you at 14:00" }))
+                    .map(|id| serde_json::json!({ "id": id, "thread_id": self.thread_of(id), "from": "Anna <anna@example.com>", "subject": "Viewing", "date": self.date_of(id), "snippet": "See you at 14:00" }))
                     .collect();
                 if start == 0 {
                     messages.push(serde_json::json!({ "nope": 1 }));
@@ -3135,11 +3189,11 @@ impl Connector for FakeGmail {
                 }
                 return Ok(serde_json::json!({
                     "id": id,
-                    "thread_id": format!("t-{id}"),
+                    "thread_id": self.thread_of(id),
                     "from": "Anna <anna@example.com>",
                     "to": "me@example.com",
                     "subject": "Viewing",
-                    "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+                    "date": self.date_of(id),
                     "body": "See you at 14:00",
                     "authentication_results": ["mx.google.com; dmarc=pass header.from=example.com"],
                     "truncated": true,
@@ -3475,7 +3529,7 @@ impl ModelGateway for ScriptedModel {
             .lock()
             .unwrap()
             .pop_front()
-            .unwrap_or_else(|| Ok(MailProposal { act: ProposedAct::Keep, reason: "ok".into() }))
+            .unwrap_or_else(|| Ok(MailProposal::new(ProposedAct::Keep, "ok")))
     }
 
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {

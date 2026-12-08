@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BackendRejected, type MailRunRow } from "../capture/port";
-import { ProposalLine, outcomeNote, runRefusal } from "./MailRun";
+import { ProposalLine, applyRefusal, outcomeNote, runRefusal, undoRefusal } from "./MailRun";
 
 const row = (over: Partial<MailRunRow>): MailRunRow => ({
   mailId: "m1",
@@ -11,6 +11,8 @@ const row = (over: Partial<MailRunRow>): MailRunRow => ({
   date: "",
   found: true,
   state: "PROPOSED",
+  proposals: [],
+  applied: [],
   spam: false,
   ...over,
 });
@@ -18,17 +20,31 @@ const line = (over: Partial<MailRunRow>) => renderToStaticMarkup(<ProposalLine r
 
 describe("ProposalLine", () => {
   it("shows the Proposal with its reason", () => {
-    const html = line({ proposal: { act: "ARCHIVE", reason: "Booked." } });
+    const html = line({ proposals: [{ act: "ARCHIVE", reason: "Booked." }] });
 
     expect(html).toContain("Archive");
     expect(html).toContain("Booked.");
   });
 
   it("shows an Archive Proposal for spam without a reason and without a separator", () => {
-    const html = line({ proposal: { act: "ARCHIVE", reason: "" } });
+    const html = line({ proposals: [{ act: "ARCHIVE", reason: "" }] });
 
     expect(html).toContain("Archive");
     expect(html).not.toContain("·");
+  });
+
+  it("leaves the Task and Waiting-for to their own form and shows the others", () => {
+    const html = line({
+      proposals: [
+        { act: "WAITING_FOR", reason: "You wrote the last message.", title: "Waiting for Anna", due: "2026-09-29" },
+        { act: "TASK", reason: "Pay.", title: "Pay", due: undefined },
+        { act: "ARCHIVE", reason: "" },
+      ],
+    });
+
+    expect(html).not.toContain("Archive"); // the checkbox of the form is its Archive
+    expect(html).not.toContain("Waiting for");
+    expect(html).not.toContain("Pay");
   });
 
   it("names the assistant on a mail that instructs it, and shows no Proposal", () => {
@@ -64,5 +80,22 @@ describe("runRefusal", () => {
     expect(runRefusal(new BackendRejected("mail-run-turn", undefined))).toContain("A reply is running");
     expect(runRefusal(new BackendRejected("mail-run-off", undefined))).toContain("off");
     expect(runRefusal(new Error("boom"))).toBe("The run could not start.");
+  });
+});
+
+describe("applyRefusal", () => {
+  it("does not blame the titles for every failure", () => {
+    expect(applyRefusal(new BackendRejected("invalid-fields", ""))).toContain("titles");
+    expect(applyRefusal(new BackendRejected("mail-run-apply-refused", ""))).toContain("already");
+    const failed = applyRefusal(new BackendRejected("mail-run-apply-failed", ""));
+    expect(failed).toContain("none was kept");
+    expect(failed).not.toContain("titles");
+  });
+});
+
+describe("undoRefusal", () => {
+  it("tells the user to bring an archived Project back, and otherwise to try again", () => {
+    expect(undoRefusal(new BackendRejected("mail-run-undo-archived", ""))).toContain("Bring the Project back");
+    expect(undoRefusal(new BackendRejected("mail-run-undo-failed", ""))).toContain("Try again");
   });
 });

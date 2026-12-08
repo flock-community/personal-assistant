@@ -1148,7 +1148,7 @@ async fn the_audit_export_lists_the_runs_on_the_mail_assist_page() {
 async fn a_proposal_is_asked_once_outside_any_session_and_stored_as_triage() {
     use pa_domain::mail::{MailProposal, ProposedAct};
     let fakes = Fakes::new().with_gmail();
-    let proposal = MailProposal { act: ProposedAct::Archive, reason: "A receipt; nothing to do.".into() };
+    let proposal = MailProposal::new(ProposedAct::Archive, "A receipt; nothing to do.");
     fakes.model.proposal(Ok(proposal.clone()));
     let services = services(&fakes);
 
@@ -1531,6 +1531,7 @@ async fn the_drafts_are_listed_newest_update_first_25_a_page_with_the_headers_of
         first.messages[0],
         MailSummary {
             id: "m1".into(),
+            thread_id: "t-m1".into(),
             from: "Anna <anna@example.com>".into(),
             subject: "Viewing".into(),
             date: "Tue, 22 Sep 2026 09:00:00 +0200".into(),
@@ -1556,6 +1557,7 @@ async fn a_draft_whose_mail_gmail_does_not_return_is_listed_so_the_user_can_stil
         vec![
             MailSummary {
                 id: "m2".into(),
+                thread_id: String::new(),
                 from: String::new(),
                 subject: "Gmail did not return this mail".into(),
                 date: String::new(),
@@ -1563,6 +1565,7 @@ async fn a_draft_whose_mail_gmail_does_not_return_is_listed_so_the_user_can_stil
             },
             MailSummary {
                 id: "m1".into(),
+                thread_id: "t-m1".into(),
                 from: "Anna <anna@example.com>".into(),
                 subject: "Viewing".into(),
                 date: "Tue, 22 Sep 2026 09:00:00 +0200".into(),

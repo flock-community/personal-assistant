@@ -49,7 +49,7 @@ pub(crate) fn tools() -> Vec<ConnectorTool> {
     vec![
         tool(
             "search_messages",
-            "Search the user's Gmail with Gmail search syntax. Returns id, from, subject, date and snippet per hit.",
+            "Search the user's Gmail with Gmail search syntax. Returns id, thread_id, from, subject, date and snippet per hit.",
             r#"{"type":"object","properties":{"query":{"type":"string","description":"Gmail search query, for example: from:anna newer_than:7d"},"max_results":{"type":"integer","description":"Number of hits, 1 to 25. Default 10."}},"required":["query"]}"#,
             ToolKind::Lookup,
             &LOOKUP,

@@ -113,14 +113,23 @@ pub(crate) fn parse_verdict(body: &str) -> Option<MailVerdict> {
 }
 
 fn proposal_body(proposal: &MailProposal) -> String {
-    json!({ "act": proposal.act.name(), "reason": proposal.reason }).to_string()
+    json!({
+        "act": proposal.act.name(),
+        "reason": proposal.reason,
+        "title": proposal.title,
+        "due": proposal.due.map(|day| day.to_string()),
+    })
+    .to_string()
 }
 
 pub(crate) fn parse_proposal(body: &str) -> Option<MailProposal> {
     let stored: Value = serde_json::from_str(body).ok()?;
     Some(MailProposal {
-        act: ProposedAct::from_name(stored.get("act")?.as_str()?)?,
+        act: ProposedAct::from_answer(stored.get("act")?.as_str()?)?,
         reason: stored.get("reason")?.as_str()?.to_string(),
+        // A row stored before the run (ADR 0076) has neither.
+        title: stored.get("title").and_then(Value::as_str).map(str::to_string),
+        due: stored.get("due").and_then(Value::as_str).and_then(|day| day.parse().ok()),
     })
 }
 
@@ -636,8 +645,10 @@ impl MailAssist for MailAssistService {
                 None => return Ok(None),
             },
         };
-        let prompt =
-            prompt_of(&mail, &self.settings, |text, room| mail_triage_prompt(text, room, &*self.tokens))?;
+        let today = self.clock.now().with_timezone(&self.settings.get().place.zone).date_naive();
+        let prompt = prompt_of(&mail, &self.settings, |text, room| {
+            mail_triage_prompt(text, today, room, &*self.tokens)
+        })?;
         let proposal =
             self.model.propose_mail_act(&prompt).await.map_err(|_| MailAssistUnavailable::Model)?;
         self.keep(&mail, MailAssistKind::Triage, proposal_body(&proposal), MailAssistOrigin::User).await?;
@@ -703,6 +714,7 @@ impl MailAssist for MailAssistService {
             messages.push(match self.mail.message(&row.mail_id).await {
                 Ok(Some(mail)) => MailSummary {
                     id: row.mail_id,
+                    thread_id: mail.thread_id,
                     from: mail.from,
                     subject: mail.subject,
                     date: mail.date,
@@ -711,6 +723,7 @@ impl MailAssist for MailAssistService {
                 // Gmail answers a deleted mail as it answers a failed read, so the two are not told apart.
                 _ => MailSummary {
                     id: row.mail_id,
+                    thread_id: String::new(),
                     from: String::new(),
                     subject: NOT_RETURNED.into(),
                     date: String::new(),

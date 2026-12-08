@@ -502,10 +502,16 @@ export interface MailMessage {
   archived: boolean;
 }
 
-/** The one act the model proposes for a mail, as a hint. A proposal never changes Gmail. */
+/**
+ * An act proposed for a mail, as a hint. A proposal never changes Gmail. The model proposes one of the first four; a Mail
+ * Inbox Run adds WAITING_FOR when the user wrote the last message of the thread (ADR 0076). `title` and `due` (a day,
+ * YYYY-MM-DD) are those of the Task of a TASK or WAITING_FOR proposal.
+ */
 export interface MailProposal {
-  act: "ARCHIVE" | "REPLY" | "TASK" | "KEEP";
+  act: "ARCHIVE" | "REPLY" | "TASK" | "KEEP" | "WAITING_FOR";
   reason: string;
+  title?: string;
+  due?: string;
 }
 
 /**
@@ -523,8 +529,9 @@ export interface MailActOutcome {
 
 /**
  * One mail of a Mail Inbox Run Report (ADR 0074). `found` is false when Gmail did not return the mail: `from` and
- * `subject` are then empty. PROPOSED has a `proposal`: ARCHIVE, or KEEP for any other act; spam or phishing has ARCHIVE
- * with an empty reason. INSTRUCTING: the mail tried to instruct the assistant, so it has no proposal. NO_VERDICT: the
+ * `subject` are then empty. PROPOSED has `proposals`: WAITING_FOR, TASK, ARCHIVE, or KEEP when nothing else fits; spam
+ * or phishing has ARCHIVE with an empty reason. `applied` lists the Tasks Apply made and Undo all has not removed.
+ * INSTRUCTING: the mail tried to instruct the assistant, so it has no proposal. NO_VERDICT: the
  * check failed, so it has none; `failure` says why when it is stored.
  * NO_PROPOSAL: the check is clean and the Proposal could not be made.
  */
@@ -536,11 +543,19 @@ export interface MailRunRow {
   date: string;
   found: boolean;
   state: "PROPOSED" | "INSTRUCTING" | "NO_VERDICT" | "NO_PROPOSAL";
-  proposal?: MailProposal;
+  proposals: MailProposal[];
+  applied: MailProposal["act"][];
   /** The check flagged the mail as spam or phishing: the row offers Archive only. */
   spam: boolean;
   failure?: "MAILBOX" | "MODEL" | "NO_ROOM";
-  closed?: "ARCHIVED" | "KEPT" | "SKIPPED" | "GONE";
+  closed?: "ARCHIVED" | "KEPT" | "SKIPPED" | "APPLIED" | "GONE";
+}
+
+/** The Task of a Proposal the user ticked, with the title and due day after any change (ADR 0076). */
+export interface MailRunTask {
+  act: "TASK" | "WAITING_FOR";
+  title: string;
+  due?: string;
 }
 
 /**
@@ -1033,6 +1048,14 @@ export interface Transport {
   getMailRun(): Promise<MailRunReport | undefined>;
   /** Marks the row of the mail as kept or skipped, sends nothing to Gmail, and resolves to the report. */
   closeMailRunRow(id: string, closed: "KEPT" | "SKIPPED"): Promise<MailRunReport>;
+  /**
+   * Makes a local Task for each of `tasks` (no Approval; Archive is sent apart, with its own) and resolves to the report.
+   * Rejects with BackendRejected "invalid-fields" (nothing was made), "mail-run-not-found", "mail-run-apply-refused" or
+   * "mail-run-apply-failed".
+   */
+  applyMailRunRow(id: string, tasks: MailRunTask[]): Promise<MailRunReport>;
+  /** Removes the Tasks Apply made for the mail and resolves to the report. Rejects with "mail-run-undo-failed", or "mail-run-undo-archived" when a Task is in an archived Project. */
+  undoMailRunRow(id: string): Promise<MailRunReport>;
   /** Removes the attached mail from the Session; replies that quoted it stay. */
   removeSessionMail(id: SessionId): Promise<SessionView>;
   getHarness(): Promise<HarnessView>;

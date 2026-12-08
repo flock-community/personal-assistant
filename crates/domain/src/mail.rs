@@ -1,7 +1,7 @@
 //! Mail text for the model, and the verdict on a mail (ADR 0038). The text of a mail is written by someone else, so
 //! every model call about a mail is built here and marks it as data.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Days, NaiveDate, Utc, Weekday};
 
 use crate::connector::{capped_connector_content, capped_with_note, wrap_connector_content};
 use crate::context::TokenCounter;
@@ -55,8 +55,13 @@ pub fn mail_verdict_prompt(
 }
 
 /// The one act the model proposes for the mail (ADR 0066). See [`mail_summary_prompt`] for `room` and `None`.
-pub fn mail_triage_prompt(mail: &MailText<'_>, room: usize, tokens: &dyn TokenCounter) -> Option<MailPrompt> {
-    prompt(TRIAGE_INSTRUCTION, mail, room, tokens)
+pub fn mail_triage_prompt(
+    mail: &MailText<'_>,
+    today: NaiveDate,
+    room: usize,
+    tokens: &dyn TokenCounter,
+) -> Option<MailPrompt> {
+    prompt(&format!("{TRIAGE_INSTRUCTION}\nToday is {today}."), mail, room, tokens)
 }
 
 /// The one summary of a Mail Inbox Run: the stored summaries of its mails, numbered, inside the markers. They derive
@@ -341,16 +346,19 @@ impl MailVerdict {
     }
 }
 
-/// The one act the model proposes for a mail (ADR 0066). A hint for the user: nothing acts on it by itself.
+/// An act proposed for a mail (ADR 0066). A hint for the user: nothing acts on it by itself. The model answers one of
+/// the first four; `WaitingFor` is added by the run when the user wrote the last message of the thread (ADR 0076).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProposedAct {
     Archive,
     Reply,
     Task,
     Keep,
+    WaitingFor,
 }
 
 impl ProposedAct {
+    /// What the model may answer.
     const ALL: [Self; 4] = [Self::Archive, Self::Reply, Self::Task, Self::Keep];
 
     pub fn name(self) -> &'static str {
@@ -359,19 +367,66 @@ impl ProposedAct {
             Self::Reply => "reply",
             Self::Task => "task",
             Self::Keep => "keep",
+            Self::WaitingFor => "waiting_for",
         }
     }
 
+    /// Any act, also the ones the model does not answer: the name of an applied act (`mail_inbox_run_acts`).
     pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().chain([Self::WaitingFor]).find(|a| a.name() == name)
+    }
+
+    /// An act the model may answer.
+    pub fn from_answer(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|a| a.name() == name)
     }
 }
 
-/// What the model answers to a triage prompt, and what a `triage` row of `mail_assist` holds.
+/// What the model answers to a triage prompt, and what a `triage` row of `mail_assist` holds. `title` and `due` are
+/// those of a Task: set for the act `Task` and `WaitingFor` only. Both derive from mail text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailProposal {
     pub act: ProposedAct,
     pub reason: String,
+    pub title: Option<String>,
+    pub due: Option<NaiveDate>,
+}
+
+impl MailProposal {
+    pub fn new(act: ProposedAct, reason: impl Into<String>) -> Self {
+        Self { act, reason: reason.into(), title: None, due: None }
+    }
+}
+
+/// The longest title of a Task made from a mail.
+const TITLE_CHARS: usize = 120;
+
+/// A Task title from text that a stranger's mail led to: one line, no control characters, cut to [`TITLE_CHARS`]
+/// characters. None when nothing is left.
+pub fn task_title(text: &str) -> Option<String> {
+    let line: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line: String = line.chars().filter(|c| !c.is_control()).take(TITLE_CHARS).collect();
+    let line = line.trim();
+    (!line.is_empty()).then(|| line.to_string())
+}
+
+/// The name in a `From` header: the display name, else the address.
+pub fn sender_name(from: &str) -> String {
+    let name = from.split('<').next().unwrap_or_default().trim().trim_matches('"').trim();
+    if name.is_empty() { from.trim().trim_matches(['<', '>']).to_string() } else { name.to_string() }
+}
+
+/// The day `days` working days (Monday to Friday) after `from`. Public holidays are not known.
+pub fn add_working_days(from: NaiveDate, days: u32) -> NaiveDate {
+    let mut day = from;
+    let mut left = days;
+    while left > 0 {
+        day = day.checked_add_days(Days::new(1)).unwrap_or(day);
+        if !matches!(day.weekday(), Weekday::Sat | Weekday::Sun) {
+            left -= 1;
+        }
+    }
+    day
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -515,6 +570,9 @@ pub enum InboxRowClosed {
     Archived,
     Kept,
     Skipped,
+    /// The Tasks of the Proposals were made and the mail stays in the inbox (ADR 0076). Archive turns it into
+    /// `Archived`; Undo all opens the row again.
+    Applied,
     /// A run or the report saw the mail out of the inbox, archived elsewhere. The row is out of the report and its
     /// mail is not read again.
     Gone,
@@ -526,12 +584,15 @@ impl InboxRowClosed {
             Self::Archived => "archived",
             Self::Kept => "kept",
             Self::Skipped => "skipped",
+            Self::Applied => "applied",
             Self::Gone => "gone",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        [Self::Archived, Self::Kept, Self::Skipped, Self::Gone].into_iter().find(|c| c.name() == name)
+        [Self::Archived, Self::Kept, Self::Skipped, Self::Applied, Self::Gone]
+            .into_iter()
+            .find(|c| c.name() == name)
     }
 }
 
@@ -544,8 +605,19 @@ pub struct InboxRunMail {
     /// The place in the run's batch, oldest mail first.
     pub position: u32,
     pub state: InboxRowState,
+    /// The user's own mail is the last of the thread when the run took this mail: Proposal Waiting-for (ADR 0076).
+    pub waiting_for: bool,
     pub closed_as: Option<InboxRowClosed>,
     pub closed_at: Option<DateTime<Utc>>,
+}
+
+/// An act the user applied from the report: the Task it made. Archive is not here: its row is `Archived`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppliedAct {
+    pub mail_id: String,
+    pub act: ProposedAct,
+    pub task_id: crate::model::TaskId,
+    pub applied_at: DateTime<Utc>,
 }
 
 impl MailRunOutcome {
@@ -621,6 +693,41 @@ pub struct MailAssistFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn three_working_days_skip_the_weekend() {
+        let day = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        assert_eq!(add_working_days(day(7), 3), day(10)); // Monday to Thursday
+        assert_eq!(add_working_days(day(10), 3), day(15)); // Thursday to Tuesday
+        assert_eq!(add_working_days(day(12), 3), day(16)); // Saturday to Wednesday
+    }
+
+    #[test]
+    fn a_task_title_from_a_mail_is_one_short_line() {
+        assert_eq!(task_title("  Pay\nthe\u{7}  invoice "), Some("Pay the invoice".into()));
+        assert_eq!(task_title(" \n "), None);
+        assert_eq!(task_title(&"x".repeat(500)).unwrap().chars().count(), 120);
+    }
+
+    #[test]
+    fn the_triage_instruction_asks_for_a_short_verb_first_title_and_states_the_limit_the_parser_cuts_at() {
+        assert!(TRIAGE_INSTRUCTION.contains(&format!("at most {TITLE_CHARS} characters")));
+        assert!(TRIAGE_INSTRUCTION.contains("starts with a verb"));
+    }
+
+    #[test]
+    fn the_sender_name_is_the_display_name_else_the_address() {
+        assert_eq!(sender_name("\"Anna de Vries\" <anna@example.com>"), "Anna de Vries");
+        assert_eq!(sender_name("<anna@example.com>"), "anna@example.com");
+        assert_eq!(sender_name("anna@example.com"), "anna@example.com");
+    }
+
+    #[test]
+    fn the_triage_prompt_names_today_for_the_due_day() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 8).unwrap();
+        let prompt = mail_triage_prompt(&mail("Hi", "a@b.c", "x"), today, 100_000, &chars).unwrap();
+        assert!(prompt.instruction.contains("Today is 2026-12-08."));
+    }
 
     fn mail<'a>(subject: &'a str, from: &'a str, body: &'a str) -> MailText<'a> {
         MailText { from, to: "me@example.com", subject, date: "Tue, 22 Sep 2026 09:00:00 +0200", body }

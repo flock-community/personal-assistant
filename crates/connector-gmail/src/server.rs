@@ -27,7 +27,7 @@ fn tools() -> Value {
     json!([
         {
             "name": SEARCH_MESSAGES,
-            "description": "Search the user's Gmail with Gmail search syntax. Returns id, from, subject, date and snippet per hit.",
+            "description": "Search the user's Gmail with Gmail search syntax. Returns id, thread_id, from, subject, date and snippet per hit.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

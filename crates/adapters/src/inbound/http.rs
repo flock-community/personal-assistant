@@ -9,15 +9,15 @@ pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
 use pa_application::harness::MAX_UPLOAD_MB;
 use pa_application::port::inbound::{
-    AddressChange, AnswerOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure, HarnessSave,
-    InstallOutcome, Linked, MailAct, MailActOutcome, MailAssistError, MailAssistUnavailable, Rename,
-    RetryOutcome, RunRefusal, SendOutcome, SubjectErasure, SubtaskCreation, SyncChange, SyncView,
-    TaskAssignment, TaskCreation, TaskEdit, TaskError, Upload, UploadOutcome, VaultChange, VaultRefusal,
-    VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
+    AddressChange, AnswerOutcome, ApplyOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure,
+    HarnessSave, InstallOutcome, Linked, MailAct, MailActOutcome, MailAssistError, MailAssistUnavailable,
+    ProposedTask, Rename, RetryOutcome, RunRefusal, SendOutcome, SubjectErasure, SubtaskCreation, SyncChange,
+    SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError, UndoOutcome, Upload, UploadOutcome,
+    VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::{InstallRefusal, ModelSwitch, TranscriptionError};
 use pa_domain::attachment::SENT_TYPES;
-use pa_domain::mail::InboxRowClosed;
+use pa_domain::mail::{InboxRowClosed, ProposedAct};
 use pa_domain::model::{
     ApprovalId, AttachmentId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, SubtaskId, TaskId,
 };
@@ -46,6 +46,8 @@ use pa_contract::model::find_facts_request::FindFactsRequest;
 use pa_contract::model::harness_settings::HarnessSettings;
 use pa_contract::model::mail_act_answer::MailActAnswer;
 use pa_contract::model::mail_draft_body::MailDraftBody;
+use pa_contract::model::mail_proposal_act::MailProposalAct;
+use pa_contract::model::mail_run_apply_request::MailRunApplyRequest;
 use pa_contract::model::mail_run_close::MailRunClose;
 use pa_contract::model::mail_run_close_request::MailRunCloseRequest;
 use pa_contract::model::mode_catalog_input::ModeCatalogInput;
@@ -159,6 +161,8 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(run_mail_inbox)
         .route(get_mail_run)
         .route(close_mail_run_row)
+        .route(apply_mail_run_row)
+        .route(undo_mail_run_row)
         .route(get_syncs)
         .route(connect_sync)
         .route(disconnect_sync)
@@ -1458,6 +1462,44 @@ async fn close_mail_run_row(cx: &Cx, JsonBody(body): JsonBody<MailRunCloseReques
         mail_run_report(cx).await
     } else {
         Ok(problem(StatusCode::NOT_FOUND, "mail-run-not-found", None))
+    }
+}
+
+/// Makes the Tasks of the Proposals the user ticked, in no Project (ADR 0076). Archive is sent apart, with its Approval.
+#[route(POST "/mail/runs/mails/{id}/apply")]
+async fn apply_mail_run_row(cx: &Cx, JsonBody(body): JsonBody<MailRunApplyRequest>) -> Result<JsonResponse> {
+    let id = path_param::<params::Id>(cx).to_string();
+    let mut tasks = Vec::new();
+    for task in body.tasks {
+        let due = match due_day(task.due) {
+            Ok(due) => due,
+            Err(invalid) => return Ok(invalid),
+        };
+        let act = match task.act {
+            MailProposalAct::TASK => ProposedAct::Task,
+            MailProposalAct::WAITINGFOR => ProposedAct::WaitingFor,
+            _ => return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("act".into()))),
+        };
+        tasks.push(ProposedTask { act, title: task.title, due });
+    }
+    match inbound(cx).mail_run_acts.apply(&id, &tasks).await? {
+        ApplyOutcome::Applied => mail_run_report(cx).await,
+        ApplyOutcome::NotInRun => Ok(problem(StatusCode::NOT_FOUND, "mail-run-not-found", None)),
+        ApplyOutcome::Refused => Ok(problem(StatusCode::CONFLICT, "mail-run-apply-refused", None)),
+        ApplyOutcome::Blank => Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("tasks".into()))),
+        ApplyOutcome::Failed => Ok(problem(StatusCode::INTERNAL_SERVER_ERROR, "mail-run-apply-failed", None)),
+    }
+}
+
+/// Removes the Tasks Apply made for the mail and opens an applied row again (ADR 0076).
+#[route(POST "/mail/runs/mails/{id}/undo")]
+async fn undo_mail_run_row(cx: &Cx) -> Result<JsonResponse> {
+    let id = path_param::<params::Id>(cx).to_string();
+    match inbound(cx).mail_run_acts.undo(&id).await? {
+        UndoOutcome::Undone => mail_run_report(cx).await,
+        UndoOutcome::NotInRun => Ok(problem(StatusCode::NOT_FOUND, "mail-run-not-found", None)),
+        UndoOutcome::ProjectArchived => Ok(problem(StatusCode::CONFLICT, "mail-run-undo-archived", None)),
+        UndoOutcome::Failed => Ok(problem(StatusCode::INTERNAL_SERVER_ERROR, "mail-run-undo-failed", None)),
     }
 }
 

@@ -9,6 +9,10 @@ pub struct MailProposal {
     pub act: MailProposalAct,
     #[serde(rename = "reason")]
     pub reason: String,
+    #[serde(rename = "title")]
+    pub title: Option<String>,
+    #[serde(rename = "due")]
+    pub due: Option<String>,
 }
 impl MailProposal {
     pub fn validate(&self) -> Vec<String> {

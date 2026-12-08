@@ -17,6 +17,7 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Project, Subtask, Task, TaskBase } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { Icon } from "./Icon";
+import { mailHref } from "./route";
 import { answerIsStale, close, completedNotice, completedWith, deleteSubtaskQuestion, deleteTaskQuestion, subtasksBelow, withoutDeleted, failed, globalMove, initialTasksState, linkTarget, replaced, replacedSubtask, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, changeable, mayRefetch, moveTo, notSent, open, nameOf, noticeNote, origin, replacedNote, shownProjects, showTab, overdue, subtasksOf, tasksOf, today, unsentTo, visible, withSubtasksOf, type ExtensionNames, type TasksState, type TasksTab } from "./tasks";
 
 // The Sync runs in the background and changes the lists: they are read again this often (as App.tsx reads the Sessions).
@@ -698,11 +699,18 @@ function ArchivedToggle({ count, showArchived, onToggle }: { count: number; show
   );
 }
 
-function Entry({ title, description, children }: { title: ReactNode; description: string; children?: ReactNode }) {
+export function Entry({ title, description, children }: { title: ReactNode; description: string; children?: ReactNode }) {
   return (
     <div className="min-w-0 flex-1">
       <div className="break-words">{title}</div>
-      {description && <p className="m-0 mt-1 text-sm break-words whitespace-pre-wrap text-muted">{description}</p>}
+      {/* A Task a Mail Inbox Run made has only the link to its mail as description (ADR 0076). */}
+      {/^#\/mail\/[^\n]+$/.test(description) ? (
+        <a href={mailHref(description.slice("#/mail/".length))} className="mt-1 inline-block text-sm text-accent underline">
+          Open the mail
+        </a>
+      ) : (
+        description && <p className="m-0 mt-1 text-sm break-words whitespace-pre-wrap text-muted">{description}</p>
+      )}
       {children}
     </div>
   );

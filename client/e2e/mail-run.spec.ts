@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // The Run view of the Mail tab (ADR 0074), against the fake backend: Run now, Archive, Keep and Skip.
 
@@ -59,7 +59,10 @@ test("Run now fills the report; Keep and Skip close rows, and Archive asks befor
   await expect(sam).toContainText("Skipped");
 
   const passport = rows.getByRole("listitem").filter({ hasText: "new passport" });
-  await passport.getByRole("button", { name: "Archive", exact: true }).click();
+  // The row has Tasks: its Archive is the checkbox of the form, and Apply with no Task ticked only archives.
+  await passport.getByRole("checkbox", { name: "Task", exact: true }).uncheck();
+  await passport.getByRole("checkbox", { name: "Waiting for" }).uncheck();
+  await passport.getByRole("button", { name: "Apply", exact: true }).click();
   await passport.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
   await expect(passport).toContainText("Archived");
 });
@@ -294,7 +297,10 @@ test("a slow Keep answer does not overwrite the report read after a later Archiv
 
   await answerNextLate(page, "**/mail/runs/mails/*/close", 3000);
   await anna.getByRole("button", { name: "Keep" }).click();
-  await passport.getByRole("button", { name: "Archive", exact: true }).click();
+  // The row has Tasks: its Archive is the checkbox of the form, and Apply with no Task ticked only archives.
+  await passport.getByRole("checkbox", { name: "Task", exact: true }).uncheck();
+  await passport.getByRole("checkbox", { name: "Waiting for" }).uncheck();
+  await passport.getByRole("button", { name: "Apply", exact: true }).click();
   await passport.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
   await expect(passport).toContainText("Archived");
 
@@ -386,4 +392,231 @@ test("a poll read that a Keep made out of date does not stop the polling", async
   await page.request.post("/__dev/backend/mail-run-release");
 
   await expect(run).toContainText("Run finished", { timeout: 12000 });
+});
+
+test("Apply makes the ticked Tasks first and asks the Archive its own Approval; a denied archive leaves the Tasks, and Undo all removes them", async ({
+  page,
+}) => {
+  await page.request.post("/__dev/backend/tasks-reset");
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  const passport = rows.getByRole("listitem").filter({ hasText: "new passport" });
+  await expect(passport.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
+
+  // The user changes the title and the due day before Apply.
+  await passport.getByRole("textbox", { name: "Task title" }).fill("Find the old passport");
+  await passport.getByLabel("Task due day").fill("2026-10-05");
+  await passport.getByRole("button", { name: "Apply", exact: true }).click();
+
+  // The Tasks exist before the Approval is answered.
+  const approval = passport.getByRole("region", { name: "Approval request" });
+  await expect(approval).toBeVisible();
+  const made = (await (await page.request.get("/tasks")).json()) as { title: string; description: string; due?: string }[];
+  expect(made.map((task) => task.title).sort()).toEqual(["Find the old passport", "Waiting for Passport office"]);
+  expect(made.every((task) => task.description === "#/mail/m2")).toBe(true);
+  expect(made.find((task) => task.title === "Find the old passport")?.due).toBe("2026-10-05");
+
+  await approval.getByRole("button", { name: "Deny" }).click();
+  await expect(passport).toContainText("Applied");
+  await expect(passport).toContainText("Made Waiting for, Task");
+  await expect(passport.getByRole("button", { name: "Archive", exact: true })).toBeVisible();
+
+  await passport.getByRole("button", { name: "Undo all" }).click();
+  await expect(passport).not.toContainText("Applied");
+  await expect(passport.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
+  expect(await (await page.request.get("/tasks")).json()).toEqual([]);
+});
+
+test("Undo all of an applied and archived mail asks the Approval of the unarchive and then removes the Task", async ({ page }) => {
+  await page.request.post("/__dev/backend/tasks-reset");
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  const passport = rows.getByRole("listitem").filter({ hasText: "new passport" });
+  await passport.getByRole("checkbox", { name: "Waiting for" }).uncheck();
+
+  await passport.getByRole("button", { name: "Apply", exact: true }).click();
+  await passport.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  await expect(passport).toContainText("Archived");
+  expect(((await (await page.request.get("/tasks")).json()) as unknown[]).length).toBe(1);
+
+  await passport.getByRole("button", { name: "Undo all" }).click();
+  await passport.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+
+  await expect(passport.getByRole("button", { name: "Undo all" })).toHaveCount(0);
+  await expect(passport).not.toContainText("Archived");
+  expect(await (await page.request.get("/tasks")).json()).toEqual([]);
+});
+
+test("a row with Tasks shows Archive once, flags a blank title, and the focus goes to the next open row after Apply", async ({ page }) => {
+  await page.request.post("/__dev/backend/tasks-reset");
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  const passport = rows.getByRole("listitem").filter({ hasText: "new passport" });
+  const current = rows.locator("[aria-current=true]");
+  await expect(passport.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
+
+  // Archive is the checkbox of the form; the panel does not offer the button as well.
+  await expect(passport.getByRole("checkbox", { name: "Archive" })).toBeVisible();
+  await expect(passport.getByRole("button", { name: "Archive", exact: true })).toHaveCount(0);
+
+  const title = passport.getByRole("textbox", { name: "Task title" });
+  await title.fill("");
+  await expect(title).toHaveAttribute("aria-invalid", "true");
+  await expect(passport).toContainText("Give each ticked Task a title.");
+  await expect(passport.getByRole("button", { name: "Apply", exact: true })).toHaveAttribute("aria-disabled", "true");
+  await title.fill("Find the old passport");
+  await expect(title).not.toHaveAttribute("aria-invalid", "true");
+
+  await passport.getByRole("checkbox", { name: "Archive" }).uncheck();
+  await passport.getByRole("button", { name: "Apply", exact: true }).click();
+
+  await expect(passport).toContainText("Applied");
+  await expect(current).toContainText("Viewing on Thursday");
+});
+
+test("e on a row with a ticked Task applies the Tasks first and then asks the Archive; a denied archive says the Tasks were made", async ({
+  page,
+}) => {
+  await page.request.post("/__dev/backend/tasks-reset");
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  const passport = rows.getByRole("listitem").filter({ hasText: "new passport" });
+  const current = rows.locator("[aria-current=true]");
+  await expect(passport.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
+  for (const name of ["Newsletter", "Book club", "new passport"]) {
+    await page.keyboard.press("j");
+    await expect(current).toContainText(name);
+  }
+
+  await page.keyboard.press("e");
+
+  const approval = passport.getByRole("region", { name: "Approval request" });
+  await expect(approval).toBeVisible();
+  expect(((await (await page.request.get("/tasks")).json()) as unknown[]).length).toBe(2);
+  await approval.getByRole("button", { name: "Deny" }).click();
+  await expect(passport).toContainText("The Tasks were made. The mail stays in the inbox.");
+});
+
+test("a failed Apply says that no Task was kept and reads the report again", async ({ page }) => {
+  await page.request.post("/__dev/backend/tasks-reset");
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  const passport = rows.getByRole("listitem").filter({ hasText: "new passport" });
+  await expect(passport.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
+  await page.route("**/mail/runs/mails/m2/apply", (route) =>
+    route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ code: "mail-run-apply-failed" }) }),
+  );
+  let reads = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/mail/runs/latest")) reads++;
+  });
+
+  await passport.getByRole("button", { name: "Apply", exact: true }).click();
+
+  await expect(passport.getByRole("alert")).toContainText("none was kept");
+  await expect.poll(() => reads).toBeGreaterThan(0);
+});
+
+/** The passport row (Task, Waiting-for and Archive) of a fresh run, and the row with the keys' focus. */
+async function passportRow(page: Page) {
+  await page.request.post("/__dev/backend/tasks-reset");
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  const passport = rows.getByRole("listitem").filter({ hasText: "new passport" });
+  await expect(passport.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
+  return { passport, current: rows.locator("[aria-current=true]") };
+}
+
+async function focusPassportWithKeys(page: Page, current: Locator) {
+  for (const name of ["Newsletter", "Book club", "new passport"]) {
+    await page.keyboard.press("j");
+    await expect(current).toContainText(name);
+  }
+}
+
+test("e pressed again while Apply is out does not archive ahead of the Tasks", async ({ page }) => {
+  const { passport, current } = await passportRow(page);
+  await focusPassportWithKeys(page, current);
+  await answerNextLate(page, "**/mail/runs/mails/m2/apply", 1500);
+
+  await page.keyboard.press("e");
+  await page.keyboard.press("e");
+
+  await page.waitForTimeout(600);
+  await expect(passport.getByRole("region", { name: "Approval request" })).toHaveCount(0);
+  await expect(passport.getByRole("region", { name: "Approval request" })).toBeVisible({ timeout: 5000 });
+  expect(((await (await page.request.get("/tasks")).json()) as unknown[]).length).toBe(2);
+});
+
+test("the note about a denied archive is announced and is gone once Undo all removed the Tasks", async ({ page }) => {
+  const { passport, current } = await passportRow(page);
+  await focusPassportWithKeys(page, current);
+  await page.keyboard.press("e");
+  await passport.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Deny" }).click();
+  const note = passport.getByRole("status").filter({ hasText: "The Tasks were made. The mail stays in the inbox." });
+  await expect(note).toBeVisible();
+
+  await passport.getByRole("button", { name: "Undo all" }).click();
+
+  await expect(passport.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
+  await expect(note).toHaveCount(0);
+});
+
+test("after Undo all by the keyboard the focus stays on the row", async ({ page }) => {
+  const { passport, current } = await passportRow(page);
+  await focusPassportWithKeys(page, current);
+  await page.keyboard.press("e");
+  await passport.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Deny" }).click();
+  await expect(passport.getByRole("status").filter({ hasText: "Denied." })).toBeVisible();
+  await passport.getByRole("button", { name: "Undo all" }).focus();
+
+  await page.keyboard.press("Enter");
+
+  await expect(passport.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
+  await expect(passport).toBeFocused();
+});
+
+test("after Undo all by the mouse the row is the row the keys act on", async ({ page }) => {
+  const { passport, current } = await passportRow(page);
+  await passport.getByRole("checkbox", { name: "Archive" }).uncheck();
+  await passport.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(passport).toContainText("Applied");
+  await expect(current).not.toContainText("new passport");
+
+  await passport.getByRole("button", { name: "Undo all" }).click();
+
+  await expect(passport.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
+  await expect(current).toContainText("new passport");
+});
+
+test("Undo all is not offered while the Archive of the same Apply asks its Approval", async ({ page }) => {
+  const { passport } = await passportRow(page);
+  await passport.getByRole("button", { name: "Apply", exact: true }).click();
+  const approval = passport.getByRole("region", { name: "Approval request" });
+  await expect(approval).toBeVisible();
+  await expect(passport.getByRole("button", { name: "Undo all" })).toHaveCount(0);
+
+  await approval.getByRole("button", { name: "Deny" }).click();
+
+  await expect(passport.getByRole("button", { name: "Undo all" })).toBeVisible();
+});
+
+test("Undo all of a Task in an archived Project says to bring the Project back", async ({ page }) => {
+  const { passport } = await passportRow(page);
+  await passport.getByRole("checkbox", { name: "Archive" }).uncheck();
+  await passport.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(passport).toContainText("Applied");
+  await page.route("**/mail/runs/mails/m2/undo", (route) =>
+    route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ code: "mail-run-undo-archived" }) }),
+  );
+
+  await passport.getByRole("button", { name: "Undo all" }).click();
+
+  await expect(passport.getByRole("alert")).toContainText("Bring the Project back");
 });

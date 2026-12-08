@@ -425,7 +425,7 @@ export function ProposalPanel({
       </div>
     );
   }
-  const handlers: Record<MailProposal["act"], (() => void) | undefined> = { ARCHIVE: onArchive, REPLY: onReply, TASK: onTask, KEEP: onKeep };
+  const handlers: Record<MailProposal["act"], (() => void) | undefined> = { ARCHIVE: onArchive, REPLY: onReply, TASK: onTask, KEEP: onKeep, WAITING_FOR: undefined };
   const blocked = PROPOSAL_ACTS.find(({ act }) => act === proposal.act && !handlers[act]);
   return (
     <section ref={focusRef} tabIndex={-1} aria-label="Proposal" className="record flex flex-col gap-2">

@@ -822,18 +822,24 @@ type MailDraft {
   keptUntil: Instant
 }
 
-/* The one act the model proposes for a mail (ADR 0066), with its reason. A hint for the user: a proposal never changes
-   Gmail. */
+/* An act proposed for a mail (ADR 0066), with its reason. A hint for the user: a proposal never changes Gmail. The model
+   proposes one of the first four; a Mail Inbox Run adds WAITING_FOR when the user wrote the last message of the thread
+   (ADR 0076). */
 enum MailProposalAct {
   ARCHIVE,
   REPLY,
   TASK,
-  KEEP
+  KEEP,
+  WAITING_FOR
 }
 
+/* title and due are the Task of the proposal, for TASK and WAITING_FOR only: a line of text made from the mail, and the
+   day (YYYY-MM-DD) it is due. Both are absent when the model gave none. */
 type MailProposal {
   act: MailProposalAct,
-  reason: String
+  reason: String,
+  title: String?,
+  due: String?
 }
 
 /* Why the last try at a summary or a verdict failed: MAILBOX, Gmail did not answer; MODEL, the model did not answer
@@ -999,7 +1005,9 @@ endpoint UnarchiveMail POST MailActAnswer /mail/{id: String}/unarchive -> {
 }
 
 /* The Mail Inbox Run (ADR 0074): a pass over a batch of inbox mail that proposes and changes nothing. It ends in a report: one
-   short summary of the batch, and for each mail one Proposal, Archive or Keep. The report holds the rows of the latest
+   short summary of the batch, and for each mail its Proposals: Waiting-for, Task, Archive, or Keep when nothing else fits.
+   proposals is empty for a row without a Proposal; applied lists the Tasks Apply made for the row and Undo all has not
+   removed. The report holds the rows of the latest
    run and the open rows of earlier runs, oldest first. A mail that left the inbox elsewhere is not listed; one archived
    from the report stays, closed as ARCHIVED, with Undo. Sender, subject and date are read from Gmail when the report is
    shown; found is false, and they are empty, when Gmail did not return the mail. */
@@ -1022,11 +1030,13 @@ enum MailRunRowState {
   NO_PROPOSAL
 }
 
-/* What the user did with the row: ARCHIVED after the Archive act, KEPT and SKIPPED after Keep and Skip. */
+/* What the user did with the row: ARCHIVED after the Archive act, KEPT and SKIPPED after Keep and Skip, APPLIED after
+   Apply made the Tasks and the mail stayed in the inbox. */
 enum MailRunRowClosed {
   ARCHIVED,
   KEPT,
   SKIPPED,
+  APPLIED,
   GONE
 }
 
@@ -1038,7 +1048,8 @@ type MailRunRow {
   date: String,
   found: Boolean,
   state: MailRunRowState,
-  proposal: MailProposal?,
+  proposals: MailProposal[],
+  applied: MailProposalAct[],
   spam: Boolean,
   failure: MailAssistFailureCause?,
   closed: MailRunRowClosed?
@@ -1091,6 +1102,43 @@ endpoint GetMailRun GET /mail/runs/latest -> {
 endpoint CloseMailRunRow POST MailRunCloseRequest /mail/runs/mails/{id: String}/close -> {
   200 -> MailRunReport
   404 -> Problem
+}
+
+/* The Task of a Proposal the user ticked, with the title and due day after any change. act is TASK or WAITING_FOR. */
+type MailRunApplyTask {
+  act: MailProposalAct,
+  title: String,
+  due: String?
+}
+
+type MailRunApplyRequest {
+  tasks: MailRunApplyTask[]
+}
+
+/* Makes one local Task for each of tasks, in no Project, with the link to the mail (#/mail/<id>) as its description, and
+   closes the row as APPLIED unless the mail was archived. It asks no Approval: a Task stays on this machine. Archive is
+   not part of it: the client sends ArchiveMail after it, which asks its own Approval. Answers the report. 400
+   invalid-fields (no Task, a blank title, an act that makes no Task, or a due that is not a day): nothing was made.
+   404 mail-run-not-found. 409 mail-run-apply-refused: the row has no Proposal, was closed by Keep or Skip, or was applied
+   already (Undo all first). 500 mail-run-apply-failed: a Task could not be made; the ones made before it are removed
+   again and the row stays open. */
+endpoint ApplyMailRunRow POST MailRunApplyRequest /mail/runs/mails/{id: String}/apply -> {
+  200 -> MailRunReport
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+  500 -> Problem
+}
+
+/* Removes every Task Apply made for the mail, also one the user changed since, and opens an APPLIED row again. A row
+   closed as ARCHIVED stays so: the client sends UnarchiveMail first. Answers the report. 404 mail-run-not-found. 500
+   mail-run-undo-failed: a Task could not be removed; the others stay recorded. 409 mail-run-undo-archived: a Task is in
+   an archived Project; the user brings the Project back first, and the others stay recorded. */
+endpoint UndoMailRunRow POST /mail/runs/mails/{id: String}/undo -> {
+  200 -> MailRunReport
+  404 -> Problem
+  409 -> Problem
+  500 -> Problem
 }
 
 /* Opens a new Session with the mail, and the saved draft if there is one, attached to its opening Message for the model to read (ADR 0058). No model call; the reply comes when the user writes. Like any Session, it is left out of ListSessions until the user writes in it. 404 mail-not-found. 424 mail-unavailable. */

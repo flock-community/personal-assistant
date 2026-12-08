@@ -352,6 +352,24 @@ describe("httpTransport", () => {
     expect(JSON.parse(fetchMock.mock.calls[3]![1].body)).toEqual({ closed: "KEPT" });
   });
 
+  it("applies the Tasks of a row and undoes them with the two row routes", async () => {
+    const report = { id: 1, startedAt: "t", olderNotRead: false, open: 0, running: false, rows: [] };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(report), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "mail-run-apply-refused" }), { status: 409 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(report), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await httpTransport().applyMailRunRow("m1", [{ act: "TASK", title: "Pay", due: "2026-10-01" }]);
+    expect(fetchMock.mock.calls[0]![0]).toBe("/mail/runs/mails/m1/apply");
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ tasks: [{ act: "TASK", title: "Pay", due: "2026-10-01" }] });
+    await expect(httpTransport().applyMailRunRow("m1", [])).rejects.toMatchObject({ code: "mail-run-apply-refused" });
+    await httpTransport().undoMailRunRow("m1");
+    expect(fetchMock.mock.calls[2]![0]).toBe("/mail/runs/mails/m1/undo");
+    expect(fetchMock.mock.calls[2]![1]).toEqual(expect.objectContaining({ method: "POST" }));
+  });
+
   it("switches the model with PUT /models/current and returns the new list", async () => {
     const fetchMock = vi
       .fn()

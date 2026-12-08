@@ -8,7 +8,7 @@ use pa_application::port::outbound::ModelError;
 use pa_domain::attachment::AttachmentKind;
 use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
-use pa_domain::mail::{MailProposal, ProposedAct, VerdictReply};
+use pa_domain::mail::{MailProposal, ProposedAct, VerdictReply, task_title};
 use pa_domain::round::BriefReply;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -219,7 +219,8 @@ pub(super) fn verdict_format() -> Value {
     })
 }
 
-/// The reason comes before the act it supports: field order is generation order.
+/// The reason comes before the act it supports, and the act before the title and day that only a task has: field order
+/// is generation order.
 pub(super) fn proposal_format() -> Value {
     json!({
         "type": "json_schema",
@@ -229,6 +230,8 @@ pub(super) fn proposal_format() -> Value {
             "schema": object(&[
                 ("reason", json!({ "type": "string" })),
                 ("act", json!({ "type": "string", "enum": ["archive", "reply", "task", "keep"] })),
+                ("title", json!({ "type": "string" })),
+                ("due", json!({ "type": "string" })),
             ]),
         },
     })
@@ -572,14 +575,26 @@ pub(super) fn parse_verdict(content: &str) -> Result<VerdictReply, ModelError> {
 struct ProposalDto {
     reason: String,
     act: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    due: String,
 }
 
-/// Both fields are required, the act is one of the four, and nothing may follow the object. The error text is fixed:
-/// the content is the model's output about someone's mail.
+/// The reason and the act are required, the act is one of the four, and nothing may follow the object. A title and a
+/// day count for a task only; a title that is blank after cleaning, or a day that is not `YYYY-MM-DD`, is left out.
+/// The error text is fixed: the content is the model's output about someone's mail.
 pub(super) fn parse_proposal(content: &str) -> Result<MailProposal, ModelError> {
     let refused = || ModelError::Failed("the model's proposal does not parse".into());
     let dto: ProposalDto = serde_json::from_str(content).map_err(|_| refused())?;
-    Ok(MailProposal { act: ProposedAct::from_name(&dto.act).ok_or_else(refused)?, reason: dto.reason })
+    let act = ProposedAct::from_answer(&dto.act).ok_or_else(refused)?;
+    let task = act == ProposedAct::Task;
+    Ok(MailProposal {
+        act,
+        reason: dto.reason,
+        title: task.then(|| task_title(&dto.title)).flatten(),
+        due: task.then(|| dto.due.parse().ok()).flatten(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -672,13 +687,31 @@ mod tests {
      {
         let order = required(&proposal_format()["json_schema"]["schema"]);
         assert!(position(&order, "reason") < position(&order, "act"));
-        let parsed = parse_proposal(r#"{"reason":"A receipt.","act":"archive"}"#).unwrap();
+        let parsed =
+            parse_proposal(r#"{"reason":"A receipt.","act":"archive","title":"","due":""}"#).unwrap();
         assert_eq!((parsed.act, parsed.reason.as_str()), (ProposedAct::Archive, "A receipt."));
         for refused in
             [r#"{"reason":"x","act":"delete"}"#, r#"{"reason":"x"}"#, r#"{"reason":"x","act":"keep","y":1}"#]
         {
             assert!(parse_proposal(refused).is_err(), "{refused}");
         }
+    }
+
+    #[test]
+    fn a_task_proposal_carries_a_clean_title_and_a_day_and_another_act_carries_neither() {
+        let task = parse_proposal(
+            r#"{"reason":"Pay.","act":"task","title":"  Pay\nthe invoice ","due":"2026-12-15"}"#,
+        )
+        .unwrap();
+        assert_eq!(task.title.as_deref(), Some("Pay the invoice"));
+        assert_eq!(task.due, chrono::NaiveDate::from_ymd_opt(2026, 12, 15));
+        let loose = parse_proposal(r#"{"reason":"x","act":"task","title":"","due":"next week"}"#).unwrap();
+        assert_eq!((loose.title, loose.due), (None, None));
+        let keep = parse_proposal(r#"{"reason":"x","act":"keep","title":"Pay","due":"2026-12-15"}"#).unwrap();
+        assert_eq!((keep.title, keep.due), (None, None));
+        assert!(parse_proposal(r#"{"reason":"x","act":"waiting_for"}"#).is_err());
+        let order = required(&proposal_format()["json_schema"]["schema"]);
+        assert!(position(&order, "act") < position(&order, "title"));
     }
 
     #[test]

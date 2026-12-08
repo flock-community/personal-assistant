@@ -2,6 +2,7 @@ use super::super::wirespec::*;
 use regex;
 use super::mail_run_row_state::MailRunRowState;
 use super::mail_proposal::MailProposal;
+use super::mail_proposal_act::MailProposalAct;
 use super::mail_assist_failure_cause::MailAssistFailureCause;
 use super::mail_run_row_closed::MailRunRowClosed;
 
@@ -22,8 +23,10 @@ pub struct MailRunRow {
     pub found: bool,
     #[serde(rename = "state")]
     pub state: MailRunRowState,
-    #[serde(rename = "proposal")]
-    pub proposal: Option<MailProposal>,
+    #[serde(rename = "proposals")]
+    pub proposals: Vec<MailProposal>,
+    #[serde(rename = "applied")]
+    pub applied: Vec<MailProposalAct>,
     #[serde(rename = "spam")]
     pub spam: bool,
     #[serde(rename = "failure")]
@@ -33,6 +36,6 @@ pub struct MailRunRow {
 }
 impl MailRunRow {
     pub fn validate(&self) -> Vec<String> {
-        return self.proposal.as_ref().map(|it| it.validate().iter().map(|e| format!("proposal.{}", e)).collect::<Vec<_>>()).unwrap_or(Vec::<String>::new());
+        return self.proposals.iter().enumerate().flat_map(|(i, el)| el.validate().iter().map(|e| format!("proposals[{}].{}", i, e)).collect::<Vec<_>>()).collect::<Vec<_>>();
     }
 }

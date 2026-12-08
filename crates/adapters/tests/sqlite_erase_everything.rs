@@ -272,6 +272,17 @@ fn fill(store: &SqliteStore) -> SessionId {
             state: InboxRowState::Proposed,
             closed_as: None,
             closed_at: None,
+            waiting_for: false,
+        },
+    )
+    .unwrap();
+    MailInboxRunStore::add_act(
+        store,
+        &pa_domain::mail::AppliedAct {
+            mail_id: "m1".into(),
+            act: pa_domain::mail::ProposedAct::Task,
+            task_id: pa_domain::model::TaskId::mint(),
+            applied_at: at("2026-09-25T06:03:30Z"),
         },
     )
     .unwrap();

@@ -887,6 +887,7 @@ fn the_mail_inbox_runs_page_lists_each_run_with_its_summary_and_the_mails_it_too
         state,
         closed_as,
         closed_at: closed_as.map(|_| at(16, 6)),
+        waiting_for: false,
     };
     let mails = [
         mail("m1", InboxRowState::Proposed, None),

@@ -7,6 +7,7 @@ pub enum MailRunRowClosed {
     ARCHIVED,
     KEPT,
     SKIPPED,
+    APPLIED,
     GONE,
 }
 impl Enum for MailRunRowClosed {
@@ -15,6 +16,7 @@ impl Enum for MailRunRowClosed {
             MailRunRowClosed::ARCHIVED => "ARCHIVED",
             MailRunRowClosed::KEPT => "KEPT",
             MailRunRowClosed::SKIPPED => "SKIPPED",
+            MailRunRowClosed::APPLIED => "APPLIED",
             MailRunRowClosed::GONE => "GONE",
         }
     }
@@ -23,6 +25,7 @@ impl Enum for MailRunRowClosed {
             "ARCHIVED" => Some(MailRunRowClosed::ARCHIVED),
             "KEPT" => Some(MailRunRowClosed::KEPT),
             "SKIPPED" => Some(MailRunRowClosed::SKIPPED),
+            "APPLIED" => Some(MailRunRowClosed::APPLIED),
             "GONE" => Some(MailRunRowClosed::GONE),
             _ => None,
         }

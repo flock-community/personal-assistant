@@ -586,7 +586,8 @@ pub(super) fn mail_run_report(r: &InboxReport) -> Value {
                 "date": row.date,
                 "found": row.found,
                 "state": row.state.name().to_uppercase(),
-                "proposal": row.proposal.as_ref().map(mail_proposal),
+                "proposals": row.proposals.iter().map(mail_proposal).collect::<Vec<_>>(),
+                "applied": row.applied.iter().map(|act| act.name().to_uppercase()).collect::<Vec<_>>(),
                 "spam": row.spam,
                 "failure": row.failure.map(|cause| cause.name().to_uppercase()),
                 "closed": row.closed_as.map(|closed| closed.name().to_uppercase()),
@@ -607,7 +608,12 @@ pub(super) fn mail_run_report(r: &InboxReport) -> Value {
 }
 
 pub(super) fn mail_proposal(p: &MailProposal) -> Value {
-    json!({ "act": p.act.name().to_uppercase(), "reason": p.reason })
+    json!({
+        "act": p.act.name().to_uppercase(),
+        "reason": p.reason,
+        "title": p.title,
+        "due": p.due.map(|day| day.to_string()),
+    })
 }
 
 /// A button act and its state: what is sent, and the choices offered for it (ADR 0066).

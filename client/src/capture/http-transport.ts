@@ -59,6 +59,7 @@ import {
   type MailListing,
   type MailMessage,
   type MailRunReport,
+  type MailRunTask,
   type MessageId,
   type ModeCatalog,
   type ModelHealth,
@@ -828,6 +829,18 @@ export function httpTransport(): Transport {
 
     async closeMailRunRow(id: string, closed: "KEPT" | "SKIPPED"): Promise<MailRunReport> {
       const response = await answered(() => api.closeMailRunRow({ id: encodeURIComponent(id), body: { closed } }));
+      if (response.status === 200) return withoutNulls(response.body) as MailRunReport;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async applyMailRunRow(id: string, tasks: MailRunTask[]): Promise<MailRunReport> {
+      const response = await answered(() => api.applyMailRunRow({ id: encodeURIComponent(id), body: { tasks: tasks.map((task) => ({ ...task, due: task.due })) } }));
+      if (response.status === 200) return withoutNulls(response.body) as MailRunReport;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async undoMailRunRow(id: string): Promise<MailRunReport> {
+      const response = await answered(() => api.undoMailRunRow({ id: encodeURIComponent(id) }));
       if (response.status === 200) return withoutNulls(response.body) as MailRunReport;
       throw new BackendRejected(response.body.code, response.body.description);
     },

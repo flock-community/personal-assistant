@@ -11,6 +11,7 @@ mod mail;
 mod mail_acts;
 mod mail_assist;
 mod mail_inbox_run;
+mod mail_run_acts;
 mod memory;
 mod models;
 mod modes;
@@ -38,6 +39,7 @@ pub use mail::MailService;
 pub use mail_acts::MailActService;
 pub use mail_assist::{ChatModelDetector, MailAssistService};
 pub use mail_inbox_run::{MailInboxRunService, RunHold};
+pub use mail_run_acts::MailRunActService;
 pub use memory::{Backlog, MemoryWatch};
 pub use models::ModelService;
 pub use modes::ModeService;
@@ -156,6 +158,7 @@ pub struct Services {
     pub mail_acts: Arc<MailActService>,
     pub mail_assist: Arc<MailAssistService>,
     pub mail_inbox_runs: Arc<MailInboxRunService>,
+    pub mail_run_acts: Arc<MailRunActService>,
     pub rounds: Arc<RoundService>,
     pub harness: Arc<HarnessService>,
     pub vault: Arc<VaultService>,
@@ -227,6 +230,11 @@ impl Services {
         ));
         let consolidation = ConsolidationService::new(ports.clone());
         let tasks = Arc::new(TaskService::new(ports.clone()));
+        let mail_run_acts = Arc::new(MailRunActService::new(
+            tasks.clone(),
+            ports.mail_inbox_runs.clone(),
+            ports.clock.clone(),
+        ));
         let replies = Arc::new(ReplyService::new(
             ports.clone(),
             settings.clone(),
@@ -332,6 +340,7 @@ impl Services {
             mail,
             mail_acts,
             mail_assist,
+            mail_run_acts,
             mail_inbox_runs,
             rounds,
             harness,

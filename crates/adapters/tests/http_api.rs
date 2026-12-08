@@ -1919,7 +1919,8 @@ async fn the_mail_inbox_run_is_run_read_as_a_report_and_closed_row_by_row() {
         json!({
             "mailId": "m2", "runId": 1, "from": "Anna <anna@example.com>", "subject": "Viewing",
             "date": "Tue, 22 Sep 2026 09:00:00 +0200", "found": true, "state": "PROPOSED",
-            "proposal": { "act": "KEEP", "reason": "ok" }, "spam": false, "failure": null, "closed": null
+            "proposals": [{ "act": "KEEP", "reason": "ok", "title": null, "due": null }], "applied": [],
+            "spam": false, "failure": null, "closed": null
         })
     );
     let (status, again) = api.call("GET", "/mail/runs/latest", None).await;
@@ -1939,6 +1940,79 @@ async fn the_mail_inbox_run_is_run_read_as_a_report_and_closed_row_by_row() {
     assert_eq!((status, off["code"].clone()), (409, json!("mail-run-off")));
     let (status, unavailable) = api_with(Fakes::new(), settings).call("POST", "/mail/runs", None).await;
     assert_eq!((status, unavailable["code"].clone()), (424, json!("mail-unavailable")));
+}
+
+#[tokio::test]
+async fn apply_makes_the_tasks_of_a_row_and_undo_removes_them() {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    let api = api_with(Fakes::new().with_gmail_mails(1), settings);
+    let (_, mut report) = api.call("POST", "/mail/runs", None).await;
+    while report["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        report = api.call("GET", "/mail/runs/latest", None).await.1;
+    }
+    let apply = |tasks: Value| json!({ "tasks": tasks });
+    let task = |act: &str, title: &str, due: Value| json!({ "act": act, "title": title, "due": due });
+
+    for (tasks, code) in [
+        (json!([]), "invalid-fields"),
+        (json!([task("ARCHIVE", "x", Value::Null)]), "invalid-fields"),
+        (json!([task("TASK", "x", json!("soon"))]), "invalid-fields"),
+        (json!([task("TASK", "  ", Value::Null)]), "invalid-fields"),
+    ] {
+        let (status, problem) = api.call("POST", "/mail/runs/mails/m1/apply", Some(apply(tasks))).await;
+        assert_eq!((status, problem["code"].clone()), (400, json!(code)));
+    }
+    let (status, missing) = api
+        .call("POST", "/mail/runs/mails/m9/apply", Some(apply(json!([task("TASK", "x", Value::Null)]))))
+        .await;
+    assert_eq!((status, missing["code"].clone()), (404, json!("mail-run-not-found")));
+
+    let (status, applied) = api
+        .call(
+            "POST",
+            "/mail/runs/mails/m1/apply",
+            Some(apply(json!([task("WAITING_FOR", "Waiting for Anna", json!("2026-09-29"))]))),
+        )
+        .await;
+    assert_eq!(
+        (status, applied["rows"][0]["closed"].clone(), applied["rows"][0]["applied"].clone()),
+        (200, json!("APPLIED"), json!(["WAITING_FOR"]))
+    );
+    let (_, tasks) = api.call("GET", "/tasks", None).await;
+    assert_eq!(
+        (tasks[0]["title"].clone(), tasks[0]["description"].clone(), tasks[0]["due"].clone()),
+        (json!("Waiting for Anna"), json!("#/mail/m1"), json!("2026-09-29"))
+    );
+    let (status, twice) = api
+        .call("POST", "/mail/runs/mails/m1/apply", Some(apply(json!([task("TASK", "x", Value::Null)]))))
+        .await;
+    assert_eq!((status, twice["code"].clone()), (409, json!("mail-run-apply-refused")));
+
+    let (status, undone) = api.call("POST", "/mail/runs/mails/m1/undo", None).await;
+    assert_eq!(
+        (status, undone["rows"][0]["closed"].clone(), undone["rows"][0]["applied"].clone()),
+        (200, Value::Null, json!([]))
+    );
+    assert_eq!(api.call("GET", "/tasks", None).await.1, json!([]));
+    let (status, missing) = api.call("POST", "/mail/runs/mails/m9/undo", None).await;
+    assert_eq!((status, missing["code"].clone()), (404, json!("mail-run-not-found")));
+
+    // A Task in an archived Project is not deleted: 409, and the Task and its record stay.
+    api.call("POST", "/mail/runs/mails/m1/apply", Some(apply(json!([task("TASK", "Pay", Value::Null)]))))
+        .await;
+    let (_, tasks) = api.call("GET", "/tasks", None).await;
+    let task_id = tasks[0]["taskId"].as_str().unwrap().to_string();
+    let (_, project) =
+        api.call("POST", "/projects", Some(json!({ "title": "Shelf", "description": "" }))).await;
+    let project_id = project["projectId"].as_str().unwrap().to_string();
+    api.call("PUT", &format!("/tasks/{task_id}/project"), Some(json!({ "projectId": project_id }))).await;
+    api.call("PUT", &format!("/projects/{project_id}/archived"), Some(json!({ "archived": true }))).await;
+    let (status, refused) = api.call("POST", "/mail/runs/mails/m1/undo", None).await;
+    assert_eq!((status, refused["code"].clone()), (409, json!("mail-run-undo-archived")));
+    let (_, latest) = api.call("GET", "/mail/runs/latest", None).await;
+    assert_eq!(latest["rows"][0]["applied"], json!(["TASK"]));
 }
 
 #[tokio::test]
@@ -2111,7 +2185,10 @@ async fn the_proposal_route_asks_once_and_the_stored_proposal_comes_with_the_ass
 
     let (status, proposal) = api.call("POST", "/mail/m1/proposal", None).await;
 
-    assert_eq!((status, proposal.clone()), (200, json!({ "act": "KEEP", "reason": "ok" })));
+    assert_eq!(
+        (status, proposal.clone()),
+        (200, json!({ "act": "KEEP", "reason": "ok", "title": null, "due": null }))
+    );
     assert_eq!(api.call("GET", "/mail/m1/assist", None).await.1["proposal"], proposal);
     let (status, problem) = api_on(Fakes::new()).call("POST", "/mail/m1/proposal", None).await;
     assert_eq!((status, problem["code"].clone()), (404, json!("mail-not-found")));

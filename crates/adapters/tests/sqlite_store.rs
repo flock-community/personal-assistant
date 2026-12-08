@@ -2152,7 +2152,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 39);
+        assert_eq!(versions, 40);
     }
 
     #[test]
@@ -2170,7 +2170,7 @@ mod migrations {
         );
         assert!(store.addresses().unwrap().is_empty());
         let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(after, before + 2);
+        assert_eq!(after, before + 3);
     }
 
     #[test]
@@ -2502,7 +2502,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 39);
+        assert_eq!(versions, 40);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);
@@ -2817,6 +2817,7 @@ mod mail_inbox_runs {
             state: InboxRowState::Proposed,
             closed_as: None,
             closed_at: None,
+            waiting_for: false,
         }
     }
 
@@ -2888,6 +2889,80 @@ mod mail_inbox_runs {
         let closed: Vec<(Option<InboxRowClosed>, bool)> =
             store.mails().unwrap().into_iter().map(|m| (m.closed_as, m.closed_at.is_some())).collect();
         assert_eq!(closed, [(None, false), (Some(InboxRowClosed::Kept), true)]);
+    }
+
+    #[test]
+    fn applied_acts_are_stored_in_order_and_removed_one_by_one() {
+        use pa_domain::mail::{AppliedAct, ProposedAct};
+        use pa_domain::model::TaskId;
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&InboxRunMail { waiting_for: true, ..mail("m1", run, 1) }).unwrap();
+        let (a, b) = (TaskId::mint(), TaskId::mint());
+        for (act, task_id) in [(ProposedAct::WaitingFor, a), (ProposedAct::Task, b)] {
+            store.add_act(&AppliedAct { mail_id: "m1".into(), act, task_id, applied_at: at(2) }).unwrap();
+        }
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+
+        let acts = reopened.acts().unwrap();
+        assert_eq!(
+            acts.iter().map(|x| (x.act, x.task_id)).collect::<Vec<_>>(),
+            [(ProposedAct::WaitingFor, a), (ProposedAct::Task, b)]
+        );
+        assert!(reopened.mails().unwrap()[0].waiting_for);
+        reopened.remove_act("m1", a).unwrap();
+        assert_eq!(reopened.acts().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_applied_row_is_not_replaced_by_keep_or_skip_and_undo_all_opens_it() {
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", run, 1)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Applied), at(2)).unwrap();
+
+        store.close("m1", Some(InboxRowClosed::Kept), at(3)).unwrap();
+        assert_eq!(store.mails().unwrap()[0].closed_as, Some(InboxRowClosed::Applied));
+        store.close("m1", Some(InboxRowClosed::Archived), at(4)).unwrap();
+        assert_eq!(store.mails().unwrap()[0].closed_as, Some(InboxRowClosed::Archived));
+        store.close("m1", Some(InboxRowClosed::Applied), at(5)).unwrap();
+        store.close("m1", None, at(6)).unwrap();
+        assert_eq!(store.mails().unwrap()[0].closed_as, None);
+    }
+
+    #[test]
+    fn migration_40_keeps_the_rows_of_runs_made_before_it() {
+        use rusqlite::Connection;
+        let db = db();
+        let run = db.store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        let mut row = mail("m1", run, 1);
+        row.closed_as = Some(InboxRowClosed::Kept);
+        row.closed_at = Some(at(2));
+        db.store.add_mail(&row).unwrap();
+        // Back to the schema of V39: the table as it was, and the history without 40.
+        let c = Connection::open(&db.path).unwrap();
+        c.execute_batch(
+            "DROP TABLE mail_inbox_run_acts;
+             ALTER TABLE mail_inbox_run_mails RENAME TO v40;
+             CREATE TABLE mail_inbox_run_mails (mail_id TEXT PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES mail_inbox_runs (id), thread_id TEXT NOT NULL, position INTEGER NOT NULL, state TEXT NOT NULL, closed_as TEXT CHECK (closed_as IN ('archived', 'kept', 'skipped', 'gone')), closed_at INTEGER);
+             INSERT INTO mail_inbox_run_mails SELECT mail_id, run_id, thread_id, position, state, closed_as, closed_at FROM v40;
+             DROP TABLE v40;
+             DELETE FROM schema_history WHERE version = 40;",
+        )
+        .unwrap();
+        drop(c);
+
+        let migrated = SqliteStore::open(&db.path).unwrap();
+
+        let kept = migrated.mails().unwrap().remove(0);
+        assert_eq!(
+            (kept.mail_id.as_str(), kept.closed_as, kept.waiting_for),
+            ("m1", Some(InboxRowClosed::Kept), false)
+        );
+        migrated.close("m1", Some(InboxRowClosed::Applied), at(3)).unwrap();
     }
 
     #[test]
