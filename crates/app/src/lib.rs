@@ -1,5 +1,6 @@
 //! The composition root: configuration, wiring of the ports to their adapters, and start-up.
 
+mod calendars;
 pub mod config;
 mod extensions;
 mod features;
@@ -29,7 +30,7 @@ use pa_application::port::outbound::{
     NotebookFolder, RegisteredCalendarExtension, SpeechServer, SystemClock, Transcriber,
 };
 use pa_application::port::outbound::{ExtensionStore, HarnessStore};
-use pa_application::service::{CalendarSync, HarnessStart, Ports, Services, StoredCalendars};
+use pa_application::service::{CalendarEditor, CalendarSync, HarnessStart, Ports, Services, StoredCalendars};
 use topcoat::router::Router;
 
 use config::{Config, Encryption, Environment};
@@ -78,7 +79,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         None => {
             ics::adopt_address(&ics_storage, &config.calendar.ics_url)?;
             let fetch = Arc::new(GuardedGet::new(Arc::new(store.clone())));
-            Arc::new(IcsExtension::new(ics_storage, settings.place.zone, fetch))
+            Arc::new(IcsExtension::new(ics_storage.clone(), settings.place.zone, fetch))
         }
     };
     let calendar_extensions =
@@ -182,9 +183,15 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     services.harness.on_thinking_changed(Arc::new(move |on| model.set_thinking(on)));
     let trusted = TrustedOrigins::new(&config.server.trusted_origins)?;
     let features = Arc::new(features::registry(config, &services));
-    let builder = trusted
-        .guard(Router::builder())
-        .app_context(Inbound::over(&services, streams).with_features(features));
+    let calendars = Arc::new(CalendarEditor::new(
+        Arc::new(store.clone()),
+        services.harness.clone(),
+        Arc::new(SystemClock),
+    ));
+    let addresses = Arc::new(calendars::IcsAddresses::new(ics_storage, calendar_sync.clone()));
+    let builder = trusted.guard(Router::builder()).app_context(
+        Inbound::over(&services, streams).with_features(features).with_calendars(calendars, addresses),
+    );
     let router = pa_web::pages(http::routes(builder)).build();
     Ok(App { router, services, calendar_sync })
 }

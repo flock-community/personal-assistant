@@ -5,6 +5,10 @@ use super::instant::Instant;
 #[derive(Debug, Clone, Default, PartialEq)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct CalendarEvent {
+    #[serde(rename = "id")]
+    pub id: String,
+    #[serde(rename = "calendarId")]
+    pub calendar_id: String,
     #[serde(rename = "title")]
     pub title: String,
     #[serde(rename = "start")]
@@ -15,6 +19,12 @@ pub struct CalendarEvent {
     pub all_day: bool,
     #[serde(rename = "location")]
     pub location: Option<String>,
+    #[serde(rename = "notes")]
+    pub notes: Option<String>,
+    #[serde(rename = "writable")]
+    pub writable: bool,
+    #[serde(rename = "attendees")]
+    pub attendees: Option<Vec<String>>,
 }
 impl CalendarEvent {
     pub fn validate(&self) -> Vec<String> {

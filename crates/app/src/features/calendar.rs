@@ -1,4 +1,4 @@
-//! The calendar as a Feature (ADR 0023, ADR 0069): read from its secret ICS address, which comes from the environment.
+//! The calendar as a Feature (ADR 0023, ADR 0069, ADR 0076): the Calendars, and the ICS addresses the user adds.
 
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ pub fn feature(harness: Arc<dyn HarnessSettings>) -> HarnessFeature {
     let description = FeatureDescription {
         id: ID.into(),
         name: "Calendar".into(),
-        summary: "Reads your coming events from the calendar's secret address, for the Agenda and each conversation."
+        summary: "Your calendars, and the calendars read from secret ICS addresses, for the Agenda and each conversation."
             .into(),
         group: FeatureGroup::Connectors,
         overview: include_str!("calendar/overview.md").into(),
@@ -24,8 +24,8 @@ pub fn feature(harness: Arc<dyn HarnessSettings>) -> HarnessFeature {
         ],
         requires: Vec::new(),
         reach: vec![
-            Reach::new("Reads", "Your events, from the calendar's secret ICS address."),
-            Reach::new("Changes", "Nothing."),
+            Reach::new("Reads", "Your events, from each secret ICS address you add."),
+            Reach::new("Changes", "Nothing at an address: an ICS calendar is read only."),
         ],
         crosses: true,
         applies: Applies::Live,
@@ -37,11 +37,9 @@ pub fn feature(harness: Arc<dyn HarnessSettings>) -> HarnessFeature {
         }),
         screenshots: Vec::new(),
     };
-    HarnessFeature::new(description, harness, "calendar.enabled")
-        .secret("address", "Calendar address", "Calendar address")
-        .setting(
-            Setting::new("calendar.days", "Days ahead")
-                .unit("days")
-                .note("How far ahead each conversation sees."),
-        )
+    HarnessFeature::new(description, harness, "calendar.enabled").setting(
+        Setting::new("calendar.days", "Days ahead")
+            .unit("days")
+            .note("How far ahead each conversation sees."),
+    )
 }

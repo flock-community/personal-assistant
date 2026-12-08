@@ -8,8 +8,8 @@ use pa_application::harness::{Applies, Harness, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
     AlwaysWithheld, HarnessView, InboxReport, MailActRequest, MailDraft, MailLabel, MailMessage, MailSearch,
     ModelHealth, NotebookReading, RelatedPages, RelatedReason, RelationListing, RoundRun, RoundStatus,
-    SendMessages, SessionListItem, SessionView, StoredAssist, SyncView, TranscriptionView, Upcoming,
-    VaultSource, VaultView,
+    SendMessages, SessionListItem, SessionView, StoredAssist, SyncView, TranscriptionView, VaultSource,
+    VaultView,
 };
 use pa_application::port::outbound::{InstallState, MemoryShortfall, ServedModels, SpeechServerState};
 use pa_application::transcription::SPEECH_MODELS;
@@ -506,23 +506,44 @@ pub(super) fn model_health(health: &ModelHealth) -> Value {
     json!({ "shortfall": health.shortfall.as_ref().map(memory_shortfall), "waiting": health.waiting })
 }
 
-/// `start` keeps the offset of the zone, so a client reads the wall-clock time the model's calendar block shows.
-pub(super) fn calendar(upcoming: &Upcoming) -> Value {
-    let events = upcoming.events.as_ref().map(|events| {
-        events
-            .iter()
-            .map(|event| {
-                json!({
-                    "title": event.title,
-                    "start": event.start.with_timezone(&upcoming.zone).to_rfc3339_opts(SecondsFormat::Secs, false),
-                    "end": event.end.with_timezone(&upcoming.zone).to_rfc3339_opts(SecondsFormat::Secs, false),
-                    "allDay": event.all_day,
-                    "location": event.location,
-                })
-            })
-            .collect::<Vec<_>>()
-    });
-    json!({ "configured": upcoming.configured, "events": events })
+/// The Events of the Calendars (ADR 0076), in `zone`. `configured` stays for the clients of ADR 0023: the Local
+/// Calendar Personal always exists.
+pub(super) fn listed_calendar(
+    events: &[pa_application::port::outbound::ListedEvent],
+    zone: chrono_tz::Tz,
+) -> Value {
+    let events: Vec<Value> = events.iter().map(|event| calendar_event(event, zone)).collect();
+    json!({ "configured": true, "events": events })
+}
+
+pub(super) fn calendar_event(
+    listed: &pa_application::port::outbound::ListedEvent,
+    zone: chrono_tz::Tz,
+) -> Value {
+    let event = &listed.event;
+    json!({
+        "id": listed.id,
+        "calendarId": listed.calendar_id,
+        "title": event.title,
+        "start": event.start.with_timezone(&zone).to_rfc3339_opts(SecondsFormat::Secs, false),
+        "end": event.end.with_timezone(&zone).to_rfc3339_opts(SecondsFormat::Secs, false),
+        "allDay": event.all_day,
+        "location": event.location,
+        "notes": Some(&listed.notes).filter(|n| !n.is_empty()),
+        "writable": listed.writable,
+        "attendees": Some(&listed.attendees).filter(|a| !a.is_empty()),
+    })
+}
+
+pub(super) fn calendar_info(calendar: &pa_application::port::outbound::StoredCalendar) -> Value {
+    json!({
+        "id": calendar.id,
+        "name": calendar.name,
+        "colour": calendar.colour,
+        "assistantReads": calendar.assistant_reads,
+        "extension": calendar.link.as_ref().map(|(extension, _)| extension),
+        "writable": calendar.writable && calendar.link.is_none(),
+    })
 }
 
 pub(super) fn mail_labels(configured: bool, labels: &[MailLabel]) -> Value {

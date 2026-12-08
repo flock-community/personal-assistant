@@ -6,6 +6,7 @@ import {
   useState,
   type CSSProperties,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import {
   featureMediaUrl,
@@ -92,10 +93,13 @@ export function FeaturesView({
   actions,
   initial,
   mediaUrl = featureMediaUrl,
+  sections = {},
 }: {
   actions: FeatureActions;
   initial?: FeatureView[];
   mediaUrl?: (id: string, name: string) => string;
+  /** A part of a Feature's Settings the client draws itself, by Feature id, such as the Calendar's addresses. */
+  sections?: Partial<Record<string, ReactNode>>;
 }) {
   const { onList, onSwitch, onSave, onSetSecret, onRemoveSecret, onAction } =
     actions;
@@ -393,6 +397,7 @@ export function FeaturesView({
             busy={busy}
             problem={problem?.id === detail.id ? problem : undefined}
             mediaUrl={mediaUrl}
+            section={sections[detail.id]}
             onToggle={(on) => toggle(detail, on)}
             onConfirm={() => setDialog({ kind: "switch", view: detail })}
             onNextStep={() => nextStep(detail)}
@@ -578,6 +583,7 @@ function FeatureDetail({
   busy,
   problem,
   mediaUrl,
+  section,
   onToggle,
   onConfirm,
   onNextStep,
@@ -593,6 +599,7 @@ function FeatureDetail({
   busy: boolean;
   problem?: { text: string; key?: string };
   mediaUrl: (id: string, name: string) => string;
+  section?: ReactNode;
   onToggle: (on: boolean) => void;
   onConfirm: () => void;
   onNextStep: () => void;
@@ -765,15 +772,20 @@ function FeatureDetail({
       )}
 
       {sub === "settings" && (
-        <FeatureSettings
-          view={view}
-          busy={busy}
-          problem={problem}
-          onAction={onAction}
-          onSave={onSave}
-          onSetSecret={onSetSecret}
-          onRemoveSecret={onRemoveSecret}
-        />
+        <div className="flex flex-col gap-6">
+          {!(section && view.fields.length === 0 && view.actions.every((action) => action.place !== "SETTINGS")) && (
+            <FeatureSettings
+              view={view}
+              busy={busy}
+              problem={problem}
+              onAction={onAction}
+              onSave={onSave}
+              onSetSecret={onSetSecret}
+              onRemoveSecret={onRemoveSecret}
+            />
+          )}
+          {section}
+        </div>
       )}
 
       {sub === "privacy" && (

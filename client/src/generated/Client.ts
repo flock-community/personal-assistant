@@ -28,6 +28,16 @@ import {getTranscriptionClient} from './client/GetTranscriptionClient'
 import {installTranscriptionClient} from './client/InstallTranscriptionClient'
 import {removeSpeechModelClient} from './client/RemoveSpeechModelClient'
 import {getCalendarClient} from './client/GetCalendarClient'
+import {listCalendarsClient} from './client/ListCalendarsClient'
+import {createCalendarClient} from './client/CreateCalendarClient'
+import {editCalendarClient} from './client/EditCalendarClient'
+import {deleteCalendarClient} from './client/DeleteCalendarClient'
+import {createEventClient} from './client/CreateEventClient'
+import {editEventClient} from './client/EditEventClient'
+import {deleteEventClient} from './client/DeleteEventClient'
+import {listIcsCalendarsClient} from './client/ListIcsCalendarsClient'
+import {addIcsCalendarClient} from './client/AddIcsCalendarClient'
+import {removeIcsCalendarClient} from './client/RemoveIcsCalendarClient'
 import {listMailLabelsClient} from './client/ListMailLabelsClient'
 import {listMailClient} from './client/ListMailClient'
 import {listMailDraftsClient} from './client/ListMailDraftsClient'
@@ -137,6 +147,16 @@ export const client = (serialization: Wirespec.Serialization, transportation: Wi
   ...installTranscriptionClient(serialization, transportation),
   ...removeSpeechModelClient(serialization, transportation),
   ...getCalendarClient(serialization, transportation),
+  ...listCalendarsClient(serialization, transportation),
+  ...createCalendarClient(serialization, transportation),
+  ...editCalendarClient(serialization, transportation),
+  ...deleteCalendarClient(serialization, transportation),
+  ...createEventClient(serialization, transportation),
+  ...editEventClient(serialization, transportation),
+  ...deleteEventClient(serialization, transportation),
+  ...listIcsCalendarsClient(serialization, transportation),
+  ...addIcsCalendarClient(serialization, transportation),
+  ...removeIcsCalendarClient(serialization, transportation),
   ...listMailLabelsClient(serialization, transportation),
   ...listMailClient(serialization, transportation),
   ...listMailDraftsClient(serialization, transportation),

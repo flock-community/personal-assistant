@@ -259,7 +259,7 @@ describe("httpTransport", () => {
   });
 
   it("reads the calendar with GET /calendar, a null location and null events as absent", async () => {
-    const event = { title: "Dentist", start: "2026-10-27T14:00:00+01:00", end: "2026-10-27T15:00:00+01:00", allDay: false, location: null };
+    const event = { id: "e1", calendarId: "personal", title: "Dentist", start: "2026-10-27T14:00:00+01:00", end: "2026-10-27T15:00:00+01:00", allDay: false, location: null, notes: null, writable: true, attendees: null };
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, events: [event] }), { status: 200 }))
@@ -268,12 +268,34 @@ describe("httpTransport", () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ code: "invalid-fields", description: "from, to" }), { status: 400 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    expect(await httpTransport().getCalendar()).toEqual({ configured: true, events: [{ ...event, location: undefined }] });
+    expect(await httpTransport().getCalendar()).toEqual({ configured: true, events: [{ ...event, location: undefined, notes: undefined, attendees: undefined }] });
     expect(fetchMock.mock.calls[0]).toEqual(["/calendar", expect.objectContaining({ method: "GET" })]);
     expect(await httpTransport().getCalendar()).toEqual({ configured: false, events: undefined });
     expect(await httpTransport().getCalendar("2026-10-26", "2026-11-02")).toEqual({ configured: true, events: [] });
     expect(fetchMock.mock.calls[2]![0]).toBe("/calendar?from=2026-10-26&to=2026-11-02");
     await expect(httpTransport().getCalendar("2026-11-02", "2026-10-26")).rejects.toThrow();
+  });
+
+  it("lists and changes the Calendars, and their Events under /calendar/events, rejecting with the backend's code", async () => {
+    const info = { id: "personal", name: "Personal", colour: null, assistantReads: true, extension: null, writable: true };
+    const event = { id: "a b", calendarId: "personal", title: "Call", start: "2026-10-27T18:00:00+01:00", end: "2026-10-27T18:30:00+01:00", allDay: false, location: null, notes: "n", writable: true, attendees: null };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([info]), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "last-calendar", description: null }), { status: 409 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(event), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "ics-1", name: "Club" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().listCalendars()).toEqual([{ ...info, colour: undefined, extension: undefined }]);
+    await expect(httpTransport().deleteCalendar("personal")).rejects.toMatchObject({ code: "last-calendar" });
+    expect(fetchMock.mock.calls[1]).toEqual(["/calendars/personal", expect.objectContaining({ method: "DELETE" })]);
+    const draft = { calendarId: "personal", title: "Call", start: "2026-10-27T18:00", end: "2026-10-27T18:30", allDay: false };
+    expect(await httpTransport().editEvent("a b", draft)).toMatchObject({ id: "a b", notes: "n", location: undefined });
+    expect(fetchMock.mock.calls[2]![0]).toBe("/calendar/events/a%20b");
+    expect(JSON.parse(fetchMock.mock.calls[2]![1].body)).toMatchObject({ start: "2026-10-27T18:00", allDay: false });
+    expect(await httpTransport().addIcsCalendar("Club", "https://x/basic.ics")).toEqual({ id: "ics-1", name: "Club" });
+    expect(fetchMock.mock.calls[3]).toEqual(["/calendars/ics", expect.objectContaining({ method: "POST" })]);
   });
 
   it("reads the mailbox with GET /mail, leaving q out for the inbox, and one mail with GET /mail/{id}", async () => {

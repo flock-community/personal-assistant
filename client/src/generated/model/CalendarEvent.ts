@@ -4,11 +4,16 @@ import type {Instant} from './Instant';
 import {validateInstant} from './Instant'
 
 export type CalendarEvent = {
+  "id": string,
+  "calendarId": string,
   "title": string,
   "start": Instant,
   "end": Instant,
   "allDay": boolean,
   "location": string | undefined,
+  "notes": string | undefined,
+  "writable": boolean,
+  "attendees": string[] | undefined,
 }
 export function validateCalendarEvent(obj: CalendarEvent): string[] {
   return [...(!validateInstant(obj.start) ? ['start'] : [] as string[]), ...(!validateInstant(obj.end) ? ['end'] : [] as string[])];

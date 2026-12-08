@@ -440,14 +440,56 @@ export interface Subtask {
   below?: string[];
 }
 
-/** One event from the user's calendar (ADR 0023). `start` and `end` carry the offset of the configured place; `end`
- * is exclusive. */
+/** One Event of a Calendar (ADR 0023, ADR 0076). `start` and `end` carry the offset of the configured place; `end`
+ * is exclusive. `writable` is false in a read-only Calendar, and for an Event with attendees in a Linked Calendar. */
 export interface CalendarEvent {
+  id: string;
+  calendarId: string;
   title: string;
   start: string;
   end: string;
   allDay: boolean;
   location?: string;
+  notes?: string;
+  writable: boolean;
+  /** Read only: shown, never written. */
+  attendees?: string[];
+}
+
+/** A Calendar (ADR 0076). `extension` names the Extension of a Linked Calendar; absent for a Local Calendar. `colour`
+ * is #rrggbb. `assistantReads`: the model and a Round read it. */
+export interface CalendarInfo {
+  id: string;
+  name: string;
+  colour?: string;
+  assistantReads: boolean;
+  extension?: string;
+  writable: boolean;
+}
+
+/** A new Local Calendar, or a change to one. A Linked Calendar takes only `colour` and `assistantReads`. */
+export interface CalendarDraft {
+  name: string;
+  colour?: string;
+  assistantReads?: boolean;
+}
+
+/** An Event to create or the new values of one. `start` and `end` are wall times in the place's zone:
+ * YYYY-MM-DDTHH:MM, or YYYY-MM-DD for an all-day Event; `end` is exclusive. */
+export interface EventDraft {
+  calendarId: string;
+  title: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  location?: string;
+  notes?: string;
+}
+
+/** A calendar of the ICS Extension. Its secret address never comes back. */
+export interface IcsCalendar {
+  id: string;
+  name: string;
 }
 
 /** The coming events, soonest first. `events` is absent while no read of the calendar has worked yet. */
@@ -1003,6 +1045,23 @@ export interface Transport {
   cancelReply(sessionId: SessionId): Promise<void>;
   /** The coming days, or the days `from` up to, not including, `to` (YYYY-MM-DD in the place's zone). */
   getCalendar(from?: string, to?: string): Promise<CalendarListing>;
+  /** The Calendars: the Local ones first, then each Extension's (ADR 0076). */
+  listCalendars(): Promise<CalendarInfo[]>;
+  /** A new Local Calendar. Rejects with "invalid-fields". */
+  createCalendar(draft: CalendarDraft): Promise<CalendarInfo>;
+  /** Rejects with "invalid-fields", or "linked-calendar" for a new name of a Linked Calendar. */
+  editCalendar(id: string, draft: CalendarDraft): Promise<CalendarInfo>;
+  /** Deletes a Local Calendar with its Events. Rejects with "linked-calendar" or "last-calendar". */
+  deleteCalendar(id: string): Promise<void>;
+  /** Rejects with "invalid-fields" or "read-only-calendar"; the same for editEvent and deleteEvent. */
+  createEvent(draft: EventDraft): Promise<CalendarEvent>;
+  /** Changes the Event, and moves it to another writable Calendar when `calendarId` differs. */
+  editEvent(id: string, draft: EventDraft): Promise<CalendarEvent>;
+  deleteEvent(id: string): Promise<void>;
+  listIcsCalendars(): Promise<IcsCalendar[]>;
+  /** Rejects with "invalid-fields" for a blank name or an address that is not https. */
+  addIcsCalendar(name: string, address: string): Promise<IcsCalendar>;
+  removeIcsCalendar(id: string): Promise<void>;
   /** The Mail tab (ADR 0034): the user's mailbox, read for the user. Empty `query` lists the inbox. */
   listMail(query: string, after?: string): Promise<MailListing>;
   /** The mails with a saved draft, newest draft first, each with the draft as its snippet (ADR 0038). */

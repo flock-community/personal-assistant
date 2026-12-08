@@ -29,6 +29,7 @@ import {
   type ApprovalChoice,
   type ApprovalId,
   type AuditPage,
+  type CalendarInfo,
   type CalendarListing,
   type Disclosure,
   type ErasableFact,
@@ -64,6 +65,9 @@ import { RelationsView } from "./RelationsView";
 import { relationProblem } from "./relations";
 import { TasksView } from "./TasksView";
 import { taskProblem, type ExtensionNames } from "./tasks";
+import { calendarProblem } from "./calendar";
+import type { CalendarActions } from "./CalendarView";
+import { CalendarAddresses, type CalendarAddressActions } from "./CalendarAddresses";
 import { eraseCommand } from "./erase";
 import {
   composerMode,
@@ -276,6 +280,7 @@ export function App() {
   const [calendar, setCalendar] = useState<CalendarListing | undefined>(
     undefined,
   );
+  const [calendars, setCalendars] = useState<CalendarInfo[]>([]);
   const [mail, setMail] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
   /** What the Tasks view calls each Connector its items come from: the names of the task Extensions, by id. */
@@ -1495,6 +1500,28 @@ export function App() {
       mailCall(() => transportRef.current.getCalendar(from, to)),
     [mailCall],
   );
+  const calendarCallRef = useRef(calendarCall);
+  calendarCallRef.current = calendarCall;
+  const calendarActions = useMemo<CalendarActions>(() => {
+    const call = <T,>(work: () => Promise<T>) => calendarCallRef.current(work);
+    return {
+      onRange: onCalendarRange,
+      onCreateCalendar: (draft) => call(() => transportRef.current.createCalendar(draft)),
+      onEditCalendar: (id, draft) => call(() => transportRef.current.editCalendar(id, draft)),
+      onDeleteCalendar: (id) => call(() => transportRef.current.deleteCalendar(id)),
+      onCreateEvent: (draft) => call(() => transportRef.current.createEvent(draft)),
+      onEditEvent: (id, draft) => call(() => transportRef.current.editEvent(id, draft)),
+      onDeleteEvent: (id) => call(() => transportRef.current.deleteEvent(id)),
+    };
+  }, [onCalendarRange]);
+  const calendarAddressActions = useMemo<CalendarAddressActions>(() => {
+    const call = <T,>(work: () => Promise<T>) => calendarCallRef.current(work);
+    return {
+      onList: () => call(() => transportRef.current.listIcsCalendars()),
+      onAdd: (name, address) => call(() => transportRef.current.addIcsCalendar(name, address)),
+      onRemove: (id) => call(() => transportRef.current.removeIcsCalendar(id)),
+    };
+  }, []);
 
   async function onToggleAudit() {
     setViewError(undefined);
@@ -1776,7 +1803,24 @@ export function App() {
   }
 
   async function refreshCalendar() {
+    transportRef.current.listCalendars().then(setCalendars, () => undefined);
     setCalendar(await transportRef.current.getCalendar());
+  }
+
+  /** A change in the Calendar tab (ADR 0076). The Agenda and the list of Calendars are read again after it. */
+  async function calendarCall<T>(work: () => Promise<T>): Promise<Outcome<T>> {
+    try {
+      const value = await work();
+      refreshCalendar().catch(() => undefined);
+      return { ok: true, value };
+    } catch (error) {
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return { ok: false, problem: "Backend unreachable. Nothing was changed." };
+      }
+      if (error instanceof BackendRejected) return { ok: false, problem: calendarProblem(error.code, error.message) };
+      throw error;
+    }
   }
 
   async function refreshModes() {
@@ -2354,6 +2398,7 @@ export function App() {
       facts={lastReply?.recalled ?? []}
       disclosures={sessionDisclosures}
       calendar={calendar}
+      calendars={calendars}
       className={className}
     />
   );
@@ -2397,7 +2442,7 @@ export function App() {
               className={`relative flex min-h-0 flex-col overflow-y-auto ${composerCentred ? "flex-auto" : "flex-1"}`}
             >
               {featuresOpen ? (
-                <FeaturesView actions={featureActions} />
+                <FeaturesView actions={featureActions} sections={{ calendar: <CalendarAddresses actions={calendarAddressActions} /> }} />
               ) : settings !== undefined ? (
                 <SettingsView
                   view={settings.view}
@@ -2574,7 +2619,7 @@ export function App() {
                     </p>
                   }
                 >
-                  <CalendarView onRange={onCalendarRange} />
+                  <CalendarView calendars={calendars} actions={calendarActions} />
                 </Suspense>
               ) : erase !== undefined ? (
                 <>

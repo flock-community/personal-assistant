@@ -12,6 +12,8 @@ import { toShortfall } from "./reply-stream";
 import type {
   AssistantMessage,
   Attachment as WireAttachment,
+  CalendarEvent as WireCalendarEvent,
+  CalendarInfo as WireCalendarInfo,
   HarnessSettings as WireHarnessSettings,
   HarnessView as WireHarnessView,
   MailVerdictView as WireMailVerdict,
@@ -49,7 +51,12 @@ import {
   type ApprovalRequest,
   type AuditPage,
   type Batch,
+  type CalendarDraft,
+  type CalendarEvent,
+  type CalendarInfo,
   type CalendarListing,
+  type EventDraft,
+  type IcsCalendar,
   type Disclosure,
   type ErasableFact,
   type ErasedEverything,
@@ -121,6 +128,15 @@ function toAttachmentInfo(attachment: WireAttachment): AttachmentInfo {
     size: attachment.size,
     kind: attachment.kind,
   };
+}
+
+// The wire sends an absent optional field as null.
+function toCalendarEvent(event: WireCalendarEvent): CalendarEvent {
+  return { ...event, location: event.location ?? undefined, notes: event.notes ?? undefined, attendees: event.attendees ?? undefined };
+}
+
+function toCalendarInfo(info: WireCalendarInfo): CalendarInfo {
+  return { ...info, colour: info.colour ?? undefined, extension: info.extension ?? undefined };
 }
 
 function isAssistantMessage(message: WireMessage): message is AssistantMessage {
@@ -710,8 +726,61 @@ export function httpTransport(): Transport {
       const { body } = response;
       return {
         configured: body.configured,
-        events: body.events?.map((event) => ({ ...event, location: event.location ?? undefined })) ?? undefined,
+        events: body.events?.map(toCalendarEvent) ?? undefined,
       };
+    },
+
+    async listCalendars(): Promise<CalendarInfo[]> {
+      return (await answered(() => api.listCalendars())).body.map(toCalendarInfo);
+    },
+
+    async createCalendar(draft: CalendarDraft): Promise<CalendarInfo> {
+      const response = await answered(() => api.createCalendar({ body: { ...draft, colour: draft.colour, assistantReads: draft.assistantReads } }));
+      if (response.status === 200) return toCalendarInfo(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async editCalendar(id: string, draft: CalendarDraft): Promise<CalendarInfo> {
+      const response = await answered(() => api.editCalendar({ id: encodeURIComponent(id), body: { ...draft, colour: draft.colour, assistantReads: draft.assistantReads } }));
+      if (response.status === 200) return toCalendarInfo(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async deleteCalendar(id: string): Promise<void> {
+      const response = await answered(() => api.deleteCalendar({ id: encodeURIComponent(id) }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async createEvent(draft: EventDraft): Promise<CalendarEvent> {
+      const response = await answered(() => api.createEvent({ body: { ...draft, location: draft.location, notes: draft.notes } }));
+      if (response.status === 200) return toCalendarEvent(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async editEvent(id: string, draft: EventDraft): Promise<CalendarEvent> {
+      const response = await answered(() => api.editEvent({ id: encodeURIComponent(id), body: { ...draft, location: draft.location, notes: draft.notes } }));
+      if (response.status === 200) return toCalendarEvent(response.body);
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async deleteEvent(id: string): Promise<void> {
+      const response = await answered(() => api.deleteEvent({ id: encodeURIComponent(id) }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listIcsCalendars(): Promise<IcsCalendar[]> {
+      return (await answered(() => api.listIcsCalendars())).body;
+    },
+
+    async addIcsCalendar(name: string, address: string): Promise<IcsCalendar> {
+      const response = await answered(() => api.addIcsCalendar({ body: { name, address } }));
+      if (response.status === 200) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async removeIcsCalendar(id: string): Promise<void> {
+      const response = await answered(() => api.removeIcsCalendar({ id: encodeURIComponent(id) }));
+      if (response.status !== 200) throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async listMail(query: string, after?: string): Promise<MailListing> {
