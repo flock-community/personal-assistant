@@ -195,6 +195,13 @@ url = "http://127.0.0.1:8888"
 [connectors.todoist]
 url = "https://api.todoist.com"
 
+# Ableton Live (ADR 0077): the assistant prepares a set in the Live on this machine, after an Approval that shows the
+# plan. You install its Remote Script and switch it on in the client's Features page. Blank, program is the newest Live
+# its installer put on this machine and user_library is Live's own User Library; set them when yours are elsewhere.
+[ableton]
+program = ""
+user_library = ""
+
 # Your Vault (ADR 0037): your own folder of notes, such as an Obsidian vault, off while path is empty. The assistant
 # reads it (no Approval: the notes stay on this machine) and sees the notes you changed last on every turn. It writes
 # only new notes, only in writable_folder inside the Vault, and asks for an Approval for each. A Vault you choose on the

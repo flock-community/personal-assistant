@@ -19,3 +19,6 @@ dev-notebook/
 config.toml
 # The preset and empty model cache of the llama-server router (make serve).
 .llama-router/
+
+# Python bytecode, from the tests of the Ableton Remote Script
+__pycache__/

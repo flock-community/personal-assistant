@@ -10,6 +10,7 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
+use pa_adapters::outbound::ableton::{AbletonConnector, AbletonLive};
 use pa_adapters::outbound::calendar::{HttpGet, IcsCalendar};
 use pa_adapters::outbound::connector::{ConnectorProcess, GmailConnector, WebSearchConnector};
 use pa_adapters::outbound::demo::{self, Demo};
@@ -115,6 +116,13 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         let search = WebSearchConnector::new(url, Arc::new(store.clone())).map_err(anyhow::Error::msg)?;
         connectors.push(Arc::new(search));
     }
+    let extension_storage: Arc<dyn ExtensionStore> = Arc::new(store.clone());
+    // Ableton Live (ADR 0077): always listed, and off until the user switches it on in the Features page.
+    let live = Arc::new(AbletonLive::new(
+        config.ableton_setup(environment),
+        features::ableton::switched_on(&extension_storage)?,
+    ));
+    connectors.push(Arc::new(AbletonConnector::new(live.clone())));
     let notebook_path = config.notebook_folder(environment);
     let notebook: Option<Arc<dyn NotebookFolder>> = notebook_path.clone().map(|path| {
         let dir = NotebookDirectory::new(path);
@@ -126,7 +134,6 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     // The Notebook may lie inside the Vault; its pages reach the model through Recall only (ADR 0008).
     let vault = VaultDirectory::new(notebook_path, environment.var("HOME").map(Into::into));
     let blocked: Arc<dyn BlockedCallLog> = Arc::new(store.clone());
-    let extension_storage: Arc<dyn ExtensionStore> = Arc::new(store.clone());
     let task_extensions = extensions::registered(config, &extension_storage, &blocked, demo_tasks)?;
     let ports = Ports {
         sessions: Arc::new(store.clone()),
@@ -163,7 +170,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         vault_settings: Arc::new(store.clone()),
         task_extensions,
         sync: Arc::new(store),
-        extension_storage,
+        extension_storage: extension_storage.clone(),
     };
     let start = HarnessStart {
         defaults,
@@ -175,7 +182,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     let services = Arc::new(Services::with_harness(ports, start, Arc::new(EstimatedTokenCounter))?);
     services.harness.on_thinking_changed(Arc::new(move |on| model.set_thinking(on)));
     let trusted = TrustedOrigins::new(&config.server.trusted_origins)?;
-    let features = Arc::new(features::registry(config, &services));
+    let features = Arc::new(features::registry(config, &services, live, extension_storage));
     let builder = trusted
         .guard(Router::builder())
         .app_context(Inbound::over(&services, streams).with_features(features));

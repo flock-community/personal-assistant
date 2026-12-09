@@ -77,19 +77,35 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_
             "crates/adapters/src/outbound/connector/web_search.rs",
             "crates/extension-todoist/src/lib.rs",
             "crates/connector-gmail/src/http.rs",
+            // Ableton Live (ADR 0077): a connection to this machine only, pinned below.
+            "crates/adapters/src/outbound/ableton.rs",
         ],
     );
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// ADR 0068: the Whisper server and its install are the only programs the backend starts besides a Connector.
+/// ADR 0077: the link to Live's Remote Script connects to loopback and nowhere else, so nothing leaves the machine
+/// through it.
 #[test]
-fn the_only_places_that_start_a_process_are_the_connector_process_and_the_whisper_server() {
+fn the_ableton_link_connects_to_loopback_only() {
+    let source =
+        std::fs::read_to_string(workspace().join("crates/adapters/src/outbound/ableton.rs")).unwrap();
+    let connects = Regex::new(r"TcpStream::connect\(([^\n]*)\)\.await").unwrap();
+    let targets: Vec<&str> = connects.captures_iter(&source).map(|c| c.get(1).unwrap().as_str()).collect();
+    assert_eq!(targets, ["(Ipv4Addr::LOCALHOST, self.setup.port)"]);
+    assert!(!source.contains("reqwest") && !source.contains("UdpSocket"));
+}
+
+/// ADR 0068, ADR 0077: the Whisper server and its install, and Ableton Live, are the only programs the backend
+/// starts besides a Connector.
+#[test]
+fn the_only_places_that_start_a_process_are_the_connector_process_the_whisper_server_and_ableton_live() {
     let found = offenders(
         &PROCESS,
         &[
             "crates/adapters/src/outbound/connector/process.rs",
             "crates/adapters/src/outbound/transcription/server.rs",
+            "crates/adapters/src/outbound/ableton.rs",
         ],
     );
     assert!(found.is_empty(), "{found:?}");

@@ -233,6 +233,10 @@ _Avoid_: Import, mirror, write-back, replication
 The user's calendar as a Connector. The assistant reads it with a fixed Lookup that carries nothing from the conversation, and shows the coming events at the start of the current Message. It cannot change the calendar.
 _Avoid_: Agenda, schedule
 
+**Set plan**:
+What the assistant proposes to add to the set that is open in Ableton Live: a tempo and a few tracks, each with a name, one instrument and effects, by the names Live's library lists, and for each device a few settings, such as the Attack of an envelope. The user sees the whole plan in one Approval. A plan only adds: it names nothing to remove or change, writes no notes, and does not save the set. Live is on this machine, so the model reaches it through tools offered like a Connector's, as it does the Vault (ADR 0077).
+_Avoid_: Template, starter kit (the build carries no fixed plan; the model designs each one), project, session (a Session is a conversation), arrangement
+
 **Lookup**:
 Reading from a Connector. What the request carries, such as search words, leaves the Custody Boundary; what comes back is text written by someone other than the user.
 _Avoid_: Fetch, sourcing, retrieval

@@ -4,6 +4,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
+use pa_adapters::outbound::ableton::{AbletonSetup, Places};
 use pa_adapters::outbound::model::{Engine, ModelServer};
 use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
@@ -36,6 +37,7 @@ pub struct Config {
     pub vault: VaultConfig,
     pub attachments: AttachmentsConfig,
     pub demo: DemoConfig,
+    pub ableton: AbletonConfig,
 }
 
 /// Demo mode (ADR 0073): real inference over fixture data. Gmail, the calendar and the Todoist Extension answer from the
@@ -52,6 +54,15 @@ impl Default for DemoConfig {
     fn default() -> Self {
         Self { enabled: false, fixtures: "demo".into(), folder: ".demo".into() }
     }
+}
+
+/// Ableton Live on this machine (ADR 0077). Both are trusted local configuration: the backend starts the program
+/// `program` names and writes its Remote Script into `user_library`. Blank, each is the place Live's installer uses.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct AbletonConfig {
+    pub program: String,
+    pub user_library: String,
 }
 
 /// Attachments (ADR 0059): whether the chat model takes images and videos, and the limits of what the user sends.
@@ -870,6 +881,17 @@ impl Config {
     /// without a home folder.
     pub fn speech_models_dir(&self, environment: &dyn Environment) -> Option<PathBuf> {
         expand_home(&self.transcription.models_dir, environment)
+    }
+
+    /// Where Live is on this machine: the configured paths, or the ones Live's installer uses, when they exist.
+    pub fn ableton_setup(&self, environment: &dyn Environment) -> AbletonSetup {
+        let folder = |name: &str| environment.var(name).map(PathBuf::from);
+        let places = Places {
+            home: folder("USERPROFILE").or_else(|| folder("HOME")),
+            program_data: folder("ProgramData"),
+            applications: cfg!(target_os = "macos").then(|| PathBuf::from("/Applications")),
+        };
+        AbletonSetup::find(&self.ableton.program, &self.ableton.user_library, &places)
     }
 
     /// The configured Vault, or None when `vault.path` is blank.
