@@ -1,0 +1,5 @@
+# Text is LF in the repository and in every checkout, also on Windows: tests compare file text with a line feed,
+# prompts are built into the binary, and the shell fixtures must run in WSL.
+* text=auto eol=lf
+# Calendar fixtures keep the line ends they were captured with.
+*.ics -text
