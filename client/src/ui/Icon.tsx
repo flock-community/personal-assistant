@@ -29,6 +29,7 @@ const PATHS = {
     </>
   ),
   grip:<path d="M6 3.5h.01M10 3.5h.01M6 8h.01M10 8h.01M6 12.5h.01M10 12.5h.01" />,
+  more: <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" />,
 };
 
 export type IconName = keyof typeof PATHS;

@@ -713,6 +713,30 @@ body {
     font-weight: 600;
   }
 
+  /* A row's ⋯ list (RowMenu): a hud-popover in the top layer, placed under its button from script. */
+  .row-menu {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    width: 12rem;
+    max-width: calc(100vw - 2rem);
+    overflow: visible;
+    color: var(--color-ink);
+    background: transparent;
+    border: 0;
+  }
+
+  .row-menu-rule {
+    height: 1px;
+    margin: 4px 0;
+    border: 0;
+    background: var(--color-line-soft);
+  }
+
+  .hud-option-danger {
+    color: var(--color-danger);
+  }
+
   /* The ⌘K palette: a hud-popover in the top layer, centred near the top of the window. */
   .palette {
     position: fixed;

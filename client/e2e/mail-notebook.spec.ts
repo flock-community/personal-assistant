@@ -88,7 +88,8 @@ test("People gives a person a mail address and opens their mail; without an addr
   const people = page.getByRole("article", { name: "People" });
   await expect(people.getByRole("link", { name: /^Mail with/ })).toHaveCount(0);
 
-  await people.getByRole("button", { name: "Add address for Alice" }).click();
+  await people.getByRole("button", { name: "Actions for Alice" }).click();
+  await people.getByRole("group", { name: "Actions for Alice" }).getByRole("button", { name: "Add address" }).click();
   await people.getByRole("form", { name: "Add a mail address for Alice" }).getByLabel("Mail address").fill("Anna@Example.com");
   await people.getByRole("button", { name: "Add", exact: true }).click();
   await expect(people.getByRole("status")).toHaveText("Added anna@example.com to Alice.");

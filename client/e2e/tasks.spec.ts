@@ -114,7 +114,8 @@ test("the user archives a Project and its Tasks are hidden, not overdue, and see
   await expect(page.getByRole("listitem").filter({ hasText: "Report" }).first()).toContainText("(overdue)");
 
   await page.getByRole("tab", { name: "Projects", exact: true }).click();
-  await page.getByRole("button", { name: "Archive Old" }).click();
+  await page.getByRole("button", { name: "Actions for Old" }).click();
+  await page.getByRole("group", { name: "Actions for Old" }).getByRole("button", { name: "Archive" }).click();
   await expect(page.getByRole("button", { name: "Old", exact: true })).toHaveCount(0);
   await page.getByRole("tab", { name: "All tasks" }).click();
   await expect(page.getByText("No tasks yet.")).toBeVisible();
@@ -143,10 +144,12 @@ test("deleting an archived Project leaves its Tasks in no Project, listed with t
   await page.getByRole("tab", { name: "Projects", exact: true }).click();
   await addProject(page, "Old");
   await addPastDueTaskTo(page, "Old", "Report");
-  await page.getByRole("button", { name: "Archive Old" }).click();
+  await page.getByRole("button", { name: "Actions for Old" }).click();
+  await page.getByRole("group", { name: "Actions for Old" }).getByRole("button", { name: "Archive" }).click();
   await page.getByRole("button", { name: "Show archived (1)" }).click();
 
-  await page.getByRole("button", { name: "Delete Old" }).click();
+  await page.getByRole("button", { name: "Actions for Old" }).click();
+  await page.getByRole("group", { name: "Actions for Old" }).getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("group", { name: "Confirm delete" })).toContainText("Its 1 task stay, without a project.");
   await page.getByRole("group", { name: "Confirm delete" }).getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("button", { name: "Old", exact: true })).toHaveCount(0);

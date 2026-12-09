@@ -17,6 +17,7 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Project, Subtask, Task, TaskBase } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { Icon } from "./Icon";
+import { RowMenu } from "./RowMenu";
 import { LoadingRows } from "./LoadingRows";
 import { SegmentedTabs, tabId } from "./SegmentedTabs";
 import { mailHref } from "./route";
@@ -665,18 +666,21 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                         />
                       )}
                     </Entry>
-                    <RowActions
-                      title={project.title}
-                      disabled={busy}
-                      onEdit={project.archived || !changeable(project) ? undefined : () => startEditing(project.projectId)}
-                      onDelete={changeable(project) ? () => setConfirming(project.projectId) : undefined}
-                    >
-                      {changeable(project) && (
-                        <button type="button" disabled={busy} onClick={() => void archiveProject(project.projectId, !project.archived)} className="hud-button">
-                          {project.archived ? "Bring back" : "Archive"}
-                          <span className="sr-only"> {project.title}</span>
-                        </button>
-                      )}
+                    <RowActions title={project.title} disabled={busy}>
+                      <RowMenu
+                        label={`Actions for ${project.title}`}
+                        disabled={busy}
+                        className="task-action"
+                        items={[
+                          ...(project.archived || !changeable(project) ? [] : [{ label: "Edit", icon: "pencil" as const, onSelect: () => startEditing(project.projectId) }]),
+                          ...(changeable(project)
+                            ? [
+                                { label: project.archived ? "Bring back" : "Archive", icon: "records" as const, onSelect: () => void archiveProject(project.projectId, !project.archived) },
+                                { label: "Delete", icon: "trash" as const, danger: true, onSelect: () => setConfirming(project.projectId) },
+                              ]
+                            : []),
+                        ]}
+                      />
                     </RowActions>
                   </>
                 );
