@@ -5,6 +5,7 @@ import type {ApprovalChoice} from './ApprovalChoice';
 export type ApprovalAnswer = {
   "choice": ApprovalChoice,
   "reason": string | undefined,
+  "arguments": string | undefined,
 }
 export function validateApprovalAnswer(obj: ApprovalAnswer): string[] {
   return [] as string[];

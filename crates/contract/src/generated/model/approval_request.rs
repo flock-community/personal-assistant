@@ -25,6 +25,8 @@ pub struct ApprovalRequest {
     pub arguments: String,
     #[serde(rename = "diff")]
     pub diff: Option<String>,
+    #[serde(rename = "editable")]
+    pub editable: bool,
     #[serde(rename = "offered")]
     pub offered: Vec<ApprovalChoice>,
     #[serde(rename = "requestedAt")]

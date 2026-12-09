@@ -87,6 +87,9 @@ pub struct ConnectorTool {
     pub parameters_schema: String,
     pub kind: ToolKind,
     pub choices: Vec<ApprovalChoice>,
+    /// The user may change the arguments in the Approval before allowing the call (ADR 0078). The Connector checks
+    /// what the user wrote with `preview`, as it checks what the model wrote.
+    pub editable: bool,
 }
 
 impl ConnectorTool {
@@ -164,6 +167,10 @@ pub struct PendingApproval {
     /// What the user is shown besides the arguments, such as the diff of a Vault note (ADR 0064). Display only: the
     /// arguments stay the authority.
     pub diff: Option<String>,
+    /// The tool lets the user change the arguments before allowing the call (ADR 0078).
+    pub editable: bool,
+    /// The user changed the arguments: `call` and `arguments_hash` hold what they allowed, not what the model wrote.
+    pub edited: bool,
     pub answers: Vec<MessageId>,
     pub reply_id: MessageId,
     /// The id of the first request the turn stored with this one (ADR 0070): the task writes the model asked for in one
@@ -345,6 +352,7 @@ mod tests {
             parameters_schema: "{}".into(),
             kind: ToolKind::OutwardAct,
             choices: vec![ApprovalChoice::Session, ApprovalChoice::Once],
+            editable: false,
         };
         assert_eq!(tool.offered(), [ApprovalChoice::Once, ApprovalChoice::Session, ApprovalChoice::Deny]);
     }

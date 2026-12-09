@@ -138,6 +138,7 @@ export type {FailureReason} from './FailureReason';
 export type {ReplyEvent} from './ReplyEvent';
 export type {ApprovalAnswer} from './ApprovalAnswer';
 export type {ApprovalDecision} from './ApprovalDecision';
+export type {ApprovalEditor} from './ApprovalEditor';
 export type {ApprovalOrigin} from './ApprovalOrigin';
 export type {StandingApproval} from './StandingApproval';
 export type {Disclosure} from './Disclosure';

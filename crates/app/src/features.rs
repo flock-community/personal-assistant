@@ -2,6 +2,7 @@
 //! page shows them within a group. Every Feature ends up in a crate of its own; the built-in ones in `features/` still
 //! live here and move one at a time, and `NOT_YET_IN_A_CRATE` names them so the debt stays visible.
 
+pub(crate) mod ableton;
 mod calendar;
 mod gmail;
 mod mail_assist;
@@ -13,7 +14,9 @@ mod web_search;
 
 use std::sync::Arc;
 
+use pa_adapters::outbound::ableton::AbletonLive;
 use pa_application::feature::{Feature, FeatureRegistry, TaskSyncFeature};
+use pa_application::port::outbound::ExtensionStore;
 use pa_application::service::Services;
 
 use crate::config::Config;
@@ -21,7 +24,7 @@ use crate::extensions;
 
 /// The built-in Features whose code is still in the composition root. The test below keeps it true.
 #[cfg(test)]
-const NOT_YET_IN_A_CRATE: [&str; 8] = [
+const NOT_YET_IN_A_CRATE: [&str; 9] = [
     gmail::ID,
     web_search::ID,
     calendar::ID,
@@ -30,10 +33,16 @@ const NOT_YET_IN_A_CRATE: [&str; 8] = [
     mail_assist::ID,
     mail_inbox_run::ID,
     rounds::ID,
+    ableton::ID,
 ];
 
 /// Every Feature of the build: the built-in ones over the services, and one for each shipped task Extension.
-pub fn registry(config: &Config, services: &Services) -> FeatureRegistry {
+pub fn registry(
+    config: &Config,
+    services: &Services,
+    live: Arc<AbletonLive>,
+    storage: Arc<dyn ExtensionStore>,
+) -> FeatureRegistry {
     let harness = services.harness.clone();
     let mut features: Vec<Arc<dyn Feature>> = vec![
         Arc::new(gmail::feature(harness.clone())),
@@ -48,9 +57,10 @@ pub fn registry(config: &Config, services: &Services) -> FeatureRegistry {
             Vec::new(),
         )));
     }
-    features.extend::<[Arc<dyn Feature>; 5]>([
+    features.extend::<[Arc<dyn Feature>; 6]>([
         Arc::new(voice_notes::VoiceNotesFeature::new(services.transcription.clone(), harness.clone())),
         Arc::new(vault::VaultFeature::new(services.vault.clone(), harness.clone())),
+        Arc::new(ableton::AbletonFeature::new(live, storage)),
         Arc::new(mail_assist::feature(harness.clone())),
         Arc::new(mail_inbox_run::MailInboxRunFeature::new(harness.clone(), services.mail_inbox_runs.clone())),
         Arc::new(rounds::RoundsFeature::new(harness, services.rounds.clone())),

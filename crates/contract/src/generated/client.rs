@@ -67,6 +67,7 @@ pub mod get_feature_media_client;
 pub mod get_rounds_client;
 pub mod run_round_client;
 pub mod answer_approval_client;
+pub mod get_approval_editor_client;
 pub mod list_pending_approvals_client;
 pub mod list_standing_approvals_client;
 pub mod revoke_standing_approval_client;
@@ -165,6 +166,7 @@ use super::model::round_run_result::RoundRunResult;
 use super::model::approval_id::ApprovalId;
 use super::model::approval_answer::ApprovalAnswer;
 use super::model::approval_decision::ApprovalDecision;
+use super::model::approval_editor::ApprovalEditor;
 use super::model::approval_request::ApprovalRequest;
 use super::model::standing_approval::StandingApproval;
 use super::model::disclosure::Disclosure;
@@ -327,6 +329,8 @@ use super::endpoint::run_round;
 use run_round_client::RunRoundClient;
 use super::endpoint::answer_approval;
 use answer_approval_client::AnswerApprovalClient;
+use super::endpoint::get_approval_editor;
+use get_approval_editor_client::GetApprovalEditorClient;
 use super::endpoint::list_pending_approvals;
 use list_pending_approvals_client::ListPendingApprovalsClient;
 use super::endpoint::list_standing_approvals;
@@ -820,6 +824,12 @@ impl<S: Serialization, T: Transportation> answer_approval::AnswerApproval::Call 
     async fn answer_approval(&self, id: ApprovalId, body: ApprovalAnswer) -> Result<answer_approval::Response, WirespecError> {
         AnswerApprovalClient { serialization: &self.serialization, transportation: &self.transportation }
             .answer_approval(id, body).await
+    }
+}
+impl<S: Serialization, T: Transportation> get_approval_editor::GetApprovalEditor::Call for Client<S, T> {
+    async fn get_approval_editor(&self, id: ApprovalId) -> Result<get_approval_editor::Response, WirespecError> {
+        GetApprovalEditorClient { serialization: &self.serialization, transportation: &self.transportation }
+            .get_approval_editor(id).await
     }
 }
 impl<S: Serialization, T: Transportation> list_pending_approvals::ListPendingApprovals::Call for Client<S, T> {

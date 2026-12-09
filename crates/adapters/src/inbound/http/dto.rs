@@ -427,6 +427,7 @@ pub(crate) fn approval_request(approval: &PendingApproval) -> wire::approval_req
         },
         arguments: approval.call.arguments.clone(),
         diff: approval.diff.clone(),
+        editable: approval.editable,
         offered: ApprovalChoice::ALL
             .iter()
             .filter(|c| approval.offered.contains(c))

@@ -62,6 +62,8 @@ fn request(session_id: &SessionId, tool: &str, arguments: &str) -> PendingApprov
         call: ToolCall { id: "call_9".into(), name: format!("stub_{tool}"), arguments: arguments.into() },
         arguments_hash: "hash".into(),
         diff: None,
+        editable: false,
+        edited: false,
         answers: vec![MessageId::mint()],
         reply_id: MessageId::mint(),
         exchanges: vec![exchange("stub_search", r#"{"query":"one"}"#, "mail one")],
@@ -174,6 +176,35 @@ fn the_requests_of_a_group_are_read_in_the_order_stored_and_one_alone_is_its_own
     let group: Vec<ApprovalId> = db.store.of_group(first.id).unwrap().iter().map(|a| a.id).collect();
     assert_eq!(group, [first.id, second.id]);
     assert_eq!(db.store.of_group(alone.id).unwrap(), [alone]);
+}
+
+#[test]
+fn an_editable_request_round_trips_and_a_revise_replaces_its_arguments_only_while_it_is_pending() {
+    let db = db();
+    let id = session(&db);
+    let pending = PendingApproval { editable: true, ..request(&id, "plan", r#"{"tracks":["drums"]}"#) };
+    ApprovalStore::save(&db.store, &pending).unwrap();
+    assert_eq!(ApprovalStore::find(&db.store, pending.id).unwrap(), Some(pending.clone()));
+
+    assert!(db.store.revise(pending.id, r#"{"tracks":["bass"]}"#, "hash2", Some("+ Bass")).unwrap());
+    let revised = ApprovalStore::find(&db.store, pending.id).unwrap().unwrap();
+    assert_eq!(
+        revised,
+        PendingApproval {
+            call: ToolCall { arguments: r#"{"tracks":["bass"]}"#.into(), ..pending.call.clone() },
+            arguments_hash: "hash2".into(),
+            diff: Some("+ Bass".into()),
+            edited: true,
+            ..pending.clone()
+        }
+    );
+
+    db.store.answer(pending.id, ApprovalChoice::Once, None, at("2026-09-25T07:00:00Z")).unwrap();
+    assert!(
+        !db.store.revise(pending.id, "{}", "hash3", None).unwrap(),
+        "an answered request stays as allowed"
+    );
+    assert_eq!(ApprovalStore::find(&db.store, pending.id).unwrap().unwrap().arguments_hash, "hash2");
 }
 
 #[test]

@@ -185,6 +185,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(run_round)
         .route(answer_approval)
         .route(pending_approvals)
+        .route(approval_editor)
         .route(standing_approvals)
         .route(revoke_standing_approval)
         .route(list_disclosures)
@@ -1641,17 +1642,34 @@ async fn run_round(cx: &Cx) -> Result<JsonResponse> {
 async fn answer_approval(cx: &Cx, body: Bytes) -> Result<JsonResponse> {
     let not_found = || problem(StatusCode::NOT_FOUND, "approval-not-found", None);
     let Some(id) = uuid_param(cx).map(ApprovalId) else { return Ok(not_found()) };
-    let ApprovalAnswer { choice, reason } = read(&body)?;
+    let ApprovalAnswer { choice, reason, arguments } = read(&body)?;
     let choice = dto::approval_choice(choice);
-    Ok(match inbound(cx).approvals.answer(id, choice, reason).await? {
+    Ok(match inbound(cx).approvals.answer(id, choice, reason, arguments).await? {
         AnswerOutcome::Unknown => not_found(),
         AnswerOutcome::NotOffered => problem(
             StatusCode::BAD_REQUEST,
             "approval-choice-not-offered",
             Some(format!("The tool does not offer {}", choice.name())),
         ),
+        AnswerOutcome::Invalid(why) => {
+            problem(StatusCode::BAD_REQUEST, "approval-arguments-refused", Some(why))
+        }
         AnswerOutcome::Recorded(approval) => ok(dto::approval_decision(&approval)),
         AnswerOutcome::Conflict(approval) => (StatusCode::CONFLICT, Json(dto::approval_decision(&approval))),
+    })
+}
+
+/// What the editor of a pending request offers to choose from (ADR 0078). 404 when the request is not pending or its
+/// tool has no editor.
+#[route(GET "/approvals/{id}/editor")]
+async fn approval_editor(cx: &Cx) -> Result<JsonResponse> {
+    let editor = match uuid_param(cx) {
+        Some(id) => inbound(cx).approvals.editor(ApprovalId(id)).await?,
+        None => None,
+    };
+    Ok(match editor {
+        Some(data) => ok(json!({ "data": data })),
+        None => problem(StatusCode::NOT_FOUND, "approval-editor-not-found", None),
     })
 }
 

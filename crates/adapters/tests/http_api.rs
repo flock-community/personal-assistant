@@ -2329,6 +2329,66 @@ mod approvals {
         );
     }
 
+    /// A stub whose `plan` the user may change in the Approval (ADR 0078), next to `search`, which they may not.
+    fn editable() -> Api {
+        let tool = |name: &str, kind, editable| pa_domain::connector::ConnectorTool {
+            name: name.into(),
+            description: String::new(),
+            parameters_schema: "{}".into(),
+            kind,
+            choices: vec![pa_domain::connector::ApprovalChoice::Once],
+            editable,
+        };
+        let stub = StubConnector::with_tools(
+            "stub",
+            vec![
+                tool("search", pa_domain::connector::ToolKind::Lookup, false),
+                tool("plan", pa_domain::connector::ToolKind::OutwardAct, true),
+            ],
+        );
+        api_on(Fakes::new().with_connector(stub))
+    }
+
+    #[tokio::test]
+    async fn an_editable_request_has_an_editor_and_allows_the_arguments_the_user_changed_it_to() {
+        let api = editable();
+        let (id, request) = waiting(&api, "plan").await;
+        let approval = request["approvalId"].as_str().unwrap();
+        assert_eq!(request["editable"], true);
+        let (status, editor) = api.call("GET", &format!("/approvals/{approval}/editor"), None).await;
+        assert_eq!((status, editor), (200, json!({ "data": r#"{"kind":"stub"}"# })));
+        let path = format!("/approvals/{approval}/answer");
+
+        let refused = json!({ "choice": "ONCE", "arguments": r#"{"refuse":true}"# });
+        let (status, problem) = api.call("POST", &path, Some(refused)).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("approval-arguments-refused")));
+        assert_eq!(problem["description"], "the stub refuses that");
+        let changed = json!({ "choice": "ONCE", "arguments": r#"{"query":"visa"}"# });
+        let (status, decision) = api.call("POST", &path, Some(changed)).await;
+        assert_eq!((status, decision["status"].as_str()), (200, Some("ALLOWED")));
+        api.services.replies.idle(&SessionId(id)).await;
+
+        let (_, disclosures) = api.call("GET", "/disclosures", None).await;
+        assert_eq!(disclosures[0]["arguments"], r#"{"query":"visa"}"#);
+        let (status, problem) = api.call("GET", &format!("/approvals/{approval}/editor"), None).await;
+        assert_eq!((status, problem["code"].as_str()), (404, Some("approval-editor-not-found")));
+    }
+
+    #[tokio::test]
+    async fn a_request_that_is_not_editable_says_so_and_refuses_a_change() {
+        let api = editable();
+        let (_, request) = waiting(&api, "search").await;
+        let approval = request["approvalId"].as_str().unwrap();
+        assert_eq!(request["editable"], false);
+
+        assert_eq!(api.call("GET", &format!("/approvals/{approval}/editor"), None).await.0, 404);
+        let changed = json!({ "choice": "ONCE", "arguments": r#"{"query":"all"}"# });
+        let (status, problem) =
+            api.call("POST", &format!("/approvals/{approval}/answer"), Some(changed)).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("approval-arguments-refused")));
+        assert_eq!(api.call("GET", "/approvals/nope/editor", None).await.0, 404);
+    }
+
     #[tokio::test]
     async fn the_stream_carries_approval_needed_with_the_request_in_full() {
         let api = api_on(Fakes::new().with_connector(StubConnector::new()));
@@ -2360,6 +2420,7 @@ mod approvals {
                 "arguments",
                 "connector",
                 "diff",
+                "editable",
                 "group",
                 "kind",
                 "offered",

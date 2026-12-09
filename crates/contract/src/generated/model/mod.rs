@@ -139,6 +139,7 @@ pub mod reply_stats;
 pub mod reply_event;
 pub mod approval_answer;
 pub mod approval_decision;
+pub mod approval_editor;
 pub mod standing_approval;
 pub mod disclosure;
 pub mod erasable_fact;

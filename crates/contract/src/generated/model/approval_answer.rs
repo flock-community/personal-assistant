@@ -9,6 +9,8 @@ pub struct ApprovalAnswer {
     pub choice: ApprovalChoice,
     #[serde(rename = "reason")]
     pub reason: Option<String>,
+    #[serde(rename = "arguments")]
+    pub arguments: Option<String>,
 }
 impl ApprovalAnswer {
     pub fn validate(&self) -> Vec<String> {

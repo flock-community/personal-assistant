@@ -69,6 +69,7 @@ import {getFeatureMediaClient} from './client/GetFeatureMediaClient'
 import {getRoundsClient} from './client/GetRoundsClient'
 import {runRoundClient} from './client/RunRoundClient'
 import {answerApprovalClient} from './client/AnswerApprovalClient'
+import {getApprovalEditorClient} from './client/GetApprovalEditorClient'
 import {listPendingApprovalsClient} from './client/ListPendingApprovalsClient'
 import {listStandingApprovalsClient} from './client/ListStandingApprovalsClient'
 import {revokeStandingApprovalClient} from './client/RevokeStandingApprovalClient'
@@ -178,6 +179,7 @@ export const client = (serialization: Wirespec.Serialization, transportation: Wi
   ...getRoundsClient(serialization, transportation),
   ...runRoundClient(serialization, transportation),
   ...answerApprovalClient(serialization, transportation),
+  ...getApprovalEditorClient(serialization, transportation),
   ...listPendingApprovalsClient(serialization, transportation),
   ...listStandingApprovalsClient(serialization, transportation),
   ...revokeStandingApprovalClient(serialization, transportation),

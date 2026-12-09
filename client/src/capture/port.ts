@@ -249,6 +249,8 @@ export interface ApprovalRequest {
   arguments: string;
   /** What the call changes, computed by the backend for display only, such as a Vault note's lines before (-) and after (+) (ADR 0064). */
   diff?: string | null;
+  /** The user may change `arguments` in the card before allowing the call (ADR 0078); `getApprovalEditor` says what to choose from. */
+  editable?: boolean;
   /** Always includes "DENY". */
   offered: ApprovalChoice[];
   requestedAt: string;
@@ -910,7 +912,10 @@ export interface Transport {
   getAudit(): Promise<[AuditPage, ...AuditPage[]]>;
   /** Requests waiting for an answer, oldest first, in every Session. */
   listPendingApprovals(): Promise<ApprovalRequest[]>;
-  answerApproval(id: ApprovalId, choice: ApprovalChoice, reason?: string): Promise<AnswerResult>;
+  /** `changed`: what the user changed an editable request to (ADR 0078). A refused change is a BackendRejected `approval-arguments-refused`. */
+  answerApproval(id: ApprovalId, choice: ApprovalChoice, reason?: string, changed?: string): Promise<AnswerResult>;
+  /** The JSON the editor of an editable request offers to choose from, or undefined when it has none. */
+  getApprovalEditor(id: ApprovalId): Promise<string | undefined>;
   listStandingApprovals(): Promise<StandingApproval[]>;
   revokeStandingApproval(id: ApprovalId): Promise<void>;
   /** Every Disclosure, newest first. */

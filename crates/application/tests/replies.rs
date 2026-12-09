@@ -840,7 +840,7 @@ mod linked_tasks {
     async fn approve_pending(app: &App) -> pa_domain::connector::PendingApproval {
         let pending = app.approvals.pending().await.unwrap();
         assert_eq!(pending.len(), 1, "one request waits");
-        app.approvals.answer(pending[0].id, ApprovalChoice::Once, None).await.unwrap();
+        app.approvals.answer(pending[0].id, ApprovalChoice::Once, None, None).await.unwrap();
         app.replies.all_idle().await;
         pending.into_iter().next().unwrap()
     }

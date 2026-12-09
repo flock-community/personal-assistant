@@ -28,7 +28,7 @@ impl App {
     async fn answer_pending(&self, choice: ApprovalChoice, reason: Option<&str>) {
         let pending = self.pending().await;
         assert_eq!(pending.len(), 1, "one request waits");
-        self.approvals.answer(pending[0].id, choice, reason.map(str::to_string)).await.unwrap();
+        self.approvals.answer(pending[0].id, choice, reason.map(str::to_string), None).await.unwrap();
         self.replies.all_idle().await;
     }
 
@@ -206,14 +206,14 @@ async fn the_turn_goes_on_once_every_request_of_the_group_is_answered_and_a_deni
     app.fakes.model.reply(Ok("Made two of three."));
 
     for approval in &pending[..2] {
-        app.approvals.answer(approval.id, ApprovalChoice::Once, None).await.unwrap();
+        app.approvals.answer(approval.id, ApprovalChoice::Once, None, None).await.unwrap();
     }
     app.replies.all_idle().await;
     let turns = app.turns();
     assert!(app.tasks.projects().await.unwrap().is_empty(), "nothing is written before the last answer");
     assert_eq!(app.pending().await.len(), 1);
 
-    app.approvals.answer(pending[2].id, ApprovalChoice::Deny, None).await.unwrap();
+    app.approvals.answer(pending[2].id, ApprovalChoice::Deny, None, None).await.unwrap();
     app.replies.all_idle().await;
 
     assert_eq!(app.turns(), turns + 1, "one turn follows the answers");
@@ -242,7 +242,7 @@ async fn more_task_writes_than_the_call_limit_wait_in_one_group() {
     app.fakes.model.reply(Ok("Six boxes."));
 
     for approval in app.pending().await {
-        app.approvals.answer(approval.id, ApprovalChoice::Once, None).await.unwrap();
+        app.approvals.answer(approval.id, ApprovalChoice::Once, None, None).await.unwrap();
     }
     app.replies.all_idle().await;
 
@@ -265,7 +265,7 @@ async fn a_new_message_withdraws_the_group_and_a_write_the_user_allowed_in_it_is
     let app = app();
     let id = app.note_read_and(&PLAN).await;
     let pending = app.pending().await;
-    app.approvals.answer(pending[0].id, ApprovalChoice::Once, None).await.unwrap();
+    app.approvals.answer(pending[0].id, ApprovalChoice::Once, None, None).await.unwrap();
     app.replies.all_idle().await;
 
     app.fakes.model.reply(Ok("Fine."));

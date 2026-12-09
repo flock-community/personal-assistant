@@ -2152,7 +2152,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 40);
+        assert_eq!(versions, 41);
     }
 
     #[test]
@@ -2170,7 +2170,7 @@ mod migrations {
         );
         assert!(store.addresses().unwrap().is_empty());
         let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(after, before + 3);
+        assert_eq!(after, before + 4);
     }
 
     #[test]
@@ -2502,7 +2502,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 40);
+        assert_eq!(versions, 41);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);

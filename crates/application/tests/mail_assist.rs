@@ -779,7 +779,7 @@ async fn removing_the_mail_blanks_it_keeps_the_replies_and_lets_the_model_change
     say(&services, &id, "Add a task to call Anna").await;
     let asked = services.approvals.pending().await.unwrap().remove(0);
     assert_eq!(asked.tool, "create_task");
-    services.approvals.answer(asked.id, ApprovalChoice::Deny, None).await.unwrap();
+    services.approvals.answer(asked.id, ApprovalChoice::Deny, None, None).await.unwrap();
     services.replies.all_idle().await;
     assert!(fakes.model.last_told().starts_with("The user declined"));
 
