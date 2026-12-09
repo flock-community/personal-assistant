@@ -44,6 +44,8 @@ const ERASED: &[&str] = &[
     "DELETE FROM subtasks",
     "DELETE FROM tasks",
     "DELETE FROM projects",
+    "DELETE FROM calendar_events",
+    "UPDATE calendars SET point = NULL",
 ];
 
 fn count(c: &Connection, table: &str) -> rusqlite::Result<usize> {

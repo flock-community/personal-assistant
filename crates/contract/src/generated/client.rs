@@ -26,6 +26,16 @@ pub mod get_transcription_client;
 pub mod install_transcription_client;
 pub mod remove_speech_model_client;
 pub mod get_calendar_client;
+pub mod list_calendars_client;
+pub mod create_calendar_client;
+pub mod edit_calendar_client;
+pub mod delete_calendar_client;
+pub mod create_event_client;
+pub mod edit_event_client;
+pub mod delete_event_client;
+pub mod list_ics_calendars_client;
+pub mod add_ics_calendar_client;
+pub mod remove_ics_calendar_client;
 pub mod list_mail_labels_client;
 pub mod list_mail_client;
 pub mod list_mail_drafts_client;
@@ -132,6 +142,12 @@ use super::model::harness_view::HarnessView;
 use super::model::harness_settings::HarnessSettings;
 use super::model::transcription_view::TranscriptionView;
 use super::model::calendar::Calendar;
+use super::model::calendar_info::CalendarInfo;
+use super::model::calendar_draft::CalendarDraft;
+use super::model::event_draft::EventDraft;
+use super::model::calendar_event::CalendarEvent;
+use super::model::ics_calendar::IcsCalendar;
+use super::model::ics_calendar_draft::IcsCalendarDraft;
 use super::model::mail_labels::MailLabels;
 use super::model::mail_list::MailList;
 use super::model::mail_message::MailMessage;
@@ -245,6 +261,26 @@ use super::endpoint::remove_speech_model;
 use remove_speech_model_client::RemoveSpeechModelClient;
 use super::endpoint::get_calendar;
 use get_calendar_client::GetCalendarClient;
+use super::endpoint::list_calendars;
+use list_calendars_client::ListCalendarsClient;
+use super::endpoint::create_calendar;
+use create_calendar_client::CreateCalendarClient;
+use super::endpoint::edit_calendar;
+use edit_calendar_client::EditCalendarClient;
+use super::endpoint::delete_calendar;
+use delete_calendar_client::DeleteCalendarClient;
+use super::endpoint::create_event;
+use create_event_client::CreateEventClient;
+use super::endpoint::edit_event;
+use edit_event_client::EditEventClient;
+use super::endpoint::delete_event;
+use delete_event_client::DeleteEventClient;
+use super::endpoint::list_ics_calendars;
+use list_ics_calendars_client::ListIcsCalendarsClient;
+use super::endpoint::add_ics_calendar;
+use add_ics_calendar_client::AddIcsCalendarClient;
+use super::endpoint::remove_ics_calendar;
+use remove_ics_calendar_client::RemoveIcsCalendarClient;
 use super::endpoint::list_mail_labels;
 use list_mail_labels_client::ListMailLabelsClient;
 use super::endpoint::list_mail;
@@ -574,6 +610,66 @@ impl<S: Serialization, T: Transportation> get_calendar::GetCalendar::Call for Cl
     async fn get_calendar(&self, from: Option<String>, to: Option<String>) -> Result<get_calendar::Response, WirespecError> {
         GetCalendarClient { serialization: &self.serialization, transportation: &self.transportation }
             .get_calendar(from, to).await
+    }
+}
+impl<S: Serialization, T: Transportation> list_calendars::ListCalendars::Call for Client<S, T> {
+    async fn list_calendars(&self) -> Result<list_calendars::Response, WirespecError> {
+        ListCalendarsClient { serialization: &self.serialization, transportation: &self.transportation }
+            .list_calendars().await
+    }
+}
+impl<S: Serialization, T: Transportation> create_calendar::CreateCalendar::Call for Client<S, T> {
+    async fn create_calendar(&self, body: CalendarDraft) -> Result<create_calendar::Response, WirespecError> {
+        CreateCalendarClient { serialization: &self.serialization, transportation: &self.transportation }
+            .create_calendar(body).await
+    }
+}
+impl<S: Serialization, T: Transportation> edit_calendar::EditCalendar::Call for Client<S, T> {
+    async fn edit_calendar(&self, id: String, body: CalendarDraft) -> Result<edit_calendar::Response, WirespecError> {
+        EditCalendarClient { serialization: &self.serialization, transportation: &self.transportation }
+            .edit_calendar(id, body).await
+    }
+}
+impl<S: Serialization, T: Transportation> delete_calendar::DeleteCalendar::Call for Client<S, T> {
+    async fn delete_calendar(&self, id: String) -> Result<delete_calendar::Response, WirespecError> {
+        DeleteCalendarClient { serialization: &self.serialization, transportation: &self.transportation }
+            .delete_calendar(id).await
+    }
+}
+impl<S: Serialization, T: Transportation> create_event::CreateEvent::Call for Client<S, T> {
+    async fn create_event(&self, body: EventDraft) -> Result<create_event::Response, WirespecError> {
+        CreateEventClient { serialization: &self.serialization, transportation: &self.transportation }
+            .create_event(body).await
+    }
+}
+impl<S: Serialization, T: Transportation> edit_event::EditEvent::Call for Client<S, T> {
+    async fn edit_event(&self, id: String, body: EventDraft) -> Result<edit_event::Response, WirespecError> {
+        EditEventClient { serialization: &self.serialization, transportation: &self.transportation }
+            .edit_event(id, body).await
+    }
+}
+impl<S: Serialization, T: Transportation> delete_event::DeleteEvent::Call for Client<S, T> {
+    async fn delete_event(&self, id: String) -> Result<delete_event::Response, WirespecError> {
+        DeleteEventClient { serialization: &self.serialization, transportation: &self.transportation }
+            .delete_event(id).await
+    }
+}
+impl<S: Serialization, T: Transportation> list_ics_calendars::ListIcsCalendars::Call for Client<S, T> {
+    async fn list_ics_calendars(&self) -> Result<list_ics_calendars::Response, WirespecError> {
+        ListIcsCalendarsClient { serialization: &self.serialization, transportation: &self.transportation }
+            .list_ics_calendars().await
+    }
+}
+impl<S: Serialization, T: Transportation> add_ics_calendar::AddIcsCalendar::Call for Client<S, T> {
+    async fn add_ics_calendar(&self, body: IcsCalendarDraft) -> Result<add_ics_calendar::Response, WirespecError> {
+        AddIcsCalendarClient { serialization: &self.serialization, transportation: &self.transportation }
+            .add_ics_calendar(body).await
+    }
+}
+impl<S: Serialization, T: Transportation> remove_ics_calendar::RemoveIcsCalendar::Call for Client<S, T> {
+    async fn remove_ics_calendar(&self, id: String) -> Result<remove_ics_calendar::Response, WirespecError> {
+        RemoveIcsCalendarClient { serialization: &self.serialization, transportation: &self.transportation }
+            .remove_ics_calendar(id).await
     }
 }
 impl<S: Serialization, T: Transportation> list_mail_labels::ListMailLabels::Call for Client<S, T> {

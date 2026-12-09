@@ -388,38 +388,29 @@ const HARNESS_BACKED: HarnessBacked[] = [
     id: "calendar",
     name: "Calendar",
     summary:
-      "Reads your coming events from the calendar's secret address, for the Agenda and each conversation.",
+      "Keeps your Calendars: Personal on this laptop, and a read-only calendar for each secret ICS address.",
     group: "CONNECTORS",
-    overview: "The calendar reads your events from its secret ICS address.",
+    overview:
+      "The assistant keeps its own Calendars. Add a secret ICS address under Settings to read a calendar from elsewhere.",
     surfaces: [
+      "The Calendar tab",
       "The Agenda",
-      "The coming days in each conversation",
+      "The calendar tools in a conversation",
       "The next day in a Round",
     ],
     requires: [],
     reach: [
       {
         kind: "Reads",
-        text: "Your events, from the calendar's secret ICS address.",
+        text: "Your events, from each calendar's secret ICS address.",
       },
-      { kind: "Changes", text: "Nothing." },
+      { kind: "Changes", text: "Nothing at the addresses: they are read only." },
     ],
     crosses: true,
     appliesAtRestart: false,
     switch: "calendar.enabled",
-    settings: [
-      {
-        key: "calendar.days",
-        label: "Days ahead",
-        min: 1,
-        max: 60,
-        unit: "days",
-        note: "How far ahead each conversation sees.",
-      },
-    ],
-    secrets: [
-      { key: "address", label: "Calendar address", source: "CALENDAR_ICS_URL" },
-    ],
+    settings: [],
+    secrets: [],
     fixed: [],
   },
   {

@@ -676,28 +676,145 @@ endpoint RemoveSpeechModel DELETE /transcription/models/{name: String} -> {
   404 -> Problem
 }
 
-/* One event from the user's calendar (ADR 0023). start carries the offset of place.zone, so a client reads the date
+/* One Event of a Calendar (ADR 0023, ADR 0076). start carries the offset of place.zone, so a client reads the date
    and time the event has there. An all-day event starts at midnight. end is exclusive and carries the same offset;
-   it equals start for an event without length. */
+   it equals start for an event without length. calendarId names its Calendar. writable is false for an Event of a
+   read-only Calendar, and for one with attendees in a Linked Calendar. attendees are read only. */
 type CalendarEvent {
+  id: String,
+  calendarId: String,
   title: String,
   start: Instant,
   end: Instant,
   allDay: Boolean,
-  location: String?
+  location: String?,
+  notes: String?,
+  writable: Boolean,
+  attendees: String[]?
 }
 
-/* The events of the next calendar.days days, or of the days from up to, not including, to (YYYY-MM-DD in place.zone,
-   at most 42 days apart), soonest first. configured is false when no calendar address is set.
-   events is absent while no read of the calendar has worked yet. */
+/* The Events of every Calendar over the next calendar.days days, or over the days from up to, not including, to
+   (YYYY-MM-DD in place.zone, at most 42 days apart), soonest first. configured is always true since ADR 0076: the
+   Local Calendar Personal exists from the start. */
 type Calendar {
   configured: Boolean,
   events: CalendarEvent[]?
 }
 
+/* One Calendar (ADR 0076). extension is the id of the Extension that keeps a Linked Calendar, absent for a Local
+   Calendar. colour is #rrggbb. assistantReads: whether the model and a Round read it. */
+type CalendarInfo {
+  id: String,
+  name: String,
+  colour: String?,
+  assistantReads: Boolean,
+  extension: String?,
+  writable: Boolean
+}
+
+/* A new Local Calendar, or a change to one. For a Linked Calendar only colour and assistantReads change; its name
+   comes from the Connector. */
+type CalendarDraft {
+  name: String,
+  colour: String?,
+  assistantReads: Boolean?
+}
+
+/* An Event to create or the new values of one. calendarId must name a writable Calendar. start and end are wall
+   times in place.zone: YYYY-MM-DDTHH:MM, or YYYY-MM-DD for an all-day Event, end exclusive. */
+type EventDraft {
+  calendarId: String,
+  title: String,
+  start: String,
+  end: String,
+  allDay: Boolean,
+  location: String?,
+  notes: String?
+}
+
+/* One calendar of the ICS Extension: a name and its secret address, which no answer shows. */
+type IcsCalendar {
+  id: String,
+  name: String
+}
+
+type IcsCalendarDraft {
+  name: String,
+  address: String
+}
+
 endpoint GetCalendar GET /calendar ?{from: String?, to: String?} -> {
   200 -> Calendar
   400 -> Problem
+}
+
+/* The Calendars: the Local ones first, then each Extension's, each by name. */
+endpoint ListCalendars GET /calendars -> {
+  200 -> CalendarInfo[]
+}
+
+/* A new Local Calendar. 400 with code invalid-fields: the name is blank or the colour is not #rrggbb. */
+endpoint CreateCalendar POST CalendarDraft /calendars -> {
+  200 -> CalendarInfo
+  400 -> Problem
+}
+
+/* 409 with code linked-calendar: a new name for a Linked Calendar. */
+endpoint EditCalendar PUT CalendarDraft /calendars/{id: String} -> {
+  200 -> CalendarInfo
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* Deletes a Local Calendar with its Events. 409 with code linked-calendar: a Linked Calendar is removed in its
+   Extension's settings; 409 with code last-calendar: the last Local Calendar stays. */
+endpoint DeleteCalendar DELETE /calendars/{id: String} -> {
+  200 -> CalendarInfo
+  404 -> Problem
+  409 -> Problem
+}
+
+/* 400 with code invalid-fields: a blank title, a time that does not parse, or an end before the start. 409 with code
+   read-only-calendar: the Calendar cannot be written. */
+endpoint CreateEvent POST EventDraft /calendar/events -> {
+  200 -> CalendarEvent
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* Changes the Event, and moves it to another writable Calendar when calendarId differs. As CreateEvent. */
+endpoint EditEvent PUT EventDraft /calendar/events/{id: String} -> {
+  200 -> CalendarEvent
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* 409 with code read-only-calendar. */
+endpoint DeleteEvent DELETE /calendar/events/{id: String} -> {
+  200 -> CalendarEvent
+  404 -> Problem
+  409 -> Problem
+}
+
+/* The calendars of the ICS Extension (ADR 0076). Adding or removing one starts a Sync of the calendars. */
+endpoint ListIcsCalendars GET /calendars/ics -> {
+  200 -> IcsCalendar[]
+}
+
+/* 400 with code invalid-fields: a blank name, or an address that is not https. The description never names the
+   address. */
+endpoint AddIcsCalendar POST IcsCalendarDraft /calendars/ics -> {
+  200 -> IcsCalendar
+  400 -> Problem
+}
+
+/* Removes the calendar from the Extension; the next Sync removes its Linked Calendar and Events. */
+endpoint RemoveIcsCalendar DELETE /calendars/ics/{id: String} -> {
+  200 -> IcsCalendar
+  404 -> Problem
 }
 
 /* The Mail tab (ADR 0034): the user's own Gmail, read through the Gmail Connector for the user. The model sees a mail only when the user asks for mail assist (ADR 0038) or attaches it to a Session with DiscussMail (ADR 0058). configured is false when the Connector is off; the lists are then empty. kind is system or user. */

@@ -9,11 +9,11 @@ pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::InvalidSetting;
 use pa_application::harness::MAX_UPLOAD_MB;
 use pa_application::port::inbound::{
-    AddressChange, AnswerOutcome, ApplyOutcome, ERASE_EVERYTHING_CONFIRMATION, EverythingErasure,
-    HarnessSave, InstallOutcome, Linked, MailAct, MailActOutcome, MailAssistError, MailAssistUnavailable,
-    ProposedTask, Rename, RetryOutcome, RunRefusal, SendOutcome, SubjectErasure, SubtaskCreation, SyncChange,
-    SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError, UndoOutcome, Upload, UploadOutcome,
-    VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
+    AddressChange, AnswerOutcome, ApplyOutcome, CalendarRefusal, ERASE_EVERYTHING_CONFIRMATION, EventInput,
+    EverythingErasure, HarnessSave, InstallOutcome, Linked, MailAct, MailActOutcome, MailAssistError,
+    MailAssistUnavailable, ProposedTask, Rename, RetryOutcome, RunRefusal, SendOutcome, SubjectErasure,
+    SubtaskCreation, SyncChange, SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError, UndoOutcome,
+    Upload, UploadOutcome, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::{InstallRefusal, ModelSwitch, TranscriptionError};
 use pa_domain::attachment::SENT_TYPES;
@@ -39,11 +39,14 @@ use topcoat::router::{
 use super::Inbound;
 use pa_contract::model::approval_answer::ApprovalAnswer;
 use pa_contract::model::assistant_name::AssistantName;
+use pa_contract::model::calendar_draft::CalendarDraft;
 use pa_contract::model::draft_revision_request::DraftRevisionRequest;
 use pa_contract::model::erase_everything_request::EraseEverythingRequest;
 use pa_contract::model::erase_facts_request::EraseFactsRequest;
+use pa_contract::model::event_draft::EventDraft;
 use pa_contract::model::find_facts_request::FindFactsRequest;
 use pa_contract::model::harness_settings::HarnessSettings;
+use pa_contract::model::ics_calendar_draft::IcsCalendarDraft;
 use pa_contract::model::mail_act_answer::MailActAnswer;
 use pa_contract::model::mail_draft_body::MailDraftBody;
 use pa_contract::model::mail_proposal_act::MailProposalAct;
@@ -143,6 +146,16 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(remove_speech_model)
         .route(post_transcription)
         .route(get_calendar)
+        .route(list_calendars)
+        .route(create_calendar)
+        .route(edit_calendar)
+        .route(delete_calendar)
+        .route(create_event)
+        .route(edit_event)
+        .route(delete_event)
+        .route(list_ics_calendars)
+        .route(add_ics_calendar)
+        .route(remove_ics_calendar)
         .route(mail_labels)
         .route(list_mail)
         .route(list_mail_drafts)
@@ -1212,11 +1225,12 @@ async fn get_calendar(cx: &Cx) -> Result<JsonResponse> {
         return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("from, to".into())));
     };
     let day = |text: Option<String>| text.map(|t| chrono::NaiveDate::parse_from_str(&t, "%Y-%m-%d").ok());
-    let calendar = &inbound(cx).calendar;
+    let calendars = &inbound(cx).calendars;
+    let zone = calendars.zone().await;
     Ok(match (day(query.from), day(query.to)) {
-        (None, None) => ok(dto::calendar(&calendar.upcoming().await)),
+        (None, None) => ok(dto::listed_calendar(&calendars.events(None).await?, zone)),
         (Some(Some(from)), Some(Some(to))) if from < to && (to - from).num_days() <= MAX_CALENDAR_DAYS => {
-            ok(dto::calendar(&calendar.between(from, to).await))
+            ok(dto::listed_calendar(&calendars.events(Some((from, to))).await?, zone))
         }
         _ => problem(
             StatusCode::BAD_REQUEST,
@@ -1224,6 +1238,113 @@ async fn get_calendar(cx: &Cx) -> Result<JsonResponse> {
             Some(format!("from and to together, from before to, at most {MAX_CALENDAR_DAYS} days apart")),
         ),
     })
+}
+
+/// A refused change to a Calendar or an Event as its Problem (ADR 0076).
+fn calendar_answer<T>(
+    result: Result<T, CalendarRefusal>,
+    on_done: impl FnOnce(T) -> JsonResponse,
+) -> Result<JsonResponse> {
+    Ok(match result {
+        Ok(done) => on_done(done),
+        Err(CalendarRefusal::NotFound) => problem(StatusCode::NOT_FOUND, "not-found", None),
+        Err(CalendarRefusal::Invalid(fields)) => {
+            problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(fields))
+        }
+        Err(CalendarRefusal::LinkedCalendar) => problem(StatusCode::CONFLICT, "linked-calendar", None),
+        Err(CalendarRefusal::LastCalendar) => problem(StatusCode::CONFLICT, "last-calendar", None),
+        Err(CalendarRefusal::ReadOnly) => problem(StatusCode::CONFLICT, "read-only-calendar", None),
+        Err(CalendarRefusal::Store(failed)) => return Err(failed.into()),
+    })
+}
+
+fn event_input(draft: EventDraft) -> EventInput {
+    EventInput {
+        calendar_id: draft.calendar_id,
+        title: draft.title,
+        start: draft.start,
+        end: draft.end,
+        all_day: draft.all_day,
+        location: draft.location,
+        notes: draft.notes.unwrap_or_default(),
+    }
+}
+
+fn id_param(cx: &Cx) -> String {
+    path_param::<params::Id>(cx).to_string()
+}
+
+#[route(GET "/calendars")]
+async fn list_calendars(cx: &Cx) -> Result<JsonResponse> {
+    let calendars = inbound(cx).calendars.calendars()?;
+    Ok(ok(Value::Array(calendars.iter().map(dto::calendar_info).collect())))
+}
+
+#[route(POST "/calendars")]
+async fn create_calendar(cx: &Cx, JsonBody(body): JsonBody<CalendarDraft>) -> Result<JsonResponse> {
+    calendar_answer(inbound(cx).calendars.create_calendar(&body.name, body.colour.as_deref()), |c| {
+        ok(dto::calendar_info(&c))
+    })
+}
+
+#[route(PUT "/calendars/{id}")]
+async fn edit_calendar(cx: &Cx, JsonBody(body): JsonBody<CalendarDraft>) -> Result<JsonResponse> {
+    let edited = inbound(cx).calendars.edit_calendar(
+        &id_param(cx),
+        &body.name,
+        body.colour.as_deref(),
+        body.assistant_reads,
+    );
+    calendar_answer(edited, |c| ok(dto::calendar_info(&c)))
+}
+
+#[route(DELETE "/calendars/{id}")]
+async fn delete_calendar(cx: &Cx) -> Result<JsonResponse> {
+    calendar_answer(inbound(cx).calendars.delete_calendar(&id_param(cx)), |c| ok(dto::calendar_info(&c)))
+}
+
+#[route(POST "/calendar/events")]
+async fn create_event(cx: &Cx, JsonBody(body): JsonBody<EventDraft>) -> Result<JsonResponse> {
+    let calendars = &inbound(cx).calendars;
+    let zone = calendars.zone().await;
+    calendar_answer(calendars.create_event(&event_input(body)).await, |e| ok(dto::calendar_event(&e, zone)))
+}
+
+#[route(PUT "/calendar/events/{id}")]
+async fn edit_event(cx: &Cx, JsonBody(body): JsonBody<EventDraft>) -> Result<JsonResponse> {
+    let calendars = &inbound(cx).calendars;
+    let zone = calendars.zone().await;
+    let edited = calendars.edit_event(&id_param(cx), &event_input(body)).await;
+    calendar_answer(edited, |e| ok(dto::calendar_event(&e, zone)))
+}
+
+#[route(DELETE "/calendar/events/{id}")]
+async fn delete_event(cx: &Cx) -> Result<JsonResponse> {
+    let calendars = &inbound(cx).calendars;
+    let zone = calendars.zone().await;
+    calendar_answer(calendars.delete_event(&id_param(cx)), |e| ok(dto::calendar_event(&e, zone)))
+}
+
+fn ics_calendar((id, name): (String, String)) -> Value {
+    json!({ "id": id, "name": name })
+}
+
+#[route(GET "/calendars/ics")]
+async fn list_ics_calendars(cx: &Cx) -> Result<JsonResponse> {
+    let listed = inbound(cx).calendar_addresses.list()?;
+    Ok(ok(Value::Array(listed.into_iter().map(ics_calendar).collect())))
+}
+
+#[route(POST "/calendars/ics")]
+async fn add_ics_calendar(cx: &Cx, JsonBody(body): JsonBody<IcsCalendarDraft>) -> Result<JsonResponse> {
+    calendar_answer(inbound(cx).calendar_addresses.add(&body.name, &body.address).await, |c| {
+        ok(ics_calendar(c))
+    })
+}
+
+#[route(DELETE "/calendars/ics/{id}")]
+async fn remove_ics_calendar(cx: &Cx) -> Result<JsonResponse> {
+    calendar_answer(inbound(cx).calendar_addresses.remove(&id_param(cx)).await, |c| ok(ics_calendar(c)))
 }
 
 fn mail_unavailable() -> JsonResponse {

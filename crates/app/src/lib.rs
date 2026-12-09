@@ -1,5 +1,6 @@
 //! The composition root: configuration, wiring of the ports to their adapters, and start-up.
 
+mod calendars;
 pub mod config;
 mod extensions;
 mod features;
@@ -10,7 +11,7 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
-use pa_adapters::outbound::calendar::{HttpGet, IcsCalendar};
+use pa_adapters::outbound::calendar::{self as ics, GuardedGet, IcsExtension};
 use pa_adapters::outbound::connector::{ConnectorProcess, GmailConnector, WebSearchConnector};
 use pa_adapters::outbound::demo::{self, Demo};
 use pa_adapters::outbound::documents::DocumentText;
@@ -22,13 +23,14 @@ use pa_adapters::outbound::persistence::{KeyFile, SqliteStore};
 use pa_adapters::outbound::transcription::{WhisperProcess, WhisperProcessConfig, WhisperServer};
 use pa_adapters::outbound::vault::VaultDirectory;
 use pa_application::harness::Harness;
+use pa_application::port::inbound::HarnessSettings;
 use pa_application::port::inbound::{Consolidation, Mail, Notebook};
 use pa_application::port::outbound::{
-    BlockedCallLog, Calendar, Connector, NoSpeechServer, NoTranscriber, NotebookFolder, SpeechServer,
-    SystemClock, Transcriber,
+    BlockedCallLog, CalendarExtension, Connector, ExtensionStorage, NoSpeechServer, NoTranscriber,
+    NotebookFolder, RegisteredCalendarExtension, SpeechServer, SystemClock, Transcriber,
 };
 use pa_application::port::outbound::{ExtensionStore, HarnessStore};
-use pa_application::service::{HarnessStart, Ports, Services};
+use pa_application::service::{CalendarEditor, CalendarSync, HarnessStart, Ports, Services, StoredCalendars};
 use topcoat::router::Router;
 
 use config::{Config, Encryption, Environment};
@@ -36,6 +38,8 @@ use config::{Config, Encryption, Environment};
 pub struct App {
     pub router: Router,
     pub services: Arc<Services>,
+    /// The Sync of the calendar Extensions (ADR 0077); `watch_calendars` runs it.
+    pub calendar_sync: Arc<CalendarSync>,
 }
 
 /// Wires every port to its adapter and builds the router: the JSON API, the reply stream and the pages.
@@ -68,17 +72,20 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         Some(Demo { mailbox, calendar, tasks }) => (Some(mailbox), Some(calendar), Some(tasks)),
         None => (None, None, None),
     };
-    let calendar: Arc<dyn Calendar> = match demo_calendar {
+    // The calendar Extensions (ADR 0077): the ICS addresses, or the demo's fixture calendar in their place.
+    let ics_storage = ExtensionStorage::new(Arc::new(store.clone()), ics::ID);
+    let calendar_client: Arc<dyn CalendarExtension> = match demo_calendar {
         Some(calendar) => Arc::new(calendar),
-        None => Arc::new(IcsCalendar::new(
-            &config.calendar.ics_url,
-            settings.place.zone,
-            Arc::new(
-                HttpGet::new(&config.calendar.ics_url, Arc::new(store.clone()))
-                    .map_err(anyhow::Error::msg)?,
-            ),
-        )?),
+        None => {
+            ics::adopt_address(&ics_storage, &config.calendar.ics_url)?;
+            let fetch = Arc::new(GuardedGet::new(Arc::new(store.clone())));
+            Arc::new(IcsExtension::new(ics_storage.clone(), settings.place.zone, fetch))
+        }
     };
+    let calendar_extensions =
+        vec![RegisteredCalendarExtension { description: ics::description(), client: calendar_client }];
+    let calendar_sync =
+        Arc::new(CalendarSync::new(Arc::new(store.clone()), Arc::new(SystemClock), calendar_extensions));
     let (transcriber, speech): (Arc<dyn Transcriber>, Arc<dyn SpeechServer>) =
         match (config.transcription.base_url.trim(), config.speech_models_dir(environment)) {
             ("", _) | (_, None) => (Arc::new(NoTranscriber), Arc::new(NoSpeechServer)),
@@ -154,7 +161,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         model: model.clone(),
         streams: streams.clone(),
         clock: Arc::new(SystemClock),
-        calendar,
+        calendar: Arc::new(StoredCalendars::new(Arc::new(store.clone()), true)),
         transcriber,
         speech,
         connectors,
@@ -162,7 +169,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         vault: Arc::new(vault),
         vault_settings: Arc::new(store.clone()),
         task_extensions,
-        sync: Arc::new(store),
+        sync: Arc::new(store.clone()),
         extension_storage,
     };
     let start = HarnessStart {
@@ -176,11 +183,17 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     services.harness.on_thinking_changed(Arc::new(move |on| model.set_thinking(on)));
     let trusted = TrustedOrigins::new(&config.server.trusted_origins)?;
     let features = Arc::new(features::registry(config, &services));
-    let builder = trusted
-        .guard(Router::builder())
-        .app_context(Inbound::over(&services, streams).with_features(features));
+    let calendars = Arc::new(CalendarEditor::new(
+        Arc::new(store.clone()),
+        services.harness.clone(),
+        Arc::new(SystemClock),
+    ));
+    let addresses = Arc::new(calendars::IcsAddresses::new(ics_storage, calendar_sync.clone()));
+    let builder = trusted.guard(Router::builder()).app_context(
+        Inbound::over(&services, streams).with_features(features).with_calendars(calendars, addresses),
+    );
     let router = pa_web::pages(http::routes(builder)).build();
-    Ok(App { router, services })
+    Ok(App { router, services, calendar_sync })
 }
 
 /// Where the backend looks for `whisper-server` and the programs of its install (ADR 0068): its `PATH`, then the
@@ -292,6 +305,23 @@ fn watch_rounds(services: Arc<Services>) {
         loop {
             tick.tick().await;
             services.rounds.wake().await;
+        }
+    });
+}
+
+/// How often the calendar Extensions are read (ADR 0077).
+const CALENDAR_SYNC: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// The Sync of the calendar Extensions: at the start, then every five minutes, while the calendar's switch on the
+/// Features page is on (ADR 0069).
+pub fn watch_calendars(services: Arc<Services>, sync: Arc<CalendarSync>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(CALENDAR_SYNC);
+        loop {
+            tick.tick().await;
+            if services.harness.view().await.saved.settings.calendar_enabled {
+                sync.run().await;
+            }
         }
     });
 }

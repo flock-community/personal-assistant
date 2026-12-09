@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 import { answerFeatures, createFeatureState } from "./fake-features.ts";
 import { answerTasks, applyTaskWrite, createTaskData } from "./fake-tasks.ts";
+import { answerCalendars, createCalendarData } from "./fake-calendars.ts";
 import type {
   ApprovalAnswer,
   ApprovalChoice,
@@ -28,7 +29,6 @@ import type {
   StandingApproval,
   AuditPage,
   MemoryShortfall,
-  Calendar,
   DraftRevisionRequest,
   MailActOutcome,
   MailRunReport,
@@ -1537,82 +1537,7 @@ export function deleteMailDraft(store: Store, id: string): void {
   if (stored) store.mailAssist.set(id, { ...stored, draft: undefined });
 }
 
-/** A few events from today on, with a UTC offset like a backend whose place is on UTC. */
-export function calendar(now: Date): Calendar {
-  const at = (days: number, hour: number, minute = 0) => {
-    const day = new Date(
-      Date.UTC(
-        now.getUTCFullYear(),
-        now.getUTCMonth(),
-        now.getUTCDate() + days,
-        hour,
-        minute,
-      ),
-    );
-    return day.toISOString().replace(/\.\d{3}Z$/, "+00:00");
-  };
-  return {
-    configured: true,
-    events: [
-      {
-        title: "Standup",
-        start: at(0, 9, 30),
-        end: at(0, 9, 45),
-        allDay: false,
-        location: "Zoom",
-      },
-      {
-        title: "Dentist",
-        start: at(1, 14),
-        end: at(1, 15),
-        allDay: false,
-        location: undefined,
-      },
-      {
-        title: "Quarterly planning review with the whole team",
-        start: at(2, 10),
-        end: at(2, 11, 30),
-        allDay: false,
-        location: "Room 3",
-      },
-      {
-        title: "Day off",
-        start: at(3, 0),
-        end: at(4, 0),
-        allDay: true,
-        location: undefined,
-      },
-      {
-        title: "Haircut",
-        start: at(4, 17, 30),
-        end: at(4, 18),
-        allDay: false,
-        location: undefined,
-      },
-      {
-        title: "Lunch with Sam",
-        start: at(5, 12),
-        end: at(5, 13),
-        allDay: false,
-        location: "Cafe",
-      },
-      {
-        title: "Gym",
-        start: at(6, 7),
-        end: at(6, 8),
-        allDay: false,
-        location: undefined,
-      },
-      {
-        title: "Book club",
-        start: at(7, 19),
-        end: at(7, 21),
-        allDay: false,
-        location: undefined,
-      },
-    ],
-  };
-}
+export { calendar } from "./fake-calendars.ts";
 
 const BUILT_IN_MODES: [string, string, string, string, string, string][] = [
   [
@@ -1933,6 +1858,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
 export function fakeBackend(): Plugin {
   const store = createStore();
   let tasks = createTaskData();
+  const calendars = createCalendarData(new Date());
   store.applyTaskWrite = (tool, args) => applyTaskWrite(tasks, tool, args);
   store.tasks = () => tasks.tasks;
   store.taskCall = (method, url, body) => answerTasks(tasks, method, url, body === undefined ? "" : JSON.stringify(body));
@@ -2422,7 +2348,7 @@ export function fakeBackend(): Plugin {
           url === "/models" ||
           url === "/models/current" ||
           url === "/models/health";
-        const isCalendarRoute = /^\/calendar(\?.*)?$/.test(url);
+        const isCalendarRoute = /^\/calendars?(\/|\?|$)/.test(url);
         const isAssistantRoute =
           url === "/assistant" || url === "/assistant/name" || url === "/modes";
         const mailMatch = /^\/mail(?:\/([^/?]+))?(?:\?(.*))?$/.exec(url);
@@ -2623,9 +2549,16 @@ export function fakeBackend(): Plugin {
           });
           return;
         }
-        if (method === "GET" && isCalendarRoute) {
-          sendJson(res, 200, calendar(new Date()));
-          log({ method, path: url, status: 200 });
+        if (isCalendarRoute) {
+          void readBody(req).then((body) => {
+            const answer = answerCalendars(calendars, method, url, body);
+            if (!answer) {
+              next();
+              return;
+            }
+            sendJson(res, answer.status, answer.body);
+            log({ method, path: url, status: answer.status });
+          });
           return;
         }
         if (mailRunMatch) {

@@ -1,6 +1,7 @@
 # A change to a Linked Task is sent under the Approval the user gave when connecting
 
 Amends ADR 0020, ADR 0039 and ADR 0040.
+Amended by ADR 0077: changes to a Linked Calendar are sent the same way.
 
 ## Context
 

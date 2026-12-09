@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use chrono::{DateTime, NaiveDate, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    AddressAdd, FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError,
-    SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, in_transaction,
+    AddressAdd, CalendarStore, FactStore, RelationRename, RelationStore, SessionRepository,
+    SessionStateStore, StoreError, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions,
+    in_transaction,
 };
 use pa_domain::context::SessionState;
 use pa_domain::model::{
@@ -2152,7 +2153,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 40);
+        assert_eq!(versions, 41);
     }
 
     #[test]
@@ -2170,7 +2171,8 @@ mod migrations {
         );
         assert!(store.addresses().unwrap().is_empty());
         let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(after, before + 3);
+        // V38 to V41.
+        assert_eq!(after, before + 4);
     }
 
     #[test]
@@ -2188,6 +2190,21 @@ mod migrations {
         assert_eq!(MailAssistStore::all(&store).unwrap().len(), 1);
         assert!(store.latest().unwrap().is_none());
         assert!(store.taken().unwrap().is_empty());
+    }
+
+    #[test]
+    fn v41_adds_the_local_calendar_personal_and_no_event_to_a_database_of_v40() {
+        let (_dir, path, raw) = database_at(40);
+        let anna = RelationId::mint();
+        raw.execute("INSERT INTO relations (id, name) VALUES (?1, 'Anna')", [anna.to_string()]).unwrap();
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let calendars = CalendarStore::calendars(&store).unwrap();
+        assert_eq!(calendars.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Personal"]);
+        let events: i64 = raw.query_row("SELECT count(*) FROM calendar_events", [], |r| r.get(0)).unwrap();
+        assert_eq!(events, 0);
+        assert_eq!(RelationStore::all(&store).unwrap().len(), 1);
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.
@@ -2502,7 +2519,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 40);
+        assert_eq!(versions, 41);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);

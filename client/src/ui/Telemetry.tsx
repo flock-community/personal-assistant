@@ -1,8 +1,9 @@
 import { useId, useState, type ReactNode } from "react";
 import { persistenceKept, type PersistenceState } from "../capture/buffer";
-import type { CalendarListing, Disclosure, ModelHealth, ModelList, RecalledFact, ReplyStats, SessionId } from "../capture/port";
+import type { CalendarInfo, CalendarListing, Disclosure, ModelHealth, ModelList, RecalledFact, ReplyStats, SessionId } from "../capture/port";
 import { AGENDA_ROWS, agendaNotice, agendaRows, agendaStart, agendaTitle } from "./agenda";
 import { DISCLOSED_LABEL } from "./approvals";
+import { calendarColour } from "./calendar";
 import { DateStamp } from "./Clock";
 import { backendStatusText, type BackendStatus } from "./Header";
 import type { Posture } from "./posture";
@@ -23,7 +24,7 @@ function Section({ label, children, className = "" }: { label: string; children:
   );
 }
 
-function Agenda({ calendar }: { calendar?: CalendarListing }) {
+function Agenda({ calendar, calendars }: { calendar?: CalendarListing; calendars: CalendarInfo[] }) {
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
   const notice = agendaNotice(calendar);
@@ -35,6 +36,11 @@ function Agenda({ calendar }: { calendar?: CalendarListing }) {
         {agendaRows(events, expanded).map((event) => (
           <li key={`${event.start} ${event.title}`} title={event.title}>
             <span className="text-muted">{agendaStart(event)} </span>
+            <span
+              aria-hidden="true"
+              className="mr-1 inline-block h-2 w-2 align-middle"
+              style={{ background: calendarColour(calendars.find((each) => each.id === event.calendarId)) }}
+            />
             <span className="text-accent">{agendaTitle(event.title)}</span>
           </li>
         ))}
@@ -111,6 +117,7 @@ export function Telemetry({
   facts,
   disclosures,
   calendar,
+  calendars = [],
   className = "",
 }: {
   reactor: ReactorState;
@@ -130,6 +137,8 @@ export function Telemetry({
   /** What left the machine in the Session on screen, newest first. */
   disclosures: Disclosure[];
   calendar?: CalendarListing;
+  /** The Calendars, for the colour of each Event. */
+  calendars?: CalendarInfo[];
   className?: string;
 }) {
   return (
@@ -173,7 +182,7 @@ export function Telemetry({
         </dl>
       </Section>
       <Section label="Agenda">
-        <Agenda calendar={calendar} />
+        <Agenda calendar={calendar} calendars={calendars} />
       </Section>
       <Section label="Throughput">
         <Throughput stats={stats} />

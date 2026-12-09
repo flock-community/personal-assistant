@@ -1686,53 +1686,13 @@ mod models {
     }
 }
 
+/// The listing reads the Calendars of the store (ADR 0076), which `crates/app/tests/calendars.rs` covers with the
+/// composed backend. Here, with none wired, the calendar is configured and empty, and a wrong span is refused.
 #[tokio::test]
-async fn the_calendar_lists_its_events_in_the_place_zone_and_says_when_it_is_not_configured() {
-    use pa_application::testing::FakeCalendar;
-
-    let (status, off) = api().call("GET", "/calendar", None).await;
-    assert_eq!((status, off), (200, json!({ "configured": false, "events": null })));
-
-    let calendar = FakeCalendar { events: vec![("Viewing".into(), Some("Kerkstraat 3".into()))] };
-    let (status, on) = api_on(Fakes::new().with_calendar(calendar)).call("GET", "/calendar", None).await;
-    assert_eq!(
-        (status, on),
-        (
-            200,
-            json!({ "configured": true, "events": [
-                { "title": "Viewing", "start": "2026-09-24T14:00:01+03:00", "end": "2026-09-24T15:00:01+03:00", "allDay": false, "location": "Kerkstraat 3" },
-            ] })
-        )
-    );
-}
-
-/// The contract: "configured is false when no calendar address is set". Switched off on the Features page (ADR 0069) the
-/// address is still set: the Calendar tab must not tell the user to set CALENDAR_ICS_URL.
-#[tokio::test]
-async fn the_calendar_switched_off_on_the_features_page_still_says_its_address_is_configured_and_lists_nothing()
- {
-    use pa_application::testing::FakeCalendar;
-
-    let calendar = FakeCalendar { events: vec![("Viewing".into(), None)] };
-    let off = Settings { calendar_enabled: false, ..Settings::default() };
-    let (status, listing) =
-        api_with(Fakes::new().with_calendar(calendar), off).call("GET", "/calendar", None).await;
-
-    assert_eq!(status, 200);
-    assert!(!listing.to_string().contains("Viewing"), "{listing}");
-    assert_eq!(listing["configured"], true, "{listing}");
-}
-
-#[tokio::test]
-async fn the_calendar_lists_the_days_from_up_to_to_in_the_place_zone_and_refuses_a_wrong_span() {
-    use pa_application::testing::FakeCalendar;
-
-    let calendar = FakeCalendar { events: vec![("Viewing".into(), None)] };
-    let api = api_on(Fakes::new().with_calendar(calendar));
-    let (status, found) = api.call("GET", "/calendar?from=2026-10-05&to=2026-10-12", None).await;
-    assert_eq!(status, 200);
-    assert_eq!(found["events"][0]["start"], "2026-10-05T01:00:00+03:00");
-    assert_eq!(found["events"][0]["end"], "2026-10-05T02:00:00+03:00");
+async fn the_calendar_with_no_calendars_wired_is_empty_and_a_wrong_span_is_refused() {
+    let api = api();
+    let (status, empty) = api.call("GET", "/calendar", None).await;
+    assert_eq!((status, empty), (200, json!({ "configured": true, "events": [] })));
 
     for query in [
         "from=2026-10-05",
@@ -1743,6 +1703,95 @@ async fn the_calendar_lists_the_days_from_up_to_to_in_the_place_zone_and_refuses
         let (status, problem) = api.call("GET", &format!("/calendar?{query}"), None).await;
         assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")), "{query}");
     }
+}
+
+/// The addresses of one ICS calendar, "Work"; adding or removing changes nothing.
+struct OneAddress;
+
+#[async_trait::async_trait]
+impl pa_application::port::inbound::CalendarAddresses for OneAddress {
+    fn list(&self) -> Result<Vec<(String, String)>, pa_application::port::outbound::StoreError> {
+        Ok(vec![("work".into(), "Work".into())])
+    }
+
+    async fn add(
+        &self,
+        name: &str,
+        _: &str,
+    ) -> Result<(String, String), pa_application::port::inbound::CalendarRefusal> {
+        Ok(("new".into(), name.into()))
+    }
+
+    async fn remove(
+        &self,
+        id: &str,
+    ) -> Result<(String, String), pa_application::port::inbound::CalendarRefusal> {
+        Ok((id.into(), "Work".into()))
+    }
+}
+
+/// The Calendar routes over a real store (ADR 0076), so the wire samples hold every calendar type.
+#[tokio::test]
+async fn the_calendar_routes_list_create_change_and_delete_calendars_and_events() {
+    let api = api();
+    let store = pa_adapters::outbound::persistence::SqliteStore::open_in_memory().unwrap();
+    let editor = pa_application::service::CalendarEditor::new(
+        Arc::new(store),
+        api.services.harness.clone(),
+        Arc::new(pa_application::port::outbound::SystemClock),
+    );
+    let router = http::routes(Router::builder())
+        .app_context(
+            Inbound::over(&api.services, api.streams.clone())
+                .with_calendars(Arc::new(editor), Arc::new(OneAddress)),
+        )
+        .build();
+    let api = Api { router, ..api };
+
+    let (status, sport) =
+        api.call("POST", "/calendars", Some(json!({ "name": "Sport", "colour": "#22aa55" }))).await;
+    assert_eq!(status, 200, "{sport}");
+    let sport = sport["id"].as_str().unwrap().to_string();
+    let (status, event) = api
+        .call(
+            "POST",
+            "/calendar/events",
+            Some(json!({ "calendarId": sport, "title": "Run", "start": "2026-10-05T07:00", "end": "2026-10-05T08:00",
+                         "allDay": false, "location": "Park", "notes": "Easy pace" })),
+        )
+        .await;
+    assert_eq!(status, 200, "{event}");
+    let id = event["id"].as_str().unwrap().to_string();
+    let (_, week) = api.call("GET", "/calendar?from=2026-10-05&to=2026-10-12", None).await;
+    assert_eq!(week["events"][0]["title"], "Run");
+    let (status, moved) = api
+        .call(
+            "PUT",
+            &format!("/calendar/events/{id}"),
+            Some(json!({ "calendarId": sport, "title": "Run", "start": "2026-10-06", "end": "2026-10-07", "allDay": true })),
+        )
+        .await;
+    assert_eq!((status, moved["allDay"].as_bool()), (200, Some(true)));
+    let (_, calendars) = api.call("GET", "/calendars", None).await;
+    assert_eq!(calendars.as_array().unwrap().len(), 2);
+    let (status, _) = api
+        .call(
+            "PUT",
+            &format!("/calendars/{sport}"),
+            Some(json!({ "name": "Running", "assistantReads": false })),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(api.call("DELETE", &format!("/calendar/events/{id}"), None).await.0, 200);
+    assert_eq!(api.call("DELETE", &format!("/calendars/{sport}"), None).await.0, 200);
+    let (status, missing) = api.call("DELETE", &format!("/calendars/{sport}"), None).await;
+    assert_eq!((status, missing["code"].as_str()), (404, Some("not-found")));
+
+    let (_, addresses) = api.call("GET", "/calendars/ics", None).await;
+    assert_eq!(addresses, json!([{ "id": "work", "name": "Work" }]));
+    let added = json!({ "name": "Home", "address": "https://calendar.example/home.ics" });
+    assert_eq!(api.call("POST", "/calendars/ics", Some(added)).await.0, 200);
+    assert_eq!(api.call("DELETE", "/calendars/ics/work", None).await.0, 200);
 }
 
 #[tokio::test]

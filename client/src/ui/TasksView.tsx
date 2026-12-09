@@ -739,7 +739,7 @@ function RowActions({ title, disabled, onEdit, onDelete, children }: { title: st
   );
 }
 
-function ConfirmDelete({ question, onDelete, onCancel }: { question: string; onDelete: () => void; onCancel: () => void }) {
+export function ConfirmDelete({ question, onDelete, onCancel }: { question: string; onDelete: () => void; onCancel: () => void }) {
   return (
     <div
       role="group"

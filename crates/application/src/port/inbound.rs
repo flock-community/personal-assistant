@@ -782,6 +782,101 @@ pub trait CalendarEvents: Send + Sync {
     async fn between(&self, from: NaiveDate, until: NaiveDate) -> Upcoming;
 }
 
+/// Why a change to a Calendar or an Event was not made (ADR 0076).
+#[derive(Debug, thiserror::Error)]
+pub enum CalendarRefusal {
+    #[error("not found")]
+    NotFound,
+    /// The fields named in the text are blank or do not parse.
+    #[error("invalid fields: {0}")]
+    Invalid(String),
+    /// A Linked Calendar's name comes from its Connector, and it is removed in its Extension's settings.
+    #[error("linked calendar")]
+    LinkedCalendar,
+    /// The last Local Calendar stays.
+    #[error("last calendar")]
+    LastCalendar,
+    #[error("read-only calendar")]
+    ReadOnly,
+    #[error(transparent)]
+    Store(#[from] crate::port::outbound::StoreError),
+}
+
+/// An Event to write, as the client sends it: wall times in the place's zone, `YYYY-MM-DDTHH:MM`, or `YYYY-MM-DD` for
+/// an all-day Event, the end exclusive.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventInput {
+    pub calendar_id: String,
+    pub title: String,
+    pub start: String,
+    pub end: String,
+    pub all_day: bool,
+    pub location: Option<String>,
+    pub notes: String,
+}
+
+/// The Calendars and their Events, as the Calendar tab changes them (ADR 0076).
+#[async_trait]
+pub trait Calendars: Send + Sync {
+    /// The place's zone, in which the clients read the Events.
+    async fn zone(&self) -> Tz;
+
+    fn calendars(
+        &self,
+    ) -> Result<Vec<crate::port::outbound::StoredCalendar>, crate::port::outbound::StoreError>;
+
+    fn create_calendar(
+        &self,
+        name: &str,
+        colour: Option<&str>,
+    ) -> Result<crate::port::outbound::StoredCalendar, CalendarRefusal>;
+
+    /// For a Linked Calendar a new name is refused.
+    fn edit_calendar(
+        &self,
+        id: &str,
+        name: &str,
+        colour: Option<&str>,
+        assistant_reads: Option<bool>,
+    ) -> Result<crate::port::outbound::StoredCalendar, CalendarRefusal>;
+
+    fn delete_calendar(&self, id: &str) -> Result<crate::port::outbound::StoredCalendar, CalendarRefusal>;
+
+    /// The Events of the days `from` up to, not including, `until` in the place's zone; None for the next
+    /// `calendar.days` days.
+    async fn events(
+        &self,
+        days: Option<(NaiveDate, NaiveDate)>,
+    ) -> Result<Vec<crate::port::outbound::ListedEvent>, crate::port::outbound::StoreError>;
+
+    async fn create_event(
+        &self,
+        input: &EventInput,
+    ) -> Result<crate::port::outbound::ListedEvent, CalendarRefusal>;
+
+    async fn edit_event(
+        &self,
+        id: &str,
+        input: &EventInput,
+    ) -> Result<crate::port::outbound::ListedEvent, CalendarRefusal>;
+
+    fn delete_event(&self, id: &str) -> Result<crate::port::outbound::ListedEvent, CalendarRefusal>;
+}
+
+/// The calendars of an Extension that the user adds by address, as the ICS Extension's are (ADR 0076). The address is
+/// secret: nothing here returns it.
+#[async_trait]
+pub trait CalendarAddresses: Send + Sync {
+    /// Each calendar's id and name.
+    fn list(&self) -> Result<Vec<(String, String)>, crate::port::outbound::StoreError>;
+
+    /// Adds one and starts a Sync. Refused as `Invalid` for a blank name or an address that is not https.
+    async fn add(&self, name: &str, address: &str) -> Result<(String, String), CalendarRefusal>;
+
+    /// Removes one and starts a Sync.
+    async fn remove(&self, id: &str) -> Result<(String, String), CalendarRefusal>;
+}
+
 /// One hit of a mail search, as the Mail tab lists it (ADR 0034). `date` is the header text Gmail returned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailSummary {

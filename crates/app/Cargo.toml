@@ -11,6 +11,7 @@ name = "personal-assistant"
 path = "src/main.rs"
 
 [dependencies]
+uuid.workspace = true
 pa-domain.workspace = true
 pa-application.workspace = true
 pa-adapters.workspace = true

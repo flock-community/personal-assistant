@@ -396,14 +396,14 @@ test("Voice notes: another model is chosen and saved, and a downloaded model is 
   ).toHaveCount(0);
 });
 
-test("every optional part is on the page: Gmail and the Calendar wait for their secrets, the rest is installed", async ({
+test("every optional part is on the page: Gmail waits for its secrets, the rest is installed", async ({
   page,
 }) => {
   const features = await openFeatures(page);
   const installed = features.getByRole("navigation", {
     name: "Installed Features",
   });
-  for (const name of ["Web search", "Voice notes", "Mail assist", "Rounds"]) {
+  for (const name of ["Web search", "Voice notes", "Mail assist", "Rounds", "Calendar"]) {
     await expect(
       installed.getByRole("switch", { name, exact: true }),
     ).toBeVisible();
@@ -413,7 +413,7 @@ test("every optional part is on the page: Gmail and the Calendar wait for their 
   const available = features.getByRole("navigation", {
     name: "Available Features",
   });
-  for (const name of ["Gmail", "Calendar", "Todoist Tasks", "Vault"]) {
+  for (const name of ["Gmail", "Todoist Tasks", "Vault"]) {
     await expect(
       available.getByRole("button", { name: `Set up ${name}` }),
     ).toBeVisible();

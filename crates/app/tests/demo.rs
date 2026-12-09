@@ -135,6 +135,8 @@ async fn the_mail_tab_and_the_calendar_answer_from_the_fixtures() {
     let mail = call(&app.router, "GET", &format!("/mail/{id}"), None).await;
     assert!(mail["body"].as_str().unwrap().contains("permissions screen"));
 
+    // The fixture calendar reaches the store through the Sync of its Extension (ADR 0077).
+    app.calendar_sync.run().await;
     let calendar = call(&app.router, "GET", "/calendar", None).await;
     assert_eq!(calendar["configured"], true);
     let titles: Vec<&str> =

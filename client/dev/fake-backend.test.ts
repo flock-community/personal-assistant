@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { answerCalendars, createCalendarData } from "./fake-calendars";
 import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, mailDrafts, mailAct, proposeMailAct, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
 
 /**
@@ -250,6 +251,53 @@ describe("calendar", () => {
       "2026-11-12T07:00:00+00:00",
       "2026-11-13T19:00:00+00:00",
     ]);
+  });
+});
+
+describe("calendars", () => {
+  const now = new Date("2026-11-06T12:00:00Z");
+  const call = (data: ReturnType<typeof createCalendarData>, method: string, url: string, body?: unknown) =>
+    answerCalendars(data, method, url, body === undefined ? "" : JSON.stringify(body), now)!;
+
+  it("starts with Personal and the read-only ICS calendar Work, and lists a range's events of both", () => {
+    const data = createCalendarData(now);
+    expect((call(data, "GET", "/calendars").body as { name: string }[]).map((calendar) => calendar.name)).toEqual(["Personal", "Work"]);
+    const { events } = call(data, "GET", "/calendar?from=2026-11-05&to=2026-11-08").body as { events: { title: string }[] };
+    expect(events.map((event) => event.title)).toEqual(["Sprint retro", "Standup", "Team lunch", "Dentist"]);
+  });
+
+  it("creates, moves and deletes an Event in a writable Calendar, and refuses one in Work", () => {
+    const data = createCalendarData(now);
+    const draft = { calendarId: "personal", title: "Call Mum", start: "2026-11-06T18:00", end: "2026-11-06T18:30", allDay: false };
+    const created = call(data, "POST", "/calendar/events", draft);
+    expect(created.body).toMatchObject({ title: "Call Mum", start: "2026-11-06T18:00:00+00:00", writable: true });
+    const id = (created.body as { id: string }).id;
+    expect(call(data, "PUT", `/calendar/events/${id}`, { ...draft, start: "2026-11-07", end: "2026-11-08", allDay: true }).body).toMatchObject({ start: "2026-11-07T00:00:00+00:00", allDay: true });
+    expect(call(data, "PUT", `/calendar/events/${id}`, { ...draft, end: "2026-11-06T17:00" }).status).toBe(400);
+    expect(call(data, "DELETE", `/calendar/events/${id}`).status).toBe(200);
+    expect(call(data, "POST", "/calendar/events", { ...draft, calendarId: "ics-work" }).body).toMatchObject({ code: "read-only-calendar" });
+    expect(call(data, "DELETE", "/calendar/events/e1").body).toMatchObject({ code: "read-only-calendar" });
+  });
+
+  it("keeps the last Local Calendar, and changes only the colour and switch of a Linked one", () => {
+    const data = createCalendarData(now);
+    expect(call(data, "DELETE", "/calendars/personal").body).toMatchObject({ code: "last-calendar" });
+    expect(call(data, "DELETE", "/calendars/ics-work").body).toMatchObject({ code: "linked-calendar" });
+    expect(call(data, "PUT", "/calendars/ics-work", { name: "Job" }).body).toMatchObject({ code: "linked-calendar" });
+    expect(call(data, "PUT", "/calendars/ics-work", { name: "Work", colour: "#123456", assistantReads: false }).body).toMatchObject({ colour: "#123456", assistantReads: false });
+    const added = call(data, "POST", "/calendars", { name: "Family", colour: "#8bd17c" }).body as { id: string };
+    expect(call(data, "DELETE", "/calendars/personal").status).toBe(200);
+    expect(call(data, "DELETE", `/calendars/${added.id}`).body).toMatchObject({ code: "last-calendar" });
+  });
+
+  it("adds an ICS calendar for an https address, never answering the address, and removes it with its Calendar", () => {
+    const data = createCalendarData(now);
+    expect(call(data, "POST", "/calendars/ics", { name: "Club", address: "http://x" }).body).toMatchObject({ code: "invalid-fields", description: "address" });
+    const added = call(data, "POST", "/calendars/ics", { name: "Club", address: "https://x/basic.ics" }).body as { id: string };
+    expect(added).toEqual({ id: added.id, name: "Club" });
+    expect(call(data, "GET", "/calendars").body).toContainEqual(expect.objectContaining({ id: added.id, extension: "ics", writable: false }));
+    expect(call(data, "DELETE", `/calendars/ics/${added.id}`).status).toBe(200);
+    expect(call(data, "GET", "/calendars/ics").body).toEqual([{ id: "ics-work", name: "Work" }]);
   });
 });
 
