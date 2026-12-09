@@ -8,7 +8,7 @@ use std::sync::Arc;
 use pa_application::port::inbound::{AnswerOutcome, Approvals, Erase, SendMessages, Sessions};
 use pa_application::port::outbound::{ApprovalStore, FactStore, ModelError, SessionRepository};
 use pa_application::service::OutboundPort;
-use pa_application::service::outbound::MAY_HAVE_BEEN_MADE;
+use pa_application::service::outbound::{EDITED_NOTE, MAY_HAVE_BEEN_MADE};
 use pa_application::testing::{Answer, Fakes, StreamEvent, StubConnector};
 use pa_domain::connector::{
     ApprovalChoice, ApprovalStatus, ConnectorTool, PendingApproval, StandingApproval, ToolKind,
@@ -34,6 +34,7 @@ fn gmail_app() -> App {
         parameters_schema: "{}".into(),
         kind,
         choices: choices.to_vec(),
+        editable: false,
     };
     let gmail = StubConnector::with_tools(
         "gmail",
@@ -45,6 +46,26 @@ fn gmail_app() -> App {
         ],
     );
     App::on(Fakes::new().with_connector(gmail), settings())
+}
+
+/// A Connector with a Lookup the user cannot change and an Outward Act they can (ADR 0078).
+fn editable_app() -> App {
+    let tool = |name: &str, kind, choices: &[ApprovalChoice], editable| ConnectorTool {
+        name: name.into(),
+        description: String::new(),
+        parameters_schema: "{}".into(),
+        kind,
+        choices: choices.to_vec(),
+        editable,
+    };
+    let stub = StubConnector::with_tools(
+        "stub",
+        vec![
+            tool("search", ToolKind::Lookup, &[ApprovalChoice::Once], false),
+            tool("plan", ToolKind::OutwardAct, &[ApprovalChoice::Once], true),
+        ],
+    );
+    App::on(Fakes::new().with_connector(stub), settings())
 }
 
 impl App {
@@ -69,7 +90,7 @@ impl App {
 
     /// Answers and returns when the turn the answer continues is over.
     async fn answer(&self, id: ApprovalId, choice: ApprovalChoice, reason: Option<&str>) -> AnswerOutcome {
-        let outcome = self.approvals.answer(id, choice, reason.map(str::to_string)).await.unwrap();
+        let outcome = self.approvals.answer(id, choice, reason.map(str::to_string), None).await.unwrap();
         self.replies.all_idle().await;
         outcome
     }
@@ -942,7 +963,7 @@ async fn a_resumed_turn_after_an_answered_approval_counts_and_ends_at_zero() {
     let request = app.the_pending().await;
     let hold = app.fakes.model.hold_next_turn();
 
-    app.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
+    app.approvals.answer(request.id, ApprovalChoice::Once, None, None).await.unwrap();
     hold.started.notified().await;
     assert_eq!(*turns.borrow(), 1);
 
@@ -1065,6 +1086,7 @@ async fn the_port_sends_a_button_act_for_archive_and_unarchive_of_gmail_only() {
         parameters_schema: "{}".into(),
         kind: ToolKind::OutwardAct,
         choices: vec![ApprovalChoice::Once, ApprovalChoice::Session],
+        editable: false,
     };
     let fakes = Fakes::new();
     let gmail = Arc::new(StubConnector::with_tools(
@@ -1116,6 +1138,7 @@ async fn the_model_is_not_offered_the_label_tool_and_the_button_path_still_sends
         parameters_schema: "{}".into(),
         kind: ToolKind::OutwardAct,
         choices: vec![ApprovalChoice::Once, ApprovalChoice::Session],
+        editable: false,
     };
     let fakes = Fakes::new();
     let gmail =
@@ -1159,4 +1182,111 @@ async fn the_model_is_not_offered_the_label_tool_and_the_button_path_still_sends
         ApprovalChoice::Always,
     );
     assert!(matches!(sent.await.unwrap(), ButtonAct::Sent));
+}
+
+#[tokio::test]
+async fn the_user_changes_an_editable_request_and_what_they_allowed_is_sent_disclosed_and_told_to_the_model()
+{
+    let app = editable_app();
+    let id = app.open().await;
+    app.fakes.model.call("stub_plan", r#"{"tracks":["drums","bass"],"tempo":122}"#);
+    app.send(Some(&id), "set me up").await;
+    let request = app.the_pending().await;
+    assert!(request.editable && !request.edited);
+    assert_eq!(app.approvals.editor(request.id).await.unwrap().as_deref(), Some(r#"{"kind":"stub"}"#));
+
+    let outcome = app
+        .approvals
+        .answer(
+            request.id,
+            ApprovalChoice::Once,
+            None,
+            Some(r#"{ "tempo": 124, "tracks": ["drums"] }"#.into()),
+        )
+        .await
+        .unwrap();
+    app.replies.all_idle().await;
+
+    let AnswerOutcome::Recorded(recorded) = outcome else { panic!("recorded: {outcome:?}") };
+    let allowed = r#"{"tempo":124,"tracks":["drums"]}"#;
+    assert!(recorded.edited);
+    assert_eq!(recorded.call.arguments, allowed, "canonical, as the model's call is");
+    assert_eq!(recorded.diff.as_deref(), Some(r#"+ {"tempo":124,"tracks":["drums"]}"#));
+    assert_eq!(app.calls(), [("plan".to_string(), allowed.to_string())]);
+    assert_eq!(app.disclosures().await[0].arguments, allowed);
+    let told = app.fakes.model.last_told();
+    assert!(told.starts_with(EDITED_NOTE), "{told}");
+    assert_eq!(app.fakes.model.last_turn().exchanges.last().unwrap().call.arguments, allowed);
+    assert!(app.approvals.editor(request.id).await.unwrap().is_none(), "an answered request has no editor");
+}
+
+#[tokio::test]
+async fn a_change_the_connector_refuses_records_nothing_and_the_request_still_waits_for_an_answer() {
+    let app = editable_app();
+    let id = app.open().await;
+    app.fakes.model.call("stub_plan", r#"{"tracks":["drums"]}"#);
+    app.send(Some(&id), "set me up").await;
+    let request = app.the_pending().await;
+
+    for (change, why) in [
+        (r#"{"refuse":true}"#, "the stub refuses that"),
+        ("[1,2]", "The changed request is not a JSON object."),
+    ] {
+        let outcome = app.approvals.answer(request.id, ApprovalChoice::Once, None, Some(change.into())).await;
+        assert_eq!(outcome.unwrap(), AnswerOutcome::Invalid(why.into()));
+    }
+
+    assert_eq!(app.the_pending().await, request, "unchanged and still pending");
+    assert!(app.calls().is_empty() && app.disclosures().await.is_empty());
+    app.answer_pending(ApprovalChoice::Once).await;
+    assert_eq!(app.calls(), [("plan".to_string(), r#"{"tracks":["drums"]}"#.to_string())]);
+    assert!(!app.fakes.model.last_told().starts_with(EDITED_NOTE));
+}
+
+#[tokio::test]
+async fn a_request_whose_tool_is_not_editable_takes_no_change_and_has_no_editor() {
+    let app = editable_app();
+    let id = app.open().await;
+    app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
+    app.send(Some(&id), "find").await;
+    let request = app.the_pending().await;
+    assert!(!request.editable);
+    assert!(app.approvals.editor(request.id).await.unwrap().is_none());
+
+    let outcome = app
+        .approvals
+        .answer(request.id, ApprovalChoice::Once, None, Some(r#"{"query":"everything"}"#.into()))
+        .await
+        .unwrap();
+
+    assert_eq!(outcome, AnswerOutcome::Invalid("This request cannot be changed.".into()));
+    assert!(app.calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_refusal_ignores_a_change_and_the_same_arguments_are_no_change() {
+    let app = editable_app();
+    let id = app.open().await;
+    app.fakes.model.call("stub_plan", r#"{"tracks":["drums"]}"#);
+    app.send(Some(&id), "set me up").await;
+    let denied = app.the_pending().await.id;
+    let outcome = app
+        .approvals
+        .answer(denied, ApprovalChoice::Deny, None, Some(r#"{"refuse":true}"#.into()))
+        .await
+        .unwrap();
+    let AnswerOutcome::Recorded(recorded) = outcome else { panic!("recorded: {outcome:?}") };
+    assert!(!recorded.edited);
+    app.replies.all_idle().await;
+
+    app.fakes.model.call("stub_plan", r#"{"tracks":["drums"]}"#);
+    app.send(Some(&id), "again").await;
+    let request = app.the_pending().await;
+    let outcome = app
+        .approvals
+        .answer(request.id, ApprovalChoice::Once, None, Some(r#"{"tracks": ["drums"]}"#.into()))
+        .await
+        .unwrap();
+    let AnswerOutcome::Recorded(recorded) = outcome else { panic!("recorded: {outcome:?}") };
+    assert!(!recorded.edited, "the arguments the model wrote, so nothing changed");
 }

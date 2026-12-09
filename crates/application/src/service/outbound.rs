@@ -16,6 +16,8 @@ use crate::port::outbound::{
 
 pub const MAY_HAVE_BEEN_MADE: &str = "The call may have been made; check before asking again.";
 pub const WITHDRAWN_NOTE: &str = "The user went on without approving this request, so it was not made.";
+pub const EDITED_NOTE: &str =
+    "The user changed your request before allowing it. The arguments of this call are what was sent.";
 pub const NOT_ON_OFFER: &str =
     "That is not a tool on offer, or its arguments are not a JSON object. Nothing was sent.";
 
@@ -64,6 +66,14 @@ pub enum ButtonAct {
     Refused,
     /// Not a button act, or its Connector is not on offer. Nothing was written or sent.
     NotOnOffer,
+}
+
+/// The arguments the user changed a request to, canonical, with their hash and the Connector's diff for them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Revision {
+    pub arguments: String,
+    pub arguments_hash: String,
+    pub diff: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -199,6 +209,8 @@ impl OutboundPort {
             offered: target.tool.offered(),
             arguments_hash: hash(&arguments),
             diff,
+            editable: target.tool.editable,
+            edited: false,
             call,
             answers: turn.answers.to_vec(),
             reply_id: turn.reply_id,
@@ -326,10 +338,39 @@ impl OutboundPort {
             return Ok(ToolExchange::told(call, refusal));
         }
         let (Some(target), Some(choice)) = (target, choice) else { unreachable!("checked above") };
-        let exchange =
+        let mut exchange =
             self.send(&pending.session_id, pending.reply_id, target, &call, pending.id, choice).await?;
+        if pending.edited {
+            exchange.result = format!("{EDITED_NOTE}\n{}", exchange.result);
+        }
         self.approvals.record_result(pending.id, &exchange.result)?;
         Ok(exchange)
+    }
+
+    /// The user's change to the arguments of a request whose tool allows it (ADR 0078), checked as the model's call was:
+    /// a JSON object, then the Connector's `preview`, which also gives the new diff. Nothing is stored or sent.
+    pub fn revise(&self, pending: &PendingApproval, arguments: &str) -> Result<Revision, String> {
+        let target = self
+            .offered
+            .get(&pending.call.name)
+            .filter(|t| t.connector.name() == pending.connector && t.tool.name == pending.tool);
+        let Some(target) = target.filter(|t| t.tool.editable && pending.editable) else {
+            return Err("This request cannot be changed.".into());
+        };
+        let Some(arguments) = canonical_json(arguments) else {
+            return Err("The changed request is not a JSON object.".into());
+        };
+        let diff = target.connector.preview(&target.tool.name, &arguments).map_err(|e| e.0)?;
+        Ok(Revision { arguments_hash: hash(&arguments), arguments, diff })
+    }
+
+    /// What the client needs to let the user change the arguments of a request, such as the names to choose from. None
+    /// when the tool does not allow it.
+    pub async fn editor(&self, pending: &PendingApproval) -> Option<String> {
+        let target = self.offered.get(&pending.call.name).filter(|t| {
+            t.connector.name() == pending.connector && t.tool.name == pending.tool && t.tool.editable
+        })?;
+        target.connector.editor(&target.tool.name).await
     }
 
     async fn send(

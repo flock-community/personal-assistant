@@ -139,6 +139,7 @@ pub mod reply_stats_generator;
 pub mod reply_event_generator;
 pub mod approval_answer_generator;
 pub mod approval_decision_generator;
+pub mod approval_editor_generator;
 pub mod standing_approval_generator;
 pub mod disclosure_generator;
 pub mod erasable_fact_generator;

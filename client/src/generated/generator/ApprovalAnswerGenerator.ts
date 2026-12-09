@@ -6,6 +6,6 @@ import {ApprovalChoiceGenerator} from './ApprovalChoiceGenerator'
 
 export namespace ApprovalAnswerGenerator {
   export function generate(generator: Wirespec.Generator, path: string[]): ApprovalAnswer {
-    return { choice: generator.generate([...path, ...['choice']], { kind: 'shape', annotations: {}, generate: (p0: string[]) => ApprovalChoiceGenerator.generate(generator, p0), type: "ApprovalChoice" }), reason: generator.generate([...path, ...['reason']], { kind: 'nullable', generate: (p0: string[]) => generator.generate(p0, { kind: 'string', regex: undefined, annotations: [] as Record<string, any>[] }) }) };
+    return { choice: generator.generate([...path, ...['choice']], { kind: 'shape', annotations: {}, generate: (p0: string[]) => ApprovalChoiceGenerator.generate(generator, p0), type: "ApprovalChoice" }), reason: generator.generate([...path, ...['reason']], { kind: 'nullable', generate: (p0: string[]) => generator.generate(p0, { kind: 'string', regex: undefined, annotations: [] as Record<string, any>[] }) }), arguments: generator.generate([...path, ...['arguments']], { kind: 'nullable', generate: (p0: string[]) => generator.generate(p0, { kind: 'string', regex: undefined, annotations: [] as Record<string, any>[] }) }) };
   }
 }

@@ -470,11 +470,16 @@ export function httpTransport(): Transport {
       return (await answered(() => api.listPendingApprovals())).body;
     },
 
-    async answerApproval(id: ApprovalId, choice: ApprovalChoice, reason?: string): Promise<AnswerResult> {
-      const response = await answered(() => api.answerApproval({ id, body: { choice, reason } }));
+    async answerApproval(id: ApprovalId, choice: ApprovalChoice, reason?: string, changed?: string): Promise<AnswerResult> {
+      const response = await answered(() => api.answerApproval({ id, body: { choice, reason, arguments: changed } }));
       if (response.status === 200) return { decision: toDecision(response.body), alreadyRecorded: false };
       if (response.status === 409) return { decision: toDecision(response.body), alreadyRecorded: true };
       throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async getApprovalEditor(id: ApprovalId): Promise<string | undefined> {
+      const response = await answered(() => api.getApprovalEditor({ id }));
+      return response.status === 200 ? response.body.data : undefined;
     },
 
     async listStandingApprovals(): Promise<StandingApproval[]> {

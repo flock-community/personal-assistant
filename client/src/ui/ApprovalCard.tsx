@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { ApprovalChoice, ApprovalId } from "../capture/port";
 import {
   CHOICE_LABEL,
@@ -10,6 +10,17 @@ import {
   unanswered,
   type ApprovalCardState,
 } from "./approvals";
+import { SetPlanEditor } from "./SetPlanEditor";
+import {
+  inLibrarySpelling,
+  parseSetEditor,
+  parseSetPlan,
+  planArguments,
+  planProblem,
+  samePlan,
+  type SetEditor,
+  type SetPlan,
+} from "./setPlan";
 
 const CHOICE_CLASS: Record<ApprovalChoice, string> = {
   ONCE: "hud-button hud-button-warn-solid",
@@ -41,30 +52,80 @@ function ChangeDiff({ diff }: { diff: string }) {
   );
 }
 
+/** A plan the user can change, with the plan as the model wrote it to tell whether they did. */
+interface Editing {
+  editor: SetEditor;
+  original: SetPlan;
+  plan: SetPlan;
+}
+
+/**
+ * The editor of an editable request (ADR 0078), once its data arrived and the arguments are a shape it shows in full.
+ * Until then, or for an editor this client does not know, the card is the read-only one.
+ */
+function useEditing(card: ApprovalCardState, loadEditor?: () => Promise<string | undefined>) {
+  const [editing, setEditing] = useState<Editing | undefined>(undefined);
+  const { request, outcome } = card;
+  useEffect(() => {
+    if (!request.editable || outcome || !loadEditor) return;
+    let current = true;
+    loadEditor()
+      .then((data) => {
+        const editor = data === undefined ? undefined : parseSetEditor(data);
+        const parsed = parseSetPlan(request.arguments);
+        if (!current || !editor || !parsed) return;
+        const original = inLibrarySpelling(parsed, editor);
+        setEditing({ editor, original, plan: original });
+      })
+      // Without an editor the card is the read-only one; the request can still be answered.
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+    // The request does not change while the card shows it; a new one is a new card.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request.approvalId, outcome === undefined]);
+  return [editing, setEditing] as const;
+}
+
 /**
  * The question the app asks before a Connector call leaves the machine (ADR 0020). A control the model cannot trigger,
  * so it is not a speech card: an amber alert that spans the column and dims the transcript behind it while it waits,
- * and nothing the model wrote appears in it except the arguments, which are shown in full as code. It does not block
- * the composer: a new Message is how the user goes on without answering.
+ * and nothing the model wrote appears in it except the arguments, which are shown in full. It does not block the
+ * composer: a new Message is how the user goes on without answering, and "Talk it over" starts one.
+ *
+ * For a tool that allows it (ADR 0078), the arguments are a plan the user can change here before allowing it. What the
+ * card then sends is the plan as the user left it, shown in full under "Exactly what is sent".
  */
 export function ApprovalCard({
   card,
   onAnswer,
+  loadEditor,
+  onTalk,
 }: {
   card: ApprovalCardState;
-  onAnswer: (choice: ApprovalChoice, reason?: string) => Promise<void>;
+  /** `changed`: the arguments the user changed the request to, when they did. */
+  onAnswer: (choice: ApprovalChoice, reason?: string, changed?: string) => Promise<void>;
+  /** The editor data of an editable request, from the backend. */
+  loadEditor?: () => Promise<string | undefined>;
+  /** Puts the user in the composer to talk about the request; the Message they send withdraws it. */
+  onTalk?: () => void;
 }) {
   const { request, outcome, error } = card;
   const [denying, setDenying] = useState(false);
   const [reason, setReason] = useState("");
   const [sending, setSending] = useState(false);
+  const [editing, setEditing] = useEditing(card, loadEditor);
   const reasonId = useId();
   const title = outcome ? "Approval answered" : "Approval needed";
+  const changed = editing !== undefined && !samePlan(editing.plan, editing.original);
+  const problem = editing && !outcome ? planProblem(editing.plan, editing.editor) : undefined;
+  const sent = changed ? planArguments(editing.plan) : request.arguments;
 
   async function answer(choice: ApprovalChoice, withReason?: string) {
     setSending(true);
     try {
-      await onAnswer(choice, withReason);
+      await onAnswer(choice, withReason, choice !== "DENY" && changed ? sent : undefined);
     } finally {
       setSending(false);
     }
@@ -82,18 +143,42 @@ export function ApprovalCard({
         <span aria-hidden="true" className="approval-glyph" />
         <span className="font-display text-lg font-bold tracking-[0.12em] text-warn uppercase">{title}</span>
         <span className="hud-chip hud-chip-warn">{toolKindLabel(request.kind)}</span>
+        {changed && <span className="hud-chip hud-chip-warn">Changed by you</span>}
       </header>
       <p className="m-0 mb-1 text-[1.0625rem] leading-[1.45] break-words">
         Connector <strong>{request.connector}</strong>, tool <strong>{request.tool}</strong>.
       </p>
-      <p className="m-0 mb-3 text-sm text-muted">{toolKindExplanation(request)}</p>
+      <p className="m-0 mb-3 text-sm text-muted">
+        {toolKindExplanation(request)}
+        {editing && !outcome && " Change the plan below before you allow it, or talk it over first."}
+      </p>
       {/* The slot for the injection warning (ADR 0021): not wired yet. */}
       <div data-injection-warning-slot />
-      {request.diff && <ChangeDiff diff={request.diff} />}
-      <p className="hud-label m-0 mb-1 text-warn">Exactly what is sent</p>
-      <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn mb-3">
-        {formatArguments(request.arguments)}
-      </pre>
+      {editing ? (
+        <SetPlanEditor
+          plan={editing.plan}
+          editor={editing.editor}
+          disabled={sending || outcome !== undefined}
+          onChange={(plan) => setEditing({ ...editing, plan })}
+        />
+      ) : (
+        request.diff && <ChangeDiff diff={request.diff} />
+      )}
+      {editing ? (
+        <details className="mb-3">
+          <summary className="hud-label cursor-pointer text-warn">Exactly what is sent</summary>
+          <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn mt-1">
+            {formatArguments(sent)}
+          </pre>
+        </details>
+      ) : (
+        <>
+          <p className="hud-label m-0 mb-1 text-warn">Exactly what is sent</p>
+          <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn mb-3">
+            {formatArguments(request.arguments)}
+          </pre>
+        </>
+      )}
 
       {outcome ? (
         <p role="status" className="approval-outcome m-0 font-mono text-sm break-words text-ink">
@@ -127,19 +212,36 @@ export function ApprovalCard({
           </div>
         </form>
       ) : (
-        <div className="flex flex-wrap gap-2">
-          {offeredChoices(request).map((choice) => (
-            <button
-              key={choice}
-              type="button"
-              disabled={sending}
-              onClick={() => (choice === "DENY" ? setDenying(true) : void answer(choice))}
-              className={CHOICE_CLASS[choice]}
-            >
-              {CHOICE_LABEL[choice]}
-            </button>
-          ))}
-        </div>
+        <>
+          {problem && (
+            <p role="alert" className="m-0 mb-2 text-sm text-danger">
+              {problem}
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {offeredChoices(request).map((choice) => (
+              <button
+                key={choice}
+                type="button"
+                disabled={sending || (choice !== "DENY" && problem !== undefined)}
+                onClick={() => (choice === "DENY" ? setDenying(true) : void answer(choice))}
+                className={CHOICE_CLASS[choice]}
+              >
+                {CHOICE_LABEL[choice]}
+              </button>
+            ))}
+            {editing && onTalk && (
+              <button type="button" disabled={sending} onClick={onTalk} className="hud-button">
+                Talk it over
+              </button>
+            )}
+          </div>
+          {editing && onTalk && (
+            <p className="m-0 mt-2 text-sm text-muted">
+              Talk it over puts this plan aside: ask for ideas or other devices, and the assistant proposes a new plan.
+            </p>
+          )}
+        </>
       )}
       {error && (
         <p role="alert" className="m-0 mt-2 text-sm break-words text-danger">

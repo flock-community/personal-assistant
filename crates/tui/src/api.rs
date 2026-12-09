@@ -370,7 +370,7 @@ mod tests {
             "stats": {"promptTokens": 0, "completionTokens": 0, "window": 0, "tokensPerSecond": 0.0},
             "approval": {"approvalId": "a1", "group": "a1", "sessionId": "s", "connector": "gmail",
                          "tool": "search_messages", "kind": "LOOKUP", "arguments": "{}", "diff": null,
-                         "offered": ["ONCE", "DENY"], "requestedAt": "2026-11-06T13:44:25Z"}}"#;
+                         "editable": false, "offered": ["ONCE", "DENY"], "requestedAt": "2026-11-06T13:44:25Z"}}"#;
         let event = parse_reply_event(frame).unwrap();
         assert_eq!(event.kind, ReplyEventKind::APPROVALNEEDED);
         assert_eq!(event.approval.unwrap().tool, "search_messages");

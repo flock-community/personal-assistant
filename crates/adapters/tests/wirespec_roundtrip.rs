@@ -90,7 +90,8 @@ macro_rules! generated {
 /// The generated type a body of the contract names, such as `Task[]`, made to read and write `wire`.
 fn through(name: &str, wire: &Value) -> Findings {
     generated!(name, wire;
-        approval_answer::ApprovalAnswer, approval_decision::ApprovalDecision, approval_request::ApprovalRequest,
+        approval_answer::ApprovalAnswer, approval_decision::ApprovalDecision, approval_editor::ApprovalEditor,
+        approval_request::ApprovalRequest,
         assistant_message::AssistantMessage, assistant_name::AssistantName, attachment::Attachment,
         audit_export::AuditExport, blocked_call::BlockedCall, calendar::Calendar, disclosure::Disclosure,
         draft_revision::DraftRevision, draft_revision_request::DraftRevisionRequest, erasable_fact::ErasableFact,
@@ -139,6 +140,7 @@ fn every_captured_response_reads_and_writes_back_as_the_backend_sent_it_but_for_
     let clean: &[&str] = &[];
     let table: &[(&str, &[&str])] = &[
         ("ApprovalDecision", clean),
+        ("ApprovalEditor", clean),
         ("ApprovalRequest[]", clean),
         ("AssistantName", clean),
         ("AuditExport", clean),

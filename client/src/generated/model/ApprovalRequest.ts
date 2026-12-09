@@ -18,6 +18,7 @@ export type ApprovalRequest = {
   "kind": ToolKind,
   "arguments": string,
   "diff": string | undefined,
+  "editable": boolean,
   "offered": ApprovalChoice[],
   "requestedAt": Instant,
 }

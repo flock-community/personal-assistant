@@ -50,6 +50,7 @@ impl Connector for WebSearchConnector {
             parameters_schema: r#"{"type":"object","properties":{"query":{"type":"string","description":"Search words, at most 200 characters"},"max_results":{"type":"integer","description":"Number of hits, 1 to 10. Default 5."}},"required":["query"]}"#.into(),
             kind: ToolKind::Lookup,
             choices: vec![ApprovalChoice::Once],
+            editable: false,
         }]
     }
 

@@ -156,10 +156,10 @@ describe("approvals", () => {
       const [a, b] = pendingApprovals(store);
       expect(b!.group).toBe(a!.approvalId);
 
-      answerApproval(store, a!.approvalId, { choice: "ONCE", reason: undefined });
+      answerApproval(store, a!.approvalId, { choice: "ONCE", reason: undefined, arguments: undefined });
       vi.advanceTimersByTime(REPLY_DELAY_MS * 2);
       expect(written).toEqual([]);
-      answerApproval(store, b!.approvalId, { choice: "DENY", reason: undefined });
+      answerApproval(store, b!.approvalId, { choice: "DENY", reason: undefined, arguments: undefined });
       vi.advanceTimersByTime(REPLY_DELAY_MS * 2);
 
       expect(written).toEqual(['create_task {"title":"A"}']);
@@ -184,9 +184,9 @@ describe("approvals", () => {
       expect(sent.status).toBe(200);
       const [request] = pendingApprovals(store);
 
-      expect(answerApproval(store, request!.approvalId, { choice: "ALWAYS", reason: undefined }).status).toBe(400);
-      expect(answerApproval(store, request!.approvalId, { choice: "DENY", reason: "no" })).toMatchObject({ status: 200, body: { status: "DENIED", reason: "no" } });
-      expect(answerApproval(store, request!.approvalId, { choice: "ONCE", reason: undefined })).toMatchObject({ status: 409, body: { status: "DENIED" } });
+      expect(answerApproval(store, request!.approvalId, { choice: "ALWAYS", reason: undefined, arguments: undefined }).status).toBe(400);
+      expect(answerApproval(store, request!.approvalId, { choice: "DENY", reason: "no", arguments: undefined })).toMatchObject({ status: 200, body: { status: "DENIED", reason: "no" } });
+      expect(answerApproval(store, request!.approvalId, { choice: "ONCE", reason: undefined, arguments: undefined })).toMatchObject({ status: 409, body: { status: "DENIED" } });
       expect(pendingApprovals(store)).toEqual([]);
     } finally {
       vi.useRealTimers();

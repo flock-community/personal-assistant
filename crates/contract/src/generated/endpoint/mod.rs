@@ -67,6 +67,7 @@ pub mod get_feature_media;
 pub mod get_rounds;
 pub mod run_round;
 pub mod answer_approval;
+pub mod get_approval_editor;
 pub mod list_pending_approvals;
 pub mod list_standing_approvals;
 pub mod revoke_standing_approval;

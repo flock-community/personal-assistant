@@ -504,7 +504,7 @@ async fn answer_approval(cx: &Cx, Form(form): Form<AnswerForm>) -> Result<SeeOth
     let id = session_id(cx);
     let approval = path_param::<params::Approval>(cx).parse().map(ApprovalId).ok().ok_or_not_found()?;
     let choice = ApprovalChoice::parse(&form.choice).ok_or_not_found()?;
-    inbound(cx).approvals.answer(approval, choice, form.reason).await?;
+    inbound(cx).approvals.answer(approval, choice, form.reason, None).await?;
     Ok(see_other(conversation_url(&id)))
 }
 

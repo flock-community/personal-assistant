@@ -172,6 +172,11 @@ impl ReplyService {
         let _ = self.core.facts_changed.set(hook);
     }
 
+    /// The one place Connector calls leave from, for the Approvals the user answers.
+    pub(crate) fn outbound(&self) -> &OutboundPort {
+        &self.core.outbound
+    }
+
     /// Queues the rest of the turn that ended in the request the user answered (ADR 0020), in the Session's order.
     /// Context Assembly runs again from the stored state, which it reads the same way (ADR 0012).
     pub fn resume(&self, session_id: &SessionId, approval: ApprovalId) {

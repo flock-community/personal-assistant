@@ -1925,6 +1925,27 @@ impl ApprovalStore for InMemoryStore {
         }))
     }
 
+    fn revise(
+        &self,
+        id: ApprovalId,
+        arguments: &str,
+        arguments_hash: &str,
+        diff: Option<&str>,
+    ) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let Some(approval) =
+                s.approvals.iter_mut().find(|a| a.id == id && a.status == ApprovalStatus::Pending)
+            else {
+                return false;
+            };
+            approval.call.arguments = arguments.to_string();
+            approval.arguments_hash = arguments_hash.to_string();
+            approval.diff = diff.map(str::to_string);
+            approval.edited = true;
+            true
+        }))
+    }
+
     fn withdraw_pending(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError> {
         Ok(self.with(|s| {
             let mut withdrawn = Vec::new();
@@ -2888,6 +2909,7 @@ impl StubConnector {
             parameters_schema: schema.into(),
             kind,
             choices: choices.to_vec(),
+            editable: false,
         };
         let all = [ApprovalChoice::Once, ApprovalChoice::Session, ApprovalChoice::Always];
         Self::with_tools(
@@ -2938,6 +2960,21 @@ impl Connector for StubConnector {
 
     fn tools(&self) -> Vec<ConnectorTool> {
         self.tools.clone()
+    }
+
+    /// For an editable tool: the arguments as the diff, and a refusal of arguments that hold a `refuse` key.
+    fn preview(&self, tool: &str, arguments: &str) -> Result<Option<String>, ConnectorError> {
+        if !self.tools.iter().any(|t| t.name == tool && t.editable) {
+            return Ok(None);
+        }
+        if arguments.contains("\"refuse\"") {
+            return Err(ConnectorError("the stub refuses that".into()));
+        }
+        Ok(Some(format!("+ {arguments}")))
+    }
+
+    async fn editor(&self, tool: &str) -> Option<String> {
+        self.tools.iter().any(|t| t.name == tool && t.editable).then(|| r#"{"kind":"stub"}"#.into())
     }
 
     async fn call(&self, tool: &str, arguments: &str) -> Result<String, ConnectorError> {
@@ -3102,6 +3139,7 @@ impl Connector for FakeGmail {
                     .into(),
                 kind: ToolKind::OutwardAct,
                 choices: vec![ApprovalChoice::Once, ApprovalChoice::Session],
+                editable: false,
             })
             .collect()
     }

@@ -591,6 +591,16 @@ pub trait ApprovalStore: Send + Sync {
         at: DateTime<Utc>,
     ) -> Result<bool, StoreError>;
 
+    /// Replaces the arguments of a pending request with the ones the user changed them to (ADR 0078), and marks it
+    /// edited. False when it is no longer pending.
+    fn revise(
+        &self,
+        id: ApprovalId,
+        arguments: &str,
+        arguments_hash: &str,
+        diff: Option<&str>,
+    ) -> Result<bool, StoreError>;
+
     /// Withdraws the pending requests of the Session and returns them. What they hold of earlier calls goes.
     fn withdraw_pending(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError>;
 
@@ -932,6 +942,12 @@ pub trait Connector: Send + Sync {
     /// (ADR 0064), or why the call is refused before the user is asked. Display only. Checked again by `call`.
     fn preview(&self, _tool: &str, _arguments: &str) -> Result<Option<String>, ConnectorError> {
         Ok(None)
+    }
+
+    /// For a tool the user may change in the Approval (ADR 0078): what the client's editor offers to choose from, as
+    /// JSON with a `kind` the client knows, such as the device names of Live's library. None when there is no editor.
+    async fn editor(&self, _tool: &str) -> Option<String> {
+        None
     }
 
     /// Sends one call of `tool` with the JSON `arguments` and returns the text the service answered with.

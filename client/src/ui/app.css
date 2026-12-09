@@ -1423,6 +1423,183 @@ body {
     background: var(--color-muted);
   }
 
+  /* The arguments of a Disclosure, folded: a line of them next to the label, the full JSON when opened. */
+  .disclosure-exact > summary {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .disclosure-exact[open] .disclosure-preview {
+    display: none;
+  }
+
+  /* The plan of a set in Live as it was sent, in its Disclosure: a line per track. */
+  .set-summary {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+
+  /* The plan of a set in Live, for the user to change in the Approval (ADR 0078): a row per track, its devices as chips. */
+  .set-tracks {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    list-style: none;
+  }
+
+  .set-track {
+    padding: 0.5rem 0.625rem;
+    background: color-mix(in oklab, var(--color-page) 60%, transparent);
+    border: 1px solid var(--color-line-soft);
+    border-left: 2px solid var(--color-warn);
+  }
+
+  .set-track-name,
+  .set-tempo,
+  .set-instrument,
+  .set-add-effect {
+    padding: 0.25rem 0.5rem;
+  }
+
+  .set-track-name {
+    flex: 1 1 8rem;
+    min-width: 6rem;
+    font-weight: 600;
+  }
+
+  .set-tempo {
+    width: 6.5rem;
+  }
+
+  .set-instrument,
+  .set-add-effect {
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    cursor: pointer;
+  }
+
+  .set-editor option,
+  .set-editor optgroup {
+    color: var(--color-ink);
+    background: var(--color-panel);
+  }
+
+  .set-arrow {
+    font-family: var(--font-mono);
+    color: var(--color-muted);
+  }
+
+  .device-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 1px 2px 1px 8px;
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    color: var(--color-ink);
+    background: color-mix(in oklab, var(--color-warn) 10%, transparent);
+    border: 1px solid color-mix(in oklab, var(--color-warn) 50%, transparent);
+  }
+
+  .device-chip[data-missing] {
+    color: var(--color-danger);
+    border-style: dashed;
+  }
+
+  .set-move {
+    display: inline-flex;
+  }
+
+  .device-chip-remove,
+  .set-move-button,
+  .set-remove {
+    padding: 0 0.375rem;
+    font-size: 1rem;
+    line-height: 1.25;
+    color: var(--color-muted);
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+
+  .device-chip-remove:enabled:hover,
+  .set-move-button:enabled:hover,
+  .set-remove:enabled:hover {
+    color: var(--color-danger);
+  }
+
+  .device-chip-remove:disabled,
+  .set-move-button:disabled,
+  .set-remove:disabled {
+    cursor: default;
+    opacity: 0.4;
+  }
+
+  /* The settings of a device: each a parameter and its value, as small fields after the device they shape. */
+  .set-settings {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.375rem;
+  }
+
+  .set-device-settings {
+    padding-left: 0.25rem;
+  }
+
+  .set-setting {
+    display: inline-flex;
+    align-items: center;
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    border: 1px solid var(--color-line-soft);
+    background: color-mix(in oklab, var(--color-page) 70%, transparent);
+  }
+
+  .set-param,
+  .set-value {
+    padding: 1px 4px;
+    font: inherit;
+    color: var(--color-muted);
+    background: none;
+    border: none;
+    outline: none;
+  }
+
+  .set-value {
+    color: var(--color-ink);
+    border-left: 1px solid var(--color-line-soft);
+  }
+
+  .set-param:focus,
+  .set-value:focus {
+    background: color-mix(in oklab, var(--color-warn) 12%, transparent);
+  }
+
+  .set-add-setting {
+    padding: 1px 6px;
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+    background: none;
+    border: 1px dashed var(--color-line-soft);
+    cursor: pointer;
+  }
+
+  .set-add-setting:enabled:hover {
+    color: var(--color-ink);
+  }
+
+  .set-missing {
+    font-family: var(--font-mono);
+    font-size: 0.625rem;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-danger);
+  }
+
   /* A failed reply (ADR 0052): a red alert where the reply would have been. It does not dim the transcript. */
   .failed-reply {
     --frame: var(--color-danger);

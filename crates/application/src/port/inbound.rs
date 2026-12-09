@@ -578,6 +578,9 @@ pub trait Consolidation: Send + Sync {
 pub enum AnswerOutcome {
     Unknown,
     NotOffered,
+    /// The user changed the arguments, and the change is refused: the tool does not allow it, or the Connector refuses
+    /// the changed call. Nothing was recorded; the request still waits.
+    Invalid(String),
     /// Recorded: this answer is the one that counts.
     Recorded(PendingApproval),
     /// The request was answered or withdrawn before: the request holds what was recorded.
@@ -587,13 +590,19 @@ pub enum AnswerOutcome {
 /// What the user does with Approvals in the client (ADR 0020).
 #[async_trait]
 pub trait Approvals: Send + Sync {
-    /// Only the first answer counts. An answer continues the turn the request ended.
+    /// Only the first answer counts. An answer continues the turn the request ended. `arguments` is what the user
+    /// changed the request to before allowing it, for a tool that allows that (ADR 0078).
     async fn answer(
         &self,
         id: ApprovalId,
         choice: ApprovalChoice,
         reason: Option<String>,
+        arguments: Option<String>,
     ) -> Result<AnswerOutcome, StoreError>;
+
+    /// What the client's editor for a pending request offers to choose from. None when the request is unknown, no
+    /// longer pending, or its tool has no editor.
+    async fn editor(&self, id: ApprovalId) -> Result<Option<String>, StoreError>;
 
     /// The requests waiting for an answer, oldest first.
     async fn pending(&self) -> Result<Vec<PendingApproval>, StoreError>;
