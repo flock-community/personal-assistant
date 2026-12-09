@@ -62,10 +62,12 @@ export function EraseView({
 
   const selected = chosen(state);
   return (
-    <article aria-label="Erase" className="page hud-frame text-ink">
-      <p aria-hidden="true" className="hud-label page-kicker">
-        Erase <span className="text-accent">//</span> destroy what you said
-      </p>
+    <article aria-labelledby="view-title-erase" className="page text-ink">
+      <div className="view-head">
+        <h2 id="view-title-erase" className="page-heading">
+          Erase Facts
+        </h2>
+      </div>
       <form aria-label="Find Facts to erase" onSubmit={onSubmit} className="mb-4 flex flex-wrap items-end gap-2">
         <label htmlFor={fieldId} className="w-full text-sm text-muted">
           What should be gone? Say it in your own words, for example “what I said about Mary”.

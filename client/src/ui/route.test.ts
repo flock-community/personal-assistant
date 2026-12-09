@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkHref, mailHref, mailSearchHref, pageHref, parseRoute, taskHref } from "./route";
+import { linkHref, mailHref, mailSearchHref, pageHref, parseRoute, ROUTED_VIEWS, taskHref, viewHref } from "./route";
 
 describe("the address of a mail or a task", () => {
   it("reads a mail and a task route from the hash", () => {
@@ -8,7 +8,7 @@ describe("the address of a mail or a task", () => {
   });
 
   it("reads nothing from any other hash, or from a route without an id", () => {
-    for (const hash of ["", "#", "#/mail", "#/mail/", "#/tasks/", "#/people/x", "#/mail/a/b", "#/mail/%E0%A4%A"]) {
+    for (const hash of ["", "#", "#/mail/", "#/tasks/", "#/people/x", "#/mail/a/b", "#/mail/%E0%A4%A"]) {
       expect(parseRoute(hash)).toBeUndefined();
     }
   });
@@ -55,6 +55,18 @@ describe("the address of a mail or a task", () => {
       "#/notebook/%E0%A4%A",
       "#/notebook?q=a",
     ]) {
+      expect(parseRoute(hash), hash).toBeUndefined();
+    }
+  });
+
+  it("reads a view by its name alone, and writes it back the same way", () => {
+    expect(parseRoute("#/tasks")).toEqual({ view: "tasks" });
+    expect(parseRoute("#/privacy")).toEqual({ view: "privacy" });
+    expect(parseRoute("#/mail")).toEqual({ view: "mail" });
+    expect(parseRoute("#/notebook")).toEqual({ view: "notebook" });
+    expect(parseRoute("#/erase")).toEqual({ view: "erase" });
+    for (const view of ROUTED_VIEWS) expect(parseRoute(viewHref(view)), view).toEqual({ view });
+    for (const hash of ["#/tasks/", "#/calendar/", "#/settings/x", "#/erase/", "#/Mail", "#/Tasks", "tasks", "/tasks"]) {
       expect(parseRoute(hash), hash).toBeUndefined();
     }
   });

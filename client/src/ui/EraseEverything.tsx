@@ -64,7 +64,7 @@ export function EraseEverything({
   }
 
   return (
-    <section aria-label="Erase everything" className="danger-zone mt-8">
+    <section aria-label="Erase everything" className="page danger-page">
       <h2 className="page-heading">Erase everything</h2>
       <p className="m-0 mb-3 text-sm text-muted">
         Destroys all you told the assistant and all it worked out from it. It cannot be undone, and it does not reach an
@@ -88,7 +88,7 @@ export function EraseEverything({
           <ul aria-label="Kept" className="m-0 list-disc pl-5">
             <li>The Connectors, such as Gmail and the calendar, and their credentials</li>
             <li>The tools you always allow</li>
-            <li>The Harness Settings, the Modes, the Vault and the assistant’s name</li>
+            <li>Your settings, the Modes, the Vault and the assistant’s name</li>
             <li>Your own notes, in the Vault and in the Notebook folder</li>
             <li>The notes the assistant wrote in the Vault, unless you tick the box below</li>
           </ul>

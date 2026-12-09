@@ -9,17 +9,17 @@ function render(markdown: string, mailQuery?: string): string {
 }
 
 describe("NotebookPages", () => {
-  it("shows the backend's mail search under the heading of a Thread page, opening in place", () => {
+  it("shows the backend's mail search after the text of a Thread page, opening in place", () => {
     const html = render("## Move\n\nYou move in May.", '"Move"');
 
     expect(html).toContain('<a href="#/mail?q=%22Move%22" class="hud-link">Search mail for Move</a>');
     expect(html).toContain('<section data-kind="thread"');
     expect(html.indexOf("Search mail")).toBeGreaterThan(html.indexOf("<h2"));
-    expect(html.indexOf("Search mail")).toBeLessThan(html.indexOf("You move in May."));
+    expect(html.indexOf("Search mail")).toBeGreaterThan(html.indexOf("You move in May."));
   });
 
-  it("puts the link first on a page without a heading, and shows none without a mail search", () => {
-    expect(render("You move in May.", '"Move"').indexOf("Search mail")).toBeLessThan(
+  it("puts the link after the text on a page without a heading too, and shows none without a mail search", () => {
+    expect(render("You move in May.", '"Move"').indexOf("Search mail")).toBeGreaterThan(
       render("You move in May.", '"Move"').indexOf("You move"),
     );
     expect(render("## Move\n\nYou move in May.")).not.toContain("Search mail");

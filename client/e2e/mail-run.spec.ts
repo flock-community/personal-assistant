@@ -6,7 +6,7 @@ async function openRunView(page: Page) {
   await page.goto("/");
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Mail/ }).click();
   const mail = page.getByRole("region", { name: "Mail" });
-  await mail.getByRole("button", { name: "Inbox run" }).first().click();
+  await mail.getByRole("tab", { name: "Inbox run" }).first().click();
   return mail.getByRole("region", { name: "Inbox run" });
 }
 
@@ -98,6 +98,25 @@ test("keys move between open rows, Archive asks first and offers Undo in a toast
   await toast.getByRole("button", { name: "Undo" }).click();
   await spam.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
   await expect(spam).not.toContainText("Archived");
+});
+
+test("G, then S, opens Settings and is not the run's Skip", async ({ page }) => {
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  await expect(rows.getByRole("listitem")).toHaveCount(4);
+  await page.keyboard.press("j");
+  await page.keyboard.press("j");
+  await expect(rows.locator("[aria-current=true]")).toContainText("Book club");
+
+  await page.keyboard.press("g");
+  await page.keyboard.press("s");
+  await expect(page.getByRole("article", { name: "Settings" })).toBeVisible();
+
+  const again = await openRunView(page);
+  await expect(again.getByRole("list", { name: "Inbox run mails" }).getByRole("listitem").filter({ hasText: "Book club" })).not.toContainText(
+    "Skipped",
+  );
 });
 
 test("a row opened with the mouse is the row the keys act on", async ({ page }) => {
@@ -237,8 +256,8 @@ test("the Undo toast of an Archive in the reading pane is gone when the Run view
   await expect(run.getByRole("status").filter({ hasText: "Archived." })).toBeVisible();
 
   const mail = page.getByRole("region", { name: "Mail" });
-  await mail.getByRole("button", { name: "Inbox", exact: true }).first().click();
-  await mail.getByRole("button", { name: "Inbox run" }).first().click();
+  await mail.getByRole("tab", { name: "Inbox", exact: true }).first().click();
+  await mail.getByRole("tab", { name: "Inbox run" }).first().click();
 
   await expect(mail.getByRole("region", { name: "Inbox run" })).toBeVisible();
   await expect(mail.getByRole("status").filter({ hasText: "Archived." })).toHaveCount(0);
@@ -314,7 +333,7 @@ test("a report read that was sent before Run now does not replace the report of 
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Mail/ }).click();
   const mail = page.getByRole("region", { name: "Mail" });
   await answerNextLate(page, "**/mail/runs/latest", 1500, 2); // the reads of the Run view on mount (two in dev) find no run and answer late
-  await mail.getByRole("button", { name: "Inbox run" }).first().click();
+  await mail.getByRole("tab", { name: "Inbox run" }).first().click();
   const run = mail.getByRole("region", { name: "Inbox run" });
   await run.getByRole("button", { name: "Run now" }).click();
   const rows = run.getByRole("list", { name: "Inbox run mails" });
@@ -338,7 +357,7 @@ test("a refused Run now does not hide the report the first read brought, even wh
       ? route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ code: "mail-run-running" }) })
       : route.continue(),
   );
-  await mail.getByRole("button", { name: "Inbox run" }).first().click();
+  await mail.getByRole("tab", { name: "Inbox run" }).first().click();
   const view = mail.getByRole("region", { name: "Inbox run" });
   await view.getByRole("button", { name: "Run now" }).click();
   await expect(view.getByRole("alert")).toContainText("A run is going");

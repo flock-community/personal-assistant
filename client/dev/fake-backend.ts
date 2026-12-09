@@ -729,25 +729,25 @@ function beforeBatch(messages: SendMessages["messages"]): string {
 // The fake backend extracts no Facts and has no Threads, so its Audit Export is the index and one page per Session.
 export function auditPages(store: Store): AuditPage[] {
   const sessions = [...store.sessions.values()];
-  const title = (session: StoredSession) =>
+  const pageTitle = (session: StoredSession) =>
     `Session ${session.openedAt.slice(0, 10)} ${session.sessionId}`;
   const index = [
     "# Index",
-    `## Sessions (${sessions.length})`,
+    `## Sessions · ${sessions.length}`,
     sessions
       .map(
         (session) =>
-          `- [[${title(session)}]] · No thread · Messages: ${session.messages.length}`,
+          `- [[${pageTitle(session)}|${title(session) ?? "Session"}]] · ${new Date(session.openedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })} · ${session.messages.length} message${session.messages.length === 1 ? "" : "s"}${session.closedAt ? "" : " · *open*"}`,
       )
       .join("\n"),
   ];
   return [
     { path: "Index.md", title: "Index", markdown: index.join("\n\n") },
     ...sessions.map((session) => ({
-      path: `Sessions/${title(session)}.md`,
-      title: title(session),
+      path: `Sessions/${pageTitle(session)}.md`,
+      title: pageTitle(session),
       markdown: [
-        `# ${title(session)}`,
+        `# ${pageTitle(session)}`,
         ...session.messages.map(
           (message) =>
             `## ${message.role === "USER" ? "User" : "Assistant"} · ${message.messageId.slice(0, 8)}\n\n> ${message.text}`,

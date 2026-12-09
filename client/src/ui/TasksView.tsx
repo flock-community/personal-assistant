@@ -17,6 +17,8 @@ import { CSS } from "@dnd-kit/utilities";
 import type { Project, Subtask, Task, TaskBase } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { Icon } from "./Icon";
+import { LoadingRows } from "./LoadingRows";
+import { SegmentedTabs, tabId } from "./SegmentedTabs";
 import { mailHref } from "./route";
 import { answerIsStale, close, completedNotice, completedWith, deleteSubtaskQuestion, deleteTaskQuestion, subtasksBelow, withoutDeleted, failed, globalMove, initialTasksState, linkTarget, replaced, replacedSubtask, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, changeable, mayRefetch, moveTo, notSent, open, nameOf, noticeNote, origin, replacedNote, shownProjects, showTab, overdue, subtasksOf, tasksOf, today, unsentTo, visible, withSubtasksOf, type ExtensionNames, type TasksState, type TasksTab } from "./tasks";
 
@@ -339,14 +341,16 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                   <DraftForm label={`Edit ${subtask.title}`} busy={busy} initial={subtask} dated dueLocked={subtask.repeats && subtask.linked ? nameOf(subtask.linked, names) : undefined} onSubmit={(draft) => editSubtask(subtask.subtaskId, draft)} onClose={() => setEditing(undefined)} />
                 ) : (
                   <>
-                    <input
-                      type="checkbox"
-                      aria-label={`Mark ${subtask.title} done`}
-                      checked={subtask.done}
-                      disabled={busy}
-                      onChange={(event) => void setSubtaskDone(subtask.subtaskId, event.target.checked)}
-                      className="task-done"
-                    />
+                    <label className="task-done-hit">
+                      <input
+                        type="checkbox"
+                        aria-label={`Mark ${subtask.title} done`}
+                        checked={subtask.done}
+                        disabled={busy}
+                        onChange={(event) => void setSubtaskDone(subtask.subtaskId, event.target.checked)}
+                        className="task-done"
+                      />
+                    </label>
                     <Entry title={subtask.done ? <s className="text-muted">{subtask.title}</s> : subtask.title} description={subtask.description}>
                       <Origin of={subtask} names={names} repeats={subtask.repeats} pending={subtask.pending ? (subtask.linked ? nameOf(subtask.linked, names) : unsentTo(task, projects ?? [], names)) : undefined} />
                       <ReplacedNote item={subtask} names={names} busy={busy} onDismiss={() => void dismissSubtask(subtask.subtaskId)} />
@@ -389,16 +393,17 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     }
     return (
       <>
-        <input
-          type="checkbox"
-          aria-label={`Mark ${task.title} done`}
-          checked={task.done}
-          disabled={busy}
-          onChange={(event) => void setDone(task, event.target.checked)}
-          onPointerDown={keepFromRow}
-          onKeyDown={(event) => event.stopPropagation()}
-          className="task-done"
-        />
+        <label className="task-done-hit" onPointerDown={keepFromRow}>
+          <input
+            type="checkbox"
+            aria-label={`Mark ${task.title} done`}
+            checked={task.done}
+            disabled={busy}
+            onChange={(event) => void setDone(task, event.target.checked)}
+            onKeyDown={(event) => event.stopPropagation()}
+            className="task-done"
+          />
+        </label>
         <Entry
           title={
             <span data-task-id={task.taskId} tabIndex={-1} aria-current={task.taskId === openId || undefined} className="task-linked">
@@ -463,7 +468,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   if (opened?.archived) {
     const own = tasksOf(archivedTasks ?? [], opened.projectId);
     return (
-      <article aria-label={`Project ${opened.title}`} className="page hud-frame text-ink">
+      <article aria-label={`Project ${opened.title}`} className="page text-ink">
         <p className="m-0 mb-4 flex items-center gap-2">
           <button type="button" onClick={backToProjects} className="hud-button">
             <Icon name="chevron" className="h-4 w-4 rotate-90" />
@@ -473,17 +478,21 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
             Bring back
           </button>
         </p>
-        <h2 className="page-heading break-words">{opened.title}</h2>
+        <div className="view-head">
+          <h2 id="view-title-tasks" className="page-heading break-words">
+            {opened.title}
+          </h2>
+        </div>
         {opened.description && <p className="m-0 mb-5 break-words whitespace-pre-wrap text-muted">{opened.description}</p>}
         {problem}
-        <p className="hud-label m-0 mb-3">Archived: bring it back to change it.</p>
+        <p className="m-0 mb-3 text-sm text-muted">Archived: bring it back to change it.</p>
         <section aria-label="Archived backlog">
-          {own.length === 0 && <p className="m-0 text-muted">No tasks.</p>}
+          {own.length === 0 && <p className="m-0 text-muted">This project had no tasks when it was archived.</p>}
           <ul aria-label="Archived tasks" className="m-0 list-none space-y-2 p-0">
             {own.map((task) => (
               <li key={task.taskId} className="record">
                 <Entry title={task.done ? <s className="text-muted">{task.title}</s> : task.title} description={task.description}>
-                  {task.due && <p className="hud-label m-0 mt-1">Due {task.due}</p>}
+                  {task.due && <p className="m-0 mt-1 text-xs text-muted">Due {task.due}</p>}
                   <ul aria-label={`Subtasks of ${task.title}`} className="m-0 mt-2 list-none space-y-1 p-0 text-sm">
                     {subtasksOf(state.subtasks ?? [], task.taskId).map((subtask) => (
                       <li key={subtask.subtaskId}>{subtask.done ? <s className="text-muted">{subtask.title}</s> : subtask.title}</li>
@@ -502,24 +511,32 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     const own = tasks && tasksOf(tasks, opened.projectId);
     const shown = own && visible(own, showDone);
     return (
-      <article aria-label={`Project ${opened.title}`} className="page hud-frame text-ink">
+      <article aria-label={`Project ${opened.title}`} className="page text-ink">
         <p className="m-0 mb-4">
           <button type="button" onClick={backToProjects} className="hud-button">
             <Icon name="chevron" className="h-4 w-4 rotate-90" />
             Projects
           </button>
         </p>
-        <h2 className="page-heading break-words">{opened.title}</h2>
+        <div className="view-head">
+          <h2 id="view-title-tasks" className="page-heading break-words">
+            {opened.title}
+          </h2>
+          {own !== undefined && own.length > 0 && <NewButton noun="task" drafting={drafting} onDraft={() => setDrafting(true)} />}
+        </div>
         {opened.description && <p className="m-0 mb-5 break-words whitespace-pre-wrap text-muted">{opened.description}</p>}
         {problem}
         <section aria-label="Backlog">
-          <ListHeader label="Backlog" count={own?.length} noun="task" drafting={drafting} onDraft={() => setDrafting(true)} />
+          <ListHeader label="Backlog" count={own?.length} />
           <DoneToggle tasks={own} showDone={showDone} onToggle={() => setShowDone((current) => !current)} />
           {drafting && (
             <DraftForm label="New task" busy={busy} dated onSubmit={(draft) => addTask({ ...draft, projectId: opened.projectId })} onClose={() => setDrafting(false)} />
           )}
-          {own !== undefined && own.length === 0 && !drafting && <p className="m-0 text-muted">No tasks yet.</p>}
-          {own !== undefined && own.length > 0 && shown?.length === 0 && <p className="m-0 text-muted">All done.</p>}
+          {own === undefined && !state.problem && <TaskSkeleton />}
+          {own !== undefined && own.length === 0 && !drafting && (
+            <EmptyList sentence="No tasks yet. Add the first one with New task." noun="task" onDraft={() => setDrafting(true)} />
+          )}
+          {own !== undefined && own.length > 0 && shown?.length === 0 && <p className="m-0 text-muted">All done. Show done to see them again.</p>}
           {tasks !== undefined && shown !== undefined && shown.length > 0 && (
             <RankedList
               label="Tasks by priority"
@@ -541,17 +558,25 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   }
 
   return (
-    <article aria-label="Tasks" onClickCapture={gone ? () => setPassed(openId) : undefined} className="page hud-frame text-ink">
-      <p aria-hidden="true" className="hud-label page-kicker">
-        Tasks <span className="text-accent">//</span> {state.tab === "all" ? "every task by priority" : "projects by priority"}
-      </p>
-      <div role="group" aria-label="Show" className="mb-4 flex gap-2">
-        <button type="button" aria-pressed={state.tab === "projects"} onClick={() => switchTab("projects")} className="mail-chip">
-          Projects
-        </button>
-        <button type="button" aria-pressed={state.tab === "all"} onClick={() => switchTab("all")} className="mail-chip">
-          All tasks
-        </button>
+    <article aria-labelledby="view-title-tasks" onClickCapture={gone ? () => setPassed(openId) : undefined} className="page text-ink">
+      <div className="view-head">
+        <h2 id="view-title-tasks" className="page-heading page-heading-repeat">
+          Tasks
+        </h2>
+        <SegmentedTabs
+          label="Show"
+          tabs={[
+            { id: "projects", label: "Projects" },
+            { id: "all", label: "All tasks" },
+          ]}
+          selected={state.tab}
+          onSelect={switchTab}
+          panelId="tasks-tab-panel"
+          idPrefix="tasks"
+        />
+        {state.tab === "all"
+          ? tasks !== undefined && tasks.length > 0 && <NewButton noun="task" drafting={drafting} onDraft={() => setDrafting(true)} className="ml-auto" />
+          : projects !== undefined && projects.length > 0 && <NewButton noun="project" drafting={drafting} onDraft={() => setDrafting(true)} className="ml-auto" />}
       </div>
       {problem}
       {gone && (
@@ -559,13 +584,17 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
           That task no longer exists.
         </p>
       )}
+      <div id="tasks-tab-panel" role="tabpanel" aria-labelledby={tabId("tasks", state.tab)}>
       {state.tab === "all" ? (
         <section aria-label="All tasks">
-          <ListHeader label="All tasks" count={tasks?.length} noun="task" drafting={drafting} onDraft={() => setDrafting(true)} />
+          <ListHeader label="All tasks" count={tasks?.length} />
           <DoneToggle tasks={tasks} showDone={showDone} onToggle={() => setShowDone((current) => !current)} />
           {drafting && <DraftForm label="New task" busy={busy} projects={shownProjects(projects ?? [], false)} dated onSubmit={addTask} onClose={() => setDrafting(false)} />}
-          {tasks !== undefined && tasks.length === 0 && !drafting && <p className="m-0 text-muted">No tasks yet.</p>}
-          {tasks !== undefined && tasks.length > 0 && shownAll?.length === 0 && <p className="m-0 text-muted">All done.</p>}
+          {tasks === undefined && !state.problem && <TaskSkeleton />}
+          {tasks !== undefined && tasks.length === 0 && !drafting && (
+            <EmptyList sentence="No tasks yet. Add one with New task, or ask the assistant to turn a mail into a Task." noun="task" onDraft={() => setDrafting(true)} />
+          )}
+          {tasks !== undefined && tasks.length > 0 && shownAll?.length === 0 && <p className="m-0 text-muted">All done. Show done to see them again.</p>}
           {tasks !== undefined && shownAll !== undefined && shownAll.length > 0 && (
             <RankedList
               label="All tasks by priority"
@@ -584,10 +613,13 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
         </section>
       ) : (
         <section aria-label="Projects">
-          <ListHeader label="Projects" count={shownInList?.length} noun="project" drafting={drafting} onDraft={() => setDrafting(true)} />
+          <ListHeader label="Projects" count={shownInList?.length} />
           <ArchivedToggle count={archivedCount} showArchived={showArchived} onToggle={() => setShowArchived((current) => !current)} />
           {drafting && <DraftForm label="New project" busy={busy} onSubmit={addProject} onClose={() => setDrafting(false)} />}
-          {projects !== undefined && projects.length === 0 && !drafting && <p className="m-0 text-muted">No projects yet.</p>}
+          {projects === undefined && !state.problem && <TaskSkeleton />}
+          {projects !== undefined && projects.length === 0 && !drafting && (
+            <EmptyList sentence="No projects yet. Create one, or ask the assistant to turn a mail into a Task." noun="project" onDraft={() => setDrafting(true)} />
+          )}
           {projects !== undefined && shownInList !== undefined && shownInList.length > 0 && (
             <RankedList
               label="Projects by priority"
@@ -653,7 +685,27 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
           )}
         </section>
       )}
+      </div>
     </article>
+  );
+}
+
+/** The shape of the ranked rows while the lists load. */
+function TaskSkeleton() {
+  return (
+    <LoadingRows
+      label="Loading the Tasks."
+      className="flex flex-col gap-2"
+      row={
+        <div className="record ranked-row">
+          <span className="skeleton h-5 w-5 flex-none" />
+          <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <span className="skeleton h-4 w-1/2" />
+            <span className="skeleton h-3 w-1/3" />
+          </span>
+        </div>
+      }
+    />
   );
 }
 
@@ -661,12 +713,32 @@ function countOf(count: number, noun: string) {
   return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }
 
-function ListHeader({ label, count, noun, drafting, onDraft }: { label: string; count?: number; noun: string; drafting: boolean; onDraft: () => void }) {
+/** A list's label and count, under the page title. */
+function ListHeader({ label, count }: { label: string; count?: number }) {
   return (
-    <div className="mb-3 flex items-center gap-3">
-      <h2 className="hud-label m-0 text-accent">{label}</h2>
-      {count !== undefined && <span className="hud-label">{countOf(count, noun)}</span>}
-      <button type="button" onClick={onDraft} disabled={drafting} className="hud-button ml-auto">
+    <h3 className="hud-label m-0 mb-3 whitespace-nowrap">
+      {label}
+      {count !== undefined && <span className="text-muted"> · {count}</span>}
+    </h3>
+  );
+}
+
+/** The page's primary action, beside its title. */
+function NewButton({ noun, drafting, onDraft, className = "" }: { noun: string; drafting: boolean; onDraft: () => void; className?: string }) {
+  return (
+    <button type="button" onClick={onDraft} disabled={drafting} className={`hud-button hud-button-quiet min-h-9 text-sm ${className}`}>
+      <Icon name="plus" />
+      New {noun}
+    </button>
+  );
+}
+
+/** An empty list: what it holds, and the action that fills it (the title row leaves it out while the list is empty). */
+function EmptyList({ sentence, noun, onDraft }: { sentence: string; noun: string; onDraft: () => void }) {
+  return (
+    <div className="empty-list flex min-h-[min(18rem,40vh)] flex-col items-center justify-center gap-3 text-center">
+      <p className="m-0 text-muted">{sentence}</p>
+      <button type="button" onClick={onDraft} className="hud-button">
         <Icon name="plus" />
         New {noun}
       </button>
@@ -824,7 +896,7 @@ function RankedList<T>({
       }}
     >
       <SortableContext items={ids} strategy={verticalListSortingStrategy} disabled={disabled}>
-        <ol aria-label={label} className="m-0 list-none space-y-2 p-0">
+        <ol aria-label={label} className="m-0 list-none p-0">
           {items.map((item) => (
             <RankedRow key={idOf(item)} id={idOf(item)} title={titleOf(item)}>
               {render(item)}

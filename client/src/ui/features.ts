@@ -17,7 +17,7 @@ export function stateWord(view: FeatureView): string {
   if (view.waitsForRestart)
     return view.on ? "On at next start" : "Off at next start";
   if (view.on && view.waitingFor.length > 0)
-    return `Waiting for ${view.waitingFor.join(", ")}`;
+    return `On · waits for ${view.waitingFor.join(", ")}`;
   if (view.on && view.crosses && !view.confirmed)
     return "Waits for your confirmation";
   return view.on ? "On" : "Off";

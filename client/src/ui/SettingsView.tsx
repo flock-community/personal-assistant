@@ -8,6 +8,8 @@ import {
 import type { HarnessValues, HarnessView, ModelList } from "../capture/port";
 import { ModelControl } from "./ModelControl";
 import type { Outcome } from "./EraseView";
+import { InfoNote } from "./InfoDot";
+import { LoadingRows } from "./LoadingRows";
 import { NameControl } from "./NameControl";
 import {
   SECTIONS,
@@ -48,15 +50,9 @@ function changedAdvanced(view: HarnessView): Field[] {
   );
 }
 
-/** A badge that says when a saved value takes effect. */
-function Applies({ atRestart }: { atRestart: boolean }) {
-  return (
-    <span
-      className={`settings-badge ${atRestart ? "settings-badge-restart" : ""}`}
-    >
-      {atRestart ? "Restart" : "Live"}
-    </span>
-  );
+/** The badge on a setting that takes effect only when the backend restarts; the others apply from the next reply. */
+function Restart() {
+  return <span className="settings-badge settings-badge-restart">Restart</span>;
 }
 
 function FieldRow({
@@ -90,7 +86,7 @@ function FieldRow({
         <label htmlFor={id} className="text-ink">
           {field.label}
         </label>
-        <Applies atRestart={atRestart} />
+        {atRestart && <Restart />}
         {overridden && (
           <span className="settings-badge settings-badge-changed">Changed</span>
         )}
@@ -126,7 +122,7 @@ function FieldRow({
               aria-invalid={problem ? true : undefined}
               aria-describedby={described}
               onChange={(event) => onChange(field.key, event.target.value)}
-              className="hud-input min-w-0 flex-1 font-mono text-sm"
+              className={`hud-input min-w-0 flex-1 text-sm ${field.kind === "text" ? "" : "font-mono"}`}
             />
             {field.unit && (
               <span className="font-mono text-xs text-muted">{field.unit}</span>
@@ -136,6 +132,7 @@ function FieldRow({
       </div>
       <div className="settings-notes text-xs text-muted">
         {field.hint && <span id={hintId}>{field.hint} </span>}
+        {field.info && <InfoNote label={`More on ${field.label}`} text={field.info} />}
         {overridden && (
           <span>
             Default {formatValue(fallback)}.{" "}
@@ -184,12 +181,19 @@ export interface ModelActions {
 function ModelSection({ models, onList, onSwitch }: ModelActions) {
   return (
     <section aria-label="Model" className="settings-section">
-      <h2 className="page-heading">Model</h2>
+      <h3 className="hud-label m-0 mb-2 text-accent">Model</h3>
       <p className="m-0 mb-2 text-sm text-muted">
-        <Applies atRestart={false} /> The chat model the model server serves. It applies from the next reply and
-        holds until the backend restarts.
+        Model used for replies. It applies from the next reply and holds until the
+        assistant restarts.
       </p>
-      <ModelControl models={models} onList={onList} onSwitch={onSwitch} />
+      <div className="settings-row">
+        <div className="settings-label">
+          <span className="text-ink">Reply model</span>
+        </div>
+        <div className="settings-control">
+          <ModelControl models={models} onList={onList} onSwitch={onSwitch} />
+        </div>
+      </div>
     </section>
   );
 }
@@ -237,6 +241,11 @@ export function SettingsView({
   const [status, setStatus] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
+  useEffect(() => {
+    if (!confirmingReset) return;
+    const timer = setTimeout(() => setConfirmingReset(false), 4000);
+    return () => clearTimeout(timer);
+  }, [confirmingReset]);
   const [advancedOpen, setAdvancedOpen] = useState(() =>
     view ? changedAdvanced(view).length > 0 : false,
   );
@@ -269,26 +278,43 @@ export function SettingsView({
     if (advancedProblems > 0) setAdvancedOpen(true);
   }, [advancedProblems]);
 
+  const title = (
+    <div className="view-head">
+      <h2 id="view-title-settings" className="page-heading page-heading-repeat">
+        Settings
+      </h2>
+    </div>
+  );
+
   if (!shown) {
     return (
-      <article aria-label="Settings" className="page hud-frame text-ink">
-        <p aria-hidden="true" className="hud-label page-kicker">
-          Settings <span className="text-accent">//</span> harness
-        </p>
+      <article aria-labelledby="view-title-settings" className="page text-ink">
+        {title}
         {phone}
-        {model && <ModelSection {...model} />}
-        <p
-          role={loadError ? "alert" : "status"}
-          className={`m-0 ${loadError ? "text-danger" : "text-muted"}`}
-        >
-          {loadError ?? "Loading settings."}
-        </p>
+        {/* Keyed as in the loaded page, so an open model list stays open when the settings arrive. */}
+        {model && <ModelSection key="model" {...model} />}
+        {loadError ? (
+          <p role="alert" className="m-0 text-danger">
+            {loadError}
+          </p>
+        ) : (
+          <LoadingRows
+            label="Loading settings."
+            row={
+              <div className="settings-row">
+                <span className="skeleton h-4 w-2/5" />
+                <span className="skeleton h-6 w-11" />
+              </div>
+            }
+          />
+        )}
       </article>
     );
   }
 
   const changed = Object.keys(values).length;
   const invalid = Object.keys(problems).length > 0;
+  const dirty = changed > 0 || invalid;
   const advancedChanged = advancedFields.filter((field) =>
     shown.overridden.includes(field.key),
   ).length;
@@ -343,7 +369,7 @@ export function SettingsView({
       landed(
         outcome.value,
         restart
-          ? "Saved. Live settings apply from the next reply; the others when the backend restarts."
+          ? "Saved. They apply from the next reply; those marked Restart when the backend restarts."
           : "Saved. They apply from the next reply.",
       );
     } else {
@@ -362,36 +388,52 @@ export function SettingsView({
     else setRefused({ text: outcome.problem });
   }
 
+  /* Two steps in one button: the first press arms it for 4 seconds, the second removes every saved value. */
+  const resetButton = (
+    <button
+      type="button"
+      disabled={shown.overridden.length === 0 || busy}
+      onClick={() => (confirmingReset ? void reset() : setConfirmingReset(true))}
+      onBlur={() => setConfirmingReset(false)}
+      className={confirmingReset ? "hud-button hud-button-warn-solid" : "hud-button hud-button-warn"}
+    >
+      {confirmingReset ? "Reset? Confirm" : "Reset to defaults"}
+    </button>
+  );
+
   return (
-    <article aria-label="Settings" className="page hud-frame text-ink">
-      <p aria-hidden="true" className="hud-label page-kicker">
-        Settings <span className="text-accent">//</span> harness
-      </p>
+    <article aria-labelledby="view-title-settings" className="page text-ink">
+      {title}
       {phone}
-      <p className="m-0 mb-4 text-sm text-muted">
-        Saved values lie over config.toml and its environment overrides.{" "}
-        <Applies atRestart={false} /> applies from the next reply;{" "}
-        <Applies atRestart /> applies when the backend restarts.
-      </p>
+      {/* Not a flex row: the (i) follows "Restart." and wraps with the sentence. */}
+      <div className="settings-intro mb-6 text-sm text-muted">
+        Changes apply from the next reply, except those marked <Restart />.{" "}
+        <InfoNote
+          label="Where saved values go"
+          text="Saved values lie over config.toml and its environment overrides."
+        />
+      </div>
       {onRenameAssistant && (
         <section aria-label="Assistant" className="settings-section">
-          <h2 className="page-heading">Assistant</h2>
+          <h3 className="hud-label m-0 mb-2 text-accent">Assistant</h3>
           <p className="m-0 mb-2 text-sm text-muted">
-            <Applies atRestart={false} /> Saved on its own, at once. You can
-            also ask the assistant in a Session.
+            Saved immediately. You can also ask the assistant in a Session.
           </p>
           <NameControl onRename={onRenameAssistant} />
         </section>
       )}
-      {model && <ModelSection {...model} />}
+      {model && <ModelSection key="model" {...model} />}
       <form
         onSubmit={(event) => void save(event)}
-        aria-label="Harness Settings"
+        aria-label="Settings"
+        aria-busy={busy || undefined}
         noValidate
       >
         {essentials.map(({ section, fields }) => (
           <fieldset key={section.id} className="settings-section">
-            <legend className="page-heading">{section.title}</legend>
+            <legend className="hud-label mb-2 p-0 text-accent">
+              {section.title}
+            </legend>
             {section.hint && (
               <p className="m-0 mb-2 text-sm text-muted">{section.hint}</p>
             )}
@@ -436,61 +478,44 @@ export function SettingsView({
             {refused.text}
           </p>
         )}
-        <div className="settings-actions">
-          <button
-            type="submit"
-            disabled={changed === 0 || invalid || busy}
-            className="hud-button hud-button-primary"
-          >
-            {changed > 1 ? `Save ${changed} changes` : "Save"}
-          </button>
-          <button
-            type="button"
-            disabled={changed === 0 && !invalid}
-            onClick={() => {
-              setDraft(draftOf(shown.settings));
-              setRefused(undefined);
-            }}
-            className="hud-button"
-          >
-            Discard changes
-          </button>
-          {confirmingReset ? (
-            <span
-              role="group"
-              aria-label="Confirm reset"
-              className="flex flex-wrap items-center gap-2"
-            >
-              <span className="text-sm">Remove every saved value?</span>
+        {/* The bar shows only while there is something to save or say; reset() sets busy before its status, so the live region is in place first. */}
+        {!(dirty || busy || status) && <div className="mt-2">{resetButton}</div>}
+        {(dirty || busy || status) && (
+          <div className="settings-actions">
+            {(dirty || busy) && (
               <button
-                type="button"
-                onClick={() => void reset()}
-                className="hud-button hud-button-warn"
+                type="submit"
+                disabled={changed === 0 || invalid || busy}
+                className="hud-button hud-button-primary"
               >
-                Reset all
+                {busy && <span aria-hidden="true" className="progress-edge" />}
+                {changed > 1 ? `Save ${changed} changes` : "Save"}
               </button>
+            )}
+            {dirty && (
               <button
                 type="button"
-                onClick={() => setConfirmingReset(false)}
+                onClick={() => {
+                  setDraft(draftOf(shown.settings));
+                  setRefused(undefined);
+                }}
                 className="hud-button"
               >
-                Cancel
+                Discard changes
               </button>
+            )}
+            {changed > 0 && !busy && <span className="text-sm text-muted">Unsaved changes</span>}
+            <span role="status" className="text-sm">
+              {status && (
+                <span key={status} className="status-ok">
+                  {status}
+                </span>
+              )}
             </span>
-          ) : (
-            <button
-              type="button"
-              disabled={shown.overridden.length === 0 || busy}
-              onClick={() => setConfirmingReset(true)}
-              className="hud-button hud-button-warn"
-            >
-              Reset to defaults
-            </button>
-          )}
-          <span role="status" className="text-sm text-muted">
-            {status}
-          </span>
-        </div>
+            {/* Apart from Save, so the button that removes every saved value is not hit by mistake. */}
+            <span className="ml-auto">{resetButton}</span>
+          </div>
+        )}
       </form>
       {modes && (
         <div className="mt-8">

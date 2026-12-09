@@ -5,7 +5,7 @@ test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await page.getByRole("button", { name: "Tasks" }).click();
-  await page.getByRole("button", { name: "All tasks" }).click();
+  await page.getByRole("tab", { name: "All tasks" }).click();
 });
 
 async function addTask(page: Page, title: string) {
@@ -31,7 +31,7 @@ test("the user adds Subtasks to a Task and sees them under it, not among the Tas
   const subtasks = page.getByRole("list", { name: "Subtasks of Paint the hall" });
   await expect(subtasks.getByRole("listitem")).toHaveText([/Buy paint/, /Sand the walls/]);
   await expect(page.getByRole("list", { name: "All tasks by priority" }).getByRole("listitem")).toHaveCount(1 + 2);
-  await expect(page.getByText("1 task", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "All tasks · 1" })).toBeVisible();
 });
 
 test("a Subtask is completed, reopened, edited, moved and deleted", async ({ page }) => {
@@ -84,7 +84,7 @@ test("completing a Task says it completed its open Subtasks, and deleting it nam
   await expect(page.getByRole("list", { name: "All tasks by priority" })).toHaveCount(0);
   await page.reload();
   await page.getByRole("button", { name: "Tasks" }).click();
-  await page.getByRole("button", { name: "All tasks" }).click();
+  await page.getByRole("tab", { name: "All tasks" }).click();
   await expect(page.getByText("No tasks yet.")).toBeVisible();
 });
 
@@ -107,20 +107,20 @@ async function addPastDueTaskTo(page: Page, project: string, title: string) {
 }
 
 test("the user archives a Project and its Tasks are hidden, not overdue, and seen on request until it is brought back", async ({ page }) => {
-  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.getByRole("tab", { name: "Projects", exact: true }).click();
   await addProject(page, "Old");
   await addPastDueTaskTo(page, "Old", "Report");
-  await page.getByRole("button", { name: "All tasks" }).click();
+  await page.getByRole("tab", { name: "All tasks" }).click();
   await expect(page.getByRole("listitem").filter({ hasText: "Report" }).first()).toContainText("(overdue)");
 
-  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.getByRole("tab", { name: "Projects", exact: true }).click();
   await page.getByRole("button", { name: "Archive Old" }).click();
   await expect(page.getByRole("button", { name: "Old", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "All tasks" }).click();
+  await page.getByRole("tab", { name: "All tasks" }).click();
   await expect(page.getByText("No tasks yet.")).toBeVisible();
   await expect(page.getByText("(overdue)")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.getByRole("tab", { name: "Projects", exact: true }).click();
   const show = page.getByRole("button", { name: "Show archived (1)" });
   await expect(show).toHaveAttribute("aria-pressed", "false");
   await show.click();
@@ -135,12 +135,12 @@ test("the user archives a Project and its Tasks are hidden, not overdue, and see
   await page.getByRole("button", { name: "Bring back" }).click();
   await expect(page.getByRole("region", { name: "Backlog" })).toContainText("Report");
   await page.getByRole("button", { name: "Projects", exact: true }).click();
-  await page.getByRole("button", { name: "All tasks" }).click();
+  await page.getByRole("tab", { name: "All tasks" }).click();
   await expect(page.getByRole("listitem").filter({ hasText: "Report" }).first()).toBeVisible();
 });
 
 test("deleting an archived Project leaves its Tasks in no Project, listed with the others again", async ({ page }) => {
-  await page.getByRole("button", { name: "Projects", exact: true }).click();
+  await page.getByRole("tab", { name: "Projects", exact: true }).click();
   await addProject(page, "Old");
   await addPastDueTaskTo(page, "Old", "Report");
   await page.getByRole("button", { name: "Archive Old" }).click();
@@ -151,6 +151,20 @@ test("deleting an archived Project leaves its Tasks in no Project, listed with t
   await page.getByRole("group", { name: "Confirm delete" }).getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("button", { name: "Old", exact: true })).toHaveCount(0);
 
-  await page.getByRole("button", { name: "All tasks" }).click();
+  await page.getByRole("tab", { name: "All tasks" }).click();
   await expect(page.getByLabel("Project of Report")).toHaveValue("");
+});
+
+test("the Projects and All tasks tabs move with the arrow keys, one tab stop for the pair", async ({ page }) => {
+  const all = page.getByRole("tab", { name: "All tasks" });
+  const projects = page.getByRole("tab", { name: "Projects", exact: true });
+  await expect(all).toHaveAttribute("aria-selected", "true");
+  await expect(projects).toHaveAttribute("tabindex", "-1");
+  await all.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(projects).toHaveAttribute("aria-selected", "true");
+  await expect(projects).toBeFocused();
+  await expect(page.getByRole("region", { name: "Projects" })).toBeVisible();
+  await page.keyboard.press("End");
+  await expect(all).toHaveAttribute("aria-selected", "true");
 });

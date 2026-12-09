@@ -13,7 +13,12 @@
       (function () {
         try {
           var theme = localStorage.getItem("theme");
-          if (theme === "gilded" || theme === "catppuccin-mocha") document.documentElement.dataset.theme = theme;
+          // The page colours are --color-page in app.css.
+          var page = { gilded: "#f4f5f7", "catppuccin-mocha": "#1c1c20" }[theme];
+          if (page) {
+            document.documentElement.dataset.theme = theme;
+            document.querySelector('meta[name="theme-color"]').setAttribute("content", page);
+          }
         } catch (error) {}
       })();
     </script>

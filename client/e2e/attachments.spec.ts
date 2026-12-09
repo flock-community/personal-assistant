@@ -25,7 +25,7 @@ test("an image picked with the paperclip is sent with the message and shown in t
 
   const waiting = page.getByRole("list", { name: "Files to send" });
   await expect(waiting.getByText("dot.png")).toBeVisible();
-  await page.getByPlaceholder("Say the thing").fill("what is this?");
+  await page.getByPlaceholder(/^Message/).fill("what is this?");
   await expect(waiting.getByText("Uploading…")).toHaveCount(0);
   await page.getByRole("button", { name: "Send" }).click();
 

@@ -105,10 +105,12 @@ export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRen
 
   const action = state.action;
   return (
-    <article aria-label="People" className="page hud-frame text-ink">
-      <p aria-hidden="true" className="hud-label page-kicker">
-        People <span className="text-accent">//</span> fix a misheard name
-      </p>
+    <article aria-labelledby="view-title-people" className="page text-ink">
+      <div className="view-head">
+        <h2 id="view-title-people" className="page-heading">
+          People
+        </h2>
+      </div>
       <p className="m-0 mb-4 text-sm text-muted">
         The people the assistant holds Facts about, by the name you said. Rename a misheard name, undo a link you did not mean, or
         erase everything held about a person.
@@ -123,7 +125,7 @@ export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRen
           {state.done}
         </p>
       )}
-      {state.relations !== undefined && state.relations.length === 0 && <p className="m-0 text-muted">No people yet.</p>}
+      {state.relations !== undefined && state.relations.length === 0 && <p className="m-0 text-muted">No people yet. They appear here once you tell the assistant something about someone by name.</p>}
       {state.relations !== undefined && state.relations.length > 0 && (
         <ul aria-label="People" className="m-0 list-none space-y-2 p-0">
           {state.relations.map((relation) => {

@@ -72,11 +72,13 @@ test("a Thread page and a Relation page with the same title each have their own 
   await expect(notebook.locator('section[data-kind="relation"]').getByRole("heading", { name: "Bob" })).toBeFocused();
 });
 
-test("an address of a page whose title no heading equals focuses the Notebook view's own heading", async ({ page }) => {
+test("an address of a page whose title no heading equals focuses the Notebook view itself", async ({ page }) => {
   await page.goto("/#/notebook/House");
   const notebook = page.getByRole("article", { name: "Notebook" });
 
-  await expect(notebook.getByRole("heading", { name: "Notebook", level: 1 })).toBeFocused();
+  await expect(notebook).toBeFocused();
+  // Only the view's own title says Notebook: the backend's "# Notebook" is not shown a second time.
+  await expect(notebook.getByRole("heading", { name: "Notebook" })).toHaveCount(1);
 });
 
 test("People gives a person a mail address and opens their mail; without an address there is no Mail link", async ({ page }) => {

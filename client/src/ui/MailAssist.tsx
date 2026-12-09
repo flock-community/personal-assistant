@@ -1,6 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { BackendRejected, type HarnessValues, type MailAssist, type MailDraft, type MailProposal, type MailVerdict } from "../capture/port";
-import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon } from "./Icon";
 import { NOT_PROPOSED, assistFailure, dayDate, draftsFullText, flagsMail, onOpen, senderCheck, storedFailures, warningHeadings, type AssistPart } from "./mail";
 
@@ -16,8 +15,10 @@ export interface MailAssistActions {
   onDiscuss: (id: string) => Promise<void>;
   /** The stored proposal, or one the model makes now (ADR 0066). On demand only. */
   onPropose: (id: string) => Promise<MailProposal>;
-  /** A local Task with this title, in no Project and not linked to the mail. */
-  onCreateTask: (title: string) => Promise<void>;
+  /** A local Task with this title, in no Project and not linked to the mail. Resolves to its id. */
+  onCreateTask: (title: string) => Promise<string>;
+  /** Deletes the Task just added: the Undo of the Task act. */
+  onDeleteTask: (taskId: string) => Promise<void>;
 }
 
 /** A failed call in words, with a way to ask again unless asking again gives the same answer. */
@@ -29,6 +30,9 @@ export interface Failure {
 }
 
 export type DraftWork = "revise" | "save" | "discard";
+
+/** How long the Undo of an added Task stays, as the Undo toast of the Inbox run. */
+const UNDO_MS = 8000;
 
 /**
  * What the local model writes about the open mail (ADR 0038), around its body: the warning and the summary above,
@@ -72,7 +76,7 @@ export function MailAssistPane({
   const [discussFailure, setDiscussFailure] = useState<Failure | undefined>(undefined);
   const [proposing, setProposing] = useState(false);
   const [proposalNote, setProposalNote] = useState<{ text: string; failed: boolean; retry?: () => void } | undefined>(undefined);
-  const [confirmingTask, setConfirmingTask] = useState(false);
+  const [added, setAdded] = useState<{ taskId: string; title: string } | undefined>(undefined);
   const live = useRef(true);
   const reads = useRef(0);
   const verdictRef = useRef<HTMLDivElement>(null);
@@ -262,18 +266,68 @@ export function MailAssistPane({
     proposalRef.current?.focus();
   }, [assist.proposal, flagged]);
 
+  /** Added at once, with an Undo for a while after (as the Inbox run's Archive), rather than a question first. */
   async function addTask() {
-    setConfirmingTask(false);
     const title = subject.trim() || "(no subject)";
+    setProposalNote(undefined);
     try {
-      await actions.onCreateTask(title);
-      if (live.current) setProposalNote({ text: `Task added: ${title}`, failed: false });
+      const taskId = await actions.onCreateTask(title);
+      if (live.current) setAdded({ taskId, title });
     } catch {
       if (live.current) setProposalNote({ text: "The Task could not be added.", failed: true, retry: () => void addTask() });
     }
   }
 
+  async function undoTask() {
+    if (!added) return;
+    const { taskId } = added;
+    setAdded(undefined);
+    try {
+      await actions.onDeleteTask(taskId);
+      if (live.current) setProposalNote({ text: "Task removed.", failed: false });
+    } catch {
+      if (live.current) setProposalNote({ text: "The Task could not be removed. Delete it under Tasks.", failed: true });
+    }
+  }
+
+  useEffect(() => {
+    if (!added) return;
+    const timer = setTimeout(() => setAdded(undefined), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [added]);
+
+  // The act buttons are one sideways-scrolling row: an end with more buttons past it fades out.
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [rowMore, setRowMore] = useState({ start: false, end: false });
+  const measureRow = useCallback(() => {
+    const row = rowRef.current;
+    if (!row) return;
+    const start = row.scrollLeft > 1;
+    const end = row.scrollLeft + row.clientWidth < row.scrollWidth - 1;
+    setRowMore((now) => (now.start === start && now.end === end ? now : { start, end }));
+  }, []);
+  useEffect(measureRow);
+  useEffect(() => {
+    window.addEventListener("resize", measureRow);
+    return () => window.removeEventListener("resize", measureRow);
+  }, [measureRow]);
+
   const running = pending.length > 0;
+  const proposalPanel = (
+    <ProposalPanel
+      proposal={assist.proposal}
+      flagged={flagged}
+      busy={proposing}
+      proposeRef={proposeRef}
+      focusRef={proposalRef}
+      onPropose={() => void propose()}
+      onArchive={onArchive}
+      archiveWaiting={archiveWaiting}
+      onReply={readFailed ? undefined : () => editorRef.current?.focus()}
+      onTask={() => void addTask()}
+      onKeep={onKeep}
+    />
+  );
   return (
     <>
       <div className="flex flex-col gap-3">
@@ -300,7 +354,19 @@ export function MailAssistPane({
           )}
           {failures.summary && <FailureLine failure={failures.summary} />}
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div
+          ref={rowRef}
+          onScroll={measureRow}
+          data-more-start={rowMore.start || undefined}
+          data-more-end={rowMore.end || undefined}
+          className="mail-assist-row flex gap-2 overflow-x-auto @3xl:flex-wrap @3xl:overflow-visible @3xl:after:hidden @3xl:pointer-fine:[&_.hud-button]:px-2.5"
+        >
+          {/* The open mail's Archive is in this row, next to the other things to do with it. */}
+          {onArchive && (
+            <BusyButton busy={archiveWaiting} onClick={onArchive} className="hud-button">
+              Archive
+            </BusyButton>
+          )}
           {button && (
             <BusyButton ref={buttonRef} busy={running} running={running} onClick={() => void summariseAndCheck()} className="hud-button">
               Summarise and check
@@ -309,21 +375,11 @@ export function MailAssistPane({
           <BusyButton busy={discussing} running={discussing} onClick={() => void discuss()} className="hud-button">
             Discuss in chat
           </BusyButton>
+          {/* Before there is a proposal, the panel is its Propose button, in this row. */}
+          {!assist.proposal && !flagged && proposalPanel}
         </div>
         {discussFailure && <FailureLine failure={discussFailure} />}
-        <ProposalPanel
-          proposal={assist.proposal}
-          flagged={flagged}
-          busy={proposing}
-          proposeRef={proposeRef}
-          focusRef={proposalRef}
-          onPropose={() => void propose()}
-          onArchive={onArchive}
-          archiveWaiting={archiveWaiting}
-          onReply={readFailed ? undefined : () => editorRef.current?.focus()}
-          onTask={() => setConfirmingTask(true)}
-          onKeep={onKeep}
-        />
+        {(assist.proposal || flagged) && proposalPanel}
         {proposalNote &&
           (proposalNote.failed ? (
             <FailureLine failure={{ text: proposalNote.text, retry: proposalNote.retry }} />
@@ -332,18 +388,13 @@ export function MailAssistPane({
               {proposalNote.text}
             </p>
           ))}
-        {confirmingTask && (
-          <ConfirmDialog label="Add a Task" onClose={() => setConfirmingTask(false)}>
-            <p className="m-0 text-sm break-words text-ink">Add a Task titled “{subject.trim() || "(no subject)"}”? It is not linked to the mail.</p>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => void addTask()} className="hud-button hud-button-primary">
-                Add Task
-              </button>
-              <button type="button" onClick={() => setConfirmingTask(false)} className="hud-button">
-                Cancel
-              </button>
-            </div>
-          </ConfirmDialog>
+        {added && (
+          <p role="status" className="m-0 flex flex-wrap items-center gap-3 text-sm break-words text-ink">
+            <span className="min-w-0">Task added: {added.title}. It is not linked to the mail.</span>
+            <button type="button" onClick={() => void undoTask()} className="hud-button">
+              Undo
+            </button>
+          </p>
         )}
       </div>
       {children}
@@ -418,11 +469,9 @@ export function ProposalPanel({
   }
   if (!proposal) {
     return (
-      <div className="flex flex-wrap gap-2">
-        <BusyButton ref={proposeRef} busy={busy} running={busy} onClick={onPropose} className="hud-button">
-          Propose an act
-        </BusyButton>
-      </div>
+      <BusyButton ref={proposeRef} busy={busy} running={busy} onClick={onPropose} className="hud-button">
+        Propose an act
+      </BusyButton>
     );
   }
   const handlers: Record<MailProposal["act"], (() => void) | undefined> = { ARCHIVE: onArchive, REPLY: onReply, TASK: onTask, KEEP: onKeep, WAITING_FOR: undefined };
@@ -481,7 +530,7 @@ export function VerdictNotice({ ref, verdict, children }: { ref?: RefObject<HTML
           <Icon name="warning" className="mt-0.5 h-5 w-5 text-danger" />
           <div className="min-w-0 flex-1">
             {headings.map((heading) => (
-              <h3 key={heading} className="m-0 font-display text-base font-bold tracking-[0.1em] text-danger uppercase">
+              <h3 key={heading} className="m-0 text-base font-semibold text-danger">
                 {heading}
               </h3>
             ))}
@@ -535,7 +584,7 @@ export function DraftPanel({
   const instructionId = useId();
   const empty = text.trim() === "";
   return (
-    <section aria-label="Draft" className="flex flex-col gap-3 border-t border-line-soft pt-4">
+    <section aria-label="Draft" className="flex flex-col gap-3 border-t border-line pt-4">
       <label htmlFor={editorId} className="hud-label">
         Draft
       </label>

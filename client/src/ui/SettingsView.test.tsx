@@ -61,7 +61,7 @@ describe("SettingsView", () => {
   it("groups the settings by config.toml's sections, each input labelled, with when it applies", () => {
     const html = render(view);
 
-    expect(html).toContain('<legend class="page-heading">Inference</legend>');
+    expect(html).toContain('<legend class="hud-label mb-2 p-0 text-accent">Inference</legend>');
     expect(html).toContain(
       '<legend class="settings-group-heading">Context budgets</legend>',
     );
@@ -81,7 +81,7 @@ describe("SettingsView", () => {
       /<details class="settings-disclosure"><summary><span>Advanced settings<\/span><\/summary>/,
     );
     expect(html).not.toContain(
-      '<legend class="page-heading">Context budgets</legend>',
+      '<legend class="hud-label mb-2 p-0 text-accent">Context budgets</legend>',
     );
     const [top, advanced] = html.split("Advanced settings");
     expect(top).toContain('data-key="inference.enable_thinking"');
@@ -141,7 +141,7 @@ describe("SettingsView", () => {
     }
     expect(html).not.toContain("SearXNG is not reachable");
     expect(html).not.toContain(
-      '<legend class="page-heading">Connectors</legend>',
+      '<legend class="hud-label mb-2 p-0 text-accent">Connectors</legend>',
     );
   });
 

@@ -1,8 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Children, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Components } from "react-markdown";
 import type { AuditPage } from "../capture/port";
 import { AUDIT_HREF, linkPages, parseTarget, type AuditTarget } from "./audit";
-import { Markdown } from "./Markdown";
+import { BELOW_HEADER, Markdown } from "./Markdown";
 
 /**
  * The Audit Export: every page the backend rendered, starting at the index.
@@ -14,6 +14,9 @@ export function AuditView({ pages }: { pages: [AuditPage, ...AuditPage[]] }) {
   const titles = useMemo(() => new Set(pages.map((page) => page.title)), [pages]);
   const current = history[history.length - 1] ?? { title: pages[0].title };
   const page = pages.find((candidate) => candidate.title === current.title) ?? pages[0];
+  const atIndex = page === pages[0];
+  /** The page Back returns to. */
+  const previous = history.length > 1 ? history[history.length - 2] : undefined;
 
   useLayoutEffect(() => {
     const article = articleRef.current;
@@ -25,11 +28,28 @@ export function AuditView({ pages }: { pages: [AuditPage, ...AuditPage[]] }) {
   }, [current]);
 
   const components: Components = {
+    ...BELOW_HEADER,
+    // The index is a table of contents: each section a label, each entry a line, its link underlined on hover.
+    ...(atIndex && {
+      h2: ({ node: _, ...props }) => <h2 className="hud-label m-0 pt-3 first:pt-0" {...props} />,
+      ul: ({ node: _, ...props }) => <ul className="m-0 list-none p-0" {...props} />,
+      // Two lines: the title, then what the backend writes after it ("· 3 Dec · 4 messages") as a quiet line.
+      li: ({ node: _, children, ...props }) => {
+        const [title, ...rest] = Children.toArray(children);
+        if (typeof rest[0] === "string") rest[0] = rest[0].replace(/^\s*·\s*/, "");
+        return (
+          <li {...props}>
+            <span className="block">{title}</span>
+            {rest.length > 0 && <span className="block text-xs text-muted">{rest}</span>}
+          </li>
+        );
+      },
+    }),
     a: ({ node: _, href, ...props }) =>
       href?.startsWith(AUDIT_HREF) ? (
         <a
           href={href}
-          className="text-accent underline"
+          className={atIndex ? "text-ink underline decoration-muted/60 underline-offset-[3px] hover:decoration-current" : "text-accent underline"}
           onClick={(event) => {
             event.preventDefault();
             const target = parseTarget(decodeURIComponent(href.slice(AUDIT_HREF.length)));
@@ -43,22 +63,28 @@ export function AuditView({ pages }: { pages: [AuditPage, ...AuditPage[]] }) {
   };
 
   return (
-    <article ref={articleRef} aria-label="Audit" className="page hud-frame">
-      <div className="mb-4 flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          disabled={history.length === 1}
-          onClick={() => setHistory((earlier) => earlier.slice(0, -1))}
-          className="hud-button back-button"
-        >
-          Back
-        </button>
-        <p aria-hidden="true" className="hud-label m-0">
-          Audit export <span className="text-accent">//</span> {history.length === 1 ? "index" : `depth ${history.length - 1}`}
-        </p>
+    <article ref={articleRef} aria-labelledby="view-title-audit" className="page">
+      <div className="view-head">
+        <h2 id="view-title-audit" className="page-heading page-heading-repeat">
+          Audit
+        </h2>
+        {previous && (
+          <button
+            type="button"
+            onClick={() => setHistory((earlier) => earlier.slice(0, -1))}
+            className="hud-button hud-button-quiet back-button min-h-9 text-sm"
+          >
+            Back to {previous.title === pages[0].title ? "the index" : previous.title}
+          </button>
+        )}
       </div>
-      <div className="prose-hud leading-relaxed break-words text-ink">
-        <Markdown text={linkPages(page.markdown, titles)} components={components} />
+      <div className={`prose-hud leading-relaxed break-words text-ink ${atIndex ? "audit-index" : ""}`}>
+        {/* The header's h1 already says Audit: the index's own "# Index" would be a second title. */}
+        {pages.length === 1 ? (
+          <p className="m-0 text-sm text-muted">Nothing recorded yet. Send a message in a Session and it shows here.</p>
+        ) : (
+          <Markdown text={linkPages(atIndex ? page.markdown.replace(/^# Index\n*/, "") : page.markdown, titles)} components={components} />
+        )}
       </div>
     </article>
   );

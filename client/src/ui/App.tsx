@@ -10,7 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { useMediaQuery } from "./motion";
+import { motionToken, prefersReducedMotion, useMediaQuery, usePresence } from "./motion";
 import {
   BufferFull,
   CaptureBuffer,
@@ -56,6 +56,7 @@ import { AttachedMail, ReplyLinks, UseAsDraft } from "./MailChat";
 import { ApprovalCard, ApprovalGroupCard } from "./ApprovalCard";
 import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
+import { EraseEverything } from "./EraseEverything";
 import type {
   SyncActions,
   SyncListOutcome,
@@ -109,14 +110,15 @@ import {
 } from "./FeaturesView";
 import { Composer } from "./Composer";
 import { BootSequence } from "./BootSequence";
+import { Announce } from "./announce";
 import { AssistantName } from "./assistantName";
-import { Header, type BackendStatus } from "./Header";
+import { backendStatusText, Header, type BackendStatus } from "./Header";
 import { NotebookPages } from "./NotebookPages";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
 import { deriveReactorState } from "./reactorState";
 import type { RelatedPagesActions } from "./RelatedPages";
-import { mailHref, parseRoute, type PageKind } from "./route";
+import { mailHref, parseRoute, ROUTED_VIEWS, viewHref, type PageKind, type RoutedView } from "./route";
 import {
   forgetLastSession,
   loadLastSession,
@@ -137,13 +139,20 @@ import {
 } from "./theme";
 import { CommandPalette } from "./CommandPalette";
 import {
+  goLabel,
   jumpTarget,
+  keySequence,
   keysLabel,
+  menuShortcut,
+  SEQUENCE_MS,
   sessionJump,
   SHORTCUT_EVENT,
   ShortcutHints,
+  typingIn,
+  useDesktop,
   useModifierHints,
   type Command,
+  type GoView,
   type MenuCommand,
   type SessionJump,
 } from "./shortcuts";
@@ -217,6 +226,25 @@ type DevWindow = Window & { __seedLongSession?: () => void };
 /** How often the composer's microphone checks whether the laptop can transcribe (ADR 0061). */
 const DICTATION_RECHECK_MS = 30_000;
 
+const SESSIONS_DRAWER = "sessions-drawer";
+const TELEMETRY_DRAWER = "telemetry-drawer";
+/** localStorage: set once the user opened a view, which ends the phone's first-run hint (ColdOpen). */
+const VIEW_SEEN_KEY = "view-seen";
+/** How long a closed Session can be brought back before the backend closes it. */
+const CLOSE_UNDO_MS = 5000;
+/** The heading of each view. */
+const VIEW_NAMES = {
+  features: "Features",
+  settings: "Settings",
+  mail: "Mail",
+  tasks: "Tasks",
+  calendar: "Calendar",
+  erase: "Erase",
+  privacy: "Privacy",
+  audit: "Audit",
+  notebook: "Notebook",
+} as const;
+
 export function App() {
   const [bufferReady] = useState(() => CaptureBuffer.open());
   // The Android app's bridge (ADR 0044): there from the first script, or not at all.
@@ -260,7 +288,9 @@ export function App() {
   const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const shortcutHints = useModifierHints();
+  const desktop = useDesktop();
   const isLg = useMediaQuery("(min-width: 1024px)");
+  const isMd = useMediaQuery("(min-width: 768px)");
   const [thread, setThread] = useState<string | undefined>(undefined);
   const [title, setTitle] = useState<string | undefined>(undefined);
   // The mail attached to the Session on screen, when it was opened with Discuss in chat (ADR 0058).
@@ -294,6 +324,8 @@ export function App() {
   >(undefined);
   /** The Features page (ADR 0069). */
   const [featuresOpen, setFeaturesOpen] = useState(false);
+  /** The Feature the Features page shows first when another view sent the user there (Mail: Gmail). */
+  const [featureShown, setFeatureShown] = useState<string | undefined>(undefined);
   /** Whether the laptop can transcribe speech recorded in the composer now (ADR 0061). Never inside the Android app. */
   const [dictation, setDictation] = useState(false);
   const noteDictation = useCallback(
@@ -304,6 +336,26 @@ export function App() {
     [android],
   );
   const [viewError, setViewError] = useState<string | undefined>(undefined);
+  /** The settle choices from before the last settle, while its Undo stands (settleSession). */
+  const [settling, setSettling] = useState<ReturnType<typeof loadSettleChoices> | undefined>(undefined);
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** The text of the app's one status region (Announce), such as "Copied". */
+  const [announcement, setAnnouncement] = useState("");
+  const announce = useCallback((text: string) => {
+    // Emptied first, so the same text twice is said twice.
+    setAnnouncement("");
+    requestAnimationFrame(() => setAnnouncement(text));
+  }, []);
+  /** The Session the user closed while its Undo stands (onCloseSession). */
+  const [closingSession, setClosingSession] = useState<SessionId | undefined>(undefined);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Leaving the page while the Undo stands closes the Session now; the request may not finish as the page goes.
+  useEffect(() => {
+    if (!closingSession) return;
+    const flush = () => void transportRef.current.closeSession(closingSession).catch(() => undefined);
+    window.addEventListener("pagehide", flush);
+    return () => window.removeEventListener("pagehide", flush);
+  }, [closingSession]);
   // The reply the model is still writing, and the meters of the last reply of this Session.
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
   const [stats, setStats] = useState<ReplyStats | undefined>(undefined);
@@ -311,6 +363,8 @@ export function App() {
   const [health, setHealth] = useState<ModelHealth | undefined>(undefined);
   // Approval prompts of every Session the backend holds one for, and what left the machine (ADR 0020).
   const [approvals, setApprovals] = useState<ApprovalCardState[]>([]);
+  /** Requests the user answered whose answer is still on its way: the Session counts as replying already. */
+  const [answering, setAnswering] = useState<ReadonlySet<ApprovalId>>(new Set());
   const [disclosures, setDisclosures] = useState<Disclosure[]>([]);
   const [privacy, setPrivacy] = useState<
     | {
@@ -328,22 +382,31 @@ export function App() {
     { key: number; request: string } | undefined
   >(undefined);
   const eraseOpenings = useRef(0);
+  const eraseRef = useRef(erase);
+  eraseRef.current = erase;
   /** True while Erase Everything runs: no capture is sent then. */
   const erasingRef = useRef(false);
   const transcriptRef = useRef<HTMLElement>(null);
   // The transcript follows new items only while the user is near the bottom.
   const followTranscript = useRef(true);
+  /** True when items arrived while the user had scrolled up: the New reply chip shows. */
+  const [unseen, setUnseen] = useState(false);
+  /** The messages on screen when the Session opened: only the ones after it play their entrance. */
+  const seenAtOpen = useRef<Set<string> | undefined>(undefined);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     saveTheme(theme);
     // After the theme is on the page: the app draws its Voice notes view in the colours the page now has.
-    android?.call("setLook", pageLook(theme));
+    const look = pageLook(theme);
+    android?.call("setLook", look);
+    // The browser's own bar takes the page colour too (index.html sets it before first paint).
+    if (look.colors.page) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", look.colors.page);
   }, [theme]);
 
   // While a request waits for the user, the assistant is not replying: the turn is held on the answer.
   const awaitingApproval = approvals.some(
-    (card) => !card.outcome && card.request.sessionId === streamedSession,
+    (card) => !card.outcome && !answering.has(card.request.approvalId) && card.request.sessionId === streamedSession,
   );
   approvalWaiting.current = awaitingApproval;
   // A stored reply may carry Disclosures, and ends the cards answered before it.
@@ -370,6 +433,26 @@ export function App() {
         : messages,
       backend,
     ) && !awaitingApproval;
+  // The indicator says only that a reply started; when it ends in the same Session, say how. Other failures are FailedReply's alert.
+  const replyWas = useRef({ active: false, session: streamedSession });
+  useEffect(() => {
+    const was = replyWas.current;
+    replyWas.current = { active: replyActive, session: streamedSession };
+    // Unreachable is not an end: the reply is still owed, and the effect below says the backend went.
+    if (!was.active || replyActive || was.session !== streamedSession || backend.kind === "unreachable") return;
+    if (awaitingApproval) announce("Approval needed");
+    else if (!failedShown) announce("Reply complete");
+    else if (failed?.failure === "CANCELLED") announce("Reply stopped");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [replyActive, streamedSession]);
+  // The header's ticker shows the backend's state; a screen reader hears when it is lost and when it is back.
+  const backendWas = useRef(backend.kind);
+  useEffect(() => {
+    const was = backendWas.current;
+    backendWas.current = backend.kind;
+    if (backend.kind === "unreachable" && was !== "unreachable") announce(`Backend ${backendStatusText(backend).toLowerCase()}`);
+    else if (backend.kind === "reachable" && was === "unreachable") announce("Backend connected");
+  }, [backend, announce]);
   // The names are read each time the Tasks view opens. Without them an item shows its Connector's id.
   useEffect(() => {
     if (!tasksOpen) return;
@@ -396,13 +479,34 @@ export function App() {
     calendarOpen ||
     settings !== undefined ||
     featuresOpen;
+  // The open view, in the order the page picks it: its name heads the page, and a routed one is in the address.
+  const viewKey = featuresOpen
+    ? "features"
+    : settings !== undefined
+      ? "settings"
+      : mail
+        ? "mail"
+        : tasksOpen
+          ? "tasks"
+          : calendarOpen
+            ? "calendar"
+            : erase !== undefined
+              ? "erase"
+              : privacy !== undefined
+                ? "privacy"
+                : audit !== undefined
+                  ? "audit"
+                  : notebook !== undefined
+                    ? "notebook"
+                    : undefined;
 
   // Re-pins on new items, on the indicator's mount, and as the draft grows.
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
-    if (transcript && followTranscript.current)
+    // #main also scrolls the views: an open view keeps its place, and a late load does not drop it to its bottom.
+    if (transcript && followTranscript.current && !pageOpen)
       transcript.scrollTop = transcript.scrollHeight;
-  }, [messages, replyActive, theme, draft?.text, approvals]);
+  }, [messages, replyActive, theme, draft?.text, approvals, pageOpen]);
 
   function onTranscriptScroll() {
     const transcript = transcriptRef.current;
@@ -410,6 +514,23 @@ export function App() {
     followTranscript.current =
       transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight <
       80;
+    if (followTranscript.current) setUnseen(false);
+  }
+
+  const itemCount = messages.length + approvals.length + (draft ? 1 : 0);
+  const lastItemCount = useRef(itemCount);
+  useEffect(() => {
+    if (itemCount > lastItemCount.current && !followTranscript.current) setUnseen(true);
+    lastItemCount.current = itemCount;
+  }, [itemCount]);
+
+  /** The New reply chip: to the latest item, and the focus to the composer. */
+  function showLatest() {
+    const transcript = transcriptRef.current;
+    transcript?.scrollTo({ top: transcript.scrollHeight, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    followTranscript.current = true;
+    setUnseen(false);
+    dockRef.current?.querySelector("textarea")?.focus();
   }
 
   // Captures left by an earlier visit need the real state before the first new one asks persist() (ADR 0010).
@@ -509,6 +630,7 @@ export function App() {
       if (ordinal !== openCount.current) return;
       setBackend({ kind: "reachable", at: formatClock(new Date()) });
       if (!sessionIdRef.current) setSessionId(view.sessionId);
+      seenAtOpen.current = undefined;
       setMessages((current) => mergeServerMessages(current, view.messages));
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
@@ -555,6 +677,7 @@ export function App() {
     choice: ApprovalChoice,
     reason?: string,
   ) {
+    setAnswering((current) => new Set(current).add(id));
     try {
       const result = await transportRef.current.answerApproval(
         id,
@@ -580,6 +703,12 @@ export function App() {
       if (text === undefined) throw error;
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       setApprovals((current) => withError(current, id, text));
+    } finally {
+      setAnswering((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
     }
   }
 
@@ -614,22 +743,88 @@ export function App() {
     setSessionsOpen(false);
     if ("mail" in route || "search" in route) setMail(true);
     else if ("task" in route) setTasksOpen(true);
+    else if ("view" in route) openRoutedView(route.view);
     else void showNotebook(route);
   }, [route]);
+
+  /** A view of an address such as #/calendar. The toggles open it, as nothing is open after closeViews. */
+  function openRoutedView(view: RoutedView) {
+    if (view === "mail") setMail(true);
+    else if (view === "notebook") void showNotebook();
+    else if (view === "erase") openErase("");
+    else if (view === "tasks") setTasksOpen(true);
+    else if (view === "calendar") setCalendarOpen(true);
+    else if (view === "features") setFeaturesOpen(true);
+    else if (view === "settings") void onToggleSettings();
+    else if (view === "audit") void onToggleAudit();
+    else void onTogglePrivacy();
+  }
 
   // Leaving the tab a route opened drops the address, or a reload would return to that tab.
   useEffect(() => {
     const shown =
-      route !== undefined && ("task" in route ? tasksOpen : "page" in route ? notebook !== undefined : mail);
+      route !== undefined &&
+      ("task" in route ? tasksOpen : "page" in route ? notebook !== undefined : "view" in route ? viewKey === route.view : mail);
     if (routeShown.current && !shown) {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
       setRoute(undefined);
     }
     routeShown.current = shown;
-  }, [route, mail, tasksOpen, notebook]);
+  }, [route, mail, tasksOpen, notebook, viewKey]);
+
+  // A view with an address of its own name puts it in the hash, as the Mail tab does a mail, without a history step;
+  // leaving it takes it out. The address of a mail, a task or a page stays: the effect above owns it.
+  useEffect(() => {
+    const current = parseRoute(window.location.hash);
+    if (current && !("view" in current)) return;
+    const routed = ROUTED_VIEWS.find((view) => view === viewKey);
+    const wanted = routed ? viewHref(routed) : "";
+    if ((current ? window.location.hash : "") !== wanted)
+      window.history.replaceState(null, "", wanted || window.location.pathname + window.location.search);
+  }, [viewKey]);
+
+  // The phone's first-run hint under the starters stays until the user opens a view the first time.
+  const [viewSeen, setViewSeen] = useState(() => {
+    try {
+      return localStorage.getItem(VIEW_SEEN_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    if (!viewKey || viewSeen) return;
+    setViewSeen(true);
+    try {
+      localStorage.setItem(VIEW_SEEN_KEY, "true");
+    } catch {
+      // Storage throws in some private windows; the hint then shows again next time.
+    }
+  }, [viewKey, viewSeen]);
+
+  // A view that opens (a row, a G sequence, the palette, an address) enters with a short rise, and takes the focus
+  // unless something in it took it already, so the keys and a screen reader go on from the view and not the row.
+  const shownView = useRef(viewKey);
+  useEffect(() => {
+    if (shownView.current === viewKey) return;
+    shownView.current = viewKey;
+    const main = transcriptRef.current;
+    const root = main?.firstElementChild;
+    if (!viewKey || !main || !(root instanceof HTMLElement)) return;
+    if (!prefersReducedMotion()) {
+      // The motion tokens (app.css) set its pace, so the rise matches every other arrival.
+      root.animate?.([{ opacity: 0, transform: "translateY(4px)" }, {}], {
+        duration: motionToken("--dur-base"),
+        easing: motionToken("--ease-out"),
+      });
+    }
+    const focus = document.activeElement;
+    if (focus && focus !== main && main.contains(focus)) return;
+    if (!root.hasAttribute("tabindex")) root.tabIndex = -1;
+    root.focus({ preventScroll: true });
+  }, [viewKey]);
 
   // A page of the address: the heading that reads as the page's title takes the focus (the model writes the heading).
-  // With none, the view's own heading does, so the user stays in the view.
+  // With none, the view itself does, so the user stays in the view.
   useEffect(() => {
     if (notebook === undefined || notebookAt === undefined) return;
     setNotebookAt(undefined);
@@ -639,7 +834,7 @@ export function App() {
     const headings = [...(notebookRef.current?.querySelectorAll<HTMLElement>(selector) ?? [])];
     const heading =
       headings.find((h) => h.textContent?.trim().toLowerCase() === wanted) ??
-      notebookRef.current?.querySelector<HTMLElement>("h1");
+      notebookRef.current;
     if (!heading) return;
     heading.tabIndex = -1;
     heading.focus();
@@ -648,15 +843,23 @@ export function App() {
 
   /** The Mail tab opened or closed a mail: the address follows, without a step in the browser's history. */
   const onMailOpenId = useCallback((id: string | undefined) => {
-    window.history.replaceState(null, "", id === undefined ? window.location.pathname + window.location.search : mailHref(id));
-    // Closing the mail is not the browser's Back: the Mail tab stays.
-    if (id === undefined) routeShown.current = false;
-    setRoute(id === undefined ? undefined : { mail: id });
+    if (id === undefined) {
+      // Closing the mail is not the browser's Back: the Mail tab stays, at its own address.
+      const current = parseRoute(window.location.hash);
+      if (current && ("mail" in current || "search" in current)) window.history.replaceState(null, "", viewHref("mail"));
+      routeShown.current = false;
+      setRoute(undefined);
+      return;
+    }
+    window.history.replaceState(null, "", mailHref(id));
+    setRoute({ mail: id });
   }, []);
 
   function clearSession() {
     stopPolling();
     closeViews();
+    seenAtOpen.current = undefined;
+    setUnseen(false);
     setSessionId(undefined);
     setDraft(undefined);
     setStats(undefined);
@@ -996,19 +1199,42 @@ export function App() {
     return true;
   }
 
-  /** ADR 0011: only the user closes a session. The next capture opens a new one. */
-  async function onCloseSession() {
+  /**
+   * ADR 0011: only the user closes a session. The next capture opens a new one. The Session leaves the screen and the
+   * list at once; the backend closes it CLOSE_UNDO_MS later, until when Undo brings it back.
+   */
+  function onCloseSession() {
     const sessionId = sessionIdRef.current;
     if (!sessionId) return;
+    // One Undo at a time: an earlier close goes through now.
+    if (closingSession) void finishClose(closingSession);
+    clearSession();
+    setClosingSession(sessionId);
+    announce("Session closed.");
+    closeTimer.current = setTimeout(() => void finishClose(sessionId), CLOSE_UNDO_MS);
+  }
+
+  async function finishClose(sessionId: SessionId) {
+    clearTimeout(closeTimer.current);
+    closeTimer.current = undefined;
     try {
       await transportRef.current.closeSession(sessionId);
     } catch (error) {
+      // The Session stays open, and its row comes back.
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else throw error;
-      return;
+    } finally {
+      setClosingSession((current) => (current === sessionId ? undefined : current));
     }
-    clearSession();
     void refreshSessions();
+  }
+
+  function undoClose() {
+    clearTimeout(closeTimer.current);
+    closeTimer.current = undefined;
+    const sessionId = closingSession;
+    setClosingSession(undefined);
+    if (sessionId && pendingCount === 0) void selectSession(sessionId);
   }
 
   function onShowSession() {
@@ -1017,11 +1243,11 @@ export function App() {
     setSessionsOpen(false);
   }
 
-  /** The Notebook view at the page of the address, from a link in the Mail tab. */
-  async function showNotebook(at: { page: string; kind?: PageKind }) {
+  /** The Notebook view, at the page of the address when there is one (a link in the Mail tab). */
+  async function showNotebook(at?: { page: string; kind?: PageKind }) {
     try {
       setNotebook(await transportRef.current.getNotebook());
-      setNotebookAt(at);
+      if (at) setNotebookAt(at);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected)
@@ -1096,6 +1322,7 @@ export function App() {
 
   function onToggleFeatures() {
     setViewError(undefined);
+    setFeatureShown(undefined);
     if (featuresOpen) {
       setFeaturesOpen(false);
       return;
@@ -1471,7 +1698,9 @@ export function App() {
       onCreateTask: (title) =>
         mailCall(() =>
           transportRef.current.createTask(undefined, title, ""),
-        ).then(() => undefined),
+        ).then((task) => task.taskId),
+      onDeleteTask: (taskId) =>
+        mailCall(() => transportRef.current.deleteTask(taskId)),
     }),
     [mailCall],
   );
@@ -1571,7 +1800,7 @@ export function App() {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected)
         setViewError(
-          `The backend did not return Privacy Status: ${error.message}`,
+          `The backend did not return Privacy: ${error.message}`,
         );
       else throw error;
     }
@@ -1586,7 +1815,7 @@ export function App() {
       const text =
         error instanceof Unreachable
           ? "Backend unreachable. Nothing was erased."
-          : "The backend did not erase it. Reopen Privacy Status to see what is left.";
+          : "The backend did not erase it. Reopen Privacy to see what is left.";
       setPrivacy((current) => current && { ...current, error: text });
       return;
     }
@@ -1761,6 +1990,7 @@ export function App() {
       forgetLastSession();
       // As the page is now, not as it was when the erase started: the user may have left it or revoked an Approval.
       const privacyOpen = privacyRef.current;
+      const eraseOpen = eraseRef.current !== undefined;
       clearSession();
       setSessions([]);
       setApprovals([]);
@@ -1768,6 +1998,11 @@ export function App() {
       // A page still open stays on its result: the lists it showed are empty now, the tools always allowed are not.
       if (privacyOpen)
         setPrivacy({ ...privacyOpen, disclosures: [], error: undefined });
+      // Erase stays on its result too, with its people list asked again, now empty.
+      if (eraseOpen) {
+        eraseOpenings.current += 1;
+        setErase({ key: eraseOpenings.current, request: "" });
+      }
       void openSession(false);
       erasedAll = true;
       return { ok: true, value: erased };
@@ -1797,7 +2032,7 @@ export function App() {
       const text =
         error instanceof Unreachable
           ? "Backend unreachable. Nothing was revoked."
-          : "The backend did not revoke it. Reopen Privacy Status to see what is still allowed.";
+          : "The backend did not revoke it. Reopen Privacy to see what is still allowed.";
       setPrivacy((current) => current && { ...current, error: text });
     }
   }
@@ -1985,6 +2220,17 @@ export function App() {
   const pendingCount = messages.filter(
     (message) => message.role === "user" && message.status === "pending",
   ).length;
+  // The pending count and the warning that the browser may drop pending messages wait a second, so an ordinary send does not flash them.
+  const hasPending = pendingCount > 0;
+  const [pendingSlow, setPendingSlow] = useState(false);
+  useEffect(() => {
+    if (!hasPending) {
+      setPendingSlow(false);
+      return;
+    }
+    const timer = setTimeout(() => setPendingSlow(true), 1000);
+    return () => clearTimeout(timer);
+  }, [hasPending]);
 
   // In the Android app: the voice notes on the phone, and the Session the backend stored the last one in (ADR 0044).
   const [subscribeAndroid, androidSnapshot] = androidStore(android);
@@ -2081,6 +2327,9 @@ export function App() {
   const sentByReply = disclosuresByReply(disclosures);
   const askedElsewhere = waitingElsewhere(approvals, streamedSession);
   const byId = new Map(messages.map((message) => [message.messageId, message]));
+  // The first render of a Session records what it opened with; what arrives after it is new.
+  if (seenAtOpen.current === undefined) seenAtOpen.current = new Set(messages.map((message) => message.messageId));
+  const seen = seenAtOpen.current;
   const attachedMailId = sessionMail?.mailId;
   const mode = composerMode(
     heldMode(heldModes, currentHoldKeys()),
@@ -2108,35 +2357,55 @@ export function App() {
   /*
    * The dock (notices and composer) moves between mid-height and the bottom
    * edge when the cold open starts or ends. The layout changes at once; the
-   * dock then slides from its old place to its new one on transform. Its top
-   * is measured on every render, so the start point includes a phone
-   * keyboard that opened after the last change.
+   * dock then slides from its old place to its new one on transform. Its
+   * layout top (offsetTop: no transform, so neither the slide nor an entry
+   * animation shifts it) is measured when the dock, its column or the
+   * transcript resizes and when the visual viewport does (a phone keyboard),
+   * so the start point is current without a layout read on every render.
    */
   const dockRef = useRef<HTMLDivElement>(null);
-  const dockLast = useRef<{ top: number; coldOpen: boolean } | undefined>(
-    undefined,
-  );
-  useLayoutEffect(() => {
+  const dockTop = useRef<number | undefined>(undefined);
+  const dockMove = useRef<Animation | undefined>(undefined);
+  const dockCentred = useRef(composerCentred);
+  useEffect(() => {
     const dock = dockRef.current;
     if (!dock) return;
-    const top = dock.getBoundingClientRect().top;
-    const last = dockLast.current;
-    dockLast.current = { top, coldOpen: composerCentred };
-    if (!last || last.coldOpen === composerCentred || last.top === top) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    dock.animate(
-      [{ transform: `translateY(${last.top - top}px)` }, { transform: "none" }],
-      {
-        duration: 300,
-        easing: "ease-out",
-      },
-    );
-  });
+    const measure = () => {
+      dockTop.current = dock.offsetTop;
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+    // The transcript above it too: at the cold open its content's height sets where the dock sits.
+    for (const box of [dock, dock.parentElement, dock.previousElementSibling]) if (box) observer?.observe(box);
+    const viewport = window.visualViewport;
+    viewport?.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      viewport?.removeEventListener("resize", measure);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const dock = dockRef.current;
+    if (!dock || dockCentred.current === composerCentred) return;
+    dockCentred.current = composerCentred;
+    const from = dockTop.current;
+    dockMove.current?.cancel();
+    dockMove.current = undefined;
+    const top = dock.offsetTop;
+    dockTop.current = top;
+    if (from === undefined || from === top || prefersReducedMotion()) return;
+    dockMove.current = dock.animate?.([{ transform: `translateY(${from - top}px)` }, { transform: "none" }], {
+      duration: motionToken("--dur-slow"),
+      easing: motionToken("--ease-out"),
+    });
+  }, [composerCentred]);
 
   const replyingSession = replyActive ? streamedSession : undefined;
+  // A user with Sessions from before today is past the first run: the cold open leaves Start onboarding to the palette.
+  const usedBeforeToday = sessions.some((session) => new Date(session.openedAt) < new Date(new Date().setHours(0, 0, 0, 0)));
   const waitingSessions = new Set(
     approvals
-      .filter((card) => !card.outcome)
+      .filter((card) => !card.outcome && !answering.has(card.request.approvalId))
       .map((card) => card.request.sessionId),
   );
   const sessionItems = sessionList(sessions, sessionIdRef.current, {
@@ -2153,9 +2422,56 @@ export function App() {
     const next = { ...settleChoices, [sessionId]: { lastActivityAt, settled } };
     setSettleChoices(next);
     saveSettleChoices(next);
+    // As a close: a settle has an Undo for CLOSE_UNDO_MS, which puts back the choices as they were.
+    clearTimeout(settleTimer.current);
+    setSettling(settled ? settleChoices : undefined);
+    if (settled) {
+      announce("Session settled.");
+      settleTimer.current = setTimeout(() => setSettling(undefined), CLOSE_UNDO_MS);
+    }
   }
 
-  const sessionsPanel = (className: string) => (
+  function undoSettle() {
+    if (!settling) return;
+    clearTimeout(settleTimer.current);
+    setSettleChoices(settling);
+    saveSettleChoices(settling);
+    setSettling(undefined);
+  }
+
+  /** A view row or G sequence: whatever opens, the Sessions drawer closes, as a phone would otherwise keep it over the view. */
+  function navigate(toggle: () => unknown) {
+    return () => {
+      setSessionsOpen(false);
+      void toggle();
+    };
+  }
+
+  /** The view of a G sequence, opened unless it already is: the keys go to a view, never away from it. */
+  function goTo(view: GoView) {
+    const views: Record<GoView, [boolean, () => unknown]> = {
+      mail: [mail, onToggleMail],
+      tasks: [tasksOpen, onToggleTasks],
+      calendar: [calendarOpen, onToggleCalendar],
+      notebook: [notebook !== undefined, onToggleNotebook],
+      settings: [settings !== undefined, onToggleSettings],
+      features: [featuresOpen, onToggleFeatures],
+      audit: [audit !== undefined, onToggleAudit],
+      privacy: [privacy !== undefined, onTogglePrivacy],
+    };
+    const [open, toggle] = views[view];
+    if (!open) navigate(toggle)();
+  }
+
+  /** "/": the composer, back on the Session when a view hides it. */
+  function focusComposer() {
+    const field = () => dockRef.current?.querySelector("textarea");
+    if (!pageOpen) return field()?.focus();
+    onShowSession();
+    requestAnimationFrame(() => field()?.focus());
+  }
+
+  const sessionsPanel = (className: string, id?: string) => (
     <ShortcutHints.Provider value={shortcutHints}>
       <SessionsPanel
         sessions={sessionItems}
@@ -2183,25 +2499,31 @@ export function App() {
         }}
         onCloseSession={
           sessionIdRef.current && pendingCount === 0
-            ? () => void onCloseSession()
+            ? onCloseSession
             : undefined
         }
-        onToggleMail={onToggleMail}
+        onToggleMail={navigate(onToggleMail)}
         mailOpen={mail}
-        onToggleTasks={onToggleTasks}
+        onToggleTasks={navigate(onToggleTasks)}
         tasksOpen={tasksOpen}
-        onToggleCalendar={onToggleCalendar}
+        onToggleCalendar={navigate(onToggleCalendar)}
         calendarOpen={calendarOpen}
-        onToggleNotebook={() => void onToggleNotebook()}
+        onToggleNotebook={navigate(onToggleNotebook)}
         notebookOpen={notebook !== undefined}
-        onToggleAudit={() => void onToggleAudit()}
+        onToggleAudit={navigate(onToggleAudit)}
         auditOpen={audit !== undefined}
-        onTogglePrivacy={() => void onTogglePrivacy()}
+        onTogglePrivacy={navigate(onTogglePrivacy)}
         privacyOpen={privacy !== undefined}
-        onToggleErase={onToggleErase}
+        onToggleErase={navigate(onToggleErase)}
         eraseOpen={erase !== undefined}
+        onToggleFeatures={navigate(onToggleFeatures)}
+        featuresOpen={featuresOpen}
+        onToggleSettings={navigate(onToggleSettings)}
+        settingsOpen={settings !== undefined}
+        chatShown={!pageOpen}
+        closingSession={closingSession}
+        id={id}
         viewError={viewError}
-        onStartOnboarding={() => void startSession(true)}
         className={className}
       />
     </ShortcutHints.Provider>
@@ -2231,19 +2553,46 @@ export function App() {
     if (command === "new-chat" && pendingCount === 0) void startSession(false);
     else if (command === "mail") onToggleMail();
     else if (command === "calendar") onToggleCalendar();
+    else if (command === "tasks") onToggleTasks();
     else if (command === "notebook") void onToggleNotebook();
     else if (command === "settings") void onToggleSettings();
   }
 
   // Assigned each render, so the listeners below, added once, see the current Session list and pending count.
-  const shortcuts = useRef({ onMenuCommand, jumpToSession });
-  shortcuts.current = { onMenuCommand, jumpToSession };
+  const shortcuts = useRef({ onMenuCommand, jumpToSession, goTo, focusComposer, viewOpen: pageOpen });
+  shortcuts.current = { onMenuCommand, jumpToSession, goTo, focusComposer, viewOpen: pageOpen };
   useEffect(() => {
+    // When the last lone G was pressed, for the letter after it.
+    let gAt = -Infinity;
     const onCommand = (event: Event) =>
       shortcuts.current.onMenuCommand(
         (event as CustomEvent<MenuCommand>).detail,
       );
     const onKey = (event: KeyboardEvent) => {
+      // The desktop menu sends its own keys as a SHORTCUT_EVENT; Tasks is not on it.
+      const command = menuShortcut(event);
+      if (command && (command === "tasks" || !("desktop" in document.documentElement.dataset))) {
+        event.preventDefault();
+        shortcuts.current.onMenuCommand(command);
+        return;
+      }
+      if (!event.defaultPrevented && !typingIn(event.target) && !document.querySelector("dialog[open]")) {
+        const step = keySequence(event, event.timeStamp - gAt < SEQUENCE_MS);
+        gAt = step === "g" ? event.timeStamp : -Infinity;
+        // "/" goes to the composer from the chat only: inside a view it is the view's key, as Mail's search.
+        if (step === "composer" && !shortcuts.current.viewOpen) {
+          event.preventDefault();
+          shortcuts.current.focusComposer();
+          return;
+        }
+        // G and its letter are taken here, so a view's single keys (an Inbox run's S) skip them.
+        if (step === "g") event.preventDefault();
+        else if (step && step !== "composer") {
+          event.preventDefault();
+          shortcuts.current.goTo(step);
+          return;
+        }
+      }
       const jump = sessionJump(event);
       if (jump === undefined) return;
       event.preventDefault();
@@ -2258,80 +2607,71 @@ export function App() {
     };
   }, []);
 
-  /** What the ⌘K palette lists: the recent Sessions, then the actions of the Sessions panel. */
+  /** What the ⌘K palette lists: the chat actions, the views, the recent Sessions, the Modes, then theme and model. */
   function paletteCommands(): Command[] {
     const listed = sessionItems.slice(0, 12);
     return [
-      ...listed.map((item, index) => ({
-        id: `session-${item.sessionId ?? "new"}`,
-        group: "Sessions",
-        label: item.label,
-        shortcut:
-          !item.settled && index < 9 ? keysLabel(String(index + 1)) : undefined,
-        disabled: !item.current && pendingCount > 0,
-        run: () => showListedSession(item),
-      })),
       {
         id: "new-session",
-        group: "Chat",
+        group: "Session",
         label: "New session",
-        shortcut: keysLabel("N"),
+        shortcut: desktop ? keysLabel("N") : undefined,
         disabled: pendingCount > 0,
         run: () => void startSession(false),
       },
       {
         id: "close-session",
-        group: "Chat",
+        group: "Session",
         label: "Close session",
         disabled: !sessionIdRef.current || pendingCount > 0,
-        run: () => void onCloseSession(),
+        run: onCloseSession,
       },
       {
         id: "onboarding",
-        group: "Chat",
+        group: "Session",
         label: "Start onboarding",
         run: () => void startSession(true),
       },
-      ...menuModes(modeCatalog).map((info) => ({
-        id: `mode-${info.id}`,
-        group: "Mode",
-        label: `Mode: ${info.name}`,
-        shortcut: `/${info.command}`,
-        disabled: info.id === mode,
-        run: () => onModeChange(info.id),
-      })),
       {
         id: "mail",
         group: "Views",
         label: "Mail",
-        shortcut: keysLabel("M", true),
+        shortcut: desktop ? keysLabel("M", true) : goLabel("mail"),
         run: onToggleMail,
       },
-      { id: "tasks", group: "Views", label: "Tasks", run: onToggleTasks },
+      {
+        id: "tasks",
+        group: "Views",
+        label: "Tasks",
+        shortcut: desktop ? keysLabel("T", true) : goLabel("tasks"),
+        run: onToggleTasks,
+      },
       {
         id: "calendar",
         group: "Views",
         label: "Calendar",
-        shortcut: keysLabel("C", true),
+        shortcut: desktop ? keysLabel("C", true) : goLabel("calendar"),
         run: onToggleCalendar,
       },
       {
         id: "notebook",
         group: "Views",
         label: "Notebook",
-        shortcut: keysLabel("N", true),
+        shortcut: desktop ? keysLabel("N", true) : goLabel("notebook"),
         run: () => void onToggleNotebook(),
       },
       {
         id: "audit",
         group: "Views",
         label: "Audit",
+        shortcut: goLabel("audit"),
         run: () => void onToggleAudit(),
       },
       {
         id: "privacy",
         group: "Views",
-        label: "Privacy Status",
+        label: "Privacy",
+        shortcut: goLabel("privacy"),
         run: () => void onTogglePrivacy(),
       },
       { id: "erase", group: "Views", label: "Erase", run: onToggleErase },
@@ -2339,27 +2679,50 @@ export function App() {
         id: "features",
         group: "Views",
         label: "Features",
+        shortcut: goLabel("features"),
         run: onToggleFeatures,
       },
       {
         id: "settings",
         group: "Views",
         label: "Settings",
-        shortcut: keysLabel(","),
+        shortcut: desktop ? keysLabel(",") : goLabel("settings"),
         run: () => void onToggleSettings(),
       },
+      ...listed.map((item, index) => ({
+        id: `session-${item.sessionId ?? "new"}`,
+        group: "Sessions",
+        label: item.label,
+        shortcut:
+          desktop && !item.settled && index < 9
+            ? keysLabel(String(index + 1))
+            : undefined,
+        disabled: !item.current && pendingCount > 0,
+        // On screen already: found by a search, not listed before one.
+        searchOnly: item.current,
+        run: () => showListedSession(item),
+      })),
+      ...menuModes(modeCatalog).map((info) => ({
+        id: `mode-${info.id}`,
+        group: "Mode",
+        label: info.name,
+        keywords: `Mode: ${info.name}`,
+        shortcut: `/${info.command}`,
+        current: info.id === mode,
+        run: () => onModeChange(info.id),
+      })),
       ...THEMES.map((name) => ({
         id: `theme-${name}`,
         group: "Appearance & model",
         label: `Theme: ${THEME_LABELS[name]}`,
-        disabled: name === theme,
+        current: name === theme,
         run: () => setTheme(name),
       })),
       ...(models?.available ?? []).map((name) => ({
         id: `model-${name}`,
         group: "Appearance & model",
         label: `Model: ${name}`,
-        disabled: name === models?.current,
+        current: name === models?.current,
         run: () =>
           void switchModel(name).catch((error: unknown) =>
             setViewError(modelProblem(error)),
@@ -2373,6 +2736,56 @@ export function App() {
     setTelemetryOpen(false);
   }
 
+  // A drawer shows only below the width its rail takes over at.
+  const sessionsDrawer = usePresence(sessionsOpen && !isMd);
+  const telemetryDrawer = usePresence(telemetryOpen && !isLg);
+  const palette = usePresence(paletteOpen);
+  const drawerShown =
+    sessionsOpen && !isMd ? SESSIONS_DRAWER : telemetryOpen && !isLg ? TELEMETRY_DRAWER : undefined;
+  const drawerRowRef = useRef<HTMLDivElement>(null);
+  // An open drawer is modal: the focus moves into it and stays there, the page behind is inert, and on closing the
+  // focus returns to the drawer's toggle in the header.
+  useEffect(() => {
+    if (!drawerShown) return;
+    const drawer = document.getElementById(drawerShown);
+    const row = drawerRowRef.current;
+    if (!drawer || !row) return;
+    const behind = [
+      document.querySelector<HTMLElement>(".hud-header"),
+      ...[...row.children].filter((el) => !el.matches(".drawer, .drawer-scrim")),
+    ].filter((el): el is HTMLElement => el instanceof HTMLElement);
+    for (const el of behind) el.inert = true;
+    const focusables = () =>
+      [...drawer.querySelectorAll<HTMLElement>("button, [href], input, select, textarea, [tabindex]")].filter(
+        (el) => !el.matches(":disabled, [tabindex='-1']") && !el.closest("[inert]") && el.getClientRects().length > 0,
+      );
+    const first = focusables()[0];
+    if (first) first.focus();
+    else {
+      drawer.tabIndex = -1;
+      drawer.focus();
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const list = focusables();
+      if (list.length === 0) return event.preventDefault();
+      const at = list.indexOf(document.activeElement as HTMLElement);
+      if (event.shiftKey ? at <= 0 : at === list.length - 1) {
+        event.preventDefault();
+        list[event.shiftKey ? list.length - 1 : 0]!.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      for (const el of behind) el.inert = false;
+      // Unless the drawer handed the focus on, as to the Notebook heading of an address.
+      const focus = document.activeElement;
+      if (!focus || focus === document.body || drawer.contains(focus))
+        document.querySelector<HTMLElement>(`[data-drawer-toggle="${drawerShown}"]`)?.focus();
+    };
+  }, [drawerShown]);
+
   useEffect(() => {
     if (!sessionsOpen && !telemetryOpen) return;
     const onKey = (event: KeyboardEvent) => {
@@ -2382,11 +2795,9 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [sessionsOpen, telemetryOpen]);
 
-  const telemetry = (className: string) => (
+  const telemetry = (className: string, id?: string) => (
     <Telemetry
-      reactor={reactor}
-      flow={flow}
-      showCore={!isColdOpen}
+      id={id}
       posture={posture}
       backend={backend}
       models={models}
@@ -2395,6 +2806,7 @@ export function App() {
       persistence={persistence}
       pendingCount={pendingCount}
       stats={stats}
+      hasReply={!!lastReply}
       facts={lastReply?.recalled ?? []}
       disclosures={sessionDisclosures}
       calendar={calendar}
@@ -2405,506 +2817,579 @@ export function App() {
 
   return (
     <AssistantName.Provider value={assistantName}>
-      <div className="app flex flex-col text-ink" data-reactor-state={reactor}>
-        <div aria-hidden="true" className="hud-backdrop" />
-        <Header
-          title={sessionTitle}
-          showReactor={!isColdOpen}
-          reactor={reactor}
-          flow={flow}
-          tokensPerSecond={stats?.tokensPerSecond ?? 0}
-          backend={backend}
-          pendingCount={pendingCount}
-          memory={health}
-          theme={theme}
-          onThemeChange={setTheme}
-          sessionsOpen={sessionsOpen}
-          onToggleSessions={() => {
-            setTelemetryOpen(false);
-            setSessionsOpen((open) => !open);
-          }}
-          telemetryOpen={telemetryOpen}
-          onToggleTelemetry={() => {
-            setSessionsOpen(false);
-            setTelemetryOpen((open) => !open);
-          }}
-          settingsOpen={settings !== undefined}
-          onToggleSettings={() => void onToggleSettings()}
-          featuresOpen={featuresOpen}
-          onToggleFeatures={onToggleFeatures}
-        />
-        <div className="relative flex min-h-0 flex-1">
-          {sessionsPanel("hidden w-68 flex-none border-r md:flex")}
-          <div className="relative flex min-w-0 flex-1 flex-col">
-            <main
-              ref={transcriptRef}
-              onScroll={onTranscriptScroll}
-              className={`relative flex min-h-0 flex-col overflow-y-auto ${composerCentred ? "flex-auto" : "flex-1"}`}
-            >
-              {featuresOpen ? (
-                <FeaturesView actions={featureActions} sections={{ calendar: <CalendarAddresses actions={calendarAddressActions} /> }} />
-              ) : settings !== undefined ? (
-                <SettingsView
-                  view={settings.view}
-                  loadError={settings.error}
-                  onSave={(values) =>
-                    harnessCall(() => transportRef.current.saveHarness(values))
-                  }
-                  onReset={() =>
-                    harnessCall(() => transportRef.current.resetHarness())
-                  }
-                  onRenameAssistant={renameAssistant}
-                  model={{ models, onList: listModels, onSwitch: switchModel }}
-                  modes={modeActions}
-                  phone={
-                    android && (
-                      <PhoneSettingsSection
-                        app={android}
-                        laptop={laptopTranscription}
-                      />
-                    )
-                  }
-                  sync={syncActions}
-                />
-              ) : mail ? (
-                <MailView
-                  onLabels={onMailLabels}
-                  onList={onMailList}
-                  onDrafts={onMailDrafts}
-                  onGet={onMailGet}
-                  assist={mailAssist}
-                  onAct={onMailAct}
-                  run={mailRun}
-                  openId={route && "mail" in route ? route.mail : undefined}
-                  onOpenId={onMailOpenId}
-                  openQuery={route && "search" in route ? route.search : undefined}
-                  related={mailRelated}
-                />
-              ) : tasksOpen ? (
-                <TasksView
-                  openId={route && "task" in route ? route.task : undefined}
-                  names={extensionNames}
-                  onListProjects={() =>
-                    taskCall(() => transportRef.current.listProjects())
-                  }
-                  onCreateProject={(title, description) =>
-                    taskCall(() =>
-                      transportRef.current.createProject(title, description),
-                    )
-                  }
-                  onMoveProject={(projectId, position) =>
-                    taskCall(() =>
-                      transportRef.current.moveProject(projectId, position),
-                    )
-                  }
-                  onListTasks={() =>
-                    taskCall(() => transportRef.current.listTasks())
-                  }
-                  onCreateTask={(projectId, title, description, due) =>
-                    taskCall(() =>
-                      transportRef.current.createTask(
-                        projectId,
-                        title,
-                        description,
-                        due,
-                      ),
-                    )
-                  }
-                  onMoveTask={(taskId, position) =>
-                    taskCall(() =>
-                      transportRef.current.moveTask(taskId, position),
-                    )
-                  }
-                  onAssignTask={(taskId, projectId) =>
-                    taskCall(() =>
-                      transportRef.current.assignTask(taskId, projectId),
-                    )
-                  }
-                  onEditProject={(projectId, title, description) =>
-                    taskCall(() =>
-                      transportRef.current.editProject(
-                        projectId,
-                        title,
-                        description,
-                      ),
-                    )
-                  }
-                  onDeleteProject={(projectId) =>
-                    taskCall(() =>
-                      transportRef.current.deleteProject(projectId),
-                    )
-                  }
-                  onEditTask={(taskId, title, description, due, base) =>
-                    taskCall(() =>
-                      transportRef.current.editTask(
-                        taskId,
-                        title,
-                        description,
-                        due,
-                        base,
-                      ),
-                    )
-                  }
-                  onDeleteTask={(taskId) =>
-                    taskCall(() => transportRef.current.deleteTask(taskId))
-                  }
-                  onSetTaskDone={(taskId, done) =>
-                    taskCall(() =>
-                      transportRef.current.setTaskDone(taskId, done),
-                    )
-                  }
-                  onListArchivedTasks={() =>
-                    taskCall(() => transportRef.current.listArchivedTasks())
-                  }
-                  onArchiveProject={(projectId, archived) =>
-                    taskCall(() =>
-                      transportRef.current.archiveProject(projectId, archived),
-                    )
-                  }
-                  onListSubtasks={() =>
-                    taskCall(() => transportRef.current.listSubtasks())
-                  }
-                  onCreateSubtask={(taskId, title, description, due) =>
-                    taskCall(() =>
-                      transportRef.current.createSubtask(
-                        taskId,
-                        title,
-                        description,
-                        due,
-                      ),
-                    )
-                  }
-                  onEditSubtask={(subtaskId, title, description, due, base) =>
-                    taskCall(() =>
-                      transportRef.current.editSubtask(
-                        subtaskId,
-                        title,
-                        description,
-                        due,
-                        base,
-                      ),
-                    )
-                  }
-                  onDismissReplaced={(taskId) =>
-                    taskCall(() =>
-                      transportRef.current.dismissReplacedTask(taskId),
-                    )
-                  }
-                  onDismissReplacedSubtask={(subtaskId) =>
-                    taskCall(() =>
-                      transportRef.current.dismissReplacedSubtask(subtaskId),
-                    )
-                  }
-                  onSetSubtaskDone={(subtaskId, done) =>
-                    taskCall(() =>
-                      transportRef.current.setSubtaskDone(subtaskId, done),
-                    )
-                  }
-                  onMoveSubtask={(subtaskId, position) =>
-                    taskCall(() =>
-                      transportRef.current.moveSubtask(subtaskId, position),
-                    )
-                  }
-                  onDeleteSubtask={(subtaskId) =>
-                    taskCall(() =>
-                      transportRef.current.deleteSubtask(subtaskId),
-                    )
-                  }
-                />
-              ) : calendarOpen ? (
-                <Suspense
-                  fallback={
-                    <p role="status" className="m-0 p-4 text-sm text-muted">
-                      Loading…
-                    </p>
-                  }
-                >
-                  <CalendarView calendars={calendars} actions={calendarActions} />
-                </Suspense>
-              ) : erase !== undefined ? (
-                <>
-                  <EraseView
-                    key={erase.key}
-                    initialRequest={erase.request}
-                    onFind={findFacts}
-                    onErase={eraseFacts}
-                  />
-                  <RelationsView
-                    key={`people-${erase.key}`}
-                    onList={() =>
-                      relationCall(() => transportRef.current.listRelations())
+      <Announce.Provider value={announce}>
+        <div className="app flex flex-col text-ink" data-reactor-state={reactor} data-view-open={pageOpen || undefined}>
+          <div aria-hidden="true" className="hud-backdrop" />
+          <a
+            href="#main"
+            // Not the address: a hash the routes do not know would close a routed view.
+            onClick={(event) => {
+              event.preventDefault();
+              transcriptRef.current?.focus();
+            }}
+            className="hud-button skip-link"
+          >
+            Skip to content
+          </a>
+          <Header
+            title={sessionTitle}
+            view={viewKey && VIEW_NAMES[viewKey]}
+            sessionsDrawerId={SESSIONS_DRAWER}
+            telemetryDrawerId={TELEMETRY_DRAWER}
+            showReactor={!isColdOpen}
+            reactor={reactor}
+            flow={flow}
+            tokensPerSecond={stats?.tokensPerSecond ?? 0}
+            backend={backend}
+            pendingCount={pendingCount}
+            memory={health}
+            theme={theme}
+            onThemeChange={setTheme}
+            sessionsOpen={sessionsOpen}
+            onToggleSessions={() => {
+              setTelemetryOpen(false);
+              setSessionsOpen((open) => !open);
+            }}
+            telemetryOpen={telemetryOpen}
+            onToggleTelemetry={() => {
+              setSessionsOpen(false);
+              setTelemetryOpen((open) => !open);
+            }}
+            settingsOpen={settings !== undefined}
+            onToggleSettings={() => void onToggleSettings()}
+            onShowSession={focusComposer}
+          />
+          <div
+            ref={drawerRowRef}
+            className="relative flex min-h-0 flex-1"
+            onAnimationEnd={(event) => {
+              const id = (event.target as HTMLElement).id;
+              if (id === SESSIONS_DRAWER) sessionsDrawer.done();
+              else if (id === TELEMETRY_DRAWER) telemetryDrawer.done();
+            }}
+          >
+            {sessionsPanel("hidden w-68 flex-none border-r md:flex")}
+            <div className="relative flex min-w-0 flex-1 flex-col">
+              <main
+                id="main"
+                tabIndex={-1}
+                ref={transcriptRef}
+                onScroll={onTranscriptScroll}
+                className={`relative flex min-h-0 flex-col overflow-y-auto ${composerCentred ? "flex-auto" : "flex-1"}`}
+              >
+                {featuresOpen ? (
+                  <FeaturesView actions={featureActions} openId={featureShown} sections={{ calendar: <CalendarAddresses actions={calendarAddressActions} /> }} />
+                ) : settings !== undefined ? (
+                  <SettingsView
+                    view={settings.view}
+                    loadError={settings.error}
+                    onSave={(values) =>
+                      harnessCall(() => transportRef.current.saveHarness(values))
                     }
-                    onHeld={(relationId) =>
-                      relationCall(() =>
-                        transportRef.current.relationFacts(relationId),
-                      )
+                    onReset={() =>
+                      harnessCall(() => transportRef.current.resetHarness())
                     }
-                    onEraseRelation={(relationId, factIds) =>
-                      relationCall(
-                        () =>
-                          transportRef.current.eraseRelation(
-                            relationId,
-                            factIds,
-                          ),
-                        true,
-                      )
-                    }
-                    onUnlink={(factId) =>
-                      relationCall(
-                        () => transportRef.current.eraseFacts([factId]),
-                        true,
-                      )
-                    }
-                    onRename={(relationId, name) =>
-                      relationCall(() =>
-                        transportRef.current.renameRelation(relationId, name),
-                      )
-                    }
-                    onAddAddress={(relationId, address) =>
-                      relationCall(() =>
-                        transportRef.current.addRelationAddress(relationId, address),
-                      )
-                    }
-                    onRemoveAddress={(relationId, address) =>
-                      relationCall(() =>
-                        transportRef.current.removeRelationAddress(relationId, address),
-                      )
-                    }
-                  />
-                </>
-              ) : privacy !== undefined ? (
-                <PrivacyView
-                  disclosures={privacy.disclosures}
-                  standing={privacy.standing}
-                  error={privacy.error}
-                  onRevoke={(id) => void onRevokeStanding(id)}
-                  onErase={(id) => void onEraseDisclosure(id)}
-                  onEraseEverything={eraseEverything}
-                />
-              ) : audit !== undefined ? (
-                <AuditView pages={audit} />
-              ) : notebook !== undefined ? (
-                <article ref={notebookRef} aria-label="Notebook" className="page hud-frame">
-                  <p aria-hidden="true" className="hud-label page-kicker">
-                    Notebook <span className="text-accent">//</span> vault
-                    projection
-                  </p>
-                  <div className="prose-hud leading-relaxed break-words text-ink">
-                    <NotebookPages notebook={notebook} />
-                  </div>
-                </article>
-              ) : isColdOpen ? (
-                <ColdOpen
-                  reactor={reactor}
-                  backend={backend}
-                  pendingCount={pendingCount}
-                />
-              ) : (
-                <div className="transcript mx-auto flex w-full max-w-[76ch] flex-col gap-5 px-4 py-5">
-                  {messages.map((message, index) =>
-                    message.role === "assistant" ? (
-                      <Fragment key={message.messageId}>
-                        <Reply
-                          message={message}
-                          answered={(message.answers ?? []).flatMap(
-                            (id) => byId.get(id) ?? [],
-                          )}
-                          disclosures={sentByReply.get(message.messageId)}
+                    onRenameAssistant={renameAssistant}
+                    model={{ models, onList: listModels, onSwitch: switchModel }}
+                    modes={modeActions}
+                    phone={
+                      android && (
+                        <PhoneSettingsSection
+                          app={android}
+                          laptop={laptopTranscription}
                         />
-                        <ReplyLinks links={message.links ?? []} />
-                        {sessionMail && index === 0 && (
-                          <AttachedMail
-                            mailId={sessionMail.mailId}
-                            onRemove={removeSessionMail}
-                          />
-                        )}
-                        {attachedMailId !== undefined && index > 0 && (
-                          <UseAsDraft
-                            hasDraft={() => hasMailDraft(attachedMailId)}
-                            onSave={() =>
-                              saveReplyAsDraft(attachedMailId, message.text)
-                            }
-                          />
-                        )}
-                      </Fragment>
-                    ) : (
-                      <Utterance
-                        key={message.messageId}
-                        message={message}
-                        interrupted={
-                          message.interrupted ||
-                          (failed?.failure === "CANCELLED" && failedIds.has(message.messageId))
-                        }
-                        showMode={modeSwitched.has(message.messageId)}
-                        catalog={modeCatalog}
-                      />
-                    ),
-                  )}
-                  {groupCards(
-                    approvals.filter(
-                      (card) => card.request.sessionId === streamedSession,
-                    ),
-                  ).map(([card, ...rest]) =>
-                    rest.length === 0 ? (
-                      <ApprovalCard
-                        key={card!.request.approvalId}
-                        card={card!}
-                        onAnswer={(choice, reason) =>
-                          onAnswerApproval(
-                            card!.request.approvalId,
-                            choice,
-                            reason,
-                          )
-                        }
-                      />
-                    ) : (
-                      <ApprovalGroupCard
-                        key={card!.request.group}
-                        cards={[card!, ...rest]}
-                        onAnswer={onAnswerApproval}
-                      />
-                    ),
-                  )}
-                  <ReplyIndicator active={replyActive} streaming={streaming} />
-                  {showsDraft(draft, messages) && <DraftReply draft={draft} />}
-                  {failedShown && failed && failed.failure !== "CANCELLED" && (
-                    <FailedReply
-                      failure={failed.failure}
-                      shortfall={failed.shortfall}
-                      problem={failed.problem}
-                      onRetry={retryFailed}
-                      onSwitchAndRetry={switchAndRetry}
+                      )
+                    }
+                    sync={syncActions}
+                  />
+                ) : mail ? (
+                  <MailView
+                    onOpenFeature={(id) => {
+                      onToggleFeatures();
+                      setFeatureShown(id);
+                    }}
+                    onLabels={onMailLabels}
+                    onList={onMailList}
+                    onDrafts={onMailDrafts}
+                    onGet={onMailGet}
+                    assist={mailAssist}
+                    onAct={onMailAct}
+                    run={mailRun}
+                    openId={route && "mail" in route ? route.mail : undefined}
+                    onOpenId={onMailOpenId}
+                    openQuery={route && "search" in route ? route.search : undefined}
+                    related={mailRelated}
+                  />
+                ) : tasksOpen ? (
+                  <TasksView
+                    openId={route && "task" in route ? route.task : undefined}
+                    names={extensionNames}
+                    onListProjects={() =>
+                      taskCall(() => transportRef.current.listProjects())
+                    }
+                    onCreateProject={(title, description) =>
+                      taskCall(() =>
+                        transportRef.current.createProject(title, description),
+                      )
+                    }
+                    onMoveProject={(projectId, position) =>
+                      taskCall(() =>
+                        transportRef.current.moveProject(projectId, position),
+                      )
+                    }
+                    onListTasks={() =>
+                      taskCall(() => transportRef.current.listTasks())
+                    }
+                    onCreateTask={(projectId, title, description, due) =>
+                      taskCall(() =>
+                        transportRef.current.createTask(
+                          projectId,
+                          title,
+                          description,
+                          due,
+                        ),
+                      )
+                    }
+                    onMoveTask={(taskId, position) =>
+                      taskCall(() =>
+                        transportRef.current.moveTask(taskId, position),
+                      )
+                    }
+                    onAssignTask={(taskId, projectId) =>
+                      taskCall(() =>
+                        transportRef.current.assignTask(taskId, projectId),
+                      )
+                    }
+                    onEditProject={(projectId, title, description) =>
+                      taskCall(() =>
+                        transportRef.current.editProject(
+                          projectId,
+                          title,
+                          description,
+                        ),
+                      )
+                    }
+                    onDeleteProject={(projectId) =>
+                      taskCall(() =>
+                        transportRef.current.deleteProject(projectId),
+                      )
+                    }
+                    onEditTask={(taskId, title, description, due, base) =>
+                      taskCall(() =>
+                        transportRef.current.editTask(
+                          taskId,
+                          title,
+                          description,
+                          due,
+                          base,
+                        ),
+                      )
+                    }
+                    onDeleteTask={(taskId) =>
+                      taskCall(() => transportRef.current.deleteTask(taskId))
+                    }
+                    onSetTaskDone={(taskId, done) =>
+                      taskCall(() =>
+                        transportRef.current.setTaskDone(taskId, done),
+                      )
+                    }
+                    onListArchivedTasks={() =>
+                      taskCall(() => transportRef.current.listArchivedTasks())
+                    }
+                    onArchiveProject={(projectId, archived) =>
+                      taskCall(() =>
+                        transportRef.current.archiveProject(projectId, archived),
+                      )
+                    }
+                    onListSubtasks={() =>
+                      taskCall(() => transportRef.current.listSubtasks())
+                    }
+                    onCreateSubtask={(taskId, title, description, due) =>
+                      taskCall(() =>
+                        transportRef.current.createSubtask(
+                          taskId,
+                          title,
+                          description,
+                          due,
+                        ),
+                      )
+                    }
+                    onEditSubtask={(subtaskId, title, description, due, base) =>
+                      taskCall(() =>
+                        transportRef.current.editSubtask(
+                          subtaskId,
+                          title,
+                          description,
+                          due,
+                          base,
+                        ),
+                      )
+                    }
+                    onDismissReplaced={(taskId) =>
+                      taskCall(() =>
+                        transportRef.current.dismissReplacedTask(taskId),
+                      )
+                    }
+                    onDismissReplacedSubtask={(subtaskId) =>
+                      taskCall(() =>
+                        transportRef.current.dismissReplacedSubtask(subtaskId),
+                      )
+                    }
+                    onSetSubtaskDone={(subtaskId, done) =>
+                      taskCall(() =>
+                        transportRef.current.setSubtaskDone(subtaskId, done),
+                      )
+                    }
+                    onMoveSubtask={(subtaskId, position) =>
+                      taskCall(() =>
+                        transportRef.current.moveSubtask(subtaskId, position),
+                      )
+                    }
+                    onDeleteSubtask={(subtaskId) =>
+                      taskCall(() =>
+                        transportRef.current.deleteSubtask(subtaskId),
+                      )
+                    }
+                  />
+                ) : calendarOpen ? (
+                  <Suspense
+                    fallback={
+                      <div className="page-wide">
+                        <p role="status" aria-busy="true" className="m-0 flex items-center gap-2 p-4 text-sm text-muted">
+                          <span aria-hidden="true" className="skeleton h-2 w-16" />
+                          Loading the calendar…
+                        </p>
+                      </div>
+                    }
+                  >
+                    <CalendarView calendars={calendars} actions={calendarActions} />
+                  </Suspense>
+                ) : erase !== undefined ? (
+                  <>
+                    <EraseView
+                      key={erase.key}
+                      initialRequest={erase.request}
+                      onFind={findFacts}
+                      onErase={eraseFacts}
                     />
-                  )}
-                </div>
-              )}
-            </main>
-            <div ref={dockRef} className="dock relative z-10 flex-none">
-              <div className="notices space-y-1 px-4 pb-1 empty:hidden">
-                {stats && !pageOpen && (
-                  <div className="lg:hidden">
-                    <Meters stats={stats} />
+                    <RelationsView
+                      key={`people-${erase.key}`}
+                      onList={() =>
+                        relationCall(() => transportRef.current.listRelations())
+                      }
+                      onHeld={(relationId) =>
+                        relationCall(() =>
+                          transportRef.current.relationFacts(relationId),
+                        )
+                      }
+                      onEraseRelation={(relationId, factIds) =>
+                        relationCall(
+                          () =>
+                            transportRef.current.eraseRelation(
+                              relationId,
+                              factIds,
+                            ),
+                          true,
+                        )
+                      }
+                      onUnlink={(factId) =>
+                        relationCall(
+                          () => transportRef.current.eraseFacts([factId]),
+                          true,
+                        )
+                      }
+                      onRename={(relationId, name) =>
+                        relationCall(() =>
+                          transportRef.current.renameRelation(relationId, name),
+                        )
+                      }
+                      onAddAddress={(relationId, address) =>
+                        relationCall(() =>
+                          transportRef.current.addRelationAddress(relationId, address),
+                        )
+                      }
+                      onRemoveAddress={(relationId, address) =>
+                        relationCall(() =>
+                          transportRef.current.removeRelationAddress(relationId, address),
+                        )
+                      }
+                    />
+                    {/* No key: a new erase.key after Erase everything renews the lists above, and its result stays. */}
+                    <EraseEverything onErase={eraseEverything} />
+                  </>
+                ) : privacy !== undefined ? (
+                  <PrivacyView
+                    disclosures={privacy.disclosures}
+                    standing={privacy.standing}
+                    error={privacy.error}
+                    onRevoke={(id) => void onRevokeStanding(id)}
+                    onErase={(id) => void onEraseDisclosure(id)}
+                    onOpenErase={onToggleErase}
+                    onListFeatures={featureActions.onList}
+                  />
+                ) : audit !== undefined ? (
+                  <AuditView pages={audit} />
+                ) : notebook !== undefined ? (
+                  <article ref={notebookRef} aria-labelledby="view-title-notebook" className="page">
+                    <div className="view-head">
+                      <h2 id="view-title-notebook" className="page-heading page-heading-repeat">
+                        Notebook
+                      </h2>
+                    </div>
+                    <div className="prose-hud leading-relaxed break-words text-ink">
+                      <NotebookPages notebook={notebook} />
+                    </div>
+                  </article>
+                ) : isColdOpen ? (
+                  <ColdOpen
+                    reactor={reactor}
+                    onStarter={(text) => setOffered({ key: Date.now(), text })}
+                    onStartOnboarding={() => void startSession(true)}
+                    showOnboarding={!usedBeforeToday}
+                    menuHint={!viewSeen}
+                  />
+                ) : (
+                  <div
+                    role="log"
+                    aria-live="polite"
+                    aria-relevant="additions"
+                    aria-label="Transcript"
+                    className="transcript mx-auto flex w-full max-w-[68ch] flex-col gap-5 px-4 py-5"
+                  >
+                    {messages.map((message, index) =>
+                      message.role === "assistant" ? (
+                        <Fragment key={message.messageId}>
+                          <Reply
+                            message={message}
+                            isNew={!seen.has(message.messageId)}
+                            // The message directly above needs no "reply to": the order says it.
+                            answered={(message.answers ?? [])
+                              .filter((id) => id !== messages[index - 1]?.messageId)
+                              .flatMap((id) => byId.get(id) ?? [])}
+                            disclosures={sentByReply.get(message.messageId)}
+                          />
+                          <ReplyLinks links={message.links ?? []} />
+                          {sessionMail && index === 0 && (
+                            <AttachedMail
+                              mailId={sessionMail.mailId}
+                              onRemove={removeSessionMail}
+                            />
+                          )}
+                          {attachedMailId !== undefined && index > 0 && (
+                            <UseAsDraft
+                              hasDraft={() => hasMailDraft(attachedMailId)}
+                              onSave={() =>
+                                saveReplyAsDraft(attachedMailId, message.text)
+                              }
+                            />
+                          )}
+                        </Fragment>
+                      ) : (
+                        <Utterance
+                          key={message.messageId}
+                          message={message}
+                          isNew={!seen.has(message.messageId)}
+                          interrupted={
+                            message.interrupted ||
+                            (failed?.failure === "CANCELLED" && failedIds.has(message.messageId))
+                          }
+                          showMode={modeSwitched.has(message.messageId)}
+                          catalog={modeCatalog}
+                        />
+                      ),
+                    )}
+                    {groupCards(
+                      approvals.filter(
+                        (card) => card.request.sessionId === streamedSession,
+                      ),
+                    ).map(([card, ...rest]) =>
+                      rest.length === 0 ? (
+                        <ApprovalCard
+                          key={card!.request.approvalId}
+                          card={card!}
+                          onAnswer={(choice, reason) =>
+                            onAnswerApproval(
+                              card!.request.approvalId,
+                              choice,
+                              reason,
+                            )
+                          }
+                        />
+                      ) : (
+                        <ApprovalGroupCard
+                          key={card!.request.group}
+                          cards={[card!, ...rest]}
+                          onAnswer={onAnswerApproval}
+                        />
+                      ),
+                    )}
+                    <ReplyIndicator active={replyActive} streaming={streaming} />
+                    {showsDraft(draft, messages) && <DraftReply key={draft.answers.join("-")} draft={draft} />}
+                    {failedShown && failed && failed.failure !== "CANCELLED" && (
+                      <FailedReply
+                        failure={failed.failure}
+                        shortfall={failed.shortfall}
+                        problem={failed.problem}
+                        onRetry={retryFailed}
+                        onSwitchAndRetry={switchAndRetry}
+                      />
+                    )}
                   </div>
                 )}
-                {pendingCount > 0 && !persistenceKept(persistence) && (
-                  <p className="m-0">
-                    The browser may clear pending messages before they send.
-                  </p>
+              </main>
+              <div ref={dockRef} className="dock relative z-10 flex-none">
+                {unseen && !pageOpen && !isColdOpen && (
+                  <button type="button" onClick={showLatest} className="new-reply-chip hud-button">
+                    <span aria-hidden="true">↓</span> New reply
+                  </button>
                 )}
-                {bufferFull && (
-                  <p role="alert" className="notice-danger m-0">
-                    Buffer full. Nothing new is captured until the backend takes
-                    the pending captures.
-                  </p>
-                )}
-                {askedElsewhere[0] && (
-                  <p className="notice-warn m-0">
-                    {askedElsewhere.length === 1
-                      ? "A request is"
-                      : `${askedElsewhere.length} requests are`}{" "}
-                    waiting for your answer in another Session.{" "}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void selectSession(askedElsewhere[0]!.request.sessionId)
-                      }
-                      className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-warn underline underline-offset-2"
-                    >
-                      Open that Session
-                    </button>
-                  </p>
-                )}
-                {android &&
-                  voiceNoteSession &&
-                  voiceNoteSession !== streamedSession && (
-                    <p className="m-0">
-                      Your voice note is in a new Session.{" "}
-                      <button
-                        type="button"
-                        disabled={pendingCount > 0}
-                        onClick={() => {
-                          android.call("dismissVoiceNotes");
-                          void selectSession(voiceNoteSession);
-                        }}
-                        className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-accent underline underline-offset-2 disabled:cursor-default disabled:opacity-50"
-                      >
-                        Open that Session
-                      </button>{" "}
-                      <button
-                        type="button"
-                        onClick={() => android.call("dismissVoiceNotes")}
-                        className="cursor-pointer border-0 bg-transparent p-0 text-muted underline underline-offset-2"
-                      >
-                        Dismiss
+                <div className="notices space-y-1 px-4 pb-1 empty:hidden">
+                  {/* Said through the app's status region (announce), which a toast that mounts with its text is not. */}
+                  {closingSession && (
+                    <p className="m-0 flex items-center gap-3 text-ink">
+                      Session closed.
+                      <button type="button" className="hud-button" onClick={undoClose}>
+                        Undo
                       </button>
                     </p>
                   )}
-                {(backend.kind === "unreachable" || pendingCount > 0) && (
-                  <p className="m-0">
-                    {backend.kind === "unreachable" && (
-                      <span className="text-danger">Backend unreachable</span>
+                  {settling && (
+                    <p className="m-0 flex items-center gap-3 text-ink">
+                      Session settled.
+                      <button type="button" className="hud-button" onClick={undoSettle}>
+                        Undo
+                      </button>
+                    </p>
+                  )}
+                  {stats && !pageOpen && (
+                    <div className="lg:hidden">
+                      <Meters stats={stats} />
+                    </div>
+                  )}
+                  {pendingSlow && !persistenceKept(persistence) && (
+                    <p className="m-0">
+                      The browser may clear pending messages before they send.
+                    </p>
+                  )}
+                  {bufferFull && (
+                    <p role="alert" className="notice-danger m-0">
+                      Buffer full. Nothing new is captured until the backend takes
+                      the pending captures.
+                    </p>
+                  )}
+                  {askedElsewhere[0] && (
+                    <p className="notice-warn m-0">
+                      {askedElsewhere.length === 1
+                        ? "A request is"
+                        : `${askedElsewhere.length} requests are`}{" "}
+                      waiting for your answer in another Session.{" "}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void selectSession(askedElsewhere[0]!.request.sessionId)
+                        }
+                        className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-warn underline underline-offset-2"
+                      >
+                        Open that Session
+                      </button>
+                    </p>
+                  )}
+                  {android &&
+                    voiceNoteSession &&
+                    voiceNoteSession !== streamedSession && (
+                      <p className="m-0">
+                        Your voice note is in a new Session.{" "}
+                        <button
+                          type="button"
+                          disabled={pendingCount > 0}
+                          onClick={() => {
+                            android.call("dismissVoiceNotes");
+                            void selectSession(voiceNoteSession);
+                          }}
+                          className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-accent underline underline-offset-2 disabled:cursor-default disabled:opacity-50"
+                        >
+                          Open that Session
+                        </button>{" "}
+                        <button
+                          type="button"
+                          onClick={() => android.call("dismissVoiceNotes")}
+                          className="cursor-pointer border-0 bg-transparent p-0 text-muted underline underline-offset-2"
+                        >
+                          Dismiss
+                        </button>
+                      </p>
                     )}
-                    {backend.kind === "unreachable" &&
-                      pendingCount > 0 &&
-                      " · "}
-                    {pendingCount > 0 && (
-                      <span className="text-pending">
-                        {pendingCount} pending
-                      </span>
-                    )}
-                  </p>
-                )}
+                  {/* The backend's state is the header ticker's; the dock says only what waits to be sent. */}
+                  {pendingSlow && (
+                    <p className="m-0">
+                      <span className="text-pending">{pendingCount} pending</span>
+                    </p>
+                  )}
+                </div>
+                {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
+                <div hidden={pageOpen}>
+                  <Composer
+                    onCapture={onCapture}
+                    onUpload={(a) => transportRef.current.uploadAttachment(a)}
+                    mode={mode}
+                    catalog={modeCatalog}
+                    onModeChange={onModeChange}
+                    autoFocus={isColdOpen}
+                    onHasTextChange={setComposerHasText}
+                    offered={offered}
+                    transcribe={dictation ? transcribeSpeech : undefined}
+                    replying={replyActive || streaming}
+                    onCancel={cancelReply}
+                  />
+                </div>
               </div>
-              {/* Messages belong to a Session: the Notebook and Audit have no composer. Hidden, not unmounted, so a draft survives. */}
-              <div hidden={pageOpen}>
-                <Composer
-                  onCapture={onCapture}
-                  onUpload={(a) => transportRef.current.uploadAttachment(a)}
-                  mode={mode}
-                  catalog={modeCatalog}
-                  onModeChange={onModeChange}
-                  autoFocus={isColdOpen}
-                  onHasTextChange={setComposerHasText}
-                  offered={offered}
-                  transcribe={dictation ? transcribeSpeech : undefined}
-                  replying={replyActive || streaming}
-                  onCancel={cancelReply}
-                />
-              </div>
+              {/*
+                At the cold open this spacer holds the composer at mid-height, under
+                the cold-open content. When the content and the spacer do not both
+                fit (a short window, a phone keyboard), the spacer shrinks first and
+                the transcript only after it, so the composer stays on screen. The
+                first utterance collapses the spacer and the dock moves to the bottom
+                edge. The Composer is not remounted, so the field keeps its focus
+                and its text through the move.
+              */}
+              <div
+                aria-hidden="true"
+                className={`min-h-0 grow-0 ${composerCentred ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"}`}
+              />
             </div>
-            {/*
-              At the cold open this spacer holds the composer at mid-height, under
-              the cold-open content. When the content and the spacer do not both
-              fit (a short window, a phone keyboard), the spacer shrinks first and
-              the transcript only after it, so the composer stays on screen. The
-              first utterance collapses the spacer and the dock moves to the bottom
-              edge. The Composer is not remounted, so the field keeps its focus
-              and its text through the move.
-            */}
-            <div
-              aria-hidden="true"
-              className={`min-h-0 grow-0 ${composerCentred ? "shrink-1000 basis-[calc(50%-3rem)]" : "basis-0"}`}
-            />
+            {isLg && !pageOpen && telemetry("w-76 flex-none border-l flex")}
+            {(sessionsDrawer.mounted || telemetryDrawer.mounted) && (
+              <div
+                aria-hidden="true"
+                className={`drawer-scrim ${sessionsDrawer.mounted ? "md:hidden" : "lg:hidden"}${drawerShown ? "" : " drawer-closing"}`}
+                onClick={closeDrawers}
+              />
+            )}
+            {sessionsDrawer.mounted &&
+              sessionsPanel(
+                `drawer drawer-left flex md:hidden${sessionsDrawer.closing ? " drawer-closing" : ""}`,
+                SESSIONS_DRAWER,
+              )}
+            {telemetryDrawer.mounted &&
+              telemetry(
+                `drawer drawer-right flex lg:hidden${telemetryDrawer.closing ? " drawer-closing" : ""}`,
+                TELEMETRY_DRAWER,
+              )}
           </div>
-          {isLg && telemetry("w-76 flex-none border-l flex")}
-          {(sessionsOpen || telemetryOpen) && (
-            <div
-              aria-hidden="true"
-              className={`drawer-scrim ${sessionsOpen ? "md:hidden" : "lg:hidden"}`}
-              onClick={closeDrawers}
+          {palette.mounted && (
+            <CommandPalette
+              commands={paletteCommands()}
+              onClose={() => setPaletteOpen(false)}
+              closing={palette.closing}
+              onClosed={palette.done}
             />
           )}
-          {sessionsOpen && sessionsPanel("drawer drawer-left flex md:hidden")}
-          {telemetryOpen && telemetry("drawer drawer-right flex lg:hidden")}
+          <BootSequence />
+          <p role="status" className="sr-only">
+            {announcement}
+          </p>
         </div>
-        {paletteOpen && (
-          <CommandPalette
-            commands={paletteCommands()}
-            onClose={() => setPaletteOpen(false)}
-          />
-        )}
-        <BootSequence />
-      </div>
+      </Announce.Provider>
     </AssistantName.Provider>
   );
 }

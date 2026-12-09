@@ -91,7 +91,7 @@ describe("the state of a Feature", () => {
     expect(stateWord(voice)).toBe("Not installed");
     expect(stateWord(feature({ stage: "INSTALLING" }))).toBe("Installing");
     expect(stateWord(feature({ on: true, waitingFor: ["Gmail"] }))).toBe(
-      "Waiting for Gmail",
+      "On · waits for Gmail",
     );
     expect(stateWord(feature({ on: true, confirmed: false }))).toBe(
       "Waits for your confirmation",
@@ -197,7 +197,7 @@ describe("the Features page", () => {
     expect(html).toContain('aria-label="Installed Features"');
     expect(html).toContain('role="switch" aria-label="Acme Tasks"');
     expect(html).not.toContain('aria-label="Voice notes"');
-    expect(html).toContain("Crosses the Custody Boundary");
+    expect(html).toContain("Sends data off this machine");
     expect(html).toContain("<strong>Acme</strong>");
     expect(html).toContain("Linked tasks in Tasks");
   });
@@ -222,7 +222,7 @@ describe("the Features page", () => {
     expect(alone).not.toContain(">Disable</button>");
   });
 
-  it("draws the icon the build carries in the theme's colour, and initials for a Feature without one", () => {
+  it("draws the icon the build carries in the theme's colour, and no tile or initials for a Feature without one", () => {
     const html = renderToStaticMarkup(
       <FeaturesView
         actions={actions}
@@ -238,7 +238,7 @@ describe("the Features page", () => {
       renderToStaticMarkup(
         <FeaturesView actions={actions} initial={[feature({})]} />,
       ),
-    ).toContain(">AT</span>");
+    ).not.toContain("feature-icon");
   });
 
   it("asks a Feature that is on under an earlier reach to be confirmed again", () => {

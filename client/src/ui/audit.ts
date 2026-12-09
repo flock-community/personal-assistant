@@ -15,12 +15,17 @@ export function parseTarget(target: string): AuditTarget {
   return hash < 0 ? { title: target } : { title: target.slice(0, hash), heading: target.slice(hash + 1) };
 }
 
-/** Rewrites each `[[link]]` to a page in [titles] as a Markdown link. A link to no page stays as written. */
+/**
+ * Rewrites each `[[link]]` to a page in [titles] as a Markdown link; `[[link|text]]` reads as its text. A link to no
+ * page stays as written.
+ */
 export function linkPages(markdown: string, titles: ReadonlySet<string>): string {
-  return markdown.replace(WIKI_LINK, (link, target: string) => {
+  return markdown.replace(WIKI_LINK, (link, inside: string) => {
+    const bar = inside.indexOf("|");
+    const target = bar < 0 ? inside : inside.slice(0, bar);
     const { title, heading } = parseTarget(target);
     if (!titles.has(title)) return link;
-    const label = heading === undefined ? title : `${title} › ${heading}`;
+    const label = bar >= 0 ? inside.slice(bar + 1) : heading === undefined ? title : `${title} › ${heading}`;
     return `[${label}](${AUDIT_HREF}${encodeURIComponent(target)})`;
   });
 }

@@ -78,7 +78,7 @@ export function ModesSection({ onLoad, onSave, onSaved }: ModeActions) {
   if (!draft || !saved) {
     return (
       <section aria-label="Modes" className="settings-section">
-        <h2 className="page-heading">Modes</h2>
+        <h3 className="hud-label m-0 mb-2 text-accent">Modes</h3>
         <p role={loadError ? "alert" : "status"} className={`m-0 text-sm ${loadError ? "text-danger" : "text-muted"}`}>
           {loadError ?? "Loading Modes."}
         </p>
@@ -133,10 +133,10 @@ export function ModesSection({ onLoad, onSave, onSaved }: ModeActions) {
   }
 
   return (
-    <form aria-label="Modes" onSubmit={(event) => void save(event)} noValidate className="settings-section">
-      <h2 className="page-heading">Modes</h2>
+    <form aria-label="Modes" aria-busy={busy || undefined} onSubmit={(event) => void save(event)} noValidate className="settings-section">
+      <h3 className="hud-label m-0 mb-2 text-accent">Modes</h3>
       <p className="m-0 mb-3 text-sm text-muted">
-        How the assistant answers. A Mode&apos;s prompt is the stance it holds while a Session is in that Mode, in place
+        How the assistant answers. A Mode&apos;s prompt is how it behaves while a Session is in that Mode, in place
         of the Sparring one. Changes apply from the next reply. A Mode is never deleted, because messages name it:
         retire it to take it out of the menu.
       </p>
@@ -224,13 +224,18 @@ export function ModesSection({ onLoad, onSave, onSaved }: ModeActions) {
           Add mode
         </button>
         <button type="submit" disabled={!dirty || problems.length > 0 || busy} className="hud-button hud-button-primary">
+          {busy && <span aria-hidden="true" className="progress-edge" />}
           Save modes
         </button>
         <button type="button" disabled={!dirty || busy} onClick={() => change(saved)} className="hud-button">
           Discard changes
         </button>
-        <span role="status" className="text-sm text-muted">
-          {status}
+        <span role="status" className="text-sm">
+          {status && (
+            <span key={status} className="status-ok">
+              {status}
+            </span>
+          )}
         </span>
         {refused && refused.index === undefined && !["sessionDefault", "voiceNoteDefault"].includes(refused.field) && (
           <span role="alert" className="text-sm text-danger">
@@ -324,7 +329,7 @@ function ModeRow({
             field="prompt"
             value={mode.prompt}
             multiline
-            hint={`The stance the assistant holds in this Mode. ${mode.prompt.length}/2000 characters.`}
+            hint={`How the assistant behaves in this Mode. ${mode.prompt.length}/2000 characters.`}
             problem={problem("prompt")}
             onChange={(prompt) => onEdit({ prompt })}
           />

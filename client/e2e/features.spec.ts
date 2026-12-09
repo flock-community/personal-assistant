@@ -14,9 +14,9 @@ test.afterEach(async ({ page }) => {
 
 async function openFeatures(page: Page) {
   await page.goto("/");
-  const button = page.getByRole("button", { name: "Features", exact: true });
+  const button = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Features/ });
   await button.click();
-  await expect(button).toHaveAttribute("aria-pressed", "true");
+  await expect(button).toHaveAttribute("aria-current", "page");
   return page.getByRole("article", { name: "Features" });
 }
 
@@ -131,7 +131,7 @@ async function serve(
   );
 }
 
-test("the header opens the Features page: Voice notes is installed and Todoist is offered to set up", async ({
+test("the Sessions rail opens the Features page: Voice notes is installed and Todoist is offered to set up", async ({
   page,
 }) => {
   const features = await openFeatures(page);
@@ -144,14 +144,14 @@ test("the header opens the Features page: Voice notes is installed and Todoist i
   ).toBeChecked();
   await expect(installed.getByText("Todoist Tasks")).toHaveCount(0);
 
-  await features.getByRole("button", { name: /^Available/ }).click();
+  await features.getByRole("tab", { name: /^Available/ }).click();
   await expect(
     features
       .getByRole("navigation", { name: "Available Features" })
       .getByRole("button", { name: "Set up Todoist Tasks" }),
   ).toBeVisible();
 
-  await page.getByRole("button", { name: "Features", exact: true }).click();
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" }).click();
   await expect(features).toHaveCount(0);
 });
 
@@ -159,7 +159,7 @@ test("a token is stored, never shown again, and Forget setup removes it", async 
   page,
 }) => {
   const features = await openFeatures(page);
-  await features.getByRole("button", { name: /^Available/ }).click();
+  await features.getByRole("tab", { name: /^Available/ }).click();
   await features.getByRole("button", { name: "Set up Todoist Tasks" }).click();
 
   const detail = features.getByRole("region", { name: "Todoist Tasks" });
@@ -178,7 +178,7 @@ test("a token is stored, never shown again, and Forget setup removes it", async 
       .getByRole("switch", { name: "Todoist Tasks" }),
   ).not.toBeChecked();
 
-  await detail.getByRole("button", { name: "Privacy" }).click();
+  await detail.getByRole("tab", { name: "Privacy" }).click();
   await detail.getByRole("button", { name: "Forget setup" }).click();
   const dialog = page.getByRole("dialog", { name: "Forget setup" });
   await expect(dialog).toContainText("Forget the setup of Todoist?");
@@ -249,7 +249,7 @@ test("the user chooses a project and the interval; only what changed is saved", 
   const features = await openFeatures(page);
   const detail = features.getByRole("region", { name: "Todoist Tasks" });
   await expect(detail.getByRole("status").first()).toContainText("Last Sync: ");
-  await detail.getByRole("button", { name: "Settings" }).click();
+  await detail.getByRole("tab", { name: "Settings" }).click();
 
   await detail.getByLabel("Minutes between two Syncs").fill("0");
   await expect(detail.getByText("At least 1.")).toBeVisible();
@@ -302,7 +302,7 @@ test("stopping keeping a project asks what happens to its tasks, and the answer 
   );
   const features = await openFeatures(page);
   const detail = features.getByRole("region", { name: "Todoist Tasks" });
-  await detail.getByRole("button", { name: "Settings" }).click();
+  await detail.getByRole("tab", { name: "Settings" }).click();
 
   await detail.getByRole("checkbox", { name: "Shopping List" }).uncheck();
   await detail.getByRole("button", { name: "Save", exact: true }).click();
@@ -372,7 +372,7 @@ test("Voice notes: another model is chosen and saved, and a downloaded model is 
     .getByRole("button", { name: /^Voice notes/ })
     .click();
   const detail = features.getByRole("region", { name: "Voice notes" });
-  await detail.getByRole("button", { name: "Settings" }).click();
+  await detail.getByRole("tab", { name: "Settings" }).click();
 
   await detail.getByRole("radio", { name: /^Small/ }).click();
   await detail.getByRole("button", { name: "Save", exact: true }).click();
@@ -384,7 +384,7 @@ test("Voice notes: another model is chosen and saved, and a downloaded model is 
     "small",
   );
 
-  await detail.getByRole("button", { name: "Privacy" }).click();
+  await detail.getByRole("tab", { name: "Privacy" }).click();
   await detail.getByRole("button", { name: "Remove Large v3 turbo" }).click();
   await page
     .getByRole("dialog", { name: "Remove Large v3 turbo" })
@@ -409,7 +409,7 @@ test("every optional part is on the page: Gmail waits for its secrets, the rest 
     ).toBeVisible();
   }
 
-  await features.getByRole("button", { name: /^Available/ }).click();
+  await features.getByRole("tab", { name: /^Available/ }).click();
   const available = features.getByRole("navigation", {
     name: "Available Features",
   });
@@ -439,7 +439,7 @@ test("Mail assist waits for Gmail, and its settings save to the Harness Settings
   const detail = features.getByRole("region", { name: "Mail assist" });
   await expect(detail).toContainText("Gmail");
 
-  await detail.getByRole("button", { name: "Settings", exact: true }).click();
+  await detail.getByRole("tab", { name: "Settings", exact: true }).click();
   await detail.getByRole("switch", { name: "Prefetch", exact: true }).click();
   await detail.getByRole("button", { name: "Save", exact: true }).click();
 
@@ -456,7 +456,7 @@ test("the Vault is set up by choosing a folder, and turning it off keeps the fol
   page,
 }) => {
   const features = await openFeatures(page);
-  await features.getByRole("button", { name: /^Available/ }).click();
+  await features.getByRole("tab", { name: /^Available/ }).click();
   await features.getByRole("button", { name: "Set up Vault" }).click();
   const detail = features.getByRole("region", { name: "Vault" });
 
@@ -472,4 +472,64 @@ test("the Vault is set up by choosing a folder, and turning it off keeps the fol
   await expect(detail.getByLabel("Folder", { exact: true })).toHaveValue(
     "/home/me/notes",
   );
+});
+
+test("Mail while it is off sends the user to Gmail on the Features page, where its setup is", async ({ page }) => {
+  await page.route(
+    (url) => url.pathname === "/mail",
+    (route) => route.fulfill({ json: { configured: false, messages: [], capped: false } }),
+  );
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Mail/ }).click();
+  const mail = page.getByRole("article", { name: "Mail" });
+  await expect(mail).toContainText("Mail is off. Turn on the Gmail Connector in Features.");
+
+  await mail.getByRole("button", { name: "Open Gmail in Features" }).click();
+  const gmail = page.getByRole("article", { name: "Features" }).getByRole("region", { name: "Gmail" });
+  await expect(gmail).toContainText("make gmail-consent");
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("a Feature opens as a view of its own, and Features goes back to the list", async ({ page }) => {
+    await page.goto("/#/features");
+    const features = page.getByRole("article", { name: "Features" });
+    const list = features.getByRole("navigation", { name: "Installed Features" });
+    await expect(list).toBeVisible();
+    await expect(features.getByRole("region", { name: "Voice notes" })).toHaveCount(0);
+    // No row reads as pressed while no Feature is shown.
+    await expect(list.locator('[aria-pressed="true"]')).toHaveCount(0);
+
+    await list.getByRole("button", { name: /^Voice notes/ }).click();
+    await expect(features.getByRole("region", { name: "Voice notes" })).toBeVisible();
+    await expect(list).toBeHidden();
+
+    await features.getByRole("button", { name: "Back to Features" }).click();
+    await expect(list.getByRole("button", { name: /^Voice notes/ })).toBeFocused();
+    await expect(features.getByRole("region", { name: "Voice notes" })).toHaveCount(0);
+  });
+});
+
+test("Privacy says when it could not check which Features can send data, and Retry reads them again", async ({ page }) => {
+  let fail = true;
+  await page.route(/\/features$/, (route) =>
+    fail && route.request().method() === "GET" ? route.fulfill({ status: 500, body: "" }) : route.fallback(),
+  );
+  await page.goto("/#/privacy");
+  const sending = page.getByRole("region", { name: "Can send data off this machine" });
+  await expect(sending.getByRole("alert")).toHaveText("Couldn't check which Features can send data.");
+
+  fail = false;
+  await sending.getByRole("button", { name: "Retry" }).click();
+  await expect(sending.getByRole("alert")).toHaveCount(0);
+});
+
+test("the Installed and Available tabs sit in the view's head, and each panel is named by its tab", async ({ page }) => {
+  const features = await openFeatures(page);
+  const tabs = features.getByRole("tablist", { name: "Which Features" });
+  await expect(features.locator(".view-head").getByRole("tablist", { name: "Which Features" })).toBeVisible();
+  await expect(features.getByRole("tabpanel", { name: /^Installed/ })).toBeVisible();
+  await tabs.getByRole("tab", { name: /^Available/ }).click();
+  await expect(features.getByRole("tabpanel", { name: /^Available/ })).toBeVisible();
 });

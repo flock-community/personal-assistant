@@ -11,6 +11,8 @@ export interface Field {
   label: string;
   kind: FieldKind;
   hint?: string;
+  /** Detail behind an (i) after the hint, for the few who need it. */
+  info?: string;
   /** A tuning knob most users leave alone: the page keeps it under Advanced settings. */
   advanced?: boolean;
   min?: number;
@@ -46,7 +48,7 @@ export const SECTIONS: Section[] = [
         key: "inference.enable_thinking",
         label: "Think before replying",
         kind: "switch",
-        hint: "Qwen writes about 4 times the tokens and takes about 10 times as long on a short reply.",
+        hint: "Replies take longer and use more of the context; better for hard questions.",
       },
     ],
   },
@@ -58,7 +60,7 @@ export const SECTIONS: Section[] = [
         key: "place.location",
         label: "Location",
         kind: "text",
-        hint: "The place name System Framing gives.",
+        hint: "Where you are, for answers about weather, time and places.",
       },
       {
         key: "place.zone",
@@ -227,7 +229,8 @@ export const SECTIONS: Section[] = [
         key: "attachments.video",
         label: "The model watches videos",
         kind: "switch",
-        hint: "Few local servers take video. Sent as a video_url part, as vLLM and the Qwen-VL servers read it.",
+        hint: "Only some local model servers take video.",
+        info: "Sent as a video_url part, as vLLM and the Qwen-VL servers read it.",
       },
       {
         key: "attachments.max_per_message",

@@ -18,6 +18,8 @@
   --color-chrome: #040c16e0; /* Header and rails, over the grid. */
   --color-ink: #d6f1ff; /* Text. */
   --color-muted: #86a9be; /* Meta text: labels, times, hints. 7.9:1 on the page. */
+  /* A select's ▾, in --color-muted (a data URL cannot read a variable). */
+  --select-caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M0 2h8L4 7z' fill='%2386a9be'/%3E%3C/svg%3E");
   --color-line: #4fd8ff47; /* Luminous 1px rules and frames. */
   --color-line-soft: #4fd8ff21;
   --color-accent: #4fd8ff; /* The arc reactor. Controls, focus, the assistant. */
@@ -46,10 +48,9 @@
   --color-heading-3: var(--color-accent-strong); /* And every heading below. */
   --color-bullet: var(--color-accent);
   --color-quote: var(--color-accent);
-  --color-user-edge: var(--color-accent);
+  --color-user-edge: var(--color-line); /* The rule beside the user's own lines: a rule like any other, not a hue. */
   --color-current: var(--color-accent); /* The open session. */
-  --color-section: var(--color-accent); /* The mark above a telemetry section. */
-  --color-room: var(--color-accent); /* The light of the room: the glow above the HUD and the sweep. */
+  --color-room: var(--color-accent); /* The light of the room: the glow above the HUD. */
   --color-room-edge: transparent; /* A second, faint glow at the room's lower right. */
   --color-nav-icon: var(--color-muted); /* The icons of the Sessions view's rows. */
   --color-focus: var(--color-accent);
@@ -57,7 +58,7 @@
   --color-vignette: #000000cc; /* The darkened edges of the room, and a drawer's shadow. */
   --color-shadow: #000000b3; /* A popover's drop shadow. */
   --color-scrim: #01040899; /* Behind a drawer or a waiting Approval. */
-  --color-scanline: #ffffff05;
+  --color-field-edge: #3d8fb0; /* The border of a text field: 3:1 or more on every surface, unlike --color-line. */
   --color-swatch-jarvis: #4fd8ff;
   --color-swatch-gilded: #c9a227;
   --color-swatch-catppuccin-mocha: #cba6f7;
@@ -65,10 +66,56 @@
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   /* Rajdhani: a squared, technical display face for labels, titles and buttons. Body text stays in the system face. */
   --font-display: "Rajdhani", "Segoe UI", system-ui, sans-serif;
+  /* Mono is for times, IDs and numbers only, with tabular figures. */
   --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  /* The smallest text: a caps label (text-label, tracking-label). Mixed-case text stays at 0.75rem or more too. */
+  --text-label: 0.75rem;
+  --tracking-label: 0.12em;
 }
 
-/* Catppuccin Mocha on charcoal: mauve for the assistant and the controls, the other hues by meaning (green healthy, blue links and the user, teal code, sky bullets and focus, pink the open session). The surfaces are Mocha base, mantle and surface0 desaturated, since the stock base reads violet behind the HUD. Peach and red keep amber and danger. */
+/* Motion. Every transition and animation names one of these durations and an explicit easing. */
+:root {
+  --ease-out: cubic-bezier(0.2, 0.7, 0.3, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --dur-fast: 120ms; /* Hover and press. */
+  --dur-base: 200ms; /* A state change: a fade, a colour. */
+  --dur-slow: 280ms; /* Something arriving: a reply, a drawer. */
+  --dur-exit: 150ms; /* Something leaving: quicker than it came. */
+  --dur-boot: 600ms; /* The boot sequence's checks filling in. */
+  --dur-hold: 2s; /* How long a success note keeps its colour before it settles. */
+  /* Ambient loops: they repeat while a state lasts, so they keep their own, slower paces. */
+  --ease-linear: linear; /* A turn at constant speed. */
+  --ease-in-out: cubic-bezier(0.45, 0, 0.55, 1); /* A pulse that swells and fades. */
+  --dur-ambient-blink: 1.1s; /* A warning light. */
+  --dur-ambient-caret: 0.9s; /* The caret of a reply being written. */
+  --dur-ambient-spin: 0.9s; /* A busy ring or bars. */
+  --dur-ambient-edge: 1.4s; /* The progress line around a busy button. */
+  --dur-ambient-pulse: 1.6s; /* A recording dictation, a waiting Approval's three pulses. */
+  --dur-ambient-skeleton: 600ms; /* A loading placeholder. */
+  --dur-ambient-breathe: 5s; /* The reactor's core and halo. */
+  --dur-ambient-alert: 1.2s; /* The reactor's core while an Approval waits. */
+  --dur-ambient-flicker: 3s; /* The reactor's core while offline. */
+  --dur-ambient-reactor-scan: 7s; /* The reactor's rings, fastest to slowest. */
+  --dur-ambient-reactor-dash: 26s;
+  --dur-ambient-reactor-arcs: 40s;
+  --dur-ambient-reactor-tri: 60s;
+  --dur-ambient-reactor-ticks: 80s;
+  --dur-ambient-reactor-coils: 120s;
+
+  /* Page layout: a reading measure for the form and list views, one gutter, one gap between sections. */
+  --measure-view: 52rem;
+  --gutter: 1rem;
+  --section-gap: 1.5rem;
+}
+
+@media (min-width: 640px) {
+  :root {
+    --gutter: 1.25rem;
+  }
+}
+
+/* Catppuccin Mocha on charcoal: mauve is the one accent (the assistant, the controls, headings, focus, the open session), blue is for links and the reactor, green means healthy. Peach and red keep amber and danger. The surfaces are Mocha base, mantle and surface0 desaturated, since the stock base reads violet behind the HUD. */
 :root[data-theme="catppuccin-mocha"] {
   --color-page: #1c1c20;
   --color-panel: #161619;
@@ -76,6 +123,7 @@
   --color-chrome: #161619e0;
   --color-ink: #cdd6f4; /* text */
   --color-muted: #a6adc8; /* subtext0, 7.6:1 on the page. */
+  --select-caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M0 2h8L4 7z' fill='%23a6adc8'/%3E%3C/svg%3E");
   --color-line: #9399b247; /* overlay2 */
   --color-line-soft: #9399b21a;
   --color-accent: #cba6f7; /* mauve */
@@ -89,18 +137,8 @@
   --color-ok: #a6e3a1; /* green */
   --color-link: #89b4fa; /* blue */
   --color-link-strong: #74c7ec; /* sapphire */
-  --color-code: #94e2d5; /* teal */
   --color-heading-1: #cba6f7; /* mauve */
-  --color-heading-2: #89b4fa; /* blue */
-  --color-heading-3: #94e2d5; /* teal */
-  --color-bullet: #89dceb; /* sky */
-  --color-quote: #f2cdcd; /* flamingo */
-  --color-user-edge: #89b4fa; /* blue */
-  --color-current: #f5c2e7; /* pink */
-  --color-section: #94e2d5; /* teal */
-  --color-nav-icon: #cba6f7; /* mauve */
-  --color-focus: #89dceb; /* sky */
-  --color-selection: #89b4fa; /* blue */
+  --color-heading-2: #cba6f7; /* mauve */
   --color-user: #9399b214;
   --color-warn: #fab387; /* peach */
   --color-on-warn: #11111b;
@@ -109,17 +147,16 @@
   --color-vignette: #0e0e1066;
   --color-scrim: #0e0e1099;
   --color-shadow: #0e0e10b3;
-  --color-scanline: #ffffff03;
+  --color-field-edge: #7f849c; /* overlay1, 3.9:1 or more on every surface. */
 }
 
-/* On a desktop the pastel room reads washed out across the wide charcoal: a deeper violet sweep, a mauve grid, and a pink edge. Mobile keeps the room as above. */
+/* On a desktop the pastel room reads washed out across the wide charcoal: a deeper violet glow, a mauve grid, and a pink edge. Mobile keeps the room as above. */
 @media (min-width: 1024px) {
   :root[data-theme="catppuccin-mocha"] {
     --color-room: #a879f0; /* Mauve deepened past the palette. */
     --color-room-edge: #f5c2e7; /* pink */
     --color-line-soft: #cba6f726;
     --room-glow: 26%;
-    --room-sweep: 24%;
   }
 }
 
@@ -131,10 +168,11 @@
   --color-crust: #eceef2;
   --color-chrome: #fafbfce6;
   --color-ink: #1f2430;
-  --color-muted: #5d6573; /* 5.4:1 on the page. */
+  --select-caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M0 2h8L4 7z' fill='%23525a67'/%3E%3C/svg%3E");
+  --color-muted: #525a67; /* 6.4:1 on the page, 4.9:1 on a selected tab's accent fill. */
   --color-line: #8a93a35c; /* Silver rules and frames. */
   --color-line-soft: #8a93a32e;
-  --color-accent: #8f6a12; /* Gold, deep enough for text: 4.5:1 on the page. */
+  --color-accent: #86630f; /* Gold, deep enough for text: 4.7:1 or more on every surface, 5.5:1 under white. */
   --color-accent-strong: #6f520a;
   --color-on-accent: #ffffff;
   --color-core: #fff6d8;
@@ -145,14 +183,14 @@
   --color-reactor: #c99a1e; /* Polished gold, with a sheen running across it. */
   --color-reactor-sheen: #fbe7a1;
   --color-reactor-shade: #94700f;
-  --color-warn: #c2410c; /* Amber deepened toward orange, apart from the gold. */
+  --color-warn: #a8430a; /* Burnt orange, so a warning reads as neither the gold accent nor danger: 5.2:1 or more on every surface. */
   --color-on-warn: #ffffff;
-  --color-pending: #c2410c;
+  --color-pending: #a8430a;
   --color-danger: #b4232c;
   --color-vignette: #6b748426;
   --color-shadow: #1f243026;
   --color-scrim: #1f243066;
-  --color-scanline: #8a93a30a;
+  --color-field-edge: #7a8393; /* 3.3:1 or more on every surface. */
 }
 
 @font-face {
@@ -254,7 +292,7 @@ body {
 }
 
 @layer components {
-  /* The room the HUD floats in: a holographic grid fading out at the edges, scanlines, and a slow sweep. */
+  /* The room the HUD floats in: a still holographic grid fading out at the edges. */
   .hud-backdrop {
     position: absolute;
     inset: 0;
@@ -269,24 +307,9 @@ body {
     opacity: 0.55;
   }
 
-  .hud-backdrop::before {
-    content: "";
-    position: absolute;
-    inset-inline: 0;
-    top: 0;
-    height: 18%;
-    background: linear-gradient(to bottom, transparent, color-mix(in oklab, var(--color-room) var(--room-sweep, 9%), transparent), transparent);
-    animation: sweep 11s linear infinite;
-    will-change: transform;
-  }
-
-  .app::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    z-index: 70;
-    background: repeating-linear-gradient(to bottom, var(--color-scanline) 0 1px, transparent 1px 3px);
+  /* Behind a view (Tasks, Mail, Settings...) the room steps back: the grid would sit under its rows. */
+  .app[data-view-open] .hud-backdrop {
+    display: none;
   }
 
   .app::before {
@@ -298,27 +321,28 @@ body {
   }
 
   .hud-label {
-    font-family: var(--font-mono);
-    font-size: 0.6875rem;
-    font-weight: 500;
-    letter-spacing: 0.16em;
+    font-family: var(--font-sans);
+    font-size: var(--text-label);
+    font-weight: 600;
+    letter-spacing: var(--tracking-label);
     text-transform: uppercase;
     color: var(--color-muted);
   }
 
   /*
-   * Bevelled corners: every panel and control is cut at 45° on all four
-   * corners. clip-path drops the border along each cut, so --bevel paints the
-   * cut edges back in --edge, --edge-width wide, from a layer the element
-   * already has. clip-path also clips an outer box-shadow, so a clipped
-   * element glows inward.
+   * Bevelled corners: every view (.page, .page-wide), card, button, field and
+   * popover is cut at 45° on all four corners; that is the app's look, and a
+   * view or card shows its corners in the accent. List rows, static chips and the
+   * ⓘ dots stay plain, so a stack of rows reads as one list and a badge never
+   * reads as a button. clip-path drops the border
+   * along each cut, so --bevel paints the cut edges back in --edge,
+   * --edge-width wide, from a layer the element already has. clip-path also
+   * clips an outer box-shadow, so a clipped element glows inward.
    */
   .hud-frame,
+  .page,
+  .page-wide,
   .hud-button,
-  .session-item,
-  .nav-row,
-  .hud-chip,
-  .hud-dot,
   .hud-input,
   .record,
   .boot-panel,
@@ -336,13 +360,11 @@ body {
   }
 
   .hud-frame::before,
+  .page::before,
+  .page-wide::before,
   .hud-popover::before,
   .boot-panel::after,
   .hud-button::after,
-  .session-item::after,
-  .nav-row::after,
-  .hud-chip::after,
-  .hud-dot::after,
   .hud-input,
   .record,
   .approval[data-waiting]::after {
@@ -355,11 +377,7 @@ body {
   }
 
   .boot-panel::after,
-  .hud-button::after,
-  .session-item::after,
-  .nav-row::after,
-  .hud-chip::after,
-  .hud-dot::after {
+  .hud-button::after {
     content: "";
     position: absolute;
     inset: -1px;
@@ -367,26 +385,31 @@ body {
     background: var(--bevel);
   }
 
-  /* The base focus ring sits outside the box, where the cut would clip it. */
+  /* The focus ring sits inside the box: a cut would clip it outside, and so would a scrolling list. */
   .hud-frame:focus-visible,
   .hud-button:focus-visible,
   .session-item:focus-visible,
   .nav-row:focus-visible,
   .hud-chip:focus-visible,
-  .hud-dot:focus-visible {
+  .hud-dot:focus-visible,
+  .mail-row:focus-visible {
     outline-offset: -3px;
   }
 
-  /* The frame's accent: its four cut corners, drawn brighter than its border. */
-  .hud-frame {
-    --frame: var(--color-frame);
+  /* A frame's accent: the corner brackets of a page or an alert, drawn a little brighter than its border. */
+  .hud-frame,
+  .page,
+  .page-wide {
+    --frame: var(--color-frame); /* The corner marks in the full accent, brighter than the border. */
     --cut: 10px;
     position: relative;
     border: 1px solid var(--color-line);
     background: linear-gradient(180deg, color-mix(in oklab, var(--color-panel) 94%, transparent), color-mix(in oklab, var(--color-panel) 72%, transparent));
   }
 
-  .hud-frame::before {
+  .hud-frame::before,
+  .page::before,
+  .page-wide::before {
     content: "";
     position: absolute;
     inset: -1px;
@@ -444,13 +467,13 @@ body {
   .link-status[data-link="unreachable"]::before {
     background: var(--color-danger);
     box-shadow: 0 0 8px var(--color-danger);
-    animation: blink 1.1s step-end infinite;
+    animation: blink var(--dur-ambient-blink) step-end infinite;
   }
 
   /* Controls */
   .hud-button {
     --cut: 6px;
-    --edge: var(--color-line);
+    --edge: var(--color-field-edge);
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -458,28 +481,28 @@ body {
     gap: 0.5rem;
     min-height: 2.75rem;
     padding: 0 0.875rem;
-    font-family: var(--font-display);
-    font-size: 0.9375rem;
-    font-weight: 600;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    font-weight: 500;
     white-space: nowrap;
     color: var(--color-ink);
     background: color-mix(in oklab, var(--color-accent) 6%, transparent);
-    border: 1px solid var(--color-line);
+    border: 1px solid var(--color-field-edge); /* 3:1 or more on every surface, so the button's bounds read. */
     cursor: pointer;
     transition:
-      background-color 0.15s,
-      border-color 0.15s,
-      box-shadow 0.15s,
-      color 0.15s;
+      background-color var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
   }
 
-  .hud-button:enabled:hover {
-    --edge: var(--color-accent);
-    border-color: var(--color-accent);
-    background: color-mix(in oklab, var(--color-accent) 14%, transparent);
-    box-shadow: inset 0 0 14px color-mix(in oklab, var(--color-accent) 22%, transparent);
+  @media (hover: hover) {
+    .hud-button:enabled:hover {
+      --edge: var(--color-accent);
+      border-color: var(--color-accent);
+      background: color-mix(in oklab, var(--color-accent) 14%, transparent);
+      box-shadow: inset 0 0 14px color-mix(in oklab, var(--color-accent) 22%, transparent);
+    }
   }
 
   .hud-button[aria-pressed="true"] {
@@ -490,45 +513,81 @@ body {
     box-shadow: inset 0 0 12px color-mix(in oklab, var(--color-accent) 25%, transparent);
   }
 
+  /* Disabled: faded muted text, a dashed rule and no fill, so it reads as inactive next to an enabled button in every theme. */
   .hud-button:disabled {
+    --edge: var(--color-line-soft);
     cursor: default;
-    opacity: 0.4;
+    color: color-mix(in oklab, var(--color-muted) 75%, transparent); /* 3.1:1 or more on every surface. */
+    border-color: var(--color-line);
+    border-style: dashed;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  /* On white the silver rule fades out: a disabled button keeps a 3:1 outline. */
+  :root[data-theme="gilded"] .hud-button:disabled {
+    border-color: var(--color-field-edge);
   }
 
   .hud-button-quiet {
     min-width: 2.75rem;
     padding: 0 0.5rem;
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
-    font-weight: 500;
-    letter-spacing: 0.12em;
     color: var(--color-muted);
     background: transparent;
     border-color: transparent;
     --edge: transparent;
   }
 
-  .hud-button-quiet:enabled:hover,
   .hud-button-quiet[aria-expanded="true"] {
-    --edge: var(--color-line-soft);
+    --edge: var(--color-line);
     color: var(--color-ink);
-    border-color: var(--color-line-soft);
+    border-color: var(--color-line);
     background: color-mix(in oklab, var(--color-accent) 8%, transparent);
     box-shadow: none;
   }
 
-  /* An indeterminate progress bar running around a button's outline, shown only while its work runs. */
+  @media (hover: hover) {
+    .hud-button-quiet:enabled:hover {
+      --edge: var(--color-line-soft);
+      color: var(--color-ink);
+      border-color: var(--color-line-soft);
+      background: color-mix(in oklab, var(--color-accent) 8%, transparent);
+      box-shadow: none;
+    }
+  }
+
+  /*
+   * An indeterminate progress bar running around a button's outline, shown only while its work runs. The mask keeps
+   * the 2px ring; a square wider than the button's diagonal turns under it, so only a transform animates.
+   */
   .progress-edge {
     position: absolute;
     inset: 0;
     padding: 2px;
+    overflow: hidden;
     pointer-events: none;
-    background: conic-gradient(from var(--edge-sweep), transparent 0 60%, var(--color-accent) 95%, transparent);
     mask:
       linear-gradient(#000 0 0) content-box,
       linear-gradient(#000 0 0);
     mask-composite: exclude;
-    animation: edge-sweep 1.4s linear infinite;
+  }
+
+  .progress-edge::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 150%;
+    aspect-ratio: 1;
+    translate: -50% -50%;
+    background: conic-gradient(transparent 0 60%, var(--color-accent) 95%, transparent);
+    animation: edge-spin var(--dur-ambient-edge) var(--ease-linear) infinite;
+  }
+
+  /* The primary actions: the body face like every button, a step heavier. */
+  .hud-button-primary,
+  .hud-button-warn-solid {
+    font-weight: 600;
   }
 
   .hud-button-primary {
@@ -538,9 +597,11 @@ body {
     --edge: transparent;
   }
 
-  .hud-button-primary:enabled:hover {
-    background: var(--color-accent-strong);
-    border-color: var(--color-accent-strong);
+  @media (hover: hover) {
+    .hud-button-primary:enabled:hover {
+      background: var(--color-accent-strong);
+      border-color: var(--color-accent-strong);
+    }
   }
 
   .hud-button-warn {
@@ -550,11 +611,13 @@ body {
     --edge: color-mix(in oklab, var(--color-warn) 60%, transparent);
   }
 
-  .hud-button-warn:enabled:hover {
-    --edge: var(--color-warn);
-    border-color: var(--color-warn);
-    background: color-mix(in oklab, var(--color-warn) 18%, transparent);
-    box-shadow: inset 0 0 14px color-mix(in oklab, var(--color-warn) 30%, transparent);
+  @media (hover: hover) {
+    .hud-button-warn:enabled:hover {
+      --edge: var(--color-warn);
+      border-color: var(--color-warn);
+      background: color-mix(in oklab, var(--color-warn) 18%, transparent);
+      box-shadow: inset 0 0 14px color-mix(in oklab, var(--color-warn) 30%, transparent);
+    }
   }
 
   .hud-button-warn-solid {
@@ -564,10 +627,18 @@ body {
     --edge: transparent;
   }
 
-  .hud-button-warn-solid:enabled:hover {
-    background: color-mix(in oklab, var(--color-warn) 80%, white);
-    border-color: var(--color-warn);
-    box-shadow: inset 0 0 16px color-mix(in oklab, var(--color-warn) 45%, transparent);
+  @media (hover: hover) {
+    .hud-button-warn-solid:enabled:hover {
+      background: color-mix(in oklab, var(--color-warn) 80%, white);
+      border-color: var(--color-warn);
+      box-shadow: inset 0 0 16px color-mix(in oklab, var(--color-warn) 45%, transparent);
+    }
+  }
+
+  /* A disabled primary keeps a full-strength outline, so its place in the row still reads. */
+  .hud-button-primary:disabled,
+  .hud-button-warn-solid:disabled {
+    border-color: var(--color-line);
   }
 
   .hud-button-danger {
@@ -577,11 +648,13 @@ body {
     --edge: color-mix(in oklab, var(--color-danger) 60%, transparent);
   }
 
-  .hud-button-danger:enabled:hover {
-    --edge: var(--color-danger);
-    border-color: var(--color-danger);
-    background: color-mix(in oklab, var(--color-danger) 18%, transparent);
-    box-shadow: inset 0 0 14px color-mix(in oklab, var(--color-danger) 30%, transparent);
+  @media (hover: hover) {
+    .hud-button-danger:enabled:hover {
+      --edge: var(--color-danger);
+      border-color: var(--color-danger);
+      background: color-mix(in oklab, var(--color-danger) 18%, transparent);
+      box-shadow: inset 0 0 14px color-mix(in oklab, var(--color-danger) 30%, transparent);
+    }
   }
 
   .back-button::before {
@@ -629,8 +702,10 @@ body {
     cursor: pointer;
   }
 
-  .hud-option:hover {
-    background: color-mix(in oklab, var(--color-accent) 10%, transparent);
+  @media (hover: hover) {
+    .hud-option:hover {
+      background: color-mix(in oklab, var(--color-accent) 10%, transparent);
+    }
   }
 
   .hud-option[aria-pressed="true"] {
@@ -651,6 +726,12 @@ body {
 
   .palette[open] {
     display: flex;
+    animation: palette-in var(--dur-base) var(--ease-out);
+  }
+
+  .palette[open][data-closing] {
+    pointer-events: none;
+    animation: palette-out var(--dur-exit) var(--ease-in) forwards;
   }
 
   .palette::backdrop {
@@ -681,6 +762,23 @@ body {
 
   .palette-option[aria-disabled="true"] {
     cursor: default;
+  }
+
+  /* A mouse needs no 44px row: the palette shows more at once. */
+  @media (pointer: fine) {
+    .palette-option {
+      min-height: 2.25rem;
+    }
+  }
+
+  /* The mode, theme or model in use: drawn as the model menu draws the one in use (.hud-option[aria-pressed]). */
+  .palette-option[data-current] {
+    color: var(--color-accent-strong);
+    font-weight: 600;
+  }
+
+  /* The mode, theme or model in use reads as itself, with its filled pip; only an action that cannot run dims. */
+  .palette-option[aria-disabled="true"]:not([data-current]) {
     opacity: 0.4;
   }
 
@@ -715,7 +813,7 @@ body {
     right: 8px;
     translate: none;
     padding: 0 3px;
-    font-size: 0.5625rem;
+    font-size: var(--text-label);
   }
 
   .shortcut-hint-inline {
@@ -730,7 +828,8 @@ body {
     border: 1px solid var(--color-line);
   }
 
-  [aria-pressed="true"] > .option-pip {
+  [aria-pressed="true"] > .option-pip,
+  [data-current] > .option-pip {
     background: var(--color-accent);
     border-color: var(--color-accent);
     box-shadow: 0 0 8px var(--color-accent);
@@ -757,33 +856,61 @@ body {
     background: var(--color-swatch-catppuccin-mocha);
   }
 
+  /* The theme button: the theme's accent and page, split in a ring. A picker, where a lone glowing dot read as a status light. */
+  .theme-swatch-button {
+    width: 16px;
+    height: 16px;
+    padding: 2px;
+    border: 1px solid var(--color-field-edge);
+    background: linear-gradient(135deg, var(--color-accent) 50%, var(--color-page) 50%) content-box;
+    box-shadow: none;
+  }
+
+  /* Fields are in the body face; a numeric field adds font-mono. */
   .hud-input {
-    --cut: 4px;
-    --edge: var(--color-line);
+    --cut: 6px; /* As .hud-button: a field and a button side by side have one height and one cut. */
+    min-height: 2.75rem;
+    --edge: var(--color-field-edge);
     padding: 0.5rem 0.625rem;
+    font-family: var(--font-sans);
     color: var(--color-ink);
     background: var(--bevel), color-mix(in oklab, var(--color-page) 70%, transparent);
-    border: 1px solid var(--color-line);
+    border: 1px solid var(--color-field-edge);
+    transition: border-color var(--dur-fast) var(--ease-out);
   }
 
+  /* A text field shows focus on every focus, so :focus here is :focus-visible. The ring is the buttons' colour. */
   .hud-input:focus {
-    --edge: var(--color-accent);
-    border-color: var(--color-accent);
+    --edge: var(--color-focus);
+    border-color: var(--color-focus);
     outline: none;
-    box-shadow: inset 0 0 0 1px var(--color-accent);
+    box-shadow: inset 0 0 0 1px var(--color-focus);
   }
 
+  select.hud-input {
+    appearance: none;
+    padding-right: 2rem;
+    background:
+      var(--bevel),
+      var(--select-caret) right 0.75rem center / 0.5rem no-repeat,
+      color-mix(in oklab, var(--color-page) 70%, transparent);
+  }
+
+  .hud-input:disabled {
+    color: var(--color-muted);
+    opacity: 0.55;
+  }
+
+  /* A static badge: flat, no cut corners, so it never reads as a button. Sentence case: caps are for .hud-label only. */
   .hud-chip {
-    --cut: 4px;
-    --edge: currentColor;
     position: relative;
     display: inline-flex;
     align-items: center;
-    padding: 2px 8px;
-    font-family: var(--font-mono);
-    font-size: 0.625rem;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
+    padding: 1px 6px;
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0;
     color: var(--color-muted);
     border: 1px solid currentColor;
   }
@@ -820,11 +947,18 @@ body {
     cursor: pointer;
   }
 
-  .hud-dot:hover,
   .hud-dot[aria-expanded="true"] {
     background: color-mix(in oklab, currentColor 16%, transparent);
     border-color: currentColor;
     --edge: currentColor;
+  }
+
+  @media (hover: hover) {
+    .hud-dot:hover {
+      background: color-mix(in oklab, currentColor 16%, transparent);
+      border-color: currentColor;
+      --edge: currentColor;
+    }
   }
 
   .hud-dot-egress {
@@ -833,21 +967,77 @@ body {
     --edge: color-mix(in oklab, var(--color-warn) 45%, transparent);
   }
 
+  /* A link of the app's own (Show more, Search mail for...): the accent, underlined on hover. */
+  /* An inline action in running text keeps its look; a finger gets a 44px-tall hit area around it. */
+  @media (pointer: coarse) {
+    button.hud-link,
+    .settings-link {
+      position: relative;
+    }
+
+    button.hud-link::after,
+    .settings-link::after {
+      content: "";
+      position: absolute;
+      inset: -0.625rem -0.5rem;
+    }
+  }
+
   .hud-link {
-    color: var(--color-link);
-    text-decoration: underline;
-    text-decoration-color: color-mix(in oklab, var(--color-link) 50%, transparent);
+    color: var(--color-accent);
+    text-decoration: none;
     text-underline-offset: 3px;
   }
 
-  .hud-link:hover {
-    color: var(--color-link-strong);
+  /* Inside running text a link is underlined at rest, so it is not told apart by colour alone (WCAG 1.4.1). */
+  :is(p, li) > .hud-link {
+    text-decoration: underline;
+    text-decoration-color: color-mix(in oklab, currentColor 45%, transparent);
+  }
+
+  @media (hover: hover) {
+    .hud-link:hover {
+      color: var(--color-accent-strong);
+      text-decoration: underline;
+      text-decoration-color: currentColor;
+    }
+  }
+
+  /* A link inside text the model wrote (Markdown): the theme's link hue, always underlined, so it stands out of prose. */
+  .hud-link.md-link {
+    color: var(--color-link);
+    text-decoration: underline;
+    text-decoration-color: color-mix(in oklab, var(--color-link) 50%, transparent);
+  }
+
+  @media (hover: hover) {
+    .hud-link.md-link:hover {
+      color: var(--color-link-strong);
+    }
   }
 
   .hud-rail .hud-button:not(.hud-button-quiet) {
     padding-inline: 0.5rem;
-    font-size: 0.875rem;
-    letter-spacing: 0.08em;
+  }
+
+  /* The focus a view or the main column takes on opening (App) moves the keys and a screen reader there; no ring around the whole view. */
+  #main:focus,
+  #main > [tabindex="-1"]:focus {
+    outline: none;
+  }
+
+  /* Off screen until a Tab reaches it, then over the header's start. */
+  .skip-link {
+    position: absolute;
+    top: 0.5rem;
+    left: 0.5rem;
+    z-index: 60;
+    background: var(--color-panel);
+    transform: translateY(calc(-100% - 1rem));
+  }
+
+  .skip-link:focus-visible {
+    transform: none;
   }
 
   /* Rails and drawers */
@@ -862,9 +1052,42 @@ body {
     inset-block: 0;
     z-index: 40;
     width: min(20rem, 88vw);
+    padding-bottom: env(safe-area-inset-bottom);
     background: var(--color-panel);
     box-shadow: 0 0 48px var(--color-vignette);
-    animation: drawer-in 0.22s cubic-bezier(0.2, 0.7, 0.3, 1);
+    animation: drawer-in var(--dur-slow) var(--ease-out);
+  }
+
+  /* Closing: it leaves the way it came, then App unmounts it on animationend (usePresence). */
+  .drawer.drawer-closing {
+    pointer-events: none;
+    animation: drawer-out var(--dur-exit) var(--ease-in) forwards;
+  }
+
+  .drawer-scrim.drawer-closing {
+    pointer-events: none;
+    animation: fade-out var(--dur-exit) var(--ease-in) forwards;
+  }
+
+  /* A drawer is touched more than clicked: its rows keep 44px targets on any pointer. */
+  .drawer .nav-row,
+  .drawer .session-item {
+    min-height: 2.75rem;
+  }
+
+  /* So do the close and settle buttons, shown on every row (the current one under a view too), not only on hover. */
+  .drawer .session-close {
+    right: 0;
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+
+  .drawer .session-item:has(+ .session-close) {
+    padding-right: 2.75rem;
+  }
+
+  .drawer .session-settle {
+    opacity: 1;
   }
 
   .session-list {
@@ -906,10 +1129,8 @@ body {
     background: var(--color-scrim);
   }
 
-  /* A row of the Sessions view's views: an icon and a name, quieter than a hud-button. */
+  /* A row of the Sessions view's views: an icon and a name, muted until hovered or open, quieter than a hud-button. */
   .nav-row {
-    --cut: 5px;
-    --edge: transparent;
     position: relative;
     display: flex;
     align-items: center;
@@ -918,32 +1139,37 @@ body {
     min-height: 2.25rem;
     padding: 0 0.625rem;
     text-align: left;
-    font-family: var(--font-mono);
-    font-size: 0.8125rem;
-    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    color: var(--color-muted);
     background: transparent;
     border: 1px solid transparent;
     cursor: pointer;
+    transition:
+      background-color var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
   }
 
   .nav-row > svg {
     color: var(--color-nav-icon);
   }
 
-  .nav-row:enabled:hover {
-    --edge: var(--color-line-soft);
-    border-color: var(--color-line-soft);
-    background: color-mix(in oklab, var(--color-accent) 6%, transparent);
+  @media (hover: hover) {
+    .nav-row:enabled:hover {
+      color: var(--color-ink);
+      background: color-mix(in oklab, var(--color-accent) 6%, transparent);
+    }
   }
 
-  .nav-row[aria-pressed="true"] {
-    --edge: var(--color-line);
-    color: var(--color-accent-strong);
+  .nav-row[aria-current="page"],
+  .nav-row[aria-selected="true"] {
+    color: var(--color-ink);
     border-color: var(--color-line);
-    background: color-mix(in oklab, var(--color-accent) 14%, transparent);
+    background: color-mix(in oklab, var(--color-accent) 12%, transparent);
   }
 
-  .nav-row[aria-pressed="true"] > svg,
+  .nav-row[aria-current="page"] > svg,
+  .nav-row[aria-selected="true"] > svg,
   .nav-row-accent,
   .nav-row-accent > svg {
     color: var(--color-accent);
@@ -951,12 +1177,24 @@ body {
 
   .nav-row:disabled {
     cursor: default;
-    opacity: 0.4;
+    opacity: 0.55;
   }
 
   /* Under the group's name: past the icon (0.625rem padding, 1rem icon, 0.625rem gap). */
   .nav-row-sub {
     padding-left: 2.25rem;
+  }
+
+  /* The chevron of a rail group (Records, Settled): a quick quarter turn. Tailwind's rotate-* sets `rotate`. */
+  .nav-chevron {
+    transition:
+      rotate var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
+  }
+
+  /* A rail group's rows rise in as it opens. */
+  .nav-row[aria-expanded="true"] + :is(div, ul) {
+    animation: materialize var(--dur-base) var(--ease-out);
   }
 
   .nav-link {
@@ -965,16 +1203,18 @@ body {
     min-height: 2rem;
     padding: 0;
     font: inherit;
-    color: var(--color-link);
+    color: var(--color-accent);
     background: transparent;
     border: 0;
     cursor: pointer;
   }
 
-  .nav-link:hover {
-    color: var(--color-link-strong);
-    text-decoration: underline;
-    text-underline-offset: 2px;
+  @media (hover: hover) {
+    .nav-link:hover {
+      color: var(--color-accent-strong);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
   }
 
   .session-item {
@@ -987,29 +1227,31 @@ body {
     min-height: 2.25rem;
     padding: 0 0.625rem 0 0.875rem;
     text-align: left;
-    font-family: var(--font-display);
-    font-size: 0.9375rem;
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
     font-weight: 500;
-    letter-spacing: 0.04em;
     color: var(--color-muted);
     background: transparent;
     border: 1px solid transparent;
     cursor: pointer;
   }
 
-  .session-item:enabled:hover {
-    --edge: var(--color-line-soft);
-    color: var(--color-ink);
-    background: color-mix(in oklab, var(--color-accent) 6%, transparent);
-    border-color: var(--color-line-soft);
+  @media (hover: hover) {
+    .session-item:enabled:hover {
+      --edge: var(--color-line-soft);
+      color: var(--color-ink);
+      background: color-mix(in oklab, var(--color-accent) 6%, transparent);
+      border-color: var(--color-line-soft);
+    }
   }
 
   .session-item:disabled {
     cursor: default;
-    opacity: 0.4;
+    opacity: 0.55;
   }
 
-  [aria-current="true"] > .session-item {
+  /* The current Session is marked while the chat shows; under a view its row is the way back, marked by its bar only. */
+  [aria-current="true"]:not([data-behind]) > .session-item {
     --edge: var(--color-line);
     color: var(--color-ink);
     border-color: var(--color-line);
@@ -1024,9 +1266,7 @@ body {
 
   .session-meta {
     flex: none;
-    font-family: var(--font-mono);
-    font-size: 0.6875rem;
-    letter-spacing: 0.04em;
+    font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
   }
 
@@ -1045,9 +1285,11 @@ body {
     cursor: pointer;
   }
 
-  .session-close:enabled:hover {
-    color: var(--color-ink);
-    background: color-mix(in oklab, var(--color-accent) 12%, transparent);
+  @media (hover: hover) {
+    .session-close:enabled:hover {
+      color: var(--color-ink);
+      background: color-mix(in oklab, var(--color-accent) 12%, transparent);
+    }
   }
 
   .session-close:disabled {
@@ -1055,21 +1297,37 @@ body {
     opacity: 0.4;
   }
 
+  /* The settle button has the close button's box and an icon, so both row actions take one form. */
   .session-settle {
-    width: auto;
-    padding-inline: 0.5rem;
-    font-family: var(--font-mono);
-    font-size: 0.6875rem;
-    letter-spacing: 0.04em;
     opacity: 0;
+    transition: opacity var(--dur-fast, 120ms) var(--ease-out, ease-out);
   }
 
-  li:is(:hover, :focus-within) > .session-settle {
+  /* Present but quiet while the pointer is on the row; full once the pointer or the focus is on the button. */
+  @media (hover: hover) {
+    li:hover > .session-settle {
+      opacity: 0.6;
+    }
+  }
+
+  li:focus-within > .session-settle {
     opacity: 1;
   }
 
-  li:is(:hover, :focus-within) > .session-item:has(+ .session-settle) > :not(:first-child) {
+  @media (hover: hover) {
+    li > .session-settle:hover {
+      opacity: 1;
+    }
+  }
+
+  li:focus-within > .session-item:has(+ .session-settle) > :not(:first-child) {
     visibility: hidden;
+  }
+
+  @media (hover: hover) {
+    li:hover > .session-item:has(+ .session-settle) > :not(:first-child) {
+      visibility: hidden;
+    }
   }
 
   /* Touch screens keep 44px targets. */
@@ -1100,13 +1358,25 @@ body {
     }
 
     .session-settle {
-      width: auto;
       opacity: 1;
     }
 
-    .session-item:has(+ .session-settle) {
-      padding-right: 4.75rem;
+    /* The ✓ beside the × would read as accept and reject: each names its action under its icon. */
+    .session-close {
+      grid-auto-rows: min-content;
+      align-content: center;
+      gap: 0.125rem;
     }
+
+    .session-close > .session-action-label {
+      display: block;
+      font-size: 0.625rem;
+      line-height: 1;
+    }
+  }
+
+  .session-action-label {
+    display: none;
   }
 
   [aria-current="true"] > .session-item::before {
@@ -1120,6 +1390,100 @@ body {
     box-shadow: 0 0 8px var(--color-current);
   }
 
+  [data-behind] > .session-item::before {
+    background: var(--color-line);
+    box-shadow: none;
+  }
+
+  /*
+   * A closed Session's row while its Undo stands: it slides out, then its height closes from the row's own height
+   * (a .session-item's min-height) to 0, so the rows below move up rather than jump. The row clips its button.
+   */
+  li[data-closing] {
+    --row-height: 2.25rem;
+    flex: none; /* In the rail's flex column a clipping item would otherwise shrink to nothing at once. */
+    overflow: hidden;
+    animation:
+      session-row-out var(--dur-exit) var(--ease-in) forwards,
+      session-row-fold var(--dur-fast) var(--ease-in) var(--dur-exit) forwards;
+  }
+
+  .drawer li[data-closing] {
+    --row-height: 2.75rem;
+  }
+
+  @media (pointer: coarse) {
+    li[data-closing] {
+      --row-height: 2.75rem;
+    }
+  }
+
+  /* Below md, where the Sessions rail is a drawer: the header's way back from a view to its Session (Header). */
+  .header-back {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    max-width: 100%;
+    min-height: 1.5rem;
+    padding: 0;
+    font-size: var(--text-xs);
+    line-height: 1.2;
+    color: var(--color-muted);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+  }
+
+  @media (hover: hover) {
+    .header-back:hover {
+      color: var(--color-ink);
+    }
+  }
+
+  /* 44px to a finger without a taller header: the hit area reaches over the gap above and the title below. */
+  @media (pointer: coarse) {
+    .header-back::after {
+      content: "";
+      position: absolute;
+      inset: -0.625rem -0.5rem;
+    }
+  }
+
+  /* The keys of a view row, from md up (SessionsPanel NavKeys): shown on the row's hover or keyboard focus only.
+     While ⌘ is held, NavKeys renders the accent hint instead. */
+  .nav-keys {
+    opacity: 0;
+    transition: opacity var(--dur-fast) var(--ease-out);
+  }
+
+  .nav-row:focus-visible .nav-keys {
+    opacity: 0.8;
+  }
+
+  @media (hover: hover) {
+    .nav-row:hover .nav-keys {
+      opacity: 0.8;
+    }
+  }
+
+  /* A touch screen has no keyboard to press them on. */
+  @media (pointer: coarse) {
+    .nav-keys {
+      display: none;
+    }
+  }
+
+  /* Above the composer when items arrived out of view (App showLatest). */
+  .new-reply-chip {
+    position: absolute;
+    bottom: calc(100% + 0.5rem);
+    left: 50%;
+    translate: -50% 0;
+    gap: 0.375rem;
+    animation: materialize var(--dur-base) var(--ease-out);
+  }
+
   .readout {
     font-family: var(--font-mono);
     font-size: 0.75rem;
@@ -1127,8 +1491,10 @@ body {
 
   .readout dt {
     align-self: center;
-    font-size: 0.625rem;
-    letter-spacing: 0.14em;
+    font-family: var(--font-sans);
+    font-size: var(--text-label);
+    font-weight: 600;
+    letter-spacing: var(--tracking-label);
     text-transform: uppercase;
     color: var(--color-muted);
   }
@@ -1139,47 +1505,46 @@ body {
     color: var(--color-ink);
   }
 
-  .readout-inline {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 0.375rem 1.25rem;
-  }
-
-  .readout-inline > div {
-    display: flex;
-    align-items: baseline;
-    gap: 0.5rem;
-  }
-
   .telemetry-section {
     position: relative;
     padding-top: 0.75rem;
-    border-top: 1px solid var(--color-line-soft);
+    border-top: 1px solid var(--color-line);
   }
 
-  .telemetry-section::before {
-    content: "";
-    position: absolute;
-    top: -1px;
-    left: 0;
-    width: 28px;
-    height: 1px;
-    background: var(--color-section);
-    box-shadow: 0 0 6px var(--color-section);
+  /* The Systems readout, closed to one line until asked. */
+  .telemetry-details > summary {
+    min-height: 1.5rem;
+    line-height: 1.5rem;
+    overflow: hidden;
+    font-size: 0.875rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+    list-style: none;
   }
 
-  .core-state {
-    color: var(--color-reactor-caption);
-    text-shadow: 0 0 12px color-mix(in oklab, var(--color-reactor-caption) 30%, transparent);
+  .telemetry-details > summary::-webkit-details-marker {
+    display: none;
   }
 
-  .core-bay[data-state="approval"] .core-state {
-    color: var(--color-warn);
+  /* The same disclosure glyph as .settings-disclosure. */
+  .telemetry-details > summary::before {
+    content: "\25B8";
+    display: inline-block;
+    margin-right: 0.5rem;
+    color: var(--color-accent);
+    transition: transform var(--dur-fast) var(--ease-out);
   }
 
-  .core-bay[data-state="offline"] .core-state {
-    color: var(--color-danger);
+  .telemetry-details[open] > summary::before {
+    transform: rotate(90deg);
+  }
+
+  @media (pointer: coarse) {
+    .telemetry-details > summary {
+      min-height: 2.75rem;
+      line-height: 2.75rem;
+    }
   }
 
   .gauge {
@@ -1207,8 +1572,7 @@ body {
   }
 
   .feed {
-    font-family: var(--font-mono);
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     line-height: 1.5;
     color: var(--color-muted);
   }
@@ -1253,6 +1617,13 @@ body {
     border-left-color: var(--color-warn);
   }
 
+  /* What an Approval sends keeps its lines as written: a long line scrolls instead of wrapping into another. */
+  .approval pre {
+    white-space: pre;
+    overflow-wrap: normal;
+    overflow-x: auto;
+  }
+
   /* Transcript */
   .utterance-body {
     border-right: 2px solid var(--color-user-edge);
@@ -1264,31 +1635,19 @@ body {
     border-right-color: var(--color-pending);
   }
 
+  /* No frame: a rule on the left, as the user's lines have one on the right. Frames are for alerts and pages' details. */
   .reply {
-    padding: 0.875rem 1.125rem 1rem;
+    padding: 0.25rem 0 0.25rem 1rem;
+    border-left: 2px solid var(--color-line);
   }
 
-  .reply::after {
-    content: "";
-    position: absolute;
-    top: -1px;
-    left: 14px;
-    right: 14px;
-    height: 1px;
-    pointer-events: none;
-    background: linear-gradient(90deg, transparent, var(--color-accent), transparent);
-    opacity: 0.8;
-  }
-
-  .reply,
-  .utterance {
-    animation: materialize 0.4s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  .reply[data-new],
+  .utterance[data-new] {
+    animation: materialize var(--dur-slow) var(--ease-out) both;
   }
 
   .reply-head {
-    margin-bottom: 0.625rem;
-    padding-bottom: 0.5rem;
-    border-bottom: 1px solid var(--color-line-soft);
+    margin-bottom: 0.5rem;
   }
 
   .reply-sigil {
@@ -1299,9 +1658,9 @@ body {
     box-shadow: 0 0 8px var(--color-glow);
   }
 
+  /* Lit, not blinking, while the reply streams: the caret at the end of the text is the one thing that blinks. */
   [data-streaming-reply] .reply-sigil {
     background: var(--color-accent);
-    animation: blink 0.8s step-end infinite;
   }
 
   .reply .feed {
@@ -1324,7 +1683,7 @@ body {
     border-radius: 50%;
     border: 2px solid var(--color-accent);
     border-top-color: transparent;
-    animation: spin 0.9s linear infinite;
+    animation: spin var(--dur-ambient-spin) var(--ease-linear) infinite;
   }
 
   .indicator-bars {
@@ -1340,19 +1699,19 @@ body {
     height: 100%;
     background: var(--color-accent);
     transform-origin: bottom;
-    animation: bars 0.9s ease-in-out infinite;
+    animation: bars var(--dur-ambient-spin) var(--ease-in-out) infinite;
   }
 
   .indicator-bars > span:nth-child(2) {
-    animation-delay: 0.15s;
+    animation-delay: calc(var(--dur-ambient-spin) / 6);
   }
 
   .indicator-bars > span:nth-child(3) {
-    animation-delay: 0.3s;
+    animation-delay: calc(var(--dur-ambient-spin) / 3);
   }
 
   .indicator-bars > span:nth-child(4) {
-    animation-delay: 0.45s;
+    animation-delay: calc(var(--dur-ambient-spin) / 2);
   }
 
   /* The approval: an amber alert. While it waits it dims the transcript around it, without taking the pointer. */
@@ -1361,7 +1720,7 @@ body {
     padding: 0 1.125rem 1.125rem;
     border-color: color-mix(in oklab, var(--color-warn) 45%, transparent);
     background: linear-gradient(180deg, color-mix(in oklab, var(--color-warn) 9%, var(--color-panel)), var(--color-panel));
-    animation: materialize 0.35s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+    animation: materialize var(--dur-slow) var(--ease-out) both;
   }
 
   .approval[data-waiting] {
@@ -1392,7 +1751,8 @@ body {
     border: 1px solid var(--color-warn);
     --edge: var(--color-warn);
     background: var(--bevel);
-    animation: alert 1.6s ease-in-out infinite;
+    /* Three pulses to draw the eye, then a steady border: the card keeps waiting without flashing. */
+    animation: alert var(--dur-ambient-pulse) var(--ease-in-out) 3;
   }
 
   .approval:not([data-waiting]) {
@@ -1402,7 +1762,7 @@ body {
   }
 
   .hazard {
-    height: 6px;
+    height: 3px;
     margin: 0 -1.125rem 0.875rem;
     background: repeating-linear-gradient(-45deg, var(--color-warn) 0 8px, transparent 8px 16px);
     opacity: 0.85;
@@ -1429,7 +1789,7 @@ body {
     padding: 0.875rem 1.125rem 1.125rem;
     border-color: color-mix(in oklab, var(--color-danger) 45%, transparent);
     background: linear-gradient(180deg, color-mix(in oklab, var(--color-danger) 8%, var(--color-panel)), var(--color-panel));
-    animation: materialize 0.35s cubic-bezier(0.2, 0.7, 0.3, 1) both;
+    animation: materialize var(--dur-slow) var(--ease-out) both;
   }
 
   .failed-glyph {
@@ -1461,20 +1821,21 @@ body {
     border-radius: 50%;
     background: var(--color-danger);
     box-shadow: 0 0 8px var(--color-danger);
-    animation: blink 1.1s step-end infinite;
+    animation: blink var(--dur-ambient-blink) step-end infinite;
   }
 
   /* The cold open */
+  /* Small on a phone, so the line and the starters under it still leave the composer near mid-height. */
   .cold-reactor {
     display: block;
-    width: min(22vh, 15rem, 60vw);
-    height: min(22vh, 15rem, 60vw);
+    width: min(14vh, 12rem, 45vw);
+    height: min(14vh, 12rem, 45vw);
   }
 
   @media (min-width: 768px) and (min-height: 720px) {
     .cold-reactor {
-      width: min(36vh, 20rem);
-      height: min(36vh, 20rem);
+      width: min(28vh, 16rem);
+      height: min(28vh, 16rem);
     }
   }
 
@@ -1482,8 +1843,30 @@ body {
     display: block;
     margin-top: 0.25rem;
     text-align: center;
-    letter-spacing: 0.32em;
+    letter-spacing: var(--tracking-label);
     color: var(--color-reactor-caption);
+  }
+
+  /* A starter says what the user would type: their own words, not a command, so sentence case. */
+  .starter {
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--color-muted);
+  }
+
+  @media (hover: hover) {
+    .starter:enabled:hover {
+      color: var(--color-ink);
+    }
+  }
+
+  .starter-first {
+    --edge: var(--color-accent);
+    color: var(--color-ink);
+    border-color: var(--color-accent);
   }
 
   [data-reactor-state="approval"] .reactor-caption {
@@ -1497,7 +1880,7 @@ body {
   /* The dock and composer */
   .notices {
     font-family: var(--font-mono);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     letter-spacing: 0.04em;
     color: var(--color-muted);
   }
@@ -1518,8 +1901,8 @@ body {
   .command-bar {
     background: color-mix(in oklab, var(--color-panel) 88%, transparent);
     transition:
-      border-color 0.2s,
-      box-shadow 0.2s;
+      border-color var(--dur-base) var(--ease-out),
+      box-shadow var(--dur-base) var(--ease-out);
   }
 
   .command-bar:focus-within {
@@ -1529,42 +1912,9 @@ body {
       inset 0 0 26px color-mix(in oklab, var(--color-accent) 18%, transparent);
   }
 
-  /* The prompt symbol is the Mode switch (ADR 0042): it shows the Mode the next Message is sent in and opens the menu. */
+  /* The Mode switch (ADR 0042): a quiet chip that names the Mode the next Message is sent in and opens the menu. */
   .mode-switch {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    height: 100%;
-    min-width: 2.75rem;
-    min-height: 2.75rem;
-    padding: 0 0.375rem;
-    color: var(--color-ok);
-    background: transparent;
-    border-radius: 2px;
-    cursor: pointer;
-    transition:
-      background 0.15s,
-      color 0.15s;
-  }
-
-  .mode-switch:hover,
-  .mode-switch[aria-expanded="true"] {
-    background: color-mix(in oklab, var(--color-accent) 12%, transparent);
-  }
-
-  .mode-switch:focus-visible {
-    outline: 1px solid var(--color-focus);
-    outline-offset: -1px;
-  }
-
-  .mode-symbol {
-    display: inline-block;
-    min-width: 1.1em;
-    font-family: var(--font-mono);
-    font-size: 1.375rem;
-    line-height: 1;
-    text-align: center;
-    text-shadow: 0 0 10px color-mix(in oklab, var(--color-ok) 35%, transparent);
+    white-space: nowrap;
   }
 
   /* Any Mode but Sparring lights the bar a little, so the user sees at a glance that the assistant will not spar. */
@@ -1591,7 +1941,8 @@ body {
   }
 
   .mode-option:focus-visible {
-    outline: none;
+    outline: 2px solid var(--color-focus);
+    outline-offset: -2px;
     background: color-mix(in oklab, var(--color-accent) 14%, transparent);
   }
 
@@ -1610,10 +1961,6 @@ body {
     color: var(--color-muted);
   }
 
-  .mode-hint-name {
-    color: var(--color-accent);
-  }
-
   /* Next to the time of a Message whose Mode differs from the one before. */
   .utterance-mode {
     color: var(--color-accent);
@@ -1621,6 +1968,21 @@ body {
 
   .send-button {
     min-width: 4.5rem;
+  }
+
+  /* The composer's frame already bounds a disabled Send: no dashed box inside it. */
+  .command-bar .hud-button.send-button:disabled {
+    --edge: transparent;
+    border-color: transparent;
+  }
+
+  /* On a phone Send is a 44px arrow, so the field keeps its width. */
+  @media (max-width: 639px) {
+    .send-button {
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+      padding-inline: 0;
+    }
   }
 
   /* Stands where Send was while a reply is under way: a red disc with a filled square (PER-192). */
@@ -1632,11 +1994,12 @@ body {
     min-height: 2.75rem;
     color: var(--color-danger);
     background: transparent;
-    border-radius: 9999px;
   }
 
-  .stop-button:hover {
-    filter: brightness(1.15);
+  @media (hover: hover) {
+    .stop-button:hover {
+      filter: brightness(1.15);
+    }
   }
 
   .stop-button:focus-visible {
@@ -1661,9 +2024,11 @@ body {
     cursor: pointer;
   }
 
-  .attach-button:hover {
-    color: var(--color-accent);
-    background: color-mix(in oklab, var(--color-accent) 12%, transparent);
+  @media (hover: hover) {
+    .attach-button:hover {
+      color: var(--color-accent);
+      background: color-mix(in oklab, var(--color-accent) 12%, transparent);
+    }
   }
 
   .attach-button:focus-visible {
@@ -1676,10 +2041,23 @@ body {
     padding-inline: 0.5rem;
   }
 
+  /* While it records, a red tint behind the label pulses; only its opacity animates. */
   .dictation-button[data-state="recording"] {
+    position: relative;
+    isolation: isolate;
     color: var(--color-danger);
     background: color-mix(in oklab, var(--color-danger) 14%, transparent);
-    animation: dictation-pulse 1.6s ease-in-out infinite;
+  }
+
+  .dictation-button[data-state="recording"]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: color-mix(in oklab, var(--color-danger) 18%, transparent);
+    opacity: 0;
+    animation: dictation-pulse var(--dur-ambient-pulse) var(--ease-in-out) infinite;
   }
 
   .dictation-button[data-state="transcribing"] {
@@ -1748,6 +2126,7 @@ body {
   }
 
   .attachment-remove {
+    position: relative;
     flex: none;
     min-width: 1.75rem;
     min-height: 1.75rem;
@@ -1756,8 +2135,18 @@ body {
     cursor: pointer;
   }
 
-  .attachment-remove:hover {
-    color: var(--color-danger);
+  @media (pointer: coarse) {
+    .attachment-remove::after {
+      content: "";
+      position: absolute;
+      inset: -0.5rem;
+    }
+  }
+
+  @media (hover: hover) {
+    .attachment-remove:hover {
+      color: var(--color-danger);
+    }
   }
 
   .attachment-image,
@@ -1777,7 +2166,7 @@ body {
     max-width: 18rem;
     text-transform: none;
     letter-spacing: normal;
-    color: var(--color-link);
+    color: var(--color-accent);
   }
 
   .attachment-file-name {
@@ -1795,16 +2184,18 @@ body {
   .calendar {
     --fc-classic-button: var(--color-crust);
     --fc-classic-button-border: var(--color-line);
-    --fc-classic-button-strong: var(--color-accent);
+    /* The selected view keeps ink on a tint, as a selected tab does: accent text on solid accent failed contrast. */
+    --fc-classic-button-strong: color-mix(in oklab, var(--color-accent) 22%, transparent);
     --fc-classic-button-strong-border: var(--color-accent);
     --fc-classic-button-outline: var(--color-focus);
     --fc-classic-button-foreground: var(--color-ink);
     --fc-classic-primary: var(--color-accent);
     --fc-classic-primary-foreground: var(--color-on-accent);
-    --fc-classic-event: var(--color-accent);
-    --fc-classic-event-contrast: var(--color-on-accent);
+    /* An event is a tint with ink text and an accent edge (below the layers), not a solid accent block. */
+    --fc-classic-event: color-mix(in oklab, var(--color-accent) 25%, var(--color-panel));
+    --fc-classic-event-contrast: var(--color-ink);
     --fc-classic-highlight: var(--color-user);
-    --fc-classic-today: var(--color-user);
+    --fc-classic-today: color-mix(in oklab, var(--color-accent) 5%, transparent);
     --fc-classic-now: var(--color-danger);
     --fc-classic-background: var(--color-page);
     --fc-classic-faint: var(--color-line-soft);
@@ -1860,10 +2251,12 @@ body {
     border-color: transparent;
   }
 
-  .mail-chip:hover,
-  .mail-folder:hover {
-    color: var(--color-ink);
-    background: color-mix(in oklab, var(--color-accent) 8%, transparent);
+  @media (hover: hover) {
+    .mail-chip:hover,
+    .mail-folder:hover {
+      color: var(--color-ink);
+      background: color-mix(in oklab, var(--color-accent) 8%, transparent);
+    }
   }
 
   .mail-chip[aria-pressed="true"],
@@ -1879,7 +2272,7 @@ body {
     gap: 0.75rem;
     width: 100%;
     min-height: 4.25rem;
-    padding: 0.625rem 1rem;
+    padding: 0.625rem calc(var(--gutter) - 2px); /* With the 2px marker rule, the avatar lands on the gutter. */
     text-align: left;
     color: inherit;
     background: transparent;
@@ -1889,13 +2282,23 @@ body {
     cursor: pointer;
   }
 
-  .mail-row:hover {
-    background: color-mix(in oklab, var(--color-accent) 6%, transparent);
+  @media (hover: hover) {
+    .mail-row:hover {
+      background: color-mix(in oklab, var(--color-accent) 6%, transparent);
+    }
   }
 
   .mail-row[aria-current="true"] {
     border-left-color: var(--color-accent);
     background: color-mix(in oklab, var(--color-accent) 12%, transparent);
+  }
+
+  /* On a phone the reading pane replaces the list: it enters as it opens (display none to flex restarts it). Below
+     @3xl, MailView's breakpoint for the two panes. */
+  @container (width < 48rem) {
+    .mail-reading {
+      animation: materialize var(--dur-base) var(--ease-out);
+    }
   }
 
   .mail-avatar {
@@ -1905,9 +2308,10 @@ body {
     justify-content: center;
     width: 2rem;
     height: 2rem;
-    font-family: var(--font-mono);
-    font-size: 0.6875rem;
-    letter-spacing: 0.05em;
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
     color: var(--color-accent-strong);
     border: 1px solid var(--color-line);
     background: color-mix(in oklab, var(--color-accent) 10%, transparent);
@@ -1921,37 +2325,365 @@ body {
   }
 
   /* Notebook, Audit and Privacy Status */
+  /* A view is one framed card that fills the column, as the wide views do; its text keeps the reading measure. */
   .page {
+    position: relative;
+    flex-shrink: 0; /* As a flex item it grows with its content: the frame's cut would clip anything that overflowed. */
     width: calc(100% - 2rem);
-    max-width: 76ch;
-    margin: 1rem auto;
-    padding: 1.25rem 1.25rem 1.5rem;
+    margin: 1rem;
+    scroll-margin-top: 1rem; /* Scrolled into view, it keeps its margin below the header. */
+    padding: 1.25rem var(--gutter) 1.5rem;
   }
 
-  .page-kicker {
-    margin: 0 0 1rem;
-  }
-
+  /* A page title: with the header's h1, the only text in the display face. Sentence case. */
   .page-heading {
     margin: 0 0 0.75rem;
     font-family: var(--font-display);
-    font-size: 1.125rem;
+    font-size: 1.25rem;
+    line-height: 1.25;
     font-weight: 600;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--color-accent);
+    letter-spacing: 0.02em;
+    color: var(--color-ink);
+  }
+
+  /*
+   * A view's title row: its title (a .page-heading or a .hud-label) with the view's primary action right beside it,
+   * not pushed to the far edge, and a soft rule below that sets the row off from the content.
+   */
+  .view-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: calc(2.75rem + 0.75rem); /* 2.75rem of row over the padding: holds a field or a min-h-9 action, so the rule lands at the same height on every view. */
+    margin-bottom: 1rem;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--color-line);
+  }
+
+  .view-head > :is(h1, h2, h3) {
+    margin: 0;
+  }
+
+  /*
+   * A title that repeats the header's h1 (.page-heading-repeat): kept for screen readers and aria-labelledby, never
+   * shown, so the row's controls start at the gutter. A row left with nothing to show takes no room.
+   */
+  .view-head > .page-heading-repeat {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .view-head:has(> .page-heading-repeat:only-child) {
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  /*
+   * The wide views (Features, Mail, Calendar) keep the left edge of a .page: the same outer margin, and with .page the
+   * same padding, only wider. Mail lays out its own panes and pads them to the same 1.25rem.
+   */
+  .page-wide {
+    width: calc(100% - 2rem);
+    max-width: none;
+    margin: 1rem; /* All round: the frame's corners stay clear of the header and the window's edge. */
+  }
+
+  /* A frame holds its content. An empty view keeps a floor, so its centred empty state does not sit in a sliver. */
+  .page:has(.empty-list) {
+    min-height: min(calc(100% - 2rem), 36rem);
+  }
+
+  /* The content keeps the reading measure; the title row's rule and a centred empty state span the frame. */
+  .page:not(.page-wide) > :not(.view-head, :has(.empty-list)) {
+    max-width: var(--measure-view);
+  }
+
+  /* On a phone the frame keeps a narrow margin, so its corners show. */
+  @media (max-width: 639px) {
+    .page,
+    .page-wide {
+      width: calc(100% - 1rem);
+      margin-inline: 0.5rem;
+    }
+  }
+
+  /* One segmented control: quiet HUD buttons as a tablist, the selected one drawn as a pressed button. */
+  .segmented-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
+  .segmented-tabs > .hud-button {
+    flex: none;
+    min-height: 2.25rem;
+    /* A count beside a tab's name (Installed 3) sits on the name's baseline. One wrapping line, so align-content
+       still centres that line in the button's height. */
+    flex-wrap: wrap;
+    align-content: center;
+    align-items: baseline;
+  }
+
+  @media (pointer: coarse) {
+    .segmented-tabs > .hud-button,
+    .mail-chip {
+      min-height: 2.75rem;
+    }
+  }
+
+  /* A reply's Copy: out of the way until the reply is pointed at or focused; always there on a touch screen. */
+  .reply-copy {
+    opacity: 0;
+    transition: opacity var(--dur-fast, 120ms) var(--ease-out, ease-out);
+  }
+
+  .reply:focus-within .reply-copy,
+  .reply-copy[data-copied] {
+    opacity: 1;
+  }
+
+  @media (hover: hover) {
+    .reply:hover .reply-copy {
+      opacity: 1;
+    }
+  }
+
+  /* As small as the reply's other head controls; a touch screen keeps 44px. */
+  .reply-copy > .hud-button {
+    min-height: 1.75rem;
+  }
+
+  @media (pointer: coarse) {
+    .reply-copy {
+      opacity: 1;
+    }
+
+    .reply-copy > .hud-button {
+      min-height: 2.75rem;
+    }
+  }
+
+  .approval-arguments > summary {
+    display: flex;
+    align-items: center;
+    min-height: 1.5rem;
+    cursor: pointer;
+  }
+
+  .approval-arguments > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .approval-arguments > summary::before {
+    content: "\25B8";
+    margin-right: 0.375rem;
+    transition: transform var(--dur-fast, 120ms) var(--ease-out, ease-out);
+  }
+
+  .approval-arguments[open] > summary::before {
+    transform: rotate(90deg);
+  }
+
+  .approval-arguments > summary:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+
+  /* A closed Inbox run row's Apply form slides out and fades; at its end MailRun removes it (usePresence). */
+  .run-exit[data-leaving] {
+    animation: run-exit-slide var(--dur-exit) var(--ease-in) forwards;
+  }
+
+  @keyframes run-exit-slide {
+    to {
+      opacity: 0;
+      transform: translateX(8px);
+    }
+  }
+
+  .segmented-tabs-vertical {
+    flex-direction: column;
+    flex-wrap: nowrap;
+  }
+
+  .segmented-tabs-vertical > .hud-button {
+    justify-content: flex-start;
+  }
+
+  .segmented-tabs > .hud-button[aria-selected="true"] {
+    --edge: var(--color-accent);
+    color: var(--color-accent-strong);
+    border-color: var(--color-accent);
+    background: color-mix(in oklab, var(--color-accent) 20%, transparent);
+    box-shadow: inset 0 0 12px color-mix(in oklab, var(--color-accent) 25%, transparent);
+  }
+
+  /*
+   * Tabs inside a view (a detail's sections, Tasks' Projects and All tasks): the selected one marked by a 2px accent
+   * rule under its label, no box and no fill, so they read as one level below the boxed tabs.
+   */
+  .segmented-tabs[data-variant="underline"] {
+    gap: 0.25rem 1rem;
+  }
+
+  .segmented-tabs[data-variant="underline"] > .hud-button {
+    --edge: transparent;
+    min-width: 0;
+    padding-inline: 0.125rem;
+    border-color: transparent;
+    border-bottom: 2px solid transparent;
+    background: none;
+    box-shadow: none;
+  }
+
+  .segmented-tabs[data-variant="underline"] > .hud-button[aria-selected="true"] {
+    color: var(--color-accent-strong);
+    border-bottom-color: var(--color-accent);
+  }
+
+  @media (hover: hover) {
+    .segmented-tabs[data-variant="underline"] > .hud-button:enabled:not([aria-selected="true"]):hover {
+      --edge: transparent;
+      color: var(--color-ink);
+      border-color: transparent;
+      border-bottom-color: var(--color-line);
+      background: none;
+    }
+  }
+
+  /* The chips row of Mail scrolls sideways rather than wrapping on a phone; its fading ends show it scrolls, not a bar. */
+  .mail-chips {
+    scrollbar-width: none;
+  }
+
+  .mail-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mail-chips > .segmented-tabs {
+    flex-wrap: nowrap;
+  }
+
+  /* Past the last chip, room to scroll it clear of the fade. */
+  .mail-chips > .segmented-tabs::after {
+    content: "";
+    flex: none;
+    width: 2.5rem;
+  }
+
+  /* An end of the chips row with more chips past it fades out over 2.5rem, so a cut label reads as scrollable. */
+  .mail-chips[data-more-end] {
+    mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+  }
+
+  .mail-chips[data-more-start] {
+    mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent);
+  }
+
+  .mail-chips[data-more-start][data-more-end] {
+    mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent);
+  }
+
+  /* An open mail: Archive and the assist buttons. Below @3xl one row scrolling sideways like the folder chips, with
+     the same fades, so the mail's first lines stay high up. From @3xl the row wraps (MailAssist), so no button is cut
+     off for a mouse, which has no swipe; a mouse also gets tighter padding, so the four buttons fit on one line. */
+  .mail-assist-row::after {
+    content: "";
+    flex: none;
+    width: 1.5rem;
+  }
+
+  .mail-assist-row > * {
+    flex: none;
+  }
+
+  .mail-assist-row[data-more-end] {
+    mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
+  }
+
+  .mail-assist-row[data-more-start] {
+    mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent);
+  }
+
+  .mail-assist-row[data-more-start][data-more-end] {
+    mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent);
+  }
+
+  /* On a phone the buttons take the folder chips' border, and the row no bar: a finger scrolls it. Below @3xl,
+     MailView's breakpoint for the two panes. */
+  @container (width < 48rem) {
+    .mail-assist-row {
+      scrollbar-width: none;
+    }
+
+    .mail-assist-row::-webkit-scrollbar {
+      display: none;
+    }
+
+    .mail-assist-row > .hud-button {
+      padding: 0 0.75rem;
+      border-color: var(--color-line);
+      --edge: var(--color-line);
+    }
+  }
+
+  /* Placeholder rows while a list loads: the shape of the real rows, pulsing; still under reduced motion. */
+  .skeleton {
+    display: block;
+    background: var(--color-line-soft);
+    animation: skeleton-pulse var(--dur-ambient-skeleton) var(--ease-out) infinite alternate;
+  }
+
+  @keyframes skeleton-pulse {
+    from {
+      opacity: 0.5;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .skeleton {
+      animation: none;
+      opacity: 0.75;
+    }
   }
 
   /* The Features page (ADR 0069): the list of one tab beside the detail of the Feature selected; stacked on a phone. */
-  .page-wide {
-    max-width: 80rem;
-  }
-
   .features-layout {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
     gap: 1rem;
+  }
+
+  @media (max-width: 640px) {
+    .features-layout {
+      display: block;
+    }
+
+    .features-layout > .features-detail {
+      width: 100%;
+      margin-top: 1rem;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .feature-enable,
+    .feature-enable > .hud-button {
+      width: 100%;
+    }
   }
 
   .features-list {
@@ -1962,52 +2694,32 @@ body {
     min-width: 0;
   }
 
+  /* Inside the framed page: cut corners, but its corner marks in the border colour, so only the page's are accented. */
   .features-detail {
+    --frame: var(--color-line);
     flex: 999 1 32rem;
     min-width: 0;
-    padding: 1rem 1.25rem 1.25rem;
+    padding: 1rem var(--gutter) 1.25rem;
   }
 
-  /* One cut box: the Feature on the left, its switch or next step in the last section, behind a divider. */
+  /* A row of a divider list: the Feature on the left, its switch or next step at the end. */
   .feature-row {
-    --cut: 5px;
-    --edge: var(--color-line-soft);
     position: relative;
     display: flex;
     align-items: stretch;
-    border: 1px solid var(--color-line-soft);
-    clip-path: polygon(
-      var(--cut) 0,
-      calc(100% - var(--cut)) 0,
-      100% var(--cut),
-      100% calc(100% - var(--cut)),
-      calc(100% - var(--cut)) 100%,
-      var(--cut) 100%,
-      0 calc(100% - var(--cut)),
-      0 var(--cut)
-    );
   }
 
-  .feature-row::after {
-    --edge-width: 1px;
-    content: "";
-    position: absolute;
-    inset: -1px;
-    pointer-events: none;
-    background:
-      linear-gradient(to bottom right, var(--edge) calc(50% + var(--edge-width)), transparent 0) top left / var(--cut) var(--cut) no-repeat,
-      linear-gradient(to bottom left, var(--edge) calc(50% + var(--edge-width)), transparent 0) top right / var(--cut) var(--cut) no-repeat,
-      linear-gradient(to top left, var(--edge) calc(50% + var(--edge-width)), transparent 0) bottom right / var(--cut) var(--cut) no-repeat,
-      linear-gradient(to top right, var(--edge) calc(50% + var(--edge-width)), transparent 0) bottom left / var(--cut) var(--cut) no-repeat;
+  .feature-row + .feature-row {
+    border-top: 1px solid var(--color-line-soft);
   }
 
-  .feature-row:has(> .feature-row-select:enabled:hover) {
-    background: color-mix(in oklab, var(--color-accent) 6%, transparent);
+  @media (hover: hover) {
+    .feature-row:has(> .feature-row-select:enabled:hover) {
+      background: color-mix(in oklab, var(--color-accent) 6%, transparent);
+    }
   }
 
   .feature-row:has(> .feature-row-select[aria-pressed="true"]) {
-    --edge: var(--color-line);
-    border-color: var(--color-line);
     background: color-mix(in oklab, var(--color-accent) 14%, transparent);
   }
 
@@ -2043,7 +2755,20 @@ body {
     justify-content: center;
     min-width: 3.25rem;
     padding: 0 0.625rem;
-    border-left: 1px solid var(--edge);
+    /* Clicks around the switch fall through to the row's select button underneath. */
+    position: relative;
+    pointer-events: none;
+  }
+
+  .feature-row-end > * {
+    pointer-events: auto;
+  }
+
+  /* The select button's hit area covers the whole row; the switch or button at the end sits above it. */
+  .feature-row-select::before {
+    content: "";
+    position: absolute;
+    inset: 0;
   }
 
   .feature-icon {
@@ -2066,6 +2791,21 @@ body {
     width: 3.5rem;
     height: 3.5rem;
     font-size: 1.25rem;
+  }
+
+  /* In a list row the icon stands on its own, without a tile; a Feature with none keeps the space. */
+  .feature-icon-plain {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    color: var(--color-accent);
+  }
+
+  .feature-icon-plain > .feature-icon-mask {
+    width: 100%;
+    height: 100%;
   }
 
   /* The icon file is a shape; the theme gives it its colour. */
@@ -2098,6 +2838,22 @@ body {
     gap: 0.5rem;
     padding-left: 0.375rem;
     cursor: grab;
+  }
+
+  /*
+   * In its list a ranked Task or Project is a plain row on the soft rule, as the Notebook's pages and the Audit index
+   * are; only the row being dragged (lifted) is drawn as a card.
+   */
+  .ranked-row:not(.ranked-row-lifted) {
+    --edge: transparent;
+    clip-path: none;
+    padding: 0.75rem 0 0.75rem 0.375rem;
+    border: 0;
+    background: none;
+  }
+
+  .ranked-row:not(.ranked-row-lifted) + .ranked-row {
+    border-top: 1px solid var(--color-line-soft);
   }
 
   .ranked-row[data-dragging] {
@@ -2158,9 +2914,14 @@ body {
     touch-action: none;
   }
 
-  .ranked-row:hover .ranked-grip,
   .ranked-grip:focus-visible {
     color: var(--color-accent);
+  }
+
+  @media (hover: hover) {
+    .ranked-row:hover .ranked-grip {
+      color: var(--color-accent);
+    }
   }
 
   .task-action {
@@ -2176,22 +2937,56 @@ body {
     cursor: pointer;
   }
 
-  .task-action:enabled:hover,
   .task-action:focus-visible {
     color: var(--color-accent);
   }
 
-  .task-action-danger:enabled:hover,
+  @media (hover: hover) {
+    .task-action:enabled:hover {
+      color: var(--color-accent);
+    }
+  }
+
   .task-action-danger:focus-visible {
     color: var(--color-danger);
   }
 
+  @media (hover: hover) {
+    .task-action-danger:enabled:hover {
+      color: var(--color-danger);
+    }
+  }
+
   .task-done {
     flex: none;
-    width: 1rem;
-    height: 1rem;
+    width: 1.125rem;
+    height: 1.125rem;
+    margin: 0;
     accent-color: var(--color-accent);
     cursor: pointer;
+  }
+
+  /* The box stays small; the label around it is the 24px target (44px on a touch screen). */
+  .task-done-hit {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 1.5rem;
+    height: 1.5rem;
+    cursor: pointer;
+  }
+
+  @media (pointer: coarse) {
+    .task-done-hit,
+    .task-action,
+    .ranked-grip {
+      width: 2.75rem;
+      height: 2.75rem;
+    }
+
+    .task-open {
+      min-height: 2.75rem;
+    }
   }
 
   .task-open {
@@ -2204,11 +2999,18 @@ body {
     cursor: pointer;
   }
 
-  .task-open:hover,
   .task-open:focus-visible {
     color: var(--color-accent);
     text-decoration: underline;
     text-underline-offset: 3px;
+  }
+
+  @media (hover: hover) {
+    .task-open:hover {
+      color: var(--color-accent);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
   }
 
   /* The Task a link opened (#/tasks/<id>). */
@@ -2227,9 +3029,9 @@ body {
 
   .settings-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 14rem);
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 0.25rem 1rem;
-    align-items: center;
+    align-items: start;
     padding: 0.5rem 0;
     border-bottom: 1px solid var(--color-line-soft);
   }
@@ -2241,9 +3043,26 @@ body {
     gap: 0.5rem;
   }
 
+  /* Label and control share one 2.375rem row, each centred in it, so a switch lines up too; the notes stay below. */
+  @media (min-width: 768px) {
+    .settings-label,
+    .settings-control {
+      min-height: 2.375rem;
+    }
+
+    .settings-control {
+      align-items: center;
+    }
+  }
+
   .settings-control {
     display: flex;
     justify-content: flex-end;
+    min-width: 0;
+  }
+
+  .settings-control .hud-input {
+    width: 11rem;
   }
 
   .settings-notes {
@@ -2254,19 +3073,24 @@ body {
     display: none;
   }
 
+  /* Below 520px a field drops under its label; a switch stays on the label's line. */
   @media (max-width: 520px) {
-    .settings-row {
+    .settings-row:not(:has(.settings-switch)) {
       grid-template-columns: minmax(0, 1fr);
     }
 
-    .settings-control {
+    .settings-row:not(:has(.settings-switch)) .settings-control {
       justify-content: flex-start;
+    }
+
+    .settings-control .hud-input {
+      width: 100%;
     }
   }
 
   /* The Modes on the settings page (ADR 0043). */
   .mode-list {
-    border-top: 1px solid var(--color-line-soft);
+    border-top: 1px solid var(--color-line);
   }
 
   .mode-row {
@@ -2335,12 +3159,44 @@ body {
     }
   }
 
+  /* The (i) at the end of the settings intro sits in the sentence at text size; a finger still gets 44px. */
+  .settings-intro .hud-dot {
+    min-height: 1.25rem;
+    min-width: 1.25rem;
+    height: 1.25rem;
+    width: 1.25rem;
+    padding: 0;
+    justify-content: center;
+    vertical-align: middle;
+  }
+
+  /* The 20px dot is pressed as 24px (WCAG 2.5.8) without growing; a finger gets more below. */
+  .settings-intro .hud-dot::after {
+    content: "";
+    position: absolute;
+    inset: -0.125rem;
+  }
+
+  /* Every dot keeps its small look; a finger gets at least 44px (the settings intro's 20px dot reaches further). */
+  @media (pointer: coarse) {
+    .hud-dot::after {
+      content: "";
+      position: absolute;
+      inset: -0.5rem;
+    }
+
+    .settings-intro .hud-dot::after {
+      inset: -0.75rem;
+    }
+  }
+
+  /* A static badge: flat, so it never reads as a button. */
   .settings-badge {
     padding: 0 0.375rem;
-    font-family: var(--font-mono);
-    font-size: 0.625rem;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    font-weight: 500;
+    letter-spacing: 0;
     color: var(--color-accent);
     border: 1px solid color-mix(in oklab, var(--color-accent) 50%, transparent);
   }
@@ -2359,29 +3215,31 @@ body {
   .settings-switch {
     appearance: none;
     flex: none;
-    width: 2.25rem;
-    height: 1.25rem;
+    width: 2.75rem;
+    height: 1.5rem;
     margin: 0;
     border: 1px solid var(--color-line);
     background:
-      linear-gradient(var(--color-muted), var(--color-muted)) no-repeat 3px 50% / 0.75rem 0.75rem,
+      linear-gradient(var(--color-muted), var(--color-muted)) no-repeat 3px 50% / 1rem 1rem,
       color-mix(in oklab, var(--color-page) 60%, transparent);
     cursor: pointer;
     transition:
-      background-position 120ms ease,
-      border-color 120ms ease;
+      background-position var(--dur-fast) var(--ease-out),
+      border-color var(--dur-fast) var(--ease-out);
   }
 
   .settings-switch:checked {
     border-color: var(--color-accent);
     background:
-      linear-gradient(var(--color-accent), var(--color-accent)) no-repeat calc(100% - 3px) 50% / 0.75rem 0.75rem,
+      linear-gradient(var(--color-accent), var(--color-accent)) no-repeat calc(100% - 3px) 50% / 1rem 1rem,
       color-mix(in oklab, var(--color-accent) 16%, transparent);
     box-shadow: 0 0 8px color-mix(in oklab, var(--color-accent) 35%, transparent);
   }
 
-  .settings-switch:enabled:hover {
-    border-color: var(--color-accent);
+  @media (hover: hover) {
+    .settings-switch:enabled:hover {
+      border-color: var(--color-accent);
+    }
   }
 
   .settings-switch:disabled {
@@ -2392,6 +3250,28 @@ body {
   @media (prefers-reduced-motion: reduce) {
     .settings-switch {
       transition: none;
+    }
+  }
+
+  /* A touch screen gets a 44px target around the same 24px track: the track is painted into the middle of the box. */
+  @media (pointer: coarse) {
+    .settings-switch {
+      height: 2.75rem;
+      border: 0;
+      background:
+        linear-gradient(var(--color-muted), var(--color-muted)) no-repeat 4px 50% / 1rem 1rem,
+        linear-gradient(var(--switch-fill), var(--switch-fill)) no-repeat 50% 50% / calc(100% - 2px) calc(1.5rem - 2px),
+        linear-gradient(var(--color-line), var(--color-line)) no-repeat 50% 50% / 100% 1.5rem;
+      --switch-fill: color-mix(in oklab, var(--color-page) 60%, var(--color-panel));
+    }
+
+    .settings-switch:checked {
+      box-shadow: none;
+      background:
+        linear-gradient(var(--color-accent), var(--color-accent)) no-repeat calc(100% - 4px) 50% / 1rem 1rem,
+        linear-gradient(var(--switch-fill), var(--switch-fill)) no-repeat 50% 50% / calc(100% - 2px) calc(1.5rem - 2px),
+        linear-gradient(var(--color-accent), var(--color-accent)) no-repeat 50% 50% / 100% 1.5rem;
+      --switch-fill: color-mix(in oklab, var(--color-accent) 16%, var(--color-panel));
     }
   }
 
@@ -2419,9 +3299,9 @@ body {
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
-    padding: 0.75rem 0;
+    padding: 0.75rem 0 max(0.75rem, env(safe-area-inset-bottom));
     background: var(--color-page);
-    border-top: 1px solid var(--color-line-soft);
+    border-top: 1px solid var(--color-line);
   }
 
   /* In a Feature's detail the Save sits in the panel: no sticky bar painted in the page's colour. */
@@ -2438,7 +3318,7 @@ body {
 
   .settings-disclosure {
     margin: 0 0 1.5rem;
-    border-top: 1px solid var(--color-line-soft);
+    border-top: 1px solid var(--color-line);
   }
 
   .settings-disclosure > summary {
@@ -2447,10 +3327,11 @@ body {
     align-items: baseline;
     gap: 0.25rem 0.5rem;
     padding: 0.75rem 0;
-    font-family: var(--font-display);
-    font-size: 0.9375rem;
+    /* The section label: the same face, size and case as .hud-label. */
+    font-family: var(--font-sans);
+    font-size: var(--text-label);
     font-weight: 600;
-    letter-spacing: 0.14em;
+    letter-spacing: var(--tracking-label);
     text-transform: uppercase;
     color: var(--color-muted);
     cursor: pointer;
@@ -2464,15 +3345,17 @@ body {
   .settings-disclosure > summary::before {
     content: "\25B8";
     color: var(--color-accent);
-    transition: transform 150ms ease;
+    transition: transform var(--dur-fast) var(--ease-out);
   }
 
   .settings-disclosure[open] > summary::before {
     transform: rotate(90deg);
   }
 
-  .settings-disclosure > summary:hover {
-    color: var(--color-ink);
+  @media (hover: hover) {
+    .settings-disclosure > summary:hover {
+      color: var(--color-ink);
+    }
   }
 
   .settings-disclosure > summary:focus-visible {
@@ -2485,22 +3368,23 @@ body {
   }
 
   .settings-disclosure-note {
-    font-family: var(--font-mono);
-    font-size: 0.6875rem;
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
     font-weight: 400;
-    letter-spacing: 0.04em;
+    letter-spacing: 0;
     text-transform: none;
+    color: var(--color-muted);
   }
 
   .settings-group-heading {
     margin: 0 0 0.5rem;
     padding: 0;
-    font-family: var(--font-display);
-    font-size: 0.875rem;
+    font-family: var(--font-sans);
+    font-size: var(--text-label);
     font-weight: 600;
-    letter-spacing: 0.14em;
+    letter-spacing: var(--tracking-label);
     text-transform: uppercase;
-    color: var(--color-ink);
+    color: var(--color-muted);
   }
 
   .settings-list-row {
@@ -2521,11 +3405,15 @@ body {
     border: 1px dashed color-mix(in oklab, var(--color-danger) 60%, transparent);
   }
 
+  /* Erase everything: a view card like the others, with its frame and corner marks in the danger colour. */
+  .danger-page {
+    --frame: var(--color-danger);
+    border-color: color-mix(in oklab, var(--color-danger) 45%, transparent);
+  }
+
   .md-heading {
-    font-family: var(--font-display);
     font-weight: 600;
-    line-height: 1.2;
-    letter-spacing: 0.05em;
+    line-height: 1.3;
     color: var(--color-heading-3);
   }
 
@@ -2535,6 +3423,37 @@ body {
 
   h2.md-heading {
     color: var(--color-heading-2);
+  }
+
+  /* The Audit index: each line's link reads first, its date and counts after it, muted. */
+  .audit-index li {
+    padding-block: 0.5rem;
+    color: var(--color-muted);
+  }
+
+  .audit-index li + li {
+    border-top: 1px solid var(--color-line-soft);
+  }
+
+  /* "open" after a Session still open: muted with the line, not italic. */
+  .audit-index li em {
+    font-style: normal;
+  }
+
+  /* A Notebook page whose title another page shares: what it is, muted, after the heading. */
+  /* One Notebook page from the next: a soft rule between them. */
+  .notebook-page + .notebook-page {
+    margin-top: 1rem;
+    padding-top: 1rem;
+    border-top: 1px solid var(--color-line-soft);
+  }
+
+  .notebook-page > :first-child h2.md-heading::after {
+    content: var(--kind-word, none);
+    font-family: var(--font-sans);
+    font-weight: 400;
+    letter-spacing: 0;
+    color: var(--color-muted);
   }
 
   .hud-list > li {
@@ -2561,7 +3480,8 @@ body {
     place-items: center;
     pointer-events: none;
     background: radial-gradient(circle at 50% 45%, color-mix(in oklab, var(--color-page) 75%, transparent), var(--color-page) 75%);
-    animation: fade-out 0.4s ease-in 1.5s forwards;
+    /* BootSequence.tsx unmounts it at 900ms: the fade ends just before. */
+    animation: fade-out var(--dur-base) var(--ease-in) calc(var(--dur-boot) + 80ms) forwards;
   }
 
   .boot-panel {
@@ -2594,7 +3514,7 @@ body {
     display: flex;
     justify-content: space-between;
     opacity: 0;
-    animation: boot-line 0.2s ease-out forwards;
+    animation: boot-line var(--dur-fast) var(--ease-out) forwards;
   }
 
   .boot-ok {
@@ -2613,12 +3533,12 @@ body {
     box-shadow: 0 0 8px var(--color-accent);
     transform: scaleX(0);
     transform-origin: left;
-    animation: boot-fill 1.3s cubic-bezier(0.3, 0.6, 0.4, 1) 0.1s forwards;
+    animation: boot-fill var(--dur-boot) var(--ease-out) 0.05s forwards;
   }
 
   .boot-skip {
     margin: 0.625rem 0 0;
-    font-size: 0.625rem;
+    font-size: var(--text-label);
   }
 }
 
@@ -2656,10 +3576,10 @@ body {
   overflow: visible;
   color: var(--reactor-color);
   transition:
-    color 0.6s,
-    --reactor-light 0.6s,
-    --reactor-sheen 0.6s,
-    --reactor-shade 0.6s;
+    color var(--dur-slow) var(--ease-out),
+    --reactor-light var(--dur-slow) var(--ease-out),
+    --reactor-sheen var(--dur-slow) var(--ease-out),
+    --reactor-shade var(--dur-slow) var(--ease-out);
 }
 
 .reactor[data-state="approval"] {
@@ -2681,55 +3601,65 @@ body {
 .reactor .r-flare {
   transform-box: fill-box;
   transform-origin: center;
-  will-change: transform;
 }
 
 .r-ticks {
-  animation: spin 80s linear infinite;
+  animation: spin var(--dur-ambient-reactor-ticks) var(--ease-linear) infinite;
 }
 
 .r-arcs {
-  animation: spin-back 40s linear infinite;
+  animation: spin-back var(--dur-ambient-reactor-arcs) var(--ease-linear) infinite;
 }
 
 .r-scan {
   opacity: 0.9;
-  animation: spin 7s linear infinite;
-  transition: opacity 0.6s;
+  animation: spin var(--dur-ambient-reactor-scan) var(--ease-linear) infinite;
+  transition: opacity var(--dur-slow) var(--ease-out);
 }
 
 .r-dash {
-  animation: spin 26s linear infinite;
+  animation: spin var(--dur-ambient-reactor-dash) var(--ease-linear) infinite;
 }
 
 .r-coils {
-  animation: spin 120s linear infinite;
+  animation: spin var(--dur-ambient-reactor-coils) var(--ease-linear) infinite;
 }
 
 .r-tri {
-  animation: spin-back 60s linear infinite;
+  animation: spin-back var(--dur-ambient-reactor-tri) var(--ease-linear) infinite;
 }
 
 .r-core {
-  animation: breathe 5s ease-in-out infinite;
+  animation: breathe var(--dur-ambient-breathe) var(--ease-in-out) infinite;
 }
 
 .r-halo {
-  animation: halo 5s ease-in-out infinite;
+  animation: halo var(--dur-ambient-breathe) var(--ease-in-out) infinite;
 }
 
 .reactor:is([data-state="standby"], [data-state="attending"], [data-state="offline"]) .r-scan {
   opacity: 0;
 }
 
+/*
+ * The rings turn only while the assistant works or waits for an answer. At rest only the core breathes; the rings hold
+ * still, paused rather than stopped, so they resume from where they stood.
+ * Offline the core flickers. Behind an open view everything holds still.
+ */
+.reactor:is([data-state="standby"], [data-state="attending"]) .r-ring,
+.reactor:is([data-state="listening"], [data-state="offline"]) .r-ring,
+.app[data-view-open] .reactor :is(.r-ring, .r-core, .r-halo) {
+  animation-play-state: paused;
+}
+
 .reactor[data-state="approval"] .r-core {
   animation-name: alert-core;
-  animation-duration: 1.2s;
+  animation-duration: var(--dur-ambient-alert);
 }
 
 .reactor[data-state="offline"] .r-core {
   animation-name: flicker;
-  animation-duration: 3s;
+  animation-duration: var(--dur-ambient-flicker);
   animation-timing-function: step-end;
 }
 
@@ -2745,14 +3675,10 @@ body {
   }
 }
 
-/* The microphone while it records: its colour pulses, and it keeps its place and size so it stays easy to press. */
+/* The microphone while it records: its tint pulses, and it keeps its place and size so it stays easy to press. */
 @keyframes dictation-pulse {
-  0%,
-  100% {
-    background: color-mix(in oklab, var(--color-danger) 8%, transparent);
-  }
   50% {
-    background: color-mix(in oklab, var(--color-danger) 26%, transparent);
+    opacity: 1;
   }
 }
 
@@ -2806,15 +3732,6 @@ body {
   }
 }
 
-@keyframes sweep {
-  from {
-    transform: translateY(-100%);
-  }
-  to {
-    transform: translateY(560%);
-  }
-}
-
 @keyframes blink {
   50% {
     opacity: 0;
@@ -2831,13 +3748,10 @@ body {
   }
 }
 
+/* Starts and ends lit, so the border holds steady once the pulses stop. */
 @keyframes alert {
-  0%,
-  100% {
-    opacity: 0.25;
-  }
   50% {
-    opacity: 1;
+    opacity: 0.25;
   }
 }
 
@@ -2852,6 +3766,53 @@ body {
   from {
     opacity: 0;
     transform: translateX(var(--drawer-from, -16px));
+  }
+}
+
+@keyframes drawer-out {
+  to {
+    opacity: 0;
+    transform: translateX(var(--drawer-from, -16px));
+  }
+}
+
+@keyframes palette-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+}
+
+@keyframes palette-out {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* It slides and fades. */
+@keyframes session-row-out {
+  to {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+}
+
+/* Then its height closes. */
+@keyframes session-row-fold {
+  from {
+    height: var(--row-height);
+  }
+  to {
+    height: 0;
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* No slide: the row of a closed Session is gone at once. */
+  li[data-closing] {
+    display: none;
   }
 }
 
@@ -2874,7 +3835,7 @@ body {
 }
 
 .cursor-blink {
-  animation: blink 1.1s step-end infinite;
+  animation: blink var(--dur-ambient-blink) step-end infinite;
 }
 
 /* The caret of a reply the model is still writing, at the end of its last line rather than under it. */
@@ -2888,18 +3849,24 @@ body {
   vertical-align: -0.17em;
   background: var(--color-accent);
   box-shadow: 0 0 8px var(--color-accent);
-  animation: blink 0.9s step-end infinite;
+  animation: blink var(--dur-ambient-caret) step-end infinite;
 }
 
-@property --edge-sweep {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: 0deg;
-}
-
-@keyframes edge-sweep {
+@keyframes edge-spin {
   to {
-    --edge-sweep: 360deg;
+    rotate: 1turn;
+  }
+}
+
+/* A note that a save worked: green for two seconds, then it settles to muted. */
+.status-ok {
+  color: var(--color-muted);
+  animation: status-ok var(--dur-base) var(--ease-out) var(--dur-hold) backwards;
+}
+
+@keyframes status-ok {
+  from {
+    color: var(--color-ok);
   }
 }
 
@@ -2908,4 +3875,74 @@ body {
     transition-duration: 0.001ms !important;
     animation: none !important;
   }
+
+  /* Still states that read as finished pictures, not frames frozen mid-move. */
+  .indicator-bars > span {
+    transform: scaleY(0.6);
+  }
+
+  .indicator-ring {
+    border-top-color: var(--color-accent);
+    opacity: 0.6;
+  }
+
+  .progress-edge {
+    background: var(--color-accent);
+    opacity: 0.5;
+  }
+
+  .progress-edge::before {
+    display: none;
+  }
+
+  /* No timed fade: the save note holds its success colour. */
+  .status-ok {
+    color: var(--color-ok);
+  }
+}
+
+
+/*
+ * Outside the layers, as FullCalendar's stylesheet is. It names its classes by hash, so an event is found by the colour
+ * it is given, and a dot event (Month, List) by its empty first child, the dot.
+ */
+.calendar [style*="--fc-event-color"]:not(:has(> :first-child:empty)) {
+  border-left: 2px solid var(--fc-event-color); /* A block event's edge, in its Calendar's colour. */
+  font-size: 0.75rem; /* The app's smallest text, not FullCalendar's 11px. */
+  line-height: 1.25;
+}
+
+/* A title too long for its block ends in an ellipsis rather than a hard cut. */
+.calendar [style*="--fc-event-color"] > :last-child > * {
+  text-overflow: ellipsis;
+}
+
+/* The List view has the width: a long title wraps in full, and the time keeps one line. */
+.calendar-grid[data-view^="list"] [style*="--fc-event-color"] > :last-child > :last-child {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.calendar-grid[data-view^="list"] [style*="--fc-event-color"] > :last-child > :first-child:not(:last-child) {
+  flex: none;
+  width: auto;
+  min-width: 6.5rem; /* "09:30 – 09:45": the titles line up under each other. */
+  white-space: nowrap;
+}
+
+/* A range with no events (List): one quiet line at the start, not a filled box. */
+.calendar .fc-list-empty {
+  align-items: flex-start;
+  justify-content: flex-start;
+  background: transparent;
+}
+
+/* ...and no frame around that line. FullCalendar 7 names the List's frame by hash, so it is found as the line's parent. */
+.calendar :has(> .fc-list-empty) {
+  border: 0;
+}
+
+.calendar .fc-list-empty > * {
+  padding: 0.75rem; /* In line with the times of a List with events. */
 }
