@@ -29,7 +29,18 @@ type State = { kind: "loading" } | { kind: "failed" } | { kind: "shown"; related
  * user gave that person, never by the display name; the user links the sender here, choosing among the people the
  * assistant already knows.
  */
-export function RelatedPagesPanel({ mailId, senderName, actions }: { mailId: string; senderName: string; actions: RelatedPagesActions }) {
+export function RelatedPagesPanel({
+  mailId,
+  senderName,
+  actions,
+  className = "border-b pb-4",
+}: {
+  mailId: string;
+  senderName: string;
+  actions: RelatedPagesActions;
+  /** Where its rule goes: under it by default. */
+  className?: string;
+}) {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [reads, setReads] = useState(0);
   const [linked, setLinked] = useState<string | undefined>(undefined);
@@ -50,7 +61,7 @@ export function RelatedPagesPanel({ mailId, senderName, actions }: { mailId: str
   }, [mailId, actions, reads]);
 
   return (
-    <section ref={sectionRef} tabIndex={-1} aria-label="Related pages" className="flex flex-col gap-2 border-b border-line-soft pb-4">
+    <section ref={sectionRef} tabIndex={-1} aria-label="Related pages" className={`flex flex-col gap-2 border-line ${className}`}>
       <h3 className="hud-label m-0">Related pages</h3>
       {linked && (
         <p role="status" className="m-0 text-sm text-ink">

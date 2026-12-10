@@ -11,7 +11,7 @@ const MAILBOX_LOOKUP = {
 let streamSocket: WebSocketRoute | undefined;
 
 async function send(page: Page, text: string) {
-  await page.getByPlaceholder("Say the thing").fill(text);
+  await page.getByPlaceholder(/^Message/).fill(text);
   await page.getByRole("button", { name: "Send" }).click();
 }
 
@@ -102,6 +102,25 @@ test("approve once: the reply streams after the answer and the call is disclosed
   await expect(sent).toBeHidden();
 });
 
+test("the Session row says replying as soon as the user allows, before the answer is taken", async ({ page }) => {
+  await page.goto("/");
+  const card = await askForApproval(page);
+  const row = page.getByRole("navigation", { name: "Sessions" }).locator("li[aria-current=true]");
+  await expect(row).toContainText("approval");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route(/\/approvals\/[^/]+\/answer$/, async (route) => {
+    await held;
+    await route.continue();
+  });
+
+  await card.getByRole("button", { name: "Allow once" }).click();
+
+  await expect(row).toContainText("replying");
+  release();
+  await expect(card.getByText("Allowed once.")).toBeVisible();
+});
+
 test("deny with a reason sends the reason and the assistant carries on", async ({ page }) => {
   await page.goto("/");
   const card = await askForApproval(page);
@@ -117,15 +136,15 @@ test("deny with a reason sends the reason and the assistant carries on", async (
   await expect(page.getByRole("list", { name: "Disclosures", exact: true })).toHaveCount(0);
 });
 
-test("an always Approval is listed in Privacy Status and revoking it removes it", async ({ page }) => {
+test("an always Approval is listed in Privacy and revoking it removes it", async ({ page }) => {
   await page.goto("/");
   const card = await askForApproval(page);
   await card.getByRole("button", { name: "Always allow" }).click();
   await expect(page.getByText("Found two matching messages.")).toBeVisible({ timeout: 10_000 });
 
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Records" }).click();
-  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Privacy Status" }).click();
-  const privacy = page.getByRole("article", { name: "Privacy Status" });
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Privacy", exact: true }).click();
+  const privacy = page.getByRole("article", { name: "Privacy" });
   await expect(privacy.getByRole("list", { name: "Always allowed" })).toContainText("Mailbox · search_messages");
   await expect(privacy.getByRole("list", { name: "All Disclosures" })).toContainText("Sent to Mailbox · search_messages");
 
@@ -225,8 +244,8 @@ test("erasing a Disclosure asks first, then removes it", async ({ page }) => {
   await card.getByRole("button", { name: "Allow once" }).click();
   await expect(page.getByText("Found two matching messages.")).toBeVisible({ timeout: 10_000 });
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Records" }).click();
-  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Privacy Status" }).click();
-  const privacy = page.getByRole("article", { name: "Privacy Status" });
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Privacy", exact: true }).click();
+  const privacy = page.getByRole("article", { name: "Privacy" });
 
   await privacy.getByRole("button", { name: "Erase Disclosure" }).click();
   await privacy.getByRole("group", { name: "Confirm erase" }).getByRole("button", { name: "Cancel" }).click();
@@ -260,7 +279,7 @@ test("the task writes of one turn are one card: one is denied by itself, the oth
   await expect(page.getByRole("list", { name: "Disclosures", exact: true })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Tasks" }).click();
-  await page.getByRole("button", { name: "All tasks" }).click();
+  await page.getByRole("tab", { name: "All tasks" }).click();
   await expect(page.getByRole("listitem").filter({ hasText: "Paint the hall" }).first()).toBeVisible();
   await expect(page.getByText("Wire money")).toHaveCount(0);
 });

@@ -4,7 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 // Task for "todo", the inbox for "inbox", and a Task and a mail that do not exist for "gone".
 
 async function send(page: Page, text: string) {
-  await page.getByPlaceholder("Say the thing").fill(text);
+  await page.getByPlaceholder(/^Message/).fill(text);
   await page.getByRole("button", { name: "Send" }).click();
   await expect(page.getByText("Stored.")).toHaveCount(1);
 }
@@ -57,7 +57,7 @@ test("a link to a task or a mail that is gone says so and the tab still works", 
   await page.getByRole("link", { name: "Task: A deleted task" }).click();
   const goneTask = page.getByRole("status").filter({ hasText: "That task no longer exists." });
   await expect(goneTask).toBeFocused();
-  await page.getByRole("button", { name: "All tasks" }).click();
+  await page.getByRole("tab", { name: "All tasks" }).click();
   await expect(page.getByRole("region", { name: "All tasks" })).toContainText("Call the notary");
   // The message goes when the user goes on.
   await expect(goneTask).toHaveCount(0);
@@ -65,7 +65,7 @@ test("a link to a task or a mail that is gone says so and the tab still works", 
   await page.goto("/#/mail/mail-gone");
   await expect(page.getByRole("alert").filter({ hasText: "That mail could not be read." })).toBeFocused();
   await page.setViewportSize({ width: 600, height: 800 });
-  await page.getByRole("button", { name: "Back" }).click();
+  await page.getByRole("button", { name: "Back to Inbox", exact: true }).click();
   await expect(page.getByRole("list", { name: "Messages" })).toContainText("Viewing on Thursday at 14:00");
 });
 
@@ -101,7 +101,7 @@ test("a reply that lists more than 5 tasks shows the first 5 links and a button 
   await expect(page.getByRole("button", { name: "Show all 7" })).toHaveCount(0);
 });
 
-test("a mail opened in the Mail tab sets its address, and closing it or changing folder clears the address", async ({ page }) => {
+test("a mail opened in the Mail tab sets its address, and closing it or changing folder leaves the address of the Mail tab", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Mail/ }).click();
   const mail = page.getByRole("region", { name: "Mail" });
@@ -113,7 +113,7 @@ test("a mail opened in the Mail tab sets its address, and closing it or changing
   await expect(page.locator('article[aria-label="Message"]')).toContainText("Your appointment for a new passport");
 
   await page.keyboard.press("Escape");
-  await expect(page).not.toHaveURL(/#\/mail/);
+  await expect(page).toHaveURL(/#\/mail$/);
   await expect(page.locator('article[aria-label="Message"]')).toContainText("Select a mail to read it.");
   await expect(page.getByRole("region", { name: "Mail" })).toBeVisible();
 
@@ -131,8 +131,11 @@ test("a mail opened in the Mail tab sets its address, and closing it or changing
 
   await page.getByRole("region", { name: "Mail" }).getByRole("list", { name: "Messages" }).getByRole("button", { name: /Your appointment for a new passport/ }).click();
   await expect(page).toHaveURL(/#\/mail\/m2$/);
-  await page.getByRole("navigation", { name: "Folders" }).getByRole("button", { name: "Sent" }).click();
-  await expect(page).not.toHaveURL(/#\/mail/);
+  await page.getByRole("navigation", { name: "Folders" }).getByRole("tab", { name: "Sent" }).click();
+  await expect(page).toHaveURL(/#\/mail$/);
+  await expect(page.getByRole("region", { name: "Mail" })).toBeVisible();
+  // The Mail tab keeps its own address, so a reload stays on Mail.
+  await page.reload();
   await expect(page.getByRole("region", { name: "Mail" })).toBeVisible();
 });
 
@@ -155,7 +158,7 @@ test("a mail opened from its address says Loading until it is read", async ({ pa
 
 for (const [how, leave] of [
   ["Escape", (page: Page) => page.keyboard.press("Escape")],
-  ["a folder change", (page: Page) => page.getByRole("navigation", { name: "Folders" }).getByRole("button", { name: "Sent" }).click()],
+  ["a folder change", (page: Page) => page.getByRole("navigation", { name: "Folders" }).getByRole("tab", { name: "Sent" }).click()],
 ] as const) {
   test(`a read that lands after ${how} does not put the mail back`, async ({ page }) => {
     await page.setViewportSize({ width: 1600, height: 1000 });
@@ -168,9 +171,11 @@ for (const [how, leave] of [
     await page.goto("/#/mail/m2");
     const message = page.locator('article[aria-label="Message"]');
     await expect(message.getByRole("status")).toHaveText("Loading…");
+    // The view takes the focus once its effects ran, which also start Mail's keys.
+    await expect(page.getByRole("region", { name: "Mail" })).toBeFocused();
 
     await leave(page);
-    await expect(page).not.toHaveURL(/#\/mail/);
+    await expect(page).toHaveURL(/#\/mail$/);
     const landed = page.waitForResponse("**/mail/m2");
     release();
     await (await landed).finished();

@@ -104,7 +104,7 @@ async fn everything_the_assistant_holds_goes_and_what_the_user_set_up_stays() {
     assert_eq!(app.folder().paths(), ["my-own-note.md"]);
     let audit = app.sessions.audit().await.unwrap();
     assert_eq!(audit.len(), 2, "the index and the user's empty page");
-    assert!(audit[0].markdown.contains("## Sessions (0)"));
+    assert!(audit[0].markdown.contains("## Sessions · 0"));
 
     assert_eq!(store.standing_always().unwrap(), [always]);
     assert_eq!(store.assistant_name().unwrap().as_deref(), Some("Juno"));

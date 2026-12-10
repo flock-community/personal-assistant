@@ -15,7 +15,7 @@ const sent: Disclosure = {
   disclosedAt: "2026-11-26T10:00:00Z",
 };
 
-describe("the Privacy Status", () => {
+describe("the Privacy view", () => {
   it("says which always Approval is for the Mail tab button and which for the assistant, and can revoke each", () => {
     const html = renderToStaticMarkup(
       <PrivacyView
@@ -26,7 +26,7 @@ describe("the Privacy Status", () => {
         ]}
         onRevoke={noop}
         onErase={noop}
-        onEraseEverything={async () => ({ kind: "failed", message: "" }) as never}
+        onOpenErase={noop}
       />,
     );
 
@@ -45,7 +45,7 @@ describe("the label of a Mail Inbox Run", () => {
         standing={[{ standingId: "s3", connector: "gmail", tool: "label_assistant", origin: "BUTTON", grantedAt: "2026-12-08T10:00:00Z" }]}
         onRevoke={noop}
         onErase={noop}
-        onEraseEverything={async () => ({ kind: "failed", message: "" }) as never}
+        onOpenErase={noop}
       />,
     );
 

@@ -4,9 +4,9 @@ import { AGENDA_ROWS, agendaNotice, agendaRows, agendaStart, agendaTitle } from 
 const base = { id: "e1", calendarId: "personal", writable: true };
 
 describe("agenda rows", () => {
-  it("shows the date and time of the place the backend sent, and marks an all-day event", () => {
-    expect(agendaStart({ ...base, title: "Standup", start: "2026-10-26T09:30:00+01:00", end: "2026-10-26T09:30:00+01:00", allDay: false })).toBe("10-26 09:30  ");
-    expect(agendaStart({ ...base, title: "Day off", start: "2026-10-29T00:00:00+01:00", end: "2026-10-29T00:00:00+01:00", allDay: true })).toBe("10-29 all day");
+  it("shows the weekday and time of the place the backend sent, and marks an all-day event", () => {
+    expect(agendaStart({ ...base, title: "Standup", start: "2026-10-26T09:30:00+01:00", end: "2026-10-26T09:30:00+01:00", allDay: false })).toEqual({ day: "Mon", time: "09:30" });
+    expect(agendaStart({ ...base, title: "Day off", start: "2026-10-29T00:00:00+01:00", end: "2026-10-29T00:00:00+01:00", allDay: true })).toEqual({ day: "Thu", time: "all day" });
   });
 
   it("cuts a long title to fifteen characters", () => {

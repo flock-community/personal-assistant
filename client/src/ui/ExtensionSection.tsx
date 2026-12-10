@@ -248,7 +248,7 @@ export function ExtensionSection({ onLoad, onConnect, onDisconnect, onSave, onRu
         autoComplete="new-password"
         value={token}
         onChange={(event) => setToken(event.target.value)}
-        className="hud-input w-72 font-mono text-sm"
+        className="hud-input w-72 text-sm"
       />
       <button type="submit" disabled={busy || token.trim() === ""} className="hud-button hud-button-primary ml-2">
         Save token
@@ -258,7 +258,7 @@ export function ExtensionSection({ onLoad, onConnect, onDisconnect, onSave, onRu
 
   return (
     <section aria-label={name} className="settings-section">
-      <h2 className="page-heading">{name}</h2>
+      <h3 className="hud-label m-0 mb-2 text-accent">{name}</h3>
       {where === "no-token" && <p className="m-0 mb-2 text-sm text-muted">{noTokenText(view)}</p>}
       {(where === "no-token" || (where === "connected" && !view.tokenSet)) && tokenForm}
       {where === "offer" && (

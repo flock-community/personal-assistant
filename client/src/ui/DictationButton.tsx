@@ -106,7 +106,7 @@ export function DictationButton({
       disabled={state.kind === "starting" || state.kind === "transcribing"}
       onClick={() => void (state.kind === "recording" ? stop() : start())}
       data-state={state.kind}
-      className="attach-button dictation-button flex-none self-stretch"
+      className="attach-button dictation-button flex-none self-stretch max-sm:min-w-9 max-sm:px-1"
     >
       <Icon name="microphone" className="h-[18px] w-[18px]" />
       {state.kind === "recording" && <span className="dictation-clock font-mono text-xs">{clock(seconds)}</span>}

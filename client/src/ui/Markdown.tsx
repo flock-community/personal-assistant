@@ -8,7 +8,7 @@ import remarkGfm from "remark-gfm";
  */
 const components: Components = {
   a: ({ node: _, ...props }) => (
-    <a className="hud-link break-words" {...props} target="_blank" rel="noopener noreferrer" />
+    <a className="hud-link md-link break-words" {...props} target="_blank" rel="noopener noreferrer" />
   ),
   // An image is fetched on render, and the address carries whatever the model put in it (ADR 0020). Only its text stays.
   img: ({ node: _, alt }) => <span className="text-muted">{alt ? `[image: ${alt}]` : "[image]"}</span>,
@@ -31,6 +31,14 @@ const components: Components = {
   ),
   th: ({ node: _, ...props }) => <th className="border border-line px-2 py-1 text-left font-mono text-xs tracking-[0.08em] text-accent uppercase" {...props} />,
   td: ({ node: _, ...props }) => <td className="border border-line px-2 py-1" {...props} />,
+};
+
+/** For a page under the Header, whose h1 already names the view: a `#` heading in the text renders as an h2. */
+export const BELOW_HEADER: Components = {
+  h1: ({ node: _, ...props }) => <h2 className="md-heading text-xl" {...props} />,
+  // The entries of a page (an Audit page's messages, a Notebook page) read smaller than the page's own heading.
+  h2: ({ node: _, ...props }) => <h2 className="md-heading text-base" {...props} />,
+  h3: ({ node: _, ...props }) => <h3 className="md-heading text-base" {...props} />,
 };
 
 /** [overrides] replaces the rendering of the elements it names, for example links that open a page in place. */

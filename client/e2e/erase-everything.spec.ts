@@ -8,14 +8,17 @@ test.afterEach(async ({ page }) => {
 
 test("Erase everything waits for the typed word, then leaves no Session or person behind", async ({ page }) => {
   await page.goto("/");
-  await page.getByPlaceholder("Say the thing").fill("Mary moved to Lisbon");
+  await page.getByPlaceholder(/^Message/).fill("Mary moved to Lisbon");
   await page.getByRole("button", { name: "Send" }).click();
   await expect.poll(async () => (await (await page.request.get("/sessions")).json()).length, { timeout: 10_000 }).toBeGreaterThan(0);
   const [before] = (await (await page.request.get("/sessions")).json()) as { sessionId: string }[];
 
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Records" }).click();
-  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Privacy Status" }).click();
-  const section = page.getByRole("article", { name: "Privacy Status" }).getByRole("region", { name: "Erase everything" });
+  // Privacy links to it; Erase holds it.
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Privacy", exact: true }).click();
+  await page.getByRole("article", { name: "Privacy" }).getByRole("button", { name: "Erase", exact: true }).click();
+  await expect(page.getByRole("banner").getByRole("heading", { level: 1 })).toHaveText("Erase");
+  const section = page.getByRole("region", { name: "Erase everything" });
   const button = section.getByRole("button", { name: "Erase everything" });
   const field = section.getByLabel("Type ERASE to confirm.");
   await expect(section.getByRole("list", { name: "Kept" })).toContainText("Gmail and the calendar");

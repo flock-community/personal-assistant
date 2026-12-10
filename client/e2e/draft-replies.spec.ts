@@ -21,16 +21,16 @@ test("a draft reply is listed under Draft replies, opens with j and Enter, and l
   const list = mail.getByRole("list", { name: "Messages" });
   const message = mail.getByRole("article", { name: "Message" });
 
-  await folders.getByRole("button", { name: "Draft replies" }).click();
+  await folders.getByRole("tab", { name: "Draft replies" }).click();
   await expect(mail.getByText("No draft replies. A reply you save under a mail is listed here.")).toBeVisible();
 
-  await folders.getByRole("button", { name: "Inbox", exact: true }).click();
+  await folders.getByRole("tab", { name: "Inbox", exact: true }).click();
   await list.getByRole("button", { name: /Viewing on Thursday/ }).click();
   await message.getByRole("textbox", { name: "Draft" }).fill("See you then.");
   await message.getByRole("button", { name: "Save" }).click();
   await expect(message.getByText(/^Kept until/)).toBeVisible();
 
-  await folders.getByRole("button", { name: "Draft replies" }).click();
+  await folders.getByRole("tab", { name: "Draft replies" }).click();
   await expect(list.getByRole("button")).toHaveCount(1);
   await expect(list.getByRole("button")).toContainText("See you then.");
   await page.keyboard.press("j");
@@ -62,7 +62,7 @@ test("a reply edited under Draft replies moves its row to the top with the new t
     await expect(message.getByText(/^Kept until/)).toBeVisible();
   }
 
-  await folders.getByRole("button", { name: "Draft replies" }).click();
+  await folders.getByRole("tab", { name: "Draft replies" }).click();
   await expect(list.getByRole("button").first()).toContainText("Second reply.");
   await list.getByRole("button", { name: /First reply/ }).click();
   await message.getByRole("textbox", { name: "Draft" }).fill("First reply, edited.");
@@ -82,7 +82,7 @@ test("a draft reply whose mail Gmail does not return is discarded from the failu
   const list = mail.getByRole("list", { name: "Messages" });
   const message = mail.getByRole("article", { name: "Message" });
 
-  await mail.getByRole("navigation", { name: "Folders" }).getByRole("button", { name: "Draft replies" }).click();
+  await mail.getByRole("navigation", { name: "Folders" }).getByRole("tab", { name: "Draft replies" }).click();
   await expect(list.getByRole("button")).toHaveCount(2);
   await expect(list.getByRole("button").first()).toContainText("(unknown sender)");
   await expect(list.getByRole("button").first()).toContainText("Gmail did not return this mail");
@@ -109,7 +109,7 @@ test("after a discard from the failure pane j goes on from the focused row, and 
   const list = mail.getByRole("list", { name: "Messages" });
   const message = mail.getByRole("article", { name: "Message" });
 
-  await mail.getByRole("navigation", { name: "Folders" }).getByRole("button", { name: "Draft replies" }).click();
+  await mail.getByRole("navigation", { name: "Folders" }).getByRole("tab", { name: "Draft replies" }).click();
   await expect(list.getByRole("button")).toHaveCount(3);
   // Records every text the status line takes, so a repeat of the same text can be seen.
   await mail.getByRole("status").evaluate((status) => {
@@ -151,7 +151,7 @@ test("a discard that answers after another mail was opened leaves that mail open
     await route.fallback();
   });
 
-  await mail.getByRole("navigation", { name: "Folders" }).getByRole("button", { name: "Draft replies" }).click();
+  await mail.getByRole("navigation", { name: "Folders" }).getByRole("tab", { name: "Draft replies" }).click();
   await list.getByRole("button", { name: /Reply to gone-2/ }).click();
   await message.getByRole("button", { name: "Discard draft" }).click();
   const other = list.getByRole("button", { name: /Reply to gone-1/ });
@@ -163,4 +163,21 @@ test("a discard that answers after another mail was opened leaves that mail open
   await expect(list.getByRole("button")).toHaveCount(1);
   await expect(other).toHaveAttribute("aria-current", "true");
   await expect(message.getByRole("button", { name: "Discard draft" })).toBeVisible();
+});
+
+test("the arrow keys move between the folders without opening them, and Enter opens the one with focus", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Mail/ }).click();
+  const folders = page.getByRole("region", { name: "Mail" }).getByRole("navigation", { name: "Folders" });
+  const inbox = folders.getByRole("tab", { name: "Inbox", exact: true });
+  const second = folders.getByRole("tab").nth(1);
+
+  await inbox.click();
+  await page.keyboard.press("ArrowDown");
+  await expect(second).toBeFocused();
+  await expect(inbox).toHaveAttribute("aria-selected", "true");
+
+  await page.keyboard.press("Enter");
+  await expect(second).toHaveAttribute("aria-selected", "true");
+  await expect(inbox).toHaveAttribute("aria-selected", "false");
 });

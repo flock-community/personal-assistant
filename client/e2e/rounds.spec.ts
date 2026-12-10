@@ -12,7 +12,7 @@ test("Rounds are off with the mail source off and no Round yet, and a Round run 
 }) => {
   await page.request.post("/__dev/backend/features-reset");
   await page.goto("/");
-  await page.getByRole("button", { name: "Features", exact: true }).click();
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Features/ }).click();
   const features = page.getByRole("article", { name: "Features" });
   const installed = features.getByRole("navigation", {
     name: "Installed Features",
@@ -25,7 +25,7 @@ test("Rounds are off with the mail source off and no Round yet, and a Round run 
   const detail = features.getByRole("region", { name: "Rounds" });
   await expect(detail).toContainText("No Round yet.");
 
-  await detail.getByRole("button", { name: "Settings", exact: true }).click();
+  await detail.getByRole("tab", { name: "Settings", exact: true }).click();
   await expect(
     detail.getByRole("switch", { name: "Read the newest inbox mails" }),
   ).not.toBeChecked();

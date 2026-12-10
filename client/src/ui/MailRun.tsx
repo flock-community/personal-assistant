@@ -9,6 +9,7 @@ import {
   type MailRunTask,
 } from "../capture/port";
 import { useAssistantName } from "./assistantName";
+import { usePresence } from "./motion";
 import { BusyButton } from "./MailAssist";
 import { MailActsPanel, useMailActs, type MailAct } from "./MailActs";
 import { listDate, parseSender } from "./mail";
@@ -230,6 +231,7 @@ function RunRow({
   const ticked = edits.filter((edit) => edit.on);
   const archiveNow = hasArchive && archiveOn && acts.inInbox;
   const blank = ticked.some((edit) => !edit.title.trim());
+  const apply = usePresence(canApply);
   /** The Tasks first, then the archive, which asks its own Approval; a denied archive leaves the Tasks (ADR 0076). */
   const applySet = async () => {
     if (applying === "busy" || blank || (ticked.length === 0 && !archiveNow)) return;
@@ -298,10 +300,16 @@ function RunRow({
         </span>
       </button>
       <ProposalLine row={row} assistant={assistant} />
-      {canApply && (
+      {/* A closed row's Apply form slides out, then leaves the row at its animationend (app.css .run-exit). */}
+      {apply.mounted && (
         <form
           aria-label="Apply Proposals"
-          className="flex flex-col gap-2"
+          data-leaving={apply.closing || undefined}
+          inert={apply.closing}
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget) apply.done();
+          }}
+          className="run-exit flex flex-col gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             void applySet();
@@ -581,7 +589,8 @@ export function MailRun({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || typing(event.target)) return;
+      // A key App took, such as the letter of a G sequence, is not a run key.
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || typing(event.target)) return;
       const open = rowsRef.current.filter((row) => row.closed === undefined).map((row) => row.mailId);
       const pressed = runKey(event.key, open, focusRef.current);
       if (!pressed) return;
@@ -604,13 +613,13 @@ export function MailRun({
   const note = report && outcomeNote(report);
   return (
     <div aria-label="Inbox run" role="region" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex flex-wrap items-center gap-3 border-b border-line-soft p-3">
+      <div className="flex flex-wrap items-center gap-3 border-b border-line p-3">
         <h2 className="m-0 flex-1 text-base font-semibold text-ink">Inbox run</h2>
         <BusyButton busy={running} running={running} onClick={run} className="hud-button">
           Run now
         </BusyButton>
       </div>
-      <p aria-hidden="true" className="m-0 px-3 pt-2 font-mono text-[0.625rem] tracking-[0.14em] text-muted uppercase">
+      <p aria-hidden="true" className="m-0 px-3 pt-2 font-mono text-label tracking-label text-muted uppercase">
         {RUN_KEYS.next} {RUN_KEYS.previous} move · {RUN_KEYS.archive} archive (apply, on a row with Tasks) · {RUN_KEYS.keep} keep · {RUN_KEYS.skip} skip
       </p>
       <p role="status" className="m-0 px-3 pt-2 text-sm text-muted empty:absolute">

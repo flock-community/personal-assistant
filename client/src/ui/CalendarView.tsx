@@ -5,6 +5,7 @@ import dayGridPlugin from "@fullcalendar/react/daygrid";
 import timeGridPlugin from "@fullcalendar/react/timegrid";
 import listPlugin from "@fullcalendar/react/list";
 import interactionPlugin from "@fullcalendar/react/interaction";
+import enGb from "@fullcalendar/react/locales/en-gb";
 import "@fullcalendar/react/skeleton.css";
 import "@fullcalendar/react/themes/classic/theme.css";
 import "@fullcalendar/react/themes/classic/palette.css";
@@ -24,6 +25,8 @@ import {
 import { ConfirmDialog } from "./ConfirmDialog";
 import type { Outcome } from "./EraseView";
 import { Icon } from "./Icon";
+import { useMediaQuery } from "./motion";
+import { SegmentedTabs, tabId } from "./SegmentedTabs";
 import { ConfirmDelete } from "./TasksView";
 
 /** What the Calendar tab asks of the backend (ADR 0076). */
@@ -49,30 +52,49 @@ export function CalendarView({ calendars, actions }: { calendars: CalendarInfo[]
   const { onRange, onEditEvent } = actions;
   const calendarRef = useRef<CalendarRef>(null);
   const [hidden, setHidden] = useState(hiddenCalendars);
+  const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [unread, setUnread] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [editing, setEditing] = useState<Editing | undefined>(undefined);
   const writable = calendars.filter((calendar) => calendar.writable);
+  /** A phone has no room for a week of columns: it opens on the week as a list. */
+  const phone = useMediaQuery("(max-width: 639px)");
+  const listView = phone ? "listWeek" : "listMonth";
+  const [view, setView] = useState({ type: phone ? "listWeek" : "timeGridWeek", title: "" });
+  const api = () => calendarRef.current?.getApi();
+  // FullCalendar asks for events while it renders, also in a render React then throws away: only a mounted view keeps
+  // what comes back, or React warns of an update on a component that never mounted. FullCalendar keeps the empty
+  // answer such a render got for its range, so the mounted view asks once more.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    calendarRef.current?.getApi().refetchEvents();
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const events = useCallback(
     async (info: EventSourceFuncInfo) => {
       try {
         const listing = await onRange(rangeDay(info.start), rangeDay(info.end));
+        if (!mounted.current) return [];
+        setLoaded(true);
         setFailed(false);
         setUnread(listing.events === undefined);
         return (listing.events ?? [])
           .filter((event) => !hidden.has(event.calendarId))
           .map((event) => calendarInput(event, calendarColour(calendars.find((calendar) => calendar.id === event.calendarId))));
       } catch {
-        setFailed(true);
+        if (mounted.current) setFailed(true);
         return [];
       }
     },
     [onRange, calendars, hidden],
   );
 
-  const refetch = () => calendarRef.current?.getApi().refetchEvents();
+  const refetch = () => api()?.refetchEvents();
 
   function toggleShown(id: string, shown: boolean) {
     const next = new Set(hidden);
@@ -102,72 +124,135 @@ export function CalendarView({ calendars, actions }: { calendars: CalendarInfo[]
     }
   }
 
+  // A list on a phone is as tall as its events, not a bordered box down to the bottom of the screen.
+  const shortList = phone && view.type.startsWith("list");
+  const loading = !loaded && !failed;
   return (
-    <section aria-label="Calendar" className="calendar flex min-h-0 flex-1 flex-col gap-3 px-4 py-3 sm:flex-row">
-      <CalendarList
-        calendars={calendars}
-        hidden={hidden}
-        actions={actions}
-        onShown={toggleShown}
-        onNewEvent={
-          writable.length > 0
-            ? () => {
-                const start = new Date(wallNow(new Date()).setUTCMinutes(0, 0, 0));
-                create(wallTime(start, false), wallTime(new Date(start.getTime() + 3_600_000), false), false);
-              }
-            : undefined
-        }
-      />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
-        {failed && (
-          <p role="alert" className="m-0 text-sm text-danger">
-            The calendar could not be listed. Check the backend and try again.
-          </p>
-        )}
-        {problem && (
-          <p role="alert" className="m-0 text-sm text-danger">
-            {problem}
-          </p>
-        )}
-        {unread && !failed && (
-          <p role="status" className="m-0 text-sm text-muted">
-            The calendar has not been read yet.
-          </p>
-        )}
-        <div className="min-h-[24rem] flex-1">
-          <FullCalendar
-            ref={calendarRef}
-            plugins={[themePlugin, dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
-            initialView="timeGridWeek"
-            headerToolbar={{ start: "prev,next today", center: "title", end: "timeGridDay,timeGridWeek,dayGridMonth,listMonth" }}
-            buttons={{ timeGridDay: { text: "Day" }, timeGridWeek: { text: "Week" }, dayGridMonth: { text: "Month" }, listMonth: { text: "List" } }}
-            timeZone="UTC"
-            now={() => wallNow(new Date())}
-            firstDay={1}
-            nowIndicator
-            navLinks
-            dayMaxEvents
-            scrollTime="07:00:00"
-            height="100%"
-            eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
-            slotHeaderFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
-            events={events}
-            selectable={writable.length > 0}
-            selectMirror
-            select={(info) => {
-              calendarRef.current?.getApi().unselect();
-              create(wallTime(info.start, info.allDay), wallTime(info.end, info.allDay), info.allDay);
-            }}
-            editable
-            eventDrop={(info) => void moved(info)}
-            eventResize={(info) => void moved(info)}
-            eventClick={({ event }) => setEditing({ kind: "edit", event: event.extendedProps.event as CalendarEvent })}
-            eventDidMount={({ el, event }) => {
-              // The mirror of a selection has no Event behind it.
-              const location = (event.extendedProps.event as CalendarEvent | undefined)?.location;
-              el.title = location ? `${event.title} · ${location}` : event.title;
-            }}
+    <section aria-label="Calendar" aria-busy={loading} className="calendar page-wide mt-4 flex min-h-0 flex-1 flex-col gap-2 px-5 pt-5 pb-3">
+      {/*
+        The page title is the range on show, with the moves through time beside it and the view tabs at the end. On a
+        phone: the title with Previous and Next at its end, then Today and the view tabs on one row.
+      */}
+      <div className="view-head flex-none">
+        <h2 id="view-title-calendar" aria-live="polite" className="page-heading min-w-0 max-sm:flex-1">
+          {view.title || "Calendar"}
+        </h2>
+        <div className="flex items-center gap-1">
+          <button type="button" aria-label="Previous" onClick={() => api()?.prev()} className="hud-button hud-button-quiet min-h-9 pointer-coarse:min-h-11">
+            <Icon name="chevron" className="h-4 w-4 rotate-90" />
+          </button>
+          <button type="button" aria-label="Next" onClick={() => api()?.next()} className="hud-button hud-button-quiet min-h-9 pointer-coarse:min-h-11">
+            <Icon name="chevron" className="h-4 w-4 -rotate-90" />
+          </button>
+        </div>
+        <div className="flex basis-full items-center gap-2 sm:contents">
+          <button type="button" onClick={() => api()?.today()} className="hud-button hud-button-quiet min-h-9 pointer-coarse:min-h-11 text-sm sm:-ml-2">
+            Today
+          </button>
+          <SegmentedTabs
+            className="ml-auto"
+            label="Calendar view"
+            panelId="calendar-panel"
+            idPrefix="calendar"
+            tabs={[
+              { id: "timeGridDay", label: "Day" },
+              { id: "timeGridWeek", label: "Week" },
+              { id: "dayGridMonth", label: "Month" },
+              { id: listView, label: "List" },
+            ]}
+            selected={view.type}
+            onSelect={(type) => api()?.changeView(type)}
           />
+        </div>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 sm:flex-row">
+        <CalendarList
+          calendars={calendars}
+          hidden={hidden}
+          actions={actions}
+          onShown={toggleShown}
+          onNewEvent={
+            writable.length > 0
+              ? () => {
+                  const start = new Date(wallNow(new Date()).setUTCMinutes(0, 0, 0));
+                  create(wallTime(start, false), wallTime(new Date(start.getTime() + 3_600_000), false), false);
+                }
+              : undefined
+          }
+        />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+          {loading && (
+            <p role="status" className="m-0 flex items-center gap-2 text-sm text-muted">
+              <span aria-hidden="true" className="skeleton h-2 w-16" />
+              Loading the calendar…
+            </p>
+          )}
+          {failed && (
+            <div className="flex flex-wrap items-center gap-3">
+              <p role="alert" className="m-0 text-sm text-danger">
+                The calendar could not be read. Check that the backend is running.
+              </p>
+              <button type="button" onClick={refetch} className="hud-button">
+                Retry
+              </button>
+            </div>
+          )}
+          {problem && (
+            <p role="alert" className="m-0 text-sm break-words text-danger">
+              {problem}
+            </p>
+          )}
+          {unread && !failed && (
+            <p role="status" className="m-0 text-sm text-muted">
+              The calendar has not been read yet. Its events show here once the backend has fetched it.
+            </p>
+          )}
+          <div
+            id="calendar-panel"
+            role="tabpanel"
+            aria-labelledby={tabId("calendar", view.type)}
+            className={`calendar-grid min-h-0 ${shortList ? "" : "min-h-[24rem] flex-1"}`}
+            data-view={view.type}
+          >
+            <FullCalendar
+              ref={calendarRef}
+              plugins={[themePlugin, dayGridPlugin, timeGridPlugin, listPlugin, interactionPlugin]}
+              initialView={view.type}
+              headerToolbar={false}
+              // FullCalendar reports its first range while it renders, before this view has mounted: set it just after.
+              datesSet={({ view: shown }) => queueMicrotask(() => setView({ type: shown.type, title: shown.title }))}
+              timeZone="UTC"
+              now={() => wallNow(new Date())}
+              // Day first ("7–13 December 2026"), as Mail and the Audit write dates.
+              locale={enGb}
+              firstDay={1}
+              nowIndicator
+              navLinks
+              dayMaxEvents
+              scrollTime="07:00:00"
+              height={shortList ? "auto" : "100%"}
+              eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
+              slotHeaderFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
+              events={events}
+              noEventsClass="fc-list-empty"
+              noEventsContent={loaded ? <p className="m-0 text-sm text-muted">Nothing on the calendar in this range.</p> : <></>}
+              selectable={writable.length > 0}
+              selectMirror
+              select={(info) => {
+                api()?.unselect();
+                create(wallTime(info.start, info.allDay), wallTime(info.end, info.allDay), info.allDay);
+              }}
+              editable
+              eventDrop={(info) => void moved(info)}
+              eventResize={(info) => void moved(info)}
+              eventClick={({ event }) => setEditing({ kind: "edit", event: event.extendedProps.event as CalendarEvent })}
+              eventDidMount={({ el, event }) => {
+                // The mirror of a selection has no Event behind it.
+                const location = (event.extendedProps.event as CalendarEvent | undefined)?.location;
+                el.title = location ? `${event.title} · ${location}` : event.title;
+              }}
+            />
+          </div>
         </div>
       </div>
       {editing && (
@@ -229,7 +314,7 @@ function CalendarList({
           New event
         </button>
       )}
-      <h2 className="hud-label m-0 mt-2 text-accent">Calendars</h2>
+      <h3 className="hud-label m-0 mt-2 text-accent">Calendars</h3>
       <ul className="m-0 flex list-none flex-col gap-1 p-0">
         {calendars.map((calendar) => {
           const colour = calendarColour(calendar);

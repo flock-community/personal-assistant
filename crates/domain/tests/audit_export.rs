@@ -175,20 +175,35 @@ fn the_index_links_every_page_with_its_counts() {
         page(&render(&records()), "Index"),
         "# Index
 
-## Sessions (2)
+## Sessions · 2
 
-- [[Session 2026-09-16 aaaa]] · House move · Messages: 2 · Statements: 1
-- [[Session 2026-09-23 bbbb]] · House move · Messages: 2 · Statements: 2
+- [[Session 2026-09-16 aaaa|House move]] · 16 Sep · 2 messages
+- [[Session 2026-09-23 bbbb|House move]] · 23 Sep · 2 messages · *open*
 
-## Threads (1)
+## Threads · 1
 
 - [[Thread House move 7a7a]] · current Facts: 2 · superseded: 1
 
-## Subjects (1)
+## Subjects · 1
 
 - [[The user]] · Facts: 3
 "
     );
+}
+
+#[test]
+fn an_index_line_reads_as_the_sessions_title_else_its_threads_name_else_session() {
+    let mut records = records();
+    records.first.thread_id = None;
+    records.second.title = Some("Moving date".into());
+    let index = page(&render(&records), "Index").to_string();
+
+    assert!(index.contains("- [[Session 2026-09-16 aaaa|Session]] · 16 Sep · 2 messages\n"), "{index}");
+    assert!(
+        index.contains("- [[Session 2026-09-23 bbbb|Moving date]] · 23 Sep · 2 messages · *open*\n"),
+        "{index}"
+    );
+    assert!(!index.contains("No thread"), "{index}");
 }
 
 #[test]
@@ -452,7 +467,7 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
     assert_eq!(first.matches("## Connector").count(), 1);
     assert!(!page(&pages, "Session 2026-09-23 bbbb").contains("Sent out"));
     assert!(page(&pages, "Disclosures").contains(r#"{"query":"visa"}"#));
-    assert!(page(&pages, "Index").contains("## Disclosures (1)\n\n- [[Disclosures]]"));
+    assert!(page(&pages, "Index").contains("## Disclosures · 1\n\n- [[Disclosures]]"));
     assert!(render(&records).iter().all(|p| p.title != "Disclosures"));
 }
 
@@ -496,7 +511,7 @@ fn a_disclosure_of_a_sync_has_no_session_and_no_reply_and_shows_on_the_disclosur
     assert!(page(&pages, "Disclosures").contains(
         "- 2026-09-16 08:02 · acme item_close · {\"id\":\"t1\",\"title\":\"Buy milk\"} · always · no Session\n"
     ));
-    assert!(page(&pages, "Index").contains("## Disclosures (1)\n\n- [[Disclosures]]"));
+    assert!(page(&pages, "Index").contains("## Disclosures · 1\n\n- [[Disclosures]]"));
     for title in ["Session 2026-09-16 aaaa", "Session 2026-09-23 bbbb"] {
         assert!(!page(&pages, title).contains("Sent out"));
     }

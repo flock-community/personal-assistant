@@ -5,7 +5,12 @@ import type { SessionListItem } from "./sessions";
 
 const noop = () => {};
 
-function render(onRecordVoiceNote?: () => void, voiceNotesNeedUser?: number, sessions: SessionListItem[] = []): string {
+function render(
+  onRecordVoiceNote?: () => void,
+  voiceNotesNeedUser?: number,
+  sessions: SessionListItem[] = [],
+  views: { mailOpen?: boolean; chatShown?: boolean; closingSession?: string } = {},
+): string {
   return renderToStaticMarkup(
     <SessionsPanel
       sessions={sessions}
@@ -17,7 +22,7 @@ function render(onRecordVoiceNote?: () => void, voiceNotesNeedUser?: number, ses
       onOpenPalette={noop}
       onSettleSession={noop}
       onToggleMail={noop}
-      mailOpen={false}
+      mailOpen={views.mailOpen ?? false}
       onToggleCalendar={noop}
       calendarOpen={false}
       onToggleTasks={noop}
@@ -30,7 +35,12 @@ function render(onRecordVoiceNote?: () => void, voiceNotesNeedUser?: number, ses
       privacyOpen={false}
       onToggleErase={noop}
       eraseOpen={false}
-      onStartOnboarding={noop}
+      onToggleFeatures={noop}
+      featuresOpen={false}
+      onToggleSettings={noop}
+      settingsOpen={false}
+      chatShown={views.chatShown}
+      closingSession={views.closingSession}
     />,
   );
 }
@@ -55,15 +65,51 @@ describe("SessionsPanel", () => {
 
   it("counts and numbers the active Sessions only, and keeps a collapsed Settled group to its heading and the current Session", () => {
     const html = render(undefined, undefined, [item(1, false), item(2, true), item(3, true, true)]);
-    expect(html).toContain("01 open");
+    expect(html).toContain("1 open");
     expect(html).toMatch(/aria-expanded="false"[^>]*><span[^>]*>Settled<\/span><span[^>]*>2<\/span>/);
-    expect(html).toMatch(/Session 1<\/span><\/button><button[^>]*>Settle<\/button>/);
+    expect(html).toMatch(/Session 1<\/span><\/button><button[^>]*aria-label="Move to Settled: Session 1"[^>]*><svg/);
     expect(html).not.toContain("Session 2");
     expect(html).toContain("Session 3");
-    expect(html.match(/aria-keyshortcuts="(Meta|Control)\+\d"/g)).toHaveLength(1);
+    // Mod+1…9 only in the desktop app: the browser keeps those keys for its tabs.
+    expect(html).not.toMatch(/aria-keyshortcuts="(Meta|Control)\+\d"/);
+    const desktop = { documentElement: { dataset: { desktop: "" } } };
+    Object.assign(globalThis, { document: desktop });
+    try {
+      const marked = render(undefined, undefined, [item(1, false), item(2, true), item(3, true, true)]);
+      expect(marked.match(/aria-keyshortcuts="(Meta|Control)\+\d"/g)).toHaveLength(1);
+    } finally {
+      Reflect.deleteProperty(globalThis, "document");
+    }
+  });
+
+  it("shows the G sequence of a view row in the browser, and its Mod keys in the desktop app", () => {
+    expect(render()).toMatch(/Mail<\/span><kbd[^>]*>G M<\/kbd>/);
+    Object.assign(globalThis, { document: { documentElement: { dataset: { desktop: "" } } } });
+    try {
+      expect(render()).toMatch(/Mail<\/span><kbd[^>]*>(⇧⌘M|Ctrl\+Shift\+M)<\/kbd>/);
+    } finally {
+      Reflect.deleteProperty(globalThis, "document");
+    }
+  });
+
+  it("marks the open view as the current page, and the current Session only while the chat shows", () => {
+    const sessions = [item(1, false, true), item(2, false)];
+    const chat = render(undefined, undefined, sessions);
+    expect(chat).not.toContain('aria-current="page"');
+    expect(chat).not.toContain("data-behind");
+    const mail = render(undefined, undefined, sessions, { mailOpen: true, chatShown: false });
+    expect(mail).toMatch(/aria-current="page"[^>]*>.*?Mail<\/span>/);
+    expect(mail.match(/aria-current="page"/g)).toHaveLength(1);
+    expect(mail).toMatch(/<li aria-current="true" data-behind=""/);
+    expect(mail).not.toContain("aria-pressed");
+  });
+
+  it("lets the row of a Session being closed leave, out of reach of the keyboard", () => {
+    const html = render(undefined, undefined, [item(1, false, true), item(2, false)], { closingSession: "s-2" });
+    expect(html).toMatch(/<li data-closing="true" inert=""[^>]*>.*?Session 2/);
   });
 
   it("has no Settled group while every Session is active", () => {
-    expect(render(undefined, undefined, [item(1, false)])).not.toContain("Settled");
+    expect(render(undefined, undefined, [item(1, false)])).not.toMatch(/>Settled</);
   });
 });

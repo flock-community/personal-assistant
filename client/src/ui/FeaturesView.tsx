@@ -3,6 +3,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type FormEvent,
@@ -17,7 +18,11 @@ import {
   type FeatureView,
 } from "../capture/port";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { Icon } from "./Icon";
+import { LoadingRows } from "./LoadingRows";
+import { useMediaQuery } from "./motion";
 import { Markdown } from "./Markdown";
+import { SegmentedTabs, tabId } from "./SegmentedTabs";
 import {
   GROUPS,
   cannotSwitchOn,
@@ -92,11 +97,14 @@ type Dialog =
 export function FeaturesView({
   actions,
   initial,
+  openId,
   mediaUrl = featureMediaUrl,
   sections = {},
 }: {
   actions: FeatureActions;
   initial?: FeatureView[];
+  /** The Feature to show first, such as Gmail when the Mail tab sends the user here to turn it on. */
+  openId?: string;
   mediaUrl?: (id: string, name: string) => string;
   /** A part of a Feature's Settings the client draws itself, by Feature id, such as the Calendar's addresses. */
   sections?: Partial<Record<string, ReactNode>>;
@@ -107,7 +115,11 @@ export function FeaturesView({
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
   const [tab, setTab] = useState<Tab | undefined>(undefined);
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<string | undefined>(undefined);
+  const [selected, setSelected] = useState<string | undefined>(openId);
+  // On a phone the list and the detail are two screens: the detail shows once a row is picked.
+  const phone = useMediaQuery("(max-width: 640px)");
+  const [picked, setPicked] = useState(openId !== undefined);
+  const listRef = useRef<HTMLElement>(null);
   const [sub, setSub] = useState<Sub>("overview");
   const [dialog, setDialog] = useState<Dialog | undefined>(undefined);
   const [problem, setProblem] = useState<
@@ -139,8 +151,10 @@ export function FeaturesView({
     return () => clearTimeout(timer);
   }, [views, changing, read]);
 
+  const opened = openId ? views?.find((view) => view.id === openId) : undefined;
   const currentTab: Tab =
     tab ??
+    (opened ? (installed(opened) ? "installed" : "available") : undefined) ??
     (views && views.length > 0 && !views.some(installed)
       ? "available"
       : "installed");
@@ -209,6 +223,15 @@ export function FeaturesView({
   function choose(view: FeatureView) {
     setSelected(view.id);
     setProblem(undefined);
+    setPicked(true);
+  }
+
+  function backToList() {
+    setPicked(false);
+    // The row the user came from takes the focus again, once the list is back.
+    requestAnimationFrame(() =>
+      listRef.current?.querySelector<HTMLElement>(`[data-feature="${detail?.id}"]`)?.focus(),
+    );
   }
 
   /** The next step of a Feature that is not ready: its primary action, or its settings. */
@@ -224,64 +247,91 @@ export function FeaturesView({
   if (!views) {
     return (
       <article
-        aria-label="Features"
-        className="page page-wide hud-frame text-ink"
+        aria-labelledby="view-title-features"
+        className="page page-wide text-ink"
       >
-        <p aria-hidden="true" className="hud-label page-kicker">
-          Features <span className="text-accent">//</span> install, set up,
-          switch on
-        </p>
-        <p
-          role={loadError ? "alert" : "status"}
-          className={`m-0 ${loadError ? "text-danger" : "text-muted"}`}
-        >
-          {loadError ?? "Loading the Features."}
-        </p>
+        <div className="view-head">
+          <h2 id="view-title-features" className="page-heading page-heading-repeat">
+            Features
+          </h2>
+        </div>
+        {loadError ? (
+          <div className="flex flex-col items-start gap-3">
+            <p role="alert" className="m-0 text-danger">
+              {loadError}
+            </p>
+            <button type="button" onClick={() => void read()} className="hud-button">
+              Retry
+            </button>
+          </div>
+        ) : (
+          <LoadingRows
+            label="Loading the Features."
+            className="flex max-w-md flex-col gap-1"
+            row={
+              <div className="feature-row items-center gap-3 p-2">
+                <span className="skeleton h-5 w-5 flex-none" />
+                <span className="flex flex-1 flex-col gap-1.5">
+                  <span className="skeleton h-4 w-2/5" />
+                  <span className="skeleton h-3 w-1/4" />
+                </span>
+              </div>
+            }
+          />
+        )}
       </article>
     );
   }
 
   const installedCount = views.filter(installed).length;
+  const detailOnly = phone && picked && detail !== undefined;
 
   return (
     <article
-      aria-label="Features"
-      className="page page-wide hud-frame text-ink"
+      aria-labelledby="view-title-features"
+      className="page page-wide text-ink"
     >
-      <p aria-hidden="true" className="hud-label page-kicker">
-        Features <span className="text-accent">//</span> install, set up, switch
-        on
-      </p>
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <div
-          role="group"
-          aria-label="Which Features"
-          className="flex flex-wrap gap-2"
-        >
-          <button
-            type="button"
-            aria-pressed={currentTab === "installed"}
-            onClick={() => setTab("installed")}
-            className="hud-button hud-button-quiet"
-          >
-            Installed{" "}
-            <span className="font-mono text-xs text-muted">
-              {installedCount}
-            </span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={currentTab === "available"}
-            onClick={() => setTab("available")}
-            className="hud-button hud-button-quiet"
-          >
-            Available{" "}
-            <span className="font-mono text-xs text-muted">
-              {views.length - installedCount}
-            </span>
-          </button>
-        </div>
-        <span className="flex-1" />
+      {detailOnly && (
+        <button type="button" onClick={backToList} className="header-back mb-3">
+          <span aria-hidden="true">←</span>
+          Back to Features
+        </button>
+      )}
+      <div className={`view-head ${detailOnly ? "hidden" : ""}`}>
+        <h2 id="view-title-features" className="page-heading page-heading-repeat">
+          Features
+        </h2>
+        <SegmentedTabs
+          label="Which Features"
+          tabs={[
+            {
+              id: "installed",
+              label: (
+                <>
+                  Installed{" "}
+                  <span className="text-xs text-muted tabular-nums">
+                    {installedCount}
+                  </span>
+                </>
+              ),
+            },
+            {
+              id: "available",
+              label: (
+                <>
+                  Available{" "}
+                  <span className="text-xs text-muted tabular-nums">
+                    {views.length - installedCount}
+                  </span>
+                </>
+              ),
+            },
+          ]}
+          selected={currentTab}
+          onSelect={setTab}
+          panelId="features-tab-panel"
+          idPrefix="features"
+        />
         <label htmlFor={searchId} className="sr-only">
           Search Features
         </label>
@@ -289,9 +339,9 @@ export function FeaturesView({
           id={searchId}
           type="search"
           value={query}
-          placeholder="Search Features"
+          placeholder="Search features"
           onChange={(event) => setQuery(event.target.value)}
-          className="hud-input w-64 max-w-full text-sm"
+          className="hud-input w-full text-sm sm:ml-auto sm:w-64"
         />
       </div>
       {loadError && (
@@ -300,33 +350,40 @@ export function FeaturesView({
         </p>
       )}
 
-      <div className="features-layout">
+      <div
+        id="features-tab-panel"
+        role="tabpanel"
+        aria-labelledby={tabId("features", currentTab)}
+        className="features-layout"
+      >
         <nav
+          ref={listRef}
           aria-label={
             currentTab === "installed"
               ? "Installed Features"
               : "Available Features"
           }
-          className="features-list"
+          className={`features-list ${detailOnly ? "hidden" : ""}`}
         >
           {GROUPS.map(({ group, label }) => {
             const inGroup = listed.filter((view) => view.group === group);
             if (inGroup.length === 0) return null;
             return (
               <section key={group} aria-label={label}>
-                <h2 className="settings-group-heading">{label}</h2>
-                <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                <h3 className="hud-label m-0 mb-2 text-accent">{label}</h3>
+                <ul className="m-0 flex list-none flex-col p-0">
                   {inGroup.map((view) => (
                     <li key={view.id} className="feature-row">
                       <button
                         type="button"
-                        aria-pressed={detail?.id === view.id}
+                        aria-pressed={(!phone || picked) && detail?.id === view.id}
+                        data-feature={view.id}
                         onClick={() => choose(view)}
                         className="feature-row-select"
                       >
                         <FeatureIcon view={view} mediaUrl={mediaUrl} />
                         <span className="min-w-0">
-                          <span className="block truncate font-display text-base font-semibold tracking-[0.04em]">
+                          <span className="block truncate text-sm font-semibold">
                             {view.name}
                           </span>
                           <span className="block truncate text-xs text-muted">
@@ -334,7 +391,9 @@ export function FeaturesView({
                           </span>
                         </span>
                       </button>
-                      <span className="feature-row-end">
+                      <span className="feature-row-end gap-2">
+                        {/* On a phone a row opens its own screen. */}
+                        {phone && <Icon name="chevron" className="pointer-events-none h-4 w-4 -rotate-90 text-muted" />}
                         {currentTab === "installed" ? (
                           <input
                             type="checkbox"
@@ -376,18 +435,18 @@ export function FeaturesView({
           {listed.length === 0 && (
             <p className="m-0 text-sm text-muted">
               {query.trim() !== ""
-                ? `No Feature matches “${query.trim()}”.`
+                ? `No Feature matches “${query.trim()}”. Try another word, or look under ${currentTab === "installed" ? "Available" : "Installed"}.`
                 : currentTab === "available"
                   ? "Everything this build ships is installed."
                   : "Nothing is installed yet. Look under Available."}
             </p>
           )}
           <p className="m-0 border-t border-line-soft pt-2 text-xs text-muted">
-            Shipped with this build. Nothing is fetched to list them.
+            Built in. Nothing is downloaded to show this list.
           </p>
         </nav>
 
-        {detail && (
+        {detail && (!phone || picked) && (
           <FeatureDetail
             key={detail.id}
             view={detail}
@@ -529,6 +588,7 @@ export function FeaturesView({
 }
 
 /** The Feature's icon, in the colour of the theme; its initials while it has none. */
+/** The Feature's own icon, in the theme's accent; a Feature without one shows none (no letter monogram). */
 function FeatureIcon({
   view,
   mediaUrl,
@@ -538,26 +598,16 @@ function FeatureIcon({
   mediaUrl: (id: string, name: string) => string;
   large?: boolean;
 }) {
-  const style = view.icon
-    ? ({
-        "--feature-icon": `url("${mediaUrl(view.id, view.icon)}")`,
-      } as CSSProperties)
-    : undefined;
-  const initials = view.name
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((word) => word[0])
-    .join("");
+  if (!view.icon) return null;
+  const style = {
+    "--feature-icon": `url("${mediaUrl(view.id, view.icon)}")`,
+  } as CSSProperties;
   return (
     <span
       aria-hidden="true"
-      className={`feature-icon ${large ? "feature-icon-large" : ""}`}
+      className={large ? "feature-icon feature-icon-large" : "feature-icon-plain"}
     >
-      {view.icon ? (
-        <span className="feature-icon-mask" style={style} />
-      ) : (
-        initials
-      )}
+      <span className="feature-icon-mask" style={style} />
     </span>
   );
 }
@@ -624,32 +674,32 @@ function FeatureDetail({
       <div className="flex flex-wrap items-start gap-4">
         <FeatureIcon view={view} mediaUrl={mediaUrl} large />
         <div className="min-w-0 flex-1">
-          <h2 className="page-heading m-0">{view.name}</h2>
+          <h2 className="page-heading m-0 text-xl normal-case tracking-normal">{view.name}</h2>
           <p className="m-0 mt-1 text-sm">{view.summary}</p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <span
-              className={`hud-chip ${tone === "on" ? "text-accent" : tone === "warn" ? "hud-chip-warn" : ""}`}
-            >
-              {stateWord(view)}
-            </span>
+            {/* A plain On or Off is said by the switch and the Enable button already. */}
+            {!["On", "Off"].includes(stateWord(view)) && (
+              <span
+                className={`hud-chip ${tone === "on" ? "text-accent" : tone === "warn" ? "hud-chip-warn" : ""}`}
+              >
+                {stateWord(view)}
+              </span>
+            )}
             <span className={`hud-chip ${view.crosses ? "hud-chip-warn" : ""}`}>
-              {view.crosses ? "Crosses the Custody Boundary" : "Local only"}
+              {view.crosses ? "Sends data off this machine" : "Local only"}
             </span>
-            <span className="hud-chip">
-              {view.appliesAtRestart ? "Applies at restart" : "Applies live"}
-            </span>
+            {/* As on the settings page: only a change that waits for a restart is marked. */}
+            {view.appliesAtRestart && <span className="hud-chip hud-chip-warn">Restart</span>}
           </div>
         </div>
-        <div className="flex-none">
+        <div className="feature-enable flex-none">
           {ready ? (
             <button
               type="button"
               disabled={busy || blocked !== undefined}
               title={blocked}
               onClick={() => onToggle(!view.on)}
-              className={
-                view.on ? "hud-button" : "hud-button hud-button-primary"
-              }
+              className="hud-button"
             >
               {view.on ? "Disable" : "Enable"}
             </button>
@@ -709,128 +759,124 @@ function FeatureDetail({
         </p>
       )}
 
-      <div
-        role="group"
-        aria-label={`${view.name} details`}
-        className="mt-4 mb-3 flex flex-wrap gap-2 border-b border-line-soft pb-2"
-      >
-        {(["overview", "settings", "privacy"] as const).map((name) => (
-          <button
-            key={name}
-            type="button"
-            aria-pressed={sub === name}
-            onClick={() => onSub(name)}
-            className="hud-button hud-button-quiet"
-          >
-            {name === "overview"
-              ? "Overview"
-              : name === "settings"
-                ? "Settings"
-                : "Privacy"}
-          </button>
-        ))}
-      </div>
+      <SegmentedTabs
+        label={`${view.name} details`}
+        tabs={[
+          { id: "overview", label: "Overview" },
+          { id: "settings", label: "Settings" },
+          { id: "privacy", label: "Privacy" },
+        ]}
+        selected={sub}
+        onSelect={onSub}
+        panelId="feature-detail-panel"
+        idPrefix="feature-detail"
+        variant="underline"
+        className="mt-4 mb-3"
+      />
 
-      {sub === "overview" && (
-        <div className="flex flex-col gap-4">
-          {view.screenshots.length > 0 && (
-            <div className="feature-shots">
-              {view.screenshots.map((shot) => (
-                <figure key={shot.name} className="m-0">
-                  <img
-                    src={mediaUrl(view.id, shot.name)}
-                    alt={shot.caption}
-                    className="w-full border border-line-soft"
-                  />
-                  <figcaption className="mt-1 text-xs text-muted">
-                    {shot.caption}
-                  </figcaption>
-                </figure>
-              ))}
+      <div id="feature-detail-panel" role="tabpanel" aria-labelledby={tabId("feature-detail", sub)}>
+
+        {sub === "overview" && (
+          <div className="flex flex-col gap-4">
+            {view.screenshots.length > 0 && (
+              <div className="feature-shots">
+                {view.screenshots.map((shot) => (
+                  <figure key={shot.name} className="m-0">
+                    <img
+                      src={mediaUrl(view.id, shot.name)}
+                      alt={shot.caption}
+                      className="w-full border border-line-soft"
+                    />
+                    <figcaption className="mt-1 text-xs text-muted">
+                      {shot.caption}
+                    </figcaption>
+                  </figure>
+                ))}
+              </div>
+            )}
+            <div className="prose-hud text-sm leading-relaxed break-words">
+              <Markdown text={view.overview} />
             </div>
-          )}
-          <div className="prose-hud text-sm leading-relaxed break-words">
-            <Markdown text={view.overview} />
-          </div>
-          <div>
-            <h3 className="settings-group-heading">Where it shows up</h3>
-            <ul className="hud-list m-0 space-y-1 pl-5 text-sm">
-              {view.surfaces.map((surface) => (
-                <li key={surface}>{surface}</li>
-              ))}
-            </ul>
-          </div>
-          <div>
-            <h3 className="settings-group-heading">Requires</h3>
-            <p className="m-0 text-sm">
-              {required.length > 0
-                ? `${required.join(", ")} on.`
-                : "Nothing else."}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {sub === "settings" && (
-        <div className="flex flex-col gap-6">
-          {!(section && view.fields.length === 0 && view.actions.every((action) => action.place !== "SETTINGS")) && (
-            <FeatureSettings
-              view={view}
-              busy={busy}
-              problem={problem}
-              onAction={onAction}
-              onSave={onSave}
-              onSetSecret={onSetSecret}
-              onRemoveSecret={onRemoveSecret}
-            />
-          )}
-          {section}
-        </div>
-      )}
-
-      {sub === "privacy" && (
-        <div className="flex flex-col gap-4">
-          <div>
-            <h3 className="settings-group-heading">What it reaches</h3>
-            <Reach view={view} />
-          </div>
-          <div>
-            <h3 className="settings-group-heading">Disclosures</h3>
-            <p className="m-0 text-sm text-muted">
-              {view.crosses
-                ? "What it sends is recorded as a Disclosure. Privacy Status lists every Disclosure, of this Feature and the others."
-                : "None. Nothing it does leaves this machine."}
-            </p>
-          </div>
-          {view.actions.some((action) => action.place === "REMOVE") && (
-            <section aria-label={`Remove ${view.name}`} className="danger-zone">
-              <h3 className="settings-group-heading text-danger">Remove</h3>
-              <ul className="m-0 flex list-none flex-col gap-3 p-0">
-                {view.actions
-                  .filter((action) => action.place === "REMOVE")
-                  .map((action) => (
-                    <li
-                      key={`${action.id}-${action.argument ?? ""}`}
-                      className="flex flex-wrap items-center gap-2"
-                    >
-                      <span className="min-w-0 flex-1 text-sm">
-                        {action.note}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={busy || !action.enabled}
-                        onClick={() => onAction(action)}
-                        className="hud-button hud-button-warn"
-                      >
-                        {action.label}
-                      </button>
-                    </li>
-                  ))}
+            <div>
+              <h3 className="hud-label m-0 mb-2 text-accent">Where it shows up</h3>
+              <ul className="hud-list m-0 space-y-1 pl-5 text-sm">
+                {view.surfaces.map((surface) => (
+                  <li key={surface}>{surface}</li>
+                ))}
               </ul>
-            </section>
-          )}
-        </div>
-      )}
+            </div>
+            <div>
+              <h3 className="hud-label m-0 mb-2 text-accent">Requires</h3>
+              <p className="m-0 text-sm">
+                {required.length > 0
+                  ? `${required.join(", ")} on.`
+                  : "Nothing else."}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {sub === "settings" && (
+          <div className="flex flex-col gap-6">
+            {!(section && view.fields.length === 0 && view.actions.every((action) => action.place !== "SETTINGS")) && (
+              <FeatureSettings
+                view={view}
+                busy={busy}
+                problem={problem}
+                onAction={onAction}
+                onSave={onSave}
+                onSetSecret={onSetSecret}
+                onRemoveSecret={onRemoveSecret}
+              />
+            )}
+            {section}
+          </div>
+        )}
+
+        {sub === "privacy" && (
+          <div className="flex flex-col gap-4">
+            <div>
+              <h3 className="hud-label m-0 mb-2 text-accent">What it reaches</h3>
+              <Reach view={view} />
+            </div>
+            <div>
+              <h3 className="hud-label m-0 mb-2 text-accent">Disclosures</h3>
+              <p className="m-0 text-sm text-muted">
+                {view.crosses
+                  ? "What it sends is recorded as a Disclosure. Privacy lists every Disclosure, of this Feature and the others."
+                  : "None. Nothing it does leaves this machine."}
+              </p>
+            </div>
+            {view.actions.some((action) => action.place === "REMOVE") && (
+              <section aria-label={`Remove ${view.name}`} className="danger-zone">
+                <h3 className="hud-label m-0 mb-2 text-danger">Remove</h3>
+                <ul className="m-0 flex list-none flex-col gap-3 p-0">
+                  {view.actions
+                    .filter((action) => action.place === "REMOVE")
+                    .map((action) => (
+                      <li
+                        key={`${action.id}-${action.argument ?? ""}`}
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <span className="min-w-0 flex-1 text-sm">
+                          {action.note}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy || !action.enabled}
+                          onClick={() => onAction(action)}
+                          className="hud-button hud-button-warn"
+                        >
+                          {action.label}
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              </section>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -1035,7 +1081,7 @@ function FieldRow({
           disabled={busy || locked}
           aria-invalid={problem ? true : undefined}
           onChange={(event) => onEdit(field.key, event.target.value)}
-          className="hud-input w-full font-mono text-sm"
+          className="hud-input w-full text-sm"
         />
       );
       break;
@@ -1066,7 +1112,7 @@ function FieldRow({
                 autoComplete="new-password"
                 value={secret}
                 onChange={(event) => setSecret(event.target.value)}
-                className="hud-input w-56 max-w-full font-mono text-sm"
+                className="hud-input w-56 max-w-full text-sm"
               />
               <button
                 type="button"

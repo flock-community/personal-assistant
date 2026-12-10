@@ -183,27 +183,29 @@ export function MailActsPanel({
   acts,
   onNext,
   hideArchive,
+  className = "",
 }: {
   acts: MailActsView;
   onNext?: () => void;
-  /** The row has an Archive checkbox of its own: the button would show Archive twice. */
+  /** Another control shows Archive already (a Run row's checkbox, the open mail's assist row): the button would show it twice. */
   hideArchive?: boolean;
+  className?: string;
 }) {
   const { inInbox, archived, archivedHere, state } = acts;
   const busy = state.kind === "busy" || state.kind === "asking";
-  const button = (label: string, onClick: () => void) => (
+  const button = (label: string, onClick: () => void, extra = "") => (
     <button
       type="button"
       aria-disabled={busy || undefined}
       onClick={busy ? undefined : onClick}
-      className="hud-button aria-disabled:cursor-default aria-disabled:opacity-40"
+      className={`hud-button aria-disabled:cursor-default aria-disabled:opacity-40 ${extra}`}
     >
       {label}
     </button>
   );
   const approval = state.kind === "asking" || state.kind === "busy" ? state.outcome : undefined;
   return (
-    <div ref={acts.panelRef} tabIndex={-1} role="group" aria-label="Mail actions" className="flex flex-col gap-3">
+    <div ref={acts.panelRef} tabIndex={-1} role="group" aria-label="Mail actions" className={`flex flex-col gap-3 ${className}`}>
       <div className="flex flex-wrap gap-2">
         {inInbox && !hideArchive && button("Archive", acts.archive)}
         {!inInbox && archivedHere && button("Undo", acts.unarchive)}
@@ -250,7 +252,7 @@ function ActApproval({
       <div aria-hidden="true" className="hazard" />
       <header className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
         <span aria-hidden="true" className="approval-glyph" />
-        <span className="font-display text-lg font-bold tracking-[0.12em] text-warn uppercase">Approval needed</span>
+        <span className="text-base font-semibold text-warn">Approval needed</span>
         <span className="hud-chip hud-chip-warn">{toolKindLabel("OUTWARD_ACT")}</span>
       </header>
       <p className="m-0 mb-1 break-words">

@@ -53,7 +53,7 @@ export function CalendarAddresses({ actions }: { actions: CalendarAddressActions
   return (
     <section aria-label="Calendar addresses" className="flex flex-col gap-3">
       <div>
-        <h3 className="settings-group-heading">Calendar addresses</h3>
+        <h3 className="hud-label m-0 mb-2 text-accent">Calendar addresses</h3>
         <p className="m-0 text-sm text-muted">
           Each secret ICS address becomes a read-only calendar in the Calendar tab. The address is stored and never shown
           again.

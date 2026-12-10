@@ -148,7 +148,7 @@ export const DISCLOSED_LABEL: Record<ApprovalChoice, string> = {
 const ALLOWED_SENTENCE: Record<ApprovalChoice, string> = {
   ONCE: "Allowed once.",
   SESSION: "Allowed for this Session.",
-  ALWAYS: "Always allowed. Revoke it in Privacy Status.",
+  ALWAYS: "Always allowed. Revoke it in Privacy.",
   DENY: "Denied.",
 };
 

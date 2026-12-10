@@ -170,18 +170,26 @@ impl<'a> Pages<'a> {
     }
 
     fn index(&self) -> AuditPage {
-        let mut body = format!("## Sessions ({})\n\n", self.sessions.len());
+        let mut body = format!("## Sessions · {}\n\n", self.sessions.len());
         for session in &self.sessions {
-            let statements: usize = session.messages.iter().map(|m| self.statements_of(m.id()).len()).sum();
+            // The link reads as the client names a Session: its own name, else its Thread's, else "Session".
+            let thread = session
+                .thread_id
+                .and_then(|id| self.thread_by_id.get(&id))
+                .map(|thread| thread.name.as_str());
+            let name = session.title.as_deref().or(thread).unwrap_or("Session");
+            let count = session.messages.len();
             let _ = writeln!(
                 body,
-                "- {} · {} · Messages: {} · Statements: {statements}",
-                link(&session_title(session)),
-                self.thread_name(session.thread_id),
-                session.messages.len()
+                "- [[{}|{}]] · {} · {count} message{}{}",
+                session_title(session),
+                link_safe(name),
+                session.opened_at.format("%-d %b"),
+                if count == 1 { "" } else { "s" },
+                if session.closed_at.is_none() { " · *open*" } else { "" }
             );
         }
-        let _ = write!(body, "\n## Threads ({})\n\n", self.threads.len());
+        let _ = write!(body, "\n## Threads · {}\n\n", self.threads.len());
         for thread in &self.threads {
             let (current, superseded) = self.thread_facts(thread.id);
             let _ = writeln!(
@@ -192,7 +200,7 @@ impl<'a> Pages<'a> {
                 superseded.len()
             );
         }
-        let _ = write!(body, "\n## Subjects ({})\n\n", self.subjects.len());
+        let _ = write!(body, "\n## Subjects · {}\n\n", self.subjects.len());
         for subject in &self.subjects {
             let count = self.facts.iter().filter(|fact| is_about(fact, *subject)).count();
             let _ = writeln!(body, "- {} · Facts: {count}", link(&self.subject_title(*subject)));
@@ -202,7 +210,7 @@ impl<'a> Pages<'a> {
         }
         if !self.disclosures.is_empty() {
             let _ =
-                write!(body, "\n## Disclosures ({})\n\n- {}\n", self.disclosures.len(), link(DISCLOSURES));
+                write!(body, "\n## Disclosures · {}\n\n- {}\n", self.disclosures.len(), link(DISCLOSURES));
         }
         if !self.mail_assist.is_empty() || !self.mail_runs.is_empty() || !self.mail_failures.is_empty() {
             let _ = write!(

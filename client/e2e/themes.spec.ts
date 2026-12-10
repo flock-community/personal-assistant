@@ -15,19 +15,28 @@ async function backend(page: Page, state: "asleep" | "reachable") {
 }
 
 async function send(page: Page, text: string) {
-  await page.getByPlaceholder("Say the thing").fill(text);
+  await page.getByPlaceholder(/^Message/).fill(text);
   await page.getByRole("button", { name: "Send" }).click();
 }
 
+const mod = process.platform === "darwin" ? "Meta" : "Control";
+
+/** The theme's row in the ⌘K palette: a phone has no theme button in the header. */
+async function themeOption(page: Page, label: string) {
+  // Mounted, so the key listener is there.
+  await expect(page.getByRole("form", { name: "Composer" })).toBeVisible();
+  await page.keyboard.press(`${mod}+KeyK`);
+  return page.getByRole("dialog", { name: "Command palette" }).getByRole("option", { name: new RegExp(`^Theme: ${label}`) });
+}
+
 async function pickTheme(page: Page, label: string) {
-  await page.getByRole("banner").getByRole("button", { name: /^Theme/ }).click();
-  await page.getByRole("group", { name: "Theme" }).getByRole("button", { name: label, exact: true }).click();
+  await (await themeOption(page, label)).click();
 }
 
 /** The dev build's no-UI hook (App.tsx) that seeds a session long enough to scroll. */
 async function seedLongSession(page: Page) {
   // The seed goes in after the Session is open, whose messages would replace it.
-  await expect(page.getByRole("banner").getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
+  await expect(page.getByRole("banner").getByRole("img", { name: "Connected" })).toBeVisible();
   await page.waitForFunction(() => "__seedLongSession" in window);
   await page.evaluate(() => (window as Window & { __seedLongSession?: () => void }).__seedLongSession?.());
 }
@@ -54,6 +63,8 @@ test.afterEach(async ({ page }) => {
 test("opens in Jarvis on the first open", async ({ page }) => {
   await page.goto("/");
   expect(await theme(page)).toBe("jarvis");
+  // The themes are in the palette on a phone, where the header leaves the room to the title.
+  await expect(page.getByRole("banner").getByRole("button", { name: /^Theme/ })).toBeHidden();
 });
 
 test("keeps a chosen theme after a reload", async ({ page }) => {
@@ -63,10 +74,13 @@ test("keeps a chosen theme after a reload", async ({ page }) => {
     expect(await theme(page)).toBe(value);
     await page.reload();
     expect(await theme(page)).toBe(value);
-    await page.getByRole("banner").getByRole("button", { name: /^Theme/ }).click();
-    await expect(
-      page.getByRole("group", { name: "Theme" }).getByRole("button", { name: label, exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
+    // The browser's bar has the page colour of the chosen theme from the first paint.
+    const page_ = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    const bar = await page.locator('meta[name="theme-color"]').getAttribute("content");
+    expect(page_).toBe(`rgb(${[1, 3, 5].map((i) => parseInt(bar!.slice(i, i + 2), 16)).join(", ")})`);
+    const option = await themeOption(page, label);
+    await expect(option).toContainText("Current");
+    await expect(option).toHaveAttribute("aria-disabled", "true");
     await page.keyboard.press("Escape");
   }
 });
@@ -91,7 +105,7 @@ for (const { value, label } of THEMES) {
 
     await backend(page, "reachable");
     await send(page, "after waking");
-    await expect(page.getByText(/^Stored\W+\d\d:\d\d$/)).toHaveCount(2, { timeout: 10_000 });
+    await expect(page.getByText(/^Sent\W+\d\d:\d\d$/)).toHaveCount(2, { timeout: 10_000 });
   });
 }
 
@@ -117,7 +131,7 @@ for (const { value, label } of THEMES) {
 
     await send(page, "first utterance");
     await expect.poll(() => composerBottom(page)).toBe(PHONE_HEIGHT);
-    await expect(page.getByPlaceholder("Say the thing")).toBeFocused();
+    await expect(page.getByPlaceholder(/^Message/)).toBeFocused();
   });
 }
 
@@ -172,7 +186,7 @@ test("the Telemetry drawer opens from the header on a phone and closes on Escape
 
   const rail = page.getByRole("complementary", { name: "Telemetry" });
   await expect(rail).toBeVisible();
-  await expect(rail.getByRole("region", { name: "Systems" })).toContainText(/Reachable \d\d:\d\d/);
+  await expect(rail.getByRole("region", { name: "Systems" })).toContainText("Connected");
   await page.keyboard.press("Escape");
   await expect(rail).toHaveCount(0);
 });
@@ -184,4 +198,56 @@ test("the core turns red when the backend stops answering", async ({ page }) => 
   await send(page, "second");
 
   await expect(page.getByRole("banner").locator("[data-reactor]")).toHaveAttribute("data-state", "offline");
+});
+
+test("on a phone a view row closes the Sessions drawer, and the header leads back to the Session", async ({ page }) => {
+  await page.goto("/");
+  const toggle = page.getByRole("banner").getByRole("button", { name: "Sessions" });
+  const drawer = page.getByRole("navigation", { name: "Sessions" }).last();
+  for (const view of ["Notebook", "Audit", "Privacy"]) {
+    await toggle.click();
+    if (view !== "Notebook" && (await drawer.getByRole("button", { name: "Records" }).getAttribute("aria-expanded")) === "false")
+      await drawer.getByRole("button", { name: "Records" }).click();
+    await drawer.getByRole("button", { name: view, exact: true }).click();
+    await expect(page.getByRole("banner").getByRole("heading", { level: 1 })).toHaveText(view);
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  }
+
+  await page.getByRole("banner").getByRole("button", { name: /^Back to / }).click();
+  await expect(page.getByRole("banner").getByRole("heading", { level: 1 })).toHaveText("New session");
+  await expect(page.locator(".app")).not.toHaveAttribute("data-view-open");
+});
+
+test("the theme list closes on Escape and on a press outside, also when its button never took focus (WebKit)", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const button = page.getByRole("banner").getByRole("button", { name: /^Theme/ });
+  const list = page.getByRole("group", { name: "Theme" });
+  // WebKit does not focus a button on click: a click event alone, focus left where it was.
+  const openWithoutFocus = () => button.evaluate((element) => element.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  await openWithoutFocus();
+  await expect(list).toBeVisible();
+  expect(await button.evaluate((element) => element === document.activeElement)).toBe(false);
+  await page.keyboard.press("Escape");
+  await expect(list).toHaveCount(0);
+  await openWithoutFocus();
+  await expect(list).toBeVisible();
+  await page.mouse.click(700, 500);
+  await expect(list).toHaveCount(0);
+});
+
+test("a closed theme button leaves Escape to the view, and a press inside the open list keeps it open", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/#/mail/m1");
+  // The view takes the focus once its effects ran, which also start Mail's keys.
+  await expect(page.getByRole("region", { name: "Mail" })).toBeFocused();
+  const button = page.getByRole("banner").getByRole("button", { name: /^Theme/ });
+  await button.focus();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/#\/mail$/);
+  await button.click();
+  const list = page.getByRole("group", { name: "Theme" });
+  const box = (await list.boundingBox())!;
+  await page.mouse.click(box.x + 3, box.y + 3);
+  await expect(list).toBeVisible();
 });

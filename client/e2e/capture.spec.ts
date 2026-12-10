@@ -5,7 +5,7 @@ async function backend(page: Page, state: "asleep" | "reachable") {
 }
 
 async function send(page: Page, text: string) {
-  await page.getByPlaceholder("Say the thing").fill(text);
+  await page.getByPlaceholder(/^Message/).fill(text);
   await page.getByRole("button", { name: "Send" }).click();
 }
 
@@ -38,7 +38,7 @@ test("a capture is stored and answered once", async ({ page }) => {
 
   await expect(page.getByText("walk the dog")).toBeVisible();
   await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
-  await expect(page.getByRole("banner").getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
+  await expect(page.getByRole("banner").getByRole("img", { name: "Connected" })).toBeVisible();
 });
 
 test("claims no reachability before a request has succeeded", async ({ page }) => {
@@ -50,7 +50,7 @@ test("claims no reachability before a request has succeeded", async ({ page }) =
   await hideAndShow(page);
   await page.waitForTimeout(500);
 
-  await expect(page.getByRole("banner").getByText(/Reachable/)).toHaveCount(0);
+  await expect(page.getByRole("banner").getByRole("img", { name: "Connected" })).toHaveCount(0);
 });
 
 test("shows the backend as unreachable and keeps the capture pending while it sleeps", async ({ page }) => {
@@ -106,7 +106,7 @@ test("keeps the text in the field when the buffer is full", async ({ page }) => 
   await send(page, "one too many");
 
   await expect(page.getByText("Buffer full")).toBeVisible();
-  await expect(page.getByPlaceholder("Say the thing")).toHaveValue("one too many");
+  await expect(page.getByPlaceholder(/^Message/)).toHaveValue("one too many");
 });
 
 test("shows the assistant is replying until the reply renders", async ({ page }) => {
@@ -119,6 +119,31 @@ test("shows the assistant is replying until the reply renders", async ({ page })
   await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 20_000 });
   await expect(indicator).toHaveCount(0);
   await expect(page.locator("[data-reply-indicator]")).toHaveCount(0);
+  // A screen reader hears that the reply ended, once, not only that it started.
+  await expect(page.getByRole("status").filter({ hasText: "Reply complete" })).toHaveCount(1);
+});
+
+test("a screen reader hears the backend go and come back during a reply, and Reply complete only once it is stored", async ({ page }) => {
+  // Every text the status regions take, in order: one announcement can replace another before a check sees it.
+  await page.addInitScript(() => {
+    const said: string[] = ((window as unknown as { said: string[] }).said = []);
+    new MutationObserver(() => {
+      for (const region of document.querySelectorAll('[role="status"]')) {
+        const text = region.textContent ?? "";
+        if (/^(Reply|Backend|Approval)/.test(text) && said.at(-1) !== text) said.push(text);
+      }
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+  const said = () => page.evaluate(() => (window as unknown as { said: string[] }).said);
+  await page.goto("/");
+  await replyDelay(page, 8000);
+  await send(page, "are you there");
+  await expect(page.locator("[data-reply-indicator]")).toBeVisible();
+  await backend(page, "asleep");
+  await expect.poll(said, { timeout: 15_000 }).toContain("Backend unreachable");
+  await backend(page, "reachable");
+  await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 30_000 });
+  await expect.poll(said).toEqual(["Backend unreachable", "Backend connected", "Reply complete"]);
 });
 
 test("the core spins up while the reply is owed and settles once it renders", async ({ page }) => {
@@ -128,9 +153,14 @@ test("the core spins up while the reply is owed and settles once it renders", as
 
   const core = page.getByRole("banner").locator("[data-reactor]");
   await expect(core).toHaveAttribute("data-state", "thinking");
-  await expect(page.getByRole("complementary", { name: "Telemetry" }).getByText("Processing")).toBeVisible();
+  await expect(page.locator("[data-reply-indicator]")).toBeVisible();
+  await expect(core.locator(".r-dash")).toHaveCSS("animation-play-state", "running");
   await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
   await expect(core).toHaveAttribute("data-state", "attending");
+  // At rest only the core moves: the state cue. The rings hold still.
+  await expect(core.locator(".r-dash")).toHaveCSS("animation-play-state", "paused");
+  await expect(core.locator(".r-ticks")).toHaveCSS("animation-play-state", "paused");
+  await expect(core.locator(".r-core")).toHaveCSS("animation-play-state", "running");
 });
 
 test("the reply is not held back: it shows as soon as it is stored", async ({ page }) => {
@@ -144,7 +174,7 @@ test("the reply is not held back: it shows as soon as it is stored", async ({ pa
 for (const name of ["Notebook", "Audit"] as const) {
   test(`the ${name} has no composer, and a draft is still there after it closes`, async ({ page }) => {
     await page.goto("/");
-    const composer = page.getByPlaceholder("Say the thing");
+    const composer = page.getByPlaceholder(/^Message/);
     await composer.fill("a draft");
     await showRecords(page, name);
     const toggle = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name, exact: true });
@@ -153,7 +183,8 @@ for (const name of ["Notebook", "Audit"] as const) {
     await expect(composer).toBeHidden();
     await expect(page.getByRole("button", { name: "Send" })).toBeHidden();
 
-    await toggle.click();
+    // A view row opens its view only; the current Session's row leads back to the chat.
+    await page.getByRole("navigation", { name: "Sessions" }).locator("[aria-current=true]").getByRole("button").first().click();
     await expect(composer).toBeVisible();
     await expect(composer).toHaveValue("a draft");
   });
@@ -213,7 +244,7 @@ for (const name of ["Notebook", "Audit"] as const) {
     await expect(page.getByRole("article", { name })).toBeVisible();
     await expect(page.locator("[data-reply-indicator]")).toHaveCount(0);
 
-    await toggle.click();
+    await page.getByRole("navigation", { name: "Sessions" }).locator("[aria-current=true]").getByRole("button").first().click();
     await expect(page.locator("[data-reply-indicator]")).toBeVisible();
     await expect(page.getByRole("banner").locator("[data-reactor]")).toHaveAttribute("data-state", "thinking");
   });
@@ -274,7 +305,7 @@ test("sending from far up the transcript scrolls down to the new message and the
   await page.setViewportSize({ width: 375, height: 700 });
   await page.goto("/");
   // The seed goes in after the Session is open, whose messages would replace it.
-  await expect(page.getByRole("banner").getByText(/^Reachable \d\d:\d\d$/)).toBeVisible();
+  await expect(page.getByRole("banner").getByRole("img", { name: "Connected" })).toBeVisible();
   await page.waitForFunction(() => "__seedLongSession" in window);
   await page.evaluate(() => (window as Window & { __seedLongSession?: () => void }).__seedLongSession?.());
   await page.getByRole("main").evaluate((main) => main.scrollTo(0, 0));
@@ -286,3 +317,56 @@ test("sending from far up the transcript scrolls down to the new message and the
   await expect(page.getByText("back down here")).toBeInViewport();
   await expect(page.locator("[data-reply-indicator]")).toBeInViewport();
 });
+
+test("on a phone the composer's field keeps its width: Send is an arrow and the placeholder one line", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const field = page.getByRole("textbox", { name: "Message" });
+  await expect(field).toHaveAttribute("placeholder", "Message");
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+
+  const { width, placeholder, room } = await field.evaluate((element) => {
+    const textarea = element as HTMLTextAreaElement;
+    const style = getComputedStyle(textarea);
+    const context = document.createElement("canvas").getContext("2d")!;
+    context.font = style.font;
+    return {
+      width: textarea.clientWidth,
+      placeholder: context.measureText(textarea.placeholder).width,
+      room: textarea.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+    };
+  });
+  // The Mode switch keeps its ▾ on a phone, so the field gives up a few pixels to it.
+  expect(width).toBeGreaterThanOrEqual(140);
+  expect(placeholder).toBeLessThan(room);
+});
+
+for (const width of [1280, 1440]) {
+  test(`at ${width}px the dock slides down on the first send without moving back up`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    await page.getByPlaceholder(/^Message/).fill("walk the dog");
+    const tops = page.evaluate(
+      () =>
+        new Promise<{ tops: number[]; pendingShown: boolean }>((resolve) => {
+          const dock = document.querySelector(".dock")!;
+          const tops: number[] = [];
+          let pendingShown = false;
+          const end = performance.now() + 1500;
+          const frame = () => {
+            tops.push(dock.getBoundingClientRect().top);
+            // A pending notice that mounts for a frame or two moves the dock's resting place mid-slide.
+            pendingShown ||= /pending/i.test(dock.textContent ?? "");
+            if (performance.now() < end) requestAnimationFrame(frame);
+            else resolve({ tops, pendingShown });
+          };
+          requestAnimationFrame(frame);
+        }),
+    );
+    await page.getByRole("button", { name: "Send" }).click();
+    const { tops: samples, pendingShown } = await tops;
+    expect(pendingShown).toBe(false);
+    expect(samples.at(-1)!).toBeGreaterThan(samples[0]!);
+    for (let i = 1; i < samples.length; i++) expect(samples[i]!, `frame ${i}: ${samples.join(", ")}`).toBeGreaterThanOrEqual(samples[i - 1]! - 0.5);
+  });
+}

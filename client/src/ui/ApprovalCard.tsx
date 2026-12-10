@@ -14,7 +14,7 @@ import {
 const CHOICE_CLASS: Record<ApprovalChoice, string> = {
   ONCE: "hud-button hud-button-warn-solid",
   SESSION: "hud-button hud-button-warn",
-  ALWAYS: "hud-button hud-button-warn",
+  ALWAYS: "hud-button hud-button-quiet", // The widest allow, so the least prominent one.
   DENY: "hud-button hud-button-danger",
 };
 
@@ -38,6 +38,18 @@ function ChangeDiff({ diff }: { diff: string }) {
         <DiffLines diff={diff} />
       </pre>
     </>
+  );
+}
+
+/** With a diff to read, the exact arguments are one click away rather than a second block of code. */
+function ArgumentsDetails({ args, className = "" }: { args: Parameters<typeof formatArguments>[0]; className?: string }) {
+  return (
+    <details className={`approval-arguments ${className}`}>
+      <summary className="hud-label text-warn">Exactly what is sent</summary>
+      <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn mt-1 mb-0">
+        {formatArguments(args)}
+      </pre>
+    </details>
   );
 }
 
@@ -80,7 +92,7 @@ export function ApprovalCard({
       <div aria-hidden="true" className="hazard" />
       <header className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
         <span aria-hidden="true" className="approval-glyph" />
-        <span className="font-display text-lg font-bold tracking-[0.12em] text-warn uppercase">{title}</span>
+        <span className="text-base font-semibold text-warn">{title}</span>
         <span className="hud-chip hud-chip-warn">{toolKindLabel(request.kind)}</span>
       </header>
       <p className="m-0 mb-1 text-[1.0625rem] leading-[1.45] break-words">
@@ -90,10 +102,16 @@ export function ApprovalCard({
       {/* The slot for the injection warning (ADR 0021): not wired yet. */}
       <div data-injection-warning-slot />
       {request.diff && <ChangeDiff diff={request.diff} />}
-      <p className="hud-label m-0 mb-1 text-warn">Exactly what is sent</p>
-      <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn mb-3">
-        {formatArguments(request.arguments)}
-      </pre>
+      {request.diff ? (
+        <ArgumentsDetails args={request.arguments} className="mb-3" />
+      ) : (
+        <>
+          <p className="hud-label m-0 mb-1 text-warn">Exactly what is sent</p>
+          <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn mb-3">
+            {formatArguments(request.arguments)}
+          </pre>
+        </>
+      )}
 
       {outcome ? (
         <p role="status" className="approval-outcome m-0 font-mono text-sm break-words text-ink">
@@ -188,7 +206,7 @@ export function ApprovalGroupCard({
       <div aria-hidden="true" className="hazard" />
       <header className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
         <span aria-hidden="true" className="approval-glyph" />
-        <span className="font-display text-lg font-bold tracking-[0.12em] text-warn uppercase">
+        <span className="text-base font-semibold text-warn">
           {waiting.length > 0 ? "Approval needed" : "Approval answered"}
         </span>
         <span className="hud-chip hud-chip-warn">{cards.length} changes</span>
@@ -201,13 +219,17 @@ export function ApprovalGroupCard({
               Tool <strong>{card.request.tool}</strong>
             </p>
             {card.request.diff && (
-              <pre aria-label="What changes" className="code-block code-block-warn m-0">
+              <pre tabIndex={0} aria-label="What changes" className="code-block code-block-warn m-0">
                 <DiffLines diff={card.request.diff} />
               </pre>
             )}
-            <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn m-0">
-              {formatArguments(card.request.arguments)}
-            </pre>
+            {card.request.diff ? (
+              <ArgumentsDetails args={card.request.arguments} />
+            ) : (
+              <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn m-0">
+                {formatArguments(card.request.arguments)}
+              </pre>
+            )}
             {card.outcome ? (
               <p role="status" className="approval-outcome m-0 font-mono text-sm break-words text-ink">
                 {outcomeSentence(card.outcome)}

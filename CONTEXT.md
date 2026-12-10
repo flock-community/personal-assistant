@@ -38,6 +38,10 @@ _Avoid_: Therapy, venting mode, journaling
 One conversation with the assistant, which the user opens and closes and may leave and return to. Several can be open at once. Only the user closes one; after a period without a Message from the user, the assistant processes it as if closed, and again after any later activity. Its boundaries are what make a conclusion a conclusion rather than a passing remark.
 _Avoid_: Conversation, chat, thread
 
+**Settled**:
+An open Session the user has stepped away from: one quiet for a day, or one the user settles, listed below the active ones. Settling only moves it in the list; the Session stays open, and any later activity makes it active again. Unlike a close, it ends nothing: the assistant does not process a Session as closed because it is settled.
+_Avoid_: Archived, done, snoozed
+
 **Session title**:
 The name the first Extraction gives a Session, for what the user came to do, so the user can find it again among the open ones. Written once and never renamed: unlike the Intent, it does not follow the Session as it moves on.
 _Avoid_: Subject, topic, label

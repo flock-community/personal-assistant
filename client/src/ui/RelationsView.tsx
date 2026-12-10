@@ -3,6 +3,7 @@ import type { ErasableFact, RelationSummary } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { InfoNote } from "./InfoDot";
 import { mailSearchHref } from "./route";
+import { RowMenu } from "./RowMenu";
 import {
   cancel,
   eraseConfirmText,
@@ -105,10 +106,12 @@ export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRen
 
   const action = state.action;
   return (
-    <article aria-label="People" className="page hud-frame text-ink">
-      <p aria-hidden="true" className="hud-label page-kicker">
-        People <span className="text-accent">//</span> fix a misheard name
-      </p>
+    <article aria-labelledby="view-title-people" className="page text-ink">
+      <div className="view-head">
+        <h2 id="view-title-people" className="page-heading">
+          People
+        </h2>
+      </div>
       <p className="m-0 mb-4 text-sm text-muted">
         The people the assistant holds Facts about, by the name you said. Rename a misheard name, undo a link you did not mean, or
         erase everything held about a person.
@@ -123,7 +126,7 @@ export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRen
           {state.done}
         </p>
       )}
-      {state.relations !== undefined && state.relations.length === 0 && <p className="m-0 text-muted">No people yet.</p>}
+      {state.relations !== undefined && state.relations.length === 0 && <p className="m-0 text-muted">No people yet. They appear here once you tell the assistant something about someone by name.</p>}
       {state.relations !== undefined && state.relations.length > 0 && (
         <ul aria-label="People" className="m-0 list-none space-y-2 p-0">
           {state.relations.map((relation) => {
@@ -150,28 +153,22 @@ export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRen
                   </form>
                 ) : (
                   <div className="flex flex-wrap items-start gap-2">
-                    <span className="min-w-0 flex-1 break-words">
+                    <span className="min-w-0 flex-1 basis-40 break-words">
                       {relation.name}
                       <span className="block font-mono text-xs text-muted">
                         {factCount(relation.facts)}
                         {linked && ` · ${linked}`}
                       </span>
                     </span>
-                    <button type="button" disabled={busy} onClick={() => setState((current) => open(current, { kind: "rename", relationId: relation.relationId, draft: relation.name }))} className="hud-button">
-                      Rename
-                    </button>
-                    <button
-                      type="button"
+                    <RowMenu
+                      label={`Actions for ${relation.name}`}
                       disabled={busy}
-                      aria-label={`Add address for ${relation.name}`}
-                      onClick={() => setState((current) => open(current, { kind: "address", relationId: relation.relationId, draft: "" }))}
-                      className="hud-button"
-                    >
-                      Add address
-                    </button>
-                    <button type="button" disabled={busy} onClick={() => void askErase(relation)} className="hud-button hud-button-danger">
-                      Erase
-                    </button>
+                      items={[
+                        { label: "Rename", icon: "pencil", onSelect: () => setState((current) => open(current, { kind: "rename", relationId: relation.relationId, draft: relation.name })) },
+                        { label: "Add address", icon: "mail", onSelect: () => setState((current) => open(current, { kind: "address", relationId: relation.relationId, draft: "" })) },
+                        { label: "Erase", icon: "trash", danger: true, onSelect: () => void askErase(relation) },
+                      ]}
+                    />
                   </div>
                 )}
                 {mine?.kind === "address" && (
@@ -211,7 +208,7 @@ export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRen
                               onClick={() =>
                                 void run(() => onRemoveAddress(relation.relationId, address), () => `Removed ${address} from ${relation.name}.`)
                               }
-                              className="hud-button"
+                              className="hud-button hud-button-quiet"
                             >
                               Remove
                             </button>
@@ -227,7 +224,7 @@ export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRen
                     {relation.links.map((link) => (
                       <li key={link.factId} className="flex flex-wrap items-center gap-2">
                         <span className="min-w-0 flex-1 break-words text-muted">“{link.statement}”</span>
-                        <button type="button" disabled={busy} onClick={() => setState((current) => open(current, { kind: "unlink", relationId: relation.relationId, link }))} className="hud-button">
+                        <button type="button" disabled={busy} onClick={() => setState((current) => open(current, { kind: "unlink", relationId: relation.relationId, link }))} className="hud-button hud-button-quiet">
                           Undo link
                         </button>
                       </li>
@@ -250,7 +247,7 @@ export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRen
                       <button type="button" disabled={busy} onClick={() => void eraseRelation(relation, mine.facts)} className="hud-button hud-button-danger">
                         Erase {relation.name}
                       </button>
-                      <button type="button" onClick={() => setState(cancel)} className="hud-button">
+                      <button type="button" onClick={() => setState(cancel)} className="hud-button" autoFocus>
                         Cancel
                       </button>
                     </div>
@@ -271,7 +268,7 @@ export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRen
                       >
                         Undo link
                       </button>
-                      <button type="button" onClick={() => setState(cancel)} className="hud-button">
+                      <button type="button" onClick={() => setState(cancel)} className="hud-button" autoFocus>
                         Cancel
                       </button>
                     </div>

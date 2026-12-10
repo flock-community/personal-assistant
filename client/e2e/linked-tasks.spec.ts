@@ -21,7 +21,7 @@ async function listing(page: Page, tasks: () => unknown[]) {
 async function openAllTasks(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: "Tasks" }).click();
-  await page.getByRole("button", { name: "All tasks" }).click();
+  await page.getByRole("tab", { name: "All tasks" }).click();
 }
 
 test("a Linked Task is marked from Todoist, shows its rule, and has edit, delete and add-subtask controls, can be ticked and cannot change Project", async ({ page }) => {
