@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { ApprovalChoice, HarnessValues, MailActOutcome, MailLabel, MailLabelListing, MailListing, MailMessage, MailRunRow, MailSummary } from "../capture/port";
 import { BusyButton, MailAssistPane, type MailAssistActions } from "./MailAssist";
 import { MailActsPanel, useMailActs, type MailAct } from "./MailActs";
@@ -354,33 +354,41 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
     [messages, open, read, onOpenId],
   );
 
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    // Taken already, as the letter of a G sequence (App).
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (typing(event.target)) {
+      if (event.key === "Escape") (event.target as HTMLElement).blur();
+      return;
+    }
+    if (event.key === "/") {
+      event.preventDefault();
+      searchRef.current?.focus();
+    } else if (event.key === "j" || event.key === "ArrowDown") {
+      event.preventDefault();
+      select(stepSelection(selected, messages.length, 1), false);
+    } else if (event.key === "k" || event.key === "ArrowUp") {
+      event.preventDefault();
+      select(stepSelection(selected, messages.length, -1), false);
+    } else if (event.key === "Enter" && selected >= 0) {
+      select(selected, true);
+    } else if (event.key === "Escape" && reading) {
+      event.preventDefault();
+      close();
+    }
+  });
+  // Listeners for the life of the view: a listener added again after a render misses a key pressed during it.
+  // The key is handled after the other window listeners (App, the Inbox run), whichever was added first, so it sees
+  // what they took: the capture listener puts the handler last for each key.
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      // Taken already, as the letter of a G sequence (App).
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (typing(event.target)) {
-        if (event.key === "Escape") (event.target as HTMLElement).blur();
-        return;
-      }
-      if (event.key === "/") {
-        event.preventDefault();
-        searchRef.current?.focus();
-      } else if (event.key === "j" || event.key === "ArrowDown") {
-        event.preventDefault();
-        select(stepSelection(selected, messages.length, 1), false);
-      } else if (event.key === "k" || event.key === "ArrowUp") {
-        event.preventDefault();
-        select(stepSelection(selected, messages.length, -1), false);
-      } else if (event.key === "Enter" && selected >= 0) {
-        select(selected, true);
-      } else if (event.key === "Escape" && reading) {
-        event.preventDefault();
-        close();
-      }
+    const handle = (event: KeyboardEvent) => onKey(event);
+    const arm = () => window.addEventListener("keydown", handle, { once: true });
+    window.addEventListener("keydown", arm, true);
+    return () => {
+      window.removeEventListener("keydown", arm, true);
+      window.removeEventListener("keydown", handle);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [select, selected, messages.length, reading]);
+  }, []);
 
   /** The mail leaves the shown and the cached inbox on archive, and comes back to both. Other lists keep it: it is in All Mail. */
   function acted(act: MailAct, message: MailMessage) {
