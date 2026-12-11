@@ -70,7 +70,7 @@ const fn tokens(key: &'static str, min: f64) -> Spec {
 }
 
 /// In the order of `config.example.toml`.
-pub const SPECS: [Spec; 69] = [
+pub const SPECS: [Spec; 70] = [
     switch("inference.enable_thinking", Applies::Live),
     spec("place.location", Kind::Text, 1.0, 100.0, Applies::Live),
     spec("place.zone", Kind::Zone, 0.0, 0.0, Applies::AtRestart),
@@ -118,6 +118,7 @@ pub const SPECS: [Spec; 69] = [
     switch("mail_inbox_run.enabled", Applies::Live),
     spec("mail_inbox_run.max_mails", Kind::Count, 1.0, 200.0, Applies::Live),
     spec("mail_inbox_run.hours", Kind::Text, 1.0, 100.0, Applies::Live),
+    switch("mail_inbox_run.use_notes", Applies::Live),
     switch("rounds.enabled", Applies::Live),
     spec("rounds.interval_minutes", Kind::Count, 15.0, 1_440.0, Applies::Live),
     spec("rounds.idle_minutes", Kind::Count, 0.0, 1_440.0, Applies::Live),
@@ -236,6 +237,7 @@ impl Harness {
             "mail_inbox_run.enabled" => Slot::Switch(&mut s.mail_inbox_run.enabled),
             "mail_inbox_run.max_mails" => Slot::Small(&mut s.mail_inbox_run.max_mails),
             "mail_inbox_run.hours" => Slot::Hours(&mut s.mail_inbox_run.hours),
+            "mail_inbox_run.use_notes" => Slot::Switch(&mut s.mail_inbox_run.use_notes),
             "rounds.enabled" => Slot::Switch(&mut s.rounds.enabled),
             "rounds.interval_minutes" => Slot::Small(&mut s.rounds.interval_minutes),
             "rounds.idle_minutes" => Slot::Small(&mut s.rounds.idle_minutes),

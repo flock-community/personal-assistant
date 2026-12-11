@@ -593,7 +593,7 @@ check: ## What CI runs for the workspace: rustfmt, clippy -D warnings, tests
 # crates/eval/results/, reports to target/eval/; commit the appended rows. prefix-reuse runs on a stub model and needs
 # no server. The commit is worked out here so the harness itself starts no process (crates/app/tests/egress.rs); it is
 # "-dirty" when the Rust sources have changes besides the results files.
-EVAL_SUITES := session-state extraction sparring recall backstory-cost replay lookup injection mail-verdict router-lookup router-injection
+EVAL_SUITES := session-state extraction sparring recall backstory-cost replay lookup injection mail-verdict mail-run-summary router-lookup router-injection
 EVAL_COMMIT = $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)$(shell test -n "$$(git status --porcelain -- crates contract Cargo.toml Cargo.lock ':!crates/eval/results' 2>/dev/null)" && echo -dirty)
 EVAL_RUN    = PA_EVAL_COMMIT=$(EVAL_COMMIT) cargo run --bin pa-eval --
 .PHONY: $(addprefix eval-,$(EVAL_SUITES))

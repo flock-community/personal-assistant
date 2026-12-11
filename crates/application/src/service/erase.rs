@@ -79,6 +79,9 @@ impl Erase for EraseService {
     /// sources, or deleted, before it returns (ADR 0025).
     async fn erase_all(&self, ids: &[FactId]) -> Result<Vec<FactId>, StoreError> {
         let facts = &self.ports.facts;
+        // A Mail Inbox Run in hand ends first, and one that has read a page does not store its summary after this
+        // erase cleared the others (ADR 0079). Kept until the Notebook is written again.
+        let _inbox_run = self.mail_inbox_runs.hold().await;
         let (erased, threads) = in_transaction(self.ports.transactions.as_ref(), || {
             let mut seen = HashSet::new();
             let mut erased = Vec::new();
@@ -103,6 +106,7 @@ impl Erase for EraseService {
     /// the confirmation listed every one of those Facts.
     async fn erase_subject(&self, id: RelationId, shown: &[FactId]) -> Result<SubjectErasure, StoreError> {
         let ports = &self.ports;
+        let _inbox_run = self.mail_inbox_runs.hold().await;
         let outcome = in_transaction(ports.transactions.as_ref(), || {
             if ports.relations.find(id)?.is_none() {
                 return Ok((SubjectErasure::Unknown, 0));
@@ -178,6 +182,7 @@ impl EraseService {
     /// those summaries to be written again from the Facts that remain. A summary is never edited to take one Fact
     /// out. Every Notebook page that cites a Fact is released, so it is written again from its other sources, or
     /// deleted (ADR 0025). Runs inside the caller's transaction and returns how many summaries it erased.
+    // Suppress must call `clear_summaries` too when it is built (ADR 0079).
     fn destroy(&self, ids: &[FactId], relation: Option<RelationId>) -> Result<usize, StoreError> {
         let ports = &self.ports;
         let mut threads = Vec::new();
@@ -188,6 +193,8 @@ impl EraseService {
         threads.dedup();
         ports.summaries.mark_pending(&threads)?;
         ports.pages.release(ids)?;
+        // A run summary may hold text of a page written from these Facts (ADR 0079).
+        ports.mail_inbox_runs.clear_summaries()?;
         for &id in ids {
             ports.facts.erase(id)?;
         }

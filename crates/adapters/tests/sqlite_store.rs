@@ -2944,6 +2944,21 @@ mod mail_inbox_runs {
     }
 
     #[test]
+    fn clearing_the_summaries_empties_every_run_summary_and_keeps_the_rows() {
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", run, 1)).unwrap();
+        store.end(run, MailRunOutcome::Done, Some("The batch."), at(2)).unwrap();
+
+        store.clear_summaries().unwrap();
+
+        let runs = store.runs().unwrap();
+        assert_eq!((runs.len(), runs[0].summary.clone()), (1, None));
+        assert_eq!(store.mails().unwrap().len(), 1);
+    }
+
+    #[test]
     fn closing_a_row_marks_it_and_undo_clears_only_an_archived_mark() {
         let db = db();
         let store = &db.store;

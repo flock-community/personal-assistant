@@ -793,6 +793,10 @@ pub trait MailInboxRunStore: Send + Sync {
     /// Deletes the summary of every run but the newest `keep`. A row stays: its mail id is how the mail stays taken.
     fn trim_runs(&self, keep: usize) -> Result<(), StoreError>;
 
+    /// Deletes the summary of every run (ADR 0079): it may hold text of a Notebook page, which is written from Facts
+    /// that Erase takes away. The rows and their Proposals stay.
+    fn clear_summaries(&self) -> Result<(), StoreError>;
+
     /// Sets what the user did with the mail's row. With None it clears the mark only when it is `Archived` or
     /// `Applied`: Undo after Archive, and Undo all. Returns whether the mail is in a run.
     fn close(

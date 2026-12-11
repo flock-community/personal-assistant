@@ -5,6 +5,7 @@ export type MailInboxRunSettings = {
   "enabled": boolean | undefined,
   "maxMails": number | undefined,
   "hours": string | undefined,
+  "useNotes": boolean | undefined,
 }
 export function validateMailInboxRunSettings(obj: MailInboxRunSettings): string[] {
   return [] as string[];

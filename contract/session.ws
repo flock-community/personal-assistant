@@ -504,11 +504,13 @@ type MailAssistSettings {
 
 /* enabled: the switch of the Mail Inbox Run on the Features page (ADR 0069, ADR 0074), off by default. maxMails: the most
    open mails its report holds; a run takes only as many as bring the report up to it. hours: the hours of the day, in
-   place.zone, at which a run starts, as "8, 13": 1 to 24 different hours, 0 to 23. */
+   place.zone, at which a run starts, as "8, 13": 1 to 24 different hours, 0 to 23. useNotes: the summary of a run reads
+   the Notebook pages and Vault notes about its mails (ADR 0079), off by default. */
 type MailInboxRunSettings {
   enabled: Boolean?,
   maxMails: Integer?,
-  hours: String?
+  hours: String?,
+  useNotes: Boolean?
 }
 
 /* mail is off by default: it sends a fixed inbox query to Gmail in the background. */

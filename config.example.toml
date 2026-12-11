@@ -144,6 +144,9 @@ summarize_on_open = false
 enabled = false
 max_mails = 20
 hours = [8]
+# Whether the summary of a run reads the Notebook pages and Vault notes about its mails (ADR 0079). Off until you
+# switch it on; the Features page switches it without a restart.
+use_notes = false
 
 # Rounds (ADR 0040): while you are idle, the assistant reads the Vault notes you changed in the last lookback_hours,
 # the open `- [ ]` note tasks in them, the calendar events of the next 24 hours and, with sources.mail, the newest inbox

@@ -2,6 +2,7 @@
 
 Amended by ADR 0075: with the user's standing Approval, a run puts the Gmail label "Assistant" on each mail it takes.
 It is the only change a run makes in Gmail.
+Amended by ADR 0079: the summary of a run also reads the Notebook pages and Vault notes its mails are about.
 
 ## Context
 

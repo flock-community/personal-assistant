@@ -50,6 +50,13 @@ impl MailInboxRunFeature {
                     "Reads mail",
                     "A run reads the oldest mails of your inbox that no earlier run took, up to the number you set.",
                 ),
+                Reach::new(
+                    "Reads your notes",
+                    "Off until you switch on \"Use my notes in the run summary\" on the Settings \
+                     tab. Then the summary of a run reads the Notebook pages and Vault notes about the projects \
+                     and people in the batch, and the text goes to the local model. Nothing of them is stored, \
+                     and a note is never changed.",
+                ),
             ],
             crosses: false,
             applies: Applies::Live,
@@ -67,6 +74,10 @@ impl MailInboxRunFeature {
                     .unit("mails")
                     .note("A run takes only as many mails as bring the open mails up to this number."),
             )
+            .setting(Setting::new("mail_inbox_run.use_notes", "Use my notes in the run summary").note(
+                "The summary reads Notebook pages and Vault notes about the mails in the batch and says what \
+                     is relevant. It needs the Notebook; with a Vault it also reads the note named after each page.",
+            ))
             .setting(
                 Setting::new("mail_inbox_run.hours", "Run at hours")
                     .note("Hours of the day, such as 8, 13. A run starts at each, up to a few minutes late."),

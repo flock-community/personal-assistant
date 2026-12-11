@@ -368,6 +368,9 @@ impl MailInboxRunStore for FailingSecondAct {
     fn trim_runs(&self, keep: usize) -> Result<(), StoreError> {
         self.inner.trim_runs(keep)
     }
+    fn clear_summaries(&self) -> Result<(), StoreError> {
+        self.inner.clear_summaries()
+    }
     fn close(
         &self,
         mail_id: &str,
