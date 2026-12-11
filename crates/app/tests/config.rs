@@ -106,6 +106,7 @@ fn every_model_base_url_of_the_defaults_points_at_this_machine() {
 fn the_environment_overrides_the_file_and_carries_the_api_key() {
     let vars = Vars(HashMap::from([
         ("PA_PORT", "9000"),
+        ("PA_CLIENT_DIR", "client/dist"),
         ("PA_DB_PATH", "/tmp/x.db"),
         ("PA_ENGINE", "omlx"),
         ("PA_MODEL_URL", "http://127.0.0.1:9100"),
@@ -122,6 +123,7 @@ fn the_environment_overrides_the_file_and_carries_the_api_key() {
         Config::load(&vars).unwrap()
     };
     config.server.port = 9000;
+    config.server.client_dir = "client/dist".into();
     config.database.path = "/tmp/x.db".into();
     config.inference.engine = "omlx".into();
     config.inference.base_url = "http://127.0.0.1:9100".into();

@@ -1,5 +1,6 @@
-//! Inbound adapters: the JSON API of `session.ws` and the reply stream, served by topcoat.
+//! Inbound adapters: the JSON API of `session.ws`, the reply stream and the built React client, served by topcoat.
 
+pub mod client;
 pub mod http;
 pub mod origin;
 pub mod stream;

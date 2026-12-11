@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use pa_adapters::inbound::origin::TrustedOrigins;
-use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
+use pa_adapters::inbound::{Inbound, ReplyStreamHub, client, http};
 use pa_adapters::outbound::calendar::{self as ics, GuardedGet, IcsExtension};
 use pa_adapters::outbound::connector::{ConnectorProcess, GmailConnector, WebSearchConnector};
 use pa_adapters::outbound::demo::{self, Demo};
@@ -42,7 +42,8 @@ pub struct App {
     pub calendar_sync: Arc<CalendarSync>,
 }
 
-/// Wires every port to its adapter and builds the router: the JSON API, the reply stream and the pages.
+/// Wires every port to its adapter and builds the router: the JSON API, the reply stream and the pages, or the built
+/// React client in their place when `server.client_dir` names its folder.
 pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Result<App> {
     // Demo mode keeps every path that can hold the user's data in the demo folder, whoever built the configuration.
     let configured = &configured.with_demo();
@@ -192,7 +193,18 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     let builder = trusted.guard(Router::builder()).app_context(
         Inbound::over(&services, streams).with_features(features).with_calendars(calendars, addresses),
     );
-    let router = pa_web::pages(http::routes(builder)).build();
+    let builder = http::routes(builder);
+    let client_dir = &config.server.client_dir;
+    let router = if client_dir.as_os_str().is_empty() {
+        pa_web::pages(builder).build()
+    } else {
+        anyhow::ensure!(
+            client::is_built(client_dir),
+            "server.client_dir: no index.html in {}. Build the client first (npm run build in client/).",
+            client_dir.display()
+        );
+        client::routes(builder, client_dir).build()
+    };
     Ok(App { router, services, calendar_sync })
 }
 

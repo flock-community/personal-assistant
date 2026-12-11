@@ -361,6 +361,10 @@ pub struct ServerConfig {
     /// server and `vite preview` of the React client on any port, and the tailnet name a proxy fronts them with.
     /// Patterns as `pa_adapters::inbound::origin` reads them: `*` in the host, `[*]` or `[5173,4173]` as the port.
     pub trusted_origins: Vec<String>,
+    /// The folder of the built React client (`client/dist`). Set, the backend serves the client at `/` in place of
+    /// its own pages, so a browser needs nothing but this port. Empty: the pages, and the client comes from the dev
+    /// server or `vite preview`. Relative to the directory the backend runs in.
+    pub client_dir: PathBuf,
 }
 
 /// `encryption` is off for development data. The user's own assistant keeps its key in the Keychain on macOS and in
@@ -507,6 +511,7 @@ impl Default for ServerConfig {
             trusted_origins: ["http://localhost:[*]", "http://127.0.0.1:[*]", "https://*.ts.net"]
                 .map(String::from)
                 .to_vec(),
+            client_dir: PathBuf::new(),
         }
     }
 }
@@ -628,6 +633,9 @@ impl Config {
         }
         if let Some(port) = environment.var("PA_PORT") {
             self.server.port = port.parse().context("PA_PORT is not a port")?;
+        }
+        if let Some(dir) = environment.var("PA_CLIENT_DIR") {
+            self.server.client_dir = PathBuf::from(dir);
         }
         if let Some(path) = environment.var("PA_DB_PATH") {
             self.database.path = PathBuf::from(path);
