@@ -96,6 +96,20 @@ pub(crate) fn tools() -> Vec<ConnectorTool> {
             ToolKind::OutwardAct,
             &OUTWARD_ACT,
         ),
+        tool(
+            "report_spam",
+            "Move one Gmail message to Spam: take it out of the inbox. Gmail deletes mail in Spam after 30 days. Changes nothing else.",
+            r#"{"type":"object","properties":{"message_id":{"type":"string","description":"Message id from search_messages"}},"required":["message_id"]}"#,
+            ToolKind::OutwardAct,
+            &OUTWARD_ACT,
+        ),
+        tool(
+            "unreport_spam",
+            "Move one Gmail message in Spam back to the inbox. Changes nothing else.",
+            r#"{"type":"object","properties":{"message_id":{"type":"string","description":"Message id from search_messages"}},"required":["message_id"]}"#,
+            ToolKind::OutwardAct,
+            &OUTWARD_ACT,
+        ),
     ]
 }
 
@@ -143,6 +157,7 @@ fn refused(text: &str) -> bool {
         None => {
             text == "message_id is not a Gmail message id"
                 || text == "the mail is in Trash, Spam or Drafts, not archived"
+                || text == "the mail is not in Spam"
                 || (text.starts_with("Tool ") && text.ends_with(" not found"))
         }
     }

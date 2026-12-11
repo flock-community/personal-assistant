@@ -785,7 +785,7 @@ function DiscardUnread({ onDiscard }: { onDiscard: () => Promise<void> }) {
 
 /** One open mail, keyed by it: the acts and what the model wrote about it start again for each mail. */
 function OpenMail({ message, onBack, backLabel, assist, settings, onAct, related, onActed, nextIndex, onOpenIndex }: { message: MailMessage } & OpenMailProps) {
-  const acts = useMailActs(message.id, message.inInbox, message.archived, onAct, (act) => onActed(act, message));
+  const acts = useMailActs(message.id, message.inInbox, message.archived, onAct, (act) => onActed(act, message), message.inSpam);
   const next = nextIndex(message.id);
   const openNext = next >= 0 ? () => onOpenIndex(next) : undefined;
   const sender = parseSender(message.from);

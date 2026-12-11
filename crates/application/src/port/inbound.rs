@@ -918,6 +918,8 @@ pub struct MailMessage {
     pub truncated: bool,
     pub in_inbox: bool,
     pub archived: bool,
+    /// The mail has the SPAM label: Not spam applies to it (ADR 0078).
+    pub in_spam: bool,
 }
 
 /// A mail-assist task could not run (ADR 0038). The texts are fixed.
@@ -1045,6 +1047,10 @@ pub enum MailAct {
     Archive,
     /// Adds the INBOX label: Undo after Archive, and Move to inbox.
     Unarchive,
+    /// Moves the mail to Spam (ADR 0078). Offers once and deny only.
+    ReportSpam,
+    /// Moves a mail in Spam back to the inbox: Undo after Report spam, and Not spam.
+    UnreportSpam,
 }
 
 impl MailAct {
@@ -1053,6 +1059,8 @@ impl MailAct {
         match self {
             MailAct::Archive => "archive_message",
             MailAct::Unarchive => "unarchive_message",
+            MailAct::ReportSpam => "report_spam",
+            MailAct::UnreportSpam => "unreport_spam",
         }
     }
 }
@@ -1063,6 +1071,8 @@ impl MailAct {
 pub enum AlwaysWithheld {
     Flagged,
     Unchecked,
+    /// The act never offers always, whatever the verdict says (ADR 0078).
+    Never,
 }
 
 /// What the user is asked to approve for a button act: the exact request and the choices the backend offers for it.
@@ -1091,6 +1101,8 @@ pub enum MailActOutcome {
     Refused,
     /// Gmail is not connected, or the id is not a mail id. Nothing was stored or sent.
     Unavailable,
+    /// Not spam for a mail that is not in Spam. Nothing was asked, stored or sent (ADR 0078).
+    NotInSpam,
 }
 
 /// Archive and Move to inbox in the Mail tab (ADR 0066). No pending Approval is stored: each request decides again

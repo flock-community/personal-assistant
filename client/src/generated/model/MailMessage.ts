@@ -11,6 +11,7 @@ export type MailMessage = {
   "truncated": boolean,
   "inInbox": boolean,
   "archived": boolean,
+  "inSpam": boolean,
 }
 export function validateMailMessage(obj: MailMessage): string[] {
   return [] as string[];

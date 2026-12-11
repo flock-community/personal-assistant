@@ -127,16 +127,19 @@ fn the_connector_depends_on_no_crate_of_the_backend() {
     assert!(!dependencies.contains("pa-"), "the Connector is a program of its own");
 }
 
-/// ADR 0066: INBOX is reachable only through `archive_message` and `unarchive_message`. No request adds or removes
-/// TRASH, SPAM, SENT or DRAFT, and there is no send, trash, draft or delete path. SENT appears nowhere in the code. The
-/// other three names appear only in `NOT_ARCHIVED`, on one line of gmail.rs, and every other mention of that list is `NOT_ARCHIVED.contains(`, which
-/// gives a bool. So the names can only be compared, never go into a request. One of those comparisons returns the
-/// refusal of unarchive_message.
+/// ADR 0066 and ADR 0078: INBOX is reachable only through `archive_message` and `unarchive_message`, and SPAM only
+/// through `report_spam` and `unreport_spam`. No request adds or removes TRASH, SENT or DRAFT, and there is no send,
+/// trash, draft or delete path. SENT appears nowhere in the code. TRASH and DRAFT appear only in `NOT_ARCHIVED`, and
+/// the literal "SPAM" only in `const SPAM` and `NOT_ARCHIVED`, on two lines of gmail.rs. Every other mention of
+/// `NOT_ARCHIVED` is `NOT_ARCHIVED.contains(`, which gives a bool, and one of those comparisons returns the refusal of
+/// unarchive_message. The constant `SPAM` is named on exactly four lines: one in `report_spam` (the add), two in `unreport_spam` (the check
+/// and the remove) and one in `is_in_spam`.
 #[test]
 fn the_connector_cannot_send_delete_or_touch_trash_spam_sent_or_draft() {
     let bare_message_path = Regex::new(r"messages/\{\w+\}\s*\x22").unwrap();
     let refused = ["\"TRASH\"", "\"SPAM\"", "\"SENT\"", "\"DRAFT\""];
     let list_line = "const NOT_ARCHIVED: [&str; 3] = [\"TRASH\", \"SPAM\", \"DRAFT\"];";
+    let spam_line = "const SPAM: &str = \"SPAM\";";
     for (file, text) in main_sources() {
         let code: Vec<&str> = text.lines().filter(|line| !line.trim_start().starts_with("//")).collect();
         let naming: Vec<&str> = code
@@ -144,7 +147,7 @@ fn the_connector_cannot_send_delete_or_touch_trash_spam_sent_or_draft() {
             .copied()
             .filter(|line| refused.iter().any(|literal| line.contains(literal)))
             .collect();
-        let expected: &[&str] = if file == "gmail.rs" { &[list_line] } else { &[] };
+        let expected: &[&str] = if file == "gmail.rs" { &[spam_line, list_line] } else { &[] };
         assert_eq!(
             naming.iter().map(|l| l.trim()).collect::<Vec<_>>(),
             expected,
@@ -168,4 +171,34 @@ fn the_connector_cannot_send_delete_or_touch_trash_spam_sent_or_draft() {
     assert_eq!(gmail.matches("NOT_ARCHIVED.contains(").count(), mentions - 1, "the list is only compared");
     let refusal = Regex::new(r"NOT_ARCHIVED\.contains\([^;]*\{\s*return Err\(invalid\(").unwrap();
     assert_eq!(refusal.find_iter(&gmail).count(), 1, "the one use of the list returns the refusal");
+    assert_eq!(
+        spam_uses(&gmail),
+        ["report_spam", "unreport_spam", "unreport_spam", "is_in_spam"],
+        "each use of SPAM is one of the four intended"
+    );
+    let spam = Regex::new(r"\bSPAM\b").unwrap();
+    for (file, text) in main_sources().iter().filter(|(file, _)| file != "gmail.rs") {
+        assert!(!spam.is_match(&strip_comments(text)), "{file} names SPAM");
+    }
+}
+
+fn strip_comments(text: &str) -> String {
+    text.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
+}
+
+/// The function of each line of gmail.rs that names the constant `SPAM`, in file order, once for each line. The
+/// `const SPAM` line and the `NOT_ARCHIVED` line are not uses.
+fn spam_uses(gmail: &str) -> Vec<String> {
+    let name = Regex::new(r"\bSPAM\b").unwrap();
+    let mut current = String::new();
+    let mut found: Vec<String> = Vec::new();
+    for line in strip_comments(gmail).lines() {
+        if let Some(function) = line.split("fn ").nth(1).filter(|_| !line.trim_start().starts_with("\"")) {
+            current = function.split(['(', '<']).next().unwrap().to_string();
+        }
+        if name.is_match(line) && !line.starts_with("const SPAM") && !line.contains("NOT_ARCHIVED") {
+            found.push(current.clone());
+        }
+    }
+    found
 }

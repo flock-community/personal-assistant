@@ -29,7 +29,7 @@ fn set(items: &[&str]) -> BTreeSet<String> {
 }
 
 #[tokio::test]
-async fn tools_list_is_exactly_the_seven_allow_listed_tools() {
+async fn tools_list_is_exactly_the_nine_allow_listed_tools() {
     let (_google, mut connector) = started().await;
 
     let tools = connector.list_tools().await;
@@ -44,7 +44,9 @@ async fn tools_list_is_exactly_the_seven_allow_listed_tools() {
             "modify_labels",
             "archive_message",
             "unarchive_message",
-            "label_assistant"
+            "label_assistant",
+            "report_spam",
+            "unreport_spam"
         ]
     );
     let required =
@@ -55,6 +57,8 @@ async fn tools_list_is_exactly_the_seven_allow_listed_tools() {
     assert_eq!(required("archive_message"), json!(["message_id"]));
     assert_eq!(required("unarchive_message"), json!(["message_id"]));
     assert_eq!(required("label_assistant"), json!(["message_id"]));
+    assert_eq!(required("report_spam"), json!(["message_id"]));
+    assert_eq!(required("unreport_spam"), json!(["message_id"]));
     connector.close().await;
 }
 
@@ -875,5 +879,89 @@ async fn a_label_renamed_between_two_calls_is_not_written_by_the_second() {
     let labels = google.state().label_ids_of_mail["m-html"].clone();
     assert!(!labels.contains(&renamed), "{labels:?}");
     assert_eq!(labels.len(), 2, "INBOX and the new label");
+    connector.close().await;
+}
+
+/// ADR 0078: report_spam adds SPAM and removes INBOX with one POST, reads nothing first, and ignores any other argument.
+#[tokio::test]
+async fn report_spam_moves_the_mail_to_spam_with_one_post_and_no_read() {
+    let (google, mut connector) = started().await;
+
+    let result = connector
+        .call("report_spam", json!({ "message_id": "m-plain", "add": ["TRASH"], "remove": ["UNREAD"] }))
+        .await;
+
+    assert!(!result.is_error, "{}", result.text);
+    assert_eq!(result.json(), json!({ "id": "m-plain", "in_spam": true }));
+    let requests = google.gmail_requests().await;
+    assert_eq!(requests.len(), 1, "no read first");
+    let modify = google.modify_requests().await;
+    assert_eq!(modify[0].path, "/gmail/v1/users/me/messages/m-plain/modify");
+    let body: Value = serde_json::from_str(&modify[0].body).unwrap();
+    assert_eq!(body, json!({ "addLabelIds": ["SPAM"], "removeLabelIds": ["INBOX"] }));
+    assert_eq!(google.state().label_ids_of_mail["m-plain"], set(&["SPAM", "UNREAD"]));
+    connector.close().await;
+}
+
+#[tokio::test]
+async fn report_spam_and_unreport_spam_refuse_a_message_id_that_is_not_an_id_before_any_request() {
+    let (google, mut connector) = started().await;
+
+    for tool in ["report_spam", "unreport_spam"] {
+        for arguments in [
+            json!({ "message_id": "../../settings" }),
+            json!({ "message_id": "m-plain/send" }),
+            json!({ "message_id": 7 }),
+            json!({ "id": "m-plain" }),
+        ] {
+            assert!(connector.call(tool, arguments).await.is_error, "{tool}");
+        }
+    }
+
+    assert!(google.requests().await.is_empty());
+    connector.close().await;
+}
+
+#[tokio::test]
+async fn unreport_spam_moves_a_mail_in_spam_back_to_the_inbox_with_one_post() {
+    let (google, mut connector) = started().await;
+    google.state().label_ids_of_mail.insert("m-html".into(), set(&["SPAM", "Label_1"]));
+
+    let result = connector.call("unreport_spam", json!({ "message_id": "m-html" })).await;
+
+    assert!(!result.is_error, "{}", result.text);
+    assert_eq!(result.json(), json!({ "id": "m-html", "in_spam": false }));
+    let modify = google.modify_requests().await;
+    assert_eq!(modify.len(), 1);
+    let body: Value = serde_json::from_str(&modify[0].body).unwrap();
+    assert_eq!(body, json!({ "addLabelIds": ["INBOX"], "removeLabelIds": ["SPAM"] }));
+    assert_eq!(google.state().label_ids_of_mail["m-html"], set(&["INBOX", "Label_1"]));
+    connector.close().await;
+}
+
+#[tokio::test]
+async fn unreport_spam_refuses_a_mail_without_spam_before_any_post() {
+    let (google, mut connector) = started().await;
+
+    let result = connector.call("unreport_spam", json!({ "message_id": "m-plain" })).await;
+
+    assert!(result.is_error);
+    assert_eq!(result.text, "the mail is not in Spam");
+    assert!(google.modify_requests().await.is_empty());
+    connector.close().await;
+}
+
+#[tokio::test]
+async fn modify_labels_still_refuses_spam_and_get_message_says_whether_the_mail_is_in_spam() {
+    let (google, mut connector) = started().await;
+
+    let refused = connector.call("modify_labels", json!({ "message_id": "m-plain", "add": ["SPAM"] })).await;
+    assert!(refused.is_error);
+    assert!(google.modify_requests().await.is_empty());
+    let inbox = connector.call("get_message", json!({ "id": "m-plain" })).await.json();
+    google.state().label_ids_of_mail.insert("m-html".into(), set(&["SPAM"]));
+    let spam = connector.call("get_message", json!({ "id": "m-html" })).await.json();
+
+    assert_eq!((inbox["in_spam"].as_bool(), spam["in_spam"].as_bool()), (Some(false), Some(true)));
     connector.close().await;
 }

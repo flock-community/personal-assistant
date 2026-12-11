@@ -2153,7 +2153,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 41);
+        assert_eq!(versions, 42);
     }
 
     #[test]
@@ -2171,8 +2171,8 @@ mod migrations {
         );
         assert!(store.addresses().unwrap().is_empty());
         let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        // V38 to V41.
-        assert_eq!(after, before + 4);
+        // V38 to V42.
+        assert_eq!(after, before + 5);
     }
 
     #[test]
@@ -2205,6 +2205,60 @@ mod migrations {
         let events: i64 = raw.query_row("SELECT count(*) FROM calendar_events", [], |r| r.get(0)).unwrap();
         assert_eq!(events, 0);
         assert_eq!(RelationStore::all(&store).unwrap().len(), 1);
+    }
+
+    /// ADR 0078: V42 lets a row of a Mail Inbox Run be closed as `spam`. The rebuild of `mail_inbox_run_mails` keeps
+    /// every column and row of V40, in the same order, the `waiting_for` flag, the 'applied' rows, and the Tasks an
+    /// Apply recorded in `mail_inbox_run_acts`, which has a foreign key to the table.
+    #[test]
+    fn v42_keeps_every_row_and_applied_task_of_the_mail_inbox_runs_and_lets_a_row_close_as_spam() {
+        use pa_application::port::outbound::MailInboxRunStore;
+        use pa_domain::mail::InboxRowClosed;
+        let (_dir, path, raw) = database_at(41);
+        raw.execute_batch(
+            "INSERT INTO mail_inbox_runs (id, origin, started_at) VALUES (1, 'user', 5);
+             INSERT INTO mail_inbox_run_mails (mail_id, run_id, thread_id, position, state, closed_as, closed_at, waiting_for) VALUES
+                 ('m1', 1, 't1', 1, 'proposed', 'archived', 7, 0),
+                 ('m2', 1, 't2', 2, 'no_verdict', NULL, NULL, 0),
+                 ('m3', 1, 't3', 3, 'proposed', 'gone', 9, 0),
+                 ('m4', 1, 't4', 4, 'proposed', 'applied', 11, 1);
+             INSERT INTO mail_inbox_run_acts (id, mail_id, act, task_id, applied_at) VALUES
+                 (3, 'm4', 'task', '00000000-0000-4000-8000-00000000000a', 11),
+                 (8, 'm4', 'waiting_for', '00000000-0000-4000-8000-00000000000b', 11);",
+        )
+        .unwrap();
+        let before_columns = columns(&raw, "mail_inbox_run_mails");
+        let before = rows(&raw, "mail_inbox_run_mails", &before_columns);
+        let acts_columns = columns(&raw, "mail_inbox_run_acts");
+        let acts_before = rows(&raw, "mail_inbox_run_acts", &acts_columns);
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let raw = Connection::open(&path).unwrap();
+        assert_eq!(columns(&raw, "mail_inbox_run_mails"), before_columns);
+        assert_eq!(rows(&raw, "mail_inbox_run_mails", &before_columns), before);
+        assert_eq!(columns(&raw, "mail_inbox_run_acts"), acts_columns);
+        assert_eq!(rows(&raw, "mail_inbox_run_acts", &acts_columns), acts_before);
+        assert_eq!(store.acts().unwrap().len(), 2);
+        let violations: i64 =
+            raw.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(violations, 0);
+        assert!(
+            store.close("m2", Some(InboxRowClosed::Spam), "2026-11-01T01:00:00Z".parse().unwrap()).unwrap()
+        );
+        let closed: Vec<_> = store.mails().unwrap().into_iter().map(|m| m.closed_as).collect();
+        assert_eq!(
+            closed,
+            [
+                Some(InboxRowClosed::Archived),
+                Some(InboxRowClosed::Spam),
+                Some(InboxRowClosed::Gone),
+                Some(InboxRowClosed::Applied)
+            ]
+        );
+        let max: i64 = raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
+        assert_eq!(max, 42);
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.
@@ -2519,7 +2573,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 41);
+        assert_eq!(versions, 42);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);
@@ -3011,6 +3065,44 @@ mod mail_inbox_runs {
         store.close("m1", Some(InboxRowClosed::Skipped), at(5)).unwrap();
         store.close("m1", Some(InboxRowClosed::Archived), at(6)).unwrap();
         assert_eq!(store.mails().unwrap()[0].closed_as, Some(InboxRowClosed::Archived));
+    }
+
+    #[test]
+    fn keep_and_skip_leave_a_row_closed_as_spam_alone_and_undo_clears_it() {
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", run, 1)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Spam), at(2)).unwrap();
+
+        store.close("m1", Some(InboxRowClosed::Kept), at(3)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Skipped), at(4)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Gone), at(4)).unwrap();
+        let row = store.mails().unwrap().remove(0);
+        assert_eq!((row.closed_as, row.closed_at), (Some(InboxRowClosed::Spam), Some(at(2))));
+
+        store.close("m1", None, at(5)).unwrap();
+        assert_eq!(store.mails().unwrap()[0].closed_as, None);
+    }
+
+    /// ADR 0078: an applied row keeps its Tasks and its Undo all; Report spam would turn it into a row whose Undo opens it.
+    #[test]
+    fn a_row_closed_as_applied_is_not_closed_as_spam_and_a_kept_one_is_and_opens_again_with_undo() {
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("applied", run, 1)).unwrap();
+        store.add_mail(&mail("kept", run, 2)).unwrap();
+        store.close("applied", Some(InboxRowClosed::Applied), at(2)).unwrap();
+        store.close("kept", Some(InboxRowClosed::Kept), at(2)).unwrap();
+
+        store.close("applied", Some(InboxRowClosed::Spam), at(3)).unwrap();
+        store.close("kept", Some(InboxRowClosed::Spam), at(3)).unwrap();
+
+        let closed: Vec<_> = store.mails().unwrap().into_iter().map(|m| m.closed_as).collect();
+        assert_eq!(closed, [Some(InboxRowClosed::Applied), Some(InboxRowClosed::Spam)]);
+        store.close("kept", None, at(4)).unwrap();
+        assert_eq!(store.mails().unwrap()[1].closed_as, None);
     }
 
     #[test]

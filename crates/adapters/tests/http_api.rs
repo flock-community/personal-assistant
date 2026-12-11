@@ -2228,6 +2228,56 @@ async fn archive_offers_no_always_for_a_mail_without_a_verdict_refuses_it_and_an
     assert_eq!(refusing.call("GET", "/disclosures", None).await.1.as_array().unwrap().len(), 1);
 }
 
+/// ADR 0078: Report spam offers once and deny only, whatever the verdict says, and says why. ALWAYS answers 400. A sent
+/// Report spam moves the mail to Spam and the mail says so; Not spam moves it back.
+#[tokio::test]
+async fn report_spam_asks_with_once_and_deny_only_moves_the_mail_to_spam_and_not_spam_moves_it_back() {
+    let api = api_on(Fakes::new().with_gmail());
+    assert_eq!(api.call("POST", "/mail/m1/verdict", None).await.0, 200);
+
+    let (status, asked) = api.call("POST", "/mail/m1/spam", Some(json!({}))).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        asked,
+        json!({
+            "status": "APPROVAL_NEEDED",
+            "connector": "gmail",
+            "tool": "report_spam",
+            "arguments": "{\"message_id\":\"m1\"}",
+            "offered": ["ONCE", "DENY"],
+            "alwaysWithheld": "NEVER"
+        })
+    );
+    let (status, refused) = api.call("POST", "/mail/m1/spam", Some(json!({ "choice": "ALWAYS" }))).await;
+    assert_eq!((status, refused["code"].clone()), (400, json!("approval-choice-not-offered")));
+    assert_eq!(api.call("GET", "/disclosures", None).await.1, json!([]));
+
+    let (status, done) = api.call("POST", "/mail/m1/spam", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, done["status"].clone()), (200, json!("DONE")));
+    let (_, spam) = api.call("GET", "/mail/m1", None).await;
+    assert_eq!(
+        (spam["inInbox"].clone(), spam["archived"].clone(), spam["inSpam"].clone()),
+        (json!(false), json!(false), json!(true))
+    );
+    assert_eq!(api.call("GET", "/approvals/standing", None).await.1, json!([]));
+
+    let (status, undo) = api.call("POST", "/mail/m1/unspam", Some(json!({}))).await;
+    assert_eq!(
+        (status, undo["tool"].clone(), undo["offered"].clone()),
+        (200, json!("unreport_spam"), json!(["ONCE", "DENY"]))
+    );
+    let (status, undone) = api.call("POST", "/mail/m1/unspam", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, undone["status"].clone()), (200, json!("DONE")));
+    let (_, back) = api.call("GET", "/mail/m1", None).await;
+    assert_eq!((back["inInbox"].clone(), back["inSpam"].clone()), (json!(true), json!(false)));
+    assert_eq!(api.call("GET", "/disclosures", None).await.1.as_array().unwrap().len(), 2);
+
+    // The mail is back in the inbox: Not spam asks nothing and writes no Disclosure.
+    let (status, problem) = api.call("POST", "/mail/m1/unspam", Some(json!({}))).await;
+    assert_eq!((status, problem["code"].clone()), (409, json!("mail-not-in-spam")));
+    assert_eq!(api.call("GET", "/disclosures", None).await.1.as_array().unwrap().len(), 2);
+}
+
 #[tokio::test]
 async fn the_proposal_route_asks_once_and_the_stored_proposal_comes_with_the_assist() {
     let api = api_on(Fakes::new().with_gmail());

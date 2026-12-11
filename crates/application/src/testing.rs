@@ -2260,21 +2260,27 @@ impl MailInboxRunStore for InMemoryStore {
     ) -> Result<bool, StoreError> {
         Ok(self.with(|s| {
             let Some(row) = s.inbox_mails.iter_mut().find(|m| m.mail_id == mail_id) else { return false };
+            // As the SQL store: Archive replaces any mark, a report as spam replaces an archive or a report, and
+            // nothing else replaces an archive, an apply or a report as spam.
+            let held = matches!(
+                row.closed_as,
+                Some(InboxRowClosed::Archived | InboxRowClosed::Applied | InboxRowClosed::Spam)
+            );
             match closed {
                 Some(closed)
                     if (closed == InboxRowClosed::Archived
-                        || !matches!(
-                            row.closed_as,
-                            Some(InboxRowClosed::Archived | InboxRowClosed::Applied)
-                        ))
+                        || !held
+                        || (closed == InboxRowClosed::Spam
+                            && matches!(
+                                row.closed_as,
+                                Some(InboxRowClosed::Archived | InboxRowClosed::Spam)
+                            )))
                         && (closed != InboxRowClosed::Gone || row.closed_as.is_none()) =>
                 {
                     (row.closed_as, row.closed_at) = (Some(closed), Some(at))
                 }
                 Some(_) => {}
-                None if matches!(row.closed_as, Some(InboxRowClosed::Archived | InboxRowClosed::Applied)) => {
-                    (row.closed_as, row.closed_at) = (None, None)
-                }
+                None if held => (row.closed_as, row.closed_at) = (None, None),
                 None => {}
             }
             true
@@ -2958,6 +2964,7 @@ pub struct FakeGmail {
     pub calls: Mutex<Vec<(String, String)>>,
     total: usize,
     archived: Mutex<std::collections::HashSet<String>>,
+    spammed: Mutex<HashSet<String>>,
     gone: Mutex<HashSet<String>>,
     /// Mails `n1`, `n2`, ... that arrived after the mailbox was made; they are listed before `m1`.
     newer: std::sync::atomic::AtomicUsize,
@@ -2986,6 +2993,7 @@ impl FakeGmail {
             calls: Mutex::new(Vec::new()),
             total,
             archived: Mutex::default(),
+            spammed: Mutex::default(),
             gone: Mutex::default(),
             newer: Default::default(),
             failing: Mutex::new(None),
@@ -3022,6 +3030,11 @@ impl FakeGmail {
     /// The user sent mail `id` in `thread` on `date`: it is listed by the search `in:sent`.
     pub fn sent(&self, id: &str, thread: &str, date: &str) {
         self.sent.lock().unwrap().push((id.into(), thread.into(), date.into()));
+    }
+
+    /// The mail is in Spam from now on, as if the user or Gmail moved it there. No call is recorded.
+    pub fn put_in_spam(&self, id: &str) {
+        self.spammed.lock().unwrap().insert(id.into());
     }
 
     /// The next `get_message` waits until the hold is released.
@@ -3093,7 +3106,7 @@ impl Connector for FakeGmail {
     /// The acts the Mail tab and the Mail Inbox Run send, as the Gmail adapter declares them. The Lookups are not
     /// offered to the model.
     fn tools(&self) -> Vec<ConnectorTool> {
-        ["archive_message", "unarchive_message", "label_assistant"]
+        ["archive_message", "unarchive_message", "label_assistant", "report_spam", "unreport_spam"]
             .into_iter()
             .map(|name| ConnectorTool {
                 name: name.into(),
@@ -3113,7 +3126,7 @@ impl Connector for FakeGmail {
             "unarchive_message" => Some(true),
             _ => None,
         };
-        if in_inbox.is_some() || tool == "label_assistant" {
+        if in_inbox.is_some() || ["label_assistant", "report_spam", "unreport_spam"].contains(&tool) {
             let disclosures = self.disclosures.lock().unwrap().clone();
             let stored = disclosures.map_or(0, |d| d.all().map(|all| all.len()).unwrap_or(0));
             self.disclosures_at_call.lock().unwrap().push(stored);
@@ -3123,6 +3136,19 @@ impl Connector for FakeGmail {
         }
         if self.refusing.lock().unwrap().as_deref() == Some(tool) {
             return Err(ConnectorError(CONNECTOR_REFUSED.into()));
+        }
+        if tool == "report_spam" || tool == "unreport_spam" {
+            let asked: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
+            let id = asked["message_id"].as_str().unwrap_or_default().to_string();
+            let report = tool == "report_spam";
+            if report {
+                self.spammed.lock().unwrap().insert(id.clone());
+            } else {
+                // Gmail's Not spam puts the mail in the inbox.
+                self.spammed.lock().unwrap().remove(&id);
+                self.archived.lock().unwrap().remove(&id);
+            }
+            return Ok(serde_json::json!({ "id": id, "in_spam": report }).to_string());
         }
         if let Some(in_inbox) = in_inbox {
             let asked: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
@@ -3161,7 +3187,7 @@ impl Connector for FakeGmail {
                         .rev()
                         .map(|n| format!("n{n}"))
                         .chain((1..=self.total).map(|n| format!("m{n}")))
-                        .filter(|id| !archived.contains(id))
+                        .filter(|id| !archived.contains(id) && !self.spammed.lock().unwrap().contains(id))
                         .collect()
                 };
                 let total = inbox.len();
@@ -3197,8 +3223,10 @@ impl Connector for FakeGmail {
                     "body": "See you at 14:00",
                     "authentication_results": ["mx.google.com; dmarc=pass header.from=example.com"],
                     "truncated": true,
-                    "in_inbox": !self.archived.lock().unwrap().contains(id),
-                    "archived": self.archived.lock().unwrap().contains(id)
+                    "in_inbox": !self.archived.lock().unwrap().contains(id)
+                        && !self.spammed.lock().unwrap().contains(id),
+                    "archived": self.archived.lock().unwrap().contains(id),
+                    "in_spam": self.spammed.lock().unwrap().contains(id)
                 })
                 .to_string());
             }

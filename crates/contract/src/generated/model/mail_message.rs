@@ -22,6 +22,8 @@ pub struct MailMessage {
     pub in_inbox: bool,
     #[serde(rename = "archived")]
     pub archived: bool,
+    #[serde(rename = "inSpam")]
+    pub in_spam: bool,
 }
 impl MailMessage {
     pub fn validate(&self) -> Vec<String> {

@@ -115,7 +115,7 @@ export function ProposalLine({ row, assistant }: { row: MailRunRow; assistant: s
     <>
       {shown.map((p) => (
         <p key={p.act} className="m-0 text-sm text-ink">
-          <span className="hud-label">Proposal</span> {p.act === "ARCHIVE" ? "Archive" : "Keep"}
+          <span className="hud-label">Proposal</span> {p.act === "ARCHIVE" ? (row.spam ? "Archive or Report spam" : "Archive") : "Keep"}
           {p.reason && <span className="text-muted"> · {p.reason}</span>}
         </p>
       ))}
@@ -123,7 +123,7 @@ export function ProposalLine({ row, assistant }: { row: MailRunRow; assistant: s
   );
 }
 
-const CLOSED_LABEL = { ARCHIVED: "Archived", KEPT: "Kept", SKIPPED: "Skipped", APPLIED: "Applied", GONE: "Gone" } as const;
+const CLOSED_LABEL = { ARCHIVED: "Archived", KEPT: "Kept", SKIPPED: "Skipped", APPLIED: "Applied", SPAM: "Reported as spam", GONE: "Gone" } as const;
 
 const TASK_LABEL = { TASK: "Task", WAITING_FOR: "Waiting for" } as const;
 
@@ -140,6 +140,14 @@ function taskEdits(row: MailRunRow): TaskEdit[] {
   return row.proposals
     .filter((p): p is MailProposal & { act: "TASK" | "WAITING_FOR" } => p.act === "TASK" || p.act === "WAITING_FOR")
     .map((p) => ({ act: p.act, on: true, title: p.title ?? row.subject, due: p.due ?? "", reason: p.reason }));
+}
+
+/**
+ * Report spam is offered on an open, Kept, Skipped or reported row. An archived row does not offer it, as its Undo would
+ * put the mail in the inbox, and an applied one does not, as its Tasks stay (ADR 0078).
+ */
+export function offersReportSpam(closed: MailRunRow["closed"]): boolean {
+  return closed !== "ARCHIVED" && closed !== "APPLIED";
 }
 
 /** What a row offers to the keys of the view; each render of a row sets it again. */
@@ -180,6 +188,8 @@ function RunRow({
   const assistant = useAssistantName();
   const archived = row.closed === "ARCHIVED";
   const applied = row.closed === "APPLIED";
+  const reported = row.closed === "SPAM";
+  const settled = row.closed === "KEPT" || row.closed === "SKIPPED";
   const [undoing, setUndoing] = useState<"idle" | "busy" | "failed">("idle");
   const [undoProblem, setUndoProblem] = useState("");
   /** Undo all of an archived mail: the Task comes off once the unarchive, which asks its own Approval, went through. */
@@ -198,13 +208,13 @@ function RunRow({
       },
     );
   };
-  const acts = useMailActs(row.mailId, !archived, archived, onAct, (act) => {
+  const acts = useMailActs(row.mailId, !archived && !reported, archived, onAct, (act) => {
     onActed(row.mailId, act);
     if (act === "unarchive" && undoAfterUnarchive.current) {
       undoAfterUnarchive.current = false;
       undoTasks();
     }
-  });
+  }, reported, reported);
   // A denied or failed unarchive ends the wait: the Tasks stay.
   useEffect(() => {
     if (acts.state.kind === "done" || acts.state.kind === "failed") undoAfterUnarchive.current = false;
@@ -278,7 +288,7 @@ function RunRow({
         : undefined,
     keep: canKeep ? () => close("KEPT") : undefined,
     skip: open ? () => close("SKIPPED") : undefined,
-    undo: acts.unarchive, // the toast offers it before the report shows the row archived
+    undo: acts.inSpam ? acts.unspam : acts.unarchive, // the toast offers it before the report shows the row closed
   });
   return (
     <li
@@ -394,9 +404,13 @@ function RunRow({
           {undoProblem}
         </p>
       )}
-      {(open || archived || applied) && (
+      {(open || archived || applied || reported || settled) && (
         <div className="flex flex-wrap items-start gap-2">
-          <MailActsPanel acts={acts} hideArchive={canApply && hasArchive && acts.inInbox} />
+          <MailActsPanel
+            acts={acts}
+            hideArchive={settled || (canApply && hasArchive && acts.inInbox)}
+            reportSpam={offersReportSpam(row.closed)}
+          />
           {open && (
             <>
               {canKeep && (
@@ -460,7 +474,7 @@ export function MailRun({
   const [problem, setProblem] = useState("");
   const [said, setSaid] = useState("");
   const [focusId, setFocusId] = useState<string | undefined>(undefined);
-  const [toast, setToast] = useState<string | undefined>(undefined);
+  const [toast, setToast] = useState<{ id: string; act: MailAct } | undefined>(undefined);
   const wasRunning = useRef(false);
   const now = useRef(new Date());
   const latest = useRef({ actions, openId, onOpen });
@@ -557,14 +571,14 @@ export function MailRun({
 
   const acted = (id: string, act: MailAct) => {
     void read();
-    if (act === "archive") {
-      setToast(id);
+    if (act === "archive" || act === "spam") {
+      setToast({ id, act });
       moveFrom(id);
     } else setToast(undefined);
   };
 
   useEffect(() => {
-    if (actedInPane) setToast(actedInPane.act === "archive" ? actedInPane.id : undefined);
+    if (actedInPane) setToast(actedInPane.act === "archive" ? { id: actedInPane.id, act: "archive" } : undefined);
   }, [actedInPane]);
 
   useEffect(() => {
@@ -627,12 +641,12 @@ export function MailRun({
       </p>
       {toast && (
         <p role="status" className="m-0 flex items-center gap-3 px-3 pt-2 text-sm text-ink">
-          Archived.
+          {toast.act === "spam" ? "Reported as spam." : "Archived."}
           <button
             type="button"
             className="hud-button"
             onClick={() => {
-              keys.current.get(toast)?.undo?.(); // the row asks its Approval in place
+              keys.current.get(toast.id)?.undo?.(); // the row asks its Approval in place
               setToast(undefined);
             }}
           >

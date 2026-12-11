@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BackendRejected, type MailRunRow } from "../capture/port";
-import { ProposalLine, applyRefusal, outcomeNote, runRefusal, undoRefusal } from "./MailRun";
+import { ProposalLine, applyRefusal, offersReportSpam, outcomeNote, runRefusal, undoRefusal } from "./MailRun";
 
 const row = (over: Partial<MailRunRow>): MailRunRow => ({
   mailId: "m1",
@@ -45,6 +45,13 @@ describe("ProposalLine", () => {
     expect(html).not.toContain("Archive"); // the checkbox of the form is its Archive
     expect(html).not.toContain("Waiting for");
     expect(html).not.toContain("Pay");
+  });
+
+  it("offers Archive and Report spam as the Proposal of a flagged mail", () => {
+    const html = line({ spam: true, proposals: [{ act: "ARCHIVE", reason: "" }] });
+
+    expect(html).toContain("Archive or Report spam");
+    expect(line({ proposals: [{ act: "ARCHIVE", reason: "Booked." }] })).not.toContain("Report spam");
   });
 
   it("names the assistant on a mail that instructs it, and shows no Proposal", () => {
@@ -97,5 +104,21 @@ describe("undoRefusal", () => {
   it("tells the user to bring an archived Project back, and otherwise to try again", () => {
     expect(undoRefusal(new BackendRejected("mail-run-undo-archived", ""))).toContain("Bring the Project back");
     expect(undoRefusal(new BackendRejected("mail-run-undo-failed", ""))).toContain("Try again");
+  });
+});
+
+describe("offersReportSpam", () => {
+  it("is off for an archived and an applied row, whose Undo would open the row or leave the Tasks", () => {
+    expect(offersReportSpam("ARCHIVED")).toBe(false);
+    expect(offersReportSpam("APPLIED")).toBe(false);
+  });
+
+  it("is on for an open, kept, skipped and reported row", () => {
+    expect([undefined, "KEPT", "SKIPPED", "SPAM"].map((closed) => offersReportSpam(closed as MailRunRow["closed"]))).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
   });
 });

@@ -171,6 +171,8 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(propose_mail_act)
         .route(archive_mail)
         .route(unarchive_mail)
+        .route(report_spam)
+        .route(unreport_spam)
         .route(run_mail_inbox)
         .route(get_mail_run)
         .route(close_mail_run_row)
@@ -1516,6 +1518,18 @@ async fn unarchive_mail(cx: &Cx, JsonBody(body): JsonBody<MailActAnswer>) -> Res
     mail_act(cx, MailAct::Unarchive, body).await
 }
 
+/// Moves the mail to Spam, after an Approval that is never an Always (ADR 0078).
+#[route(POST "/mail/{id}/spam")]
+async fn report_spam(cx: &Cx, JsonBody(body): JsonBody<MailActAnswer>) -> Result<JsonResponse> {
+    mail_act(cx, MailAct::ReportSpam, body).await
+}
+
+/// Moves a mail in Spam back to the inbox, after an Approval: Undo and Not spam (ADR 0078).
+#[route(POST "/mail/{id}/unspam")]
+async fn unreport_spam(cx: &Cx, JsonBody(body): JsonBody<MailActAnswer>) -> Result<JsonResponse> {
+    mail_act(cx, MailAct::UnreportSpam, body).await
+}
+
 /// The first request has no choice; the second carries the user's answer. The backend decides what it offers each time.
 async fn mail_act(cx: &Cx, act: MailAct, body: MailActAnswer) -> Result<JsonResponse> {
     let id = path_param::<params::Id>(cx).to_string();
@@ -1539,6 +1553,11 @@ async fn mail_act(cx: &Cx, act: MailAct, body: MailActAnswer) -> Result<JsonResp
             Some("Gmail refused the change. Nothing was changed".into()),
         ),
         MailActOutcome::Unavailable => mail_unavailable(),
+        MailActOutcome::NotInSpam => problem(
+            StatusCode::CONFLICT,
+            "mail-not-in-spam",
+            Some("Nothing was changed: the mail is not in Spam".into()),
+        ),
     })
 }
 

@@ -50,6 +50,8 @@ pub mod delete_mail_draft_client;
 pub mod propose_mail_act_client;
 pub mod archive_mail_client;
 pub mod unarchive_mail_client;
+pub mod report_spam_client;
+pub mod unreport_spam_client;
 pub mod run_mail_inbox_client;
 pub mod get_mail_run_client;
 pub mod close_mail_run_row_client;
@@ -309,6 +311,10 @@ use super::endpoint::archive_mail;
 use archive_mail_client::ArchiveMailClient;
 use super::endpoint::unarchive_mail;
 use unarchive_mail_client::UnarchiveMailClient;
+use super::endpoint::report_spam;
+use report_spam_client::ReportSpamClient;
+use super::endpoint::unreport_spam;
+use unreport_spam_client::UnreportSpamClient;
 use super::endpoint::run_mail_inbox;
 use run_mail_inbox_client::RunMailInboxClient;
 use super::endpoint::get_mail_run;
@@ -754,6 +760,18 @@ impl<S: Serialization, T: Transportation> unarchive_mail::UnarchiveMail::Call fo
     async fn unarchive_mail(&self, id: String, body: MailActAnswer) -> Result<unarchive_mail::Response, WirespecError> {
         UnarchiveMailClient { serialization: &self.serialization, transportation: &self.transportation }
             .unarchive_mail(id, body).await
+    }
+}
+impl<S: Serialization, T: Transportation> report_spam::ReportSpam::Call for Client<S, T> {
+    async fn report_spam(&self, id: String, body: MailActAnswer) -> Result<report_spam::Response, WirespecError> {
+        ReportSpamClient { serialization: &self.serialization, transportation: &self.transportation }
+            .report_spam(id, body).await
+    }
+}
+impl<S: Serialization, T: Transportation> unreport_spam::UnreportSpam::Call for Client<S, T> {
+    async fn unreport_spam(&self, id: String, body: MailActAnswer) -> Result<unreport_spam::Response, WirespecError> {
+        UnreportSpamClient { serialization: &self.serialization, transportation: &self.transportation }
+            .unreport_spam(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> run_mail_inbox::RunMailInbox::Call for Client<S, T> {

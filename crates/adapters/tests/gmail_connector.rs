@@ -108,7 +108,7 @@ impl Stand {
 }
 
 #[tokio::test]
-async fn the_connector_offers_three_lookups_and_four_outward_acts_and_modify_labels_without_always() {
+async fn the_connector_offers_three_lookups_and_six_outward_acts_and_modify_labels_without_always() {
     let connector = gmail(Duration::from_secs(5)).await.connector;
     let tools = connector.tools();
 
@@ -123,7 +123,9 @@ async fn the_connector_offers_three_lookups_and_four_outward_acts_and_modify_lab
             "modify_labels",
             "archive_message",
             "unarchive_message",
-            "label_assistant"
+            "label_assistant",
+            "report_spam",
+            "unreport_spam"
         ]
     );
     for lookup in tools.iter().filter(|t| t.kind == ToolKind::Lookup) {
@@ -140,7 +142,7 @@ async fn the_connector_offers_three_lookups_and_four_outward_acts_and_modify_lab
 async fn the_model_is_offered_archive_and_unarchive_as_outward_acts_with_once_session_and_deny() {
     let tools = gmail(Duration::from_secs(5)).await.connector.tools();
 
-    for name in ["archive_message", "unarchive_message", "label_assistant"] {
+    for name in ["archive_message", "unarchive_message", "label_assistant", "report_spam", "unreport_spam"] {
         let tool = tools.iter().find(|t| t.name == name).unwrap();
         assert_eq!(tool.kind, ToolKind::OutwardAct, "{name}");
         assert_eq!(
@@ -229,6 +231,13 @@ async fn a_refusal_of_the_connector_or_of_gmail_says_nothing_was_changed_and_a_s
         )
         .mount(&gmail.google)
         .await;
+    Mock::given(method("GET"))
+        .and(path("/gmail/v1/users/me/messages/m-inbox"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "id": "m-inbox", "labelIds": ["INBOX"] })),
+        )
+        .mount(&gmail.google)
+        .await;
     Mock::given(method("POST"))
         .and(path("/gmail/v1/users/me/messages/m-down/modify"))
         .respond_with(ResponseTemplate::new(503))
@@ -240,11 +249,15 @@ async fn a_refusal_of_the_connector_or_of_gmail_says_nothing_was_changed_and_a_s
     let unknown = gmail.connector.call("archive_message", r#"{"message_id":"m-nope"}"#).await.unwrap_err();
     let down = gmail.connector.call("archive_message", r#"{"message_id":"m-down"}"#).await.unwrap_err();
 
+    let not_in_spam = gmail.connector.call("unreport_spam", r#"{"message_id":"m-inbox"}"#).await.unwrap_err();
     let bad_id = gmail.connector.call("archive_message", r#"{"message_id":"../m-1"}"#).await.unwrap_err();
     let no_tool = gmail.connector.call("delete_message", r#"{"message_id":"m-1"}"#).await.unwrap_err();
     let no_id = gmail.connector.call("archive_message", "{}").await.unwrap_err();
 
-    assert_eq!([&in_trash, &unknown, &bad_id, &no_tool].map(|e| e.0.as_str()), [CONNECTOR_REFUSED; 4]);
+    assert_eq!(
+        [&in_trash, &unknown, &bad_id, &no_tool, &not_in_spam].map(|e| e.0.as_str()),
+        [CONNECTOR_REFUSED; 5]
+    );
     // Not listed as a refusal, so the adapter does not claim that nothing was changed.
     assert_ne!(down.0, CONNECTOR_REFUSED);
     assert_ne!(no_id.0, CONNECTOR_REFUSED);

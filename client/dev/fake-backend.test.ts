@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { answerCalendars, createCalendarData } from "./fake-calendars";
-import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, mailDrafts, mailAct, proposeMailAct, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, mailDrafts, mailAct, runMailInbox, proposeMailAct, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -455,6 +455,36 @@ describe("mail", () => {
     expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m2", "m4"]);
     expect(store.disclosures).toHaveLength(3);
     expect(mailAct(store, "nope", "archive").status).toBe(424);
+  });
+  it("reports a mail as spam on an answer of ONCE only, for every mail, writes a Disclosure, keeps no grant, and Not spam moves it back", () => {
+    const store = createStore();
+    checkMail(store, "m2");
+    runMailInbox(store);
+
+    for (const id of ["m1", "m2", "m4"]) {
+      expect(mailAct(store, id, "spam").body).toMatchObject({ status: "APPROVAL_NEEDED", tool: "report_spam", offered: ["ONCE", "DENY"], alwaysWithheld: "NEVER" });
+    }
+    expect(mailAct(store, "m2", "spam", "ALWAYS")).toMatchObject({ status: 400, body: { code: "approval-choice-not-offered" } });
+    expect(mailAct(store, "m2", "spam", "DENY").body).toMatchObject({ status: "DENIED" });
+    expect(store.disclosures).toEqual([]);
+    expect(mailAct(store, "m2", "spam", "ONCE").body).toMatchObject({ status: "DONE" });
+
+    expect(store.disclosures[0]).toMatchObject({ tool: "report_spam", choice: "ONCE", sessionId: undefined });
+    expect(store.standing).toEqual([]);
+    expect(mailMessage("m2", store)).toMatchObject({ inInbox: false, archived: false, inSpam: true });
+    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).not.toContain("m2");
+    expect(mailList("in:spam", undefined, store).messages.map((m) => m.id)).toEqual(["m2", "m5"]);
+    expect(store.mailRun?.rows.find((r) => r.mailId === "m2")).toMatchObject({ closed: "SPAM" });
+    expect(store.mailRun?.open).toBe(3);
+
+    expect(mailAct(store, "m2", "unspam").body).toMatchObject({ status: "APPROVAL_NEEDED", tool: "unreport_spam", offered: ["ONCE", "DENY"] });
+    expect(mailAct(store, "m2", "unspam", "ONCE").body).toMatchObject({ status: "DONE" });
+    expect(mailMessage("m2", store)).toMatchObject({ inInbox: true, inSpam: false });
+    expect(store.mailRun?.rows.find((r) => r.mailId === "m2")?.closed).toBeUndefined();
+    const written = store.disclosures.length;
+    expect(mailAct(store, "m1", "unspam")).toMatchObject({ status: 409, body: { code: "mail-not-in-spam" } });
+    expect(mailAct(store, "m1", "unspam", "ONCE")).toMatchObject({ status: 409, body: { code: "mail-not-in-spam" } });
+    expect(store.disclosures).toHaveLength(written);
   });
   it("proposes one act for a mail, checks an unchecked mail first, and proposes nothing for a flagged mail", () => {
     const store = createStore();

@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::mail_assist::parse_verdict;
 use super::outbound::ButtonAct;
-use crate::port::inbound::{AlwaysWithheld, MailAct, MailActOutcome, MailActRequest, MailActs};
+use crate::port::inbound::{AlwaysWithheld, Mail, MailAct, MailActOutcome, MailActRequest, MailActs};
 use crate::port::outbound::{ApprovalStore, Clock, MailAssistStore, MailInboxRunStore, StoreError};
 use crate::service::{OutboundPort, kind};
 
@@ -19,13 +19,14 @@ fn is_mail_id(id: &str) -> bool {
     (1..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// Archive and Move to inbox in the Mail tab (ADR 0066). The service decides what each request offers, and sends
+/// Archive, Move to inbox, Report spam and Not spam (ADR 0066, ADR 0078). The service decides what each request offers, and sends
 /// through the OutboundPort, which writes the Disclosure first. It never calls a Connector itself.
 pub struct MailActService {
     outbound: Arc<OutboundPort>,
     approvals: Arc<dyn ApprovalStore>,
     assist: Arc<dyn MailAssistStore>,
     runs: Arc<dyn MailInboxRunStore>,
+    mail: Arc<dyn Mail>,
     clock: Arc<dyn Clock>,
     configured: bool,
 }
@@ -36,10 +37,11 @@ impl MailActService {
         approvals: Arc<dyn ApprovalStore>,
         assist: Arc<dyn MailAssistStore>,
         runs: Arc<dyn MailInboxRunStore>,
+        mail: Arc<dyn Mail>,
         clock: Arc<dyn Clock>,
         configured: bool,
     ) -> Self {
-        Self { outbound, approvals, assist, runs, clock, configured }
+        Self { outbound, approvals, assist, runs, mail, clock, configured }
     }
 
     /// Always only for a mail with a stored verdict that flags nothing and whose sender check did not fail. The model's
@@ -68,8 +70,18 @@ impl MailActs for MailActService {
         if !self.configured || !is_mail_id(mail_id) {
             return Ok(MailActOutcome::Unavailable);
         }
+        // Not spam asks only for a mail that is in Spam. A mail that cannot be read goes on: the Connector refuses it.
+        if act == MailAct::UnreportSpam
+            && matches!(self.mail.message(mail_id).await, Ok(Some(found)) if !found.in_spam)
+        {
+            return Ok(MailActOutcome::NotInSpam);
+        }
         let tool = act.tool();
-        let always_withheld = self.withheld(mail_id)?;
+        // Report spam and its undo never offer always, whatever the verdict says (ADR 0078).
+        let always_withheld = match act {
+            MailAct::ReportSpam | MailAct::UnreportSpam => Some(AlwaysWithheld::Never),
+            MailAct::Archive | MailAct::Unarchive => self.withheld(mail_id)?,
+        };
         let offered = match always_withheld {
             None => vec![ApprovalChoice::Once, ApprovalChoice::Always, ApprovalChoice::Deny],
             Some(_) => vec![ApprovalChoice::Once, ApprovalChoice::Deny],
@@ -83,11 +95,13 @@ impl MailActs for MailActService {
         };
         let new_always = choice == Some(ApprovalChoice::Always);
         let (approval, choice) = match choice {
+            // No grant is read when always is not offered: Report spam never has one.
+            None if !request.offered.contains(&ApprovalChoice::Always) => {
+                return Ok(MailActOutcome::ApprovalNeeded(request));
+            }
             None => match self.approvals.button_always(CONNECTOR, tool)? {
-                Some(standing) if request.offered.contains(&ApprovalChoice::Always) => {
-                    (standing.id, ApprovalChoice::Always)
-                }
-                _ => return Ok(MailActOutcome::ApprovalNeeded(request)),
+                Some(standing) => (standing.id, ApprovalChoice::Always),
+                None => return Ok(MailActOutcome::ApprovalNeeded(request)),
             },
             Some(choice) if !request.offered.contains(&choice) => return Ok(MailActOutcome::NotOffered),
             Some(ApprovalChoice::Deny) => return Ok(MailActOutcome::Denied(request)),
@@ -100,12 +114,17 @@ impl MailActs for MailActService {
         let outcome = match sent {
             ButtonAct::Sent => {
                 // The row of a Mail Inbox Run follows the act (ADR 0074): Archive closes it, Undo opens it again.
-                let closed = (act == MailAct::Archive).then_some(InboxRowClosed::Archived);
+                let closed = match act {
+                    MailAct::Archive => Some(InboxRowClosed::Archived),
+                    MailAct::ReportSpam => Some(InboxRowClosed::Spam),
+                    MailAct::Unarchive | MailAct::UnreportSpam => None,
+                };
                 // The act was sent: a row that cannot be marked must not turn it into an error.
                 let followed = self.runs.close(mail_id, closed, self.clock.now()).and_then(|_| {
-                    // The Undo of an Archive after Apply leaves the row applied: its Tasks are still there.
-                    let applied =
-                        act == MailAct::Unarchive && self.runs.acts()?.iter().any(|a| a.mail_id == mail_id);
+                    // The Undo of an Archive or of a report as spam after Apply leaves the row applied: its Tasks
+                    // are still there.
+                    let applied = matches!(act, MailAct::Unarchive | MailAct::UnreportSpam)
+                        && self.runs.acts()?.iter().any(|a| a.mail_id == mail_id);
                     applied
                         .then(|| self.runs.close(mail_id, Some(InboxRowClosed::Applied), self.clock.now()))
                         .transpose()

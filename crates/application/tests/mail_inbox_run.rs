@@ -911,3 +911,81 @@ async fn the_label_setting_stores_and_revokes_a_button_grant_for_the_one_tool() 
     assert!(!services.mail_inbox_runs.labelling().unwrap());
     assert!(services.approvals.standing_always().await.unwrap().is_empty());
 }
+
+/// ADR 0078: Report spam from the report moves the mail out of the inbox and closes its row as spam. The row stays with
+/// its Undo, the mail is not taken again, and Keep and Skip do not overwrite it.
+#[tokio::test]
+async fn a_mail_reported_as_spam_keeps_its_row_with_undo_and_is_not_taken_again() {
+    let fakes = Fakes::new().with_gmail_mails(3);
+    let services = services_with(&fakes, &[("mail_inbox_run.max_mails", "2")]).await;
+    run(&services).await;
+    assert_eq!(row_ids(&report(&services).await), ["m3", "m2"]);
+
+    services.mail_acts.act("m3", MailAct::ReportSpam, Some(ApprovalChoice::Once)).await.unwrap();
+
+    let shown = report(&services).await;
+    assert_eq!(row_ids(&shown), ["m3", "m2"]);
+    assert_eq!((shown.rows[0].closed_as, shown.open), (Some(InboxRowClosed::Spam), 1));
+    // Reading the report again does not turn the row into Gone.
+    assert_eq!(report(&services).await.rows[0].closed_as, Some(InboxRowClosed::Spam));
+    services.mail_inbox_runs.close("m3", InboxRowClosed::Kept).await.unwrap();
+    services.mail_inbox_runs.close("m3", InboxRowClosed::Skipped).await.unwrap();
+    assert_eq!(report(&services).await.rows[0].closed_as, Some(InboxRowClosed::Spam));
+    run(&services).await;
+    assert_eq!(taken_ids(&fakes).len(), 3, "m3 is not taken again; m1 was the only mail left");
+    assert_eq!(gmail_calls(&fakes, "report_spam"), 1);
+
+    services.mail_acts.act("m3", MailAct::UnreportSpam, Some(ApprovalChoice::Once)).await.unwrap();
+
+    let undone = report(&services).await;
+    assert_eq!(undone.rows.iter().find(|r| r.mail_id == "m3").unwrap().closed_as, None);
+}
+
+#[tokio::test]
+async fn a_report_spam_that_fails_or_is_denied_leaves_the_row_open() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    let services = services_with(&fakes, &[]).await;
+    run(&services).await;
+
+    services.mail_acts.act("m1", MailAct::ReportSpam, Some(ApprovalChoice::Deny)).await.unwrap();
+    fakes.gmail.as_ref().unwrap().fail("report_spam");
+    services.mail_acts.act("m1", MailAct::ReportSpam, Some(ApprovalChoice::Once)).await.unwrap();
+
+    let shown = report(&services).await;
+    assert_eq!((shown.rows[0].closed_as, shown.open), (None, 1));
+}
+
+/// The in-memory store follows the SQLite one: Spam replaces an archived row, as Archived replaces a spam row.
+#[tokio::test]
+async fn a_row_closed_as_spam_replaces_an_archived_row_and_the_other_way_round() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    let services = services_with(&fakes, &[]).await;
+    run(&services).await;
+    services.mail_acts.act("m1", MailAct::Archive, Some(ApprovalChoice::Once)).await.unwrap();
+
+    services.mail_inbox_runs.close("m1", InboxRowClosed::Spam).await.unwrap();
+    assert_eq!(report(&services).await.rows[0].closed_as, Some(InboxRowClosed::Spam));
+    services.mail_inbox_runs.close("m1", InboxRowClosed::Archived).await.unwrap();
+    assert_eq!(report(&services).await.rows[0].closed_as, Some(InboxRowClosed::Archived));
+}
+
+/// An applied row is not turned into a spam row (in the in-memory store as in the SQLite one), and a kept row that is
+/// reported and then undone is open again (ADR 0078).
+#[tokio::test]
+async fn a_row_closed_as_applied_stays_applied_and_a_kept_one_reported_as_spam_opens_again_with_undo() {
+    let fakes = Fakes::new().with_gmail_mails(2);
+    let services = services_with(&fakes, &[]).await;
+    run(&services).await;
+    services.mail_inbox_runs.close("m1", InboxRowClosed::Applied).await.unwrap();
+    services.mail_inbox_runs.close("m2", InboxRowClosed::Kept).await.unwrap();
+
+    services.mail_inbox_runs.close("m1", InboxRowClosed::Spam).await.unwrap();
+    services.mail_acts.act("m2", MailAct::ReportSpam, Some(ApprovalChoice::Once)).await.unwrap();
+
+    let shown = report(&services).await;
+    let closed = |id: &str| shown.rows.iter().find(|r| r.mail_id == id).unwrap().closed_as;
+    assert_eq!((closed("m1"), closed("m2")), (Some(InboxRowClosed::Applied), Some(InboxRowClosed::Spam)));
+    services.mail_acts.act("m2", MailAct::UnreportSpam, Some(ApprovalChoice::Once)).await.unwrap();
+    let undone = report(&services).await;
+    assert_eq!(undone.rows.iter().find(|r| r.mail_id == "m2").unwrap().closed_as, None);
+}

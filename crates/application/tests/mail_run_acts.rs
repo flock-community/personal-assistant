@@ -221,6 +221,24 @@ async fn undo_all_of_an_archived_mail_comes_after_the_unarchive_and_a_task_the_u
     assert_eq!((back.closed_as, back.applied.len()), (None, 0));
 }
 
+/// Not spam, like Undo of an Archive, leaves a row with Tasks applied: its Tasks are still there (ADR 0078).
+#[tokio::test]
+async fn not_spam_on_a_row_with_tasks_leaves_it_applied() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    fakes.model.proposal(Ok(task_proposal()));
+    let services = services_over(&fakes).await;
+    run(&services).await;
+    services.mail_run_acts.apply("m1", &[to_make(ProposedAct::Task, "Pay", None)]).await.unwrap();
+    services.mail_acts.act("m1", MailAct::Archive, Some(ApprovalChoice::Once)).await.unwrap();
+    services.mail_acts.act("m1", MailAct::ReportSpam, Some(ApprovalChoice::Once)).await.unwrap();
+    assert_eq!(row(&services, "m1").await.closed_as, Some(InboxRowClosed::Spam));
+
+    services.mail_acts.act("m1", MailAct::UnreportSpam, Some(ApprovalChoice::Once)).await.unwrap();
+
+    let back = row(&services, "m1").await;
+    assert_eq!((back.closed_as, back.applied.len()), (Some(InboxRowClosed::Applied), 1));
+}
+
 #[tokio::test]
 async fn apply_refuses_what_has_no_proposal_a_second_apply_and_a_blank_title_and_makes_no_task() {
     let fakes = Fakes::new().with_gmail_mails(2);

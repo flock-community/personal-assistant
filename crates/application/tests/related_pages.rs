@@ -40,6 +40,7 @@ fn mail(from: &str, subject: &str, body: &str) -> MailMessage {
         truncated: false,
         in_inbox: true,
         archived: false,
+        in_spam: false,
     }
 }
 

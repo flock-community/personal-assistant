@@ -884,6 +884,18 @@ export function httpTransport(): Transport {
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
+    async reportSpamMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
+      const response = await answered(() => api.reportSpam({ id: encodeURIComponent(id), body: { choice } }));
+      if (response.status === 200) return withoutNulls(response.body) as MailActOutcome;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async unreportSpamMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
+      const response = await answered(() => api.unreportSpam({ id: encodeURIComponent(id), body: { choice } }));
+      if (response.status === 200) return withoutNulls(response.body) as MailActOutcome;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
     async runMailInbox(): Promise<MailRunReport> {
       const response = await answered(() => api.runMailInbox());
       if (response.status === 202) return withoutNulls(response.body) as MailRunReport;
