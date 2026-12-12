@@ -1114,6 +1114,14 @@ body {
     opacity: 1;
   }
 
+  .drawer .session-settle:has(+ .session-close) {
+    right: 2.75rem;
+  }
+
+  .drawer .session-item:has(+ .session-settle + .session-close) {
+    padding-right: 5.5rem;
+  }
+
   .session-list {
     min-height: 0;
     flex-shrink: 1;
@@ -1287,6 +1295,15 @@ body {
     padding-right: 2.25rem;
   }
 
+  /* The current row has both: the settle button sits left of the close button. */
+  .session-item:has(+ .session-settle + .session-close) {
+    padding-right: 4.25rem;
+  }
+
+  .session-settle:has(+ .session-close) {
+    right: 2.25rem;
+  }
+
 
   .session-meta {
     flex: none;
@@ -1379,6 +1396,14 @@ body {
 
     .session-item:has(+ .session-close) {
       padding-right: 2.75rem;
+    }
+
+    .session-item:has(+ .session-settle + .session-close) {
+      padding-right: 5.5rem;
+    }
+
+    .session-settle:has(+ .session-close) {
+      right: 2.75rem;
     }
 
     .session-settle {
