@@ -130,6 +130,27 @@ test("a settled Session moves into the Settled group, which remembers whether it
   await expect(sessions.getByRole("button", { name: /^Fix the shed door/ })).toBeVisible();
 });
 
+test("the Session on screen settles too, and stays on screen in the Settled group", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const sessions = page.getByRole("navigation", { name: "Sessions" });
+
+  // A new Session nothing has been said in has nothing to settle.
+  await expect(sessions.locator('li[aria-current="true"]').getByRole("button", { name: /^Move to Settled/ })).toHaveCount(0);
+
+  const title = `Renew the passport ${Date.now()}`;
+  await send(page, title);
+  await expect(page.getByText("Stored.")).toHaveCount(1);
+  const current = sessions.locator('li[aria-current="true"]');
+  await expect(current).toContainText(title);
+  await current.getByRole("button", { name: `Move to Settled: ${title}`, exact: true }).click();
+
+  await expect(sessions.getByRole("button", { name: /^Settled/ })).toBeVisible();
+  await expect(current).toContainText(title);
+  await expect(current.getByRole("button", { name: `Move out of Settled: ${title}`, exact: true })).toBeVisible();
+  await expect(current.getByRole("button", { name: "Close session" })).toBeVisible();
+});
+
 test("a settle offers Undo, as a close does, which puts the Session back in the list", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");

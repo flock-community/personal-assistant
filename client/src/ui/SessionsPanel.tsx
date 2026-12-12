@@ -160,7 +160,7 @@ export function SessionsPanel({
   onOpenPalette: () => void;
   /** Absent while the session cannot be closed: nothing sent yet, or captures still pending. */
   onCloseSession?: () => void;
-  /** Moves a Session that is not on screen into the Settled group, or back out of it. */
+  /** Moves a Session into the Settled group, or back out of it. */
   onSettleSession: (sessionId: SessionId, settled: boolean) => void;
   onToggleMail: () => void;
   mailOpen: boolean;
@@ -217,7 +217,7 @@ export function SessionsPanel({
   );
   const settledHidden = settledOpen ? settled.length - settledShown.length : 0;
 
-  function row({ sessionId, label, current, openedAt, settled }: SessionListItem, keys?: string) {
+  function row({ sessionId, label, current, openedAt, settled, fresh }: SessionListItem, keys?: string) {
     const replying = sessionId !== undefined && sessionId === replyingSession;
     const waiting = sessionId !== undefined && waitingSessions.has(sessionId);
     const state = (
@@ -229,6 +229,21 @@ export function SessionsPanel({
       />
     );
     const hint = keys && <Hint keys={keysLabel(keys)} />;
+    // Any listed Session settles, the one on screen too; not while it replies or waits on an Approval, which keeps it active.
+    const settle = sessionId && !fresh && !replying && !waiting && (
+      <button
+        type="button"
+        onClick={() => onSettleSession(sessionId, !settled)}
+        aria-label={`${settled ? "Move out of Settled" : "Move to Settled"}: ${label}`}
+        title={settled ? "Move out of Settled" : "Move to Settled"}
+        className={`session-close session-settle${settled ? " text-accent" : ""}`}
+      >
+        <Icon name="check" />
+        <span aria-hidden="true" className="session-action-label">
+          {settled ? "Unsettle" : "Settle"}
+        </span>
+      </button>
+    );
     return current || !sessionId ? (
       <li key={sessionId ?? "new"} aria-current="true" data-behind={chatShown ? undefined : ""} className="relative">
         <button type="button" aria-keyshortcuts={keys && desktop ? ariaKeys(keys) : undefined} onClick={onShowSession} className="session-item w-full">
@@ -236,6 +251,7 @@ export function SessionsPanel({
           {state}
           {hint}
         </button>
+        {settle}
         <button
           type="button"
           aria-label="Close session"
@@ -269,20 +285,7 @@ export function SessionsPanel({
           {state}
           {hint}
         </button>
-        {!replying && !waiting && (
-          <button
-            type="button"
-            onClick={() => onSettleSession(sessionId, !settled)}
-            aria-label={`${settled ? "Move out of Settled" : "Move to Settled"}: ${label}`}
-            title={settled ? "Move out of Settled" : "Move to Settled"}
-            className={`session-close session-settle${settled ? " text-accent" : ""}`}
-          >
-            <Icon name="check" />
-            <span aria-hidden="true" className="session-action-label">
-              {settled ? "Unsettle" : "Settle"}
-            </span>
-          </button>
-        )}
+        {settle}
       </li>
     );
   }
