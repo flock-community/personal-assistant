@@ -34,6 +34,10 @@ pdf-extract.workspace = true
 zip.workspace = true
 rust-stemmers.workspace = true
 
+[features]
+# ADR 0030: the packaged AppImage links OpenSSL statically, so it does not depend on the host's libcrypto.
+vendored-openssl = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
+
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework.workspace = true
 

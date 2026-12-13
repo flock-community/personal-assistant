@@ -167,7 +167,7 @@ PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_M
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
 .PHONY: generate-rust wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
-        desktop desktop-install desktop-dev desktop-client desktop-update desktop-appimage desktop-latest-json tauri-cli stack
+        desktop desktop-install desktop-dev desktop-client desktop-update desktop-appimage desktop-appimage-smoke desktop-latest-json tauri-cli stack
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -651,22 +651,28 @@ desktop-install: desktop ## Linux: build the desktop app and add it to the appli
 # it. The key pair is made once, with `cargo tauri signer generate -w ~/.tauri/personal-assistant.key`: the public key
 # goes into plugins.updater.pubkey in tauri.appimage.conf.json, the private key and its password into the GitHub secrets
 # TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD.
+#
+# The backend links OpenSSL statically (pa-adapters' vendored-openssl), so the AppImage does not depend on the host's
+# libcrypto (ADR 0030). Only this build: on macOS SQLCipher uses CommonCrypto, and make check keeps the system's.
 APPIMAGE_CONFIG := $(DESKTOP)/tauri.appimage.conf.json
 APPIMAGE_BUNDLE := $(DESKTOP)/target/appimage/release/bundle/appimage
 APPIMAGE_RELEASE := $(DESKTOP)/target/appimage/release-files
 
 desktop-appimage: desktop-client tauri-cli ## Linux: build the packaged app, an AppImage that needs no checkout
-	@if [ -n "$$TAURI_SIGNING_PRIVATE_KEY" ] && grep -q REPLACE-WITH-THE-UPDATER-PUBLIC-KEY $(APPIMAGE_CONFIG); then \
+	@if [ -n "$${TAURI_SIGNING_PRIVATE_KEY:-}" ] && grep -q REPLACE-WITH-THE-UPDATER-PUBLIC-KEY $(APPIMAGE_CONFIG); then \
 	  echo "desktop-appimage: put the updater's public key in plugins.updater.pubkey of $(APPIMAGE_CONFIG) first"; \
 	  exit 1; \
 	fi
-	cargo build --release --bin personal-assistant --bin connector-gmail
+	cargo build --release --features pa-adapters/vendored-openssl --bin personal-assistant --bin connector-gmail
 	mkdir -p $(DESKTOP)/binaries
 	triple="$$(rustc -vV | sed -n 's/host: //p')"; \
 	for bin in personal-assistant connector-gmail; do cp target/release/$$bin $(DESKTOP)/binaries/$$bin-$$triple; done
 	cd $(DESKTOP) && CARGO_TARGET_DIR=$(CURDIR)/$(DESKTOP)/target/appimage \
 	  cargo tauri build --bundles appimage --config tauri.appimage.conf.json \
 	  $(if $(VERSION),--config '{"version":"$(VERSION:v%=%)"}') $(if $(TAURI_SIGNING_PRIVATE_KEY),,--no-sign)
+
+desktop-appimage-smoke: ## Linux: after desktop-appimage, check that the AppImage's backend runs on this machine
+	scripts/appimage-smoke.sh "$$(ls -t $(APPIMAGE_BUNDLE)/*.AppImage | head -1)"
 
 desktop-latest-json: ## Linux: after desktop-appimage, the signed AppImage and latest.json for a release; NOTES=notes.md
 	python3 scripts/release.py latest-json $(APPIMAGE_CONFIG) $(APPIMAGE_BUNDLE) $(APPIMAGE_RELEASE) $(NOTES)

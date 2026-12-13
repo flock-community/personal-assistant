@@ -1,6 +1,7 @@
 name: release
 
-# A release is a tag that this workflow makes from the conventional commits on main (ADR 0079).
+# A release is a tag that this workflow makes from the conventional commits on main (ADR 0079), with the Linux AppImage
+# built on Ubuntu 22.04, for older glibc, and smoke-tested before the tag is pushed (PER-212).
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -20,7 +21,7 @@ env:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,6 +39,10 @@ jobs:
           components: rustfmt, clippy
       - if: steps.plan.outputs.version != ''
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+            desktop/src-tauri -> target/appimage
       - if: steps.plan.outputs.version != ''
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -49,25 +54,41 @@ jobs:
       - if: steps.plan.outputs.version != ''
         working-directory: client
         run: npm ci && npm run check
+      - if: steps.plan.outputs.version != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2 file
+      # Signed, with latest.json (ADR 0082), once the updater's key is in the secrets and its public key in
+      # tauri.appimage.conf.json. ponytail: until then the release carries the unsigned AppImage alone, which installed
+      # apps don't update to.
+      - name: Build the AppImage
+        if: steps.plan.outputs.version != ''
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          FILES: desktop/src-tauri/target/appimage/release-files
+        run: |
+          make desktop-appimage VERSION="$VERSION"
+          make desktop-appimage-smoke
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            make desktop-latest-json NOTES="$RUNNER_TEMP/notes.md"
+          else
+            mkdir -p "$FILES"
+            cp desktop/src-tauri/target/appimage/release/bundle/appimage/*.AppImage "$FILES/personal-assistant_${VERSION}_amd64.AppImage"
+          fi
+      # Only after the AppImage built: a tag without one would leave that release without it, as the next run finds no
+      # new commits. latest.json goes last, so it never names a file not yet uploaded.
       - name: Tag and release
         if: steps.plan.outputs.version != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ steps.plan.outputs.version }}
+        working-directory: desktop/src-tauri/target/appimage/release-files
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           { echo "$TAG"; echo; cat "$RUNNER_TEMP/notes.md"; } | git tag -a --cleanup=verbatim "$TAG" -F -
           git push origin "$TAG"
-          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
-      # The packaged app's AppImage, its signature and latest.json (ADR 0082), once a step before this one has run
-      # `make desktop-appimage desktop-latest-json`. latest.json goes last, so it never names a file not yet uploaded.
-      - name: Upload the packaged app
-        if: steps.plan.outputs.version != '' && hashFiles('desktop/src-tauri/target/appimage/release-files/latest.json') != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: v${{ steps.plan.outputs.version }}
-        working-directory: desktop/src-tauri/target/appimage/release-files
-        run: |
-          gh release upload "$TAG" *.AppImage *.AppImage.sig
-          gh release upload "$TAG" latest.json
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" *.AppImage*
+          if [ -f latest.json ]; then gh release upload "$TAG" latest.json; fi
