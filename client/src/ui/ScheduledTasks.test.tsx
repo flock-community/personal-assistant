@@ -58,33 +58,39 @@ function rounds(patch: Partial<FeatureView> = {}): FeatureView {
           { value: "mail", label: "On a new mail" },
         ],
       }),
-      field("task.at", "At", "TEXT", { value: "" }),
-      field("task.query", "Mail query", "TEXT", { value: "" }),
+      field("task.at", "At", "TEXT", { value: "", shownWhen: { key: "task.trigger", values: ["once", "weekly"] } }),
+      field("task.query", "Mail query", "TEXT", { value: "", shownWhen: { key: "task.trigger", values: ["mail"] } }),
       field("task.wait_for_idle", "Wait until you are idle", "SWITCH", { value: "true" }),
       field("task.scope", "May read", "MULTI", { options: [{ value: "gmail", label: "Gmail", note: "The inbox." }] }),
-      field("task:1", "One thing off the list", "TEXT", {
-        value: "As a private, personal assistant, pick one thing.",
+      field("task-on:1", "On", "SWITCH", {
+        value: "false",
         note: "Every day · off · waits until you are idle",
+        section: "One thing off the list · built-in task",
       }),
-      field("task-on:1", "On", "SWITCH", { value: "false" }),
-      field("task:7", "Every morning, list the three things on my calendar t…", "TEXT", {
-        value: DAILY,
+      field("task:1", "What it does", "LONG_TEXT", {
+        value: "As a private, personal assistant, pick one thing.",
+        section: "One thing off the list · built-in task",
+      }),
+      field("task-on:7", "On", "SWITCH", {
+        value: "true",
         note: "Every day · next Mon 14 Dec 07:30 · last run: failed",
+        section: "Every morning, list the three things on my calendar t…",
       }),
-      field("task-on:7", "On", "SWITCH", { value: "true" }),
-      field("task:8", "When the school mails…", "TEXT", {
-        value: "When the school mails, tell me.",
+      field("task:7", "What it does", "LONG_TEXT", { value: DAILY, section: "Every morning, list the three things on my calendar t…" }),
+      field("task-on:8", "On", "SWITCH", {
+        value: "true",
         note: 'On a new mail for "from:school.nl" · looks next Mon 14 Dec 01:15 · reads Gmail',
+        section: "When the school mails…",
       }),
-      field("task-on:8", "On", "SWITCH", { value: "true" }),
+      field("task:8", "What it does", "LONG_TEXT", { value: "When the school mails, tell me.", section: "When the school mails…" }),
     ],
     actions: [
-      action("run", "Run a Round now", { note: "Runs one now." }),
-      action("run-task", "Run now: One thing off the list", { argument: "1", note: "Runs it now, also outside its time." }),
-      action("run-task", "Run now: Every morning…", { argument: "7", note: "Runs it now, also outside its time." }),
-      action("delete-task", "Delete: Every morning…", { argument: "7", confirm: "Delete this task and its runs?" }),
-      action("run-task", "Run now: When the school mails…", { argument: "8", note: "Runs it now, also outside its time." }),
-      action("delete-task", "Delete: When the school mails…", { argument: "8", confirm: "Delete this task and its runs?" }),
+      action("run", "Run a Round now", { note: "Runs one now.", section: "Latest developments · built-in task" }),
+      action("run-task", "Run now", { argument: "1" }),
+      action("run-task", "Run now", { argument: "7" }),
+      action("delete-task", "Delete", { argument: "7", confirm: 'Delete "Every morning…" and its runs?' }),
+      action("run-task", "Run now", { argument: "8" }),
+      action("delete-task", "Delete", { argument: "8", confirm: 'Delete "When the school mails…" and its runs?' }),
     ],
     ...patch,
   };
@@ -113,13 +119,13 @@ describe("the tasks of Scheduled tasks", () => {
       "rounds.interval_minutes",
       "rounds.idle_minutes",
     ]);
-    expect(model.quiet.map((each) => each.key)).toEqual(["rounds.quiet_start", "rounds.quiet_end"]);
-    expect(model.runNote).toBe("Runs it now, also outside its time.");
+    expect(model.quiet.fields.map((each) => each.key)).toEqual(["rounds.quiet_start", "rounds.quiet_end"]);
+    expect(model.round.title).toBe("Latest developments");
   });
 
   it("are created with only the values their trigger uses, a time as the backend reads it", () => {
     expect(
-      newTaskInputs({ prompt: "Bins", trigger: "weekly", at: "2026-12-20T19:00", query: "x", waitForIdle: true, scope: [] }),
+      newTaskInputs(rounds().fields, { prompt: "Bins", trigger: "weekly", at: "2026-12-20T19:00", query: "x", waitForIdle: true, scope: [] }),
     ).toEqual([
       { key: "task.prompt", value: "Bins" },
       { key: "task.trigger", value: "weekly" },
@@ -128,7 +134,7 @@ describe("the tasks of Scheduled tasks", () => {
       { key: "task.scope", values: [] },
     ]);
     expect(
-      newTaskInputs({ prompt: "School", trigger: "mail", at: "2026-12-20T19:00", query: "from:school.nl", waitForIdle: false, scope: ["gmail"] }),
+      newTaskInputs(rounds().fields, { prompt: "School", trigger: "mail", at: "2026-12-20T19:00", query: "from:school.nl", waitForIdle: false, scope: ["gmail"] }),
     ).toEqual([
       { key: "task.prompt", value: "School" },
       { key: "task.trigger", value: "mail" },
@@ -140,7 +146,7 @@ describe("the tasks of Scheduled tasks", () => {
 
   it("find the task just created", () => {
     const before = rounds();
-    const after = rounds({ fields: [...before.fields, field("task:9", "Bins", "TEXT", { value: "Bins" })] });
+    const after = rounds({ fields: [...before.fields, field("task-on:9", "On", "SWITCH", { value: "true" })] });
     expect(added(before, after)).toEqual(["9"]);
     expect(titleOf("  First line \n second")).toBe("First line");
   });
@@ -150,14 +156,14 @@ describe("the tasks of Scheduled tasks", () => {
 
     expect(html).toContain("Your tasks <span class=\"tasks-count\">(2)</span>");
     expect(html).toContain('role="switch" aria-label="Every morning, list the three things on my calendar today."');
-    expect(html).toContain('aria-label="Run now: Every morning…" title="Run now"');
-    expect(html).toContain('aria-label="Delete: When the school mails…" title="Delete"');
+    expect(html).toContain('aria-label="Run now: Every morning, list the three things on my calendar today." title="Run now"');
+    expect(html).toContain('aria-label="Delete: When the school mails, tell me." title="Delete"');
     expect(html).not.toContain('aria-label="Delete: One thing off the list"');
     expect(html).toContain("Last run failed");
     expect(html).toContain("Reads Gmail");
     expect(html).toContain('aria-label="Run a Round now"');
     expect(html).toContain("Latest developments");
-    expect(html.match(/Runs it now, also outside its time\./g)).toHaveLength(1);
+    expect(html.match(/Run now runs a task at once/g)).toHaveLength(1);
     expect(html).not.toContain("Skip weekends.</button>");
   });
 
@@ -165,7 +171,7 @@ describe("the tasks of Scheduled tasks", () => {
     const view = rounds();
     const html = renderToStaticMarkup(
       <ScheduledTasks
-        view={{ ...view, fields: view.fields.filter((each) => !["task:7", "task:8"].includes(each.key)) }}
+        view={{ ...view, fields: view.fields.filter((each) => !["task-on:7", "task-on:8"].includes(each.key)) }}
         disabled={false}
         onSave={never}
         onAction={never}

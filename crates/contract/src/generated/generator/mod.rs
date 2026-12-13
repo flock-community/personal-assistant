@@ -125,6 +125,7 @@ pub mod sync_token_generator;
 pub mod feature_reach_generator;
 pub mod feature_media_generator;
 pub mod feature_field_option_generator;
+pub mod feature_field_condition_generator;
 pub mod feature_field_generator;
 pub mod feature_action_generator;
 pub mod feature_view_generator;

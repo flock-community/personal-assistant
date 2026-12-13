@@ -54,11 +54,12 @@ export function statusLine(view: FeatureView): string | undefined {
     : view.status;
 }
 
-/** A field the settings form edits and saves; a secret has its own buttons and a fixed value none. */
+/** A field the settings form edits and saves; a secret has its own buttons and a fixed value or prose none. */
 export function editable(field: FeatureField): boolean {
   return (
     field.kind !== "SECRET" &&
     field.kind !== "FIXED" &&
+    field.kind !== "PROSE" &&
     field.locked === undefined
   );
 }
@@ -74,6 +75,22 @@ export function shownValue(field: FeatureField, draft: Draft): string {
 export function shownValues(field: FeatureField, draft: Draft): string[] {
   const changed = draft[field.key];
   return Array.isArray(changed) ? changed : field.values;
+}
+
+/** The headings of the parts of a Feature's settings, in order; undefined is the part without one. */
+export function sections(view: FeatureView): (string | undefined)[] {
+  const headings = [
+    ...view.fields.map((field) => field.section),
+    ...view.actions.filter((action) => action.place === "SETTINGS").map((action) => action.section),
+  ];
+  return headings.length === 0 ? [undefined] : [...new Set(headings)];
+}
+
+/** Whether the field applies to the values the form holds now. */
+export function applies(field: FeatureField, fields: FeatureField[], draft: Draft): boolean {
+  const when = field.shownWhen;
+  const other = when && fields.find((candidate) => candidate.key === when.key);
+  return !when || (other !== undefined && when.values.includes(shownValue(other, draft)));
 }
 
 /** Why a value cannot be saved, or undefined when it can. */

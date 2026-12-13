@@ -153,12 +153,16 @@ pub enum FieldKind {
     /// Any of `options`; `values` may also hold values the options no longer list, which a save keeps.
     Multi,
     Text,
+    /// A text of several lines, such as a prompt.
+    LongText,
     /// A path on this machine, checked when saved.
     Path,
     /// Write-only: the value never comes back, only whether one is set and from where.
     Secret(Option<SecretSource>),
     /// Shown, not changed here.
     Fixed,
+    /// Shown as prose under its label, not changed here.
+    Prose,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -200,6 +204,10 @@ pub struct Field {
     pub note: Option<String>,
     /// Why it cannot be changed now; None when it can.
     pub locked: Option<String>,
+    /// The heading of the part of the settings it is in, saved on its own; None for the one part without a heading.
+    pub section: Option<String>,
+    /// Shown only while the field under the key, in the same section, holds one of the values.
+    pub shown_when: Option<(String, Vec<String>)>,
 }
 
 impl Field {
@@ -213,6 +221,8 @@ impl Field {
             options: Vec::new(),
             note: None,
             locked: None,
+            section: None,
+            shown_when: None,
         }
     }
 
@@ -240,6 +250,16 @@ impl Field {
         self.locked = why;
         self
     }
+
+    pub fn section(mut self, section: impl Into<String>) -> Self {
+        self.section = Some(section.into());
+        self
+    }
+
+    pub fn shown_when(mut self, key: &str, values: &[&str]) -> Self {
+        self.shown_when = Some((key.into(), values.iter().map(|value| value.to_string()).collect()));
+        self
+    }
 }
 
 /// Where the client offers an action: with the settings, or under Remove on the Privacy tab.
@@ -263,6 +283,8 @@ pub struct Action {
     pub enabled: bool,
     /// The question the client asks before it runs the action; None runs it at once.
     pub confirm: Option<String>,
+    /// The heading of the part of the settings it is offered in, as `Field::section`.
+    pub section: Option<String>,
 }
 
 impl Action {
@@ -276,6 +298,7 @@ impl Action {
             primary: false,
             enabled: true,
             confirm: None,
+            section: None,
         }
     }
 
@@ -301,6 +324,11 @@ impl Action {
 
     pub fn confirm(mut self, question: impl Into<String>) -> Self {
         self.confirm = Some(question.into());
+        self
+    }
+
+    pub fn section(mut self, section: impl Into<String>) -> Self {
+        self.section = Some(section.into());
         self
     }
 }

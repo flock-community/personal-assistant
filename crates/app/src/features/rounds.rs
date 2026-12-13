@@ -21,6 +21,10 @@ const SWITCH: &str = "task-on:";
 
 pub const ID: &str = "rounds";
 
+const QUIET: &str = "Quiet hours";
+const DEVELOPMENTS: &str = "Latest developments · built-in task";
+const NEW_TASK: &str = "New task";
+
 pub struct RoundsFeature {
     settings: HarnessFeature,
     rounds: Arc<dyn Rounds>,
@@ -138,19 +142,22 @@ const TRIGGERS: [(&str, &str); 6] = [
 
 /// The form for a new task. It starts empty each time: a save that holds a prompt creates the task.
 fn task_form() -> Vec<Field> {
+    let at = ["once", "hourly", "daily", "weekly"];
     vec![
-        Field::new("task.prompt", "New task", FieldKind::Text)
+        Field::new("task.prompt", "What it does", FieldKind::LongText)
             .value("")
-            .note("What the task does, in your words, such as: Remind me to call the garage."),
+            .note("In your words, such as: Remind me to call the garage."),
         Field::new("task.trigger", "Runs", FieldKind::Choice)
             .value("once")
             .options(TRIGGERS.iter().map(|(value, label)| FieldOption::new(*value, *label)).collect()),
         Field::new("task.at", "At", FieldKind::Text)
             .value("")
-            .note("Your time, as 2026-12-17 09:00. A repeating task without one runs first now."),
+            .note("Your time, as 2026-12-17 09:00. A repeating task without one runs first now.")
+            .shown_when("task.trigger", &at),
         Field::new("task.query", "Mail query", FieldKind::Text)
             .value("")
-            .note("For On a new mail: the Gmail query, such as from:school.nl."),
+            .note("The Gmail query, such as from:school.nl.")
+            .shown_when("task.trigger", &["mail"]),
         Field::new("task.wait_for_idle", "Wait until you are idle", FieldKind::Switch).value("true"),
         Field::new("task.scope", "May read", FieldKind::Multi).options(vec![
             FieldOption::new(GMAIL, "Gmail").note(
@@ -158,6 +165,9 @@ fn task_form() -> Vec<Field> {
             ),
         ]),
     ]
+    .into_iter()
+    .map(|field| field.section(NEW_TASK))
+    .collect()
 }
 
 fn invalid(key: &str, reason: &str) -> Refusal {
@@ -229,6 +239,10 @@ impl Feature for RoundsFeature {
                 state.status = Some("No Round yet.".into());
             }
         }
+        for field in &mut detail.fields {
+            field.section =
+                Some(if field.key.starts_with("rounds.quiet_") { QUIET } else { DEVELOPMENTS }.into());
+        }
         if let Some(brief) = &status.brief {
             let note = if status.brief_current {
                 "The assistant reads this in your next conversation."
@@ -236,41 +250,62 @@ impl Feature for RoundsFeature {
                 "Written on an earlier day: the assistant no longer reads it."
             };
             detail.fields.push(
-                Field::new("brief", "Latest brief", FieldKind::Fixed).value(brief.text.clone()).note(note),
+                Field::new("brief", "Latest brief", FieldKind::Prose)
+                    .value(brief.text.clone())
+                    .note(note)
+                    .section(DEVELOPMENTS),
             );
         }
         detail.actions.insert(
             0,
             Action::new("run", "Run a Round now", ActionPlace::Settings)
-                .note("Runs one now, also while Rounds are off or in the quiet hours. It still gives way to a reply."),
+                .note("Runs one now, also while Rounds are off or in the quiet hours. It still gives way to a reply.")
+                .section(DEVELOPMENTS),
         );
         detail.fields.extend(task_form());
+        let mut sections = vec![QUIET.to_string(), DEVELOPMENTS.into(), NEW_TASK.into()];
         for status in self.rounds.tasks().await? {
             let id = status.task.id.to_string();
-            let name = status.task.title();
+            let mut name = status.task.title();
+            if status.task.id == OFF_THE_LIST {
+                name.push_str(" · built-in task");
+            }
+            // A section is saved on its own, so two tasks that start alike each keep theirs.
+            let title = name.clone();
+            for n in 2.. {
+                if !sections.contains(&name) {
+                    break;
+                }
+                name = format!("{title} ({n})");
+            }
+            sections.push(name.clone());
             let mut line = status.line;
             if let Some(last) = &status.last {
                 line.push_str(&format!(" · last run: {}", last.outcome.name()));
             }
             detail.fields.push(
-                Field::new(&format!("{PROMPT}{id}"), &name, FieldKind::Text)
-                    .value(&status.task.prompt)
-                    .note(line),
+                Field::new(&format!("{SWITCH}{id}"), "On", FieldKind::Switch)
+                    .value(status.task.enabled.to_string())
+                    .note(line)
+                    .section(&name),
             );
             detail.fields.push(
-                Field::new(&format!("{SWITCH}{id}"), "On", FieldKind::Switch)
-                    .value(status.task.enabled.to_string()),
+                Field::new(&format!("{PROMPT}{id}"), "What it does", FieldKind::LongText)
+                    .value(&status.task.prompt)
+                    .section(&name),
             );
-            detail.actions.push(
-                Action::new("run-task", format!("Run now: {name}"), ActionPlace::Settings)
-                    .argument(&id)
-                    .note("Runs it now, also outside its time, in the quiet hours or while you write. It still gives way to a reply."),
-            );
+            detail
+                .actions
+                .push(Action::new("run-task", "Run now", ActionPlace::Settings).argument(&id).section(&name));
             if status.task.id != OFF_THE_LIST {
                 detail.actions.push(
-                    Action::new("delete-task", format!("Delete: {name}"), ActionPlace::Settings)
+                    Action::new("delete-task", "Delete", ActionPlace::Settings)
                         .argument(&id)
-                        .confirm("Delete this task and its runs? The conversations it wrote stay."),
+                        .confirm(format!(
+                            "Delete \"{}\" and its runs? The conversations it wrote stay.",
+                            status.task.title()
+                        ))
+                        .section(&name),
                 );
             }
         }

@@ -153,6 +153,7 @@ fn field(field: &Field) -> Value {
         FieldKind::Choice => ("CHOICE", None, None, None, None),
         FieldKind::Multi => ("MULTI", None, None, None, None),
         FieldKind::Text => ("TEXT", None, None, None, None),
+        FieldKind::LongText => ("LONG_TEXT", None, None, None, None),
         FieldKind::Path => ("PATH", None, None, None, None),
         FieldKind::Secret(source) => (
             "SECRET",
@@ -165,6 +166,7 @@ fn field(field: &Field) -> Value {
             }),
         ),
         FieldKind::Fixed => ("FIXED", None, None, None, None),
+        FieldKind::Prose => ("PROSE", None, None, None, None),
     };
     // A secret's value never leaves the backend, whatever a Feature put in its field.
     let value = if matches!(field.kind, FieldKind::Secret(_)) { None } else { field.value.clone() };
@@ -181,6 +183,8 @@ fn field(field: &Field) -> Value {
         "secretSource": secret,
         "note": field.note,
         "locked": field.locked,
+        "section": field.section,
+        "shownWhen": field.shown_when.as_ref().map(|(key, values)| json!({ "key": key, "values": values })),
     })
 }
 
@@ -197,6 +201,7 @@ fn action(action: &Action) -> Value {
         "primary": action.primary,
         "enabled": action.enabled,
         "confirm": action.confirm,
+        "section": action.section,
     })
 }
 

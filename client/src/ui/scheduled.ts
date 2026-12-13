@@ -4,6 +4,7 @@ import type {
   FeatureFieldInput,
   FeatureView,
 } from "../capture/port";
+import { applies } from "./features";
 
 /** The Feature whose Settings the client draws as a list of tasks (ADR 0079). */
 export const SCHEDULED_TASKS = "rounds";
@@ -18,7 +19,7 @@ export interface ScheduledTask {
   id: string;
   title: string;
   prompt: string;
-  promptKey: string;
+  promptField?: FeatureField;
   switchKey: string;
   on: boolean;
   /** The parts of its line that say when it runs, without "off" (its switch says that) and its last run. */
@@ -36,16 +37,15 @@ export interface ScheduledTasksModel {
   tasks: ScheduledTask[];
   /** The built-in Round: its own settings, its brief and Run now. */
   round: {
+    title: string;
     fields: FeatureField[];
     brief?: FeatureField;
     run?: FeatureAction;
     every?: string;
     idle?: string;
   };
-  quiet: FeatureField[];
+  quiet: { title: string; fields: FeatureField[] };
   form: FeatureField[];
-  /** Said once under the list, not on every card. */
-  runNote?: string;
 }
 
 const LAST_RUN = "last run: ";
@@ -55,25 +55,30 @@ export function titleOf(prompt: string): string {
   return prompt.trim().split("\n")[0]?.trim() ?? "";
 }
 
-function task(field: FeatureField, view: FeatureView): ScheduledTask {
-  const id = field.key.slice(PROMPT.length);
-  const parts = (field.note ?? "").split(" · ").filter((part) => part !== "");
+/** A section heading without what the card says otherwise, such as " · built-in task" (its chip). */
+function headingOf(section: string | undefined): string | undefined {
+  return section?.split(" · ")[0];
+}
+
+function task(toggle: FeatureField, view: FeatureView): ScheduledTask {
+  const id = toggle.key.slice(SWITCH.length);
+  const parts = (toggle.note ?? "").split(" · ").filter((part) => part !== "");
   const lastRun = parts
     .find((part) => part.startsWith(LAST_RUN))
     ?.slice(LAST_RUN.length);
-  const remove = view.actions.find(
-    (action) => action.id === "delete-task" && action.argument === id,
-  );
-  const prompt = field.value ?? "";
+  const of = (kind: string) =>
+    view.actions.find((action) => action.id === kind && action.argument === id);
+  const remove = of("delete-task");
+  const promptField = view.fields.find((field) => field.key === `${PROMPT}${id}`);
+  const prompt = promptField?.value ?? "";
+  const heading = headingOf(toggle.section) ?? id;
   return {
     id,
-    title: remove ? titleOf(prompt) || field.label : field.label,
+    title: remove ? titleOf(prompt) || heading : heading,
     prompt,
-    promptKey: field.key,
-    switchKey: `${SWITCH}${id}`,
-    on:
-      view.fields.find((other) => other.key === `${SWITCH}${id}`)?.value ===
-      "true",
+    promptField,
+    switchKey: toggle.key,
+    on: toggle.value === "true",
     meta: parts.filter(
       (part) =>
         part !== "off" && part !== "reads Gmail" && !part.startsWith(LAST_RUN),
@@ -83,14 +88,12 @@ function task(field: FeatureField, view: FeatureView): ScheduledTask {
     failed: lastRun === "failed" || lastRun === "expired",
     readsGmail: parts.includes("reads Gmail"),
     builtIn: remove === undefined,
-    run: view.actions.find(
-      (action) => action.id === "run-task" && action.argument === id,
-    ),
+    run: of("run-task"),
     remove,
   };
 }
 
-/** Splits the Feature's generic fields and actions into the parts the Scheduled tasks page draws. */
+/** Splits the Feature's fields and actions into the parts the Scheduled tasks page draws. */
 export function scheduledTasks(view: FeatureView): ScheduledTasksModel {
   const value = (key: string) =>
     view.fields.find((field) => field.key === key)?.value;
@@ -100,29 +103,23 @@ export function scheduledTasks(view: FeatureView): ScheduledTasksModel {
     !field.key.startsWith(FORM) &&
     !QUIET.includes(field.key) &&
     field.key !== "brief";
-  const tasks = view.fields
-    .filter((field) => field.key.startsWith(PROMPT))
-    .map((field) => task(field, view));
+  const run = view.actions.find((action) => action.id === "run");
+  const quiet = view.fields.filter((field) => QUIET.includes(field.key));
   return {
-    tasks,
+    tasks: view.fields
+      .filter((field) => field.key.startsWith(SWITCH))
+      .map((field) => task(field, view)),
     round: {
+      title: headingOf(run?.section) ?? "Latest developments",
       fields: view.fields.filter(own),
       brief: view.fields.find((field) => field.key === "brief"),
-      run: view.actions.find((action) => action.id === "run"),
+      run,
       every: value("rounds.interval_minutes"),
       idle: value("rounds.idle_minutes"),
     },
-    quiet: view.fields.filter((field) => QUIET.includes(field.key)),
+    quiet: { title: quiet[0]?.section ?? "Quiet hours", fields: quiet },
     form: view.fields.filter((field) => field.key.startsWith(FORM)),
-    runNote: view.actions.find((action) => action.id === "run-task")?.note,
   };
-}
-
-export type Trigger = "once" | "hourly" | "daily" | "weekly" | "mail" | "developments";
-
-/** Whether the trigger runs at a time the user sets: then the form asks for it. */
-export function timed(trigger: string): boolean {
-  return ["once", "hourly", "daily", "weekly"].includes(trigger);
 }
 
 /** A datetime-local value (2026-12-17T09:00) as the backend reads a time: 2026-12-17 09:00. */
@@ -130,25 +127,32 @@ export function backendTime(local: string): string {
   return local.replace("T", " ");
 }
 
+/** The values of the new-task form, by key: a time as datetime-local gives it, Gmail as a switch. */
 export interface NewTask {
   prompt: string;
   trigger: string;
   at: string;
   query: string;
   waitForIdle: boolean;
-  /** The connectors it may read: Gmail, or none. */
   scope: string[];
 }
 
+/** Whether a field of the new-task form applies to the trigger chosen, as the backend's condition says. */
+export function shownFor(form: FeatureField[], key: string, trigger: string): boolean {
+  const field = form.find((each) => each.key === key);
+  return field !== undefined && applies(field, form, { "task.trigger": trigger });
+}
+
 /** The values a new task is saved with: only those its trigger uses. */
-export function newTaskInputs(task: NewTask): FeatureFieldInput[] {
+export function newTaskInputs(form: FeatureField[], task: NewTask): FeatureFieldInput[] {
+  const shown = (key: string) => shownFor(form, key, task.trigger);
   return [
     { key: "task.prompt", value: task.prompt },
     { key: "task.trigger", value: task.trigger },
-    ...(timed(task.trigger) && task.at !== ""
+    ...(shown("task.at") && task.at !== ""
       ? [{ key: "task.at", value: backendTime(task.at) }]
       : []),
-    ...(task.trigger === "mail" ? [{ key: "task.query", value: task.query }] : []),
+    ...(shown("task.query") ? [{ key: "task.query", value: task.query }] : []),
     { key: "task.wait_for_idle", value: String(task.waitForIdle) },
     { key: "task.scope", values: task.scope },
   ];
@@ -158,8 +162,8 @@ export function newTaskInputs(task: NewTask): FeatureFieldInput[] {
 export function added(before: FeatureView, after: FeatureView): string[] {
   const ids = (view: FeatureView) =>
     view.fields
-      .filter((field) => field.key.startsWith(PROMPT))
-      .map((field) => field.key.slice(PROMPT.length));
+      .filter((field) => field.key.startsWith(SWITCH))
+      .map((field) => field.key.slice(SWITCH.length));
   const known = new Set(ids(before));
   return ids(after).filter((id) => !known.has(id));
 }

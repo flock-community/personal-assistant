@@ -27,6 +27,7 @@ import { SegmentedTabs, tabId } from "./SegmentedTabs";
 import { SCHEDULED_TASKS } from "./scheduled";
 import {
   GROUPS,
+  applies,
   cannotSwitchOn,
   editable,
   inputs,
@@ -34,6 +35,7 @@ import {
   invalid,
   needsConfirmation,
   refusedKey,
+  sections,
   shown,
   shownValue,
   shownValues,
@@ -867,16 +869,21 @@ function FeatureDetail({
                 onSave={onSaveInPlace}
                 onAction={onActInPlace}
               />
-            ) : !(section && view.fields.length === 0 && view.actions.every((action) => action.place !== "SETTINGS")) && (
-              <FeatureSettings
-                view={view}
-                busy={busy}
-                problem={problem}
-                onAction={onAction}
-                onSave={onSave}
-                onSetSecret={onSetSecret}
-                onRemoveSecret={onRemoveSecret}
-              />
+            ) : (
+              !(section && view.fields.length === 0 && view.actions.every((action) => action.place !== "SETTINGS")) &&
+              sections(view).map((heading, index) => (
+                <FeatureSettings
+                  key={index}
+                  heading={heading}
+                  view={view}
+                  busy={busy}
+                  problem={problem}
+                  onAction={onAction}
+                  onSave={onSave}
+                  onSetSecret={onSetSecret}
+                  onRemoveSecret={onRemoveSecret}
+                />
+              ))
             )}
             {section}
           </div>
@@ -931,6 +938,7 @@ function FeatureDetail({
 }
 
 function FeatureSettings({
+  heading,
   view,
   busy,
   problem,
@@ -939,6 +947,7 @@ function FeatureSettings({
   onSetSecret,
   onRemoveSecret,
 }: {
+  heading?: string;
   view: FeatureView;
   busy: boolean;
   problem?: { text: string; key?: string };
@@ -949,13 +958,15 @@ function FeatureSettings({
 }) {
   const [draft, setDraft] = useState<Draft>({});
   const [saved, setSaved] = useState(false);
-  const changes = inputs(view.fields, draft);
-  const anyInvalid = view.fields.some(
+  const own = view.fields.filter((field) => field.section === heading);
+  const fields = own.filter((field) => applies(field, own, draft));
+  const changes = inputs(fields, draft);
+  const anyInvalid = fields.some(
     (field) => invalid(field, draft) !== undefined,
   );
-  const savable = view.fields.some(editable);
+  const savable = fields.some(editable);
   const settingsActions = view.actions.filter(
-    (action) => action.place === "SETTINGS",
+    (action) => action.place === "SETTINGS" && action.section === heading,
   );
 
   function edit(key: string, value: string | string[]) {
@@ -972,17 +983,17 @@ function FeatureSettings({
     }
   }
 
-  if (view.fields.length === 0 && settingsActions.length === 0) {
+  if (fields.length === 0 && settingsActions.length === 0) {
     return <p className="m-0 text-sm text-muted">Nothing to set.</p>;
   }
 
-  return (
+  const form = (
     <form
       onSubmit={(event) => void submit(event)}
-      aria-label={`${view.name} settings`}
+      aria-label={heading === undefined ? `${view.name} settings` : undefined}
       noValidate
     >
-      {view.fields.map((field) => (
+      {fields.map((field) => (
         <FieldRow
           key={field.key}
           field={field}
@@ -999,7 +1010,7 @@ function FeatureSettings({
         />
       ))}
       {settingsActions.length > 0 && (
-        <ul className="m-0 mt-3 flex list-none flex-col gap-2 p-0">
+        <ul className="m-0 mt-3 flex list-none flex-wrap gap-2 p-0">
           {settingsActions.map((action) => (
             <li
               key={`${action.id}-${action.argument ?? ""}`}
@@ -1054,6 +1065,14 @@ function FeatureSettings({
       )}
     </form>
   );
+  return heading === undefined ? (
+    form
+  ) : (
+    <section aria-label={heading}>
+      <h3 className="hud-label m-0 text-accent">{heading}</h3>
+      {form}
+    </section>
+  );
 }
 
 export function FieldRow({
@@ -1082,8 +1101,9 @@ export function FieldRow({
   const value = shownValue(field, draft);
   const values = shownValues(field, draft);
 
+  const group = field.kind === "CHOICE" || field.kind === "MULTI";
   const label =
-    field.kind === "CHOICE" || field.kind === "MULTI" ? (
+    group || field.kind === "PROSE" ? (
       <span className="text-ink">{field.label}</span>
     ) : (
       <label htmlFor={id} className="text-ink">
@@ -1141,6 +1161,27 @@ export function FieldRow({
           onChange={(event) => onEdit(field.key, event.target.value)}
           className="hud-input w-full text-sm"
         />
+      );
+      break;
+    case "LONG_TEXT":
+      control = (
+        <textarea
+          id={id}
+          rows={4}
+          value={value}
+          disabled={busy || locked}
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={described}
+          onChange={(event) => onEdit(field.key, event.target.value)}
+          className="hud-input w-full resize-y text-sm leading-relaxed [field-sizing:content]"
+        />
+      );
+      break;
+    case "PROSE":
+      control = (
+        <p className="m-0 text-sm leading-relaxed break-words whitespace-pre-line">
+          {field.value}
+        </p>
       );
       break;
     case "FIXED":
@@ -1275,12 +1316,12 @@ export function FieldRow({
       break;
   }
 
-  const wide = field.kind === "CHOICE" || field.kind === "MULTI";
+  const wide = group || field.kind === "LONG_TEXT" || field.kind === "PROSE";
   return (
     <div
       className={wide ? "py-2" : "settings-row"}
-      role={wide ? "group" : undefined}
-      aria-label={wide ? field.label : undefined}
+      role={group ? "group" : undefined}
+      aria-label={group ? field.label : undefined}
     >
       <div className={wide ? "mb-1" : "settings-label"}>{label}</div>
       <div className={wide ? "" : "settings-control"}>{control}</div>

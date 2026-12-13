@@ -535,7 +535,8 @@ impl<'a> Pages<'a> {
         Some(page(DEVELOPMENTS.into(), format!("{DEVELOPMENTS}.md"), blocks.join("\n")))
     }
 
-    /// Each task with its prompt, trigger and scope, then its kept runs, oldest first, with the Session each posted in.
+    /// Each task under its title with its prompt, trigger and scope (`describe` names Gmail), then its kept runs,
+    /// oldest first, with the Session each posted in.
     fn tasks_page(&self, records: &AuditRecords<'_>) -> Option<AuditPage> {
         if records.tasks.is_empty() {
             return None;
@@ -545,15 +546,19 @@ impl<'a> Pages<'a> {
             .iter()
             .map(|task| {
                 let mut block = format!(
-                    "Created {} · {} · reads: {}\n\n{}\n",
+                    "## {}\n\nCreated {} · {}{}\n\n{}\n",
+                    task.title(),
                     minute(task.created_at),
                     task.describe(records.place.zone),
-                    if task.scope.is_empty() { "local only".into() } else { task.scope.join(", ") },
+                    if task.scope.is_empty() { " · local only" } else { "" },
                     quote(&task.prompt)
                 );
                 let mut runs: Vec<&TaskRun> =
                     records.task_runs.iter().filter(|r| r.task_id == task.id).collect();
                 runs.sort_by_key(|run| run.started_at);
+                if !runs.is_empty() {
+                    block.push('\n');
+                }
                 for run in runs {
                     let session = run
                         .session_id
@@ -561,7 +566,7 @@ impl<'a> Pages<'a> {
                         .and_then(|id| self.sessions.iter().find(|s| &s.id == id))
                         .map(|s| format!(" · {}", link(&session_title(s))))
                         .unwrap_or_default();
-                    let _ = write!(block, "\n- {} · {}{session}", minute(run.started_at), run.outcome.name());
+                    let _ = writeln!(block, "- {} · {}{session}", minute(run.started_at), run.outcome.name());
                 }
                 block
             })

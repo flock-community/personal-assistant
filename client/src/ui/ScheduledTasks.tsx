@@ -4,7 +4,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { FieldRow, type FeatureOutcome } from "./FeaturesView";
 import { Icon } from "./Icon";
 import { inputs, invalid, refusedKey, type Draft } from "./features";
-import { added, newTaskInputs, scheduledTasks, timed, type ScheduledTask } from "./scheduled";
+import { added, newTaskInputs, scheduledTasks, shownFor, type ScheduledTask } from "./scheduled";
 
 type Save = (values: FeatureFieldInput[]) => Promise<FeatureOutcome>;
 type Act = (action: FeatureAction) => Promise<FeatureOutcome>;
@@ -154,21 +154,18 @@ export function ScheduledTasks({
           <RoundCard view={view} model={model.round} disabled={disabled} onSave={onSave} onAction={onAction} />
           {builtIn.map(card)}
         </ul>
-        {model.runNote && (
+        {model.tasks.some((task) => task.run) && (
           <p className="tasks-footnote">
             <Icon name="play" className="mt-0.5 h-3 w-3 text-accent" />
-            <span>
-              <span className="sr-only">Run now: </span>
-              {model.runNote}
-            </span>
+            <span>Run now runs a task at once, also outside its time or in the quiet hours. It still gives way to a reply.</span>
           </p>
         )}
       </section>
 
-      {model.quiet.length > 0 && (
-        <section aria-label="Quiet hours" className="tasks-section">
-          <h3 className="hud-label m-0 text-accent">Quiet hours</h3>
-          <FieldsForm view={view} fields={model.quiet} label="Quiet hours" disabled={disabled} onSave={onSave} />
+      {model.quiet.fields.length > 0 && (
+        <section aria-label={model.quiet.title} className="tasks-section">
+          <h3 className="hud-label m-0 text-accent">{model.quiet.title}</h3>
+          <FieldsForm view={view} fields={model.quiet.fields} label={model.quiet.title} disabled={disabled} onSave={onSave} />
         </section>
       )}
 
@@ -202,8 +199,7 @@ function DeleteTaskDialog({
   useEffect(() => cancel.current?.focus(), []);
   return (
     <ConfirmDialog label="Delete this task?" onClose={onCancel}>
-      <p className="m-0 font-semibold break-words line-clamp-3">{task.title}</p>
-      {task.remove?.confirm && <p className="m-0 text-sm text-muted">{task.remove.confirm}</p>}
+      <p className="m-0 break-words">{task.remove?.confirm ?? task.title}</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className="hud-button hud-button-danger" onClick={onDelete}>
           <Icon name="trash" />
@@ -322,7 +318,8 @@ function TaskCard({
     event.preventDefault();
     if (draft.trim() === task.prompt.trim()) return close();
     setSaving(true);
-    const outcome = await onSave([{ key: task.promptKey, value: draft }]);
+    if (!task.promptField) return close();
+    const outcome = await onSave([{ key: task.promptField.key, value: draft }]);
     setSaving(false);
     if (outcome.ok) close();
     else {
@@ -398,7 +395,7 @@ function TaskCard({
             {task.run && (
               <IconButton
                 icon="play"
-                label={task.run.label}
+                label={`${task.run.label}: ${task.title}`}
                 tip="Run now"
                 pending={running}
                 disabled={disabled || !task.run.enabled}
@@ -418,7 +415,7 @@ function TaskCard({
             {task.remove && (
               <IconButton
                 icon="trash"
-                label={task.remove.label}
+                label={`${task.remove.label}: ${task.title}`}
                 tip="Delete"
                 danger
                 disabled={disabled || !task.remove.enabled}
@@ -444,7 +441,7 @@ function TaskCard({
         <Collapsible open={editing}>
           <form id={editorId} onSubmit={(event) => void save(event)} noValidate className="task-editor" aria-label={`Edit: ${task.title}`}>
             <label htmlFor={promptId} className="task-field-label">
-              What it does
+              {task.promptField?.label ?? "What it does"}
             </label>
             <textarea
               ref={field}
@@ -507,7 +504,7 @@ function RoundCard({
   const edit = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const editorId = useId();
-  const title = "Latest developments";
+  const title = model.title;
 
   async function run() {
     if (!model.run) return;
@@ -754,7 +751,7 @@ function NewTaskCard({
     event.preventDefault();
     setSaving(true);
     const outcome = await onCreate(
-      newTaskInputs({ prompt, trigger, at, query, waitForIdle, scope: readsGmail && gmail ? [gmail.value] : [] }),
+      newTaskInputs(form, { prompt, trigger, at, query, waitForIdle, scope: readsGmail && gmail ? [gmail.value] : [] }),
     );
     setSaving(false);
     if (outcome.ok) return;
@@ -777,7 +774,7 @@ function NewTaskCard({
       <div className="task-editor">
         <div className="task-field">
           <label htmlFor={ids.prompt} className="task-field-label">
-            What it does
+            {promptField?.label ?? "What it does"}
           </label>
           <textarea
             ref={promptRef}
@@ -815,7 +812,7 @@ function NewTaskCard({
               <FieldError id={`${ids.trigger}-error`} text={problemAt("task.trigger")} />
             </div>
           )}
-          {atField && timed(trigger) && (
+          {atField && shownFor(form, atField.key, trigger) && (
             <div className="task-field">
               <label htmlFor={ids.at} className="task-field-label">
                 {once ? atField.label : "First run"}
@@ -833,7 +830,7 @@ function NewTaskCard({
               {!once && <p className="task-hint m-0">Without one, it first runs now.</p>}
             </div>
           )}
-          {queryField && trigger === "mail" && (
+          {queryField && shownFor(form, queryField.key, trigger) && (
             <div className="task-field task-field-grow">
               <label htmlFor={ids.query} className="task-field-label">
                 {queryField.label}

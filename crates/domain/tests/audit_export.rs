@@ -6,9 +6,9 @@ use pa_domain::context::{Place, SessionState};
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailRunOutcome};
 use pa_domain::model::{
     AssistantMessage, Fact, FactId, Message, MessageId, Mode, Provenance, Relation, RelationId, RoundId,
-    Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
+    ScheduledTaskId, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
 };
-use pa_domain::round::{RoundBrief, RoundOutcome, ScheduledTask, TaskRun, Trigger};
+use pa_domain::round::{GMAIL, RoundBrief, RoundOutcome, ScheduledTask, TaskRun, Trigger};
 use regex::Regex;
 use uuid::Uuid;
 
@@ -742,11 +742,19 @@ fn render_briefs(briefs: &[RoundBrief]) -> Vec<AuditPage> {
 #[test]
 fn the_scheduled_tasks_page_lists_each_task_with_its_prompt_and_its_runs() {
     let task = ScheduledTask {
+        id: ScheduledTaskId::mint(),
         prompt: "Remind me to call the garage".into(),
         enabled: true,
         trigger: Trigger::Once,
         next_at: None,
         ..ScheduledTask::off_the_list(at(16, 0))
+    };
+    let mail = ScheduledTask {
+        id: ScheduledTaskId::mint(),
+        prompt: "Tell me what the school newsletter means for our week".into(),
+        wait_for_idle: false,
+        scope: vec![GMAIL.into()],
+        ..task.clone()
     };
     let run = TaskRun {
         id: RoundId::mint(),
@@ -758,15 +766,19 @@ fn the_scheduled_tasks_page_lists_each_task_with_its_prompt_and_its_runs() {
         model: None,
     };
 
-    let pages = render_scheduled(&[], std::slice::from_ref(&task), &[run]);
+    let pages = render_scheduled(&[], &[task, mail], &[run]);
 
     assert_eq!(
         page(&pages, "Scheduled tasks"),
         "# Scheduled tasks\n\n\
-         Created 2026-09-16 08:00 · Once · done · waits until you are idle · reads: local only\n\n\
-         > Remind me to call the garage\n\n- 2026-09-16 08:05 · briefed"
+         ## Remind me to call the garage\n\n\
+         Created 2026-09-16 08:00 · Once · done · waits until you are idle · local only\n\n\
+         > Remind me to call the garage\n\n- 2026-09-16 08:05 · briefed\n\n\
+         ## Tell me what the school newsletter means for our week\n\n\
+         Created 2026-09-16 08:00 · Once · done · reads Gmail\n\n\
+         > Tell me what the school newsletter means for our week\n"
     );
-    assert!(page(&pages, "Index").contains("## Scheduled tasks (1)\n\n- [[Scheduled tasks]]"));
+    assert!(page(&pages, "Index").contains("## Scheduled tasks (2)\n\n- [[Scheduled tasks]]"));
 }
 
 #[test]

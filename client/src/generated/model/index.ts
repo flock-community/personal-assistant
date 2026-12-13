@@ -117,6 +117,7 @@ export type {FeatureActionPlace} from './FeatureActionPlace';
 export type {FeatureReach} from './FeatureReach';
 export type {FeatureMedia} from './FeatureMedia';
 export type {FeatureFieldOption} from './FeatureFieldOption';
+export type {FeatureFieldCondition} from './FeatureFieldCondition';
 export type {FeatureField} from './FeatureField';
 export type {FeatureAction} from './FeatureAction';
 export type {FeatureView} from './FeatureView';
