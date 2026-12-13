@@ -11,6 +11,7 @@ export type FeatureAction = {
   "primary": boolean,
   "enabled": boolean,
   "confirm": string | undefined,
+  "section": string | undefined,
 }
 export function validateFeatureAction(obj: FeatureAction): string[] {
   return [] as string[];

@@ -2,7 +2,9 @@
 import type {Wirespec} from '../Wirespec';
 import type {FeatureFieldKind} from './FeatureFieldKind';
 import type {FeatureFieldOption} from './FeatureFieldOption';
+import type {FeatureFieldCondition} from './FeatureFieldCondition';
 import {validateFeatureFieldOption} from './FeatureFieldOption'
+import {validateFeatureFieldCondition} from './FeatureFieldCondition'
 
 export type FeatureField = {
   "key": string,
@@ -17,7 +19,9 @@ export type FeatureField = {
   "secretSource": string | undefined,
   "note": string | undefined,
   "locked": string | undefined,
+  "section": string | undefined,
+  "shownWhen": FeatureFieldCondition | undefined,
 }
 export function validateFeatureField(obj: FeatureField): string[] {
-  return obj.options.flatMap((el, i) => validateFeatureFieldOption(el).map(e => `options[${i}].${e}`));
+  return [...obj.options.flatMap((el, i) => validateFeatureFieldOption(el).map(e => `options[${i}].${e}`)), ...obj.shownWhen != null ? validateFeatureFieldCondition(obj.shownWhen).map(e => `shownWhen.${e}`) : [] as string[]];
 }

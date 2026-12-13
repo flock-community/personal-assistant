@@ -816,7 +816,17 @@ export type FeatureGroup = "CONNECTORS" | "VOICE" | "LOCAL";
 /** Install, then Set up, then the switch: how far the user got with a Feature. */
 export type FeatureStage = "NOT_INSTALLED" | "INSTALLING" | "NOT_SET_UP" | "READY";
 
-export type FeatureFieldKind = "SWITCH" | "NUMBER" | "CHOICE" | "MULTI" | "TEXT" | "PATH" | "SECRET" | "FIXED";
+export type FeatureFieldKind =
+  | "SWITCH"
+  | "NUMBER"
+  | "CHOICE"
+  | "MULTI"
+  | "TEXT"
+  | "LONG_TEXT"
+  | "PATH"
+  | "SECRET"
+  | "FIXED"
+  | "PROSE";
 
 export interface FeatureFieldOption {
   value: string;
@@ -840,6 +850,10 @@ export interface FeatureField {
   note?: string;
   /** Why it cannot be changed now. */
   locked?: string;
+  /** The heading of the part of the settings it is in, saved on its own. */
+  section?: string;
+  /** Shown only while the field under key holds one of values. */
+  shownWhen?: { key: string; values: string[] };
 }
 
 export interface FeatureAction {
@@ -853,6 +867,7 @@ export interface FeatureAction {
   enabled: boolean;
   /** Asked before the action runs. */
   confirm?: string;
+  section?: string;
 }
 
 /** A Feature as the Features page shows it (ADR 0069). */

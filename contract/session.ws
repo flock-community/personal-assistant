@@ -1452,9 +1452,11 @@ enum FeatureFieldKind {
   CHOICE,
   MULTI,
   TEXT,
+  LONG_TEXT,
   PATH,
   SECRET,
-  FIXED
+  FIXED,
+  PROSE
 }
 
 /* SETTINGS: offered with the settings. REMOVE: offered under Remove, on the Privacy tab. */
@@ -1482,9 +1484,16 @@ type FeatureFieldOption {
   note: String?
 }
 
+/* Shown only while the field under key holds one of values. */
+type FeatureFieldCondition {
+  key: String,
+  values: String[]
+}
+
 /* One setting. value: of every kind but MULTI, which has values ("true" or "false" for a SWITCH). min, max and unit:
    of a NUMBER. secretSource: of a SECRET that is set, STORED or ENVIRONMENT; absent when none is set. A secret's value
-   is never sent. locked: why it cannot be changed now. */
+   is never sent. locked: why it cannot be changed now. FIXED and PROSE are shown, not changed. section: the heading of
+   the part of the settings it is in, saved on its own; absent for the one part without a heading. */
 type FeatureField {
   key: String,
   label: String,
@@ -1497,11 +1506,14 @@ type FeatureField {
   unit: String?,
   secretSource: String?,
   note: String?,
-  locked: String?
+  locked: String?,
+  section: String?,
+  shownWhen: FeatureFieldCondition?
 }
 
 /* argument: sent back with the action, such as the name of a model. primary: the next step the Feature needs, which
-   the client also offers in its header. confirm: the question the client asks before it runs it. */
+   the client also offers in its header. confirm: the question the client asks before it runs it. section: as a
+   field's. */
 type FeatureAction {
   id: String,
   argument: String?,
@@ -1510,7 +1522,8 @@ type FeatureAction {
   place: FeatureActionPlace,
   primary: Boolean,
   enabled: Boolean,
-  confirm: String?
+  confirm: String?,
+  section: String?
 }
 
 /* icon: the name of its icon for GetFeatureMedia. requires: the ids of the Features it needs on. waitingFor: the names
