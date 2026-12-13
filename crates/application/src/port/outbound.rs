@@ -23,11 +23,11 @@ use pa_domain::mail::{
 };
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
-    FactId, Message, MessageId, ProjectId, Relation, RelationId, Session, SessionId, SubtaskId, TaskId,
-    Thread, ThreadId, ThreadSummary,
+    FactId, Message, MessageId, ProjectId, Relation, RelationId, ScheduledTaskId, Session, SessionId,
+    SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
-use pa_domain::round::{BriefReply, NoteTask, Round, RoundBrief, RoundPrompt};
+use pa_domain::round::{BriefReply, NoteTask, Round, RoundBrief, RoundPrompt, ScheduledTask, TaskRun};
 use pa_domain::tasks::{
     Completion, ExtensionSettings, Fields, NewTask, Notice, PendingChange, Project, RemoteProject,
     RemoteTask, Replaced, Subtask, Task, TaskChange, TaskChanges,
@@ -188,7 +188,7 @@ pub struct ListedSession {
 pub trait SessionRepository: Send + Sync {
     fn find(&self, id: &SessionId) -> Result<Option<Session>, StoreError>;
 
-    /// The Sessions with a Message from the user, newest first.
+    /// The Sessions with a Message from the user or a title, such as one a Scheduled Task posted in, newest first.
     fn listed(&self) -> Result<Vec<ListedSession>, StoreError>;
 
     fn all(&self) -> Result<Vec<Session>, StoreError>;
@@ -812,7 +812,8 @@ pub trait MailInboxRunStore: Send + Sync {
     fn remove_act(&self, mail_id: &str, task_id: TaskId) -> Result<(), StoreError>;
 }
 
-/// The Rounds that ran and the Watermark of each source (ADR 0040).
+/// The Rounds that ran and the Watermark of each source (ADR 0040), and the Scheduled Tasks the user wrote with
+/// their runs (ADR 0079).
 pub trait RoundStore: Send + Sync {
     /// Stores the Round and keeps only the newest `keep`.
     fn record(&self, round: &Round, keep: usize) -> Result<(), StoreError>;
@@ -826,6 +827,21 @@ pub trait RoundStore: Send + Sync {
     fn watermark(&self, source: &str) -> Result<Option<DateTime<Utc>>, StoreError>;
 
     fn set_watermark(&self, source: &str, at: DateTime<Utc>) -> Result<(), StoreError>;
+
+    /// Every Scheduled Task the user wrote, oldest first.
+    fn scheduled_tasks(&self) -> Result<Vec<ScheduledTask>, StoreError>;
+
+    /// Stores the task, or its new state.
+    fn save_task(&self, task: &ScheduledTask) -> Result<(), StoreError>;
+
+    /// Deletes the task and its runs. The Sessions it posted in stay.
+    fn delete_task(&self, id: ScheduledTaskId) -> Result<(), StoreError>;
+
+    /// Stores the run and keeps only the newest `keep` of all tasks.
+    fn record_task_run(&self, run: &TaskRun, keep: usize) -> Result<(), StoreError>;
+
+    /// The kept runs, newest first.
+    fn task_runs(&self) -> Result<Vec<TaskRun>, StoreError>;
 }
 
 /// The Latest developments that Rounds wrote (ADR 0040). The newest is the current one.

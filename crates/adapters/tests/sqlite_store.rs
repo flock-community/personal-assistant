@@ -2005,8 +2005,8 @@ mod mail_assist {
 mod rounds {
     use chrono::Duration;
     use pa_application::port::outbound::{BriefStore, RoundStore, SessionRepository};
-    use pa_domain::model::RoundId;
-    use pa_domain::round::{Round, RoundBrief, RoundOutcome};
+    use pa_domain::model::{RoundId, ScheduledTaskId, SessionId};
+    use pa_domain::round::{Round, RoundBrief, RoundOutcome, ScheduledTask, TaskRun, Trigger};
 
     use super::*;
 
@@ -2099,6 +2099,46 @@ mod rounds {
 
         assert_eq!(db.store.last_user_message_at().unwrap(), Some(at(5)));
     }
+
+    #[test]
+    fn a_scheduled_task_round_trips_its_state_changes_and_a_delete_takes_its_runs() {
+        let db = db();
+        let store: &dyn RoundStore = &db.store;
+        let mut task = ScheduledTask {
+            id: ScheduledTaskId::mint(),
+            prompt: "Tell me what the school wrote".into(),
+            trigger: Trigger::Mail("from:school.nl".into()),
+            wait_for_idle: false,
+            scope: vec!["gmail".into()],
+            enabled: true,
+            next_at: Some(at(1)),
+            mark: None,
+            attempts: 0,
+            created_at: at(0),
+        };
+        store.save_task(&task).unwrap();
+        task.next_at = Some(at(16));
+        task.mark = Some("m9".into());
+        task.attempts = 2;
+        task.enabled = false;
+        store.save_task(&task).unwrap();
+        let run = TaskRun {
+            id: RoundId::mint(),
+            task_id: task.id,
+            started_at: at(1),
+            ended_at: at(2),
+            outcome: RoundOutcome::Unchanged,
+            session_id: Some(SessionId("s1".into())),
+            model: None,
+        };
+        store.record_task_run(&run, 10).unwrap();
+
+        assert_eq!(store.scheduled_tasks().unwrap(), [task.clone()]);
+        assert_eq!(store.task_runs().unwrap(), [run]);
+        store.delete_task(task.id).unwrap();
+        assert!(store.scheduled_tasks().unwrap().is_empty());
+        assert!(store.task_runs().unwrap().is_empty());
+    }
 }
 
 mod modes {
@@ -2153,7 +2193,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 42);
+        assert_eq!(versions, 43);
     }
 
     #[test]
@@ -2171,8 +2211,8 @@ mod migrations {
         );
         assert!(store.addresses().unwrap().is_empty());
         let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        // V38 to V42.
-        assert_eq!(after, before + 5);
+        // V38 to V43.
+        assert_eq!(after, before + 6);
     }
 
     #[test]
@@ -2258,7 +2298,7 @@ mod migrations {
             ]
         );
         let max: i64 = raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(max, 42);
+        assert_eq!(max, 43);
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.
@@ -2573,7 +2613,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 42);
+        assert_eq!(versions, 43);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);

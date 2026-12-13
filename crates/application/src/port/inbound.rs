@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use chrono_tz::Tz;
 use pa_domain::attachment::Attachment;
 use pa_domain::audit::AuditPage;
@@ -16,10 +16,10 @@ use pa_domain::mail::{
 };
 use pa_domain::model::{
     ApprovalId, AttachmentId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation,
-    RelationId, Session, SessionId, SubtaskId, TaskId, UserMessage,
+    RelationId, ScheduledTaskId, Session, SessionId, SubtaskId, TaskId, UserMessage,
 };
 use pa_domain::notebook::{PageKind, ReadingPage};
-use pa_domain::round::{Round, RoundBrief, Skip};
+use pa_domain::round::{Round, RoundBrief, ScheduledTask, Skip, TaskRun, Trigger};
 use pa_domain::tasks::{ExtensionSettings, Fields, Kept, Project, RemoteProject, Subtask, Task, Unkept};
 
 use crate::harness::{Harness, InvalidSetting};
@@ -1328,6 +1328,43 @@ pub trait Rounds: Send + Sync {
     /// Runs a Round now. It ignores the switch, the interval, the idle time and the quiet hours, and still gives way
     /// to a turn.
     async fn run(&self) -> Result<RoundRun, StoreError>;
+
+    /// The Scheduled Tasks (ADR 0079): the built-in "One thing off the list", then those the user wrote, oldest first, each with its newest run and its line for the
+    /// Features page.
+    async fn tasks(&self) -> Result<Vec<TaskStatus>, StoreError>;
+
+    /// Stores a new task. `at` is a time on the user's clock: when a one-off runs, and when a repeating task runs
+    /// first; a repeating task without one runs first now.
+    async fn add_task(&self, task: NewScheduledTask) -> Result<ScheduledTask, StoreError>;
+
+    async fn delete_task(&self, id: ScheduledTaskId) -> Result<(), StoreError>;
+
+    /// Changes the task's prompt or its switch. A repeating task switched on with no next time runs first now.
+    async fn edit_task(
+        &self,
+        id: ScheduledTaskId,
+        prompt: Option<String>,
+        enabled: Option<bool>,
+    ) -> Result<(), StoreError>;
+
+    /// Runs the task now, as `run` does a Round. None when there is no such task.
+    async fn run_task(&self, id: ScheduledTaskId) -> Result<Option<Result<TaskRun, Skip>>, StoreError>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskStatus {
+    pub task: ScheduledTask,
+    pub line: String,
+    pub last: Option<TaskRun>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewScheduledTask {
+    pub prompt: String,
+    pub trigger: Trigger,
+    pub at: Option<NaiveDateTime>,
+    pub wait_for_idle: bool,
+    pub scope: Vec<String>,
 }
 
 /// What the last Sync did, for the settings page. Kept in memory, not stored.

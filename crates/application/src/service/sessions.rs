@@ -358,6 +358,8 @@ impl Sessions for SessionService {
             inbox_runs: &self.ports.mail_inbox_runs.runs()?,
             inbox_mails: &self.ports.mail_inbox_runs.mails()?,
             briefs: &self.ports.briefs.briefs()?,
+            tasks: &self.ports.rounds.scheduled_tasks()?,
+            task_runs: &self.ports.rounds.task_runs()?,
             place: &self.replies.place(),
         });
         tracing::debug!(

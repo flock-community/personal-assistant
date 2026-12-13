@@ -16,13 +16,14 @@ use crate::model::{
     ConnectorExchange, Fact, FactId, Message, MessageId, ModelPart, Provenance, Relation, RelationId,
     Session, SessionId, Subject, Thread, ThreadId, ThreadSummary,
 };
-use crate::round::RoundBrief;
+use crate::round::{RoundBrief, ScheduledTask, TaskRun};
 
 const NO_THREAD: &str = "No thread";
 const DISCLOSURES: &str = "Disclosures";
 const MAIL_ASSIST: &str = "Mail assist";
 const INBOX_RUNS: &str = "Mail inbox runs";
 const DEVELOPMENTS: &str = "Latest developments";
+const TASKS: &str = "Scheduled tasks";
 const FOCUS: &str = "Focus by day";
 
 /// One page of the Audit Export. Other pages link to it as `[[title]]`; `path` places it in an Obsidian vault.
@@ -58,6 +59,9 @@ pub struct AuditRecords<'a> {
     pub inbox_mails: &'a [InboxRunMail],
     /// The Latest developments that Rounds wrote and that are still kept (ADR 0040).
     pub briefs: &'a [RoundBrief],
+    /// The Scheduled Tasks the user wrote and their kept runs (ADR 0079).
+    pub tasks: &'a [ScheduledTask],
+    pub task_runs: &'a [TaskRun],
     /// Where the user is: a day's focus is the check-in of that day in the user's zone.
     pub place: &'a Place,
 }
@@ -73,6 +77,7 @@ pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
     result.extend(pages.mail_assist_page());
     result.extend(pages.inbox_runs_page());
     result.extend(pages.developments_page());
+    result.extend(pages.tasks_page(records));
     result
 }
 
@@ -95,6 +100,7 @@ struct Pages<'a> {
     inbox_runs: &'a [InboxRun],
     inbox_mails: &'a [InboxRunMail],
     briefs: Vec<&'a RoundBrief>,
+    tasks: usize,
     session_by_message: HashMap<MessageId, &'a Session>,
     facts_by_message: HashMap<MessageId, Vec<&'a Fact>>,
     fact_by_id: HashMap<FactId, &'a Fact>,
@@ -155,6 +161,7 @@ impl<'a> Pages<'a> {
             inbox_runs: records.inbox_runs,
             inbox_mails: records.inbox_mails,
             briefs,
+            tasks: records.tasks.len(),
             session_by_message,
             facts_by_message,
             fact_by_id,
@@ -226,6 +233,9 @@ impl<'a> Pages<'a> {
         }
         if !self.briefs.is_empty() {
             let _ = write!(body, "\n## {DEVELOPMENTS} ({})\n\n- {}\n", self.briefs.len(), link(DEVELOPMENTS));
+        }
+        if self.tasks > 0 {
+            let _ = write!(body, "\n## {TASKS} ({})\n\n- {}\n", self.tasks, link(TASKS));
         }
         page("Index".into(), "Index.md".into(), body)
     }
@@ -523,6 +533,40 @@ impl<'a> Pages<'a> {
             })
             .collect();
         Some(page(DEVELOPMENTS.into(), format!("{DEVELOPMENTS}.md"), blocks.join("\n")))
+    }
+
+    /// Each task with its prompt, trigger and scope, then its kept runs, oldest first, with the Session each posted in.
+    fn tasks_page(&self, records: &AuditRecords<'_>) -> Option<AuditPage> {
+        if records.tasks.is_empty() {
+            return None;
+        }
+        let blocks: Vec<String> = records
+            .tasks
+            .iter()
+            .map(|task| {
+                let mut block = format!(
+                    "Created {} · {} · reads: {}\n\n{}\n",
+                    minute(task.created_at),
+                    task.describe(records.place.zone),
+                    if task.scope.is_empty() { "local only".into() } else { task.scope.join(", ") },
+                    quote(&task.prompt)
+                );
+                let mut runs: Vec<&TaskRun> =
+                    records.task_runs.iter().filter(|r| r.task_id == task.id).collect();
+                runs.sort_by_key(|run| run.started_at);
+                for run in runs {
+                    let session = run
+                        .session_id
+                        .as_ref()
+                        .and_then(|id| self.sessions.iter().find(|s| &s.id == id))
+                        .map(|s| format!(" · {}", link(&session_title(s))))
+                        .unwrap_or_default();
+                    let _ = write!(block, "\n- {} · {}{session}", minute(run.started_at), run.outcome.name());
+                }
+                block
+            })
+            .collect();
+        Some(page(TASKS.into(), format!("{TASKS}.md"), blocks.join("\n")))
     }
 
     fn disclosure_line(&self, disclosure: &Disclosure) -> String {

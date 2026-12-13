@@ -1,16 +1,23 @@
-//! Rounds as a Feature (ADR 0040, ADR 0069): the background pass that writes the assistant a brief while the user is
-//! idle. Its switch and settings are Harness Settings; this adds when the last Round ran, its brief and "Run now".
+//! Scheduled tasks as a Feature (ADR 0040, ADR 0069, ADR 0079): the built-in Round, which writes the assistant a brief
+//! while the user is idle, and the tasks the user writes. The switch and the Round's settings are Harness Settings;
+//! this adds when the last Round ran, its brief, "Run now", and the user's tasks: a form for a new one, a line for
+//! each with its last run, and "Run now" and Delete for each.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use chrono::NaiveDateTime;
 use pa_application::feature::{
     Action, ActionPlace, Applies, Feature, FeatureDescription, FeatureDetail, FeatureGroup, Field,
-    FieldInput, FieldKind, HarnessFeature, Media, Outcome, Reach, Refusal, Setting, Stage,
+    FieldInput, FieldKind, FieldOption, HarnessFeature, Media, Outcome, Reach, Refusal, Setting, Stage,
 };
-use pa_application::port::inbound::{HarnessSettings, RoundRun, Rounds};
+use pa_application::port::inbound::{HarnessSettings, NewScheduledTask, RoundRun, Rounds};
 use pa_application::port::outbound::StoreError;
-use pa_domain::round::Skip;
+use pa_domain::round::{GMAIL, OFF_THE_LIST, Skip, Trigger};
+
+/// The keys of a task's prompt and switch, followed by its id.
+const PROMPT: &str = "task:";
+const SWITCH: &str = "task-on:";
 
 pub const ID: &str = "rounds";
 
@@ -23,13 +30,16 @@ impl RoundsFeature {
     pub fn new(harness: Arc<dyn HarnessSettings>, rounds: Arc<dyn Rounds>) -> Self {
         let description = FeatureDescription {
             id: ID.into(),
-            name: "Rounds".into(),
-            summary: "While you are idle, the assistant reads what changed and writes itself a brief for your next \
-                      conversation. A Round never acts."
+            name: "Scheduled tasks".into(),
+            summary: "While you are idle, the assistant writes itself a brief of what changed, and runs the tasks you \
+                      give it, such as a reminder. A task never acts."
                 .into(),
             group: FeatureGroup::Local,
             overview: include_str!("rounds/overview.md").into(),
-            surfaces: vec!["The latest developments, read in your next conversation".into()],
+            surfaces: vec![
+                "The latest developments, read in your next conversation".into(),
+                "A new conversation for each run of your own tasks".into(),
+            ],
             requires: Vec::new(),
             reach: vec![
                 Reach::new(
@@ -41,6 +51,11 @@ impl RoundsFeature {
                     "Reads mail",
                     "Only with Read the newest inbox mails on: it asks Gmail for the inbox, and only the sender, \
                      subject and snippet or stored summary reach the model.",
+                ),
+                Reach::new(
+                    "Your tasks",
+                    "A task reads what a Round reads. It asks Gmail only when you let it read Gmail, and then only \
+                     for the inbox or the query you wrote.",
                 ),
             ],
             crosses: false,
@@ -83,6 +98,99 @@ fn skipped(skip: Skip) -> &'static str {
     }
 }
 
+/// Why a task did not run now. Only a turn, the memory, a run under way and Gmail can stop a run now.
+fn task_skipped(skip: Skip) -> &'static str {
+    match skip {
+        Skip::Turn => "The task did not run: a reply is running.",
+        Skip::Memory => "The task did not run: the model server is out of memory.",
+        Skip::NoSource => "The task did not run: Gmail is not connected.",
+        Skip::Running => "The task did not run: a Round or a task is already running.",
+        Skip::Off | Skip::Quiet | Skip::NotIdle | Skip::NotDue => "The task did not run.",
+    }
+}
+
+const TRIGGERS: [(&str, &str); 6] = [
+    ("once", "Once"),
+    ("hourly", "Every hour"),
+    ("daily", "Every day"),
+    ("weekly", "Every week"),
+    ("mail", "On a new mail"),
+    ("developments", "On new Latest developments"),
+];
+
+/// The form for a new task. It starts empty each time: a save that holds a prompt creates the task.
+fn task_form() -> Vec<Field> {
+    vec![
+        Field::new("task.prompt", "New task", FieldKind::Text)
+            .value("")
+            .note("What the task does, in your words, such as: Remind me to call the garage."),
+        Field::new("task.trigger", "Runs", FieldKind::Choice)
+            .value("once")
+            .options(TRIGGERS.iter().map(|(value, label)| FieldOption::new(*value, *label)).collect()),
+        Field::new("task.at", "At", FieldKind::Text)
+            .value("")
+            .note("Your time, as 2026-12-17 09:00. A repeating task without one runs first now."),
+        Field::new("task.query", "Mail query", FieldKind::Text)
+            .value("")
+            .note("For On a new mail: the Gmail query, such as from:school.nl."),
+        Field::new("task.wait_for_idle", "Wait until you are idle", FieldKind::Switch).value("true"),
+        Field::new("task.scope", "May read", FieldKind::Multi).options(vec![
+            FieldOption::new(GMAIL, "Gmail").note(
+                "The inbox, or the query you wrote: senders, subjects and snippets. Nothing else is sent to Gmail.",
+            ),
+        ]),
+    ]
+}
+
+fn invalid(key: &str, reason: &str) -> Refusal {
+    Refusal::Invalid { key: key.into(), reason: reason.into() }
+}
+
+/// The new task the inputs describe, or why they do not.
+fn new_task(inputs: &[&FieldInput]) -> Result<NewScheduledTask, Refusal> {
+    let value = |key: &str| {
+        inputs
+            .iter()
+            .find(|input| input.key == key)
+            .and_then(|input| input.value.as_deref())
+            .unwrap_or("")
+            .trim()
+    };
+    let prompt = value("task.prompt");
+    if prompt.is_empty() {
+        return Err(invalid("task.prompt", "Say what the task does."));
+    }
+    let query = Some(value("task.query")).filter(|query| !query.is_empty());
+    let trigger = match value("task.trigger") {
+        "" => Trigger::Once,
+        "mail" if query.is_none() => return Err(invalid("task.query", "Write the Gmail query to wait for.")),
+        name => Trigger::from_name(name, query).ok_or_else(|| invalid("task.trigger", "Not a trigger."))?,
+    };
+    let at = match value("task.at") {
+        "" if trigger == Trigger::Once => return Err(invalid("task.at", "Say when the task runs.")),
+        "" => None,
+        at => Some(
+            NaiveDateTime::parse_from_str(at, "%Y-%m-%d %H:%M")
+                .map_err(|_| invalid("task.at", "A time as 2026-12-17 09:00."))?,
+        ),
+    };
+    let scope = inputs
+        .iter()
+        .find(|input| input.key == "task.scope")
+        .and_then(|input| input.values.clone())
+        .unwrap_or_default();
+    if scope.iter().any(|connector| connector != GMAIL) {
+        return Err(invalid("task.scope", "A task may read Gmail only."));
+    }
+    Ok(NewScheduledTask {
+        prompt: prompt.into(),
+        trigger,
+        at,
+        wait_for_idle: value("task.wait_for_idle") != "false",
+        scope,
+    })
+}
+
 #[async_trait]
 impl Feature for RoundsFeature {
     fn description(&self) -> &FeatureDescription {
@@ -118,6 +226,36 @@ impl Feature for RoundsFeature {
             Action::new("run", "Run a Round now", ActionPlace::Settings)
                 .note("Runs one now, also while Rounds are off or in the quiet hours. It still gives way to a reply."),
         );
+        detail.fields.extend(task_form());
+        for status in self.rounds.tasks().await? {
+            let id = status.task.id.to_string();
+            let name = status.task.title();
+            let mut line = status.line;
+            if let Some(last) = &status.last {
+                line.push_str(&format!(" · last run: {}", last.outcome.name()));
+            }
+            detail.fields.push(
+                Field::new(&format!("{PROMPT}{id}"), &name, FieldKind::Text)
+                    .value(&status.task.prompt)
+                    .note(line),
+            );
+            detail.fields.push(
+                Field::new(&format!("{SWITCH}{id}"), "On", FieldKind::Switch)
+                    .value(status.task.enabled.to_string()),
+            );
+            detail.actions.push(
+                Action::new("run-task", format!("Run now: {name}"), ActionPlace::Settings)
+                    .argument(&id)
+                    .note("Runs it now, also outside its time, in the quiet hours or while you write. It still gives way to a reply."),
+            );
+            if status.task.id != OFF_THE_LIST {
+                detail.actions.push(
+                    Action::new("delete-task", format!("Delete: {name}"), ActionPlace::Settings)
+                        .argument(&id)
+                        .confirm("Delete this task and its runs? The conversations it wrote stay."),
+                );
+            }
+        }
         Ok(detail)
     }
 
@@ -126,7 +264,47 @@ impl Feature for RoundsFeature {
     }
 
     async fn save(&self, inputs: &[FieldInput]) -> Result<Outcome, StoreError> {
-        self.settings.save(inputs).await
+        let (edits, inputs): (Vec<&FieldInput>, Vec<&FieldInput>) =
+            inputs.iter().partition(|input| input.key.starts_with(PROMPT) || input.key.starts_with(SWITCH));
+        let (task, settings): (Vec<&FieldInput>, Vec<&FieldInput>) =
+            inputs.into_iter().partition(|input| input.key.starts_with("task."));
+        let tasks = self.rounds.tasks().await?;
+        let mut changes = Vec::new();
+        for edit in edits {
+            let (id, prompt, on) = match (edit.key.strip_prefix(PROMPT), edit.key.strip_prefix(SWITCH)) {
+                (Some(id), _) => (id, edit.value.as_deref().map(str::trim), None),
+                (_, Some(id)) => (id, None, edit.value.as_deref().map(|on| on == "true")),
+                _ => continue,
+            };
+            let Some(status) = tasks.iter().find(|status| status.task.id.to_string() == id) else {
+                return Ok(Err(Refusal::UnknownField(edit.key.clone())));
+            };
+            if prompt == Some("") {
+                return Ok(Err(invalid(&edit.key, "Say what the task does.")));
+            }
+            changes.push((status.task.id, prompt.map(String::from), on));
+        }
+        let task = if task.is_empty() {
+            None
+        } else {
+            match new_task(&task) {
+                Ok(task) => Some(task),
+                Err(refusal) => return Ok(Err(refusal)),
+            }
+        };
+        if !settings.is_empty() {
+            let settings: Vec<FieldInput> = settings.into_iter().cloned().collect();
+            if let Err(refusal) = self.settings.save(&settings).await? {
+                return Ok(Err(refusal));
+            }
+        }
+        for (id, prompt, on) in changes {
+            self.rounds.edit_task(id, prompt, on).await?;
+        }
+        if let Some(task) = task {
+            self.rounds.add_task(task).await?;
+        }
+        Ok(Ok(()))
     }
 
     async fn set_secret(&self, key: &str, value: &str) -> Result<Outcome, StoreError> {
@@ -138,6 +316,31 @@ impl Feature for RoundsFeature {
     }
 
     async fn act(&self, action: &str, argument: Option<&str>) -> Result<Outcome, StoreError> {
+        if action == "run-task" || action == "delete-task" {
+            let tasks = self.rounds.tasks().await?;
+            let Some(task) =
+                tasks.iter().find(|status| Some(status.task.id.to_string().as_str()) == argument)
+            else {
+                return Ok(Err(Refusal::Conflict {
+                    code: "task-gone".into(),
+                    reason: "The task is gone.".into(),
+                }));
+            };
+            if action == "delete-task" {
+                self.rounds.delete_task(task.task.id).await?;
+                return Ok(Ok(()));
+            }
+            return Ok(match self.rounds.run_task(task.task.id).await? {
+                None => {
+                    Err(Refusal::Conflict { code: "task-gone".into(), reason: "The task is gone.".into() })
+                }
+                Some(Ok(_)) => Ok(()),
+                Some(Err(skip)) => Err(Refusal::Conflict {
+                    code: format!("task-{}", skip.name()),
+                    reason: task_skipped(skip).into(),
+                }),
+            });
+        }
         if action != "run" {
             return self.settings.act(action, argument).await;
         }

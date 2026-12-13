@@ -160,7 +160,8 @@ impl SessionRepository for SqliteStore {
             c.prepare(&format!(
                 "SELECT {SESSION_COLUMNS}, (SELECT MAX(m.authored_at) FROM messages m WHERE m.session_id = s.id)
                  FROM sessions s
-                 WHERE EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'USER')
+                 WHERE s.title IS NOT NULL
+                    OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'USER')
                  ORDER BY s.opened_at DESC"
             ))?
             .query_map([], |row| {

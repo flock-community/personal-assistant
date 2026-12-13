@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use pa_application::port::outbound::{BriefStore, RoundStore, StoreError};
-use pa_domain::model::RoundId;
-use pa_domain::round::{Round, RoundBrief, RoundOutcome};
+use pa_domain::model::{RoundId, ScheduledTaskId, SessionId};
+use pa_domain::round::{Round, RoundBrief, RoundOutcome, ScheduledTask, TaskRun, Trigger};
 use rusqlite::types::Type;
 use rusqlite::{OptionalExtension, Row, params};
 
@@ -10,6 +10,42 @@ use super::codec::{Id, decode_instant, encode_instant};
 
 const ROUND_COLUMNS: &str = "id, started_at, ended_at, outcome, notes, tasks, events, mails, model";
 const BRIEF_COLUMNS: &str = "round_id, written_at, text, fingerprint, from_mail, model";
+const TASK_COLUMNS: &str =
+    "id, prompt, trigger, query, wait_for_idle, scope, enabled, next_at, mark, attempts, created_at";
+const RUN_COLUMNS: &str = "id, task_id, started_at, ended_at, outcome, session_id, model";
+
+fn to_task(row: &Row<'_>) -> rusqlite::Result<ScheduledTask> {
+    let trigger: String = row.get(2)?;
+    let query: Option<String> = row.get(3)?;
+    let scope: String = row.get(5)?;
+    Ok(ScheduledTask {
+        id: ScheduledTaskId(row.get::<_, Id>(0)?.0),
+        prompt: row.get(1)?,
+        trigger: Trigger::from_name(&trigger, query.as_deref())
+            .ok_or_else(|| rusqlite::Error::InvalidColumnType(2, "trigger".into(), Type::Text))?,
+        wait_for_idle: row.get(4)?,
+        scope: scope.split_whitespace().map(String::from).collect(),
+        enabled: row.get(6)?,
+        next_at: row.get::<_, Option<i64>>(7)?.map(decode_instant),
+        mark: row.get(8)?,
+        attempts: row.get(9)?,
+        created_at: decode_instant(row.get(10)?),
+    })
+}
+
+fn to_run(row: &Row<'_>) -> rusqlite::Result<TaskRun> {
+    let outcome: String = row.get(4)?;
+    Ok(TaskRun {
+        id: RoundId(row.get::<_, Id>(0)?.0),
+        task_id: ScheduledTaskId(row.get::<_, Id>(1)?.0),
+        started_at: decode_instant(row.get(2)?),
+        ended_at: decode_instant(row.get(3)?),
+        outcome: RoundOutcome::from_name(&outcome)
+            .ok_or_else(|| rusqlite::Error::InvalidColumnType(4, "outcome".into(), Type::Text))?,
+        session_id: row.get::<_, Option<String>>(5)?.map(SessionId),
+        model: row.get(6)?,
+    })
+}
 
 fn to_round(row: &Row<'_>) -> rusqlite::Result<Round> {
     let outcome: String = row.get(3)?;
@@ -106,6 +142,79 @@ impl RoundStore for SqliteStore {
             )
         })
         .map(drop)
+    }
+
+    fn scheduled_tasks(&self) -> Result<Vec<ScheduledTask>, StoreError> {
+        self.with(|c| {
+            c.prepare(&format!("SELECT {TASK_COLUMNS} FROM scheduled_tasks ORDER BY created_at, rowid"))?
+                .query_map([], to_task)?
+                .collect()
+        })
+    }
+
+    fn save_task(&self, task: &ScheduledTask) -> Result<(), StoreError> {
+        let query = match &task.trigger {
+            Trigger::Mail(query) => Some(query.as_str()),
+            _ => None,
+        };
+        self.with(|c| {
+            c.execute(
+                &format!(
+                    "INSERT INTO scheduled_tasks ({TASK_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                     ON CONFLICT (id) DO UPDATE SET prompt = excluded.prompt, enabled = excluded.enabled,
+                         next_at = excluded.next_at, mark = excluded.mark, attempts = excluded.attempts"
+                ),
+                params![
+                    Id(task.id.0),
+                    task.prompt,
+                    task.trigger.name(),
+                    query,
+                    task.wait_for_idle,
+                    task.scope.join(" "),
+                    task.enabled,
+                    task.next_at.map(encode_instant),
+                    task.mark,
+                    task.attempts,
+                    encode_instant(task.created_at)
+                ],
+            )
+        })
+        .map(drop)
+    }
+
+    fn delete_task(&self, id: ScheduledTaskId) -> Result<(), StoreError> {
+        self.with(|c| c.execute("DELETE FROM scheduled_tasks WHERE id = ?1", [Id(id.0)])).map(drop)
+    }
+
+    fn record_task_run(&self, run: &TaskRun, keep: usize) -> Result<(), StoreError> {
+        self.atomic(|c| {
+            c.execute(
+                &format!("INSERT INTO task_runs ({RUN_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"),
+                params![
+                    Id(run.id.0),
+                    Id(run.task_id.0),
+                    encode_instant(run.started_at),
+                    encode_instant(run.ended_at),
+                    run.outcome.name(),
+                    run.session_id.as_ref().map(|id| &id.0),
+                    run.model
+                ],
+            )?;
+            c.execute(
+                "DELETE FROM task_runs WHERE rowid IN (
+                     SELECT rowid FROM task_runs ORDER BY started_at DESC, rowid DESC LIMIT -1 OFFSET ?1)",
+                [keep as i64],
+            )?;
+            Ok(())
+        })
+    }
+
+    fn task_runs(&self) -> Result<Vec<TaskRun>, StoreError> {
+        self.with(|c| {
+            c.prepare(&format!("SELECT {RUN_COLUMNS} FROM task_runs ORDER BY started_at DESC, rowid DESC"))?
+                .query_map([], to_run)?
+                .collect()
+        })
     }
 }
 

@@ -20,11 +20,11 @@ use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
-    FactId, Message, MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId, Session, SessionId,
-    Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
+    FactId, Message, MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId, ScheduledTaskId,
+    Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
-use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt};
+use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt, ScheduledTask, TaskRun};
 use pa_domain::tasks::{
     Completion, ExtensionSettings, Fields, Link, NewTask, Notice, PendingChange, Project, RemoteProject,
     RemoteTask, Replaced, Subtask, Task, TaskChange, TaskChanges, linked_title, moved,
@@ -99,6 +99,8 @@ struct State {
     rounds: Vec<Round>,
     watermarks: HashMap<String, DateTime<Utc>>,
     briefs: Vec<RoundBrief>,
+    scheduled_tasks: Vec<ScheduledTask>,
+    task_runs: Vec<TaskRun>,
     pages: Vec<WrittenPage>,
     assistant_name: Option<String>,
     modes: Option<pa_domain::modes::ModeCatalog>,
@@ -466,7 +468,7 @@ impl SessionRepository for InMemoryStore {
         let mut listed: Vec<ListedSession> = self.with(|s| {
             s.sessions
                 .iter()
-                .filter(|session| session.user_messages().next().is_some())
+                .filter(|session| session.title.is_some() || session.user_messages().next().is_some())
                 .map(|session| ListedSession {
                     id: session.id.clone(),
                     opened_at: session.opened_at,
@@ -2504,6 +2506,39 @@ impl RoundStore for InMemoryStore {
     fn set_watermark(&self, source: &str, at: DateTime<Utc>) -> Result<(), StoreError> {
         self.with(|s| s.watermarks.insert(source.into(), at));
         Ok(())
+    }
+
+    fn scheduled_tasks(&self) -> Result<Vec<ScheduledTask>, StoreError> {
+        Ok(self.with(|s| s.scheduled_tasks.clone()))
+    }
+
+    fn save_task(&self, task: &ScheduledTask) -> Result<(), StoreError> {
+        self.with(|s| match s.scheduled_tasks.iter_mut().find(|t| t.id == task.id) {
+            Some(stored) => *stored = task.clone(),
+            None => s.scheduled_tasks.push(task.clone()),
+        });
+        Ok(())
+    }
+
+    fn delete_task(&self, id: ScheduledTaskId) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.scheduled_tasks.retain(|t| t.id != id);
+            s.task_runs.retain(|r| r.task_id != id);
+        });
+        Ok(())
+    }
+
+    fn record_task_run(&self, run: &TaskRun, keep: usize) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.task_runs.push(run.clone());
+            let over = s.task_runs.len().saturating_sub(keep);
+            s.task_runs.drain(..over);
+        });
+        Ok(())
+    }
+
+    fn task_runs(&self) -> Result<Vec<TaskRun>, StoreError> {
+        Ok(self.with(|s| s.task_runs.iter().rev().cloned().collect()))
     }
 }
 
