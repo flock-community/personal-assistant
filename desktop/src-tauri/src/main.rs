@@ -1,12 +1,12 @@
 use std::{
-    env, fs, io,
+    env, fs,
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex},
     thread,
 };
 
-use pa_stack::{CLIENT_PORT, Launched, Screen, Source, Stack, Status, control};
+use pa_stack::{CLIENT_PORT, Launched, Screen, Source, Stack, Status, control, write_config};
 use serde::Deserialize;
 use signal_hook::{
     consts::{SIGHUP, SIGINT, SIGTERM},
@@ -24,8 +24,6 @@ struct Config {
     repo_path: Option<PathBuf>,
     /// The remembered answer to whether the model server keeps running after the app quits; unset asks each time.
     keep_model_server: Option<bool>,
-    /// The model a packaged app's backend asks the model server for.
-    model: Option<String>,
 }
 
 /// The path of the app's config.toml.
@@ -39,20 +37,8 @@ fn read_config(path: &Path) -> Config {
     fs::read_to_string(path).ok().and_then(|text| toml::from_str(&text).ok()).unwrap_or_default()
 }
 
-/// Writes `keep_model_server` into the app's config.toml, beside what it holds. A file that does not parse is left as
-/// it is.
 fn remember_keep_model_server(path: &Path, keep: bool) -> Result<(), String> {
-    let mut table = match fs::read_to_string(path) {
-        Ok(text) => toml::from_str::<toml::Table>(&text)
-            .map_err(|e| format!("{} does not parse: {e}", path.display()))?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => toml::Table::new(),
-        Err(e) => return Err(e.to_string()),
-    };
-    table.insert("keep_model_server".into(), keep.into());
-    let text = toml::to_string(&table).map_err(|e| e.to_string())?;
-    fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))
-        .and_then(|()| fs::write(path, text))
-        .map_err(|e| e.to_string())
+    write_config(path, "keep_model_server", keep.into())
 }
 
 /// Settles whether the model server keeps running when the app quits without asking: on a signal or a relaunch.
@@ -77,9 +63,7 @@ fn repo_path(config: &Path) -> PathBuf {
 fn source(config: &Path, resources: &Path) -> Source {
     let bin = env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
     match bin.filter(|bin| bin.join("personal-assistant").is_file()) {
-        Some(bin) => {
-            Source::Packaged { bin, client: resources.join("client"), model: read_config(config).model }
-        }
+        Some(bin) => Source::Packaged { bin, client: resources.join("client"), config: config.to_path_buf() },
         None => Source::Checkout(repo_path(config)),
     }
 }
@@ -195,6 +179,12 @@ fn restart(stack: State<Arc<Stack>>) {
     stack.restart();
 }
 
+/// The model a first run downloads, chosen on the status screen.
+#[tauri::command]
+fn choose_model(stack: State<Arc<Stack>>, model: String) -> Result<(), String> {
+    stack.choose_model(&model)
+}
+
 #[tauri::command]
 fn log(stack: State<Arc<Stack>>) {
     open_log(&stack);
@@ -274,7 +264,7 @@ fn main() {
                 let _ = webview.eval("document.documentElement.dataset.desktop = ''");
             }
         })
-        .invoke_handler(tauri::generate_handler![status, restart, log, assistant, answer_quit])
+        .invoke_handler(tauri::generate_handler![status, restart, choose_model, log, assistant, answer_quit])
         // Closing the window quits the app through the same question as Quit.
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

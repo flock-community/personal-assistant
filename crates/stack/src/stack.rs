@@ -16,7 +16,11 @@ use std::{
 
 use serde::Serialize;
 
-use crate::{client, login_env::login_env};
+use crate::{
+    client,
+    first_run::{self, Choice, Layout, Machine},
+    login_env::login_env,
+};
 
 pub const BACKEND_PORT: u16 = 18080;
 pub const CLIENT_PORT: u16 = 14173;
@@ -28,6 +32,7 @@ const STOP_GRACE: Duration = Duration::from_secs(10);
 /// oMLX and llama-server free the model's memory as they stop, which can take longer than the backend.
 const MODEL_STOP_GRACE: Duration = Duration::from_secs(30);
 const MODEL_SERVER: &str = "model server";
+const EMBEDDING_SERVER: &str = "embedding server";
 const REUSED_MODEL_SERVER_WAIT: Duration = Duration::from_secs(600);
 const REUSED_SERVICE_WAIT: Duration = Duration::from_secs(30);
 const UPDATE_CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
@@ -39,6 +44,8 @@ pub enum Phase {
     Running,
     Updating,
     Failed,
+    /// A packaged app waits for the user to choose the model to download.
+    Setup,
 }
 
 /// What a check for updates found. Failed means the fetch failed; the log says why.
@@ -66,6 +73,9 @@ pub struct Status {
     assistant_up: bool,
     /// Whether the app asks if the model server keeps running after it quits.
     quit_question: bool,
+    choice: Option<Choice>,
+    /// The bytes on disk and in all of the file being downloaded.
+    progress: Option<(u64, u64)>,
 }
 
 struct Service {
@@ -81,6 +91,8 @@ struct State {
     services: Vec<Service>,
     task: Option<i32>,
     asking_to_quit: bool,
+    choice: Option<Choice>,
+    progress: Option<(u64, u64)>,
 }
 
 /// Where the stack's programs come from.
@@ -88,8 +100,8 @@ pub enum Source {
     /// A checkout of the repository, run with make, npm and git (ADR 0029).
     Checkout(PathBuf),
     /// A packaged app (ADR 0079): the backend in `bin` beside the app's own binary, the built client in `client`, and
-    /// the model that the app's config.toml names.
-    Packaged { bin: PathBuf, client: PathBuf, model: Option<String> },
+    /// the app's config.toml, whose `model` names the model to serve. It is read at each start.
+    Packaged { bin: PathBuf, client: PathBuf, config: PathBuf },
 }
 
 pub struct Stack {
@@ -122,15 +134,17 @@ impl Stack {
                 services: Vec::new(),
                 task: None,
                 asking_to_quit: false,
+                choice: None,
+                progress: None,
             }),
             update_available: AtomicBool::new(false),
         }))
     }
 
     pub fn status(&self) -> Status {
-        let (phase, detail, quit_question) = {
+        let (phase, detail, quit_question, choice, progress) = {
             let state = self.state.lock().unwrap();
-            (state.phase, state.detail.clone(), state.asking_to_quit)
+            (state.phase, state.detail.clone(), state.asking_to_quit, state.choice.clone(), state.progress)
         };
         Status {
             phase,
@@ -139,6 +153,8 @@ impl Stack {
             log_path: self.log.path.clone(),
             assistant_up: assistant_up(phase),
             quit_question,
+            choice,
+            progress,
         }
     }
 
@@ -248,6 +264,19 @@ impl Stack {
         });
     }
 
+    /// Writes the model a first run downloads into the app's config.toml, and starts the stack, which downloads it.
+    pub fn choose_model(self: &Arc<Self>, name: &str) -> Result<(), String> {
+        let Source::Packaged { config, .. } = &self.source else {
+            return Err("A checkout chooses its model with `make serve`.".into());
+        };
+        let model =
+            first_run::model(name).ok_or_else(|| format!("{name} is not a model the app can download"))?;
+        write_config(config, "model", model.name.into())?;
+        self.log.line("desktop", &format!("chose {name}"));
+        self.restart();
+        Ok(())
+    }
+
     pub fn update(self: &Arc<Self>) {
         let Source::Checkout(_) = &self.source else {
             return self.note("a packaged app updates with the Tauri updater, which a later release brings");
@@ -315,7 +344,7 @@ impl Stack {
                     (stack.show)(Screen::Assistant);
                 }
                 Err(message) => {
-                    if state.phase != Phase::Failed {
+                    if !matches!(state.phase, Phase::Failed | Phase::Setup) {
                         state.phase = Phase::Failed;
                         state.detail = message.clone();
                     }
@@ -327,7 +356,11 @@ impl Stack {
     }
 
     fn bring_up(self: &Arc<Self>) -> Result<(), String> {
-        let generation = self.state.lock().unwrap().generation;
+        let generation = {
+            let mut state = self.state.lock().unwrap();
+            state.choice = None;
+            state.generation
+        };
         self.step(Phase::Starting, "Reading the shell environment");
         let model_port = self.model_port();
 
@@ -349,10 +382,18 @@ impl Stack {
                 self.run("build", "make", &["desktop-client"])?;
                 fs::read_to_string(repo.join(".model")).unwrap_or_default().trim().to_owned()
             }
-            Source::Packaged { model, .. } => model.clone().ok_or(
-                "No model chosen. Set `model` in the app's config.toml to the model the model server serves, then \
-                 choose Restart.",
-            )?,
+            Source::Packaged { config, .. } => {
+                match read_config(config).get("model").and_then(|m| m.as_str()) {
+                    Some(model) => model.to_owned(),
+                    None if model_up(model_port) => {
+                        return Err(format!(
+                            "A model server answers on :{model_port}. Set `model` in the app's config.toml to the \
+                             model it serves, then choose Restart."
+                        ));
+                    }
+                    None => return Err(self.offer_models()),
+                }
+            }
         };
 
         self.step(Phase::Starting, "Starting the model server");
@@ -385,16 +426,25 @@ impl Stack {
             .map_err(|e| format!("{e} :{model_port} is held by {by}. Stop it, then choose Restart."))?;
         } else {
             match &self.source {
-                Source::Checkout(repo) => self.serve(generation, MODEL_SERVER, "make", &["serve"], repo)?,
-                // The first run downloads llama-server and starts it here (ADR 0079); until then it runs by hand.
+                Source::Checkout(repo) => {
+                    self.serve(generation, MODEL_SERVER, "make", &["serve"], repo)?;
+                }
                 Source::Packaged { .. } => {
-                    return Err(format!(
-                        "No model server answers on :{model_port}. Start llama-server there with {model}, then \
-                         choose Restart."
-                    ));
+                    let entry = first_run::model(&model).ok_or_else(|| {
+                        format!(
+                            "No model server answers on :{model_port}, and the app cannot download {model}. Start \
+                             llama-server there, or remove `model` from the app's config.toml, then choose Restart."
+                        )
+                    })?;
+                    self.serve_models(generation, entry, model_port)?;
                 }
             }
             self.wait(generation, MODEL_SERVER, Some(MODEL_SERVER), None, loading)?;
+            if let Source::Packaged { .. } = &self.source {
+                self.wait(generation, EMBEDDING_SERVER, None, Some(REUSED_SERVICE_WAIT), || {
+                    http_status(first_run::EMBED_PORT, "/health") == Some(200)
+                })?;
+            }
         }
 
         self.step(Phase::Starting, "Starting the backend");
@@ -402,9 +452,11 @@ impl Stack {
             self.log.line("desktop", &format!("a backend already answers on :{BACKEND_PORT}; using it"));
         } else {
             match &self.source {
-                Source::Checkout(repo) => self.serve(generation, "backend", "make", &["assistant"], repo)?,
+                Source::Checkout(repo) => {
+                    self.serve(generation, "backend", "make", &["assistant"], repo)?;
+                }
                 Source::Packaged { bin, .. } => {
-                    let data = xdg(self.env(), "XDG_DATA_HOME", ".local/share");
+                    let data = self.data_dir();
                     fs::create_dir_all(&data)
                         .map_err(|e| format!("Could not create {}: {e}", data.display()))?;
                     let config = xdg(self.env(), "XDG_CONFIG_HOME", ".config");
@@ -455,6 +507,85 @@ impl Stack {
         })
     }
 
+    /// Shows the models a first run can download, with the one that fits this machine chosen.
+    fn offer_models(&self) -> String {
+        let choice = Choice::for_machine(&Machine::detect());
+        let mut state = self.state.lock().unwrap();
+        state.phase = Phase::Setup;
+        state.detail = "Choose the model to download. The assistant runs it on this machine.".into();
+        state.choice = Some(choice);
+        "no model chosen yet".into()
+    }
+
+    fn data_dir(&self) -> PathBuf {
+        xdg(self.env(), "XDG_DATA_HOME", ".local/share")
+    }
+
+    /// Downloads what the model still needs, then starts llama-server in router mode as `make run` does, and the
+    /// embedding server in its process group, so both stop, and keep running, together.
+    fn serve_models(
+        self: &Arc<Self>,
+        generation: u64,
+        model: &'static first_run::Model,
+        port: u16,
+    ) -> Result<(), String> {
+        let layout = Layout { data: self.data_dir() };
+        let machine = Machine::detect();
+        for missing in layout.missing(model, &machine) {
+            self.step(Phase::Starting, &format!("Downloading {}", missing.label));
+            let total = missing.bytes();
+            let progress = |done: u64| {
+                let mut state = self.state.lock().unwrap();
+                state.progress = Some((done, total));
+                state.detail = format!(
+                    "Downloading {}: {:.1} of {:.1} GB",
+                    missing.label,
+                    done as f64 / 1e9,
+                    total as f64 / 1e9
+                );
+            };
+            let fetched =
+                missing.fetch(self.env(), &progress, &|pgid| self.state.lock().unwrap().task = pgid);
+            self.state.lock().unwrap().progress = None;
+            fetched?;
+            if self.state.lock().unwrap().generation != generation {
+                return Err("Stopped.".into());
+            }
+        }
+        self.step(Phase::Starting, "Starting the model server");
+        let router = layout.router_dir();
+        let preset = router.join("models.ini");
+        fs::create_dir_all(router.join("cache"))
+            .and_then(|()| fs::write(&preset, first_run::router_preset(&layout, model, &machine)))
+            .map_err(|e| format!("Could not write {}: {e}", preset.display()))?;
+        let server = layout.llama_server().display().to_string();
+        let cache = format!("LLAMA_CACHE={}", router.join("cache").display());
+        let router_args = first_run::router_args(&preset, port);
+        let args: Vec<&str> = first_run::OFFLINE_ENV
+            .into_iter()
+            .chain([cache.as_str(), &server])
+            .chain(router_args.iter().map(String::as_str))
+            .collect();
+        let pgid = self.serve(generation, MODEL_SERVER, "env", &args, &router)?;
+        if port_open(first_run::EMBED_PORT) {
+            self.log.line("desktop", &format!("something answers on :{}; using it", first_run::EMBED_PORT));
+            return Ok(());
+        }
+        let embedding_args = first_run::embedding_args(&layout);
+        let args: Vec<&str> = first_run::OFFLINE_ENV
+            .into_iter()
+            .chain([server.as_str()])
+            .chain(embedding_args.iter().map(String::as_str))
+            .collect();
+        let mut embedding = self.spawn(EMBEDDING_SERVER, "env", &args, &router, pgid)?;
+        let log = self.log.clone();
+        thread::spawn(move || {
+            let status = embedding.wait().map_or_else(|e| e.to_string(), |s| s.to_string());
+            log.line(EMBEDDING_SERVER, &format!("exited ({status})"));
+        });
+        Ok(())
+    }
+
     fn model_port(&self) -> u16 {
         let env = self.env();
         ["MODEL_PORT", "OMLX_PORT"]
@@ -496,7 +627,15 @@ impl Stack {
         self.state.lock().unwrap().detail = detail.to_owned();
     }
 
-    fn spawn(&self, name: &str, program: &str, args: &[&str], dir: &Path) -> Result<Child, String> {
+    /// Starts `program` in process group `group`, or in a group of its own for 0.
+    fn spawn(
+        &self,
+        name: &str,
+        program: &str,
+        args: &[&str],
+        dir: &Path,
+        group: i32,
+    ) -> Result<Child, String> {
         self.log.line("desktop", &format!("{program} {}", args.join(" ")));
         let mut command = Command::new(program);
         command
@@ -506,10 +645,10 @@ impl Stack {
             .envs(self.env().iter().cloned())
             .env("NO_COLOR", "1")
             .stdin(Stdio::null())
-            .process_group(0);
+            .process_group(group);
         // A model server that keeps running outlives the app, so it writes to a file: a pipe would break at the quit.
-        if name == MODEL_SERVER {
-            let path = self.model_log_path();
+        if name == MODEL_SERVER || name == EMBEDDING_SERVER {
+            let path = self.log.path.with_file_name(format!("{}.log", name.replace(' ', "-")));
             let opened =
                 rotate(&path).and_then(|()| OpenOptions::new().create(true).append(true).open(&path));
             let file = opened.map_err(|e| format!("Could not open {}: {e}", path.display()))?;
@@ -517,7 +656,7 @@ impl Stack {
             command.stdout(file.try_clone().map_err(|e| e.to_string())?).stderr(file);
             let child =
                 command.spawn().map_err(|e| format!("Could not start `{program}` for the {name}: {e}"))?;
-            self.log.follow_file(MODEL_SERVER, path, from, child.id() as i32);
+            self.log.follow_file(name, path, from, child.id() as i32);
             return Ok(child);
         }
         let mut child = command
@@ -535,7 +674,7 @@ impl Stack {
         let Source::Checkout(repo) = &self.source else {
             return Err(format!("A packaged app does not run `{program}`."));
         };
-        let mut child = self.spawn(name, program, args, repo)?;
+        let mut child = self.spawn(name, program, args, repo, 0)?;
         self.state.lock().unwrap().task = Some(child.id() as i32);
         let status = child.wait().map_err(|e| e.to_string())?;
         self.state.lock().unwrap().task = None;
@@ -546,7 +685,8 @@ impl Stack {
         }
     }
 
-    /// Starts a long-running service and watches it: when it stops on its own, the others are stopped too.
+    /// Starts a long-running service and watches it: when it stops on its own, the others are stopped too. Returns
+    /// its process group.
     fn serve(
         self: &Arc<Self>,
         generation: u64,
@@ -554,8 +694,8 @@ impl Stack {
         program: &str,
         args: &[&str],
         dir: &Path,
-    ) -> Result<(), String> {
-        let mut child = self.spawn(name, program, args, dir)?;
+    ) -> Result<i32, String> {
+        let mut child = self.spawn(name, program, args, dir, 0)?;
         let pgid = child.id() as i32;
         {
             let mut state = self.state.lock().unwrap();
@@ -570,7 +710,7 @@ impl Stack {
             let status = child.wait();
             stack.exited(generation, name, pgid, status);
         });
-        Ok(())
+        Ok(pgid)
     }
 
     fn exited(self: &Arc<Self>, generation: u64, name: &str, pgid: i32, status: io::Result<ExitStatus>) {
@@ -720,6 +860,26 @@ fn alive(pgid: i32) -> bool {
     unsafe { libc::kill(-pgid, 0) == 0 }
 }
 
+/// The app's config.toml as a table; empty when it is missing or does not parse.
+fn read_config(path: &Path) -> toml::Table {
+    fs::read_to_string(path).ok().and_then(|text| toml::from_str(&text).ok()).unwrap_or_default()
+}
+
+/// Writes one key into the app's config.toml, beside what it holds. A file that does not parse is left as it is.
+pub fn write_config(path: &Path, key: &str, value: toml::Value) -> Result<(), String> {
+    let mut table = match fs::read_to_string(path) {
+        Ok(text) => toml::from_str::<toml::Table>(&text)
+            .map_err(|e| format!("{} does not parse: {e}", path.display()))?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => toml::Table::new(),
+        Err(e) => return Err(e.to_string()),
+    };
+    table.insert(key.into(), value);
+    let text = toml::to_string(&table).map_err(|e| e.to_string())?;
+    fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))
+        .and_then(|()| fs::write(path, text))
+        .map_err(|e| e.to_string())
+}
+
 /// `personal-assistant` in an XDG folder: `$<name>`, else `~/<default>`.
 fn xdg(env: &[(String, String)], name: &str, default: &str) -> PathBuf {
     let var = |name: &str| env.iter().find(|(key, value)| key == name && !value.is_empty()).map(|(_, v)| v);
@@ -827,7 +987,7 @@ fn client_up() -> bool {
 fn assistant_up(phase: Phase) -> bool {
     match phase {
         Phase::Running => true,
-        Phase::Starting => false,
+        Phase::Starting | Phase::Setup => false,
         Phase::Updating | Phase::Failed => port_open(BACKEND_PORT) && port_open(CLIENT_PORT),
     }
 }
