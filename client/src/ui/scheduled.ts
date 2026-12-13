@@ -28,6 +28,7 @@ export interface ScheduledTask {
   lastRun?: string;
   failed: boolean;
   readsGmail: boolean;
+  waitsForIdle: boolean;
   builtIn: boolean;
   run?: FeatureAction;
   remove?: FeatureAction;
@@ -49,15 +50,16 @@ export interface ScheduledTasksModel {
 }
 
 const LAST_RUN = "last run: ";
+const WAITS = "waits until you are idle";
 
 /** What starts a task, for its icon: read from the first part of its line, which names the trigger. */
-export type TriggerKind = "once" | "repeat" | "mail" | "developments";
+export type TriggerKind = "time" | "interval" | "mail" | "developments";
 
 export function triggerKind(line: string): TriggerKind {
   if (line.startsWith("On a new mail")) return "mail";
   if (line.startsWith("On new")) return "developments";
-  if (line.startsWith("Every")) return "repeat";
-  return "once";
+  if (line === "Every hour") return "interval";
+  return "time";
 }
 
 /** The first line of a prompt: the card's title. The card clamps it to two lines. */
@@ -91,12 +93,16 @@ function task(toggle: FeatureField, view: FeatureView): ScheduledTask {
     on: toggle.value === "true",
     meta: parts.filter(
       (part) =>
-        part !== "off" && part !== "reads Gmail" && !part.startsWith(LAST_RUN),
+        part !== "off" &&
+        part !== "reads Gmail" &&
+        part !== WAITS &&
+        !part.startsWith(LAST_RUN),
     ),
     trigger: triggerKind(parts[0] ?? ""),
     lastRun,
     failed: lastRun === "failed" || lastRun === "expired",
     readsGmail: parts.includes("reads Gmail"),
+    waitsForIdle: parts.includes(WAITS),
     builtIn: remove === undefined,
     run: of("run-task"),
     remove,

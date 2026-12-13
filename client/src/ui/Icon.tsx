@@ -36,6 +36,7 @@ const PATHS = {
       <path d="M8 2v1.75M8 12.25V14M2 8h1.75M12.25 8H14" />
     </>
   ),
+  idle: <path d="M13 9.5A5.5 5.5 0 1 1 6.5 3a4.5 4.5 0 0 0 6.5 6.5z" />,
   warning: <path d="M8 1.75l6.5 12H1.5zM8 6v4M8 11.75v.5" />,
   features: <path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM11.5 9v5M9 11.5h5" />,
   settings: (

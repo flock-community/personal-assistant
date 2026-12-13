@@ -8,11 +8,14 @@ import { motionToken, prefersReducedMotion } from "./motion";
 import { added, newTaskInputs, scheduledTasks, shownFor, type ScheduledTask, type TriggerKind } from "./scheduled";
 
 const TRIGGER_ICONS: Record<TriggerKind, "clock" | "repeat" | "mail" | "spark"> = {
-  once: "clock",
-  repeat: "repeat",
+  time: "clock",
+  interval: "repeat",
   mail: "mail",
   developments: "spark",
 };
+
+/** Said once, as the tooltip of every Run now, rather than as a line under each task. */
+const RUN_TIP = "Run now: at once, also outside its time or in the quiet hours. It still gives way to a reply.";
 
 /** The parts of a task's line, each kept on one line, so "next Mon 14 Dec 07:30" never breaks inside. */
 function MetaText({ parts }: { parts: string[] }) {
@@ -116,7 +119,7 @@ export function ScheduledTasks({
           <h3 id={headingId} className="hud-label m-0 text-accent">
             Your tasks <span className="tasks-count">({own.length})</span>
           </h3>
-          {!creating && (
+          {!creating && own.length > 0 && (
             <button
               ref={newButton}
               type="button"
@@ -155,10 +158,11 @@ export function ScheduledTasks({
                 No tasks of your own yet. Say what the assistant should do, and when, such as a reminder every Friday.
               </p>
               <button
+                ref={newButton}
                 type="button"
                 disabled={disabled}
                 onClick={() => setCreating(true)}
-                className="hud-button"
+                className="hud-button hud-button-primary"
               >
                 <Icon name="plus" />
                 New task
@@ -176,12 +180,6 @@ export function ScheduledTasks({
           <RoundCard view={view} model={model.round} disabled={disabled} onSave={onSave} onAction={onAction} />
           {builtIn.map(card)}
         </ul>
-        {model.tasks.some((task) => task.run) && (
-          <p className="tasks-footnote">
-            <Icon name="play" className="mt-0.5 h-3 w-3 text-accent" />
-            <span>Run now runs a task at once, also outside its time or in the quiet hours. It still gives way to a reply.</span>
-          </p>
-        )}
       </section>
 
       {model.quiet.fields.length > 0 && (
@@ -226,9 +224,10 @@ function DeleteTaskDialog({
   }
   return (
     <ConfirmDialog label="Delete this task?" onClose={onCancel} closing={closing}>
-      <p className="m-0 break-words">{task.remove?.confirm ?? task.title}</p>
+      <p className="m-0 line-clamp-3 font-semibold break-words">{task.title}</p>
+      <p className="m-0 text-sm text-muted">Its runs are deleted. The conversations it wrote stay.</p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="hud-button hud-button-danger" onClick={() => leave(onDelete)}>
+        <button type="button" className="hud-button hud-button-danger-solid" onClick={() => leave(onDelete)}>
           <Icon name="trash" />
           Delete
         </button>
@@ -245,6 +244,7 @@ function IconButton({
   icon,
   label,
   tip,
+  text,
   onClick,
   disabled,
   pending = false,
@@ -256,6 +256,8 @@ function IconButton({
   icon: "play" | "pencil" | "trash";
   label: string;
   tip: string;
+  /** Shown beside the icon where there is room: only for the primary action. */
+  text?: string;
   onClick: () => void;
   disabled: boolean;
   pending?: boolean;
@@ -275,9 +277,14 @@ function IconButton({
       aria-controls={controls}
       disabled={disabled || pending}
       onClick={onClick}
-      className={`hud-button hud-button-quiet task-action ${danger ? "task-action-danger" : ""}`}
+      className={`hud-button hud-button-quiet task-action ${danger ? "task-action-danger" : ""} ${text ? "task-action-labelled" : ""}`}
     >
       {pending ? <span aria-hidden="true" className="indicator-ring" /> : <Icon name={icon} />}
+      {text && (
+        <span aria-hidden="true" className="task-action-text">
+          {text}
+        </span>
+      )}
     </button>
   );
 }
@@ -390,7 +397,7 @@ function TaskCard({
       >
         <div className="task-card-head">
           <span className="task-glyph" aria-hidden="true">
-            <Icon name={TRIGGER_ICONS[task.trigger]} />
+            <Icon name={task.builtIn ? "tasks" : TRIGGER_ICONS[task.trigger]} />
           </span>
           <div className="task-main">
             <h4 className="task-title-wrap m-0">
@@ -412,7 +419,18 @@ function TaskCard({
                   Last run {task.lastRun}
                 </span>
               )}
-              {task.readsGmail && <span className="hud-chip hud-chip-warn">Reads Gmail</span>}
+              {task.readsGmail && (
+                <span className="hud-chip task-chip-info">
+                  <Icon name="mail" className="h-3 w-3" />
+                  Reads Gmail
+                </span>
+              )}
+              {task.waitsForIdle && (
+                <span className="hud-chip" title="Waits until you are idle">
+                  <Icon name="idle" className="h-3 w-3" />
+                  When idle
+                </span>
+              )}
               <MetaText parts={[...task.meta, ...(task.lastRun && !task.failed ? [`last run: ${task.lastRun}`] : [])]} />
             </p>
           </div>
@@ -421,7 +439,8 @@ function TaskCard({
               <IconButton
                 icon="play"
                 label={`${task.run.label}: ${task.title}`}
-                tip="Run now"
+                tip={RUN_TIP}
+                text="Run now"
                 pending={running}
                 disabled={disabled || !task.run.enabled}
                 onClick={() => void run()}
@@ -585,7 +604,8 @@ function RoundCard({
               <IconButton
                 icon="play"
                 label={model.run.label}
-                tip="Run now"
+                tip={RUN_TIP}
+                text="Run now"
                 pending={running}
                 disabled={disabled || !model.run.enabled}
                 onClick={() => void run()}
@@ -602,7 +622,19 @@ function RoundCard({
               onClick={() => (editing ? close() : setEditing(true))}
             />
           </div>
-          <span className="task-switch" />
+          <span className="task-switch">
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label={`${title}: runs while ${view.name} is on`}
+              title={`Runs while ${view.name} is on`}
+              checked={view.on}
+              aria-checked={view.on}
+              disabled
+              readOnly
+              className="settings-switch"
+            />
+          </span>
         </div>
         <ResultLine result={running ? { tone: "quiet", text: "Running…" } : result} />
         <Collapsible open={editing}>

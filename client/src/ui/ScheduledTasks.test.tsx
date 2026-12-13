@@ -103,14 +103,14 @@ describe("the tasks of Scheduled tasks", () => {
     const model = scheduledTasks(rounds());
     const [builtIn, daily, mail] = model.tasks;
 
-    expect(builtIn).toMatchObject({ title: "One thing off the list", builtIn: true, on: false, meta: ["Every day", "waits until you are idle"] });
+    expect(builtIn).toMatchObject({ title: "One thing off the list", builtIn: true, on: false, waitsForIdle: true, meta: ["Every day"] });
     expect(builtIn?.remove).toBeUndefined();
     expect(daily).toMatchObject({
       title: "Every morning, list the three things on my calendar today.",
       on: true,
       failed: true,
       lastRun: "failed",
-      trigger: "repeat",
+      trigger: "time",
       meta: ["Every day", "next Mon 14 Dec 07:30"],
     });
     expect(mail).toMatchObject({ trigger: "mail", readsGmail: true, failed: false });
@@ -149,27 +149,30 @@ describe("the tasks of Scheduled tasks", () => {
     const after = rounds({ fields: [...before.fields, field("task-on:9", "On", "SWITCH", { value: "true" })] });
     expect(added(before, after)).toEqual(["9"]);
     expect(titleOf("  First line \n second")).toBe("First line");
-    expect(["Once", "Every week", 'On a new mail for "x"', "On new Latest developments"].map(triggerKind)).toEqual([
-      "once",
-      "repeat",
+    expect(["Once", "Every week", "Every hour", 'On a new mail for "x"', "On new Latest developments"].map(triggerKind)).toEqual([
+      "time",
+      "time",
+      "interval",
       "mail",
       "developments",
     ]);
   });
 
-  it("draw one card per task, with its switch and actions, and the run note once", () => {
+  it("draw one card per task, with its switch and actions, and the run note as their tooltip", () => {
     const html = renderToStaticMarkup(<ScheduledTasks view={rounds()} disabled={false} onSave={never} onAction={never} />);
 
     expect(html).toContain("Your tasks <span class=\"tasks-count\">(2)</span>");
     expect(html).toContain('role="switch" aria-label="Every morning, list the three things on my calendar today."');
-    expect(html).toContain('aria-label="Run now: Every morning, list the three things on my calendar today." title="Run now"');
+    expect(html).toContain('aria-label="Run now: Every morning, list the three things on my calendar today." title="Run now: at once, also outside its time or in the quiet hours. It still gives way to a reply."');
     expect(html).toContain('aria-label="Delete: When the school mails, tell me." title="Delete"');
     expect(html).not.toContain('aria-label="Delete: One thing off the list"');
     expect(html).toContain("Last run failed");
     expect(html).toContain("Reads Gmail");
     expect(html).toContain('aria-label="Run a Round now"');
     expect(html).toContain("Latest developments");
-    expect(html.match(/Run now runs a task at once/g)).toHaveLength(1);
+    expect(html).not.toContain("tasks-footnote");
+    expect(html).toContain('title="Runs while Scheduled tasks is on"');
+    expect(html).toContain('title="Waits until you are idle"');
     expect(html).not.toContain("Skip weekends.</button>");
   });
 
@@ -186,5 +189,6 @@ describe("the tasks of Scheduled tasks", () => {
 
     expect(html).toContain("No tasks of your own yet.");
     expect(html).toContain("(0)");
+    expect(html.match(/New task<\/button>/g)).toHaveLength(1);
   });
 });
