@@ -505,6 +505,12 @@ body {
     }
   }
 
+  /* Pressed: it sinks a pixel and dims, whatever its fill. */
+  .hud-button:enabled:active {
+    translate: 0 1px;
+    filter: brightness(0.92);
+  }
+
   .hud-button[aria-pressed="true"] {
     --edge: var(--color-accent);
     color: var(--color-accent-strong);
@@ -774,10 +780,15 @@ body {
 
   .confirm-dialog[open] {
     display: flex;
+    animation: dialog-in var(--dur-base) var(--ease-out);
   }
 
   .confirm-dialog::backdrop {
     background: var(--color-scrim);
+  }
+
+  .confirm-dialog[open]::backdrop {
+    animation: fade-in var(--dur-base) var(--ease-out);
   }
 
   .palette-option[aria-selected="true"] {
@@ -2871,6 +2882,506 @@ body {
     gap: 0.75rem;
   }
 
+  /* Side by side, the list stays in view while a long detail scrolls. */
+  @media (min-width: 1200px) {
+    .features-list {
+      position: sticky;
+      top: 1rem;
+    }
+  }
+
+  /* A list that could not be read: a card with what went wrong and Retry. */
+  .load-error {
+    display: flex;
+    gap: 0.75rem;
+    max-width: 36rem;
+    padding: 1rem;
+    border: 1px solid color-mix(in oklab, var(--color-danger) 45%, transparent);
+    background: color-mix(in oklab, var(--color-danger) 6%, transparent);
+  }
+
+  /* Unsaved changes keep Save in view at the bottom of the panel. */
+  .feature-save-dirty {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding: 0.75rem;
+    margin-inline: -0.75rem;
+    background: var(--color-panel);
+    border-top: 1px solid var(--color-line);
+  }
+
+  .saved-note {
+    color: var(--color-muted);
+  }
+
+  .saved-note:not(:empty) {
+    color: var(--color-ok);
+    animation: fade-in var(--dur-base) var(--ease-out);
+  }
+
+  /* A field the backend or the form refused: a red edge, and the reason under it with an icon. */
+  .hud-input[aria-invalid="true"] {
+    --edge: var(--color-danger);
+    border-color: var(--color-danger);
+  }
+
+  .hud-input[aria-invalid="true"]:focus {
+    --edge: var(--color-danger);
+    border-color: var(--color-danger);
+    box-shadow: inset 0 0 0 1px var(--color-danger);
+  }
+
+  .field-error {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.375rem;
+    font-size: 0.8125rem;
+    color: var(--color-danger);
+  }
+
+  .field-error:empty {
+    display: none;
+  }
+
+  /* Scheduled tasks (ADR 0079): the user's tasks as cards, each with its actions and its own editor. */
+  .tasks-page {
+    display: flex;
+    flex-direction: column;
+    gap: var(--section-gap);
+  }
+
+  .tasks-section {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .tasks-section > .hud-label {
+    margin-bottom: 0.75rem;
+  }
+
+  .tasks-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .tasks-count {
+    color: var(--color-muted);
+    letter-spacing: 0.04em;
+  }
+
+  .tasks-new {
+    min-height: 2.25rem;
+  }
+
+  .tasks-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .task-card {
+    --cut: 8px;
+    --frame: color-mix(in oklab, var(--color-frame) 40%, transparent);
+    padding: 0.75rem 0.75rem 0.75rem 0.875rem;
+    border-color: var(--color-line-soft);
+    background: color-mix(in oklab, var(--color-accent) 3%, var(--color-panel));
+    transition:
+      border-color var(--dur-base) var(--ease-out),
+      background-color var(--dur-base) var(--ease-out);
+  }
+
+  .task-card[data-on] {
+    --frame: var(--color-frame);
+  }
+
+  .task-card[data-open] {
+    border-color: var(--color-line);
+    background: color-mix(in oklab, var(--color-accent) 6%, var(--color-panel));
+  }
+
+  .task-card[data-fresh] {
+    animation: materialize var(--dur-base) var(--ease-out);
+  }
+
+  .task-card-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+  }
+
+  .task-glyph {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    color: var(--color-muted);
+    border: 1px solid var(--color-line-soft);
+    background: color-mix(in oklab, var(--color-accent) 5%, transparent);
+  }
+
+  .task-card[data-on] .task-glyph,
+  .task-new .task-glyph {
+    color: var(--color-accent);
+    border-color: var(--color-line);
+  }
+
+  .task-main {
+    flex: 1;
+    min-width: 0;
+    padding-top: 0.125rem;
+  }
+
+  .task-title-wrap {
+    font-size: inherit;
+  }
+
+  /* Two lines at most, broken between words. */
+  .task-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    padding: 0;
+    text-align: left;
+    font: inherit;
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--color-ink);
+    overflow-wrap: break-word;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+  }
+
+  @media (hover: hover) {
+    .task-title:hover {
+      color: var(--color-accent-strong);
+    }
+  }
+
+  /* Chips and the line flow as one text, so a long line wraps under a chip rather than below it. */
+  .task-meta {
+    margin-top: 0.25rem;
+    font-size: 0.75rem;
+    line-height: 1.6;
+    color: var(--color-muted);
+  }
+
+  .task-meta .hud-chip {
+    gap: 0.25rem;
+    margin-right: 0.375rem;
+    line-height: 1.35;
+    vertical-align: 1px;
+  }
+
+  .task-chip-failed {
+    color: var(--color-danger);
+  }
+
+  .task-actions {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.125rem;
+  }
+
+  .task-action {
+    --cut: 4px;
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+    padding: 0;
+  }
+
+  .task-action-danger {
+    color: var(--color-danger);
+  }
+
+  @media (hover: hover) {
+    .task-action-danger:enabled:hover {
+      --edge: color-mix(in oklab, var(--color-danger) 60%, transparent);
+      color: var(--color-danger);
+      border-color: color-mix(in oklab, var(--color-danger) 60%, transparent);
+      background: color-mix(in oklab, var(--color-danger) 10%, transparent);
+    }
+  }
+
+  .task-action > .indicator-ring {
+    width: 14px;
+    height: 14px;
+  }
+
+  .task-switch {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: flex-end;
+    width: 2.75rem;
+    min-height: 2.25rem;
+  }
+
+  /* On a phone the actions take a row of their own under the title, at a finger's size. */
+  @media (max-width: 480px), (pointer: coarse) {
+    .task-action {
+      min-width: 2.75rem;
+      min-height: 2.75rem;
+    }
+  }
+
+  @media (max-width: 480px) {
+    .task-card {
+      padding-bottom: 0.25rem;
+    }
+
+    .task-card-head {
+      flex-wrap: wrap;
+      row-gap: 0;
+    }
+
+    .task-actions {
+      order: 3;
+      flex-basis: 100%;
+      justify-content: flex-start;
+      margin-left: -0.625rem;
+      gap: 0.25rem;
+    }
+
+    .task-switch {
+      order: 2;
+    }
+
+    /* The title needs the width more than the glyph does. */
+    .task-glyph {
+      display: none;
+    }
+  }
+
+  .task-result {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.375rem;
+    margin-top: 0.5rem;
+    padding-left: 3rem;
+    font-size: 0.8125rem;
+    color: var(--color-muted);
+    animation: fade-in var(--dur-base) var(--ease-out);
+  }
+
+  .task-result:empty {
+    display: none;
+  }
+
+  .task-result-danger {
+    color: var(--color-danger);
+  }
+
+  .task-result-ok {
+    color: var(--color-ok);
+  }
+
+  @media (max-width: 480px) {
+    .task-result {
+      padding-left: 0;
+    }
+  }
+
+  /* Folds open and shut: the rows of a grid animate from 0fr to 1fr; shut, nothing in it can be reached. */
+  .collapsible {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      grid-template-rows var(--dur-exit) var(--ease-in),
+      opacity var(--dur-exit) var(--ease-in),
+      visibility 0s linear var(--dur-exit);
+  }
+
+  .collapsible[data-open] {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    visibility: visible;
+    transition:
+      grid-template-rows var(--dur-base) var(--ease-out),
+      opacity var(--dur-base) var(--ease-out),
+      visibility 0s;
+  }
+
+  .collapsible-inner {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .tasks-section > .collapsible[data-open] {
+    margin-bottom: 0.75rem;
+  }
+
+  .task-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--color-line-soft);
+  }
+
+  .task-field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    min-width: 0;
+  }
+
+  .task-field-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1rem;
+  }
+
+  .task-field-grow {
+    flex: 1 1 14rem;
+  }
+
+  .task-field-label {
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--color-ink);
+  }
+
+  .task-optional {
+    font-weight: 400;
+    color: var(--color-muted);
+  }
+
+  .task-hint {
+    font-size: 0.75rem;
+    line-height: 1.45;
+    color: var(--color-muted);
+  }
+
+  .task-textarea {
+    width: 100%;
+    min-height: 5rem;
+    font-size: 0.875rem;
+    line-height: 1.45;
+    resize: vertical;
+  }
+
+  .task-select {
+    min-width: 14rem;
+    font-size: 0.875rem;
+  }
+
+  .task-datetime {
+    width: 15rem;
+    max-width: 100%;
+    font-size: 0.8125rem;
+    color-scheme: inherit;
+  }
+
+  .task-switches {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--color-line-soft);
+  }
+
+  .task-switch-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1rem;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--color-line-soft);
+  }
+
+  .task-switch-row > .field-error {
+    flex-basis: 100%;
+  }
+
+  .task-editor-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .task-editor-actions > .hud-button {
+    min-height: 2.25rem;
+  }
+
+  @media (max-width: 480px), (pointer: coarse) {
+    .task-editor-actions > .hud-button {
+      min-height: 2.75rem;
+    }
+  }
+
+  .task-new {
+    --frame: var(--color-frame);
+    padding: 0.875rem 1rem 1rem;
+    border-color: var(--color-line);
+  }
+
+  .task-new-head {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .task-new-title {
+    font-family: var(--font-display);
+    font-size: 1.0625rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--color-ink);
+  }
+
+  .fields-form .settings-row:last-of-type {
+    border-bottom: 0;
+  }
+
+  .fields-form > .task-editor-actions {
+    margin-top: 0.75rem;
+  }
+
+  .tasks-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 1.25rem;
+    border: 1px dashed var(--color-line);
+    background: color-mix(in oklab, var(--color-accent) 3%, transparent);
+  }
+
+  .tasks-empty-icon {
+    display: grid;
+    place-items: center;
+    width: 2.5rem;
+    height: 2.5rem;
+    color: var(--color-accent);
+    border: 1px solid var(--color-line);
+  }
+
+  .tasks-footnote {
+    display: flex;
+    gap: 0.5rem;
+    margin: 0.75rem 0 0;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    color: var(--color-muted);
+  }
+
   .record {
     --cut: 4px;
     --edge: var(--color-line-soft);
@@ -3267,7 +3778,7 @@ body {
     width: 2.75rem;
     height: 1.5rem;
     margin: 0;
-    border: 1px solid var(--color-line);
+    border: 1px solid var(--color-field-edge);
     background:
       linear-gradient(var(--color-muted), var(--color-muted)) no-repeat 3px 50% / 1rem 1rem,
       color-mix(in oklab, var(--color-page) 60%, transparent);
@@ -3277,11 +3788,12 @@ body {
       border-color var(--dur-fast) var(--ease-out);
   }
 
+  /* On: the track fills with the accent and the knob takes the ink drawn on it, so on and off differ by more than a hue. */
   .settings-switch:checked {
     border-color: var(--color-accent);
     background:
-      linear-gradient(var(--color-accent), var(--color-accent)) no-repeat calc(100% - 3px) 50% / 1rem 1rem,
-      color-mix(in oklab, var(--color-accent) 16%, transparent);
+      linear-gradient(var(--color-on-accent), var(--color-on-accent)) no-repeat calc(100% - 3px) 50% / 1rem 1rem,
+      var(--color-accent);
     box-shadow: 0 0 8px color-mix(in oklab, var(--color-accent) 35%, transparent);
   }
 
@@ -3310,17 +3822,15 @@ body {
       background:
         linear-gradient(var(--color-muted), var(--color-muted)) no-repeat 4px 50% / 1rem 1rem,
         linear-gradient(var(--switch-fill), var(--switch-fill)) no-repeat 50% 50% / calc(100% - 2px) calc(1.5rem - 2px),
-        linear-gradient(var(--color-line), var(--color-line)) no-repeat 50% 50% / 100% 1.5rem;
+        linear-gradient(var(--color-field-edge), var(--color-field-edge)) no-repeat 50% 50% / 100% 1.5rem;
       --switch-fill: color-mix(in oklab, var(--color-page) 60%, var(--color-panel));
     }
 
     .settings-switch:checked {
       box-shadow: none;
       background:
-        linear-gradient(var(--color-accent), var(--color-accent)) no-repeat calc(100% - 4px) 50% / 1rem 1rem,
-        linear-gradient(var(--switch-fill), var(--switch-fill)) no-repeat 50% 50% / calc(100% - 2px) calc(1.5rem - 2px),
+        linear-gradient(var(--color-on-accent), var(--color-on-accent)) no-repeat calc(100% - 4px) 50% / 1rem 1rem,
         linear-gradient(var(--color-accent), var(--color-accent)) no-repeat 50% 50% / 100% 1.5rem;
-      --switch-fill: color-mix(in oklab, var(--color-accent) 16%, var(--color-panel));
     }
   }
 
@@ -3862,6 +4372,19 @@ body {
   /* No slide: the row of a closed Session is gone at once. */
   li[data-closing] {
     display: none;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
   }
 }
 

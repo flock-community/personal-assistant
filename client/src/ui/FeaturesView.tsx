@@ -22,7 +22,9 @@ import { Icon } from "./Icon";
 import { LoadingRows } from "./LoadingRows";
 import { useMediaQuery } from "./motion";
 import { Markdown } from "./Markdown";
+import { ScheduledTasks } from "./ScheduledTasks";
 import { SegmentedTabs, tabId } from "./SegmentedTabs";
+import { SCHEDULED_TASKS } from "./scheduled";
 import {
   GROUPS,
   cannotSwitchOn,
@@ -198,6 +200,20 @@ export function FeaturesView({
     return outcome;
   }
 
+  /** A call whose outcome its caller shows where it was asked, such as on a task's card: the page shows none. */
+  async function inPlace(
+    work: () => Promise<FeatureOutcome>,
+  ): Promise<FeatureOutcome> {
+    const outcome = await work();
+    if (outcome.ok)
+      setViews((current) =>
+        current?.map((each) =>
+          each.id === outcome.value.id ? outcome.value : each,
+        ),
+      );
+    return outcome;
+  }
+
   function toggle(view: FeatureView, on: boolean) {
     if (on && needsConfirmation(view)) setDialog({ kind: "switch", view });
     else void run(view, () => onSwitch(view.id, on, false));
@@ -256,14 +272,7 @@ export function FeaturesView({
           </h2>
         </div>
         {loadError ? (
-          <div className="flex flex-col items-start gap-3">
-            <p role="alert" className="m-0 text-danger">
-              {loadError}
-            </p>
-            <button type="button" onClick={() => void read()} className="hud-button">
-              Retry
-            </button>
-          </div>
+          <LoadError text={loadError} onRetry={read} />
         ) : (
           <LoadingRows
             label="Loading the Features."
@@ -462,6 +471,10 @@ export function FeaturesView({
             onNextStep={() => nextStep(detail)}
             onAction={(action) => act(detail, action)}
             onSave={(values) => save(detail, values)}
+            onSaveInPlace={(values) => inPlace(() => onSave(detail.id, values))}
+            onActInPlace={(action) =>
+              inPlace(() => onAction(detail.id, action.id, action.argument))
+            }
             onSetSecret={(key, value) =>
               run(detail, () => onSetSecret(detail.id, key, value))
             }
@@ -612,6 +625,31 @@ function FeatureIcon({
   );
 }
 
+/** The list could not be read: what went wrong, and Retry, which says it is trying while it does. */
+function LoadError({ text, onRetry }: { text: string; onRetry: () => Promise<void> }) {
+  const [trying, setTrying] = useState(false);
+  return (
+    <div role="alert" className="load-error">
+      <Icon name="warning" className="mt-0.5 h-5 w-5 text-danger" />
+      <div className="flex min-w-0 flex-1 flex-col items-start gap-3">
+        <p className="m-0 break-words">{text}</p>
+        <button
+          type="button"
+          disabled={trying}
+          onClick={async () => {
+            setTrying(true);
+            await onRetry();
+            setTrying(false);
+          }}
+          className="hud-button"
+        >
+          {trying ? "Trying again…" : "Retry"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function Reach({ view }: { view: FeatureView }) {
   return (
     <dl className="settings-list m-0">
@@ -639,6 +677,8 @@ function FeatureDetail({
   onNextStep,
   onAction,
   onSave,
+  onSaveInPlace,
+  onActInPlace,
   onSetSecret,
   onRemoveSecret,
 }: {
@@ -655,6 +695,8 @@ function FeatureDetail({
   onNextStep: () => void;
   onAction: (action: FeatureAction) => void;
   onSave: (values: FeatureFieldInput[]) => Promise<boolean>;
+  onSaveInPlace: (values: FeatureFieldInput[]) => Promise<FeatureOutcome>;
+  onActInPlace: (action: FeatureAction) => Promise<FeatureOutcome>;
   onSetSecret: (key: string, value: string) => Promise<FeatureOutcome>;
   onRemoveSecret: (key: string) => Promise<FeatureOutcome>;
 }) {
@@ -818,7 +860,14 @@ function FeatureDetail({
 
         {sub === "settings" && (
           <div className="flex flex-col gap-6">
-            {!(section && view.fields.length === 0 && view.actions.every((action) => action.place !== "SETTINGS")) && (
+            {view.id === SCHEDULED_TASKS ? (
+              <ScheduledTasks
+                view={view}
+                disabled={busy}
+                onSave={onSaveInPlace}
+                onAction={onActInPlace}
+              />
+            ) : !(section && view.fields.length === 0 && view.actions.every((action) => action.place !== "SETTINGS")) && (
               <FeatureSettings
                 view={view}
                 busy={busy}
@@ -976,7 +1025,12 @@ function FeatureSettings({
         </ul>
       )}
       {savable && (
-        <div className="settings-actions feature-save mt-3">
+        <div
+          className={`settings-actions feature-save mt-3 ${changes.length > 0 ? "feature-save-dirty" : ""}`}
+        >
+          {changes.length > 0 && (
+            <span className="mr-auto text-sm text-warn">Unsaved changes</span>
+          )}
           <button
             type="submit"
             disabled={busy || changes.length === 0 || anyInvalid}
@@ -993,7 +1047,7 @@ function FeatureSettings({
               Discard changes
             </button>
           )}
-          <span role="status" className="text-xs text-muted">
+          <span role="status" className="saved-note text-xs">
             {saved ? "Saved." : ""}
           </span>
         </div>
@@ -1002,7 +1056,7 @@ function FeatureSettings({
   );
 }
 
-function FieldRow({
+export function FieldRow({
   field,
   draft,
   busy,
@@ -1016,13 +1070,15 @@ function FieldRow({
   busy: boolean;
   refused?: string;
   onEdit: (key: string, value: string | string[]) => void;
-  onSetSecret: (key: string, value: string) => Promise<FeatureOutcome>;
-  onRemoveSecret: (key: string) => Promise<FeatureOutcome>;
+  onSetSecret?: (key: string, value: string) => Promise<FeatureOutcome>;
+  onRemoveSecret?: (key: string) => Promise<FeatureOutcome>;
 }) {
   const id = useId();
+  const notesId = `${id}-notes`;
   const [secret, setSecret] = useState("");
   const locked = field.locked !== undefined;
   const problem = refused ?? invalid(field, draft);
+  const described = problem ? notesId : undefined;
   const value = shownValue(field, draft);
   const values = shownValues(field, draft);
 
@@ -1062,6 +1118,7 @@ function FieldRow({
             value={value}
             disabled={busy || locked}
             aria-invalid={problem ? true : undefined}
+            aria-describedby={described}
             onChange={(event) => onEdit(field.key, event.target.value)}
             className="hud-input w-24 font-mono text-sm"
           />
@@ -1080,6 +1137,7 @@ function FieldRow({
           value={value}
           disabled={busy || locked}
           aria-invalid={problem ? true : undefined}
+          aria-describedby={described}
           onChange={(event) => onEdit(field.key, event.target.value)}
           className="hud-input w-full text-sm"
         />
@@ -1121,7 +1179,7 @@ function FieldRow({
                   const entered = secret.trim();
                   // The field is emptied at once: the value is not kept in the page.
                   setSecret("");
-                  void onSetSecret(field.key, entered);
+                  void onSetSecret?.(field.key, entered);
                 }}
                 className="hud-button hud-button-primary"
               >
@@ -1131,7 +1189,7 @@ function FieldRow({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void onRemoveSecret(field.key)}
+                  onClick={() => void onRemoveSecret?.(field.key)}
                   className="hud-button hud-button-warn"
                 >
                   Remove
@@ -1227,12 +1285,14 @@ function FieldRow({
       <div className={wide ? "mb-1" : "settings-label"}>{label}</div>
       <div className={wide ? "" : "settings-control"}>{control}</div>
       <div
+        id={notesId}
         className={
           wide ? "mt-1 text-xs text-muted" : "settings-notes text-xs text-muted"
         }
       >
         {problem && (
-          <span role="alert" className="block text-danger">
+          <span role="alert" className="field-error">
+            <Icon name="warning" className="h-3.5 w-3.5" />
             {problem}
           </span>
         )}

@@ -23,6 +23,7 @@ import { httpTransport } from "../capture/http-transport";
 import { followReplies } from "../capture/reply-stream";
 import {
   BackendRejected,
+  ServerFailed,
   FeatureQuestionAsked,
   type FeatureView,
   Unreachable,
@@ -1459,6 +1460,11 @@ export function App() {
         try {
           return { ok: true, value: await transportRef.current.listFeatures() };
         } catch (error) {
+          if (error instanceof ServerFailed)
+            return {
+              ok: false,
+              problem: "Could not read the Features: the backend ran into an error. Try again.",
+            };
           if (error instanceof Unreachable) {
             setBackend({ kind: "unreachable" });
             return {

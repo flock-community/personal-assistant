@@ -916,6 +916,12 @@ export type RoundRunResult = { ran: true; round: RoundSummary } | { ran: false; 
 export class Unreachable extends Error {}
 
 /**
+ * The backend itself answered a request with a 500 and a body: it is there, but failed. Still Unreachable for every
+ * caller that does not tell the two apart; a proxy that cannot reach the backend answers 500 with no body, or 502.
+ */
+export class ServerFailed extends Unreachable {}
+
+/**
  * The backend answered, but rejected the request (400/404 with a Problem
  * body). Distinct from Unreachable: the backend was there and had something
  * to say.

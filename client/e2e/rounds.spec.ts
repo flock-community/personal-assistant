@@ -26,6 +26,7 @@ test("Rounds are off with the mail source off and no Round yet, and a Round run 
   await expect(detail).toContainText("No Round yet.");
 
   await detail.getByRole("tab", { name: "Settings", exact: true }).click();
+  await detail.getByRole("button", { name: "Edit: Latest developments" }).click();
   await expect(
     detail.getByRole("switch", { name: "Read the newest inbox mails" }),
   ).not.toBeChecked();

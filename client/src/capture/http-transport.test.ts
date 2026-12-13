@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BackendRejected, Unreachable } from "./port";
+import { BackendRejected, ServerFailed, Unreachable } from "./port";
 import { httpTransport } from "./http-transport";
 
 const batch = {
@@ -34,6 +34,16 @@ describe("httpTransport", () => {
 
     await expect(httpTransport().postMessages(batch)).rejects.toBeInstanceOf(Unreachable);
     await expect(httpTransport().getSession("s1")).rejects.toBeInstanceOf(Unreachable);
+  });
+
+  it("tells a 500 the backend answered with a body from the empty 500 of a proxy that cannot reach it", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("store error", { status: 500 })));
+    await expect(httpTransport().listFeatures()).rejects.toBeInstanceOf(ServerFailed);
+
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("", { status: 500 })));
+    const failure = httpTransport().listFeatures();
+    await expect(failure).rejects.toBeInstanceOf(Unreachable);
+    await expect(failure).rejects.not.toBeInstanceOf(ServerFailed);
   });
 
   it("throws BackendRejected on the model's 503 model-unavailable, and Unreachable on any other 503", async () => {
