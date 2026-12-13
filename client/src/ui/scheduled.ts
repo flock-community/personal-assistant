@@ -24,7 +24,7 @@ export interface ScheduledTask {
   on: boolean;
   /** The parts of its line that say when it runs, without "off" (its switch says that) and its last run. */
   meta: string[];
-  trigger: "mail" | "time";
+  trigger: TriggerKind;
   lastRun?: string;
   failed: boolean;
   readsGmail: boolean;
@@ -49,6 +49,16 @@ export interface ScheduledTasksModel {
 }
 
 const LAST_RUN = "last run: ";
+
+/** What starts a task, for its icon: read from the first part of its line, which names the trigger. */
+export type TriggerKind = "once" | "repeat" | "mail" | "developments";
+
+export function triggerKind(line: string): TriggerKind {
+  if (line.startsWith("On a new mail")) return "mail";
+  if (line.startsWith("On new")) return "developments";
+  if (line.startsWith("Every")) return "repeat";
+  return "once";
+}
 
 /** The first line of a prompt: the card's title. The card clamps it to two lines. */
 export function titleOf(prompt: string): string {
@@ -83,7 +93,7 @@ function task(toggle: FeatureField, view: FeatureView): ScheduledTask {
       (part) =>
         part !== "off" && part !== "reads Gmail" && !part.startsWith(LAST_RUN),
     ),
-    trigger: parts[0]?.startsWith("On a new mail") ? "mail" : "time",
+    trigger: triggerKind(parts[0] ?? ""),
     lastRun,
     failed: lastRun === "failed" || lastRun === "expired",
     readsGmail: parts.includes("reads Gmail"),

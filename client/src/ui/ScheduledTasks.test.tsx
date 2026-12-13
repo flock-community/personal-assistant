@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { FeatureAction, FeatureField, FeatureView } from "../capture/port";
 import { ScheduledTasks } from "./ScheduledTasks";
-import { added, newTaskInputs, scheduledTasks, titleOf } from "./scheduled";
+import { added, newTaskInputs, scheduledTasks, titleOf, triggerKind } from "./scheduled";
 
 const field = (key: string, label: string, kind: FeatureField["kind"], patch: Partial<FeatureField> = {}): FeatureField => ({
   key,
@@ -110,7 +110,7 @@ describe("the tasks of Scheduled tasks", () => {
       on: true,
       failed: true,
       lastRun: "failed",
-      trigger: "time",
+      trigger: "repeat",
       meta: ["Every day", "next Mon 14 Dec 07:30"],
     });
     expect(mail).toMatchObject({ trigger: "mail", readsGmail: true, failed: false });
@@ -149,6 +149,12 @@ describe("the tasks of Scheduled tasks", () => {
     const after = rounds({ fields: [...before.fields, field("task-on:9", "On", "SWITCH", { value: "true" })] });
     expect(added(before, after)).toEqual(["9"]);
     expect(titleOf("  First line \n second")).toBe("First line");
+    expect(["Once", "Every week", 'On a new mail for "x"', "On new Latest developments"].map(triggerKind)).toEqual([
+      "once",
+      "repeat",
+      "mail",
+      "developments",
+    ]);
   });
 
   it("draw one card per task, with its switch and actions, and the run note once", () => {

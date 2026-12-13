@@ -4,7 +4,29 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { FieldRow, type FeatureOutcome } from "./FeaturesView";
 import { Icon } from "./Icon";
 import { inputs, invalid, refusedKey, type Draft } from "./features";
-import { added, newTaskInputs, scheduledTasks, shownFor, type ScheduledTask } from "./scheduled";
+import { motionToken, prefersReducedMotion } from "./motion";
+import { added, newTaskInputs, scheduledTasks, shownFor, type ScheduledTask, type TriggerKind } from "./scheduled";
+
+const TRIGGER_ICONS: Record<TriggerKind, "clock" | "repeat" | "mail" | "spark"> = {
+  once: "clock",
+  repeat: "repeat",
+  mail: "mail",
+  developments: "spark",
+};
+
+/** The parts of a task's line, each kept on one line, so "next Mon 14 Dec 07:30" never breaks inside. */
+function MetaText({ parts }: { parts: string[] }) {
+  return (
+    <span className="task-meta-text">
+      {parts.map((part, index) => (
+        <span key={part}>
+          {index > 0 && " · "}
+          <span className="whitespace-nowrap">{part}</span>
+        </span>
+      ))}
+    </span>
+  );
+}
 
 type Save = (values: FeatureFieldInput[]) => Promise<FeatureOutcome>;
 type Act = (action: FeatureAction) => Promise<FeatureOutcome>;
@@ -195,17 +217,22 @@ function DeleteTaskDialog({
   onCancel: () => void;
 }) {
   const cancel = useRef<HTMLButtonElement>(null);
+  const [closing, setClosing] = useState(false);
   // The dialog focuses its first button as it opens; the safe answer takes the focus after it.
   useEffect(() => cancel.current?.focus(), []);
+  function leave(then: () => void) {
+    setClosing(true);
+    setTimeout(then, prefersReducedMotion() ? 0 : motionToken("--dur-exit"));
+  }
   return (
-    <ConfirmDialog label="Delete this task?" onClose={onCancel}>
+    <ConfirmDialog label="Delete this task?" onClose={onCancel} closing={closing}>
       <p className="m-0 break-words">{task.remove?.confirm ?? task.title}</p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className="hud-button hud-button-danger" onClick={onDelete}>
+        <button type="button" className="hud-button hud-button-danger" onClick={() => leave(onDelete)}>
           <Icon name="trash" />
           Delete
         </button>
-        <button ref={cancel} type="button" className="hud-button" onClick={onCancel}>
+        <button ref={cancel} type="button" className="hud-button" onClick={() => leave(onCancel)}>
           Cancel
         </button>
       </div>
@@ -363,7 +390,7 @@ function TaskCard({
       >
         <div className="task-card-head">
           <span className="task-glyph" aria-hidden="true">
-            <Icon name={task.trigger === "mail" ? "mail" : "clock"} />
+            <Icon name={TRIGGER_ICONS[task.trigger]} />
           </span>
           <div className="task-main">
             <h4 className="task-title-wrap m-0">
@@ -379,16 +406,14 @@ function TaskCard({
             </h4>
             <p className="task-meta m-0">
               {task.builtIn && <span className="hud-chip">Built-in</span>}
-              {task.failed && (
+              {task.failed && !running && (
                 <span className="hud-chip task-chip-failed">
                   <Icon name="warning" className="h-3 w-3" />
                   Last run {task.lastRun}
                 </span>
               )}
               {task.readsGmail && <span className="hud-chip hud-chip-warn">Reads Gmail</span>}
-              <span className="task-meta-text">
-                {[...task.meta, ...(task.lastRun && !task.failed ? [`last run: ${task.lastRun}`] : [])].join(" · ")}
-              </span>
+              <MetaText parts={[...task.meta, ...(task.lastRun && !task.failed ? [`last run: ${task.lastRun}`] : [])]} />
             </p>
           </div>
           <div className="task-actions">
@@ -428,7 +453,7 @@ function TaskCard({
               type="checkbox"
               role="switch"
               aria-label={task.title}
-              title={on ? "On" : "Off"}
+              title={`Turn ${on ? "off" : "on"}: ${task.title}`}
               checked={on}
               aria-checked={on}
               disabled={disabled || switching !== undefined}
@@ -534,7 +559,7 @@ function RoundCard({
       <article aria-labelledby={titleId} className="hud-frame task-card" data-on={view.on || undefined} data-open={editing || undefined}>
         <div className="task-card-head">
           <span className="task-glyph" aria-hidden="true">
-            <Icon name="notebook" />
+            <Icon name="reactor" />
           </span>
           <div className="task-main">
             <h4 className="task-title-wrap m-0">

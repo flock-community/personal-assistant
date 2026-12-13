@@ -27,6 +27,15 @@ const PATHS = {
       <path d="M8 4.5V8l2.5 1.75" />
     </>
   ),
+  repeat: <path d="M2.5 7.5V5h9.5M10 3l2 2-2 2M13.5 8.5V11H4M6 13l-2-2 2-2" />,
+  spark: <path d="M8 1.5v3.5M8 11v3.5M1.5 8H5M11 8h3.5M3.75 3.75l2 2M10.25 10.25l2 2M3.75 12.25l2-2M10.25 5.75l2-2" />,
+  reactor: (
+    <>
+      <circle cx="8" cy="8" r="6" />
+      <circle cx="8" cy="8" r="2.25" />
+      <path d="M8 2v1.75M8 12.25V14M2 8h1.75M12.25 8H14" />
+    </>
+  ),
   warning: <path d="M8 1.75l6.5 12H1.5zM8 6v4M8 11.75v.5" />,
   features: <path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM11.5 9v5M9 11.5h5" />,
   settings: (

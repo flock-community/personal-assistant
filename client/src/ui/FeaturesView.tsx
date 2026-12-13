@@ -276,19 +276,36 @@ export function FeaturesView({
         {loadError ? (
           <LoadError text={loadError} onRetry={read} />
         ) : (
-          <LoadingRows
-            label="Loading the Features."
-            className="flex max-w-md flex-col gap-1"
-            row={
-              <div className="feature-row items-center gap-3 p-2">
-                <span className="skeleton h-5 w-5 flex-none" />
-                <span className="flex flex-1 flex-col gap-1.5">
-                  <span className="skeleton h-4 w-2/5" />
-                  <span className="skeleton h-3 w-1/4" />
+          <div className="features-layout">
+            <LoadingRows
+              label="Loading the Features."
+              className="features-list gap-1"
+              row={
+                <div className="feature-row items-center gap-3 p-2">
+                  <span className="skeleton h-5 w-5 flex-none" />
+                  <span className="flex flex-1 flex-col gap-1.5">
+                    <span className="skeleton h-4 w-2/5" />
+                    <span className="skeleton h-3 w-1/4" />
+                  </span>
+                  <span className="skeleton h-6 w-11 flex-none" />
+                </div>
+              }
+            />
+            {/* The detail's shape too, so nothing moves when the list arrives. */}
+            <div aria-hidden="true" className="features-detail hud-frame flex flex-col gap-3">
+              <div className="flex items-start gap-4">
+                <span className="skeleton h-14 w-14 flex-none" />
+                <span className="flex flex-1 flex-col gap-2 pt-1">
+                  <span className="skeleton h-5 w-1/3" />
+                  <span className="skeleton h-3 w-4/5" />
+                  <span className="skeleton h-3 w-3/5" />
                 </span>
               </div>
-            }
-          />
+              <span className="skeleton mt-4 h-4 w-1/2" />
+              <span className="skeleton h-16 w-full" />
+              <span className="skeleton h-16 w-full" />
+            </div>
+          </div>
         )}
       </article>
     );
@@ -1129,7 +1146,7 @@ export function FieldRow({
       break;
     case "NUMBER":
       control = (
-        <span className="flex items-center gap-2">
+        <span className="flex items-baseline gap-2">
           <input
             id={id}
             type="number"
