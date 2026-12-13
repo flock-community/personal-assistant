@@ -456,7 +456,7 @@ function TaskCard({
               buttonRef={edit}
               onClick={() => (editing ? close() : open())}
             />
-            {task.remove && (
+            {task.remove ? (
               <IconButton
                 icon="trash"
                 label={`${task.remove.label}: ${task.title}`}
@@ -465,6 +465,8 @@ function TaskCard({
                 disabled={disabled || !task.remove.enabled}
                 onClick={onDelete}
               />
+            ) : (
+              <span aria-hidden="true" className="task-action-slot" />
             )}
           </div>
           <span className="task-switch">
@@ -621,6 +623,7 @@ function RoundCard({
               buttonRef={edit}
               onClick={() => (editing ? close() : setEditing(true))}
             />
+            <span aria-hidden="true" className="task-action-slot" />
           </div>
           <span className="task-switch">
             <input

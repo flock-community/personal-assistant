@@ -3119,7 +3119,7 @@ body {
     font-size: 0.75rem;
     line-height: 1.6;
     color: var(--color-muted);
-    text-wrap: pretty;
+    text-wrap: balance;
   }
 
   .task-meta .hud-chip {
@@ -3168,6 +3168,24 @@ body {
 
   .task-action-text {
     display: none;
+  }
+
+  /* Holds the place of a Delete a built-in task lacks, so every row's actions line up. */
+  .task-action-slot {
+    flex: none;
+    width: 2.25rem;
+  }
+
+  @media (pointer: coarse) {
+    .task-action-slot {
+      width: 2.75rem;
+    }
+  }
+
+  @media (max-width: 480px) {
+    .task-action-slot {
+      display: none;
+    }
   }
 
   @media (min-width: 1200px) {
