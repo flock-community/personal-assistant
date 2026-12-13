@@ -556,6 +556,9 @@ impl<'a> Pages<'a> {
                 let mut runs: Vec<&TaskRun> =
                     records.task_runs.iter().filter(|r| r.task_id == task.id).collect();
                 runs.sort_by_key(|run| run.started_at);
+                if !runs.is_empty() {
+                    block.push('\n');
+                }
                 for run in runs {
                     let session = run
                         .session_id
@@ -563,7 +566,7 @@ impl<'a> Pages<'a> {
                         .and_then(|id| self.sessions.iter().find(|s| &s.id == id))
                         .map(|s| format!(" · {}", link(&session_title(s))))
                         .unwrap_or_default();
-                    let _ = write!(block, "\n- {} · {}{session}", minute(run.started_at), run.outcome.name());
+                    let _ = writeln!(block, "- {} · {}{session}", minute(run.started_at), run.outcome.name());
                 }
                 block
             })

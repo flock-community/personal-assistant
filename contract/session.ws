@@ -1484,7 +1484,7 @@ type FeatureFieldOption {
   note: String?
 }
 
-/* Shown only while the field under key holds one of values. */
+/* Shown only while the field under key, in the same section, holds one of values. */
 type FeatureFieldCondition {
   key: String,
   values: String[]

@@ -206,7 +206,7 @@ pub struct Field {
     pub locked: Option<String>,
     /// The heading of the part of the settings it is in, saved on its own; None for the one part without a heading.
     pub section: Option<String>,
-    /// Shown only while the field under the key holds one of the values.
+    /// Shown only while the field under the key, in the same section, holds one of the values.
     pub shown_when: Option<(String, Vec<String>)>,
 }
 

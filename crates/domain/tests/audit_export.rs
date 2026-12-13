@@ -773,7 +773,7 @@ fn the_scheduled_tasks_page_lists_each_task_with_its_prompt_and_its_runs() {
         "# Scheduled tasks\n\n\
          ## Remind me to call the garage\n\n\
          Created 2026-09-16 08:00 · Once · done · waits until you are idle · local only\n\n\
-         > Remind me to call the garage\n\n- 2026-09-16 08:05 · briefed\n\
+         > Remind me to call the garage\n\n- 2026-09-16 08:05 · briefed\n\n\
          ## Tell me what the school newsletter means for our week\n\n\
          Created 2026-09-16 08:00 · Once · done · reads Gmail\n\n\
          > Tell me what the school newsletter means for our week\n"

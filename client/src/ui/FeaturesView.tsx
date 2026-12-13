@@ -821,9 +821,9 @@ function FeatureDetail({
         {sub === "settings" && (
           <div className="flex flex-col gap-6">
             {!(section && view.fields.length === 0 && view.actions.every((action) => action.place !== "SETTINGS")) &&
-              sections(view).map((heading) => (
+              sections(view).map((heading, index) => (
                 <FeatureSettings
-                  key={heading ?? ""}
+                  key={index}
                   heading={heading}
                   view={view}
                   busy={busy}
@@ -939,7 +939,7 @@ function FeatureSettings({
   const form = (
     <form
       onSubmit={(event) => void submit(event)}
-      aria-label={heading ?? `${view.name} settings`}
+      aria-label={heading === undefined ? `${view.name} settings` : undefined}
       noValidate
     >
       {fields.map((field) => (

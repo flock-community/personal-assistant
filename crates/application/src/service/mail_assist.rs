@@ -43,10 +43,10 @@ pub(crate) fn room(settings: &LiveSettings) -> usize {
     room - room / 4
 }
 
-/// The opening Message of a Session the user opened with Discuss in chat (ADR 0058). It names no subject or sender:
-/// those are written by someone else.
 /// The Lookup a mail attached with Discuss in chat is stored as.
 pub(super) const DISCUSSED_MAIL: &str = "gmail_get_message";
+/// The opening Message of a Session the user opened with Discuss in chat (ADR 0058). It names no subject or sender:
+/// those are written by someone else.
 const DISCUSS_OPENING: &str = "I've attached a mail from your inbox. I can't send mail or save drafts in Gmail; to keep a reply I write, press Use as draft under it. What would you like to do with it?";
 
 fn mail_text(mail: &MailMessage) -> MailText<'_> {

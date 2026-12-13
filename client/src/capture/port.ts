@@ -852,7 +852,7 @@ export interface FeatureField {
   locked?: string;
   /** The heading of the part of the settings it is in, saved on its own. */
   section?: string;
-  /** Shown only while the field under key holds one of values. */
+  /** Shown only while the field under key, in the same section, holds one of values. */
   shownWhen?: { key: string; values: string[] };
 }
 
