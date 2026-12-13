@@ -1,12 +1,13 @@
 //! The stack runner of the desktop app (ADR 0029) and of the headless `pa-stack` (ADR 0060), without Tauri.
 
+mod client;
 pub mod control;
 mod login_env;
 mod stack;
 
 use std::{fs, path::PathBuf, time::SystemTime};
 
-pub use stack::{BACKEND_PORT, CLIENT_PORT, CONTROL_PORT, Check, Phase, Screen, Stack, Status};
+pub use stack::{BACKEND_PORT, CLIENT_PORT, CONTROL_PORT, Check, Phase, Screen, Source, Stack, Status};
 
 pub struct Launched {
     exe: Option<PathBuf>,

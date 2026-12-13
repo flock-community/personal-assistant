@@ -16,7 +16,7 @@ use std::{
 
 use serde::Serialize;
 
-use crate::login_env::login_env;
+use crate::{client, login_env::login_env};
 
 pub const BACKEND_PORT: u16 = 18080;
 pub const CLIENT_PORT: u16 = 14173;
@@ -83,8 +83,17 @@ struct State {
     asking_to_quit: bool,
 }
 
+/// Where the stack's programs come from.
+pub enum Source {
+    /// A checkout of the repository, run with make, npm and git (ADR 0029).
+    Checkout(PathBuf),
+    /// A packaged app (ADR 0079): the backend in `bin` beside the app's own binary, the built client in `client`, and
+    /// the model that the app's config.toml names.
+    Packaged { bin: PathBuf, client: PathBuf, model: Option<String> },
+}
+
 pub struct Stack {
-    repo: PathBuf,
+    source: Source,
     env: OnceLock<Vec<(String, String)>>,
     log: Arc<Log>,
     show: Box<dyn Fn(Screen) + Send + Sync>,
@@ -96,12 +105,12 @@ type Job = fn(&Arc<Stack>) -> Result<(), String>;
 
 impl Stack {
     pub fn new(
-        repo: PathBuf,
+        source: Source,
         log_dir: &Path,
         show: Box<dyn Fn(Screen) + Send + Sync>,
     ) -> io::Result<Arc<Self>> {
         Ok(Arc::new(Self {
-            repo,
+            source,
             env: OnceLock::new(),
             log: Arc::new(Log::open(log_dir)?),
             show,
@@ -188,12 +197,14 @@ impl Stack {
     }
 
     /// Fetches the upstream now, unless a step is running (an update may be pulling).
+    /// A packaged app has no checkout to fetch; the Tauri updater will check it (ADR 0079).
     pub fn check_for_updates(&self) -> Check {
+        let Source::Checkout(repo) = &self.source else { return Check::Current };
         if self.busy().is_some() {
             return Check::Busy;
         }
         self.log.line("desktop", "checking for updates");
-        match behind_upstream(&self.repo, self.env()) {
+        match behind_upstream(repo, self.env()) {
             Ok(behind) => {
                 self.update_available.store(behind, Ordering::Relaxed);
                 let outcome = if behind { "an update is available" } else { "up to date" };
@@ -238,6 +249,9 @@ impl Stack {
     }
 
     pub fn update(self: &Arc<Self>) {
+        let Source::Checkout(_) = &self.source else {
+            return self.note("a packaged app updates with the Tauri updater, which a later release brings");
+        };
         self.exclusive(Phase::Updating, |stack| {
             stack.step(Phase::Updating, "Pulling the latest sources and building them");
             stack.run("update", "make", &["desktop-update"])?;
@@ -317,23 +331,31 @@ impl Stack {
         self.step(Phase::Starting, "Reading the shell environment");
         let model_port = self.model_port();
 
-        if !self.repo.join("Makefile").is_file() {
-            return Err(format!(
-                "No checkout of the repository at {}. Set repo_path in the app's config.toml.",
-                self.repo.display()
-            ));
-        }
-        if !self.repo.join(".model").is_file() {
-            return Err(format!(
-                "No model chosen. Run `make serve` once in {} to choose and fetch one, then choose Restart.",
-                self.repo.display()
-            ));
-        }
-        self.step(Phase::Starting, "Building the client if its sources changed");
-        self.run("build", "make", &["desktop-client"])?;
+        let model = match &self.source {
+            Source::Checkout(repo) => {
+                if !repo.join("Makefile").is_file() {
+                    return Err(format!(
+                        "No checkout of the repository at {}. Set repo_path in the app's config.toml.",
+                        repo.display()
+                    ));
+                }
+                if !repo.join(".model").is_file() {
+                    return Err(format!(
+                        "No model chosen. Run `make serve` once in {} to choose and fetch one, then choose Restart.",
+                        repo.display()
+                    ));
+                }
+                self.step(Phase::Starting, "Building the client if its sources changed");
+                self.run("build", "make", &["desktop-client"])?;
+                fs::read_to_string(repo.join(".model")).unwrap_or_default().trim().to_owned()
+            }
+            Source::Packaged { model, .. } => model.clone().ok_or(
+                "No model chosen. Set `model` in the app's config.toml to the model the model server serves, then \
+                 choose Restart.",
+            )?,
+        };
 
         self.step(Phase::Starting, "Starting the model server");
-        let model = fs::read_to_string(self.repo.join(".model")).unwrap_or_default().trim().to_owned();
         let started = Instant::now();
         let loading = || {
             self.detail(&format!("Loading {model} in the model server ({} s)", started.elapsed().as_secs()));
@@ -362,7 +384,16 @@ impl Stack {
             })
             .map_err(|e| format!("{e} :{model_port} is held by {by}. Stop it, then choose Restart."))?;
         } else {
-            self.serve(generation, MODEL_SERVER, "make", &["serve"], &self.repo)?;
+            match &self.source {
+                Source::Checkout(repo) => self.serve(generation, MODEL_SERVER, "make", &["serve"], repo)?,
+                // The first run downloads llama-server and starts it here (ADR 0079); until then it runs by hand.
+                Source::Packaged { .. } => {
+                    return Err(format!(
+                        "No model server answers on :{model_port}. Start llama-server there with {model}, then \
+                         choose Restart."
+                    ));
+                }
+            }
             self.wait(generation, MODEL_SERVER, Some(MODEL_SERVER), None, loading)?;
         }
 
@@ -370,22 +401,44 @@ impl Stack {
         if self.reused(generation, "backend", BACKEND_PORT, backend_up)? {
             self.log.line("desktop", &format!("a backend already answers on :{BACKEND_PORT}; using it"));
         } else {
-            self.serve(generation, "backend", "make", &["assistant"], &self.repo)?;
+            match &self.source {
+                Source::Checkout(repo) => self.serve(generation, "backend", "make", &["assistant"], repo)?,
+                Source::Packaged { bin, .. } => {
+                    let data = xdg(self.env(), "XDG_DATA_HOME", ".local/share");
+                    fs::create_dir_all(&data)
+                        .map_err(|e| format!("Could not create {}: {e}", data.display()))?;
+                    let config = xdg(self.env(), "XDG_CONFIG_HOME", ".config");
+                    let mut args = packaged_backend_env(&data, &config, model_port, &model);
+                    args.push(bin.join("personal-assistant").display().to_string());
+                    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                    self.serve(generation, "backend", "env", &args, &data)?;
+                }
+            }
             self.wait(generation, "backend", Some("backend"), None, backend_up)?;
         }
 
         self.step(Phase::Starting, "Starting the client");
         if self.reused(generation, "client", CLIENT_PORT, client_up)? {
             self.log.line("desktop", &format!("a client already answers on :{CLIENT_PORT}; using it"));
-        } else {
-            let port = CLIENT_PORT.to_string();
-            let backend = format!("BACKEND_URL=http://127.0.0.1:{BACKEND_PORT}");
-            let control = format!("DESKTOP_URL=http://127.0.0.1:{CONTROL_PORT}");
-            let args = [&backend, &control, "npm", "run", "preview", "--", "--port", &port, "--strictPort"];
-            self.serve(generation, "client", "env", &args, &self.repo.join("client"))?;
-            self.wait(generation, "client", Some("client"), None, client_up)?;
+            return Ok(());
         }
-        Ok(())
+        match &self.source {
+            Source::Checkout(repo) => {
+                let port = CLIENT_PORT.to_string();
+                let backend = format!("BACKEND_URL=http://127.0.0.1:{BACKEND_PORT}");
+                let control = format!("DESKTOP_URL=http://127.0.0.1:{CONTROL_PORT}");
+                let args =
+                    [&backend, &control, "npm", "run", "preview", "--", "--port", &port, "--strictPort"];
+                self.serve(generation, "client", "env", &args, &repo.join("client"))?;
+                self.wait(generation, "client", Some("client"), None, client_up)
+            }
+            // Served by this process for as long as it runs, so a restart finds it answering and reuses it.
+            Source::Packaged { client, .. } => {
+                client::serve(client.clone())
+                    .map_err(|e| format!("Could not serve the client on :{CLIENT_PORT}: {e}"))?;
+                self.wait(generation, "client", None, Some(REUSED_SERVICE_WAIT), client_up)
+            }
+        }
     }
 
     /// Whether a service of ours already answers on its port. A port that is open but does not answer in time belongs
@@ -479,7 +532,10 @@ impl Stack {
 
     /// Runs a command to its end: a build or an update. Stop ends it too.
     fn run(&self, name: &str, program: &str, args: &[&str]) -> Result<(), String> {
-        let mut child = self.spawn(name, program, args, &self.repo)?;
+        let Source::Checkout(repo) = &self.source else {
+            return Err(format!("A packaged app does not run `{program}`."));
+        };
+        let mut child = self.spawn(name, program, args, repo)?;
         self.state.lock().unwrap().task = Some(child.id() as i32);
         let status = child.wait().map_err(|e| e.to_string())?;
         self.state.lock().unwrap().task = None;
@@ -664,6 +720,32 @@ fn alive(pgid: i32) -> bool {
     unsafe { libc::kill(-pgid, 0) == 0 }
 }
 
+/// `personal-assistant` in an XDG folder: `$<name>`, else `~/<default>`.
+fn xdg(env: &[(String, String)], name: &str, default: &str) -> PathBuf {
+    let var = |name: &str| env.iter().find(|(key, value)| key == name && !value.is_empty()).map(|(_, v)| v);
+    var(name)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(var("HOME").map_or("/", String::as_str)).join(default))
+        .join("personal-assistant")
+}
+
+/// The environment `make assistant` gives the backend on Linux, in the same XDG folders, so a packaged app and a
+/// checkout share the user's data. The backend creates the key file when it is missing. Web search is off: SearXNG
+/// needs Docker (ADR 0079).
+fn packaged_backend_env(data: &Path, config: &Path, model_port: u16, model: &str) -> Vec<String> {
+    vec![
+        format!("PA_PORT={BACKEND_PORT}"),
+        format!("PA_DB_PATH={}", data.join("personal-assistant.db").display()),
+        "PA_DB_ENCRYPTION=key-file".into(),
+        format!("PA_DB_KEY_FILE={}", config.join("database.key").display()),
+        "PA_ENGINE=llama-cpp".into(),
+        format!("PA_MODEL_URL=http://127.0.0.1:{model_port}"),
+        format!("PA_MODEL={model}"),
+        "PA_EMBEDDING_URL=http://127.0.0.1:8001".into(),
+        "PA_WEB_SEARCH_ENABLED=false".into(),
+    ]
+}
+
 /// Whether the checkout's upstream branch has commits the checkout lacks. Err says why the fetch or the count failed
 /// (offline, no upstream, a key that needs a passphrase).
 fn behind_upstream(repo: &Path, env: &[(String, String)]) -> Result<bool, String> {
@@ -794,6 +876,25 @@ mod tests {
             stream.write_all(b"00 OK\r\n\r\n").unwrap();
         });
         assert_eq!(http_status(port, "/"), Some(200));
+    }
+
+    #[test]
+    fn a_packaged_backend_keeps_its_data_in_the_xdg_folders() {
+        let env = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect()
+        };
+        let home = env(&[("HOME", "/home/u"), ("XDG_DATA_HOME", "")]);
+        assert_eq!(
+            xdg(&home, "XDG_DATA_HOME", ".local/share"),
+            Path::new("/home/u/.local/share/personal-assistant")
+        );
+        let set = env(&[("HOME", "/home/u"), ("XDG_CONFIG_HOME", "/cfg")]);
+        assert_eq!(xdg(&set, "XDG_CONFIG_HOME", ".config"), Path::new("/cfg/personal-assistant"));
+
+        let backend = packaged_backend_env(Path::new("/d"), Path::new("/c"), 8000, "gemma");
+        assert!(backend.contains(&"PA_DB_PATH=/d/personal-assistant.db".to_owned()), "{backend:?}");
+        assert!(backend.contains(&"PA_DB_KEY_FILE=/c/database.key".to_owned()), "{backend:?}");
+        assert!(backend.contains(&"PA_MODEL=gemma".to_owned()), "{backend:?}");
     }
 
     #[test]

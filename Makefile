@@ -167,7 +167,7 @@ PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_M
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
 .PHONY: generate-rust wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
-        desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli stack
+        desktop desktop-install desktop-dev desktop-client desktop-update desktop-appimage tauri-cli stack
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -639,6 +639,17 @@ desktop-install: desktop ## Linux: build the desktop app and add it to the appli
 	  'Exec="$(DESKTOP_BIN)"' 'Icon=$(CURDIR)/$(DESKTOP)/icons/icon.png' 'Categories=Office;' \
 	  'StartupWMClass=pa-desktop' > "$(DESKTOP_ENTRY)"
 	@echo "==> added Personal Assistant to the launcher ($(DESKTOP_ENTRY))"
+
+# ADR 0079: the packaged app holds the backend and the Gmail Connector as sidecars, named `<name>-<target triple>` as
+# Tauri wants them, and the built client. Its own target dir, because Tauri copies the sidecars next to the app's binary,
+# where `make desktop`'s build would then find them and run as a packaged app.
+desktop-appimage: desktop-client tauri-cli ## Linux: build the packaged app, an AppImage that needs no checkout
+	cargo build --release --bin personal-assistant --bin connector-gmail
+	mkdir -p $(DESKTOP)/binaries
+	triple="$$(rustc -vV | sed -n 's/host: //p')"; \
+	for bin in personal-assistant connector-gmail; do cp target/release/$$bin $(DESKTOP)/binaries/$$bin-$$triple; done
+	cd $(DESKTOP) && CARGO_TARGET_DIR=$(CURDIR)/$(DESKTOP)/target/appimage \
+	  cargo tauri build --bundles appimage --config tauri.appimage.conf.json
 
 desktop-dev: tauri-cli ## Run the desktop app from its sources
 	cd $(DESKTOP) && cargo tauri dev

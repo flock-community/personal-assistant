@@ -6,7 +6,7 @@ use std::{
     thread,
 };
 
-use pa_stack::{CLIENT_PORT, Launched, Screen, Stack, Status, control};
+use pa_stack::{CLIENT_PORT, Launched, Screen, Source, Stack, Status, control};
 use serde::Deserialize;
 use signal_hook::{
     consts::{SIGHUP, SIGINT, SIGTERM},
@@ -24,6 +24,8 @@ struct Config {
     repo_path: Option<PathBuf>,
     /// The remembered answer to whether the model server keeps running after the app quits; unset asks each time.
     keep_model_server: Option<bool>,
+    /// The model a packaged app's backend asks the model server for.
+    model: Option<String>,
 }
 
 /// The path of the app's config.toml.
@@ -68,6 +70,18 @@ fn repo_path(config: &Path) -> PathBuf {
         None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
     };
     path.canonicalize().unwrap_or(path)
+}
+
+/// A packaged app (ADR 0079) when the backend is a sidecar beside the app's own binary, where Tauri puts `externalBin`;
+/// else the checkout of [`repo_path`].
+fn source(config: &Path, resources: &Path) -> Source {
+    let bin = env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
+    match bin.filter(|bin| bin.join("personal-assistant").is_file()) {
+        Some(bin) => {
+            Source::Packaged { bin, client: resources.join("client"), model: read_config(config).model }
+        }
+        None => Source::Checkout(repo_path(config)),
+    }
 }
 
 fn show(app: &AppHandle, status_url: &Url, screen: Screen) {
@@ -272,14 +286,14 @@ fn main() {
             let handle = app.handle().clone();
             let status_url = app.get_webview_window("main").expect("the main window").url()?;
             let config = app.path().app_config_dir()?.join("config.toml");
-            let repo = repo_path(&config);
+            let source = source(&config, &app.path().resource_dir()?);
             app.manage(ConfigPath(config));
             app.manage(KeepModelServer::default());
             let to_screen = {
                 let (handle, status_url) = (handle.clone(), status_url.clone());
                 move |screen| show(&handle, &status_url, screen)
             };
-            let stack = Stack::new(repo, &app.path().app_log_dir()?, Box::new(to_screen))?;
+            let stack = Stack::new(source, &app.path().app_log_dir()?, Box::new(to_screen))?;
             app.manage(status_url);
             app.manage(Launched::now());
             app.manage(stack.clone());

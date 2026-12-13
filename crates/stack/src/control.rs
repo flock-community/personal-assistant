@@ -152,6 +152,7 @@ fn route(method: &str, path: &str, confirmed: bool) -> Route {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stack::Source;
     use std::{io::Read, sync::mpsc};
 
     #[test]
@@ -202,7 +203,7 @@ mod tests {
     #[test]
     fn answers_the_state_and_relaunches_through_the_host() {
         let dir = std::env::temp_dir().join(format!("pa-stack-control-{}", std::process::id()));
-        let stack = Stack::new(dir.clone(), &dir, Box::new(|_| {})).unwrap();
+        let stack = Stack::new(Source::Checkout(dir.clone()), &dir, Box::new(|_| {})).unwrap();
         let (relaunched, relaunches) = mpsc::channel();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();

@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use pa_stack::{Launched, Stack, control};
+use pa_stack::{Launched, Source, Stack, control};
 use signal_hook::{
     consts::{SIGHUP, SIGINT, SIGTERM},
     iterator::Signals,
@@ -58,7 +58,7 @@ fn log_dir() -> PathBuf {
 fn main() -> ExitCode {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let repo = repo.canonicalize().unwrap_or(repo);
-    let stack = match Stack::new(repo, &log_dir(), Box::new(|_| {})) {
+    let stack = match Stack::new(Source::Checkout(repo), &log_dir(), Box::new(|_| {})) {
         Ok(stack) => stack,
         Err(e) => {
             eprintln!("pa-stack: could not open the log in {}: {e}", log_dir().display());
