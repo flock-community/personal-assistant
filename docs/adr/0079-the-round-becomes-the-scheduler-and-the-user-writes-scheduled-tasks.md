@@ -33,8 +33,8 @@ creates a task, changes its prompt, switches it and deletes it on the Features p
 The Feature's switch starts and stops every scheduled run.
 
 **The gate.** A task runs when its time came, outside the quiet hours, when no turn runs, when the model server has
-memory, and, with "wait until you are idle" on, when the user was idle for the Round's idle minutes. A run that is more
-than 3 minutes late counts as missed, and it waits until the user was idle for at least 5 minutes. A repeating task
+memory, and, with "wait until you are idle" on, when the user was idle for the Round's idle minutes. A run that was due more
+than 3 minutes before the wake started counts as missed, and it waits until the user was idle for at least 5 minutes. A repeating task
 then moves to its next time after now: the runs it missed are caught up once. Each task has "Run now". A run now
 ignores the switch, the time, the idle wait and the quiet hours, and still gives way to a turn.
 
@@ -46,7 +46,7 @@ the run ends as failed and the task moves to its next time.
 the next 24 hours of the Calendar. These reads stay inside the Custody Boundary and need no scope. A run reads a
 Connector outside the boundary only when the task's scope holds it. The user sets the scope when creating the task,
 and that scope is the task's standing Approval. The scope can hold Gmail: the run then reads the inbox, or the task's
-own query for a mail trigger, with the headers and the snippet or stored summary, as a Round reads mail. A mail
+own query for a mail trigger, every 15 minutes, with the headers and the snippet or stored summary, as a Round reads mail. A mail
 trigger puts Gmail in its scope. A run offers the model no tool. The model makes one call with a reply schema, so no
 Lookup goes beyond the scope and no run asks for or answers an Approval.
 
@@ -64,9 +64,10 @@ the list, do the gruntwork, and when done, surface it to the user in a single se
 until the user is idle, has an empty scope and is switched off. The user can change its prompt and switch it on. It
 cannot be deleted. When it is missing, as after Erase Everything, the scheduler stores it again with its defaults.
 
-**Storage.** The tasks and their last 200 runs are Personal Data in the encrypted database (ADR 0030). Erase
-Everything deletes them. The Audit Export lists each task with its prompt, trigger and scope, and its runs with the
-Session each posted in.
+**Storage.** The tasks and their last 200 runs are Personal Data in the encrypted database (ADR 0030). A look of a
+mail trigger that finds no new mail is not kept as a run. A mail trigger whose last seen mail is gone from the results
+starts again from the newest. Erase Everything deletes the tasks and their runs. The Audit Export lists each task with
+its prompt, trigger and scope, and its runs with the Session each posted in.
 
 ## Why
 

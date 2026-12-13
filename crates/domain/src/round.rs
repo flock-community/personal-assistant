@@ -3,10 +3,11 @@
 
 use std::sync::LazyLock;
 
-use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use regex::Regex;
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 use crate::calendar::{self, CalendarEvent, event_line};
 use crate::connector::wrap_connector_content;
@@ -481,7 +482,7 @@ pub struct ScheduledTask {
 }
 
 /// The id of the built-in task that picks one thing off the user's list (ADR 0079).
-pub const OFF_THE_LIST: ScheduledTaskId = ScheduledTaskId(uuid::Uuid::from_u128(0x0079_0001));
+pub const OFF_THE_LIST: ScheduledTaskId = ScheduledTaskId(Uuid::from_u128(0x0079_0001));
 const OFF_THE_LIST_PROMPT: &str = "As a private, personal assistant, your goal is to help and further the projects, \
 tasks, plans and possibly intentions of your user, according to their priority. Check the latest notes, projects, \
 tasks, emails, chat sessions and facts. Identify where you can add value. Pick one thing off the list, do the \
@@ -514,10 +515,11 @@ impl ScheduledTask {
         self.scope.iter().any(|c| c == GMAIL)
     }
 
-    /// Whether a scheduled run is due, and whether it was missed: due longer ago than a wake can be late.
-    pub fn due(&self, now: DateTime<Utc>) -> (bool, bool) {
+    /// Whether a scheduled run is due at `now`, and whether it was missed: due longer before the wake started at
+    /// `woke` than a wake can be late.
+    pub fn due(&self, now: DateTime<Utc>, woke: DateTime<Utc>) -> (bool, bool) {
         self.next_at
-            .map_or((false, false), |at| (at <= now, now - at > Duration::minutes(MISSED_AFTER_MINUTES)))
+            .map_or((false, false), |at| (at <= now, woke - at > Duration::minutes(MISSED_AFTER_MINUTES)))
     }
 
     /// The task as the Features page lists it, with times in `zone`.
@@ -562,12 +564,20 @@ pub fn next_after(
     let mut local = from.with_timezone(&zone).naive_local();
     loop {
         local += step;
-        if let Some(at) = zone.from_local_datetime(&local).earliest()
-            && at.to_utc() > now
+        if let Some(at) = on_clock(local, zone)
+            && at > now
         {
-            return Some(at.to_utc());
+            return Some(at);
         }
     }
+}
+
+/// The instant a time on the user's clock names. A time the clocks skip when they go forward is taken an hour later.
+pub fn on_clock(local: NaiveDateTime, zone: Tz) -> Option<DateTime<Utc>> {
+    [local, local + Duration::hours(1)]
+        .into_iter()
+        .find_map(|local| zone.from_local_datetime(&local).earliest())
+        .map(|at| at.to_utc())
 }
 
 /// One run of a Scheduled Task: when, how it ended, and the Session it posted its Message in.
@@ -872,6 +882,11 @@ mod tests {
             next_after(&Trigger::Daily, monday, at("2026-03-26T12:00:00Z"), zone),
             Some(at("2026-03-27T07:00:00Z"))
         );
+        assert_eq!(
+            next_after(&Trigger::Daily, at("2026-03-28T01:30:00Z"), monday - Duration::days(2), zone),
+            Some(at("2026-03-29T01:30:00Z")),
+            "02:30 does not exist that day in Amsterdam: 03:30"
+        );
         assert_eq!(next_after(&Trigger::Once, monday, monday, zone), None);
         assert_eq!(next_after(&Trigger::Developments, monday, monday, zone), None);
     }
@@ -890,13 +905,17 @@ mod tests {
             attempts: 0,
             created_at: at("2026-11-14T09:00:00Z"),
         };
-        assert_eq!(task.due(at("2026-11-15T08:59:00Z")), (false, false));
-        assert_eq!(task.due(at("2026-11-15T09:01:00Z")), (true, false));
-        assert_eq!(task.due(at("2026-11-15T12:00:00Z")), (true, true));
+        let due = |now: &str| task.due(at(now), at(now));
+        assert_eq!(due("2026-11-15T08:59:00Z"), (false, false));
+        assert_eq!(due("2026-11-15T09:01:00Z"), (true, false));
+        assert_eq!(due("2026-11-15T12:00:00Z"), (true, true));
         assert_eq!(
-            ScheduledTask { next_at: None, ..task.clone() }.due(at("2026-11-15T12:00:00Z")),
-            (false, false)
+            task.due(at("2026-11-15T12:00:00Z"), at("2026-11-15T09:01:00Z")),
+            (true, false),
+            "late in its wake"
         );
+        let none = ScheduledTask { next_at: None, ..task.clone() };
+        assert_eq!(none.due(at("2026-11-15T12:00:00Z"), at("2026-11-15T12:00:00Z")), (false, false));
         for trigger in
             [Trigger::Once, Trigger::Weekly, Trigger::Mail("from:school".into()), Trigger::Developments]
         {

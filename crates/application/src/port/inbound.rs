@@ -1337,15 +1337,17 @@ pub trait Rounds: Send + Sync {
     /// first; a repeating task without one runs first now.
     async fn add_task(&self, task: NewScheduledTask) -> Result<ScheduledTask, StoreError>;
 
-    async fn delete_task(&self, id: ScheduledTaskId) -> Result<(), StoreError>;
+    /// False, and nothing changed, while a Round or a task runs.
+    async fn delete_task(&self, id: ScheduledTaskId) -> Result<bool, StoreError>;
 
-    /// Changes the task's prompt or its switch. A repeating task switched on with no next time runs first now.
+    /// Changes the task's prompt or its switch. A repeating task switched on moves to its next time after now, or
+    /// runs first now when it has none. False, and nothing changed, while a Round or a task runs.
     async fn edit_task(
         &self,
         id: ScheduledTaskId,
         prompt: Option<String>,
         enabled: Option<bool>,
-    ) -> Result<(), StoreError>;
+    ) -> Result<bool, StoreError>;
 
     /// Runs the task now, as `run` does a Round. None when there is no such task.
     async fn run_task(&self, id: ScheduledTaskId) -> Result<Option<Result<TaskRun, Skip>>, StoreError>;

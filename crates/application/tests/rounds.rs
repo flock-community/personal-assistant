@@ -646,12 +646,14 @@ async fn a_mail_trigger_remembers_the_newest_mail_and_runs_only_on_a_newer_one()
     round.wake().await;
 
     assert!(round.fakes.gmail.as_ref().unwrap().calls()[0].1.contains("from:school"));
-    assert_eq!(round.runs()[0].outcome, RoundOutcome::Unchanged);
-    assert_eq!(round.model_calls(), 0);
+    let marked = &round.services.rounds.tasks().await.unwrap()[1].task;
+    assert!(marked.mark.is_some(), "the first look only remembers the newest mail");
+    assert_eq!(marked.next_at, Some(round.clock.now() + Duration::minutes(15)));
     round.clock.advance(16);
     round.wake().await;
-    assert_eq!(round.runs()[0].outcome, RoundOutcome::Unchanged, "no mail newer than the one it saw");
-    assert_eq!(round.model_calls(), 0);
+    assert_eq!(round.fakes.gmail.as_ref().unwrap().calls().len(), 2);
+    assert_eq!(round.model_calls(), 0, "no mail newer than the one it saw");
+    assert!(round.runs().is_empty(), "a look that finds nothing keeps no run");
 }
 
 #[tokio::test]

@@ -13,7 +13,7 @@ use pa_application::feature::{
 };
 use pa_application::port::inbound::{HarnessSettings, NewScheduledTask, RoundRun, Rounds};
 use pa_application::port::outbound::StoreError;
-use pa_domain::round::{GMAIL, OFF_THE_LIST, Skip, Trigger};
+use pa_domain::round::{GMAIL, OFF_THE_LIST, RoundOutcome, Skip, Trigger};
 
 /// The keys of a task's prompt and switch, followed by its id.
 const PROMPT: &str = "task:";
@@ -107,6 +107,24 @@ fn task_skipped(skip: Skip) -> &'static str {
         Skip::Running => "The task did not run: a Round or a task is already running.",
         Skip::Off | Skip::Quiet | Skip::NotIdle | Skip::NotDue => "The task did not run.",
     }
+}
+
+/// Why a run now posted no Message.
+fn ran_without_message(outcome: RoundOutcome) -> &'static str {
+    match outcome {
+        RoundOutcome::Unchanged => "The task ran: there is no new mail for its query.",
+        RoundOutcome::Nothing => "The task ran, and the model wrote nothing.",
+        RoundOutcome::Yielded => "The task stopped: a reply started.",
+        RoundOutcome::Expired => "The task stopped: it ran out of time.",
+        RoundOutcome::Failed | RoundOutcome::Briefed => "The task failed.",
+    }
+}
+
+fn busy() -> Outcome {
+    Err(Refusal::Conflict {
+        code: "task-running".into(),
+        reason: "A Round or a task is running. Try again when it is done.".into(),
+    })
 }
 
 const TRIGGERS: [(&str, &str); 6] = [
@@ -299,7 +317,9 @@ impl Feature for RoundsFeature {
             }
         }
         for (id, prompt, on) in changes {
-            self.rounds.edit_task(id, prompt, on).await?;
+            if !self.rounds.edit_task(id, prompt, on).await? {
+                return Ok(busy());
+            }
         }
         if let Some(task) = task {
             self.rounds.add_task(task).await?;
@@ -327,14 +347,17 @@ impl Feature for RoundsFeature {
                 }));
             };
             if action == "delete-task" {
-                self.rounds.delete_task(task.task.id).await?;
-                return Ok(Ok(()));
+                return Ok(if self.rounds.delete_task(task.task.id).await? { Ok(()) } else { busy() });
             }
             return Ok(match self.rounds.run_task(task.task.id).await? {
                 None => {
                     Err(Refusal::Conflict { code: "task-gone".into(), reason: "The task is gone.".into() })
                 }
-                Some(Ok(_)) => Ok(()),
+                Some(Ok(run)) if run.outcome == RoundOutcome::Briefed => Ok(()),
+                Some(Ok(run)) => Err(Refusal::Conflict {
+                    code: format!("task-{}", run.outcome.name()),
+                    reason: ran_without_message(run.outcome).into(),
+                }),
                 Some(Err(skip)) => Err(Refusal::Conflict {
                     code: format!("task-{}", skip.name()),
                     reason: task_skipped(skip).into(),
