@@ -5,14 +5,14 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, NaiveDateTime, Utc};
 use pa_application::port::inbound::{
-    NewScheduledTask, RoundRun, Rounds as _, SendMessages, SendOutcome, Sessions as _,
+    Approvals as _, NewScheduledTask, RoundRun, Rounds as _, SendMessages, SendOutcome, Sessions as _,
 };
 use pa_application::port::outbound::{
     BriefStore, Clock, MailAssistStore, ModelError, RoundStore, SessionRepository,
 };
 use pa_application::service::{Ports, Services};
 use pa_application::settings::{RoundSources, Settings};
-use pa_application::testing::{FakeCalendar, Fakes};
+use pa_application::testing::{Answer, FakeCalendar, Fakes};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{MailAssistEntry, MailAssistKind};
 use pa_domain::model::{MessageId, SessionId, UserMessage};
@@ -635,6 +635,23 @@ async fn a_task_with_gmail_in_its_scope_reads_the_inbox_and_its_session_holds_th
     let exchange = &exchanges.values().next().unwrap()[0].exchange;
     assert!(exchange.connector_content);
     assert!(exchange.result.contains("<connector-data>"));
+}
+
+#[tokio::test]
+async fn a_task_run_that_read_gmail_attaches_no_mail_and_still_taints_a_turn_in_its_session() {
+    let round = tasks_only();
+    round.add(NewScheduledTask { scope: vec![GMAIL.into()], ..new_task(Trigger::Daily, None, true) }).await;
+    round.fakes.model.round_reply(brief("Three mails wait."));
+    round.wake().await;
+    let session = round.runs()[0].session_id.clone().unwrap();
+
+    assert_eq!(round.services.sessions.get(&session).await.unwrap().unwrap().mail, None);
+
+    round.fakes.model.answer(Answer::Call("create_task".into(), r#"{"title":"Call Anna"}"#.into()));
+    round.send(Some(session.clone()), "Add a task to call Anna").await;
+    round.services.replies.idle(&session).await;
+    let asked = round.services.approvals.pending().await.unwrap();
+    assert_eq!(asked[0].tool, "create_task", "the Gmail the run read taints the turn (ADR 0048)");
 }
 
 #[tokio::test]
