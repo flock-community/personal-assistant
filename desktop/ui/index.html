@@ -106,9 +106,28 @@
         border-color: var(--accent);
       }
       button[hidden],
+      progress[hidden],
+      #choose[hidden],
       #quit[hidden] {
         display: none;
       }
+      progress {
+        width: min(480px, 90vw);
+        accent-color: var(--accent);
+      }
+      #choose fieldset {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        margin: 0;
+        border: 0;
+        padding: 0;
+        text-align: left;
+      }
+      #choose .unfit {
+        color: var(--muted);
+      }
+      #choose,
       #quit {
         display: flex;
         flex-direction: column;
@@ -186,6 +205,12 @@
       </svg>
       <h1 id="phase">Starting</h1>
       <p id="detail"></p>
+      <progress id="progress" hidden></progress>
+      <section id="choose" hidden aria-labelledby="machine">
+        <p id="machine"></p>
+        <fieldset id="models"></fieldset>
+        <div class="actions"><button id="download">Download</button></div>
+      </section>
       <section id="quit" hidden aria-labelledby="quit-question">
         <p id="quit-question">The model server is still running. Keep it running after the app quits? Then the model
           stays loaded, the next start takes it over, and <code>make dev</code> can use it too.</p>
@@ -226,7 +251,27 @@
       }
 
       const invoke = window.__TAURI__.core.invoke;
-      const titles = { starting: "Starting", running: "Running", updating: "Updating", failed: "Stopped" };
+      const titles = { starting: "Starting", running: "Running", updating: "Updating", failed: "Stopped", setup: "First Run" };
+      const gb = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
+      const models = document.getElementById("models");
+      document.getElementById("download").onclick = () => {
+        const chosen = models.querySelector("input:checked");
+        if (chosen) invoke("choose_model", { model: chosen.value });
+      };
+      function showChoice(choice) {
+        document.getElementById("choose").hidden = !choice;
+        if (!choice || models.childElementCount) return;
+        document.getElementById("machine").textContent =
+          `This machine has ${choice.machine}. The proposed model fits it; one marked as too large may not start or may run slowly.`;
+        for (const model of choice.models) {
+          const label = document.createElement("label");
+          label.className = model.fits ? "" : "unfit";
+          const input = Object.assign(document.createElement("input"), { type: "radio", name: "model", value: model.name });
+          input.checked = model.name === choice.proposed;
+          label.append(input, ` ${model.name}, ${gb(model.bytes)}${model.fits ? "" : " (too large)"}`);
+          models.append(label);
+        }
+      }
       const lines = document.getElementById("lines");
       document.getElementById("assistant").onclick = () => invoke("assistant");
       document.getElementById("restart").onclick = () => invoke("restart");
@@ -242,8 +287,12 @@
           document.body.dataset.phase = status.phase;
           document.getElementById("phase").textContent = titles[status.phase];
           document.getElementById("detail").textContent = status.detail;
+          showChoice(status.choice);
+          const progress = document.getElementById("progress");
+          progress.hidden = !status.progress;
+          if (status.progress) [progress.value, progress.max] = status.progress;
           document.getElementById("assistant").hidden = !status.assistant_up;
-          document.getElementById("restart").hidden = status.phase === "starting" || status.phase === "updating";
+          document.getElementById("restart").hidden = ["starting", "updating", "setup"].includes(status.phase);
           document.getElementById("log").title = status.log_path;
           const quit = document.getElementById("quit");
           if (quit.hidden && status.quit_question) {

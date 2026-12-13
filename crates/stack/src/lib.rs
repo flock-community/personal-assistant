@@ -2,6 +2,7 @@
 
 mod client;
 pub mod control;
+mod first_run;
 mod login_env;
 mod stack;
 
@@ -9,6 +10,7 @@ use std::{fs, path::PathBuf, time::SystemTime};
 
 pub use stack::{
     BACKEND_PORT, CLIENT_PORT, CONTROL_PORT, Check, Phase, Screen, Source, Stack, Status, Updater,
+    write_config,
 };
 
 pub struct Launched {
