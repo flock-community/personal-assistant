@@ -60,3 +60,14 @@ jobs:
           { echo "$TAG"; echo; cat "$RUNNER_TEMP/notes.md"; } | git tag -a --cleanup=verbatim "$TAG" -F -
           git push origin "$TAG"
           gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+      # The packaged app's AppImage, its signature and latest.json (ADR 0082), once a step before this one has run
+      # `make desktop-appimage desktop-latest-json`. latest.json goes last, so it never names a file not yet uploaded.
+      - name: Upload the packaged app
+        if: steps.plan.outputs.version != '' && hashFiles('desktop/src-tauri/target/appimage/release-files/latest.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.plan.outputs.version }}
+        working-directory: desktop/src-tauri/target/appimage/release-files
+        run: |
+          gh release upload "$TAG" *.AppImage *.AppImage.sig
+          gh release upload "$TAG" latest.json

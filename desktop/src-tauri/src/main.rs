@@ -1,4 +1,5 @@
 use std::{
+    convert::Infallible,
     env, fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -6,7 +7,7 @@ use std::{
     thread,
 };
 
-use pa_stack::{CLIENT_PORT, Launched, Screen, Source, Stack, Status, control};
+use pa_stack::{CLIENT_PORT, Launched, Screen, Source, Stack, Status, Updater, control};
 use serde::Deserialize;
 use signal_hook::{
     consts::{SIGHUP, SIGINT, SIGTERM},
@@ -14,10 +15,12 @@ use signal_hook::{
 };
 use tauri::{
     AppHandle, Manager, RunEvent, Runtime, State, Url, WindowEvent,
+    async_runtime::block_on,
     menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu},
     plugin::{self, TauriPlugin},
     webview::PageLoadEvent,
 };
+use tauri_plugin_updater::UpdaterExt;
 
 #[derive(Deserialize, Default)]
 struct Config {
@@ -74,14 +77,44 @@ fn repo_path(config: &Path) -> PathBuf {
 
 /// A packaged app (ADR 0079) when the backend is a sidecar beside the app's own binary, where Tauri puts `externalBin`;
 /// else the checkout of [`repo_path`].
-fn source(config: &Path, resources: &Path) -> Source {
+fn source(app: &AppHandle, config: &Path, resources: &Path) -> Source {
     let bin = env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf));
     match bin.filter(|bin| bin.join("personal-assistant").is_file()) {
-        Some(bin) => {
-            Source::Packaged { bin, client: resources.join("client"), model: read_config(config).model }
-        }
+        Some(bin) => Source::Packaged {
+            bin,
+            client: resources.join("client"),
+            model: read_config(config).model,
+            updater: updater(app),
+        },
         None => Source::Checkout(repo_path(config)),
     }
+}
+
+/// Update in a packaged app (ADR 0082): the Tauri updater reads the release's `latest.json`, which
+/// tauri.appimage.conf.json points at, and checks the AppImage's signature against its public key.
+// ponytail: the endpoint is a release of a private repository, which an app outside the team cannot read; where the
+// releases go for outside users is the owner's decision, and changes only that endpoint.
+fn updater(app: &AppHandle) -> Updater {
+    let (checking, installing) = (app.clone(), app.clone());
+    Updater {
+        check: Box::new(move || {
+            block_on(async { checking.updater()?.check().await })
+                .map(|update| update.is_some())
+                .map_err(|e| e.to_string())
+        }),
+        install: Box::new(move || install(&installing)),
+    }
+}
+
+/// Replaces the AppImage with the newer version and relaunches into it, as Restart does, keeping the model server.
+fn install(app: &AppHandle) -> Result<Infallible, String> {
+    let update = block_on(async { app.updater()?.check().await })
+        .map_err(|e| e.to_string())?
+        .ok_or("the release offers no newer version")?;
+    app.state::<Arc<Stack>>().note(&format!("installing version {}", update.version));
+    block_on(update.download_and_install(|_, _| {}, || {})).map_err(|e| e.to_string())?;
+    keep_model_server_without_asking(app, true);
+    app.restart()
 }
 
 fn show(app: &AppHandle, status_url: &Url, screen: Screen) {
@@ -286,7 +319,11 @@ fn main() {
             let handle = app.handle().clone();
             let status_url = app.get_webview_window("main").expect("the main window").url()?;
             let config = app.path().app_config_dir()?.join("config.toml");
-            let source = source(&config, &app.path().resource_dir()?);
+            let source = source(&handle, &config, &app.path().resource_dir()?);
+            // Only the packaged app has the updater's config (tauri.appimage.conf.json).
+            if let Source::Packaged { .. } = source {
+                handle.plugin(tauri_plugin_updater::Builder::new().build())?;
+            }
             app.manage(ConfigPath(config));
             app.manage(KeepModelServer::default());
             let to_screen = {

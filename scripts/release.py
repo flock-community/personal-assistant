@@ -2,12 +2,19 @@
 """The next release from the conventional commits on HEAD since the last v* tag (ADR 0079).
 
   release.py plan NOTES   prints `version=X.Y.Z` (empty when nothing to release) and writes the notes to NOTES
+  release.py latest-json CONFIG BUNDLE OUT [NOTES]
+                          copies the newest signed AppImage in BUNDLE to OUT and writes the Tauri updater's latest.json
+                          beside it, with its URL next to the endpoint in CONFIG (ADR 0082)
   release.py test         runs the self-check
 """
 
+import json
 import re
+import shutil
 import subprocess
 import sys
+from datetime import datetime, timezone
+from pathlib import Path
 
 HEADER = re.compile(r"^(?P<type>\w+)(?:\((?P<scope>[^)]*)\))?(?P<bang>!)?: (?P<subject>.+)$")
 SECTIONS = {"feat": "Features", "fix": "Fixes", "perf": "Performance"}
@@ -68,6 +75,49 @@ def plan(notes_path):
     print(f"version={version or ''}")
 
 
+def appimage_version(name):
+    """The version in the name Tauri gives an AppImage: `<product>_<version>_<arch>.AppImage`."""
+    return name.rsplit("_", 2)[1]
+
+
+def asset_url(endpoint, asset):
+    """An asset of the release whose latest.json the endpoint serves, beside it."""
+    return f"{endpoint.rsplit('/', 1)[0]}/{asset}"
+
+
+# ponytail: one platform, the AppImage on x86_64, until a release carries another build.
+def latest_json(version, notes, pub_date, signature, url):
+    return {
+        "version": version,
+        "notes": notes,
+        "pub_date": pub_date,
+        "platforms": {"linux-x86_64": {"signature": signature, "url": url}},
+    }
+
+
+def write_latest_json(config_path, bundle_dir, out_dir, notes_path=None):
+    appimages = sorted(Path(bundle_dir).glob("*.AppImage"), key=lambda path: path.stat().st_mtime)
+    if not appimages:
+        sys.exit(f"no AppImage in {bundle_dir}: run make desktop-appimage first")
+    appimage = appimages[-1]
+    signature = appimage.with_name(appimage.name + ".sig")
+    if not signature.is_file():
+        sys.exit(f"{appimage} is not signed: build it with TAURI_SIGNING_PRIVATE_KEY set")
+    version = appimage_version(appimage.name)
+    asset = f"personal-assistant_{version}_amd64.AppImage"
+    endpoint = json.loads(Path(config_path).read_text())["plugins"]["updater"]["endpoints"][0]
+    out = Path(out_dir)
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    shutil.copyfile(appimage, out / asset)
+    shutil.copyfile(signature, out / f"{asset}.sig")
+    pub_date = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    notes = Path(notes_path).read_text() if notes_path else ""
+    manifest = latest_json(version, notes, pub_date, signature.read_text(), asset_url(endpoint, asset))
+    (out / "latest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    print(f"{out}/latest.json: version {version}, {asset_url(endpoint, asset)}")
+
+
 def test():
     feat = parse("feat(client): a button", "")
     fix = parse("fix: a crash", "")
@@ -91,6 +141,16 @@ def test():
     assert notes([parse("refactor!: drop the v1 route", ""), fix]) == (
         "## Breaking changes\n\n- drop the v1 route (breaking)\n\n## Fixes\n\n- a crash\n"
     )
+
+    assert appimage_version("Personal Assistant_1.2.3_amd64.AppImage") == "1.2.3"
+    endpoint = "https://github.com/o/r/releases/latest/download/latest.json"
+    assert asset_url(endpoint, "a_1.2.3.AppImage") == "https://github.com/o/r/releases/latest/download/a_1.2.3.AppImage"
+    assert latest_json("1.2.3", "n", "2026-01-02T03:04:05Z", "sig", "u") == {
+        "version": "1.2.3",
+        "notes": "n",
+        "pub_date": "2026-01-02T03:04:05Z",
+        "platforms": {"linux-x86_64": {"signature": "sig", "url": "u"}},
+    }
     print("ok")
 
 
@@ -98,6 +158,8 @@ if __name__ == "__main__":
     match sys.argv[1:]:
         case ["plan", notes_path]:
             plan(notes_path)
+        case ["latest-json", config_path, bundle_dir, out_dir, *notes_path] if len(notes_path) <= 1:
+            write_latest_json(config_path, bundle_dir, out_dir, *notes_path)
         case ["test"]:
             test()
         case _:

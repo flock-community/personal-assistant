@@ -166,6 +166,28 @@ everything but loopback, use the operating system:
 
 The assistant does not claim this layer. It is guidance until the desktop app or `install.sh` can set it up.
 
+### The update channel of the packaged app
+
+The packaged Linux app (ADR 0079) replaces itself with the AppImage of the latest release when the user chooses Update
+(ADR 0082). What holds:
+
+- **Who can ship code.** Whoever holds the updater's private key and can publish a release can run code of their
+  choice, with the user's database key and mail token in reach, on every installed app at its next Update. The key is
+  the GitHub secret `TAURI_SIGNING_PRIVATE_KEY`, with its password in `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Anyone who
+  can change the release workflow or read those secrets holds it. A copy outside GitHub, kept to sign by hand, must be
+  kept as carefully as the secret.
+- **What the app checks.** The updater reads `latest.json` over HTTPS from the endpoint in
+  `desktop/src-tauri/tauri.appimage.conf.json`, downloads the AppImage it names and installs it only when the AppImage's
+  minisign signature matches the public key built into the running app, and when the version in the signature is the
+  version `latest.json` announces (`requireSignedVersion`), so an older signed AppImage cannot pass as a newer one. A
+  changed `latest.json` or AppImage without the private key is refused. The app updates only when the user chooses
+  Update; a check only reports that a newer version exists.
+- **What the app does not check.** A stolen key cannot be revoked in installed apps: a new public key reaches them only
+  through an update signed with the old key. Someone who can replace `latest.json` can withhold an update, so an
+  installed app can stay on an old version without knowing.
+- **Reach.** The endpoint is a GitHub release of a private repository. An app outside the team cannot read it, so the
+  check fails there until the releases are published where the app can read them without a token.
+
 ## Subjects who are not the user
 
 Every adversary above is someone the user is protected from. The people held in Relations are not adversaries. They are Subjects of Recall and not parties to it. They never consented, and they cannot invoke anything in this document.

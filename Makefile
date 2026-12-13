@@ -167,7 +167,7 @@ PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_M
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
 .PHONY: generate-rust wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
-        desktop desktop-install desktop-dev desktop-client desktop-update desktop-appimage tauri-cli stack
+        desktop desktop-install desktop-dev desktop-client desktop-update desktop-appimage desktop-latest-json tauri-cli stack
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -643,13 +643,33 @@ desktop-install: desktop ## Linux: build the desktop app and add it to the appli
 # ADR 0079: the packaged app holds the backend and the Gmail Connector as sidecars, named `<name>-<target triple>` as
 # Tauri wants them, and the built client. Its own target dir, because Tauri copies the sidecars next to the app's binary,
 # where `make desktop`'s build would then find them and run as a packaged app.
+#
+# ADR 0082: the packaged app updates itself with the Tauri updater. `VERSION=1.2.3` (or `v1.2.3`) sets the app's
+# version, which the updater compares with the release's; without it the version in tauri.conf.json holds. With
+# TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD set, the build signs the AppImage into a `.sig`,
+# and desktop-latest-json writes the release's files. Without them the AppImage is unsigned and no installed app takes
+# it. The key pair is made once, with `cargo tauri signer generate -w ~/.tauri/personal-assistant.key`: the public key
+# goes into plugins.updater.pubkey in tauri.appimage.conf.json, the private key and its password into the GitHub secrets
+# TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD.
+APPIMAGE_CONFIG := $(DESKTOP)/tauri.appimage.conf.json
+APPIMAGE_BUNDLE := $(DESKTOP)/target/appimage/release/bundle/appimage
+APPIMAGE_RELEASE := $(DESKTOP)/target/appimage/release-files
+
 desktop-appimage: desktop-client tauri-cli ## Linux: build the packaged app, an AppImage that needs no checkout
+	@if [ -n "$$TAURI_SIGNING_PRIVATE_KEY" ] && grep -q REPLACE-WITH-THE-UPDATER-PUBLIC-KEY $(APPIMAGE_CONFIG); then \
+	  echo "desktop-appimage: put the updater's public key in plugins.updater.pubkey of $(APPIMAGE_CONFIG) first"; \
+	  exit 1; \
+	fi
 	cargo build --release --bin personal-assistant --bin connector-gmail
 	mkdir -p $(DESKTOP)/binaries
 	triple="$$(rustc -vV | sed -n 's/host: //p')"; \
 	for bin in personal-assistant connector-gmail; do cp target/release/$$bin $(DESKTOP)/binaries/$$bin-$$triple; done
 	cd $(DESKTOP) && CARGO_TARGET_DIR=$(CURDIR)/$(DESKTOP)/target/appimage \
-	  cargo tauri build --bundles appimage --config tauri.appimage.conf.json
+	  cargo tauri build --bundles appimage --config tauri.appimage.conf.json \
+	  $(if $(VERSION),--config '{"version":"$(VERSION:v%=%)"}') $(if $(TAURI_SIGNING_PRIVATE_KEY),,--no-sign)
+
+desktop-latest-json: ## Linux: after desktop-appimage, the signed AppImage and latest.json for a release; NOTES=notes.md
+	python3 scripts/release.py latest-json $(APPIMAGE_CONFIG) $(APPIMAGE_BUNDLE) $(APPIMAGE_RELEASE) $(NOTES)
 
 desktop-dev: tauri-cli ## Run the desktop app from its sources
 	cd $(DESKTOP) && cargo tauri dev

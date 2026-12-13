@@ -1,5 +1,6 @@
 use std::{
     collections::VecDeque,
+    convert::Infallible,
     fs::{self, File, OpenOptions},
     io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     net::{SocketAddr, TcpStream},
@@ -89,7 +90,15 @@ pub enum Source {
     Checkout(PathBuf),
     /// A packaged app (ADR 0079): the backend in `bin` beside the app's own binary, the built client in `client`, and
     /// the model that the app's config.toml names.
-    Packaged { bin: PathBuf, client: PathBuf, model: Option<String> },
+    Packaged { bin: PathBuf, client: PathBuf, model: Option<String>, updater: Updater },
+}
+
+/// The packaged app's Tauri updater, which the desktop app hands in so `pa-stack` needs no Tauri (ADR 0082).
+pub struct Updater {
+    /// Whether the release offers a newer version.
+    pub check: Box<dyn Fn() -> Result<bool, String> + Send + Sync>,
+    /// Downloads and installs the newer version and relaunches the app into it; returns only when that fails.
+    pub install: Box<dyn Fn() -> Result<Infallible, String> + Send + Sync>,
 }
 
 pub struct Stack {
@@ -196,15 +205,18 @@ impl Stack {
         });
     }
 
-    /// Fetches the upstream now, unless a step is running (an update may be pulling).
-    /// A packaged app has no checkout to fetch; the Tauri updater will check it (ADR 0079).
+    /// Fetches the upstream, or asks the Tauri updater of a packaged app, unless a step is running (an update may be
+    /// pulling).
     pub fn check_for_updates(&self) -> Check {
-        let Source::Checkout(repo) = &self.source else { return Check::Current };
         if self.busy().is_some() {
             return Check::Busy;
         }
         self.log.line("desktop", "checking for updates");
-        match behind_upstream(repo, self.env()) {
+        let behind = match &self.source {
+            Source::Checkout(repo) => behind_upstream(repo, self.env()),
+            Source::Packaged { updater, .. } => (updater.check)(),
+        };
+        match behind {
             Ok(behind) => {
                 self.update_available.store(behind, Ordering::Relaxed);
                 let outcome = if behind { "an update is available" } else { "up to date" };
@@ -249,16 +261,28 @@ impl Stack {
     }
 
     pub fn update(self: &Arc<Self>) {
-        let Source::Checkout(_) = &self.source else {
-            return self.note("a packaged app updates with the Tauri updater, which a later release brings");
-        };
-        self.exclusive(Phase::Updating, |stack| {
-            stack.step(Phase::Updating, "Pulling the latest sources and building them");
-            stack.run("update", "make", &["desktop-update"])?;
-            stack.update_available.store(false, Ordering::Relaxed);
-            stack.step(Phase::Updating, "Restarting with the new build");
-            stack.stop();
-            stack.bring_up()
+        self.exclusive(Phase::Updating, |stack| match &stack.source {
+            Source::Checkout(_) => {
+                stack.step(Phase::Updating, "Pulling the latest sources and building them");
+                stack.run("update", "make", &["desktop-update"])?;
+                stack.update_available.store(false, Ordering::Relaxed);
+                stack.step(Phase::Updating, "Restarting with the new build");
+                stack.stop();
+                stack.bring_up()
+            }
+            // The model server keeps running, as on a relaunch, and the new version takes it over.
+            Source::Packaged { updater, .. } => {
+                stack.step(Phase::Updating, "Stopping the assistant");
+                stack.quit(true);
+                // ponytail: one step for the download; the status shows no bytes until a user waits on a slow line.
+                stack.step(
+                    Phase::Updating,
+                    "Downloading and installing the new version; the app relaunches after",
+                );
+                let Err(reason) = (updater.install)();
+                stack.bring_up()?;
+                Err(format!("Could not install the update: {reason}"))
+            }
         });
     }
 
@@ -901,6 +925,22 @@ mod tests {
     fn a_loading_model_server_is_not_up() {
         assert!(!model_up(answer("HTTP/1.1 503 Service Unavailable\r\n\r\n")));
         assert!(model_up(answer("HTTP/1.1 401 Unauthorized\r\n\r\n")));
+    }
+
+    #[test]
+    fn a_packaged_app_asks_its_updater() {
+        let dir = env::temp_dir().join(format!("pa-desktop-updater-{}", std::process::id()));
+        let packaged = |check: fn() -> Result<bool, String>| {
+            let updater = Updater { check: Box::new(check), install: Box::new(|| Err("unused".into())) };
+            let source = Source::Packaged { bin: dir.clone(), client: dir.clone(), model: None, updater };
+            Stack::new(source, &dir, Box::new(|_| {})).unwrap()
+        };
+        let offered = packaged(|| Ok(true));
+        assert_eq!(offered.check_for_updates(), Check::Available);
+        assert!(offered.update_available());
+        assert_eq!(packaged(|| Ok(false)).check_for_updates(), Check::Current);
+        assert_eq!(packaged(|| Err("no network".into())).check_for_updates(), Check::Failed);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
