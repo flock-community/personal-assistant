@@ -64,8 +64,12 @@ _Avoid_: Prompt building, context window management, RAG
 
 ### Rounds and focus
 
+**Scheduled Task**:
+Work the assistant does on its own on a time or an event: once, every hour, day or week, on a new mail that matches a Gmail query, or on new Latest developments. It has a prompt in the user's words, a scope, a "wait until you are idle" setting (on by default) and a switch. The scheduler runs it under the same rules as a Round: not in the quiet hours, not while a turn runs, and a turn that starts interrupts it and nothing is kept. An interrupted run is tried again, up to 10 times; a missed run is caught up once, after the user was idle for 5 minutes. It reads what a Round reads, and a Connector outside the Custody Boundary only when its scope holds it: the scope is its standing Approval. It never makes a Lookup the model asked for, never acts and never answers an Approval. It posts its answer as a Message in a new Session; mail it read is stored there as Connector content. Two are built in: the Round, "Latest developments", and "One thing off the list", which picks one thing to work on and is off until the user switches it on. "Run now" runs any of them at once.
+_Avoid_: Cron job, job, automation, reminder (a reminder is one kind)
+
 **Round**:
-A background pass the assistant makes while the user is idle, to keep itself up to date: it reads the Vault notes the user changed, the note tasks in them, the next day of the Calendar and, when the user switches it on, the newest mail, and writes the Latest developments. It runs outside any Session, no Extraction follows it and nothing it reads enters Recall. It never makes a Lookup the model asked for and never an Outward Act, and it leaves the user nothing to answer. It does not start while a turn runs and stops when one starts.
+The built-in Scheduled Task "Latest developments": a background pass the assistant makes while the user is idle, to keep itself up to date: it reads the Vault notes the user changed, the note tasks in them, the next day of the Calendar and, when the user switches it on, the newest mail, and writes the Latest developments. It runs outside any Session, no Extraction follows it and nothing it reads enters Recall. It never makes a Lookup the model asked for and never an Outward Act, and it leaves the user nothing to answer. It does not start while a turn runs and stops when one starts.
 _Avoid_: Heartbeat, cron job, background agent
 
 **Latest developments**:
@@ -288,7 +292,7 @@ Destroying a memory and everything derived from it, so that the user is right to
 _Avoid_: Delete, remove, forget
 
 **Erase Everything**:
-Erase applied to all Personal Data at once: every Session and Message with its Attachments, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail and the log of its background runs over the mail, the Latest developments, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Modes, the Vault, the assistant's name and the Extensions' storage. What a Connector holds is not reached, so the next Sync brings the Linked Tasks back. The user confirms it by typing a word, in a control the model cannot reach.
+Erase applied to all Personal Data at once: every Session and Message with its Attachments, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail and the log of its background runs over the mail, the Latest developments, the Scheduled Tasks and their runs, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Modes, the Vault, the assistant's name and the Extensions' storage. What a Connector holds is not reached, so the next Sync brings the Linked Tasks back. The user confirms it by typing a word, in a control the model cannot reach.
 _Avoid_: Reset, factory reset, wipe, delete account
 
 **Suppress**:
@@ -313,7 +317,7 @@ The text the assistant reads from a document Attachment: a PDF, a Word document,
 _Avoid_: OCR, file content, extract
 
 **Audit Export**:
-The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. It also shows what the assistant works out on read and carries into a turn: the focus of each day and the whole session state. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else. It also lists what the assistant stored about the user's mail: summaries, verdicts and drafts, with who asked for each, the prefetch or the user (rows from before the run log show none), the log of the sweeper and prefetch runs, and the Latest developments that Rounds wrote.
+The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. It also shows what the assistant works out on read and carries into a turn: the focus of each day and the whole session state. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else. It also lists what the assistant stored about the user's mail: summaries, verdicts and drafts, with who asked for each, the prefetch or the user (rows from before the run log show none), the log of the sweeper and prefetch runs, and the Latest developments that Rounds wrote. It lists each Scheduled Task with its prompt and scope, and its runs with the Session each posted in.
 _Avoid_: Data dump, backup, memory export
 
 **Topic Digest**:
