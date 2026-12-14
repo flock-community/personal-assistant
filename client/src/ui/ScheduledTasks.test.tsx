@@ -217,7 +217,7 @@ describe("the tasks of Scheduled tasks", () => {
     expect(html).toContain("Your tasks <span class=\"tasks-count\">(2)</span>");
     expect(html).toContain('role="switch" aria-label="Every morning, list the three things on my calendar today."');
     expect(html).toContain('aria-label="Run now: Every morning, list the three things on my calendar today." title="Run now: at once, also outside its time or in the quiet hours. It still gives way to a reply."');
-    expect(html).toContain('aria-label="Delete: School mail" title="Delete"');
+    expect(html).not.toContain('aria-label="Delete: School mail"');
     expect(html).not.toContain('aria-label="Delete: One thing off the list"');
     expect(html).toContain("Last run failed");
     expect(html).toContain("Reads Gmail");

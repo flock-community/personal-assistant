@@ -14,6 +14,9 @@
 @theme {
   --color-page: #03070d; /* The void behind the HUD. */
   --color-panel: #071423; /* Panels: replies, rails, popovers. */
+  /* An off switch: its track in the field edge (3:1 or more), its knob near white. A theme may warm both. */
+  --color-switch-off: var(--color-field-edge);
+  --color-switch-knob: color-mix(in oklab, var(--color-field-edge) 12%, white);
   /* A card or a dialog on a panel: the panel, warmed by the accent, in every theme. */
   --color-surface: color-mix(in oklab, var(--color-accent) 3%, var(--color-panel));
   --color-crust: #0a1b2e; /* Raised or inset fields. */
@@ -193,6 +196,8 @@
   --color-shadow: #1f243026;
   --color-scrim: #1f243066;
   --color-field-edge: #7a8393; /* 3.3:1 or more on every surface. */
+  --color-switch-off: #857a68; /* Warm taupe, as the gold page: 3.6:1 or more on every surface. */
+  --color-switch-knob: #fbf8f1;
 }
 
 @font-face {
@@ -3175,14 +3180,18 @@ body {
     color: var(--color-danger);
   }
 
-  /* Delete stands a step apart from Edit, so a slip does not reach it. */
-  .task-card .task-action-danger,
-  .task-action-slot {
-    margin-left: 0.5rem;
+  .task-action-text {
+    display: none;
+  }
+
+  /* Delete is in a task's editor, at the far end of its foot, away from Save: a slip on the row cannot reach it. */
+  .task-delete {
+    margin-left: auto;
+    color: var(--color-danger);
   }
 
   @media (hover: hover) {
-    .task-action-danger:enabled:hover {
+    .task-delete:enabled:hover {
       --edge: color-mix(in oklab, var(--color-danger) 60%, transparent);
       color: var(--color-danger);
       border-color: color-mix(in oklab, var(--color-danger) 60%, transparent);
@@ -3190,42 +3199,22 @@ body {
     }
   }
 
-  .task-action-text {
-    display: none;
+  /* Latest developments follows the Feature's switch: filled in the accent while it runs, hollow while it is off. */
+  .task-state-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-right: 0.375rem;
+    vertical-align: 0.05em;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px var(--color-muted);
   }
 
-  /* Latest developments has no switch of its own (it follows the Feature's): an empty slot keeps its actions in line. */
-  .task-switch.task-status-slot {
-    width: calc(0.5rem + 2.25rem + 0.125rem + 2.75rem);
+  .task-state-dot[data-on] {
+    background: var(--color-accent);
+    box-shadow: 0 0 6px color-mix(in oklab, var(--color-accent) 45%, transparent);
   }
 
-  /* Holds the place of a Delete a built-in task lacks, so every row's actions line up. */
-  .task-action-slot {
-    flex: none;
-    width: 2.25rem;
-  }
-
-  @media (pointer: coarse) {
-    .task-action-slot {
-      width: 2.75rem;
-    }
-
-    .task-switch.task-status-slot {
-      width: calc(0.5rem + 2.75rem + 0.125rem + 2.75rem);
-    }
-  }
-
-  @media (max-width: 480px) {
-    .task-switch.task-status-slot {
-      width: auto;
-    }
-  }
-
-  @media (max-width: 480px) {
-    .task-action-slot {
-      display: none;
-    }
-  }
 
   @media (min-width: 1200px), (max-width: 480px) {
     .hud-button.task-action-labelled {
@@ -3421,25 +3410,129 @@ body {
     font-size: 0.875rem;
   }
 
-  .task-datetime {
-    width: 15rem;
+  /* The app's own date and time field: a text field in the HUD frame and a calendar button, one height and one cut. */
+  .datetime-field {
+    display: flex;
+    gap: 0.375rem;
+    width: 16rem;
     max-width: 100%;
-    font-size: 0.8125rem;
-    color-scheme: inherit;
   }
 
-  .task-datetime::-webkit-calendar-picker-indicator {
-    opacity: 0.7;
+  .datetime-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 0.8125rem;
+  }
+
+  .datetime-trigger {
+    flex: none;
+    min-width: 2.75rem;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .datetime-panel {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    width: min(18rem, calc(100vw - 1rem));
+    overflow: visible;
+    color: var(--color-ink);
+    background: transparent;
+    border: 0;
+  }
+
+  .datetime-pick-time {
+    font-size: 0.75rem;
+    color: var(--color-muted);
+  }
+
+  .datetime-month {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    padding: 0.25rem 0.375rem 0.5rem;
+  }
+
+  .datetime-month-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .datetime-month-name {
+    font-family: var(--font-display);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+
+  .datetime-step {
+    min-width: 2.25rem;
+    min-height: 2.25rem;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .datetime-week {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 2px;
+  }
+
+  .datetime-weekday {
+    padding: 0.25rem 0;
+    text-align: center;
+    font-size: 0.6875rem;
+    letter-spacing: var(--tracking-label);
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  .datetime-day {
+    min-height: 2.25rem;
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    color: var(--color-ink);
+    background: transparent;
+    border: 1px solid transparent;
     cursor: pointer;
   }
 
-  .task-datetime::-webkit-datetime-edit-fields-wrapper {
-    padding: 0;
+  .datetime-day[data-outside] {
+    color: var(--color-muted);
   }
 
-  .task-datetime:focus::-webkit-calendar-picker-indicator,
-  .task-datetime:hover::-webkit-calendar-picker-indicator {
-    opacity: 1;
+  .datetime-day[data-today] {
+    border-color: var(--color-line);
+  }
+
+  .datetime-day[aria-disabled] {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  .datetime-day[aria-selected="true"] {
+    font-weight: 600;
+    color: var(--color-on-accent);
+    background: var(--color-accent);
+  }
+
+  @media (hover: hover) {
+    .datetime-day:not([aria-disabled]):not([aria-selected="true"]):hover {
+      background: color-mix(in oklab, var(--color-accent) 12%, transparent);
+    }
+  }
+
+  .datetime-day:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: -2px;
+  }
+
+  @media (pointer: coarse) {
+    .datetime-day {
+      min-height: 2.75rem;
+    }
   }
 
   .task-switches {
@@ -3931,11 +4024,11 @@ body {
     width: 2.75rem;
     height: 1.5rem;
     margin: 0;
-    --switch-knob: color-mix(in oklab, var(--color-field-edge) 12%, white);
-    border: 1px solid var(--color-field-edge);
+    --switch-knob: var(--color-switch-knob);
+    border: 1px solid var(--color-switch-off);
     background:
       linear-gradient(var(--switch-knob), var(--switch-knob)) no-repeat 3px 50% / 1rem 1rem,
-      var(--color-field-edge);
+      var(--color-switch-off);
     cursor: pointer;
     transition:
       background-position var(--dur-fast) var(--ease-out),
@@ -3975,7 +4068,7 @@ body {
       border: 0;
       background:
         linear-gradient(var(--switch-knob), var(--switch-knob)) no-repeat 4px 50% / 1rem 1rem,
-        linear-gradient(var(--color-field-edge), var(--color-field-edge)) no-repeat 50% 50% / 100% 1.5rem;
+        linear-gradient(var(--color-switch-off), var(--color-switch-off)) no-repeat 50% 50% / 100% 1.5rem;
     }
 
     .settings-switch:checked {

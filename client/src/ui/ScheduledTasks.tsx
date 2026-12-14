@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, ty
 import type { FeatureAction, FeatureField, FeatureFieldInput, FeatureView } from "../capture/port";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { FieldRow, type FeatureOutcome } from "./FeaturesView";
+import { DateTimeField } from "./DateTimeField";
 import { Icon } from "./Icon";
 import { inputs, invalid, refusedKey, type Draft } from "./features";
 import { motionToken, prefersReducedMotion } from "./motion";
@@ -299,12 +300,11 @@ function IconButton({
   onClick,
   disabled,
   pending = false,
-  danger = false,
   expanded,
   controls,
   buttonRef,
 }: {
-  icon: "play" | "pencil" | "trash";
+  icon: "play" | "pencil";
   label: string;
   tip: string;
   /** Shown beside the icon where there is room: only for the primary action. */
@@ -312,7 +312,6 @@ function IconButton({
   onClick: () => void;
   disabled: boolean;
   pending?: boolean;
-  danger?: boolean;
   expanded?: boolean;
   controls?: string;
   buttonRef?: Ref<HTMLButtonElement>;
@@ -328,7 +327,7 @@ function IconButton({
       aria-controls={controls}
       disabled={disabled || pending}
       onClick={onClick}
-      className={`hud-button hud-button-quiet task-action ${danger ? "task-action-danger" : ""} ${text ? "task-action-labelled" : ""}`}
+      className={`hud-button hud-button-quiet task-action ${text ? "task-action-labelled" : ""}`}
     >
       {pending ? <span aria-hidden="true" className="indicator-ring" /> : <Icon name={icon} />}
       {text && (
@@ -526,18 +525,6 @@ function TaskCard({
               buttonRef={edit}
               onClick={() => (editing ? close() : open())}
             />
-            {task.remove ? (
-              <IconButton
-                icon="trash"
-                label={`${task.remove.label}: ${task.title}`}
-                tip="Delete"
-                danger
-                disabled={disabled || !task.remove.enabled}
-                onClick={onDelete}
-              />
-            ) : (
-              <span aria-hidden="true" className="task-action-slot" />
-            )}
           </div>
           <span className="task-switch">
             <input
@@ -566,6 +553,13 @@ function TaskCard({
                 disabled={disabled}
                 onSave={save}
                 onCancel={close}
+                remove={
+                  task.remove && {
+                    label: `${task.remove.label}: ${task.title}`,
+                    enabled: task.remove.enabled,
+                    onDelete,
+                  }
+                }
               />
             )}
           </div>
@@ -657,6 +651,7 @@ function RoundCard({
               <span className="hud-chip">Built-in</span>
               {!status && (
                 <span className="task-meta-text task-meta-line">
+                  <span aria-hidden="true" className="task-state-dot" data-on={view.on || undefined} />
                   {view.on ? `Runs while ${view.name} is on` : `Off: runs once ${view.name} is on`} · A brief of what
                   changed{every.length > 0 ? `, ${every.join(" ")}` : ""}
                 </span>
@@ -687,7 +682,7 @@ function RoundCard({
               onClick={() => (editing ? close() : setEditing(true))}
             />
           </div>
-          <span aria-hidden="true" className="task-switch task-status-slot" />
+          <span aria-hidden="true" className="task-switch" />
         </div>
         <Collapsible open={editing}>
           <div id={editorId} className="task-editor">
@@ -851,6 +846,7 @@ function TaskForm({
   disabled,
   onSave,
   onCancel,
+  remove,
 }: {
   view: FeatureView;
   fields: FeatureField[];
@@ -860,6 +856,8 @@ function TaskForm({
   disabled: boolean;
   onSave: Save;
   onCancel: () => void;
+  /** A task that exists and may go: its Delete sits at the far end of the foot, away from Save. */
+  remove?: { label: string; enabled: boolean; onDelete: () => void };
 }) {
   const field = (part: Part) => fields.find((each) => each.key === keys[part]);
   const nameField = field("name");
@@ -988,18 +986,19 @@ function TaskForm({
                 {atLabel}
                 {!once && <span className="task-optional"> (optional)</span>}
               </label>
-              <input
+              <DateTimeField
                 id={ids.at}
-                type="datetime-local"
+                label={atLabel ?? "At"}
                 value={at}
-                onChange={(event) => setAt(event.target.value)}
-                className="hud-input font-mono task-datetime"
-                {...invalidProps("at")}
+                onChange={setAt}
+                invalid={problemAt("at") !== undefined}
+                describedBy={[problemAt("at") && `${ids.at}-error`, `${ids.at}-hint`].filter(Boolean).join(" ")}
               />
               <FieldError id={`${ids.at}-error`} text={problemAt("at")} />
-              {!once && (
-                <p className="task-hint m-0">{existing ? "It repeats from this time." : "Without one, it first runs now."}</p>
-              )}
+              <p id={`${ids.at}-hint`} className="task-hint m-0">
+                {once ? "" : existing ? "It repeats from this time. " : "Without one, it first runs now. "}
+                Type it as <span className="whitespace-nowrap">2026-12-20 19:00</span>, or pick one.
+              </p>
             </div>
           )}
           {queryField && shownFor(fields, keys, "query", trigger) && (
@@ -1055,6 +1054,18 @@ function TaskForm({
         <button type="button" onClick={onCancel} className="hud-button">
           Cancel
         </button>
+        {remove && (
+          <button
+            type="button"
+            aria-label={remove.label}
+            disabled={disabled || saving || !remove.enabled}
+            onClick={remove.onDelete}
+            className="hud-button hud-button-quiet task-delete"
+          >
+            <Icon name="trash" />
+            Delete task
+          </button>
+        )}
       </div>
     </form>
   );
