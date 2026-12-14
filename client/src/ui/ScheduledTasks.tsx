@@ -625,7 +625,11 @@ function RoundCard({
             />
           </div>
           <span className="task-switch task-status-slot">
-            <span className="hud-chip task-status" data-on={view.on || undefined} title={`Runs while ${view.name} is on`}>
+            <span
+              className="hud-chip task-status"
+              data-on={view.on || undefined}
+              title={view.on ? `Runs while ${view.name} is on` : `Follows the ${view.name} switch`}
+            >
               <span aria-hidden="true" className="task-status-dot" />
               {view.on ? "Always on" : "Off"}
             </span>
@@ -904,7 +908,13 @@ function NewTaskCard({
 
         <div className="task-switches">
           {waitField && (
-            <SwitchRow id={ids.wait} label={waitField.label} checked={waitForIdle} onChange={setWaitForIdle} />
+            <SwitchRow
+              id={ids.wait}
+              label={waitField.label}
+              note={waitField.note ?? "Runs once you've been away for a while."}
+              checked={waitForIdle}
+              onChange={setWaitForIdle}
+            />
           )}
           {scopeField && gmail && (
             <SwitchRow

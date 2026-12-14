@@ -1463,13 +1463,13 @@ export function App() {
           if (error instanceof ServerFailed)
             return {
               ok: false,
-              problem: "Could not read the Features: the backend ran into an error. Try again.",
+              problem: "Couldn't read the Features. The backend ran into an error.",
             };
           if (error instanceof Unreachable) {
             setBackend({ kind: "unreachable" });
             return {
               ok: false,
-              problem: "Backend unreachable. The Features could not be read.",
+              problem: "Couldn't read the Features. The backend is unreachable.",
             };
           }
           if (error instanceof BackendRejected)

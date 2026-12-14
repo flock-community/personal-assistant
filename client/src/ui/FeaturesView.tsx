@@ -752,6 +752,11 @@ function FeatureDetail({
             {/* As on the settings page: only a change that waits for a restart is marked. */}
             {view.appliesAtRestart && <span className="hud-chip hud-chip-warn">Restart</span>}
           </div>
+          {status && (
+            <p role="status" className={`m-0 mt-2 text-xs ${view.busy ? "text-pending" : "text-muted"}`}>
+              {status}
+            </p>
+          )}
         </div>
         <div className="feature-enable flex-none">
           {ready ? (
@@ -777,14 +782,6 @@ function FeatureDetail({
         </div>
       </div>
 
-      {status && (
-        <p
-          role="status"
-          className={`m-0 mt-3 text-sm ${view.busy ? "text-pending" : "text-muted"}`}
-        >
-          {status}
-        </p>
-      )}
       {view.waitingFor.length > 0 && (
         <p className="m-0 mt-2 text-sm text-muted">
           Requires {view.waitingFor.join(", ")}, which{" "}
@@ -1092,6 +1089,9 @@ function FeatureSettings({
   );
 }
 
+/** The backend's units as a reader takes them: a bare "h" is a clock hour. */
+const unitText = (unit: string): string => (unit === "h" ? "hour, 0–23" : unit);
+
 export function FieldRow({
   field,
   draft,
@@ -1160,7 +1160,7 @@ export function FieldRow({
             className="hud-input w-24 font-mono text-sm"
           />
           {field.unit && (
-            <span className="font-mono text-xs text-muted">{field.unit}</span>
+            <span className="settings-unit font-mono text-xs text-muted">{unitText(field.unit)}</span>
           )}
         </span>
       );
