@@ -1486,11 +1486,16 @@ export function App() {
         ),
       onRemoveSecret: (id, key) =>
         featureCall(() => transportRef.current.removeFeatureSecret(id, key)),
-      onAction: (id, action, argument) =>
-        featureCall(() =>
+      onAction: async (id, action, argument) => {
+        const outcome = await featureCall(() =>
           transportRef.current.runFeatureAction(id, action, argument),
-        ),
+        );
+        // An action can open a Session, as a Scheduled Task run now does.
+        void refreshSessions();
+        return outcome;
+      },
     }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [featureCall],
   );
   const listSyncs = useCallback(async (): Promise<SyncListOutcome> => {
