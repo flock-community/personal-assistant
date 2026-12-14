@@ -152,8 +152,8 @@ impl RoundService {
         self.wakes.lock().expect("the wakes lock is never poisoned").0 = Some(self.clock.now());
     }
 
-    /// When a task on `schedule` is due first: at its time, or now for a repeating task without one, and not before a
-    /// brief for a developments trigger. None for a one-off whose time has passed.
+    /// When a task on `schedule` is due first, as [`first_after`] says, and not before a brief for a developments
+    /// trigger. None for a one-off whose time has passed.
     fn first_time(&self, schedule: &TaskSchedule) -> Option<Option<DateTime<Utc>>> {
         let now = self.clock.now();
         let zone = self.settings.get().place.zone;
