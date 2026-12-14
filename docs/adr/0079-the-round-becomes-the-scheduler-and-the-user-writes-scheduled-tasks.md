@@ -32,7 +32,10 @@ matches a Gmail query, or new Latest developments. "Wait until you are idle" is 
 creates a task, changes its name, prompt, trigger, time or query, scope and "wait until you are idle", switches it and
 deletes it on the Features page, in the Feature that was Rounds. A changed trigger, time or query is taken as creating
 the task takes it: the task is due at its new time, a one-off at a time that has passed is refused, and a mail trigger
-with another query, or a task that becomes or stops being one, looks at the mail afresh. The built-in tasks keep their
+with another query, or a task that becomes or stops being one, looks at the mail afresh. Creating a repeating task or
+switching one on never runs it at once: it is due at its next time, a first time that has passed moves on by its
+trigger to the next one after now, and a task without a time is due a full hour, day or week from now. A mail trigger
+looks at once, since its first look only remembers the mail it found. "Run now" is the way to run a task at once. The built-in tasks keep their
 prompt and their switch as the only things the user changes.
 The Feature's switch starts and stops every scheduled run.
 

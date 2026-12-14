@@ -10,8 +10,8 @@ use pa_domain::round::{
     BriefReply, CATCH_UP_IDLE_MINUTES, GMAIL, Gate, MAX_ATTEMPTS, MAX_EVENTS, MAX_MAILS, MAX_TASKS,
     MISSED_AFTER_MINUTES, NOTE_TASKS_WATERMARK, NoteTask, OFF_THE_LIST, Round, RoundBrief, RoundInput,
     RoundMail, RoundOutcome, RoundPrompt, ScheduledTask, Skip, TaskFailure, TaskRun, Trigger,
-    VAULT_WATERMARK, capped_brief, changed_notes, gate, is_due, is_quiet, mail_content, next_after, on_clock,
-    round_prompt, task_prompt,
+    VAULT_WATERMARK, capped_brief, changed_notes, first_after, gate, is_due, is_quiet, mail_content,
+    next_after, on_clock, round_prompt, task_prompt,
 };
 use pa_domain::vault::VaultNote;
 use serde_json::json;
@@ -156,11 +156,12 @@ impl RoundService {
     /// brief for a developments trigger. None for a one-off whose time has passed.
     fn first_time(&self, schedule: &TaskSchedule) -> Option<Option<DateTime<Utc>>> {
         let now = self.clock.now();
-        let at = schedule.at.and_then(|at| on_clock(at, self.settings.get().place.zone));
+        let zone = self.settings.get().place.zone;
+        let at = schedule.at.and_then(|at| on_clock(at, zone));
         match schedule.trigger {
             Trigger::Once if at.is_none_or(|at| at < now) => None,
             Trigger::Developments => Some(None),
-            _ => Some(Some(at.unwrap_or(now))),
+            _ => Some(first_after(&schedule.trigger, at, now, zone)),
         }
     }
 
@@ -733,13 +734,7 @@ impl Rounds for RoundService {
                 task.next_at = None;
             }
             if enabled && !task.enabled && task.trigger.repeats() {
-                task.next_at = match task.next_at {
-                    Some(at) if at < now => {
-                        next_after(&task.trigger, at, now, self.settings.get().place.zone)
-                    }
-                    Some(at) => Some(at),
-                    None => Some(now),
-                };
+                task.next_at = first_after(&task.trigger, task.next_at, now, self.settings.get().place.zone);
             }
             task.enabled = enabled;
         }

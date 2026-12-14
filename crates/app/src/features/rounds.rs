@@ -209,7 +209,7 @@ fn task_fields(id: Option<&str>, form: &TaskForm) -> Vec<Field> {
             .options(TRIGGERS.iter().map(|(value, label)| FieldOption::new(*value, *label)).collect()),
         Field::new(&AT.key(id), "At", FieldKind::Text)
             .value(&form.at)
-            .note("Your time, as 2026-12-17 09:00. A repeating task without one runs first now.")
+            .note("Your time, as 2026-12-17 09:00. A repeating task without one runs first an hour, day or week from now.")
             .shown_when(&trigger, &at),
         Field::new(&QUERY.key(id), "Mail query", FieldKind::Text)
             .value(&form.query)

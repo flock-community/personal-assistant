@@ -581,6 +581,23 @@ pub fn next_after(
     }
 }
 
+/// When a task created or switched on at `now` is due first: at its time `at` when that has not passed, else at the
+/// next time after now that its trigger steps to from `at`. Without a time it waits a full step from now, as a daily
+/// task without a time runs first a day after it was switched on. A mail trigger looks at once: a first look only
+/// remembers what it found.
+pub fn first_after(
+    trigger: &Trigger,
+    at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+    zone: Tz,
+) -> Option<DateTime<Utc>> {
+    match (at, trigger) {
+        (Some(at), _) if at >= now => Some(at),
+        (None, Trigger::Mail(_)) => Some(now),
+        (at, _) => next_after(trigger, at.unwrap_or(now), now, zone),
+    }
+}
+
 /// The instant a time on the user's clock names. A time the clocks skip when they go forward is taken an hour later.
 pub fn on_clock(local: NaiveDateTime, zone: Tz) -> Option<DateTime<Utc>> {
     [local, local + Duration::hours(1)]

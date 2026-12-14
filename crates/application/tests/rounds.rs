@@ -569,6 +569,9 @@ fn tasks_only() -> Round {
     Round::with(fakes().with_gmail_mails(3), settings)
 }
 
+/// The time a [`tasks_only`] Round starts at, on the user's clock in Athens.
+const NOW: Option<&str> = Some("2026-11-15 11:00");
+
 fn new_task(trigger: Trigger, at: Option<&str>, wait_for_idle: bool) -> NewScheduledTask {
     NewScheduledTask {
         name: None,
@@ -641,7 +644,7 @@ async fn a_one_off_task_runs_at_its_time_and_posts_a_message_in_a_new_session() 
 async fn a_task_with_gmail_in_its_scope_reads_the_inbox_and_its_session_holds_the_mail_as_connector_content()
 {
     let round = tasks_only();
-    round.add(NewScheduledTask { scope: vec![GMAIL.into()], ..new_task(Trigger::Daily, None, true) }).await;
+    round.add(NewScheduledTask { scope: vec![GMAIL.into()], ..new_task(Trigger::Daily, NOW, true) }).await;
     round.fakes.model.round_reply(brief("Three mails wait."));
 
     round.wake().await;
@@ -658,7 +661,7 @@ async fn a_task_with_gmail_in_its_scope_reads_the_inbox_and_its_session_holds_th
 #[tokio::test]
 async fn a_task_run_that_read_gmail_attaches_no_mail_and_still_taints_a_turn_in_its_session() {
     let round = tasks_only();
-    round.add(NewScheduledTask { scope: vec![GMAIL.into()], ..new_task(Trigger::Daily, None, true) }).await;
+    round.add(NewScheduledTask { scope: vec![GMAIL.into()], ..new_task(Trigger::Daily, NOW, true) }).await;
     round.fakes.model.round_reply(brief("Three mails wait."));
     round.wake().await;
     let session = round.runs()[0].session_id.clone().unwrap();
@@ -767,7 +770,7 @@ async fn a_one_off_whose_time_has_passed_is_not_stored() {
 #[tokio::test]
 async fn a_task_a_turn_interrupts_stays_due_and_fails_after_ten_tries() {
     let round = tasks_only();
-    round.add(new_task(Trigger::Daily, None, false)).await;
+    round.add(new_task(Trigger::Daily, NOW, false)).await;
     for _ in 0..MAX_ATTEMPTS {
         let call = round.fakes.model.hold_next_round();
         let running = tokio::spawn({
@@ -818,7 +821,23 @@ async fn the_built_in_task_is_off_until_switched_on_and_runs_now_when_asked() {
     round.change(OFF_THE_LIST, TaskChange { enabled: Some(true), ..change() }).await;
     round.fakes.model.round_reply(brief("Done."));
     round.wake().await;
-    assert_eq!(round.runs().len(), 2, "switched on, it runs first now");
+    assert_eq!(round.runs().len(), 1, "switched on, it waits for its next time");
+    assert_eq!(round.task(OFF_THE_LIST).await.next_at, Some(round.clock.now() + Duration::days(1)));
+
+    round.clock.advance(24 * 60);
+    round.wake().await;
+    assert_eq!(round.runs().len(), 2, "a day later it runs");
+}
+
+#[tokio::test]
+async fn a_repeating_task_created_with_a_time_that_has_passed_today_runs_first_at_its_next_time() {
+    let round = tasks_only();
+
+    let task = round.add(new_task(Trigger::Daily, Some("2026-11-15 08:00"), false)).await;
+    round.wake().await;
+
+    assert!(round.runs().is_empty(), "08:00 in Athens has passed at 11:00");
+    assert_eq!(task.next_at, Some("2026-11-16T06:00:00Z".parse().unwrap()), "08:00 tomorrow in Athens");
 }
 
 #[tokio::test]
@@ -894,7 +913,7 @@ async fn a_task_that_becomes_a_mail_trigger_or_another_one_looks_at_the_mail_afr
         .await;
     let daily = round.task(task.id).await;
     assert_eq!((daily.mark, daily.scope), (None, Vec::<String>::new()));
-    assert_eq!(daily.next_at, Some(round.clock.now()), "a repeating task without a time runs first now");
+    assert_eq!(daily.next_at, Some(round.clock.now() + Duration::days(1)), "without a time it waits a day");
 }
 
 #[tokio::test]

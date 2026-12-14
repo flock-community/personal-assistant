@@ -1005,7 +1005,7 @@ function TaskForm({
               />
               <FieldError id={`${ids.at}-error`} text={problemAt("at")} />
               <p id={`${ids.at}-hint`} className="task-hint m-0">
-                {once ? "" : existing ? "It repeats from this time. " : "Without one, it first runs now. "}
+                {once ? "" : existing ? "It repeats from this time. " : "Without one, it first runs an hour, day or week from now. "}
                 Type it as <span className="whitespace-nowrap">2026-12-20 19:00</span>, or pick one.
               </p>
             </div>
