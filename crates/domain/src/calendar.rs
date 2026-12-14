@@ -12,8 +12,8 @@ use crate::context::TokenCounter;
 pub const OPEN: &str = "<calendar>";
 pub const CLOSE: &str = "</calendar>";
 pub const MAX_EVENTS: usize = 20;
-const MAX_TITLE: usize = 120;
-const MAX_LOCATION: usize = 80;
+pub const MAX_TITLE: usize = 120;
+pub const MAX_LOCATION: usize = 80;
 
 static WHITESPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").expect("valid pattern"));
 
@@ -70,14 +70,15 @@ pub fn calendar_block(
 pub fn event_line(event: &CalendarEvent, zone: Tz) -> String {
     let start = event.start.with_timezone(&zone);
     let time = if event.all_day { "all day".to_string() } else { start.format("%H:%M").to_string() };
-    let title = Some(text(&event.title, MAX_TITLE)).filter(|t| !t.is_empty()).unwrap_or("(no title)".into());
+    let title =
+        Some(one_line(&event.title, MAX_TITLE)).filter(|t| !t.is_empty()).unwrap_or("(no title)".into());
     let mut parts = vec![format!("{} {time}", start.format("%Y-%m-%d %a")), title];
-    parts.extend(event.location.as_deref().map(|l| text(l, MAX_LOCATION)).filter(|l| !l.is_empty()));
+    parts.extend(event.location.as_deref().map(|l| one_line(l, MAX_LOCATION)).filter(|l| !l.is_empty()));
     parts.join(" · ")
 }
 
-/// One line per event, and no marker the text could close the block with.
-fn text(raw: &str, max: usize) -> String {
+/// Event text on one line of at most `max` characters, with no marker it could close a block with.
+pub fn one_line(raw: &str, max: usize) -> String {
     let flat = WHITESPACE.replace_all(raw, " ").trim().replace('<', "‹").replace('>', "›");
     if flat.chars().count() <= max {
         return flat;

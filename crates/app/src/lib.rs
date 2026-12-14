@@ -162,6 +162,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         streams: streams.clone(),
         clock: Arc::new(SystemClock),
         calendar: Arc::new(StoredCalendars::new(Arc::new(store.clone()), true)),
+        calendars: Arc::new(store.clone()),
         transcriber,
         speech,
         connectors,

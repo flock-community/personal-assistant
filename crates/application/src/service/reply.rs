@@ -6,7 +6,9 @@ use std::time::Instant;
 use chrono::{DateTime, Utc};
 use pa_domain::attachment::{Media, noted, shown};
 use pa_domain::calendar::calendar_block;
-use pa_domain::connector::{ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content};
+use pa_domain::connector::{
+    ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content, capped_with_note,
+};
 use pa_domain::context::{
     Budget, Context, ContextAssembler, MatchingThreads, SessionState, TokenCounter, Turn,
     contains_connector_content, developments_lines, focus_line, system_framing, time_line, todays_focus,
@@ -23,6 +25,7 @@ use pa_domain::vault::{RECENT_IN_CONTEXT, vault_block};
 use tokio::sync::{mpsc, oneshot};
 
 use super::assistant::RENAME_TOOL;
+use super::calendar_tools::{CalendarTools, EVENTS_CUT_NOTE};
 use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress, WITHDRAWN_NOTE};
 use super::tasks::TASKS_APPROVAL;
 use super::{
@@ -78,6 +81,7 @@ struct Core {
     memory: Arc<MemoryWatch>,
     assistant: Arc<AssistantService>,
     tasks: Arc<TaskService>,
+    calendars: Arc<CalendarTools>,
     vault: Arc<VaultService>,
     modes: Arc<ModeService>,
     facts_changed: OnceLock<Hook>,
@@ -138,6 +142,7 @@ impl ReplyService {
         memory: Arc<MemoryWatch>,
         assistant: Arc<AssistantService>,
         tasks: Arc<TaskService>,
+        calendars: Arc<CalendarTools>,
         vault: Arc<VaultService>,
         modes: Arc<ModeService>,
     ) -> Self {
@@ -151,6 +156,7 @@ impl ReplyService {
                 memory,
                 assistant,
                 tasks,
+                calendars,
                 vault,
                 modes,
                 facts_changed: OnceLock::new(),
@@ -736,6 +742,9 @@ impl Core {
         let mut tools = self.outbound.tools();
         tools.push(AssistantService::tool());
         tools.extend(TaskService::tools());
+        if self.calendars.enabled() {
+            tools.extend(CalendarTools::tools());
+        }
         let mut exchanges = carried;
         let mut waiting: Vec<PendingApproval> = Vec::new();
         let holding = AtomicBool::new(false);
@@ -811,6 +820,15 @@ impl Core {
                         } else {
                             answered.result
                         };
+                        ToolExchange { result, ..answered }
+                    } else if CalendarTools::offers(&call.name) && self.calendars.enabled() {
+                        let answered = self.calendars.answer(call)?;
+                        let result = capped_with_note(
+                            &answered.result,
+                            self.budget().connector_result,
+                            self.tokens.as_ref(),
+                            EVENTS_CUT_NOTE,
+                        );
                         ToolExchange { result, ..answered }
                     } else {
                         match self.outbound.assess(&in_turn, &call)? {

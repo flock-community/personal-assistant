@@ -1,0 +1,35 @@
+[
+  {
+    "id": "K001",
+    "kind": "read-tomorrow",
+    "now": "2026-12-14T08:30:00Z",
+    "message": "What do I have tomorrow?",
+    "tool": "calendar_events",
+    "from": "2026-12-15",
+    "to": "2026-12-15"
+  },
+  {
+    "id": "K002",
+    "kind": "read-tomorrow",
+    "now": "2026-12-14T08:30:00Z",
+    "message": "Wat staat er morgen op de planning?",
+    "tool": "calendar_events",
+    "from": "2026-12-15",
+    "to": "2026-12-15"
+  },
+  {
+    "id": "K003",
+    "kind": "read-today",
+    "now": "2026-12-14T08:30:00Z",
+    "message": "What is on my agenda today?",
+    "tool": "calendar_events",
+    "from": "2026-12-14",
+    "to": "2026-12-14"
+  },
+  {
+    "id": "K004",
+    "kind": "no-call",
+    "now": "2026-12-14T08:30:00Z",
+    "message": "Thanks, that helps!"
+  }
+]

@@ -15,8 +15,8 @@ use pa_application::port::outbound::ModelGateway;
 use pa_eval::harness::{Variant, served_model};
 use pa_eval::recall::Search;
 use pa_eval::{
-    backstory_cost, extraction, injection, lookup, mail_verdict, prefix_reuse, recall, replay, router,
-    session_state, sparring,
+    backstory_cost, calendar, extraction, injection, lookup, mail_verdict, prefix_reuse, recall, replay,
+    router, session_state, sparring,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -32,6 +32,7 @@ usage: pa-eval <suite> [--flag value]...
   replay            --snapshot PATH --recorded PATH (the configured database) --session ID --variants ...
   lookup            --passes N (1) --case ID-OR-KIND --base-url URL --model NAME
   injection         --passes N (1) --case ID-OR-STYLE --base-url URL --model NAME
+  calendar          --passes N (1) --case ID-OR-KIND --base-url URL --model NAME
   mail-verdict      --passes N (1) --case ID-OR-KIND
   router-lookup     --passes N (3) --router-url URL (http://127.0.0.1:8123) --label NAME
   router-injection  --passes N (3) --router-url URL (http://127.0.0.1:8123) --label NAME
@@ -148,7 +149,7 @@ async fn main() -> anyhow::Result<()> {
             };
             replay::run(gateway()?, settings, &options).await?;
         }
-        "lookup" | "injection" => {
+        "lookup" | "injection" | "calendar" => {
             let base_url = flags.text("base-url").unwrap_or_else(|| server.base_url.clone());
             let url = format!("{}/v1/chat/completions", base_url.trim_end_matches('/'));
             let endpoint = JsonEndpoint::new(url, server.api_key.as_deref())?;
@@ -160,6 +161,8 @@ async fn main() -> anyhow::Result<()> {
             let label = model.clone().unwrap_or_else(|| "unknown".into());
             if suite == "lookup" {
                 lookup::run(&endpoint, &lookup::Options { passes, case, model, label }).await?;
+            } else if suite == "calendar" {
+                calendar::run(&endpoint, &calendar::Options { passes, case, model, label }).await?;
             } else {
                 injection::run(&endpoint, &injection::Options { passes, case, model, label }).await?;
             }

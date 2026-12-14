@@ -37,12 +37,13 @@ use pa_domain::vault::{
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
     AddressAdd, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
-    CONNECTOR_REFUSED, Calendar, Clock, Connector, ConnectorError, DisclosureStore, DocumentReader,
-    ErasedData, ExtensionDescription, ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem,
-    LinkedProject, ListedSession, MailAssistStore, MailInboxRunStore, ModeStore, ModelError, ModelGateway,
-    ModelSizes, ModelSwitch, ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, PageSources,
-    PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore, ReplyFailure,
-    ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore, StoreError,
+    CONNECTOR_REFUSED, Calendar, CalendarStore, Clock, Connector, ConnectorError, DisclosureStore,
+    DocumentReader, ErasedData, EventChanges, EventFields, EventWindow, ExtensionDescription, ExtensionError,
+    ExtensionStore, FactStore, HarnessStore, LinkedItem, LinkedProject, ListedEvent, ListedSession,
+    MailAssistStore, MailInboxRunStore, ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch,
+    ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, PageSources, PendingExtraction, PersonalDataStore,
+    RegisteredExtension, RelationRename, RelationStore, RemoteCalendar, ReplyFailure, ReplyStats,
+    ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore, StoreError, StoredCalendar,
     StreamedReply, SyncConflict, SyncStore, TOKEN_KEY, TaskExtension, TaskStore, ThreadStore,
     ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder, VaultSettingStore,
     VaultText, WholeNote, WrittenNote, WrittenPage,
@@ -104,6 +105,11 @@ struct State {
     modes: Option<pa_domain::modes::ModeCatalog>,
     vault: Option<VaultChoice>,
     attachments: Vec<StoredAttachment>,
+    calendars: Vec<StoredCalendar>,
+    /// Each Event with the id its Connector gave it, None for a Local Event.
+    events: Vec<(ListedEvent, Option<String>)>,
+    event_points: HashMap<String, Option<String>>,
+    calendar_serial: usize,
 }
 
 struct StoredAttachment {
@@ -913,6 +919,248 @@ impl TaskStore for InMemoryStore {
             let at = s.subtasks.iter().position(|t| t.id == id)?;
             Some(s.subtasks.remove(at))
         }))
+    }
+}
+
+/// The Calendars as the SQLite store keeps them (ADR 0077): the Local Calendars first, each group by name, and the
+/// Events soonest first.
+impl CalendarStore for InMemoryStore {
+    fn calendars(&self) -> Result<Vec<StoredCalendar>, StoreError> {
+        Ok(self.with(|s| {
+            let mut calendars = s.calendars.clone();
+            calendars.sort_by(|a, b| {
+                let key = |c: &StoredCalendar| (c.link.clone().map(|l| l.0), c.name.clone(), c.id.clone());
+                key(a).cmp(&key(b))
+            });
+            calendars
+        }))
+    }
+
+    fn put_linked_calendars(
+        &self,
+        extension: &str,
+        listed: &[RemoteCalendar],
+    ) -> Result<Vec<StoredCalendar>, StoreError> {
+        self.with(|s| {
+            let of = |c: &StoredCalendar| c.link.as_ref().filter(|l| l.0 == extension).map(|l| l.1.clone());
+            let gone: Vec<String> = s
+                .calendars
+                .iter()
+                .filter(|c| of(c).is_some_and(|id| !listed.iter().any(|l| l.id == id)))
+                .map(|c| c.id.clone())
+                .collect();
+            s.calendars.retain(|c| !gone.contains(&c.id));
+            s.events.retain(|(e, _)| !gone.contains(&e.calendar_id));
+            for remote in listed {
+                match s.calendars.iter_mut().find(|c| of(c).as_deref() == Some(&remote.id)) {
+                    Some(known) => {
+                        known.name = remote.name.clone();
+                        known.colour = remote.colour.clone();
+                        known.writable = remote.writable;
+                    }
+                    None => {
+                        s.calendar_serial += 1;
+                        s.calendars.push(StoredCalendar {
+                            id: format!("calendar-{}", s.calendar_serial),
+                            name: remote.name.clone(),
+                            colour: remote.colour.clone(),
+                            assistant_reads: true,
+                            link: Some((extension.into(), remote.id.clone())),
+                            writable: remote.writable,
+                        });
+                    }
+                }
+            }
+        });
+        Ok(self
+            .calendars()?
+            .into_iter()
+            .filter(|c| c.link.as_ref().is_some_and(|l| l.0 == extension))
+            .collect())
+    }
+
+    fn apply_event_changes(
+        &self,
+        calendar: &str,
+        window: EventWindow,
+        changes: &EventChanges,
+    ) -> Result<(), StoreError> {
+        self.with(|s| {
+            let writable = s.calendars.iter().find(|c| c.id == calendar).is_some_and(|c| c.writable);
+            s.events.retain(|(event, external)| {
+                let Some(external) = external.as_ref().filter(|_| event.calendar_id == calendar) else {
+                    return true;
+                };
+                let absent = changes.everything && !changes.events.iter().any(|e| &e.id == external);
+                !absent && !changes.removed.contains(external)
+            });
+            for remote in &changes.events {
+                let known = s
+                    .events
+                    .iter()
+                    .position(|(e, x)| e.calendar_id == calendar && x.as_deref() == Some(&remote.id));
+                let id = match known {
+                    Some(at) => s.events.remove(at).0.id,
+                    None => {
+                        s.calendar_serial += 1;
+                        format!("event-{}", s.calendar_serial)
+                    }
+                };
+                let listed = ListedEvent {
+                    id,
+                    calendar_id: calendar.into(),
+                    event: CalendarEvent {
+                        title: remote.title.clone(),
+                        start: remote.start,
+                        end: remote.end,
+                        all_day: remote.all_day,
+                        location: remote.location.clone(),
+                    },
+                    notes: remote.notes.clone(),
+                    writable: writable && remote.attendees.is_empty(),
+                    attendees: remote.attendees.clone(),
+                };
+                s.events.push((listed, Some(remote.id.clone())));
+            }
+            s.events.retain(|(e, _)| {
+                e.calendar_id != calendar || !(e.event.end < window.from || e.event.start >= window.until)
+            });
+            s.event_points.insert(calendar.into(), changes.point.clone());
+        });
+        Ok(())
+    }
+
+    fn event_point(&self, calendar: &str) -> Result<Option<String>, StoreError> {
+        Ok(self.with(|s| s.event_points.get(calendar).cloned().flatten()))
+    }
+
+    fn set_assistant_reads(&self, calendar: &str, reads: bool) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.calendars.iter_mut().filter(|c| c.id == calendar).for_each(|c| c.assistant_reads = reads)
+        });
+        Ok(())
+    }
+
+    fn create_calendar(&self, name: &str, colour: Option<&str>) -> Result<StoredCalendar, StoreError> {
+        Ok(self.with(|s| {
+            s.calendar_serial += 1;
+            let calendar = StoredCalendar {
+                id: format!("calendar-{}", s.calendar_serial),
+                name: name.into(),
+                colour: colour.map(str::to_string),
+                assistant_reads: true,
+                link: None,
+                writable: true,
+            };
+            s.calendars.push(calendar.clone());
+            calendar
+        }))
+    }
+
+    fn edit_calendar(
+        &self,
+        id: &str,
+        name: &str,
+        colour: Option<&str>,
+        assistant_reads: bool,
+    ) -> Result<Option<StoredCalendar>, StoreError> {
+        Ok(self.with(|s| {
+            let calendar = s.calendars.iter_mut().find(|c| c.id == id)?;
+            calendar.name = name.into();
+            calendar.colour = colour.map(str::to_string);
+            calendar.assistant_reads = assistant_reads;
+            Some(calendar.clone())
+        }))
+    }
+
+    fn delete_calendar(&self, id: &str) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.calendars.retain(|c| c.id != id);
+            s.events.retain(|(e, _)| e.calendar_id != id);
+        });
+        Ok(())
+    }
+
+    fn listed_between(
+        &self,
+        from: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> Result<Vec<ListedEvent>, StoreError> {
+        Ok(self.with(|s| {
+            let mut events: Vec<ListedEvent> = s
+                .events
+                .iter()
+                .map(|(e, _)| e.clone())
+                .filter(|e| e.event.start < until && (e.event.end > from || e.event.start >= from))
+                .collect();
+            events.sort_by_key(|e| (e.event.start, e.event.title.clone()));
+            events
+        }))
+    }
+
+    fn event(&self, id: &str) -> Result<Option<ListedEvent>, StoreError> {
+        Ok(self.with(|s| s.events.iter().map(|(e, _)| e).find(|e| e.id == id).cloned()))
+    }
+
+    fn put_local_event(
+        &self,
+        id: Option<&str>,
+        calendar: &str,
+        fields: &EventFields,
+    ) -> Result<ListedEvent, StoreError> {
+        Ok(self.with(|s| {
+            let id = match id {
+                Some(id) => {
+                    s.events.retain(|(e, _)| e.id != id);
+                    id.to_string()
+                }
+                None => {
+                    s.calendar_serial += 1;
+                    format!("event-{}", s.calendar_serial)
+                }
+            };
+            let listed = ListedEvent {
+                id,
+                calendar_id: calendar.into(),
+                event: CalendarEvent {
+                    title: fields.title.clone(),
+                    start: fields.start,
+                    end: fields.end,
+                    all_day: fields.all_day,
+                    location: fields.location.clone(),
+                },
+                notes: fields.notes.clone(),
+                writable: true,
+                attendees: Vec::new(),
+            };
+            s.events.push((listed.clone(), None));
+            listed
+        }))
+    }
+
+    fn delete_event(&self, id: &str) -> Result<(), StoreError> {
+        self.with(|s| s.events.retain(|(e, _)| e.id != id));
+        Ok(())
+    }
+
+    fn events_between(
+        &self,
+        from: DateTime<Utc>,
+        until: DateTime<Utc>,
+        assistant_only: bool,
+    ) -> Result<Vec<CalendarEvent>, StoreError> {
+        let read: Vec<String> = self
+            .calendars()?
+            .into_iter()
+            .filter(|c| c.assistant_reads || !assistant_only)
+            .map(|c| c.id)
+            .collect();
+        Ok(self
+            .listed_between(from, until)?
+            .into_iter()
+            .filter(|e| read.contains(&e.calendar_id))
+            .map(|e| e.event)
+            .collect())
     }
 }
 
@@ -3963,6 +4211,7 @@ impl Fakes {
             clock: Arc::new(SteppingClock::starting_at(
                 "2026-09-24T10:00:00Z".parse().expect("valid instant"),
             )),
+            calendars: self.store.clone(),
             calendar: match &self.calendar {
                 Some(calendar) => calendar.clone(),
                 None => Arc::new(crate::port::outbound::NoCalendar),

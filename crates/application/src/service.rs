@@ -6,6 +6,7 @@ mod background;
 mod calendar;
 mod calendar_edit;
 mod calendar_sync;
+mod calendar_tools;
 mod consolidation;
 mod erase;
 mod harness;
@@ -36,6 +37,7 @@ pub use backfill::EmbeddingBackfill;
 pub use calendar::{CalendarService, SwitchedCalendar};
 pub use calendar_edit::CalendarEditor;
 pub use calendar_sync::{CalendarSync, StoredCalendars};
+pub use calendar_tools::{CALENDAR_EVENTS_TOOL, CalendarTools};
 pub use consolidation::ConsolidationService;
 pub use erase::EraseService;
 pub use harness::{HarnessService, HarnessStart};
@@ -65,12 +67,12 @@ use pa_domain::context::TokenCounter;
 
 use crate::harness::Harness;
 use crate::port::outbound::{
-    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, Clock,
-    Connector, DisclosureStore, DocumentReader, ExtensionStore, FactStore, HarnessStore, MailAssistStore,
-    MailInboxRunStore, ModeStore, ModelGateway, NotebookFolder, PageSources, PersonalDataStore,
-    RegisteredExtension, RelationStore, ReplyStreams, RoundStore, SessionRepository, SessionStateStore,
-    SpeechServer, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber,
-    VaultFolder, VaultSettingStore,
+    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, CalendarStore,
+    Clock, Connector, DisclosureStore, DocumentReader, ExtensionStore, FactStore, HarnessStore,
+    MailAssistStore, MailInboxRunStore, ModeStore, ModelGateway, NotebookFolder, PageSources,
+    PersonalDataStore, RegisteredExtension, RelationStore, ReplyStreams, RoundStore, SessionRepository,
+    SessionStateStore, SpeechServer, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions,
+    Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -107,6 +109,8 @@ pub struct Ports {
     pub streams: Arc<dyn ReplyStreams>,
     pub clock: Arc<dyn Clock>,
     pub calendar: Arc<dyn Calendar>,
+    /// The Calendars and their Events, as the calendar tools read them (ADR 0077).
+    pub calendars: Arc<dyn CalendarStore>,
     /// Turns a voice note into text (ADR 0056), once `speech` has a server ready.
     pub transcriber: Arc<dyn Transcriber>,
     /// Starts, stops and installs the Whisper server on this machine (ADR 0068).
@@ -249,6 +253,7 @@ impl Services {
             memory.clone(),
             assistant.clone(),
             tasks.clone(),
+            Arc::new(CalendarTools::new(ports.calendars.clone(), settings.clone())),
             vault.clone(),
             modes.clone(),
         ));

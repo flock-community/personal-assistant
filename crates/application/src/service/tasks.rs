@@ -57,7 +57,7 @@ pub const ARCHIVE_PROJECT_TOOL: &str = "archive_project";
 /// The name a task write's Approval carries in the place of a Connector's.
 pub const TASKS_APPROVAL: &str = "tasks";
 
-fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> ModelTool {
+pub(super) fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> ModelTool {
     let mut schema = json!({ "type": "object", "properties": properties });
     if !required.is_empty() {
         schema["required"] = json!(required);
@@ -65,7 +65,7 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
     ModelTool { name: name.into(), description: description.into(), parameters_schema: schema.to_string() }
 }
 
-fn text_property(description: &str) -> Value {
+pub(super) fn text_property(description: &str) -> Value {
     json!({ "type": "string", "description": description })
 }
 

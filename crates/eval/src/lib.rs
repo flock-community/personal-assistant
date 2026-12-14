@@ -3,6 +3,7 @@
 //! on a low score, except `mail-verdict`, which has a pass bar. Each suite appends its rows to its file in `results/`.
 
 pub mod backstory_cost;
+pub mod calendar;
 pub mod commit;
 pub mod extraction;
 pub mod harness;
