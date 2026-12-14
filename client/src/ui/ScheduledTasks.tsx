@@ -519,6 +519,7 @@ function TaskCard({
               icon="pencil"
               label={`Edit: ${task.title}`}
               tip="Edit"
+              text="Edit"
               expanded={editing}
               controls={editorId}
               disabled={disabled}
@@ -650,11 +651,15 @@ function RoundCard({
             <p className="task-meta m-0">
               <span className="hud-chip">Built-in</span>
               {!status && (
-                <span className="task-meta-text task-meta-line">
-                  <span aria-hidden="true" className="task-state-dot" data-on={view.on || undefined} />
-                  {view.on ? `Runs while ${view.name} is on` : `Off: runs once ${view.name} is on`} · A brief of what
-                  changed{every.length > 0 ? `, ${every.join(" ")}` : ""}
-                </span>
+                <>
+                  <span className="task-meta-text task-state-line">
+                    <span aria-hidden="true" className="task-state-dot" data-on={view.on || undefined} />
+                    {view.on ? `Runs while ${view.name} is on` : `Off: runs once ${view.name} is on`}
+                  </span>
+                  <span className="task-meta-text task-meta-line">
+                    A brief of what changed{every.length > 0 ? `, ${every.join(" ")}` : ""}
+                  </span>
+                </>
               )}
               <RunStatus result={status} />
             </p>
@@ -675,6 +680,7 @@ function RoundCard({
               icon="pencil"
               label={`Edit: ${title}`}
               tip="Edit"
+              text="Edit"
               expanded={editing}
               controls={editorId}
               disabled={disabled}

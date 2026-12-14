@@ -648,7 +648,7 @@ function FeatureIcon({
 function LoadError({ text, onRetry }: { text: string; onRetry: () => Promise<void> }) {
   const [trying, setTrying] = useState(false);
   return (
-    <div role="alert" className="load-error">
+    <div role="alert" className="load-error hud-frame">
       <Icon name="warning" className="mt-0.5 h-5 w-5 text-danger" />
       <div className="flex min-w-0 flex-1 flex-col items-start gap-3">
         <p className="m-0 break-words">{text}</p>

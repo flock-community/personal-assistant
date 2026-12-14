@@ -226,7 +226,7 @@ describe("the tasks of Scheduled tasks", () => {
     expect(html).toContain('title="Why: the model could not be reached"');
     expect(html).toContain("Latest developments");
     expect(html).not.toContain("tasks-footnote");
-    expect(html).toContain("Runs while Scheduled tasks is on · A brief of what");
+    expect(html).toMatch(/task-state-line">.*Runs while Scheduled tasks is on<\/span><span class="task-meta-text task-meta-line">A brief of what/);
     expect(html).not.toContain("Always on");
     expect(html).toContain('title="Waits until you are idle"');
     expect(html).not.toContain("Skip weekends.</span></button>");
