@@ -211,25 +211,31 @@ describe("the tasks of Scheduled tasks", () => {
     ]);
   });
 
-  it("draw one card per task, with its switch and actions, and the run note as their tooltip", () => {
+  it("draw one card per task: its switch beside the title, its prompt as text, and its own labelled buttons", () => {
     const html = renderToStaticMarkup(<ScheduledTasks view={rounds()} disabled={false} onSave={never} onAction={never} />);
 
     expect(html).toContain("Your tasks <span class=\"tasks-count\">(2)</span>");
     expect(html).toContain('role="switch" aria-label="Every morning, list the three things on my calendar today."');
     expect(html).toContain('aria-label="Run now: Every morning, list the three things on my calendar today." title="Run now: at once, also outside its time or in the quiet hours. It still gives way to a reply."');
-    expect(html).not.toContain('aria-label="Delete: School mail"');
+    expect(html).toMatch(/aria-label="Delete: School mail" title="Delete this task and its runs" class="hud-button sched-action hud-button-danger sched-action-delete"/);
     expect(html).not.toContain('aria-label="Delete: One thing off the list"');
+    expect(html).toMatch(/class="task-switch-word" data-on="true">On<\/span><input type="checkbox" role="switch" aria-label="School mail"/);
+    expect(html).toMatch(/class="task-switch-word">Off<\/span><input type="checkbox" role="switch" aria-label="One thing off the list"/);
+    expect(html).toContain('<span class="task-prompt-text">Skip weekends.</span>');
+    expect(html).toContain('<span class="task-prompt-text">As a private, personal assistant, pick one thing.</span>');
+    expect(html).toContain('<p class="task-why m-0">Why: the model could not be reached</p>');
+    expect(html).not.toContain("hud-button-quiet");
     expect(html).toContain("Last run failed");
     expect(html).toContain("Reads Gmail");
-    expect(html).toContain('title="School mail"><span>School mail</span></button>');
-    expect(html).toContain('class="task-subtitle m-0">When the school mails, tell me.</p>');
+    expect(html).toContain('class="task-title m-0" aria-label="School mail" title="School mail"><span>School mail</span></h4>');
+    expect(html).toContain('<span class="task-prompt-text">When the school mails, tell me.</span>');
     expect(html).toContain('title="Why: the model could not be reached"');
     expect(html).toContain("Latest developments");
     expect(html).not.toContain("tasks-footnote");
     expect(html).toMatch(/task-state-line">.*Runs while Scheduled tasks is on<\/span><span class="task-meta-text task-meta-line">A brief of what/);
     expect(html).not.toContain("Always on");
     expect(html).toContain('title="Waits until you are idle"');
-    expect(html).not.toContain("Skip weekends.</span></button>");
+    expect(html).not.toContain("<button type=\"button\" tabindex=\"-1\"");
     expect(html).toContain("Saves what it reads and how often it runs.");
     expect(html).not.toContain("task-result ");
   });

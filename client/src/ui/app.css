@@ -3138,43 +3138,85 @@ body {
     padding-top: 0.125rem;
   }
 
-  .task-title-wrap {
-    font-size: inherit;
-  }
-
-  /* Two lines at most, broken between words. */
+  /* Two lines at most, broken between words. A heading, not a control: the buttons are in the card's foot. */
   .task-title {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     overflow: hidden;
-    padding: 0;
-    text-align: left;
-    font: inherit;
-    font-size: 0.875rem;
+    font-size: 0.9375rem;
     font-weight: 600;
     line-height: 1.4;
     color: var(--color-ink);
     overflow-wrap: break-word;
-    background: transparent;
-    border: 0;
-    cursor: pointer;
   }
 
-  @media (hover: hover) {
-    .task-title:hover {
-      color: var(--color-accent-strong);
-    }
+  /* What the task does, as text to read: a rule and a label, no field edge, so it is not taken for an input. */
+  .task-prompt {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    margin: 0.625rem 0 0 3rem;
+    padding: 0.375rem 0 0.375rem 0.75rem;
+    border-left: 2px solid var(--color-line);
   }
 
-  /* Under a name, the start of what the task does: one muted line. */
-  .task-subtitle {
+  .task-prompt-label {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  .task-prompt-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
     overflow: hidden;
     font-size: 0.8125rem;
-    line-height: 1.4;
-    color: var(--color-muted);
-    white-space: nowrap;
-    text-overflow: ellipsis;
+    line-height: 1.5;
+    color: var(--color-ink);
+    white-space: pre-line;
+    overflow-wrap: break-word;
+  }
+
+  /* The task's own actions, under it: Run now and Edit at the start, Delete apart at the end. */
+  .task-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0.75rem 0 0 3rem;
+  }
+
+  .hud-button.sched-action {
+    --cut: 5px;
+    gap: 0.375rem;
+    min-height: 2.25rem;
+    padding: 0 0.75rem;
+    font-size: 0.8125rem;
+  }
+
+  .sched-action > svg {
+    width: 0.875rem;
+    height: 0.875rem;
+  }
+
+  .sched-action > .indicator-ring {
+    width: 14px;
+    height: 14px;
+  }
+
+  .sched-action-delete {
+    margin-left: auto;
+  }
+
+  .hud-button.sched-action[aria-expanded="true"] {
+    --edge: var(--color-accent);
+    color: var(--color-accent-strong);
+    border-color: var(--color-accent);
+    background: color-mix(in oklab, var(--color-accent) 16%, transparent);
   }
 
   .task-name-input {
@@ -3199,6 +3241,15 @@ body {
 
   .task-chip-failed {
     color: var(--color-danger);
+    border-color: color-mix(in oklab, var(--color-danger) 60%, transparent);
+    background: color-mix(in oklab, var(--color-danger) 10%, transparent);
+  }
+
+  .task-why {
+    margin-top: 0.125rem;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    color: var(--color-danger);
   }
 
   .task-chip-info {
@@ -3206,43 +3257,6 @@ body {
     border-color: color-mix(in oklab, var(--color-accent) 55%, transparent);
   }
 
-  .task-actions {
-    display: flex;
-    flex: none;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.125rem;
-  }
-
-  .task-action {
-    --cut: 4px;
-    min-width: 2.25rem;
-    min-height: 2.25rem;
-    padding: 0;
-  }
-
-  .task-action-danger {
-    color: var(--color-danger);
-  }
-
-  .task-action-text {
-    display: none;
-  }
-
-  /* Delete is in a task's editor, at the far end of its foot, away from Save: a slip on the row cannot reach it. */
-  .task-delete {
-    margin-left: auto;
-    color: var(--color-danger);
-  }
-
-  @media (hover: hover) {
-    .task-delete:enabled:hover {
-      --edge: color-mix(in oklab, var(--color-danger) 60%, transparent);
-      color: var(--color-danger);
-      border-color: color-mix(in oklab, var(--color-danger) 60%, transparent);
-      background: color-mix(in oklab, var(--color-danger) 10%, transparent);
-    }
-  }
 
   /* Latest developments follows the Feature's switch: filled in the accent while it runs, hollow while it is off. */
   .task-meta .task-state-line {
@@ -3262,13 +3276,6 @@ body {
     gap: 0.25rem;
   }
 
-  /* On a phone the empty slot of a task without a switch gives its width to the description. */
-  @media (max-width: 480px) {
-    .task-switch.task-switch-empty {
-      display: none;
-    }
-  }
-
   .task-state-dot {
     display: inline-block;
     width: 7px;
@@ -3285,63 +3292,39 @@ body {
   }
 
 
-  @media (min-width: 1200px), (max-width: 480px) {
-    .hud-button.task-action-labelled {
-      display: inline-flex;
-      gap: 0.375rem;
-      align-items: center;
-      width: auto;
-      padding: 0 0.625rem;
-    }
-
-    .task-action-labelled .task-action-text {
-      display: inline;
-      font-size: 0.75rem;
-    }
-  }
-
-  .task-action > .indicator-ring {
-    width: 14px;
-    height: 14px;
-  }
-
+  /* The switch says its state in a word beside it, so On and Off read without knowing the track's colours. */
   .task-switch {
-    display: flex;
+    display: inline-flex;
     flex: none;
+    gap: 0.5rem;
     align-items: center;
-    justify-content: flex-end;
-    width: 2.75rem;
     min-height: 2.25rem;
+    cursor: pointer;
   }
 
-  /* On a phone the actions take a row of their own under the title, at a finger's size. */
+  .task-switch-word {
+    min-width: 1.5rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-align: right;
+    color: var(--color-muted);
+  }
+
+  .task-switch-word[data-on] {
+    color: var(--color-accent);
+  }
+
+  /* At a finger's size where a finger taps. */
   @media (max-width: 480px), (pointer: coarse) {
-    .task-action {
-      min-width: 2.75rem;
+    .hud-button.sched-action {
       min-height: 2.75rem;
     }
   }
 
   @media (max-width: 480px) {
-    .task-card {
-      padding-bottom: 0.25rem;
-    }
-
-    .task-card-head {
-      flex-wrap: wrap;
-      row-gap: 0;
-    }
-
-    .task-actions {
-      order: 3;
-      flex-basis: 100%;
-      justify-content: flex-start;
-      margin-left: -0.625rem;
-      gap: 0.25rem;
-    }
-
-    .task-switch {
-      order: 2;
+    .task-prompt,
+    .task-foot {
+      margin-left: 0;
     }
 
     /* The schedule takes a line of its own under the chips. */
@@ -3895,6 +3878,10 @@ body {
     .task-action:enabled:hover {
       color: var(--color-accent);
     }
+  }
+
+  .task-action-danger {
+    color: var(--color-danger);
   }
 
   .task-action-danger:focus-visible {
