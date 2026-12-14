@@ -175,6 +175,8 @@ describe("the tasks of Scheduled tasks", () => {
     expect(html).toMatch(/task-status" data-on="true"[^>]*>.*Always on<\/span>/);
     expect(html).toContain('title="Waits until you are idle"');
     expect(html).not.toContain("Skip weekends.</button>");
+    expect(html).toContain("Saves what it reads and how often it runs.");
+    expect(html).not.toContain("task-result ");
   });
 
   it("invite the first task when the user has none", () => {

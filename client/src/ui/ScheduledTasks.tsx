@@ -289,17 +289,32 @@ function IconButton({
   );
 }
 
-function ResultLine({ result }: { result?: Result }) {
+/**
+ * What a run or a switch just did, said in the meta line in place of the schedule, so the card keeps its height. A live
+ * region is only read out when it changes, so it is always there, empty while there is nothing to say.
+ */
+function RunStatus({ result }: { result?: Result }) {
   return (
-    <p role="status" className={`task-result m-0 ${result ? `task-result-${result.tone}` : ""}`}>
+    <span role="status" className={result ? `task-meta-text task-run-status task-result-${result.tone}` : undefined}>
       {result && (
         <>
-          <Icon name={result.tone === "danger" ? "warning" : result.tone === "ok" ? "check" : "clock"} className="mt-0.5 h-3.5 w-3.5" />
-          <span>{result.text}</span>
+          <Icon name={result.tone === "danger" ? "warning" : result.tone === "ok" ? "check" : "clock"} className="h-3 w-3" />
+          {result.text}
         </>
       )}
-    </p>
+    </span>
   );
+}
+
+/** A result that is not a failure gives the line back to the schedule after a while; a failure stays until the next try. */
+function useFadingResult(): [Result | undefined, (result: Result | undefined) => void] {
+  const [result, setResult] = useState<Result | undefined>(undefined);
+  useEffect(() => {
+    if (!result || result.tone === "danger") return;
+    const timer = setTimeout(() => setResult(undefined), 8000);
+    return () => clearTimeout(timer);
+  }, [result]);
+  return [result, setResult];
 }
 
 function TaskCard({
@@ -327,7 +342,7 @@ function TaskCard({
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
   const [switching, setSwitching] = useState<boolean | undefined>(undefined);
-  const [result, setResult] = useState<Result | undefined>(undefined);
+  const [result, setResult] = useFadingResult();
   const field = useRef<HTMLTextAreaElement>(null);
   const edit = useRef<HTMLButtonElement>(null);
   const titleId = useId();
@@ -385,6 +400,7 @@ function TaskCard({
 
   const on = switching ?? task.on;
   const shown = result ?? (problem ? { tone: "danger" as const, text: problem } : undefined);
+  const status: Result | undefined = running ? { tone: "quiet", text: "Running…" } : shown;
 
   return (
     <li className="task-item">
@@ -431,7 +447,10 @@ function TaskCard({
                   When idle
                 </span>
               )}
-              <MetaText parts={[...task.meta, ...(task.lastRun && !task.failed ? [`last run: ${task.lastRun}`] : [])]} />
+              {!status && (
+                <MetaText parts={[...task.meta, ...(task.lastRun && !task.failed ? [`last run: ${task.lastRun}`] : [])]} />
+              )}
+              <RunStatus result={status} />
             </p>
           </div>
           <div className="task-actions">
@@ -483,7 +502,6 @@ function TaskCard({
             />
           </span>
         </div>
-        <ResultLine result={running ? { tone: "quiet", text: "Running…" } : shown} />
         <Collapsible open={editing}>
           <form id={editorId} onSubmit={(event) => void save(event)} noValidate className="task-editor" aria-label={`Edit: ${task.title}`}>
             <label htmlFor={promptId} className="task-field-label">
@@ -546,11 +564,12 @@ function RoundCard({
 }) {
   const [editing, setEditing] = useState(false);
   const [running, setRunning] = useState(false);
-  const [result, setResult] = useState<Result | undefined>(undefined);
+  const [result, setResult] = useFadingResult();
   const edit = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const editorId = useId();
   const title = model.title;
+  const status: Result | undefined = running ? { tone: "quiet", text: "Running…" } : result;
 
   async function run() {
     if (!model.run) return;
@@ -596,9 +615,12 @@ function RoundCard({
             </h4>
             <p className="task-meta m-0">
               <span className="hud-chip">Built-in</span>
-              <span className="task-meta-text">
-                A brief of what changed{every.length > 0 ? `, ${every.join(" ")}` : ""}
-              </span>
+              {!status && (
+                <span className="task-meta-text task-meta-line">
+                  A brief of what changed{every.length > 0 ? `, ${every.join(" ")}` : ""}
+                </span>
+              )}
+              <RunStatus result={status} />
             </p>
           </div>
           <div className="task-actions">
@@ -635,7 +657,6 @@ function RoundCard({
             </span>
           </span>
         </div>
-        <ResultLine result={running ? { tone: "quiet", text: "Running…" } : result} />
         <Collapsible open={editing}>
           <div id={editorId} className="task-editor">
             {model.brief && (
@@ -649,6 +670,7 @@ function RoundCard({
               view={view}
               fields={model.fields}
               label={`${title} settings`}
+              covers="Saves what it reads and how often it runs."
               disabled={disabled}
               onSave={onSave}
               onDone={close}
@@ -668,6 +690,7 @@ function FieldsForm({
   view,
   fields,
   label,
+  covers,
   disabled,
   onSave,
   onDone,
@@ -675,6 +698,8 @@ function FieldsForm({
   view: FeatureView;
   fields: FeatureField[];
   label: string;
+  /** Said beside Save when one Save holds more than one kind of setting. */
+  covers?: string;
   disabled: boolean;
   onSave: Save;
   onDone?: () => void;
@@ -733,6 +758,7 @@ function FieldsForm({
               <button type="button" onClick={cancel} className="hud-button">
                 Cancel
               </button>
+              {covers && <span className="text-xs text-muted">{covers}</span>}
             </>
           )}
           <span role="status" className="saved-note text-xs">
@@ -837,7 +863,6 @@ function NewTaskCard({
             id={ids.prompt}
             rows={3}
             value={prompt}
-            placeholder="Remind me to call the garage."
             onChange={(event) => setPrompt(event.target.value)}
             className="hud-input task-textarea"
             {...invalidProps("task.prompt")}
