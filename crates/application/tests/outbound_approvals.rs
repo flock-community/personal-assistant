@@ -146,7 +146,8 @@ async fn a_call_without_an_approval_never_reaches_the_connector_the_stream_carri
             "delete_task",
             "edit_project",
             "archive_project",
-            "delete_project"
+            "delete_project",
+            "calendar_events",
         ]
     );
 }
@@ -318,7 +319,8 @@ async fn without_a_connector_the_model_is_offered_only_the_rename_tool() {
             "delete_task",
             "edit_project",
             "archive_project",
-            "delete_project"
+            "delete_project",
+            "calendar_events",
         ]
     );
 }
