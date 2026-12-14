@@ -5,5 +5,5 @@ The assistant runs tasks for you in the background and posts each answer in a ne
 - **Your own tasks** run once, every hour, day or week, on a new mail that matches a Gmail query, or on new Latest developments. Give one a name, or it goes by the start of what it does.
 - **What a task reads**: what Latest developments reads, and Gmail only when you let that task read it.
 - **Run now** runs a task at once, also while it is off or in the quiet hours.
-- **The switch above** starts and stops every task. Nothing runs in the quiet hours.
+- **Disable** above (or the switch in the Features list) stops every task, and **Enable** starts them again. Nothing runs in the quiet hours.
 - **A reply comes first**: a task gives way as soon as you start a conversation, waits until you are idle by default, and tries again later, up to 10 times. A run missed while the laptop slept runs once you have been idle for 5 minutes.
