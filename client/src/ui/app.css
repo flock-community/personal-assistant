@@ -3308,6 +3308,15 @@ body {
     }
   }
 
+  /* The same box as a chip beside it, so the line is as tall with the status as with the schedule and its chips. */
+  .task-run-status {
+    display: inline-block;
+    padding: 1px 0;
+    border: 1px solid transparent;
+    line-height: 1.35;
+    vertical-align: 1px;
+  }
+
   .task-run-status > svg {
     display: inline;
     margin-right: 0.25rem;
