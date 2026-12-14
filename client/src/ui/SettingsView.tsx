@@ -125,7 +125,7 @@ function FieldRow({
               className={`hud-input min-w-0 flex-1 text-sm ${field.kind === "text" ? "" : "font-mono"}`}
             />
             {field.unit && (
-              <span className="font-mono text-xs text-muted">{field.unit}</span>
+              <span className="w-[7ch] shrink-0 font-mono text-xs text-muted">{field.unit}</span>
             )}
           </span>
         )}

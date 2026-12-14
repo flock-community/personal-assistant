@@ -33,8 +33,8 @@ creates a task, changes its prompt, switches it and deletes it on the Features p
 The Feature's switch starts and stops every scheduled run.
 
 **The gate.** A task runs when its time came, outside the quiet hours, when no turn runs, when the model server has
-memory, and, with "wait until you are idle" on, when the user was idle for the Round's idle minutes. A run that was due more
-than 3 minutes before the wake started counts as missed, and it waits until the user was idle for at least 5 minutes. A repeating task
+memory, and, with "wait until you are idle" on, when the user was idle for the Round's idle minutes. A run that fell due while no wake ran
+for more than 3 minutes, as while the laptop slept or the backend was down, counts as missed, and it waits until the user was idle for at least 5 minutes. A repeating task
 then moves to its next time after now: the runs it missed are caught up once. Each task has "Run now". A run now
 ignores the switch, the time, the idle wait and the quiet hours, and still gives way to a turn.
 
@@ -65,8 +65,8 @@ until the user is idle, has an empty scope and is switched off. The user can cha
 cannot be deleted. When it is missing, as after Erase Everything, the scheduler stores it again with its defaults.
 
 **Storage.** The tasks and their last 200 runs are Personal Data in the encrypted database (ADR 0030). A look of a
-mail trigger that finds no new mail is not kept as a run. A mail trigger whose last seen mail is gone from the results
-starts again from the newest. Erase Everything deletes the tasks and their runs. The Audit Export lists each task with
+mail trigger that finds no new mail is not kept as a run. A mail trigger remembers every mail its last look found, so a
+mail the user archived hides no newer one. Erase Everything deletes the tasks and their runs. The Audit Export lists each task with
 its prompt, trigger and scope, and its runs with the Session each posted in.
 
 ## Why

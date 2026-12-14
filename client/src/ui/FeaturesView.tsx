@@ -885,9 +885,9 @@ function FeatureDetail({
               />
             ) : (
               !(section && view.fields.length === 0 && view.actions.every((action) => action.place !== "SETTINGS")) &&
-              sections(view).map((heading, index) => (
+              sections(view).map((heading) => (
                 <FeatureSettings
-                  key={index}
+                  key={heading ?? ""}
                   heading={heading}
                   view={view}
                   busy={busy}
@@ -1160,7 +1160,7 @@ export function FieldRow({
             className="hud-input w-24 font-mono text-sm"
           />
           {field.unit && (
-            <span className="settings-unit font-mono text-xs text-muted">{unitText(field.unit)}</span>
+            <span className="settings-unit shrink-0 font-mono text-xs text-muted">{unitText(field.unit)}</span>
           )}
         </span>
       );

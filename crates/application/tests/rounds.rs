@@ -8,7 +8,7 @@ use pa_application::port::inbound::{
     Approvals as _, NewScheduledTask, RoundRun, Rounds as _, SendMessages, SendOutcome, Sessions as _,
 };
 use pa_application::port::outbound::{
-    BriefStore, Clock, MailAssistStore, ModelError, RoundStore, SessionRepository,
+    BriefStore, Clock, Connector as _, MailAssistStore, ModelError, RoundStore, SessionRepository,
 };
 use pa_application::service::{Ports, Services};
 use pa_application::settings::{RoundSources, Settings};
@@ -580,7 +580,7 @@ fn new_task(trigger: Trigger, at: Option<&str>, wait_for_idle: bool) -> NewSched
 
 impl Round {
     async fn add(&self, task: NewScheduledTask) -> ScheduledTask {
-        self.services.rounds.add_task(task).await.unwrap()
+        self.services.rounds.add_task(task).await.unwrap().unwrap()
     }
 
     fn runs(&self) -> Vec<TaskRun> {
@@ -674,6 +674,26 @@ async fn a_mail_trigger_remembers_the_newest_mail_and_runs_only_on_a_newer_one()
 }
 
 #[tokio::test]
+async fn a_mail_trigger_still_sees_a_new_mail_after_the_user_archived_the_ones_it_saw() {
+    let round = tasks_only();
+    round.add(new_task(Trigger::Mail("from:school".into()), None, false)).await;
+    round.wake().await;
+    let gmail = round.fakes.gmail.as_ref().unwrap();
+    gmail.call("archive_message", r#"{"message_id":"m1"}"#).await.unwrap();
+    gmail.arrive(1);
+    round.fakes.model.round_reply(brief("The school wrote about Friday."));
+
+    round.clock.advance(16);
+    round.wake().await;
+
+    assert_eq!(round.runs()[0].outcome, RoundOutcome::Briefed);
+    let prompt = &round.prompts()[0];
+    assert!(prompt.contains("New mails for the Gmail query \"from:school\":"));
+    assert!(!prompt.contains("The newest mails in the inbox"));
+    assert_eq!(prompt.matches("See you at 14:00").count(), 1, "only the new mail");
+}
+
+#[tokio::test]
 async fn a_missed_run_waits_until_the_user_was_idle_for_five_minutes() {
     let round = tasks_only();
     round.add(new_task(Trigger::Once, Some("2026-11-15 11:00"), false)).await;
@@ -684,9 +704,46 @@ async fn a_missed_run_waits_until_the_user_was_idle_for_five_minutes() {
     round.wake().await;
     assert!(round.runs().is_empty(), "the run was missed, and the user just wrote");
 
-    round.clock.advance(5);
+    for _ in 0..4 {
+        round.clock.advance(1);
+        round.wake().await;
+    }
+    assert!(round.runs().is_empty(), "a wake each minute, and the user wrote four minutes ago");
+    round.clock.advance(1);
     round.wake().await;
     assert_eq!(round.runs().len(), 1);
+}
+
+#[tokio::test]
+async fn a_run_the_quiet_hours_held_back_was_not_missed_and_does_not_wait_for_the_user_to_be_idle() {
+    let mut settings = on();
+    settings.rounds.sources = RoundSources { vault: false, note_tasks: false, calendar: false, mail: false };
+    settings.rounds.quiet_start = 10;
+    settings.rounds.quiet_end = 12;
+    let round = Round::with(fakes(), settings);
+    round.add(new_task(Trigger::Once, Some("2026-11-15 11:30"), false)).await;
+    round.fakes.model.round_reply(brief("Call the garage today."));
+    for _ in 0..59 {
+        round.clock.advance(1);
+        round.wake().await;
+    }
+    assert!(round.runs().is_empty(), "quiet until 12:00 in Athens");
+
+    let session = round.send(None, "hi").await;
+    round.services.replies.idle(&session).await;
+    round.clock.advance(1);
+    round.wake().await;
+    assert_eq!(round.runs().len(), 1);
+}
+
+#[tokio::test]
+async fn a_one_off_whose_time_has_passed_is_not_stored() {
+    let round = tasks_only();
+
+    let added = round.services.rounds.add_task(new_task(Trigger::Once, Some("2026-11-15 10:59"), true)).await;
+
+    assert_eq!(added.unwrap(), None, "09:00 UTC is 11:00 in Athens");
+    assert_eq!(round.services.rounds.tasks().await.unwrap().len(), 1, "only the built-in task");
 }
 
 #[tokio::test]

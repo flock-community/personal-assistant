@@ -244,7 +244,8 @@ pub trait SessionRepository: Send + Sync {
     ) -> Result<(), StoreError>;
 
     /// Blanks, as `erase_exchange_content` does, the exchanges of every Session opened before `opened_before` that
-    /// holds no Message from the user (ADR 0058). Returns how many it blanked.
+    /// holds no Message from the user (ADR 0058). Returns how many it blanked. The exchange of a Session with a title,
+    /// one a Scheduled Task posted in, stays Connector content: its Message was written from it (ADR 0079).
     fn blank_unused_exchanges(&self, opened_before: DateTime<Utc>) -> Result<usize, StoreError>;
 
     /// The replies whose Extraction has not run, in the order they were appended.
