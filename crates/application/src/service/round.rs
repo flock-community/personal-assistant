@@ -51,7 +51,7 @@ struct Read {
     mails: Vec<RoundMail>,
 }
 
-/// The scheduler (ADR 0079). Its built-in task is the Round (ADR 0040): a background pass, outside any Session, over
+/// The scheduler (ADR 0080). Its built-in task is the Round (ADR 0040): a background pass, outside any Session, over
 /// the user's notes, Tasks, calendar and, when switched on, inbox, which keeps the Latest developments up to date. The
 /// user's own Scheduled Tasks run under the same gate and give way to a turn the same way; each posts a Message in a
 /// new Session. No run offers the model a tool, so none asks for an Approval and none acts.

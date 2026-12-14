@@ -59,7 +59,7 @@ pub struct AuditRecords<'a> {
     pub inbox_mails: &'a [InboxRunMail],
     /// The Latest developments that Rounds wrote and that are still kept (ADR 0040).
     pub briefs: &'a [RoundBrief],
-    /// The Scheduled Tasks the user wrote and their kept runs (ADR 0079).
+    /// The Scheduled Tasks the user wrote and their kept runs (ADR 0080).
     pub tasks: &'a [ScheduledTask],
     pub task_runs: &'a [TaskRun],
     /// Where the user is: a day's focus is the check-in of that day in the user's zone.

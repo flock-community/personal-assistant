@@ -1,4 +1,4 @@
-//! Scheduled tasks as a Feature (ADR 0040, ADR 0069, ADR 0079): the built-in Round, which writes the assistant a brief
+//! Scheduled tasks as a Feature (ADR 0040, ADR 0069, ADR 0080): the built-in Round, which writes the assistant a brief
 //! while the user is idle, and the tasks the user writes. The switch and the Round's settings are Harness Settings;
 //! this adds when the last Round ran, its brief, "Run now", and the user's tasks: a form for a new one, a line for
 //! each with its last run, and "Run now" and Delete for each.

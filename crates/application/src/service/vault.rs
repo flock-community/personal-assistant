@@ -91,6 +91,21 @@ impl VaultService {
         self.folder.read(&vault, note).ok().map(|read| read.text)
     }
 
+    /// The path of the newest note whose file name (the last part of the path, without its extension) holds `title`
+    /// as whole words, ignoring case (ADR 0079). A folder name or a part of a word does not match, and neither does a
+    /// note that holds the words only in its text. None when no Vault is in use or the search fails; the failure is
+    /// logged without the title.
+    pub fn note_named(&self, title: &str) -> Option<String> {
+        let vault = self.in_use()?;
+        match self.folder.search(&vault, title, SEARCHED_NOTES) {
+            Ok(notes) => notes.into_iter().map(|n| n.path).find(|path| file_name_holds(path, title)),
+            Err(_) => {
+                tracing::warn!("a note for the mail inbox run summary could not be searched");
+                None
+            }
+        }
+    }
+
     /// Erase Everything with the Vault notes (ADR 0041): deletes each note the `write` Disclosures say the assistant
     /// wrote, while its text is still what it wrote. A note the user changed, or one that cannot be removed, stays.
     /// Runs before the Disclosures are erased: they are the only record of which notes the assistant wrote.
@@ -592,4 +607,19 @@ impl NoteTaskSource for VaultTasks {
         tasks.truncate(limit);
         tasks
     }
+}
+
+/// How many search results `note_named` looks through for a file name that holds the title.
+const SEARCHED_NOTES: usize = 20;
+
+/// Whether the file name of `path`, without its extension, holds `title` as whole words, ignoring case.
+fn file_name_holds(path: &str, title: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_lowercase();
+    let title = title.trim().to_lowercase();
+    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    !title.is_empty()
+        && stem.match_indices(&title).any(|(at, found)| {
+            !word(stem[..at].chars().next_back()) && !word(stem[at + found.len()..].chars().next())
+        })
 }

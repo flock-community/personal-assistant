@@ -1,4 +1,4 @@
--- Scheduled Tasks (ADR 0079): the tasks the user wrote and their runs. Personal Data. query is the Gmail query of a
+-- Scheduled Tasks (ADR 0080): the tasks the user wrote and their runs. Personal Data. query is the Gmail query of a
 -- mail trigger; scope holds the Connectors outside the Custody Boundary the task may read, separated by spaces.
 CREATE TABLE scheduled_tasks (
     id            TEXT PRIMARY KEY,

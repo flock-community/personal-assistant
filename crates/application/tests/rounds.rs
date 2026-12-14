@@ -562,7 +562,7 @@ async fn a_turn_sent_while_erase_everything_waits_for_a_round_still_makes_the_ro
     );
 }
 
-/// Rounds on with no source of their own, so a wake runs only the Scheduled Tasks (ADR 0079).
+/// Rounds on with no source of their own, so a wake runs only the Scheduled Tasks (ADR 0080).
 fn tasks_only() -> Round {
     let mut settings = on();
     settings.rounds.sources = RoundSources { vault: false, note_tasks: false, calendar: false, mail: false };

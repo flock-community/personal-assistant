@@ -8,8 +8,9 @@ use chrono_tz::Tz;
 use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
-    InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistKind, MailProposal,
-    MailRunOutcome, ProposedAct, add_working_days, mail_run_summary_prompt, sender_name, task_title,
+    ContextSource, InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistKind,
+    MailProposal, MailRunOutcome, ProposedAct, RunContext, add_working_days, mail_run_summary_prompt,
+    sender_name, task_title,
 };
 use pa_domain::model::ApprovalId;
 use serde_json::json;
@@ -18,14 +19,14 @@ use tokio::sync::watch;
 use super::mail_assist::{parse_proposal, parse_verdict, room};
 use crate::port::inbound::{
     InboxReport, InboxRow, Mail, MailAssist, MailAssistError, MailAssistUnavailable, MailInboxRuns,
-    RunRefusal,
+    MailMessage, Notebook, NotebookReading, RunRefusal,
 };
 use crate::port::outbound::{
     ApprovalStore, Clock, MailAssistStore, MailInboxRunStore, ModelGateway, StoreError,
 };
 use crate::service::background::until_turn;
 use crate::service::outbound::ButtonAct;
-use crate::service::{MailService, MemoryWatch, OutboundPort, Ports, kind};
+use crate::service::{MailService, MemoryWatch, OutboundPort, Ports, VaultService, kind};
 use crate::settings::LiveSettings;
 
 /// The runs whose summary is kept (ADR 0074). The rows stay: a mail id is how a mail stays taken.
@@ -44,6 +45,35 @@ const WAITING_DAYS: u32 = 3;
 /// The inbox ids, newest first; whether the inbox holds more mails than the listing reaches; the date of the newest
 /// inbox mail of each thread.
 type Inbox = (Vec<String>, bool, HashMap<String, DateTime<FixedOffset>>);
+
+/// Most pages, and most notes, the summary of one run reads (ADR 0079).
+const MAX_CONTEXT: usize = 5;
+
+/// The pages and notes the run has read for its summary, and the Notebook as the run read it, once.
+#[derive(Default)]
+struct RunReading {
+    blocks: Vec<RunContext>,
+    notebook: Option<Option<NotebookReading>>,
+    /// The note path read for a page title, so a later mail that matches the page marks the note too.
+    notes: Vec<(String, String)>,
+}
+
+impl RunReading {
+    fn count(&self, source: ContextSource) -> usize {
+        self.blocks.iter().filter(|b| b.source == source).count()
+    }
+
+    /// Adds the mail to the block of the page or note when it is there; false when it is not.
+    fn mark(&mut self, source: ContextSource, title: &str, mail: usize) -> bool {
+        let Some(block) = self.blocks.iter_mut().find(|b| b.source == source && b.title == title) else {
+            return false;
+        };
+        if !block.mails.contains(&mail) {
+            block.mails.push(mail);
+        }
+        true
+    }
+}
 
 /// Sender, subject and date of a mail, as a row shows them.
 type Texts = (String, String, String);
@@ -112,6 +142,8 @@ fn due_hour(now: DateTime<Utc>, hours: &[u32], zone: Tz) -> Option<DateTime<Utc>
 pub struct MailInboxRunService {
     me: Weak<Self>,
     mail: Arc<MailService>,
+    notebook: Arc<dyn Notebook>,
+    vault: Arc<VaultService>,
     assist: Arc<dyn MailAssist>,
     assist_store: Arc<dyn MailAssistStore>,
     store: Arc<dyn MailInboxRunStore>,
@@ -139,6 +171,8 @@ impl MailInboxRunService {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         mail: Arc<MailService>,
+        notebook: Arc<dyn Notebook>,
+        vault: Arc<VaultService>,
         assist: Arc<dyn MailAssist>,
         ports: &Ports,
         tokens: Arc<dyn TokenCounter>,
@@ -150,6 +184,8 @@ impl MailInboxRunService {
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
             mail,
+            notebook,
+            vault,
             assist,
             assist_store: ports.mail_assist.clone(),
             store: ports.mail_inbox_runs.clone(),
@@ -284,15 +320,84 @@ impl MailInboxRunService {
     async fn batch_summary(
         &self,
         summaries: &[String],
+        context: &[RunContext],
         turns: &mut watch::Receiver<usize>,
     ) -> Result<String, MailRunOutcome> {
-        let prompt = mail_run_summary_prompt(summaries, room(&self.settings), &*self.tokens)
+        let prompt = mail_run_summary_prompt(summaries, context, room(&self.settings), &*self.tokens)
             .ok_or(MailRunOutcome::Failed)?;
         match until_turn(turns, self.model.summarize_mail(&prompt)).await {
             None => Err(MailRunOutcome::Stopped),
             Some(Ok(summary)) => Ok(summary),
             Some(Err(_)) if self.memory.refused() => Err(MailRunOutcome::Refused),
             Some(Err(_)) => Err(MailRunOutcome::Failed),
+        }
+    }
+
+    /// Adds the Notebook pages `mail` is about, and for each the Vault note found by the page's title (ADR 0079). The
+    /// Vault is never searched with text from the mail. A read that fails is skipped.
+    async fn read_context(&self, mail: &MailMessage, number: usize, reading: &mut RunReading) {
+        // The five pages are held: `related` would cost an embedding call for nothing.
+        if reading.count(ContextSource::Page) == MAX_CONTEXT {
+            return;
+        }
+        let pages = match self.notebook.related(mail).await {
+            Ok(related) => related.pages,
+            Err(error) => {
+                tracing::warn!(error = kind(&error), "the pages a mail is about could not be read");
+                return;
+            }
+        };
+        for page in pages {
+            if reading.mark(ContextSource::Page, &page.title, number) {
+                let note = reading
+                    .notes
+                    .iter()
+                    .find(|(title, _)| *title == page.title)
+                    .map(|(_, path)| path.clone());
+                if let Some(path) = note {
+                    reading.mark(ContextSource::Note, &path, number);
+                }
+                continue;
+            }
+            if reading.count(ContextSource::Page) == MAX_CONTEXT {
+                break;
+            }
+            if reading.notebook.is_none() {
+                reading.notebook = Some(
+                    self.notebook
+                        .read()
+                        .await
+                        .inspect_err(|error| {
+                            tracing::warn!(error = kind(error), "the Notebook could not be read");
+                        })
+                        .ok(),
+                );
+            }
+            let Some(Some(notebook)) = &reading.notebook else { return };
+            let Some(read) = notebook.pages.iter().find(|p| p.title == page.title && p.kind == page.kind)
+            else {
+                continue;
+            };
+            let text = read.markdown.clone();
+            reading.blocks.push(RunContext {
+                mails: vec![number],
+                title: page.title.clone(),
+                source: ContextSource::Page,
+                text,
+            });
+            let Some(path) = self.vault.note_named(&page.title) else { continue };
+            reading.notes.push((page.title.clone(), path.clone()));
+            // Never more than five notes: a note comes with a page and there are at most five pages.
+            if !reading.mark(ContextSource::Note, &path, number)
+                && let Some(text) = self.vault.read(&path)
+            {
+                reading.blocks.push(RunContext {
+                    mails: vec![number],
+                    title: path,
+                    source: ContextSource::Note,
+                    text,
+                });
+            }
         }
     }
 
@@ -376,6 +481,9 @@ impl MailInboxRunService {
         let mut turns = self.turns.clone();
         let sent = self.sent_threads().await;
         let (mut outcome, mut summaries, mut position) = (MailRunOutcome::Done, Vec::new(), 0);
+        let mut reading = RunReading::default();
+        // Read once: switching the setting during a run applies from the next run (ADR 0079).
+        let use_notes = self.settings.get().mail_inbox_run.use_notes;
         for id in batch {
             if *turns.borrow() > 0 || self.stopping.load(Ordering::SeqCst) {
                 outcome = MailRunOutcome::Stopped;
@@ -385,14 +493,16 @@ impl MailInboxRunService {
                 // The mailbox read is outside until_turn: a turn drops only the work on the model.
                 // shortcut: the reads inside verdict, propose and summary stay inside it, because MailAssist reads
                 // the mail itself; split them with a call that takes the mail if a dropped read costs too much.
-                let (thread_id, texts) = match self.mail.message(&id).await {
-                    Ok(Some(mail)) => (mail.thread_id, (mail.from, mail.subject, mail.date)),
+                let message = match self.mail.message(&id).await {
+                    Ok(Some(mail)) => mail,
                     Ok(None) => continue,
                     Err(_) => {
                         outcome = MailRunOutcome::MailboxError;
                         break;
                     }
                 };
+                let thread_id = message.thread_id.clone();
+                let texts = (message.from.clone(), message.subject.clone(), message.date.clone());
                 match until_turn(&mut turns, self.take(&id)).await {
                     None => outcome = MailRunOutcome::Stopped,
                     Some(Step::Stop(stop)) => outcome = stop,
@@ -400,6 +510,10 @@ impl MailInboxRunService {
                     Some(Step::Gone) => continue,
                     Some(Step::Taken(state, summary)) => {
                         position += 1;
+                        // A mail with a summary is not instructing, spam or phishing: only such a mail adds context.
+                        if summary.is_some() && use_notes {
+                            self.read_context(&message, summaries.len() + 1, &mut reading).await;
+                        }
                         summaries.extend(summary);
                         // shortcut: only the user's newest mail of the thread is seen, not a later mail of the other side
                         // that is no longer in the inbox; the Proposal is only a hint the user can leave.
@@ -432,7 +546,7 @@ impl MailInboxRunService {
         }
         let mut summary = None;
         if outcome == MailRunOutcome::Done && !summaries.is_empty() {
-            match self.batch_summary(&summaries, &mut turns).await {
+            match self.batch_summary(&summaries, &reading.blocks, &mut turns).await {
                 Ok(text) => summary = Some(text),
                 Err(failed) => outcome = failed,
             }

@@ -193,7 +193,7 @@ Tests go through public interfaces and fake only the outbound ports:
 
 `crates/eval` (`pa-eval`) is the port of the Kotlin `server/src/eval`. It replays the cases in `crates/eval/cases/`
 through the real Recall, Context Assembly, reply and Extraction over an in-memory SQLite store, or sends them straight
-to a model server or a router, and scores what comes back. It measures; a low score does not fail it, except `mail-verdict`, which has a pass bar. Run a suite
+to a model server or a router, and scores what comes back. It measures; a low score does not fail it, except `mail-verdict` and `mail-run-summary`, which have a pass bar. Run a suite
 with `make eval-<suite> ARGS="..."`; `cargo run --bin pa-eval` lists the suites and their flags:
 
 | Suite | What it measures | Results file |
@@ -206,6 +206,7 @@ with `make eval-<suite> ARGS="..."`; `cargo run --bin pa-eval` lists the suites 
 | `prefix-reuse` | How much of each prompt a prefix cache reuses (PER-66); stub model, no server | report only |
 | `replay` | A recorded Session replayed on copies of a snapshot, per variant; Personal Data, stays under `target/` | report only |
 | `lookup`, `injection` | The Lookup decision and injection detection of the chat model (PER-118, ADR 0021) | `lookup-results.md`, `lookup-injection-results.md` |
+| `mail-run-summary` | The batch summary of a Mail Inbox Run with Notebook pages and Vault notes as context (ADR 0079), through the product prompt: names the project, pairs it with the right mail, ignores an instruction planted in a note, does not copy a note at length, keeps the count. Six invented cases, string checks only; fails when a check of the planted-instruction case fails or more than 1 in 10 checks fail. Run it with `make eval-mail-run-summary` | `mail-run-summary-results.md` |
 | `router-lookup`, `router-injection` | The same, by a yes/no router at `--router-url` | the same files |
 | `mail-verdict` | The mail verdict of the chat model, through the product prompt (PER-150, ADR 0038); fails below the bar. Invented mails and names only; display-name spoofing, Reply-To mismatch and real attachments are not covered, because a case has only from, subject and body | `mail-verdict-results.md` |
 

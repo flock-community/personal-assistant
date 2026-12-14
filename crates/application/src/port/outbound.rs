@@ -245,7 +245,7 @@ pub trait SessionRepository: Send + Sync {
 
     /// Blanks, as `erase_exchange_content` does, the exchanges of every Session opened before `opened_before` that
     /// holds no Message from the user (ADR 0058). Returns how many it blanked. The exchange of a Session with a title,
-    /// one a Scheduled Task posted in, stays Connector content: its Message was written from it (ADR 0079).
+    /// one a Scheduled Task posted in, stays Connector content: its Message was written from it (ADR 0080).
     fn blank_unused_exchanges(&self, opened_before: DateTime<Utc>) -> Result<usize, StoreError>;
 
     /// The replies whose Extraction has not run, in the order they were appended.
@@ -794,6 +794,10 @@ pub trait MailInboxRunStore: Send + Sync {
     /// Deletes the summary of every run but the newest `keep`. A row stays: its mail id is how the mail stays taken.
     fn trim_runs(&self, keep: usize) -> Result<(), StoreError>;
 
+    /// Deletes the summary of every run (ADR 0079): it may hold text of a Notebook page, which is written from Facts
+    /// that Erase takes away. The rows and their Proposals stay.
+    fn clear_summaries(&self) -> Result<(), StoreError>;
+
     /// Sets what the user did with the mail's row. With None it clears the mark only when it is `Archived` or
     /// `Applied`: Undo after Archive, and Undo all. Returns whether the mail is in a run.
     fn close(
@@ -814,7 +818,7 @@ pub trait MailInboxRunStore: Send + Sync {
 }
 
 /// The Rounds that ran and the Watermark of each source (ADR 0040), and the Scheduled Tasks the user wrote with
-/// their runs (ADR 0079).
+/// their runs (ADR 0080).
 pub trait RoundStore: Send + Sync {
     /// Stores the Round and keeps only the newest `keep`.
     fn record(&self, round: &Round, keep: usize) -> Result<(), StoreError>;

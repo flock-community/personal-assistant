@@ -2,7 +2,7 @@
 
 Amended by ADR 0049: a Sync may act in the background; a Round still never acts.
 Amended by ADR 0069: Rounds are switched and set on the Features page.
-Amended by ADR 0079: the Round is the built-in Scheduled Task "Latest developments" of a scheduler that also runs the
+Amended by ADR 0080: the Round is the built-in Scheduled Task "Latest developments" of a scheduler that also runs the
 user's tasks.
 
 ## Context

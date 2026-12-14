@@ -1329,7 +1329,7 @@ pub trait Rounds: Send + Sync {
     /// to a turn.
     async fn run(&self) -> Result<RoundRun, StoreError>;
 
-    /// The Scheduled Tasks (ADR 0079): the built-in "One thing off the list", then those the user wrote, oldest first, each with its newest run and its line for the
+    /// The Scheduled Tasks (ADR 0080): the built-in "One thing off the list", then those the user wrote, oldest first, each with its newest run and its line for the
     /// Features page.
     async fn tasks(&self) -> Result<Vec<TaskStatus>, StoreError>;
 

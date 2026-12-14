@@ -410,7 +410,7 @@ const MAX_TITLE: usize = 60;
 pub const MAX_TASK_NAME: usize = 60;
 const TASK_INSTRUCTION: &str = include_str!("../prompts/task-instruction.md");
 
-/// What makes a Scheduled Task due (ADR 0079): a time, once or again each hour, day or week, a new mail that matches
+/// What makes a Scheduled Task due (ADR 0080): a time, once or again each hour, day or week, a new mail that matches
 /// a Gmail query, or new Latest developments.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trigger {
@@ -463,7 +463,7 @@ impl Trigger {
     }
 }
 
-/// A task the user wrote, which the scheduler runs as it runs a Round (ADR 0079). `scope` holds the Connectors outside
+/// A task the user wrote, which the scheduler runs as it runs a Round (ADR 0080). `scope` holds the Connectors outside
 /// the Custody Boundary it may read: the user set it when creating the task, and it is the task's standing Approval.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScheduledTask {
@@ -485,7 +485,7 @@ pub struct ScheduledTask {
     pub created_at: DateTime<Utc>,
 }
 
-/// The id of the built-in task that picks one thing off the user's list (ADR 0079).
+/// The id of the built-in task that picks one thing off the user's list (ADR 0080).
 pub const OFF_THE_LIST: ScheduledTaskId = ScheduledTaskId(Uuid::from_u128(0x0079_0001));
 const OFF_THE_LIST_PROMPT: &str = "As a private, personal assistant, your goal is to help and further the projects, \
 tasks, plans and possibly intentions of your user, according to their priority. Check the latest notes, projects, \

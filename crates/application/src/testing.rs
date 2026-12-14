@@ -93,6 +93,8 @@ struct State {
     mail_assist_run_log: Vec<MailAssistRun>,
     mail_assist_failures: Vec<MailAssistFailure>,
     failing_record_run: bool,
+    /// `PageSources::all` fails once this many calls were answered.
+    pages_fail_after: Option<usize>,
     inbox_runs: Vec<InboxRun>,
     inbox_mails: Vec<InboxRunMail>,
     inbox_acts: Vec<AppliedAct>,
@@ -138,6 +140,11 @@ impl InMemoryStore {
     /// Every request for an Approval, as stored.
     pub fn approvals(&self) -> Vec<PendingApproval> {
         self.with(|s| s.approvals.clone())
+    }
+
+    /// Makes `PageSources::all` answer `calls` more times and fail from then on, as a database that refuses the read.
+    pub fn fail_pages_after(&self, calls: usize) {
+        self.with(|s| s.pages_fail_after = Some(calls));
     }
 
     /// Makes every `record_run` fail, as a database that refuses the write.
@@ -2256,6 +2263,11 @@ impl MailInboxRunStore for InMemoryStore {
         Ok(())
     }
 
+    fn clear_summaries(&self) -> Result<(), StoreError> {
+        self.with(|s| s.inbox_runs.iter_mut().for_each(|r| r.summary = None));
+        Ok(())
+    }
+
     fn close(
         &self,
         mail_id: &str,
@@ -2587,6 +2599,17 @@ impl ModeStore for InMemoryStore {
 
 impl PageSources for InMemoryStore {
     fn all(&self) -> Result<Vec<WrittenPage>, StoreError> {
+        let refused = self.with(|s| match &mut s.pages_fail_after {
+            Some(0) => true,
+            Some(left) => {
+                *left -= 1;
+                false
+            }
+            None => false,
+        });
+        if refused {
+            return Err(StoreError("the pages cannot be read".into()));
+        }
         let mut pages = self.with(|s| s.pages.clone());
         pages.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(pages)
@@ -2652,12 +2675,18 @@ impl VaultSettingStore for InMemoryStore {
 pub struct InMemoryVault {
     folders: Mutex<HashSet<String>>,
     notes: Mutex<std::collections::BTreeMap<String, (String, DateTime<Utc>)>>,
+    searching_fails: std::sync::atomic::AtomicBool,
 }
 
 impl InMemoryVault {
     /// Makes `path` an existing folder, as the user's vault.
     pub fn folder(&self, path: &str) {
         self.folders.lock().unwrap().insert(path.into());
+    }
+
+    /// Every search fails from now on, while the folder exists.
+    pub fn fail_search(&self) {
+        self.searching_fails.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn remove_folder(&self, path: &str) {
@@ -2734,6 +2763,9 @@ impl VaultFolder for InMemoryVault {
     }
 
     fn search(&self, _: &Vault, query: &str, limit: usize) -> Result<Vec<VaultNote>, VaultError> {
+        if self.searching_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(VaultError("The search failed.".into()));
+        }
         let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
         let notes = self.notes.lock().unwrap().clone();
         Ok(self
@@ -3016,6 +3048,7 @@ pub struct FakeGmail {
     /// Inbox mails moved to another thread, and given another Date header.
     threads: Mutex<std::collections::HashMap<String, String>>,
     dates: Mutex<std::collections::HashMap<String, String>>,
+    subjects: Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl FakeGmail {
@@ -3042,6 +3075,7 @@ impl FakeGmail {
             sent: Mutex::default(),
             threads: Mutex::default(),
             dates: Mutex::default(),
+            subjects: Mutex::default(),
         }
     }
 
@@ -3062,6 +3096,11 @@ impl FakeGmail {
             .get(id)
             .cloned()
             .unwrap_or_else(|| "Tue, 22 Sep 2026 09:00:00 +0200".into())
+    }
+
+    /// The mail `id` has this subject instead of "Viewing".
+    pub fn set_subject(&self, id: &str, subject: &str) {
+        self.subjects.lock().unwrap().insert(id.into(), subject.into());
     }
 
     /// The user sent mail `id` in `thread` on `date`: it is listed by the search `in:sent`.
@@ -3255,7 +3294,7 @@ impl Connector for FakeGmail {
                     "thread_id": self.thread_of(id),
                     "from": "Anna <anna@example.com>",
                     "to": "me@example.com",
-                    "subject": "Viewing",
+                    "subject": self.subjects.lock().unwrap().get(id).map_or("Viewing", String::as_str),
                     "date": self.date_of(id),
                     "body": "See you at 14:00",
                     "authentication_results": ["mx.google.com; dmarc=pass header.from=example.com"],
@@ -3357,6 +3396,7 @@ pub struct ScriptedModel {
     verdicts: Mutex<VecDeque<Result<VerdictReply, ModelError>>>,
     proposals: Mutex<VecDeque<Result<MailProposal, ModelError>>>,
     mail_summary_hold: Mutex<Option<PageHold>>,
+    mail_summary_hold_on: Mutex<Option<(String, PageHold)>>,
     turn_hold: Mutex<Option<PageHold>>,
     round_replies: Mutex<VecDeque<Result<BriefReply, ModelError>>>,
     round_hold: Mutex<Option<PageHold>>,
@@ -3425,6 +3465,13 @@ impl ScriptedModel {
     pub fn hold_next_mail_summary(&self) -> PageHold {
         let hold = PageHold::default();
         *self.mail_summary_hold.lock().unwrap() = Some(hold.clone());
+        hold
+    }
+
+    /// The next mail model call whose user message holds `text` waits inside the call until the hold is released.
+    pub fn hold_mail_summary_containing(&self, text: &str) -> PageHold {
+        let hold = PageHold::default();
+        *self.mail_summary_hold_on.lock().unwrap() = Some((text.into(), hold.clone()));
         hold
     }
 
@@ -3567,7 +3614,13 @@ impl ModelGateway for ScriptedModel {
 
     async fn summarize_mail(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
         self.mail_prompts.lock().unwrap().push(prompt.clone());
-        let hold = self.mail_summary_hold.lock().unwrap().take();
+        let mut hold = self.mail_summary_hold.lock().unwrap().take();
+        {
+            let mut on = self.mail_summary_hold_on.lock().unwrap();
+            if on.as_ref().is_some_and(|(text, _)| prompt.mail.contains(text.as_str())) {
+                hold = on.take().map(|(_, hold)| hold);
+            }
+        }
         if let Some(hold) = hold {
             hold.started.notify_one();
             hold.released.notified().await;

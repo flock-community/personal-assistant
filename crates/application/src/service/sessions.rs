@@ -127,7 +127,7 @@ impl SessionService {
 
     /// The exchange on the opening Message of a Session the user opened with Discuss in chat (ADR 0058). A reply to
     /// the user always follows a Message of the user, so only an attached mail hangs on the first Message. A Scheduled
-    /// Task's run also stores what it read there (ADR 0079), as a search, which is no attached mail.
+    /// Task's run also stores what it read there (ADR 0080), as a search, which is no attached mail.
     fn attached_mail(&self, session: &Session) -> Result<Option<ConnectorExchange>, StoreError> {
         let Some(Message::Assistant(opening)) = session.messages.first() else { return Ok(None) };
         Ok(self

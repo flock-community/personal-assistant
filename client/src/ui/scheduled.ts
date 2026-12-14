@@ -6,7 +6,7 @@ import type {
 } from "../capture/port";
 import { applies } from "./features";
 
-/** The Feature whose Settings the client draws as a list of tasks (ADR 0079). */
+/** The Feature whose Settings the client draws as a list of tasks (ADR 0080). */
 export const SCHEDULED_TASKS = "rounds";
 
 const SWITCH = "task-on:";

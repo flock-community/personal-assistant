@@ -1,7 +1,7 @@
 # Keyword Recall matches the Dutch and the English stems of a Statement
 
 Amends ADR 0017.
-Amended by ADR 0079: the Message a Scheduled Task posts records no Extraction, so it adds no stems.
+Amended by ADR 0080: the Message a Scheduled Task posts records no Extraction, so it adds no stems.
 
 ## Context
 

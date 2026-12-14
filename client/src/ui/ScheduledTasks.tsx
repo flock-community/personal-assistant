@@ -103,7 +103,7 @@ function ranTone(code: string | undefined): Result["tone"] {
 }
 
 /**
- * The Settings of Scheduled tasks (ADR 0079): the user's tasks as a list of cards, each with its own switch, Run now,
+ * The Settings of Scheduled tasks (ADR 0080): the user's tasks as a list of cards, each with its own switch, Run now,
  * Edit and Delete; a card for a new one; the built-in tasks; and the quiet hours, each part saved on its own. It is
  * drawn from the fields and actions the backend gives for the Feature.
  */

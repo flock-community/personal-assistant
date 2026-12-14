@@ -989,3 +989,436 @@ async fn a_row_closed_as_applied_stays_applied_and_a_kept_one_reported_as_spam_o
     let undone = report(&services).await;
     assert_eq!(undone.rows.iter().find(|r| r.mail_id == "m2").unwrap().closed_as, None);
 }
+
+// ADR 0079: the summary of the run also reads the Notebook pages and Vault notes its mails are about.
+
+const VAULT: &str = "/home/me/vault";
+
+struct Reading {
+    fakes: Fakes,
+    services: Services,
+    /// How many times the embedding model was asked: `Notebook::related` asks it once per mail it matches.
+    related: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// A Notebook with the page "Anna", a Vault with the note "Projects/Anna.md" and one that only the mail's subject
+/// would find, and a mailbox of `mails` mails from anna@example.com.
+async fn reading(mails: usize, vault: bool, notebook: bool, known: bool) -> Reading {
+    reading_with(mails, vault, notebook, known, true).await
+}
+
+/// `use_notes` is the setting "Use my notes in the run summary" (ADR 0079); it is off by default.
+async fn reading_with(mails: usize, vault: bool, notebook: bool, known: bool, use_notes: bool) -> Reading {
+    use pa_application::port::inbound::{Notebook as _, Relations as _};
+    use pa_application::port::outbound::{FactStore, RelationStore, SessionRepository};
+    use pa_domain::model::{Fact, FactId, Message, Provenance, Session, Subject, UserMessage};
+
+    let at = |text: &str| text.parse().unwrap();
+    let mut fakes = Fakes::new().with_gmail_mails(mails);
+    if notebook {
+        fakes = fakes.with_folder();
+    }
+    fakes.vault.folder(VAULT);
+    fakes.vault.put("Projects/Anna.md", "Anna's contract ends in June.", "2026-09-23T09:00:00Z");
+    fakes.vault.put("Projects/Viewing.md", "Subject-only note.", "2026-09-23T09:00:00Z");
+    let related = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = related.clone();
+    fakes.model.embed_with(move |_| {
+        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        vec![1.0, 0.0]
+    });
+    let tokens: Arc<dyn TokenCounter> = Arc::new(estimate);
+    let settings = Settings {
+        vault: vault.then(|| pa_domain::vault::VaultChoice::new(VAULT, None)),
+        ..Settings::default()
+    };
+    let services = Services::new(fakes.ports(), settings, tokens).expect("valid Connectors");
+    let mut values = vec![
+        ("mail_inbox_run.enabled".to_string(), "true".to_string()),
+        ("mail_assist.enabled".into(), "true".into()),
+    ];
+    if use_notes {
+        values.push(("mail_inbox_run.use_notes".into(), "true".into()));
+    }
+    services.harness.save(&values).await.unwrap();
+    let store = fakes.store.as_ref();
+    let id = store.open(&Session::new(SessionId::mint(), at("2026-09-20T07:00:00Z"), None)).unwrap();
+    let message = UserMessage::new(MessageId::mint(), at("2026-09-20T07:01:00Z"), "About Anna");
+    store.append(&id, &[Message::User(message)]).unwrap();
+    let session = SessionRepository::find(store, &id).unwrap().unwrap();
+    let anna = store.named("Anna").unwrap();
+    FactStore::save(
+        store,
+        &Fact {
+            id: FactId::mint(),
+            statement: "Anna rows on Sundays.".into(),
+            subject: Subject::Relation(anna.id),
+            provenance: Provenance::Asserted,
+            valid_from: at("2026-09-20T07:01:00Z"),
+            valid_to: None,
+            thread_id: None,
+            message_id: session.messages[0].id(),
+            embedding: None,
+            part: None,
+            linked_to: None,
+        },
+    )
+    .unwrap();
+    services.notebook.update().await;
+    let address = if known { "anna@example.com" } else { "someone@example.com" };
+    services.relations.add_address(anna.id, address).await.unwrap();
+    related.store(0, std::sync::atomic::Ordering::SeqCst);
+    Reading { fakes, services, related }
+}
+
+fn batch_prompt(fakes: &Fakes) -> String {
+    fakes.model.mail_prompts.lock().unwrap().last().unwrap().mail.clone()
+}
+
+#[tokio::test]
+async fn a_mail_about_a_page_puts_the_page_and_the_note_found_by_its_title_in_the_batch_prompt_once() {
+    use pa_application::port::inbound::Approvals as _;
+    let Reading { fakes, services, .. } = reading(2, true, true, true).await;
+
+    run(&services).await;
+
+    let prompt = batch_prompt(&fakes);
+    assert_eq!(prompt.matches("Anna rows on Sundays.").count(), 1);
+    assert_eq!(prompt.matches("Anna's contract ends in June.").count(), 1);
+    assert!(prompt.contains("Projects/Anna.md\nAnna's contract ends in June."));
+    assert!(!prompt.contains("Subject-only note."));
+    assert_eq!(fakes.vault.get("Projects/Anna.md").as_deref(), Some("Anna's contract ends in June."));
+    assert!(DisclosureStore::all(&*fakes.store).unwrap().is_empty());
+    assert!(services.approvals.pending().await.unwrap().is_empty());
+    assert_eq!(report(&services).await.run.outcome, Some(MailRunOutcome::Done));
+}
+
+#[tokio::test]
+async fn a_mail_without_a_related_page_reads_no_note_even_when_its_subject_would_find_one() {
+    let Reading { fakes, services, .. } = reading(1, true, true, false).await;
+
+    run(&services).await;
+
+    let prompt = batch_prompt(&fakes);
+    assert!(prompt.contains("1. "));
+    assert!(!prompt.contains("Result of notebook page.") && !prompt.contains("Result of vault read."));
+    assert!(!prompt.contains("Subject-only note.") && !prompt.contains("contract ends"));
+}
+
+#[tokio::test]
+async fn an_instructing_mail_and_a_spam_mail_do_not_look_for_related_pages() {
+    for (spam, instructing) in [(false, true), (true, false)] {
+        let Reading { fakes, services, related } = reading(1, true, true, true).await;
+        fakes.model.verdict(verdict(spam, instructing));
+
+        run(&services).await;
+
+        assert_eq!(related.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_mail_with_a_verdict_and_a_summary_does_look_for_related_pages() {
+    let Reading { services, related, .. } = reading(1, true, true, true).await;
+
+    run(&services).await;
+
+    assert_eq!(related.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn with_no_notebook_and_no_vault_the_run_ends_done_with_the_prompt_of_today() {
+    let Reading { fakes, services, .. } = reading(2, false, false, true).await;
+
+    run(&services).await;
+
+    let prompt = batch_prompt(&fakes);
+    assert!(!prompt.contains("Result of notebook page.") && !prompt.contains("Result of vault read."));
+    assert_eq!(report(&services).await.run.outcome, Some(MailRunOutcome::Done));
+}
+
+#[tokio::test]
+async fn with_a_notebook_and_no_vault_the_page_is_read_and_no_note() {
+    let Reading { fakes, services, .. } = reading(1, false, true, true).await;
+
+    run(&services).await;
+
+    let prompt = batch_prompt(&fakes);
+    assert!(prompt.contains("Anna rows on Sundays.") && !prompt.contains("Result of vault read."));
+}
+
+#[tokio::test]
+async fn erasing_a_fact_clears_the_summaries_of_the_stored_runs_and_keeps_the_rows() {
+    use pa_application::port::inbound::Erase as _;
+    let Reading { fakes, services, .. } = reading(1, true, true, true).await;
+    run(&services).await;
+    assert!(fakes.store.runs().unwrap()[0].summary.is_some());
+    let fact = fakes.store.facts()[0].id;
+
+    services.erase.erase_all(&[fact]).await.unwrap();
+
+    let runs = fakes.store.runs().unwrap();
+    assert_eq!((runs.len(), runs[0].summary.clone()), (1, None));
+    assert_eq!(fakes.store.mails().unwrap().len(), 1);
+}
+
+/// A Thread page `name`, written from one Fact with `statement`.
+async fn thread_page(reading: &Reading, name: &str, statement: &str) {
+    use pa_application::port::inbound::Notebook as _;
+    use pa_application::port::outbound::{FactStore, SessionRepository, ThreadStore};
+    use pa_domain::model::{
+        Fact, FactId, Message, Provenance, Session, Subject, Thread, ThreadId, UserMessage,
+    };
+
+    let at = |text: &str| text.parse().unwrap();
+    let store = reading.fakes.store.as_ref();
+    let thread = Thread { id: ThreadId::mint(), name: name.into() };
+    ThreadStore::save(store, &thread).unwrap();
+    let id = store.open(&Session::new(SessionId::mint(), at("2026-09-20T07:00:00Z"), None)).unwrap();
+    store
+        .append(
+            &id,
+            &[Message::User(UserMessage::new(MessageId::mint(), at("2026-09-20T07:01:00Z"), "About it"))],
+        )
+        .unwrap();
+    let session = SessionRepository::find(store, &id).unwrap().unwrap();
+    FactStore::save(
+        store,
+        &Fact {
+            id: FactId::mint(),
+            statement: statement.into(),
+            subject: Subject::User,
+            provenance: Provenance::Asserted,
+            valid_from: at("2026-09-20T07:01:00Z"),
+            valid_to: None,
+            thread_id: Some(thread.id),
+            message_id: session.messages[0].id(),
+            embedding: None,
+            part: None,
+            linked_to: None,
+        },
+    )
+    .unwrap();
+    reading.services.notebook.update().await;
+}
+
+/// Summaries long enough that the context may take as much room as the pages need.
+fn long_summaries(fakes: &Fakes, mails: usize) {
+    for _ in 0..mails {
+        fakes.model.mail_summary(Ok(&"A long summary of the mail. ".repeat(40)));
+    }
+}
+
+fn count(reading: &Reading) -> usize {
+    reading.related.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[tokio::test]
+async fn a_run_reads_at_most_five_pages_and_stops_looking_for_more_once_it_holds_five() {
+    let reading = reading(3, false, true, false).await;
+    long_summaries(&reading.fakes, 3);
+    // Oldest first: m3 matches three pages, m2 three more, m1 one more.
+    for (id, word) in [("m3", "Alphaword"), ("m2", "Betaword"), ("m1", "Gammaword")] {
+        reading.fakes.gmail.as_ref().unwrap().set_subject(id, word);
+    }
+    for (name, statement) in [
+        ("T1", "Alphaword one is planned."),
+        ("T2", "Alphaword two is planned."),
+        ("T3", "Alphaword three is planned."),
+        ("T4", "Betaword four is planned."),
+        ("T5", "Betaword five is planned."),
+        ("T6", "Betaword six is planned."),
+        ("T7", "Gammaword seven is planned."),
+    ] {
+        thread_page(&reading, name, statement).await;
+    }
+
+    run(&reading.services).await;
+
+    let prompt = batch_prompt(&reading.fakes);
+    assert_eq!(prompt.matches("A page from the user's Notebook: T").count(), 5);
+    assert!(!prompt.contains("T7") && !prompt.contains(": T6"));
+    // The third mail finds no page, because five are held: no embedding call for it.
+    assert_eq!(count(&reading), 2);
+}
+
+#[tokio::test]
+async fn two_pages_that_find_the_same_note_put_it_in_the_prompt_once() {
+    let reading = reading(1, true, true, false).await;
+    long_summaries(&reading.fakes, 1);
+    reading.fakes.gmail.as_ref().unwrap().set_subject("m1", "Harbourword");
+    reading.fakes.vault.put("Projects/Harbour app plan.md", "The plan.", "2026-09-23T10:00:00Z");
+    thread_page(&reading, "Harbour", "Harbourword budget is set.").await;
+    thread_page(&reading, "Harbour app", "Harbourword launch is set.").await;
+
+    run(&reading.services).await;
+
+    let prompt = batch_prompt(&reading.fakes);
+    assert_eq!(prompt.matches("Projects/Harbour app plan.md").count(), 1);
+    assert_eq!(prompt.matches("A page from the user's Notebook:").count(), 2);
+}
+
+#[tokio::test]
+async fn a_vault_search_that_fails_leaves_the_page_and_the_run_done() {
+    let reading = reading(1, true, true, true).await;
+    reading.fakes.vault.fail_search();
+
+    run(&reading.services).await;
+
+    let prompt = batch_prompt(&reading.fakes);
+    assert!(prompt.contains("Anna rows on Sundays.") && !prompt.contains("contract ends"));
+    assert_eq!(report(&reading.services).await.run.outcome, Some(MailRunOutcome::Done));
+}
+
+#[tokio::test]
+async fn a_failing_related_leaves_the_run_done_without_context() {
+    let reading = reading(1, true, true, true).await;
+    reading.fakes.store.fail_pages_after(0);
+
+    run(&reading.services).await;
+
+    let prompt = batch_prompt(&reading.fakes);
+    assert!(!prompt.contains("Result of notebook page."));
+    assert_eq!(report(&reading.services).await.run.outcome, Some(MailRunOutcome::Done));
+}
+
+#[tokio::test]
+async fn a_failing_notebook_read_leaves_the_run_done_without_context() {
+    let reading = reading(1, true, true, true).await;
+    // `related` reads the pages once and succeeds; the read of the Notebook after it fails.
+    reading.fakes.store.fail_pages_after(1);
+
+    run(&reading.services).await;
+
+    let prompt = batch_prompt(&reading.fakes);
+    assert!(!prompt.contains("Result of notebook page."));
+    assert_eq!(report(&reading.services).await.run.outcome, Some(MailRunOutcome::Done));
+}
+
+#[tokio::test]
+async fn an_erase_of_a_fact_during_a_run_leaves_no_summary_built_from_the_erased_page() {
+    use pa_application::port::inbound::Erase as _;
+    let Reading { fakes, services, .. } = reading(1, true, true, true).await;
+    let services = Arc::new(services);
+    let batch = fakes.model.hold_mail_summary_containing("Anna rows on Sundays.");
+    services.mail_inbox_runs.run_now().await.unwrap().expect("the run started");
+    batch.started.notified().await;
+    let fact = fakes.store.facts()[0].id;
+
+    let erasing = tokio::spawn({
+        let services = services.clone();
+        async move { services.erase.erase_all(&[fact]).await }
+    });
+    // The erase waits for the run, which is held at the model with the page text in its prompt.
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    assert!(!erasing.is_finished());
+    batch.released.notify_one();
+    erasing.await.unwrap().unwrap();
+
+    wait(&services).await;
+    assert_eq!(fakes.store.runs().unwrap()[0].summary, None);
+}
+
+#[tokio::test]
+async fn a_note_matches_on_its_file_name_only_and_not_on_a_folder_or_a_part_of_a_word() {
+    let reading = reading(1, true, true, false).await;
+    reading.fakes.gmail.as_ref().unwrap().set_subject("m1", "Alword");
+    reading.fakes.vault.put("Personal/x.md", "Al was here.", "2026-09-23T10:00:00Z");
+    reading.fakes.vault.put("Journal/y.md", "Al was here too.", "2026-09-23T11:00:00Z");
+    reading.fakes.vault.put("Notes/Alphabet.md", "Al and the alphabet.", "2026-09-23T12:00:00Z");
+    thread_page(&reading, "Al", "Alword is a friend.").await;
+
+    run(&reading.services).await;
+
+    let prompt = batch_prompt(&reading.fakes);
+    assert!(prompt.contains("A page from the user's Notebook: Al"));
+    assert!(!prompt.contains("Result of vault read."));
+}
+
+#[tokio::test]
+async fn an_older_note_with_the_title_in_its_file_name_is_found_behind_a_newer_one_that_only_has_the_words() {
+    let reading = reading(1, true, true, false).await;
+    reading.fakes.gmail.as_ref().unwrap().set_subject("m1", "Harbourword");
+    reading.fakes.vault.put("Projects/Harbour app redesign.md", "The old plan.", "2026-09-01T10:00:00Z");
+    reading.fakes.vault.put("Apps/Harbour notes.md", "Newer, other notes.", "2026-09-23T10:00:00Z");
+    thread_page(&reading, "Harbour app", "Harbourword launch is set.").await;
+
+    run(&reading.services).await;
+
+    let prompt = batch_prompt(&reading.fakes);
+    assert!(prompt.contains("Projects/Harbour app redesign.md") && !prompt.contains("Newer, other notes."));
+}
+
+#[tokio::test]
+async fn the_note_of_a_page_carries_the_same_mail_numbers_as_the_page() {
+    let reading = reading(2, true, true, true).await;
+
+    run(&reading.services).await;
+
+    let prompt = batch_prompt(&reading.fakes);
+    assert!(prompt.contains("For mail 1, 2.\nA page from the user's Notebook: Anna"));
+    assert!(prompt.contains("For mail 1, 2.\nA note from the user's Vault: Projects/Anna.md"));
+}
+
+#[tokio::test]
+async fn an_erase_of_a_relation_during_a_run_waits_for_it_and_leaves_no_summary_built_from_its_page() {
+    use pa_application::port::inbound::{Erase as _, SubjectErasure};
+    use pa_application::port::outbound::RelationStore;
+    let Reading { fakes, services, .. } = reading(1, true, true, true).await;
+    let services = Arc::new(services);
+    let batch = fakes.model.hold_mail_summary_containing("Anna rows on Sundays.");
+    services.mail_inbox_runs.run_now().await.unwrap().expect("the run started");
+    batch.started.notified().await;
+    let (relation, shown) = (fakes.store.named("Anna").unwrap().id, vec![fakes.store.facts()[0].id]);
+
+    let erasing = tokio::spawn({
+        let services = services.clone();
+        async move { services.erase.erase_subject(relation, &shown).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    assert!(!erasing.is_finished());
+    batch.released.notify_one();
+    assert!(matches!(erasing.await.unwrap().unwrap(), SubjectErasure::Erased(_)));
+
+    wait(&services).await;
+    assert_eq!(fakes.store.runs().unwrap()[0].summary, None);
+}
+
+#[tokio::test]
+async fn a_folder_named_like_the_title_does_not_make_its_notes_match() {
+    let reading = reading(1, true, true, false).await;
+    reading.fakes.gmail.as_ref().unwrap().set_subject("m1", "Harbourword");
+    reading.fakes.vault.put("Harbour app redesign/notes.md", "Folder notes.", "2026-09-23T10:00:00Z");
+    thread_page(&reading, "Harbour app redesign", "Harbourword launch is set.").await;
+
+    run(&reading.services).await;
+
+    let prompt = batch_prompt(&reading.fakes);
+    assert!(prompt.contains("A page from the user's Notebook: Harbour app redesign"));
+    assert!(!prompt.contains("Folder notes.") && !prompt.contains("Result of vault read."));
+}
+
+#[tokio::test]
+async fn with_the_setting_off_the_run_reads_no_page_and_no_note_and_asks_no_embedding() {
+    let Reading { fakes, services, related } = reading_with(2, true, true, true, false).await;
+
+    run(&services).await;
+
+    let prompt = batch_prompt(&fakes);
+    assert!(prompt.contains("1. "));
+    assert!(!prompt.contains("Result of notebook page.") && !prompt.contains("Result of vault read."));
+    assert!(!prompt.contains("Anna rows on Sundays.") && !prompt.contains("contract ends"));
+    assert_eq!(related.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(report(&services).await.run.outcome, Some(MailRunOutcome::Done));
+}
+
+#[tokio::test]
+async fn the_setting_is_off_by_default_and_switching_it_on_makes_the_next_run_read_notes() {
+    assert!(!Settings::default().mail_inbox_run.use_notes);
+    let Reading { fakes, services, .. } = reading_with(1, true, true, true, false).await;
+    services.harness.save(&[("mail_inbox_run.use_notes".into(), "true".into())]).await.unwrap();
+
+    run(&services).await;
+
+    assert!(batch_prompt(&fakes).contains("Anna rows on Sundays."));
+}
