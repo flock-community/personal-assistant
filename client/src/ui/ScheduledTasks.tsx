@@ -623,20 +623,12 @@ function RoundCard({
               buttonRef={edit}
               onClick={() => (editing ? close() : setEditing(true))}
             />
-            <span aria-hidden="true" className="task-action-slot" />
           </div>
-          <span className="task-switch">
-            <input
-              type="checkbox"
-              role="switch"
-              aria-label={`${title}: runs while ${view.name} is on`}
-              title={`Runs while ${view.name} is on`}
-              checked={view.on}
-              aria-checked={view.on}
-              disabled
-              readOnly
-              className="settings-switch"
-            />
+          <span className="task-switch task-status-slot">
+            <span className="hud-chip task-status" data-on={view.on || undefined} title={`Runs while ${view.name} is on`}>
+              <span aria-hidden="true" className="task-status-dot" />
+              {view.on ? "Always on" : "Off"}
+            </span>
           </span>
         </div>
         <ResultLine result={running ? { tone: "quiet", text: "Running…" } : result} />

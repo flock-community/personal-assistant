@@ -172,6 +172,7 @@ describe("the tasks of Scheduled tasks", () => {
     expect(html).toContain("Latest developments");
     expect(html).not.toContain("tasks-footnote");
     expect(html).toContain('title="Runs while Scheduled tasks is on"');
+    expect(html).toMatch(/task-status" data-on="true"[^>]*>.*Always on<\/span>/);
     expect(html).toContain('title="Waits until you are idle"');
     expect(html).not.toContain("Skip weekends.</button>");
   });
