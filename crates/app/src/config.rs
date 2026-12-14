@@ -192,11 +192,13 @@ pub struct MailInboxRunConfig {
     pub max_mails: u32,
     /// The hours of the day, in `place.zone`, at which a run starts: 1 to 24 different hours, 0 to 23.
     pub hours: Vec<u32>,
+    /// Whether the summary of a run reads the Notebook pages and Vault notes about the mails (ADR 0079).
+    pub use_notes: bool,
 }
 
 impl From<MailInboxRunSettings> for MailInboxRunConfig {
     fn from(m: MailInboxRunSettings) -> Self {
-        Self { enabled: m.enabled, max_mails: m.max_mails, hours: m.hours }
+        Self { enabled: m.enabled, max_mails: m.max_mails, hours: m.hours, use_notes: m.use_notes }
     }
 }
 
@@ -841,6 +843,7 @@ impl Config {
                     enabled: self.mail_inbox_run.enabled,
                     max_mails: self.mail_inbox_run.max_mails,
                     hours: hours.clone(),
+                    use_notes: self.mail_inbox_run.use_notes,
                 }
             },
             rounds: (&self.rounds).into(),

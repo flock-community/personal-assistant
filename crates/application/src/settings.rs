@@ -66,6 +66,9 @@ pub struct MailInboxRunSettings {
     pub max_mails: u32,
     /// The hours of the day, in the place's zone, at which a run starts: 1 to 24 different hours, 0 to 23.
     pub hours: Vec<u32>,
+    /// Whether the summary of a run reads the user's Notebook pages and Vault notes about the mails (ADR 0079). Off
+    /// until the user switches it on.
+    pub use_notes: bool,
 }
 
 /// The hours a Mail Inbox Run may start at: 1 to 24 different hours of the day, 0 to 23.
@@ -202,7 +205,12 @@ impl Default for Settings {
                 prefetch_max_mails: 25,
                 summarize_on_open: false,
             },
-            mail_inbox_run: MailInboxRunSettings { enabled: false, max_mails: 20, hours: vec![8] },
+            mail_inbox_run: MailInboxRunSettings {
+                enabled: false,
+                max_mails: 20,
+                hours: vec![8],
+                use_notes: false,
+            },
             rounds: RoundSettings {
                 enabled: false,
                 interval_minutes: 60,

@@ -261,8 +261,11 @@ impl Services {
             memory.clone(),
             replies.turns(),
         ));
+        let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone(), settings.clone()));
         let mail_inbox_runs = MailInboxRunService::new(
             mail.clone(),
+            notebook.clone(),
+            vault.clone(),
             mail_assist.clone(),
             &ports,
             tokens.clone(),
@@ -280,7 +283,6 @@ impl Services {
             settings.clone(),
             memory.clone(),
         ));
-        let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone(), settings.clone()));
         let on_facts_changed = Arc::downgrade(&notebook);
         replies.on_facts_changed(Arc::new(move || {
             if let Some(notebook) = on_facts_changed.upgrade() {

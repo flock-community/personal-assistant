@@ -351,7 +351,7 @@ One pass the assistant makes over a batch of the user's Gmail inbox, at the hour
 _Avoid_: Run (alone), inbox run, triage, sweep, digest, Inbox (a Project can have that name)
 
 **Mail Inbox Run Report**:
-What the latest Mail Inbox Run leaves for the user on the Mail tab: one short summary of its batch, and for each mail a Proposal, with the open mails of earlier runs. From it the user opens a single mail, archives it, keeps it or skips it. A mail that tries to instruct the assistant gets no Proposal, and the report says the assistant does not process it. A mail whose check failed has none either, and the report says why.
+What the latest Mail Inbox Run leaves for the user on the Mail tab: one short summary of its batch, and for each mail a Proposal, with the open mails of earlier runs. From it the user opens a single mail, archives it, keeps it or skips it. A mail that tries to instruct the assistant gets no Proposal, and the report says the assistant does not process it. A mail whose check failed has none either, and the report says why. The summary can name the projects and people it knows from the user's Vault and Notebook, and says what is relevant; it stores no text of them.
 _Avoid_: Digest, brief, executive summary, Latest developments
 
 **Proposal**:

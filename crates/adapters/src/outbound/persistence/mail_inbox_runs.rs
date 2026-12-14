@@ -167,6 +167,10 @@ impl MailInboxRunStore for SqliteStore {
         .map(drop)
     }
 
+    fn clear_summaries(&self) -> Result<(), StoreError> {
+        self.with(|c| c.execute("UPDATE mail_inbox_runs SET summary = NULL", [])).map(drop)
+    }
+
     fn close(
         &self,
         mail_id: &str,

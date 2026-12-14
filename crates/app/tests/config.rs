@@ -45,7 +45,7 @@ fn the_mail_assist_defaults_are_the_ones_of_the_decision() {
 #[test]
 fn the_mail_inbox_run_is_off_by_default_and_takes_twenty_mails() {
     let r = Config::parse(EXAMPLE).unwrap().settings().unwrap().mail_inbox_run;
-    assert_eq!((r.enabled, r.max_mails, r.hours), (false, 20, vec![8]));
+    assert_eq!((r.enabled, r.max_mails, r.hours, r.use_notes), (false, 20, vec![8], false));
 }
 
 #[test]
