@@ -1334,8 +1334,9 @@ pub trait Rounds: Send + Sync {
     async fn tasks(&self) -> Result<Vec<TaskStatus>, StoreError>;
 
     /// Stores a new task. `at` is a time on the user's clock: when a one-off runs, and when a repeating task runs
-    /// first; a repeating task without one runs first now.
-    async fn add_task(&self, task: NewScheduledTask) -> Result<ScheduledTask, StoreError>;
+    /// first; a repeating task without one runs first now. None, and nothing stored, for a one-off whose time has
+    /// passed.
+    async fn add_task(&self, task: NewScheduledTask) -> Result<Option<ScheduledTask>, StoreError>;
 
     /// False, and nothing changed, while a Round or a task runs.
     async fn delete_task(&self, id: ScheduledTaskId) -> Result<bool, StoreError>;

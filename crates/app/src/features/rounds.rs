@@ -83,7 +83,11 @@ impl RoundsFeature {
                     .note("Asks Gmail for the inbox in the background."),
             )
             .setting(Setting::new("rounds.interval_minutes", "Every").unit("minutes"))
-            .setting(Setting::new("rounds.idle_minutes", "After you are idle for").unit("minutes"))
+            .setting(
+                Setting::new("rounds.idle_minutes", "After you are idle for")
+                    .unit("minutes")
+                    .note("Also how long a task that waits until you are idle waits."),
+            )
             .setting(Setting::new("rounds.lookback_hours", "Read notes changed in the last").unit("hours"))
             .setting(Setting::new("rounds.max_round_seconds", "Stop a Round after").unit("seconds"));
         Self { settings, rounds }
@@ -356,8 +360,10 @@ impl Feature for RoundsFeature {
                 return Ok(busy());
             }
         }
-        if let Some(task) = task {
-            self.rounds.add_task(task).await?;
+        if let Some(task) = task
+            && self.rounds.add_task(task).await?.is_none()
+        {
+            return Ok(Err(invalid("task.at", "That time has passed.")));
         }
         Ok(Ok(()))
     }
@@ -382,6 +388,12 @@ impl Feature for RoundsFeature {
                 }));
             };
             if action == "delete-task" {
+                if task.task.id == OFF_THE_LIST {
+                    return Ok(Err(Refusal::Conflict {
+                        code: "task-built-in".into(),
+                        reason: "The built-in task cannot be deleted. Switch it off instead.".into(),
+                    }));
+                }
                 return Ok(if self.rounds.delete_task(task.task.id).await? { Ok(()) } else { busy() });
             }
             return Ok(match self.rounds.run_task(task.task.id).await? {

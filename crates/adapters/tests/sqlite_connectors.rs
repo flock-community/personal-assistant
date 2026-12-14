@@ -357,6 +357,20 @@ fn only_the_exchanges_of_old_sessions_without_a_user_message_are_blanked() {
 }
 
 #[test]
+fn the_exchange_of_a_session_a_scheduled_task_posted_in_stays_connector_content_when_blanked() {
+    let db = db();
+    let (id, opening) = discussed(&db, "2026-09-01T06:00:00Z");
+    db.store
+        .update(&id, &mut |session| session.title = Some("Tell me what the school wrote".into()))
+        .unwrap();
+
+    assert_eq!(db.store.blank_unused_exchanges(at("2026-09-20T00:00:00Z")).unwrap(), 1);
+
+    let blanked = db.store.exchanges(&id).unwrap()[&opening.id][0].exchange.clone();
+    assert_eq!((blanked.result.as_str(), blanked.connector_content), ("", true));
+}
+
+#[test]
 fn a_user_message_keeps_its_mode() {
     let db = db();
     let id = session(&db);

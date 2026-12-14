@@ -639,21 +639,23 @@ impl SessionRepository for InMemoryStore {
 
     fn blank_unused_exchanges(&self, opened_before: DateTime<Utc>) -> Result<usize, StoreError> {
         Ok(self.with(|s| {
-            let unused: HashSet<SessionId> = s
+            let unused: HashMap<SessionId, bool> = s
                 .sessions
                 .iter()
                 .filter(|session| {
                     session.opened_at < opened_before && session.user_messages().next().is_none()
                 })
-                .map(|session| session.id.clone())
+                .map(|session| (session.id.clone(), session.title.is_some()))
                 .collect();
             let mut blanked = 0;
             for (session, _, stored) in &mut s.exchanges {
                 let e = &mut stored.exchange;
-                if unused.contains(session) && !e.result.is_empty() {
+                if let Some(titled) = unused.get(session)
+                    && !e.result.is_empty()
+                {
                     e.result = String::new();
                     e.call.arguments = "{}".into();
-                    e.connector_content = false;
+                    e.connector_content = *titled;
                     e.links.clear();
                     blanked += 1;
                 }

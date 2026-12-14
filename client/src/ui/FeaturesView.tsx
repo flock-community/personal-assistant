@@ -821,9 +821,9 @@ function FeatureDetail({
         {sub === "settings" && (
           <div className="flex flex-col gap-6">
             {!(section && view.fields.length === 0 && view.actions.every((action) => action.place !== "SETTINGS")) &&
-              sections(view).map((heading, index) => (
+              sections(view).map((heading) => (
                 <FeatureSettings
-                  key={index}
+                  key={heading ?? ""}
                   heading={heading}
                   view={view}
                   busy={busy}

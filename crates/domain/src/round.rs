@@ -400,7 +400,7 @@ pub const GMAIL: &str = "gmail";
 pub const MAX_ATTEMPTS: u32 = 10;
 /// A run missed while the laptop slept or the backend was down waits until the user is idle this long.
 pub const CATCH_UP_IDLE_MINUTES: i64 = 5;
-/// How late a scheduled run may start before it counts as missed.
+/// How far apart wakes may be before the time between them counts as a gap in which runs were missed.
 pub const MISSED_AFTER_MINUTES: i64 = 3;
 /// How often a mail trigger asks Gmail for its query.
 pub const MAIL_POLL_MINUTES: i64 = 15;
@@ -474,7 +474,7 @@ pub struct ScheduledTask {
     pub enabled: bool,
     /// When it is due next; None for a one-off that ran, or a developments trigger until a Round writes a brief.
     pub next_at: Option<DateTime<Utc>>,
-    /// The newest mail a mail trigger has seen.
+    /// The ids of the mails the last look of a mail trigger found, one a line.
     pub mark: Option<String>,
     /// The scheduled runs in a row that a turn interrupted.
     pub attempts: u32,
@@ -515,11 +515,11 @@ impl ScheduledTask {
         self.scope.iter().any(|c| c == GMAIL)
     }
 
-    /// Whether a scheduled run is due at `now`, and whether it was missed: due longer before the wake started at
-    /// `woke` than a wake can be late.
-    pub fn due(&self, now: DateTime<Utc>, woke: DateTime<Utc>) -> (bool, bool) {
+    /// Whether a scheduled run is due at `now`, and whether it was missed: due within `gap`, the latest stretch in
+    /// which no wake ran, as while the laptop slept. A run the quiet hours or a turn held back was not missed.
+    pub fn due(&self, now: DateTime<Utc>, gap: Option<(DateTime<Utc>, DateTime<Utc>)>) -> (bool, bool) {
         self.next_at
-            .map_or((false, false), |at| (at <= now, woke - at > Duration::minutes(MISSED_AFTER_MINUTES)))
+            .map_or((false, false), |at| (at <= now, gap.is_some_and(|(from, to)| from < at && at < to)))
     }
 
     /// The task as the Features page lists it, with times in `zone`.
@@ -564,9 +564,9 @@ pub fn next_after(
     let mut local = from.with_timezone(&zone).naive_local();
     loop {
         local += step;
-        if let Some(at) = on_clock(local, zone)
-            && at > now
-        {
+        // A time the clocks repeat when they go back names two instants; the second may still be ahead.
+        let repeated = zone.from_local_datetime(&local).latest().map(|at| at.to_utc());
+        if let Some(at) = on_clock(local, zone).into_iter().chain(repeated).find(|at| *at > now) {
             return Some(at);
         }
     }
@@ -595,12 +595,24 @@ pub struct TaskRun {
 /// The model call of a run: the task in the user's words, then what a Round reads, then, for a developments trigger,
 /// the brief as data.
 pub fn task_prompt(task: &ScheduledTask, input: &RoundInput<'_>, developments: Option<&str>) -> RoundPrompt {
+    let query = match &task.trigger {
+        Trigger::Mail(query) => Some(query),
+        _ => None,
+    };
+    let local = RoundInput { mails: if query.is_some() { &[] } else { input.mails }, ..*input };
     let mut lines = vec![
         "The task, in the user's words:".to_string(),
         text(&task.prompt, MAX_TASK_PROMPT),
         String::new(),
-        round_prompt(input).input,
+        round_prompt(&local).input,
     ];
+    if let Some(query) = query
+        && !input.mails.is_empty()
+    {
+        lines.push(String::new());
+        lines.push(format!("New mails for the Gmail query \"{}\":", text(query, MAX_HEADER)));
+        lines.push(mail_content(input.mails));
+    }
     if let Some(brief) = developments {
         lines.push(String::new());
         lines.push(developments_lines(brief));
@@ -887,12 +899,18 @@ mod tests {
             Some(at("2026-03-29T01:30:00Z")),
             "02:30 does not exist that day in Amsterdam: 03:30"
         );
+        let second_two = at("2026-10-25T01:00:00Z");
+        assert_eq!(
+            next_after(&Trigger::Mail("from:school".into()), second_two, second_two, zone),
+            Some(at("2026-10-25T01:15:00Z")),
+            "the hour the clocks repeat when they go back is polled too"
+        );
         assert_eq!(next_after(&Trigger::Once, monday, monday, zone), None);
         assert_eq!(next_after(&Trigger::Developments, monday, monday, zone), None);
     }
 
     #[test]
-    fn a_task_is_due_at_its_time_and_missed_once_a_wake_could_not_be_that_late() {
+    fn a_task_is_due_at_its_time_and_missed_when_it_fell_due_while_no_wake_ran() {
         let task = ScheduledTask {
             id: ScheduledTaskId::mint(),
             prompt: "Call the garage".into(),
@@ -905,17 +923,20 @@ mod tests {
             attempts: 0,
             created_at: at("2026-11-14T09:00:00Z"),
         };
-        let due = |now: &str| task.due(at(now), at(now));
-        assert_eq!(due("2026-11-15T08:59:00Z"), (false, false));
-        assert_eq!(due("2026-11-15T09:01:00Z"), (true, false));
-        assert_eq!(due("2026-11-15T12:00:00Z"), (true, true));
+        let slept = Some((at("2026-11-15T08:00:00Z"), at("2026-11-15T11:57:00Z")));
+        assert_eq!(task.due(at("2026-11-15T08:59:00Z"), None), (false, false));
+        assert_eq!(task.due(at("2026-11-15T09:01:00Z"), None), (true, false));
+        assert_eq!(task.due(at("2026-11-15T12:00:00Z"), slept), (true, true));
         assert_eq!(
-            task.due(at("2026-11-15T12:00:00Z"), at("2026-11-15T09:01:00Z")),
+            task.due(
+                at("2026-11-15T12:00:00Z"),
+                Some((at("2026-11-15T09:30:00Z"), at("2026-11-15T11:57:00Z")))
+            ),
             (true, false),
-            "late in its wake"
+            "a wake after its time held it back"
         );
         let none = ScheduledTask { next_at: None, ..task.clone() };
-        assert_eq!(none.due(at("2026-11-15T12:00:00Z"), at("2026-11-15T12:00:00Z")), (false, false));
+        assert_eq!(none.due(at("2026-11-15T12:00:00Z"), slept), (false, false));
         for trigger in
             [Trigger::Once, Trigger::Weekly, Trigger::Mail("from:school".into()), Trigger::Developments]
         {
