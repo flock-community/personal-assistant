@@ -403,7 +403,7 @@ test("every optional part is on the page: Gmail waits for its secrets, the rest 
   const installed = features.getByRole("navigation", {
     name: "Installed Features",
   });
-  for (const name of ["Web search", "Voice notes", "Mail assist", "Rounds", "Calendar"]) {
+  for (const name of ["Web search", "Voice notes", "Mail assist", "Scheduled tasks", "Calendar"]) {
     await expect(
       installed.getByRole("switch", { name, exact: true }),
     ).toBeVisible();

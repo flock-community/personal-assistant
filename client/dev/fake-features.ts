@@ -396,7 +396,7 @@ const HARNESS_BACKED: HarnessBacked[] = [
       "The Calendar tab",
       "The Agenda",
       "The calendar tools in a conversation",
-      "The next day in a Round",
+      "The next day in Latest developments",
     ],
     requires: [],
     reach: [
@@ -462,12 +462,12 @@ const HARNESS_BACKED: HarnessBacked[] = [
   },
   {
     id: "rounds",
-    name: "Rounds",
+    name: "Scheduled tasks",
     summary:
-      "While you are idle, the assistant reads what changed and writes itself a brief for your next conversation. A Round never acts.",
+      "While you are idle, the assistant writes itself a brief of what changed for your next conversation. No task acts.",
     group: "LOCAL",
     overview:
-      "While you are idle, a Round reads your changed Vault notes, their open checkboxes and the next day's calendar, and writes itself a short brief.",
+      "While you are idle, Latest developments reads your changed Vault notes, their open checkboxes and the next day's calendar, and writes itself a short brief.",
     surfaces: ["The latest developments, read in your next conversation"],
     requires: [],
     reach: [
@@ -574,7 +574,7 @@ function harnessBacked(spec: HarnessBacked, harness: object): FeatureView {
     busy: false,
     status: ready
       ? spec.id === "rounds"
-        ? "No Round yet."
+        ? "No Latest developments yet."
         : undefined
       : `Needs ${spec.secrets.map((secret) => secret.label).join(", ")} in the environment of the backend.`,
     fields,
@@ -583,7 +583,7 @@ function harnessBacked(spec: HarnessBacked, harness: object): FeatureView {
         ? [
             {
               id: "run",
-              label: "Run a Round now",
+              label: "Run now",
               place: "SETTINGS" as const,
               primary: false,
               enabled: true,
@@ -822,7 +822,7 @@ export function answerFeatures(
         if (!vault.path)
           return refuse(
             "round-no-source",
-            "No Round ran: there is nothing to read, no Vault, calendar or mail.",
+            "Latest developments did not run: there is nothing to read, no Vault, calendar or mail.",
           );
       } else return { status: 404, body: { code: "unknown-action" } };
       return { status: 200, body: view() };

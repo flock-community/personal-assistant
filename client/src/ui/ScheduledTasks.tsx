@@ -5,7 +5,17 @@ import { FieldRow, type FeatureOutcome } from "./FeaturesView";
 import { Icon } from "./Icon";
 import { inputs, invalid, refusedKey, type Draft } from "./features";
 import { motionToken, prefersReducedMotion } from "./motion";
-import { added, newTaskInputs, scheduledTasks, shownFor, type ScheduledTask, type TriggerKind } from "./scheduled";
+import {
+  added,
+  keysOf,
+  scheduledTasks,
+  shownFor,
+  taskInputs,
+  valuesOf,
+  type Part,
+  type ScheduledTask,
+  type TriggerKind,
+} from "./scheduled";
 
 const TRIGGER_ICONS: Record<TriggerKind, "clock" | "repeat" | "mail" | "spark"> = {
   time: "clock",
@@ -337,44 +347,28 @@ function TaskCard({
   onDelete: () => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(task.prompt);
-  const [refused, setRefused] = useState<string | undefined>(undefined);
-  const [saving, setSaving] = useState(false);
+  const [opened, setOpened] = useState(0);
   const [running, setRunning] = useState(false);
   const [switching, setSwitching] = useState<boolean | undefined>(undefined);
   const [result, setResult] = useFadingResult();
-  const field = useRef<HTMLTextAreaElement>(null);
   const edit = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const editorId = useId();
-  const promptId = useId();
-  const errorId = useId();
 
   function open() {
-    setDraft(task.prompt);
-    setRefused(undefined);
+    setOpened((count) => count + 1);
     setEditing(true);
-    requestAnimationFrame(() => field.current?.focus());
   }
 
   function close() {
     setEditing(false);
-    setRefused(undefined);
     requestAnimationFrame(() => edit.current?.focus());
   }
 
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (draft.trim() === task.prompt.trim()) return close();
-    setSaving(true);
-    if (!task.promptField) return close();
-    const outcome = await onSave([{ key: task.promptField.key, value: draft }]);
-    setSaving(false);
+  async function save(values: FeatureFieldInput[]): Promise<FeatureOutcome> {
+    const outcome = await onSave(values);
     if (outcome.ok) close();
-    else {
-      setRefused(refusal(outcome, view).text);
-      field.current?.focus();
-    }
+    return outcome;
   }
 
   async function run() {
@@ -427,12 +421,17 @@ function TaskCard({
                 {task.title}
               </button>
             </h4>
+            {task.subtitle && <p className="task-subtitle m-0">{task.subtitle}</p>}
             <p className="task-meta m-0">
               {task.builtIn && <span className="hud-chip">Built-in</span>}
-              {task.failed && !running && (
-                <span className="hud-chip task-chip-failed">
+              {task.failed && !running && status?.tone !== "danger" && (
+                <span
+                  className="hud-chip task-chip-failed"
+                  title={task.failure ? `Why: ${task.failure}` : undefined}
+                >
                   <Icon name="warning" className="h-3 w-3" />
-                  Last run {task.lastRun}
+                  Last run failed
+                  {task.failure && <span className="sr-only">: {task.failure}</span>}
                 </span>
               )}
               {task.readsGmail && (
@@ -503,32 +502,21 @@ function TaskCard({
           </span>
         </div>
         <Collapsible open={editing}>
-          <form id={editorId} onSubmit={(event) => void save(event)} noValidate className="task-editor" aria-label={`Edit: ${task.title}`}>
-            <label htmlFor={promptId} className="task-field-label">
-              {task.promptField?.label ?? "What it does"}
-            </label>
-            <textarea
-              ref={field}
-              id={promptId}
-              rows={3}
-              value={draft}
-              disabled={saving}
-              aria-invalid={refused ? true : undefined}
-              aria-describedby={refused ? errorId : undefined}
-              onChange={(event) => setDraft(event.target.value)}
-              className="hud-input task-textarea"
-            />
-            <FieldError id={errorId} text={refused} />
-            <p className="task-hint m-0">When it runs stays as it is. For another time or trigger, create a new task.</p>
-            <div className="task-editor-actions">
-              <button type="submit" disabled={saving} className="hud-button hud-button-primary">
-                Save
-              </button>
-              <button type="button" onClick={close} className="hud-button">
-                Cancel
-              </button>
-            </div>
-          </form>
+          <div id={editorId}>
+            {opened > 0 && (
+              <TaskForm
+                key={opened}
+                view={view}
+                fields={task.fields}
+                keys={keysOf(task.id)}
+                label={`Edit: ${task.title}`}
+                submit="Save"
+                disabled={disabled}
+                onSave={save}
+                onCancel={close}
+              />
+            )}
+          </div>
         </Collapsible>
       </article>
     </li>
@@ -627,7 +615,7 @@ function RoundCard({
             {model.run && (
               <IconButton
                 icon="play"
-                label={model.run.label}
+                label={`${model.run.label}: ${title}`}
                 tip={RUN_TIP}
                 text="Run now"
                 pending={running}
@@ -770,7 +758,7 @@ function FieldsForm({
   );
 }
 
-/** The form for a new task: the trigger picks which of At and Mail query it asks for. */
+/** The form for a new task, in a card of its own. */
 function NewTaskCard({
   view,
   form,
@@ -784,93 +772,150 @@ function NewTaskCard({
   onCreate: Save;
   onCancel: () => void;
 }) {
-  const field = (key: string) => form.find((each) => each.key === `task.${key}`);
-  const promptField = field("prompt");
-  const triggerField = field("trigger");
-  const atField = field("at");
-  const queryField = field("query");
-  const waitField = field("wait_for_idle");
-  const scopeField = field("scope");
-  const gmail = scopeField?.options[0];
-
-  const [prompt, setPrompt] = useState("");
-  const [trigger, setTrigger] = useState(triggerField?.value || "once");
-  const [at, setAt] = useState("");
-  const [query, setQuery] = useState("");
-  const [waitForIdle, setWaitForIdle] = useState(waitField?.value !== "false");
-  const [readsGmail, setReadsGmail] = useState(false);
-  const [refused, setRefused] = useState<Refusal | undefined>(undefined);
-  const [saving, setSaving] = useState(false);
-  const ids = {
-    prompt: useId(),
-    trigger: useId(),
-    at: useId(),
-    query: useId(),
-    wait: useId(),
-    gmail: useId(),
-    error: useId(),
-  };
-  const fieldOf: Record<string, string> = {
-    "task.prompt": ids.prompt,
-    "task.trigger": ids.trigger,
-    "task.at": ids.at,
-    "task.query": ids.query,
-    "task.wait_for_idle": ids.wait,
-    "task.scope": ids.gmail,
-  };
-  const promptRef = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    requestAnimationFrame(() => promptRef.current?.focus());
-  }, []);
-
-  const problemAt = (key: string) => (refused?.key === key ? refused.text : undefined);
-  const invalidProps = (key: string) =>
-    problemAt(key)
-      ? { "aria-invalid": true as const, "aria-describedby": `${fieldOf[key]}-error` }
-      : {};
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    setSaving(true);
-    const outcome = await onCreate(
-      newTaskInputs(form, { prompt, trigger, at, query, waitForIdle, scope: readsGmail && gmail ? [gmail.value] : [] }),
-    );
-    setSaving(false);
-    if (outcome.ok) return;
-    const refusedNow = refusal(outcome, view);
-    setRefused(refusedNow);
-    const target = refusedNow.key ? fieldOf[refusedNow.key] : undefined;
-    if (target) requestAnimationFrame(() => document.getElementById(target)?.focus());
-  }
-
-  const once = trigger === "once";
-
   return (
-    <form onSubmit={(event) => void submit(event)} noValidate aria-label="New task" className="hud-frame task-card task-new">
+    <div className="hud-frame task-card task-new">
       <div className="task-new-head">
         <span className="task-glyph" aria-hidden="true">
           <Icon name="plus" />
         </span>
         <h4 className="task-new-title m-0">New task</h4>
       </div>
-      <div className="task-editor">
-        <div className="task-field">
-          <label htmlFor={ids.prompt} className="task-field-label">
-            {promptField?.label ?? "What it does"}
-          </label>
-          <textarea
-            ref={promptRef}
-            id={ids.prompt}
-            rows={3}
-            value={prompt}
-            onChange={(event) => setPrompt(event.target.value)}
-            className="hud-input task-textarea"
-            {...invalidProps("task.prompt")}
-          />
-          <FieldError id={`${ids.prompt}-error`} text={problemAt("task.prompt")} />
-          {promptField?.note && <p className="task-hint m-0">{promptField.note}</p>}
-        </div>
+      <TaskForm
+        view={view}
+        fields={form}
+        keys={keysOf()}
+        label="New task"
+        submit="Create"
+        disabled={disabled}
+        onSave={onCreate}
+        onCancel={onCancel}
+      />
+    </div>
+  );
+}
 
+/**
+ * The form of a task, new or one that exists: the same parts, as the backend gives them. The trigger picks which of
+ * At and Mail query it asks for. A built-in task has only its prompt, so only that is drawn.
+ */
+function TaskForm({
+  view,
+  fields,
+  keys,
+  label,
+  submit: submitLabel,
+  disabled,
+  onSave,
+  onCancel,
+}: {
+  view: FeatureView;
+  fields: FeatureField[];
+  keys: Record<Part, string>;
+  label: string;
+  submit: string;
+  disabled: boolean;
+  onSave: Save;
+  onCancel: () => void;
+}) {
+  const field = (part: Part) => fields.find((each) => each.key === keys[part]);
+  const nameField = field("name");
+  const promptField = field("prompt");
+  const triggerField = field("trigger");
+  const atField = field("at");
+  const queryField = field("query");
+  const waitField = field("wait");
+  const scopeField = field("scope");
+  const gmail = scopeField?.options[0];
+  const existing = keys.prompt !== keysOf().prompt;
+
+  const [initial] = useState(() => valuesOf(fields, keys));
+  const [name, setName] = useState(initial.name);
+  const [prompt, setPrompt] = useState(initial.prompt);
+  const [trigger, setTrigger] = useState(initial.trigger);
+  const [at, setAt] = useState(initial.at);
+  const [query, setQuery] = useState(initial.query);
+  const [waitForIdle, setWaitForIdle] = useState(initial.waitForIdle);
+  const [readsGmail, setReadsGmail] = useState(gmail !== undefined && initial.scope.includes(gmail.value));
+  const [refused, setRefused] = useState<Refusal | undefined>(undefined);
+  const [saving, setSaving] = useState(false);
+  const ids: Record<Part | "error", string> = {
+    name: useId(),
+    prompt: useId(),
+    trigger: useId(),
+    at: useId(),
+    query: useId(),
+    wait: useId(),
+    scope: useId(),
+    error: useId(),
+  };
+  const partOf = (key?: string) => (Object.keys(keys) as Part[]).find((part) => keys[part] === key);
+  const first = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  useEffect(() => {
+    requestAnimationFrame(() => first.current?.focus());
+  }, []);
+
+  const problemAt = (part: Part) => (refused?.key === keys[part] ? refused.text : undefined);
+  const invalidProps = (part: Part) =>
+    problemAt(part) ? { "aria-invalid": true as const, "aria-describedby": `${ids[part]}-error` } : {};
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    const scope = readsGmail && gmail ? [gmail.value] : [];
+    const outcome = await onSave(
+      taskInputs(fields, keys, { name: name.trim(), prompt, trigger, at, query, waitForIdle, scope }),
+    );
+    setSaving(false);
+    if (outcome.ok) return;
+    const refusedNow = refusal(outcome, view);
+    setRefused(refusedNow);
+    const part = partOf(refusedNow.key);
+    if (part) requestAnimationFrame(() => document.getElementById(ids[part])?.focus());
+  }
+
+  const once = trigger === "once";
+  const atLabel = once ? atField?.label : existing ? "Next run" : "First run";
+
+  return (
+    <form onSubmit={(event) => void submit(event)} noValidate aria-label={label} className="task-editor">
+      {nameField && (
+        <div className="task-field">
+          <label htmlFor={ids.name} className="task-field-label">
+            {nameField.label.replace(" (optional)", "")}
+            <span className="task-optional"> (optional)</span>
+          </label>
+          <input
+            ref={first}
+            id={ids.name}
+            type="text"
+            value={name}
+            maxLength={60}
+            onChange={(event) => setName(event.target.value)}
+            className="hud-input task-name-input"
+            {...invalidProps("name")}
+          />
+          <FieldError id={`${ids.name}-error`} text={problemAt("name")} />
+          {nameField.note && <p className="task-hint m-0">{nameField.note}</p>}
+        </div>
+      )}
+      <div className="task-field">
+        <label htmlFor={ids.prompt} className="task-field-label">
+          {promptField?.label ?? "What it does"}
+        </label>
+        <textarea
+          ref={nameField ? undefined : first}
+          id={ids.prompt}
+          rows={3}
+          value={prompt}
+          onChange={(event) => setPrompt(event.target.value)}
+          className="hud-input task-textarea"
+          {...invalidProps("prompt")}
+        />
+        <FieldError id={`${ids.prompt}-error`} text={problemAt("prompt")} />
+        {promptField?.note && <p className="task-hint m-0">{promptField.note}</p>}
+      </div>
+
+      {(triggerField || atField || queryField) && (
         <div className="task-field-row">
           {triggerField && (
             <div className="task-field">
@@ -882,7 +927,7 @@ function NewTaskCard({
                 value={trigger}
                 onChange={(event) => setTrigger(event.target.value)}
                 className="hud-input task-select"
-                {...invalidProps("task.trigger")}
+                {...invalidProps("trigger")}
               >
                 {triggerField.options.map((option) => (
                   <option key={option.value} value={option.value}>
@@ -890,13 +935,13 @@ function NewTaskCard({
                   </option>
                 ))}
               </select>
-              <FieldError id={`${ids.trigger}-error`} text={problemAt("task.trigger")} />
+              <FieldError id={`${ids.trigger}-error`} text={problemAt("trigger")} />
             </div>
           )}
-          {atField && shownFor(form, atField.key, trigger) && (
+          {atField && shownFor(fields, keys, "at", trigger) && (
             <div className="task-field">
               <label htmlFor={ids.at} className="task-field-label">
-                {once ? atField.label : "First run"}
+                {atLabel}
                 {!once && <span className="task-optional"> (optional)</span>}
               </label>
               <input
@@ -905,13 +950,15 @@ function NewTaskCard({
                 value={at}
                 onChange={(event) => setAt(event.target.value)}
                 className="hud-input font-mono task-datetime"
-                {...invalidProps("task.at")}
+                {...invalidProps("at")}
               />
-              <FieldError id={`${ids.at}-error`} text={problemAt("task.at")} />
-              {!once && <p className="task-hint m-0">Without one, it first runs now.</p>}
+              <FieldError id={`${ids.at}-error`} text={problemAt("at")} />
+              {!once && (
+                <p className="task-hint m-0">{existing ? "It repeats from this time." : "Without one, it first runs now."}</p>
+              )}
             </div>
           )}
-          {queryField && shownFor(form, queryField.key, trigger) && (
+          {queryField && shownFor(fields, keys, "query", trigger) && (
             <div className="task-field task-field-grow">
               <label htmlFor={ids.query} className="task-field-label">
                 {queryField.label}
@@ -923,45 +970,47 @@ function NewTaskCard({
                 placeholder="from:school.nl"
                 onChange={(event) => setQuery(event.target.value)}
                 className="hud-input font-mono"
-                {...invalidProps("task.query")}
+                {...invalidProps("query")}
               />
-              <FieldError id={`${ids.query}-error`} text={problemAt("task.query")} />
+              <FieldError id={`${ids.query}-error`} text={problemAt("query")} />
               <p className="task-hint m-0">A Gmail query, as you would type it in Gmail.</p>
             </div>
           )}
         </div>
+      )}
 
+      {(waitField || (scopeField && gmail)) && (
         <div className="task-switches">
           {waitField && (
             <SwitchRow
               id={ids.wait}
               label={waitField.label}
-              note={waitField.note ?? "Runs once you've been away for a while."}
+              note={waitField.note}
               checked={waitForIdle}
               onChange={setWaitForIdle}
             />
           )}
           {scopeField && gmail && (
             <SwitchRow
-              id={ids.gmail}
+              id={ids.scope}
               label={`${scopeField.label} ${gmail.label}`}
               note={gmail.note}
               checked={readsGmail}
               onChange={setReadsGmail}
-              problem={problemAt("task.scope")}
+              problem={problemAt("scope")}
             />
           )}
         </div>
-        {refused && refused.key === undefined && <FieldError id={ids.error} text={refused.text} />}
+      )}
+      {refused && partOf(refused.key) === undefined && <FieldError id={ids.error} text={refused.text} />}
 
-        <div className="task-editor-actions">
-          <button type="submit" disabled={disabled || saving} className="hud-button hud-button-primary">
-            Create
-          </button>
-          <button type="button" onClick={onCancel} className="hud-button">
-            Cancel
-          </button>
-        </div>
+      <div className="task-editor-actions">
+        <button type="submit" disabled={disabled || saving} className="hud-button hud-button-primary">
+          {submitLabel}
+        </button>
+        <button type="button" onClick={onCancel} className="hud-button">
+          Cancel
+        </button>
       </div>
     </form>
   );

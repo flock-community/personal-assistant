@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { FeatureAction, FeatureField, FeatureView } from "../capture/port";
 import { ScheduledTasks } from "./ScheduledTasks";
-import { added, newTaskInputs, scheduledTasks, titleOf, triggerKind } from "./scheduled";
+import { added, keysOf, scheduledTasks, taskInputs, titleOf, triggerKind, valuesOf } from "./scheduled";
 
 const field = (key: string, label: string, kind: FeatureField["kind"], patch: Partial<FeatureField> = {}): FeatureField => ({
   key,
@@ -50,6 +50,7 @@ function rounds(patch: Partial<FeatureView> = {}): FeatureView {
       field("rounds.interval_minutes", "Every", "NUMBER", { value: "60", unit: "minutes" }),
       field("rounds.idle_minutes", "After you are idle for", "NUMBER", { value: "5", unit: "minutes" }),
       field("brief", "Latest brief", "FIXED", { value: "Two notes changed." }),
+      field("task.name", "Name (optional)", "TEXT", { value: "" }),
       field("task.prompt", "New task", "TEXT", { value: "" }),
       field("task.trigger", "Runs", "CHOICE", {
         value: "once",
@@ -73,19 +74,32 @@ function rounds(patch: Partial<FeatureView> = {}): FeatureView {
       }),
       field("task-on:7", "On", "SWITCH", {
         value: "true",
-        note: "Every day · next Mon 14 Dec 07:30 · last run: failed",
+        note: "Every day · next Mon 14 Dec 07:30 · last run: failed: the model could not be reached",
         section: "Every morning, list the three things on my calendar t…",
       }),
+      field("task-name:7", "Name (optional)", "TEXT", { value: "" }),
       field("task:7", "What it does", "LONG_TEXT", { value: DAILY, section: "Every morning, list the three things on my calendar t…" }),
+      field("task-trigger:7", "Runs", "CHOICE", {
+        value: "daily",
+        options: [
+          { value: "daily", label: "Every day" },
+          { value: "mail", label: "On a new mail" },
+        ],
+      }),
+      field("task-at:7", "At", "TEXT", { value: "2026-12-14 07:30", shownWhen: { key: "task-trigger:7", values: ["daily"] } }),
+      field("task-query:7", "Mail query", "TEXT", { value: "", shownWhen: { key: "task-trigger:7", values: ["mail"] } }),
+      field("task-wait:7", "Wait until you are idle", "SWITCH", { value: "true" }),
+      field("task-scope:7", "May read", "MULTI", { values: [], options: [{ value: "gmail", label: "Gmail" }] }),
       field("task-on:8", "On", "SWITCH", {
         value: "true",
         note: 'On a new mail for "from:school.nl" · looks next Mon 14 Dec 01:15 · reads Gmail',
         section: "When the school mails…",
       }),
-      field("task:8", "What it does", "LONG_TEXT", { value: "When the school mails, tell me.", section: "When the school mails…" }),
+      field("task-name:8", "Name (optional)", "TEXT", { value: "School mail" }),
+      field("task:8", "What it does", "LONG_TEXT", { value: "When the school mails, tell me.", section: "School mail" }),
     ],
     actions: [
-      action("run", "Run a Round now", { note: "Runs one now.", section: "Latest developments · built-in task" }),
+      action("run", "Run now", { note: "Runs one now.", section: "Latest developments · built-in task" }),
       action("run-task", "Run now", { argument: "1" }),
       action("run-task", "Run now", { argument: "7" }),
       action("delete-task", "Delete", { argument: "7", confirm: 'Delete "Every morning…" and its runs?' }),
@@ -110,10 +124,28 @@ describe("the tasks of Scheduled tasks", () => {
       on: true,
       failed: true,
       lastRun: "failed",
+      failure: "the model could not be reached",
+      subtitle: undefined,
       trigger: "time",
       meta: ["Every day", "next Mon 14 Dec 07:30"],
     });
-    expect(mail).toMatchObject({ trigger: "mail", readsGmail: true, failed: false });
+    expect(mail).toMatchObject({
+      title: "School mail",
+      subtitle: "When the school mails, tell me.",
+      trigger: "mail",
+      readsGmail: true,
+      failed: false,
+    });
+    expect(daily?.fields.map((each) => each.key)).toEqual([
+      "task-name:7",
+      "task:7",
+      "task-trigger:7",
+      "task-at:7",
+      "task-query:7",
+      "task-wait:7",
+      "task-scope:7",
+    ]);
+    expect(builtIn?.fields.map((each) => each.key)).toEqual(["task:1"]);
     expect(model.round.fields.map((each) => each.key)).toEqual([
       "rounds.sources.vault",
       "rounds.interval_minutes",
@@ -124,9 +156,10 @@ describe("the tasks of Scheduled tasks", () => {
   });
 
   it("are created with only the values their trigger uses, a time as the backend reads it", () => {
-    expect(
-      newTaskInputs(rounds().fields, { prompt: "Bins", trigger: "weekly", at: "2026-12-20T19:00", query: "x", waitForIdle: true, scope: [] }),
-    ).toEqual([
+    const form = rounds().fields;
+    const values = { name: "", prompt: "Bins", trigger: "weekly", at: "2026-12-20T19:00", query: "x", waitForIdle: true, scope: [] };
+    expect(taskInputs(form, keysOf(), values)).toEqual([
+      { key: "task.name", value: "" },
       { key: "task.prompt", value: "Bins" },
       { key: "task.trigger", value: "weekly" },
       { key: "task.at", value: "2026-12-20 19:00" },
@@ -134,13 +167,33 @@ describe("the tasks of Scheduled tasks", () => {
       { key: "task.scope", values: [] },
     ]);
     expect(
-      newTaskInputs(rounds().fields, { prompt: "School", trigger: "mail", at: "2026-12-20T19:00", query: "from:school.nl", waitForIdle: false, scope: ["gmail"] }),
-    ).toEqual([
-      { key: "task.prompt", value: "School" },
-      { key: "task.trigger", value: "mail" },
-      { key: "task.query", value: "from:school.nl" },
-      { key: "task.wait_for_idle", value: "false" },
-      { key: "task.scope", values: ["gmail"] },
+      taskInputs(form, keysOf(), { ...values, name: "School", trigger: "mail", query: "from:school.nl", scope: ["gmail"] }),
+    ).toContainEqual({ key: "task.query", value: "from:school.nl" });
+  });
+
+  it("that exist are edited with the same form, its values read from their fields", () => {
+    const fields = rounds().fields;
+    const keys = keysOf("7");
+    const values = valuesOf(fields, keys);
+    expect(values).toEqual({
+      name: "",
+      prompt: DAILY,
+      trigger: "daily",
+      at: "2026-12-14T07:30",
+      query: "",
+      waitForIdle: true,
+      scope: [],
+    });
+    expect(taskInputs(fields, keys, { ...values, trigger: "mail", query: "from:club" })).toEqual([
+      { key: "task-name:7", value: "" },
+      { key: "task:7", value: DAILY },
+      { key: "task-trigger:7", value: "mail" },
+      { key: "task-query:7", value: "from:club" },
+      { key: "task-wait:7", value: "true" },
+      { key: "task-scope:7", values: [] },
+    ]);
+    expect(taskInputs(fields, keysOf("1"), valuesOf(fields, keysOf("1")))).toEqual([
+      { key: "task:1", value: "As a private, personal assistant, pick one thing." },
     ]);
   });
 
@@ -164,11 +217,13 @@ describe("the tasks of Scheduled tasks", () => {
     expect(html).toContain("Your tasks <span class=\"tasks-count\">(2)</span>");
     expect(html).toContain('role="switch" aria-label="Every morning, list the three things on my calendar today."');
     expect(html).toContain('aria-label="Run now: Every morning, list the three things on my calendar today." title="Run now: at once, also outside its time or in the quiet hours. It still gives way to a reply."');
-    expect(html).toContain('aria-label="Delete: When the school mails, tell me." title="Delete"');
+    expect(html).toContain('aria-label="Delete: School mail" title="Delete"');
     expect(html).not.toContain('aria-label="Delete: One thing off the list"');
     expect(html).toContain("Last run failed");
     expect(html).toContain("Reads Gmail");
-    expect(html).toContain('aria-label="Run a Round now"');
+    expect(html).toContain("School mail</button>");
+    expect(html).toContain('class="task-subtitle m-0">When the school mails, tell me.</p>');
+    expect(html).toContain('title="Why: the model could not be reached"');
     expect(html).toContain("Latest developments");
     expect(html).not.toContain("tasks-footnote");
     expect(html).toContain('title="Runs while Scheduled tasks is on"');

@@ -3114,6 +3114,20 @@ body {
     }
   }
 
+  /* Under a name, the start of what the task does: one muted line. */
+  .task-subtitle {
+    overflow: hidden;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--color-muted);
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .task-name-input {
+    max-width: 24rem;
+  }
+
   /* Chips and the line flow as one text, so a long line wraps under a chip rather than below it. */
   .task-meta {
     margin-top: 0.25rem;

@@ -77,7 +77,7 @@ export function EraseEverything({
             <li>Every Session and its Messages, the focus of each day included</li>
             <li>Every Fact, Thread, Thread summary and person</li>
             <li>Every Project, Task and Subtask</li>
-            <li>The mail summaries, verdicts and drafts, and the Latest developments that Rounds wrote</li>
+            <li>The mail summaries, verdicts and drafts, the Latest developments, and your Scheduled tasks and their runs</li>
             <li>Disclosures, Blocked Calls and Approvals asked or given for one Session</li>
             <li>The pages the assistant wrote in the Notebook folder</li>
             <li>Messages on this device that were not sent yet</li>
