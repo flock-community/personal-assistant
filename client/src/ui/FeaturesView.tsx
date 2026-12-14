@@ -645,14 +645,14 @@ function FeatureIcon({
 }
 
 /**
- * The list could not be read, said as the cold open says a lost link: a danger glyph in the reactor's ring style, its
- * caption, what went wrong, and Retry, which says it is trying while it does. The glyph is not the reactor itself: the
+ * The list could not be read, said as the cold open says a lost link, in a HUD frame with danger corner marks: a danger
+ * glyph in the reactor's ring style, its caption, what went wrong, and Retry, which says it is trying while it does. The glyph is not the reactor itself: the
  * backend may well be up, only this read failed.
  */
 function LoadError({ text, onRetry }: { text: string; onRetry: () => Promise<void> }) {
   const [trying, setTrying] = useState(false);
   return (
-    <div role="alert" className="load-error">
+    <div role="alert" className="load-error hud-frame">
       <svg aria-hidden="true" viewBox="0 0 96 96" className="load-error-glyph">
         <circle cx="48" cy="48" r="45" className="load-error-ticks" />
         <circle cx="48" cy="48" r="36" className="load-error-ring" />

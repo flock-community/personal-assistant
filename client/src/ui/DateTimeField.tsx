@@ -300,7 +300,7 @@ export function DateTimeField({
         autoComplete="off"
         spellCheck={false}
         value={shown}
-        placeholder="2026-12-20 19:00"
+        placeholder="YYYY-MM-DD HH:MM"
         aria-describedby={describedBy}
         aria-invalid={invalid || undefined}
         onFocus={() => setTyping(value.replace("T", " "))}
