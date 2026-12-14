@@ -117,9 +117,11 @@ export function DateTimeField({
     if (!open || sheet || !list || !anchor) return;
     list.showPopover?.();
     const box = anchor.getBoundingClientRect();
+    // Below the whole field, its hint and error included, or above its label: never over its own words.
+    const around = (anchor.parentElement ?? anchor).getBoundingClientRect();
     const width = document.documentElement.clientWidth;
-    const below = box.bottom + 4 + list.offsetHeight <= window.innerHeight;
-    list.style.top = `${below ? box.bottom + 4 : Math.max(8, box.top - 4 - list.offsetHeight)}px`;
+    const below = around.bottom + 4 + list.offsetHeight <= window.innerHeight;
+    list.style.top = `${below ? around.bottom + 4 : Math.max(8, around.top - 4 - list.offsetHeight)}px`;
     list.style.left = `${Math.max(8, Math.min(box.left, width - list.offsetWidth - 8))}px`;
     const shut = () => setOpen(false);
     window.addEventListener("resize", shut);

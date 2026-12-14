@@ -353,10 +353,10 @@ function RunStatus({ result }: { result?: Result }) {
   return (
     <span role="status" className={result ? `task-meta-text task-run-status task-result-${result.tone}` : undefined}>
       {result && (
-        <>
+        <span key={result.text} className="task-arrive">
           <Icon name={result.tone === "danger" ? "warning" : result.tone === "ok" ? "check" : "clock"} className="h-3 w-3" />
           {result.text}
-        </>
+        </span>
       )}
     </span>
   );
@@ -477,7 +477,7 @@ function TaskCard({
             <p className="task-meta m-0">
               {task.builtIn && <span className="hud-chip">Built-in</span>}
               {showsFailed && (
-                <span className="hud-chip task-chip-failed" title={why}>
+                <span className="hud-chip task-chip-failed" title={why} data-arrived={failedNow ? true : undefined}>
                   <Icon name="warning" className="h-3 w-3" />
                   Last run failed
                   {!failedNow && task.failure && <span className="sr-only">: {task.failure}</span>}
@@ -688,7 +688,7 @@ function RoundCard({
               onClick={() => (editing ? close() : setEditing(true))}
             />
           </div>
-          <span aria-hidden="true" className="task-switch" />
+          <span aria-hidden="true" className="task-switch task-switch-empty" />
         </div>
         <Collapsible open={editing}>
           <div id={editorId} className="task-editor">
@@ -716,8 +716,8 @@ function RoundCard({
 }
 
 /**
- * A few settings saved on their own. With `onDone` (inside a card's editor) Save and Cancel are always there and close
- * it; without, they show once something changed.
+ * A few settings saved on their own, with Save and Cancel always in view, so it is plain how they save. With `onDone`
+ * (inside a card's editor) they close it; without, they wait, disabled, until something changed.
  */
 function FieldsForm({
   view,
@@ -781,24 +781,27 @@ function FieldsForm({
         />
       ))}
       {refused && refused.key === undefined && <FieldError id={`${label}-error`} text={refused.text} />}
-      {(onDone || changes.length > 0 || saved) && (
-        <div className="task-editor-actions">
-          {(onDone || changes.length > 0) && (
-            <>
-              <button type="submit" disabled={disabled || saving || anyInvalid} className="hud-button hud-button-primary">
-                Save
-              </button>
-              <button type="button" onClick={cancel} className="hud-button">
-                Cancel
-              </button>
-              {covers && <span className="text-xs text-muted">{covers}</span>}
-            </>
-          )}
-          <span role="status" className="saved-note text-xs">
-            {saved && changes.length === 0 ? "Saved." : ""}
-          </span>
-        </div>
-      )}
+      <div className="task-editor-actions">
+        <button
+          type="submit"
+          disabled={disabled || saving || anyInvalid || (!onDone && changes.length === 0)}
+          className="hud-button hud-button-primary"
+        >
+          Save
+        </button>
+        <button
+          type="button"
+          disabled={!onDone && changes.length === 0}
+          onClick={cancel}
+          className="hud-button"
+        >
+          Cancel
+        </button>
+        {covers && <span className="text-xs text-muted">{covers}</span>}
+        <span role="status" className="saved-note text-xs">
+          {saved && changes.length === 0 ? "Saved." : ""}
+        </span>
+      </div>
     </form>
   );
 }
