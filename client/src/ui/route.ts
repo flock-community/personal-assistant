@@ -12,6 +12,7 @@ export const ROUTED_VIEWS = [
   "notebook",
   "tasks",
   "calendar",
+  "scheduled",
   "settings",
   "features",
   "audit",

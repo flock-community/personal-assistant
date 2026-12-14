@@ -57,6 +57,7 @@ describe("keySequence", () => {
     expect(keySequence(key("m"), true)).toBe("mail");
     expect(keySequence(key("T"), true)).toBe("tasks");
     expect(keySequence(key("p"), true)).toBe("privacy");
+    expect(keySequence(key("r"), true)).toBe("scheduled");
   });
 
   it("reads a letter without the G before it, or an unknown letter after it, as nothing", () => {

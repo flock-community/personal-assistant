@@ -70,6 +70,7 @@ impl RoundsFeature {
             surfaces: vec![
                 "The latest developments, read in your next conversation".into(),
                 "A new conversation for each run of your own tasks".into(),
+                "Scheduled tasks in the menu, to write and run your tasks, while it is on".into(),
             ],
             requires: Vec::new(),
             reach: vec![

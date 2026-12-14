@@ -41,3 +41,28 @@ test("Scheduled tasks are off with the mail source off and no Latest development
       .getByRole("button", { name: "Suggestions" }),
   ).toHaveCount(0);
 });
+
+test("Scheduled tasks joins the menu while it is on, and its address says when it is off", async ({ page }) => {
+  await page.request.post("/__dev/backend/features-reset");
+  await page.goto("/#/scheduled");
+  const menu = page.getByRole("navigation", { name: "Sessions" });
+  const view = page.getByRole("article", { name: "Scheduled tasks" });
+
+  await expect(view).toContainText("Scheduled tasks are off");
+  await expect(menu.getByRole("button", { name: /^Scheduled tasks/ })).toHaveCount(0);
+
+  await view.getByRole("button", { name: "Turn on" }).click();
+  await expect(view.getByRole("heading", { name: /^Your tasks/ })).toBeVisible();
+  await expect(menu.getByRole("button", { name: /^Scheduled tasks/ })).toHaveAttribute("aria-current", "page");
+  expect(page.url()).toContain("#/scheduled");
+
+  await menu.getByRole("button", { name: /^Calendar/ }).click();
+  await page.locator("body").press("g");
+  await page.locator("body").press("r");
+  await expect(view).toBeVisible();
+
+  await view.getByRole("button", { name: "Open in Features" }).click();
+  const detail = page.getByRole("article", { name: "Features" }).getByRole("region", { name: "Scheduled tasks" });
+  await detail.getByRole("button", { name: "Disable" }).click();
+  await expect(menu.getByRole("button", { name: /^Scheduled tasks/ })).toHaveCount(0);
+});

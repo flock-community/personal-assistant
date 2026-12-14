@@ -649,7 +649,7 @@ function FeatureIcon({
  * glyph in the reactor's ring style, its caption, what went wrong, and Retry, which says it is trying while it does. The glyph is not the reactor itself: the
  * backend may well be up, only this read failed.
  */
-function LoadError({ text, onRetry }: { text: string; onRetry: () => Promise<void> }) {
+export function LoadError({ text, onRetry }: { text: string; onRetry: () => Promise<void> }) {
   const [trying, setTrying] = useState(false);
   return (
     <div role="alert" className="load-error hud-frame">

@@ -76,6 +76,10 @@ it. Erase Everything deletes the tasks and their runs. The Audit Export lists ea
 its prompt, with its prompt, trigger and scope, and its runs with the Session each posted in and why a failed one
 failed.
 
+**In the menu.** While the Feature is on, the menu lists Scheduled tasks beside the other views, at `#/scheduled` and
+G R, with the same tasks, built-in tasks and quiet hours as the Feature's Settings. While it is off the menu has no
+row for it, and its address says it is off and offers to turn it on.
+
 ## Why
 
 - One gate and one way of giving way to a turn keep the model free for the user, for every task. The Round's own rules

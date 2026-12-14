@@ -6,4 +6,5 @@ The assistant runs tasks for you in the background and posts each answer in a ne
 - **What a task reads**: what Latest developments reads, and Gmail only when you let that task read it.
 - **Run now** runs a task at once, also while it is off or in the quiet hours.
 - **Disable** above (or the switch in the Features list) stops every task, and **Enable** starts them again. Nothing runs in the quiet hours.
+- **In the menu**: while it is on, Scheduled tasks has a row of its own in the menu, with your tasks, the built-in ones and the quiet hours.
 - **A reply comes first**: a task gives way as soon as you start a conversation, waits until you are idle by default, and tries again later, up to 10 times. A run missed while the laptop slept runs once you have been idle for 5 minutes.

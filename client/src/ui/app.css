@@ -3763,6 +3763,28 @@ body {
     background: color-mix(in oklab, var(--color-accent) 3%, transparent);
   }
 
+  /* The Scheduled tasks view while its Feature is off: centred in the frame, with the glyph of its menu row. */
+  .scheduled-off {
+    display: flex;
+    min-height: min(20rem, 45vh);
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    text-align: center;
+  }
+
+  .scheduled-off-icon {
+    display: grid;
+    place-items: center;
+    width: 3.25rem;
+    height: 3.25rem;
+    margin-bottom: 0.25rem;
+    color: var(--color-accent);
+    border: 1px solid var(--color-line);
+    background: color-mix(in oklab, var(--color-accent) 6%, transparent);
+  }
+
   .tasks-empty-icon {
     display: grid;
     place-items: center;
