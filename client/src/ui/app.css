@@ -2936,18 +2936,53 @@ body {
   }
 
   /* A list that could not be read: a card with what went wrong and Retry. */
-  /* A HUD frame with its corner marks in the danger colour. */
+  /* Composed as the cold open's lost link: glyph, caption, words, action, in one centred column. */
   .load-error {
-    --frame: var(--color-danger);
-    --cut: 10px;
     display: flex;
+    flex-direction: column;
+    align-items: center;
     gap: 0.75rem;
     max-width: 36rem;
     margin: 3rem auto;
     padding: 1rem;
-    border: 1px solid color-mix(in oklab, var(--color-danger) 45%, transparent);
-    background: color-mix(in oklab, var(--color-danger) 6%, var(--color-panel));
+    text-align: center;
   }
+
+  .load-error-glyph {
+    width: 6rem;
+    height: 6rem;
+    color: var(--color-danger);
+    filter: drop-shadow(0 0 10px color-mix(in oklab, var(--color-danger) 35%, transparent));
+  }
+
+  .load-error-ticks {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 3;
+    stroke-dasharray: 1 5.07;
+    opacity: 0.6;
+  }
+
+  .load-error-ring {
+    fill: color-mix(in oklab, var(--color-danger) 8%, transparent);
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-dasharray: 40 8;
+  }
+
+  .load-error-mark {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 3;
+    stroke-linecap: square;
+    stroke-linejoin: miter;
+  }
+
+  .load-error-caption {
+    letter-spacing: var(--tracking-label);
+    color: var(--color-danger);
+  }
+
 
   /* Unsaved changes keep Save in view at the bottom of the panel. */
   .feature-save-dirty {
@@ -3599,8 +3634,26 @@ body {
     color: var(--color-muted);
   }
 
+  /* Today is a dot under its number; a box is only ever the keyboard focus. */
   .datetime-day[data-today] {
-    border-color: var(--color-line);
+    position: relative;
+    font-weight: 600;
+  }
+
+  .datetime-day[data-today]::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: 0.3rem;
+    width: 4px;
+    height: 4px;
+    margin-left: -2px;
+    border-radius: 50%;
+    background: var(--color-accent);
+  }
+
+  .datetime-day[data-today][aria-selected="true"]::after {
+    background: var(--color-on-accent);
   }
 
   .datetime-day[aria-disabled] {

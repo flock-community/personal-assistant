@@ -18,8 +18,8 @@ import {
   type TriggerKind,
 } from "./scheduled";
 
-const TRIGGER_ICONS: Record<TriggerKind, "clock" | "repeat" | "mail" | "spark"> = {
-  time: "clock",
+const TRIGGER_ICONS: Record<TriggerKind, "alarm" | "repeat" | "mail" | "spark"> = {
+  time: "alarm",
   interval: "repeat",
   mail: "mail",
   developments: "spark",

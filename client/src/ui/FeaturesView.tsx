@@ -322,7 +322,7 @@ export function FeaturesView({
       {detailOnly && (
         <button type="button" onClick={backToList} className="header-back mb-3">
           <span aria-hidden="true">←</span>
-          Back to Features
+          All Features
         </button>
       )}
       <div className={`view-head ${detailOnly ? "hidden" : ""}`}>
@@ -644,27 +644,35 @@ function FeatureIcon({
   );
 }
 
-/** The list could not be read: what went wrong, and Retry, which says it is trying while it does. */
+/**
+ * The list could not be read, said as the cold open says a lost link: a danger glyph in the reactor's ring style, its
+ * caption, what went wrong, and Retry, which says it is trying while it does. The glyph is not the reactor itself: the
+ * backend may well be up, only this read failed.
+ */
 function LoadError({ text, onRetry }: { text: string; onRetry: () => Promise<void> }) {
   const [trying, setTrying] = useState(false);
   return (
-    <div role="alert" className="load-error hud-frame">
-      <Icon name="warning" className="mt-0.5 h-5 w-5 text-danger" />
-      <div className="flex min-w-0 flex-1 flex-col items-start gap-3">
-        <p className="m-0 break-words">{text}</p>
-        <button
-          type="button"
-          disabled={trying}
-          onClick={async () => {
-            setTrying(true);
-            await onRetry();
-            setTrying(false);
-          }}
-          className="hud-button"
-        >
-          {trying ? "Trying again…" : "Retry"}
-        </button>
-      </div>
+    <div role="alert" className="load-error">
+      <svg aria-hidden="true" viewBox="0 0 96 96" className="load-error-glyph">
+        <circle cx="48" cy="48" r="45" className="load-error-ticks" />
+        <circle cx="48" cy="48" r="36" className="load-error-ring" />
+        <path d="M48 26l20 36H28z" className="load-error-mark" />
+        <path d="M48 40v10M48 55v1" className="load-error-mark" />
+      </svg>
+      <span className="hud-label load-error-caption">Read failed</span>
+      <p className="m-0 max-w-[40ch] text-center break-words">{text}</p>
+      <button
+        type="button"
+        disabled={trying}
+        onClick={async () => {
+          setTrying(true);
+          await onRetry();
+          setTrying(false);
+        }}
+        className="hud-button"
+      >
+        {trying ? "Trying again…" : "Retry"}
+      </button>
     </div>
   );
 }

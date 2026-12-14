@@ -505,9 +505,31 @@ test.describe("on a phone", () => {
     await expect(features.getByRole("region", { name: "Voice notes" })).toBeVisible();
     await expect(list).toBeHidden();
 
-    await features.getByRole("button", { name: "Back to Features" }).click();
+    await features.getByRole("button", { name: "All Features" }).click();
     await expect(list.getByRole("button", { name: /^Voice notes/ })).toBeFocused();
     await expect(features.getByRole("region", { name: "Voice notes" })).toHaveCount(0);
+  });
+
+  test.describe("with touch", () => {
+    test.use({ hasTouch: true, isMobile: true });
+
+    test("a tap on a row's switch toggles it and stays on the list; a tap beside it opens the Feature", async ({ page }) => {
+      await page.goto("/#/features");
+      const features = page.getByRole("article", { name: "Features" });
+      const list = features.getByRole("navigation", { name: "Installed Features" });
+      const toggle = list.getByRole("switch", { name: "Voice notes", exact: true });
+      const was = await toggle.isChecked();
+      const box = (await toggle.boundingBox())!;
+      expect(box.height).toBeGreaterThanOrEqual(44);
+
+      await toggle.tap();
+      await expect(toggle).toBeChecked({ checked: !was });
+      await expect(list).toBeVisible();
+      await expect(features.getByRole("region", { name: "Voice notes" })).toHaveCount(0);
+
+      await list.getByRole("button", { name: /^Voice notes/ }).tap();
+      await expect(features.getByRole("region", { name: "Voice notes" })).toBeVisible();
+    });
   });
 });
 
