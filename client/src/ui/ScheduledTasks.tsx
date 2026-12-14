@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
 import type { FeatureAction, FeatureField, FeatureFieldInput, FeatureView } from "../capture/port";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { FieldRow, type FeatureOutcome } from "./FeaturesView";
@@ -41,11 +41,52 @@ function MetaText({ parts }: { parts: string[] }) {
   );
 }
 
+/**
+ * The words of a text that fit the line clamp of the element around it, ending in "…" after a whole word. The clamp
+ * alone ends its last line mid-word. The element's own aria-label and title carry the whole text.
+ */
+function FitText({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [shown, setShown] = useState(text);
+  useLayoutEffect(() => {
+    const box = ref.current?.parentElement;
+    if (!box) return;
+    const fit = () => {
+      const probe = box.cloneNode(false) as HTMLElement;
+      Object.assign(probe.style, { position: "absolute", visibility: "hidden", width: `${box.clientWidth}px` });
+      probe.removeAttribute("id");
+      box.parentElement?.appendChild(probe);
+      const fits = (candidate: string) => {
+        probe.textContent = candidate;
+        return probe.scrollHeight <= probe.clientHeight + 1;
+      };
+      const words = text.split(/\s+/);
+      const cut = (count: number) => `${words.slice(0, count).join(" ").replace(/[\s,;:.]+$/, "")}…`;
+      const whole = fits(text);
+      let low = 1;
+      let high = words.length - 1;
+      if (!whole)
+        while (low < high) {
+          const middle = Math.ceil((low + high) / 2);
+          if (fits(cut(middle))) low = middle;
+          else high = middle - 1;
+        }
+      probe.remove();
+      setShown(whole ? text : cut(low));
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [text]);
+  return <span ref={ref}>{shown}</span>;
+}
+
 type Save = (values: FeatureFieldInput[]) => Promise<FeatureOutcome>;
 type Act = (action: FeatureAction) => Promise<FeatureOutcome>;
 
-/** What came of a Run now, said on the card it was asked on. */
-type Result = { tone: "ok" | "quiet" | "danger"; text: string };
+/** What came of a Run now, said on the card it was asked on. A failed run is shown as the failed chip, beside the schedule. */
+type Result = { tone: "ok" | "quiet" | "danger"; text: string; failedRun?: boolean };
 
 /** A refusal of a field: its key and why, without the key the backend puts in front. */
 type Refusal = { key?: string; text: string };
@@ -304,6 +345,12 @@ function IconButton({
  * region is only read out when it changes, so it is always there, empty while there is nothing to say.
  */
 function RunStatus({ result }: { result?: Result }) {
+  if (result?.failedRun)
+    return (
+      <span role="status" className="sr-only">
+        {result.text}
+      </span>
+    );
   return (
     <span role="status" className={result ? `task-meta-text task-run-status task-result-${result.tone}` : undefined}>
       {result && (
@@ -380,7 +427,7 @@ function TaskCard({
     setResult(
       outcome.ok
         ? { tone: "ok", text: "Ran. Its answer is in a new conversation." }
-        : { tone: ranTone(outcome.code), text: outcome.problem },
+        : { tone: ranTone(outcome.code), text: outcome.problem, failedRun: ranTone(outcome.code) === "danger" },
     );
   }
 
@@ -395,6 +442,10 @@ function TaskCard({
   const on = switching ?? task.on;
   const shown = result ?? (problem ? { tone: "danger" as const, text: problem } : undefined);
   const status: Result | undefined = running ? { tone: "quiet", text: "Running…" } : shown;
+  const failedNow = status?.failedRun ? status.text : undefined;
+  const why = failedNow ?? (task.failure && `Why: ${task.failure}`);
+  const showsFailed = !running && (failedNow !== undefined || (task.failed && status?.tone !== "danger"));
+  const showsSchedule = !status || failedNow !== undefined;
 
   return (
     <li className="task-item">
@@ -417,21 +468,20 @@ function TaskCard({
                 tabIndex={-1}
                 onClick={() => (editing ? close() : open())}
                 className="task-title"
+                aria-label={task.title}
+                title={task.title}
               >
-                {task.title}
+                <FitText text={task.title} />
               </button>
             </h4>
             {task.subtitle && <p className="task-subtitle m-0">{task.subtitle}</p>}
             <p className="task-meta m-0">
               {task.builtIn && <span className="hud-chip">Built-in</span>}
-              {task.failed && !running && status?.tone !== "danger" && (
-                <span
-                  className="hud-chip task-chip-failed"
-                  title={task.failure ? `Why: ${task.failure}` : undefined}
-                >
+              {showsFailed && (
+                <span className="hud-chip task-chip-failed" title={why}>
                   <Icon name="warning" className="h-3 w-3" />
                   Last run failed
-                  {task.failure && <span className="sr-only">: {task.failure}</span>}
+                  {!failedNow && task.failure && <span className="sr-only">: {task.failure}</span>}
                 </span>
               )}
               {task.readsGmail && (
@@ -446,8 +496,10 @@ function TaskCard({
                   When idle
                 </span>
               )}
-              {!status && (
-                <MetaText parts={[...task.meta, ...(task.lastRun && !task.failed ? [`last run: ${task.lastRun}`] : [])]} />
+              {showsSchedule && (
+                <MetaText
+                  parts={[...task.meta, ...(task.lastRun && !task.failed && !failedNow ? [`last run: ${task.lastRun}`] : [])]}
+                />
               )}
               <RunStatus result={status} />
             </p>
@@ -605,7 +657,8 @@ function RoundCard({
               <span className="hud-chip">Built-in</span>
               {!status && (
                 <span className="task-meta-text task-meta-line">
-                  A brief of what changed{every.length > 0 ? `, ${every.join(" ")}` : ""}
+                  {view.on ? `Runs while ${view.name} is on` : `Off: runs once ${view.name} is on`} · A brief of what
+                  changed{every.length > 0 ? `, ${every.join(" ")}` : ""}
                 </span>
               )}
               <RunStatus result={status} />
@@ -634,16 +687,7 @@ function RoundCard({
               onClick={() => (editing ? close() : setEditing(true))}
             />
           </div>
-          <span className="task-switch task-status-slot">
-            <span
-              className="hud-chip task-status"
-              data-on={view.on || undefined}
-              title={view.on ? `Runs while ${view.name} is on` : `Follows the ${view.name} switch`}
-            >
-              <span aria-hidden="true" className="task-status-dot" />
-              {view.on ? "Always on" : "Off"}
-            </span>
-          </span>
+          <span aria-hidden="true" className="task-switch task-status-slot" />
         </div>
         <Collapsible open={editing}>
           <div id={editorId} className="task-editor">
