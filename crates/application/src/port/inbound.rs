@@ -1334,15 +1334,15 @@ pub trait Rounds: Send + Sync {
     async fn tasks(&self) -> Result<Vec<TaskStatus>, StoreError>;
 
     /// Stores a new task. `at` is a time on the user's clock: when a one-off runs, and when a repeating task runs
-    /// first; a repeating task without one runs first now. None, and nothing stored, for a one-off whose time has
-    /// passed.
+    /// first, or next after now when it has passed; a repeating task without one runs first a full hour, day or week
+    /// from now. None, and nothing stored, for a one-off whose time has passed.
     async fn add_task(&self, task: NewScheduledTask) -> Result<Option<ScheduledTask>, StoreError>;
 
     /// False, and nothing changed, while a Round or a task runs.
     async fn delete_task(&self, id: ScheduledTaskId) -> Result<bool, StoreError>;
 
-    /// Changes what `change` holds. A repeating task switched on moves to its next time after now, or runs first now
-    /// when it has none. A new schedule is taken as creating the task takes it: the task is due at its new time, and
+    /// Changes what `change` holds. A repeating task switched on moves to its next time after now, or to a full step
+    /// from now when it has none: switching a task on never runs it at once. A new schedule is taken as creating the task takes it: the task is due at its new time, and
     /// a mail trigger with another query, or a task that becomes or stops being one, looks at the mail afresh.
     async fn change_task(&self, id: ScheduledTaskId, change: TaskChange) -> Result<TaskChanged, StoreError>;
 

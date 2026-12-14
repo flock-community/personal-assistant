@@ -12,6 +12,7 @@ import {
   scheduledTasks,
   shownFor,
   taskInputs,
+  titleOf,
   valuesOf,
   type Part,
   type ScheduledTask,
@@ -291,8 +292,8 @@ function DeleteTaskDialog({
   );
 }
 
-/** An icon button with its name for assistive tech and as a tooltip. */
-function IconButton({
+/** A task's action, as a bordered button with its icon and its word, so it never reads as text or as a field. */
+function ActionButton({
   icon,
   label,
   tip,
@@ -302,18 +303,19 @@ function IconButton({
   pending = false,
   expanded,
   controls,
+  danger = false,
   buttonRef,
 }: {
-  icon: "play" | "pencil";
+  icon: "play" | "pencil" | "trash";
   label: string;
   tip: string;
-  /** Shown beside the icon where there is room: only for the primary action. */
-  text?: string;
+  text: string;
   onClick: () => void;
   disabled: boolean;
   pending?: boolean;
   expanded?: boolean;
   controls?: string;
+  danger?: boolean;
   buttonRef?: Ref<HTMLButtonElement>;
 }) {
   return (
@@ -327,15 +329,53 @@ function IconButton({
       aria-controls={controls}
       disabled={disabled || pending}
       onClick={onClick}
-      className={`hud-button hud-button-quiet task-action ${text ? "task-action-labelled" : ""}`}
+      className={`hud-button sched-action ${danger ? "hud-button-danger sched-action-delete" : ""}`}
     >
       {pending ? <span aria-hidden="true" className="indicator-ring" /> : <Icon name={icon} />}
-      {text && (
-        <span aria-hidden="true" className="task-action-text">
-          {text}
-        </span>
-      )}
+      <span aria-hidden="true">{text}</span>
     </button>
+  );
+}
+
+/** A task's switch with its state in words beside it; its name stays the task's, as the list's switches are named. */
+function TaskSwitch({
+  title,
+  on,
+  disabled,
+  onChange,
+}: {
+  title: string;
+  on: boolean;
+  disabled: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <label className="task-switch">
+      <span aria-hidden="true" className="task-switch-word" data-on={on || undefined}>
+        {on ? "On" : "Off"}
+      </span>
+      <input
+        type="checkbox"
+        role="switch"
+        aria-label={title}
+        title={`Turn ${on ? "off" : "on"}: ${title}`}
+        checked={on}
+        aria-checked={on}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+        className="settings-switch"
+      />
+    </label>
+  );
+}
+
+/** What a task does, as text to read: its Edit button is the way to change it. */
+function PromptPreview({ text }: { text: string }) {
+  return text.trim() === "" ? null : (
+    <blockquote className="task-prompt">
+      <span className="task-prompt-label">Prompt</span>
+      <span className="task-prompt-text">{text.trim()}</span>
+    </blockquote>
   );
 }
 
@@ -460,27 +500,15 @@ function TaskCard({
             <Icon name={task.builtIn ? "tasks" : TRIGGER_ICONS[task.trigger]} />
           </span>
           <div className="task-main">
-            <h4 className="task-title-wrap m-0">
-              <button
-                id={titleId}
-                type="button"
-                tabIndex={-1}
-                onClick={() => (editing ? close() : open())}
-                className="task-title"
-                aria-label={task.title}
-                title={task.title}
-              >
-                <FitText text={task.title} />
-              </button>
+            <h4 id={titleId} className="task-title m-0" aria-label={task.title} title={task.title}>
+              <FitText text={task.title} />
             </h4>
-            {task.subtitle && <p className="task-subtitle m-0">{task.subtitle}</p>}
             <p className="task-meta m-0">
               {task.builtIn && <span className="hud-chip">Built-in</span>}
               {showsFailed && (
                 <span className="hud-chip task-chip-failed" title={why} data-arrived={failedNow ? true : undefined}>
                   <Icon name="warning" className="h-3 w-3" />
                   Last run failed
-                  {!failedNow && task.failure && <span className="sr-only">: {task.failure}</span>}
                 </span>
               )}
               {task.readsGmail && (
@@ -502,44 +530,49 @@ function TaskCard({
               )}
               <RunStatus result={status} />
             </p>
+            {showsFailed && task.failure && !failedNow && <p className="task-why m-0">Why: {task.failure}</p>}
           </div>
-          <div className="task-actions">
-            {task.run && (
-              <IconButton
-                icon="play"
-                label={`${task.run.label}: ${task.title}`}
-                tip={RUN_TIP}
-                text="Run now"
-                pending={running}
-                disabled={disabled || !task.run.enabled}
-                onClick={() => void run()}
-              />
-            )}
-            <IconButton
-              icon="pencil"
-              label={`Edit: ${task.title}`}
-              tip="Edit"
-              text="Edit"
-              expanded={editing}
-              controls={editorId}
-              disabled={disabled}
-              buttonRef={edit}
-              onClick={() => (editing ? close() : open())}
+          <TaskSwitch title={task.title} on={on} disabled={disabled || switching !== undefined} onChange={(next) => void toggle(next)} />
+        </div>
+        {!editing && (
+          <PromptPreview
+            text={task.title === titleOf(task.prompt) ? task.prompt.trim().split("\n").slice(1).join("\n") : task.prompt}
+          />
+        )}
+        <div className="task-foot">
+          {task.run && (
+            <ActionButton
+              icon="play"
+              label={`${task.run.label}: ${task.title}`}
+              tip={RUN_TIP}
+              text="Run now"
+              pending={running}
+              disabled={disabled || !task.run.enabled}
+              onClick={() => void run()}
             />
-          </div>
-          <span className="task-switch">
-            <input
-              type="checkbox"
-              role="switch"
-              aria-label={task.title}
-              title={`Turn ${on ? "off" : "on"}: ${task.title}`}
-              checked={on}
-              aria-checked={on}
-              disabled={disabled || switching !== undefined}
-              onChange={(event) => void toggle(event.target.checked)}
-              className="settings-switch"
+          )}
+          <ActionButton
+            icon="pencil"
+            label={`Edit: ${task.title}`}
+            tip="Edit the prompt and the schedule"
+            text="Edit"
+            expanded={editing}
+            controls={editorId}
+            disabled={disabled}
+            buttonRef={edit}
+            onClick={() => (editing ? close() : open())}
+          />
+          {task.remove && (
+            <ActionButton
+              icon="trash"
+              label={`${task.remove.label}: ${task.title}`}
+              tip="Delete this task and its runs"
+              text="Delete"
+              danger
+              disabled={disabled || !task.remove.enabled}
+              onClick={onDelete}
             />
-          </span>
+          )}
         </div>
         <Collapsible open={editing}>
           <div id={editorId}>
@@ -554,13 +587,6 @@ function TaskCard({
                 disabled={disabled}
                 onSave={save}
                 onCancel={close}
-                remove={
-                  task.remove && {
-                    label: `${task.remove.label}: ${task.title}`,
-                    enabled: task.remove.enabled,
-                    onDelete,
-                  }
-                }
               />
             )}
           </div>
@@ -637,16 +663,8 @@ function RoundCard({
             <Icon name="reactor" />
           </span>
           <div className="task-main">
-            <h4 className="task-title-wrap m-0">
-              <button
-                id={titleId}
-                type="button"
-                tabIndex={-1}
-                onClick={() => (editing ? close() : setEditing(true))}
-                className="task-title"
-              >
-                {title}
-              </button>
+            <h4 id={titleId} className="task-title m-0">
+              {title}
             </h4>
             <p className="task-meta m-0">
               <span className="hud-chip">Built-in</span>
@@ -664,31 +682,30 @@ function RoundCard({
               <RunStatus result={status} />
             </p>
           </div>
-          <div className="task-actions">
-            {model.run && (
-              <IconButton
-                icon="play"
-                label={`${model.run.label}: ${title}`}
-                tip={RUN_TIP}
-                text="Run now"
-                pending={running}
-                disabled={disabled || !model.run.enabled}
-                onClick={() => void run()}
-              />
-            )}
-            <IconButton
-              icon="pencil"
-              label={`Edit: ${title}`}
-              tip="Edit"
-              text="Edit"
-              expanded={editing}
-              controls={editorId}
-              disabled={disabled}
-              buttonRef={edit}
-              onClick={() => (editing ? close() : setEditing(true))}
+        </div>
+        <div className="task-foot">
+          {model.run && (
+            <ActionButton
+              icon="play"
+              label={`${model.run.label}: ${title}`}
+              tip={RUN_TIP}
+              text="Run now"
+              pending={running}
+              disabled={disabled || !model.run.enabled}
+              onClick={() => void run()}
             />
-          </div>
-          <span aria-hidden="true" className="task-switch task-switch-empty" />
+          )}
+          <ActionButton
+            icon="pencil"
+            label={`Edit: ${title}`}
+            tip="Edit what it reads and how often it runs"
+            text="Edit"
+            expanded={editing}
+            controls={editorId}
+            disabled={disabled}
+            buttonRef={edit}
+            onClick={() => (editing ? close() : setEditing(true))}
+          />
         </div>
         <Collapsible open={editing}>
           <div id={editorId} className="task-editor">
@@ -855,7 +872,6 @@ function TaskForm({
   disabled,
   onSave,
   onCancel,
-  remove,
 }: {
   view: FeatureView;
   fields: FeatureField[];
@@ -865,8 +881,6 @@ function TaskForm({
   disabled: boolean;
   onSave: Save;
   onCancel: () => void;
-  /** A task that exists and may go: its Delete sits at the far end of the foot, away from Save. */
-  remove?: { label: string; enabled: boolean; onDelete: () => void };
 }) {
   const field = (part: Part) => fields.find((each) => each.key === keys[part]);
   const nameField = field("name");
@@ -1005,7 +1019,7 @@ function TaskForm({
               />
               <FieldError id={`${ids.at}-error`} text={problemAt("at")} />
               <p id={`${ids.at}-hint`} className="task-hint m-0">
-                {once ? "" : existing ? "It repeats from this time. " : "Without one, it first runs now. "}
+                {once ? "" : existing ? "It repeats from this time. " : "Without one, it first runs an hour, day or week from now. "}
                 Type it as <span className="whitespace-nowrap">2026-12-20 19:00</span>, or pick one.
               </p>
             </div>
@@ -1063,18 +1077,6 @@ function TaskForm({
         <button type="button" onClick={onCancel} className="hud-button">
           Cancel
         </button>
-        {remove && (
-          <button
-            type="button"
-            aria-label={remove.label}
-            disabled={disabled || saving || !remove.enabled}
-            onClick={remove.onDelete}
-            className="hud-button hud-button-quiet task-delete"
-          >
-            <Icon name="trash" />
-            Delete task
-          </button>
-        )}
       </div>
     </form>
   );

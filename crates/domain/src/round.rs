@@ -581,6 +581,23 @@ pub fn next_after(
     }
 }
 
+/// When a task created or switched on at `now` is due first: at its time `at` when that is in this minute or later,
+/// since the user types times to the minute, else at the next time after now that its trigger steps to from `at`.
+/// Without a time it waits a full step from now, as a daily task without a time runs first a day after it was
+/// switched on. A mail trigger whose time passed looks at once: a first look only remembers what it found.
+pub fn first_after(
+    trigger: &Trigger,
+    at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+    zone: Tz,
+) -> Option<DateTime<Utc>> {
+    match (at, trigger) {
+        (Some(at), _) if now - at < Duration::minutes(1) => Some(at),
+        (_, Trigger::Mail(_)) => Some(now),
+        (at, _) => next_after(trigger, at.unwrap_or(now), now, zone),
+    }
+}
+
 /// The instant a time on the user's clock names. A time the clocks skip when they go forward is taken an hour later.
 pub fn on_clock(local: NaiveDateTime, zone: Tz) -> Option<DateTime<Utc>> {
     [local, local + Duration::hours(1)]
@@ -942,6 +959,33 @@ mod tests {
         );
         assert_eq!(next_after(&Trigger::Once, monday, monday, zone), None);
         assert_eq!(next_after(&Trigger::Developments, monday, monday, zone), None);
+    }
+
+    #[test]
+    fn a_task_switched_on_or_created_waits_for_its_next_time_and_never_runs_at_once() {
+        let zone = place().zone;
+        let now = at("2026-03-23T10:00:30Z");
+        let daily = Trigger::Daily;
+        assert_eq!(
+            first_after(&daily, None, now, zone),
+            Some(now + Duration::days(1)),
+            "without a time, a day"
+        );
+        assert_eq!(
+            first_after(&daily, Some(at("2026-03-23T10:00:00Z")), now, zone),
+            Some(at("2026-03-23T10:00:00Z"))
+        );
+        assert_eq!(
+            first_after(&daily, Some(at("2026-03-23T07:00:00Z")), now, zone),
+            Some(at("2026-03-24T07:00:00Z")),
+            "a time that passed today: tomorrow"
+        );
+        let mail = Trigger::Mail("from:school".into());
+        assert_eq!(
+            first_after(&mail, Some(at("2026-01-01T07:00:00Z")), now, zone),
+            Some(now),
+            "a first look"
+        );
     }
 
     #[test]
