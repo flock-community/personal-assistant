@@ -324,6 +324,7 @@ fn fill(store: &SqliteStore) -> SessionId {
         )
         .unwrap();
     let task = ScheduledTask {
+        name: Some(format!("Move {TOKEN}")),
         prompt: format!("Remind me of the move to {TOKEN}"),
         enabled: true,
         ..ScheduledTask::off_the_list(at("2026-09-25T06:00:00Z"))
@@ -337,6 +338,7 @@ fn fill(store: &SqliteStore) -> SessionId {
                 started_at: at("2026-09-25T06:07:00Z"),
                 ended_at: at("2026-09-25T06:08:00Z"),
                 outcome: RoundOutcome::Briefed,
+                failure: None,
                 session_id: Some(SessionId(TOKEN.into())),
                 model: None,
             },

@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use pa_application::port::outbound::{BriefStore, RoundStore, StoreError};
 use pa_domain::model::{RoundId, ScheduledTaskId, SessionId};
-use pa_domain::round::{Round, RoundBrief, RoundOutcome, ScheduledTask, TaskRun, Trigger};
+use pa_domain::round::{Round, RoundBrief, RoundOutcome, ScheduledTask, TaskFailure, TaskRun, Trigger};
 use rusqlite::types::Type;
 use rusqlite::{OptionalExtension, Row, params};
 
@@ -11,8 +11,8 @@ use super::codec::{Id, decode_instant, encode_instant};
 const ROUND_COLUMNS: &str = "id, started_at, ended_at, outcome, notes, tasks, events, mails, model";
 const BRIEF_COLUMNS: &str = "round_id, written_at, text, fingerprint, from_mail, model";
 const TASK_COLUMNS: &str =
-    "id, prompt, trigger, query, wait_for_idle, scope, enabled, next_at, mark, attempts, created_at";
-const RUN_COLUMNS: &str = "id, task_id, started_at, ended_at, outcome, session_id, model";
+    "id, prompt, trigger, query, wait_for_idle, scope, enabled, next_at, mark, attempts, created_at, name";
+const RUN_COLUMNS: &str = "id, task_id, started_at, ended_at, outcome, session_id, model, failure";
 
 fn to_task(row: &Row<'_>) -> rusqlite::Result<ScheduledTask> {
     let trigger: String = row.get(2)?;
@@ -30,6 +30,7 @@ fn to_task(row: &Row<'_>) -> rusqlite::Result<ScheduledTask> {
         mark: row.get(8)?,
         attempts: row.get(9)?,
         created_at: decode_instant(row.get(10)?),
+        name: row.get(11)?,
     })
 }
 
@@ -44,6 +45,13 @@ fn to_run(row: &Row<'_>) -> rusqlite::Result<TaskRun> {
             .ok_or_else(|| rusqlite::Error::InvalidColumnType(4, "outcome".into(), Type::Text))?,
         session_id: row.get::<_, Option<String>>(5)?.map(SessionId),
         model: row.get(6)?,
+        failure: match row.get::<_, Option<String>>(7)? {
+            Some(failure) => Some(
+                TaskFailure::from_name(&failure)
+                    .ok_or_else(|| rusqlite::Error::InvalidColumnType(7, "failure".into(), Type::Text))?,
+            ),
+            None => None,
+        },
     })
 }
 
@@ -160,8 +168,11 @@ impl RoundStore for SqliteStore {
         self.with(|c| {
             c.execute(
                 &format!(
-                    "INSERT INTO scheduled_tasks ({TASK_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-                     ON CONFLICT (id) DO UPDATE SET prompt = excluded.prompt, enabled = excluded.enabled,
+                    "INSERT INTO scheduled_tasks ({TASK_COLUMNS})
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                     ON CONFLICT (id) DO UPDATE SET name = excluded.name, prompt = excluded.prompt,
+                         trigger = excluded.trigger, query = excluded.query,
+                         wait_for_idle = excluded.wait_for_idle, scope = excluded.scope, enabled = excluded.enabled,
                          next_at = excluded.next_at, mark = excluded.mark, attempts = excluded.attempts"
                 ),
                 params![
@@ -175,7 +186,8 @@ impl RoundStore for SqliteStore {
                     task.next_at.map(encode_instant),
                     task.mark,
                     task.attempts,
-                    encode_instant(task.created_at)
+                    encode_instant(task.created_at),
+                    task.name
                 ],
             )
         })
@@ -189,7 +201,7 @@ impl RoundStore for SqliteStore {
     fn record_task_run(&self, run: &TaskRun, keep: usize) -> Result<(), StoreError> {
         self.atomic(|c| {
             c.execute(
-                &format!("INSERT INTO task_runs ({RUN_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"),
+                &format!("INSERT INTO task_runs ({RUN_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)"),
                 params![
                     Id(run.id.0),
                     Id(run.task_id.0),
@@ -197,7 +209,8 @@ impl RoundStore for SqliteStore {
                     encode_instant(run.ended_at),
                     run.outcome.name(),
                     run.session_id.as_ref().map(|id| &id.0),
-                    run.model
+                    run.model,
+                    run.failure.map(TaskFailure::name)
                 ],
             )?;
             c.execute(

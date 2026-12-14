@@ -1341,14 +1341,10 @@ pub trait Rounds: Send + Sync {
     /// False, and nothing changed, while a Round or a task runs.
     async fn delete_task(&self, id: ScheduledTaskId) -> Result<bool, StoreError>;
 
-    /// Changes the task's prompt or its switch. A repeating task switched on moves to its next time after now, or
-    /// runs first now when it has none. False, and nothing changed, while a Round or a task runs.
-    async fn edit_task(
-        &self,
-        id: ScheduledTaskId,
-        prompt: Option<String>,
-        enabled: Option<bool>,
-    ) -> Result<bool, StoreError>;
+    /// Changes what `change` holds. A repeating task switched on moves to its next time after now, or runs first now
+    /// when it has none. A new schedule is taken as creating the task takes it: the task is due at its new time, and
+    /// a mail trigger with another query, or a task that becomes or stops being one, looks at the mail afresh.
+    async fn change_task(&self, id: ScheduledTaskId, change: TaskChange) -> Result<TaskChanged, StoreError>;
 
     /// Runs the task now, as `run` does a Round. None when there is no such task.
     async fn run_task(&self, id: ScheduledTaskId) -> Result<Option<Result<TaskRun, Skip>>, StoreError>;
@@ -1358,16 +1354,46 @@ pub trait Rounds: Send + Sync {
 pub struct TaskStatus {
     pub task: ScheduledTask,
     pub line: String,
+    /// When it is due next, on the user's clock.
+    pub next_local: Option<NaiveDateTime>,
     pub last: Option<TaskRun>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NewScheduledTask {
+    pub name: Option<String>,
     pub prompt: String,
     pub trigger: Trigger,
     pub at: Option<NaiveDateTime>,
     pub wait_for_idle: bool,
     pub scope: Vec<String>,
+}
+
+/// A change to a Scheduled Task: each part that is Some replaces what the task holds. `name` Some(None) clears it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskChange {
+    pub name: Option<Option<String>>,
+    pub prompt: Option<String>,
+    pub enabled: Option<bool>,
+    pub schedule: Option<TaskSchedule>,
+    pub wait_for_idle: Option<bool>,
+    pub scope: Option<Vec<String>>,
+}
+
+/// When a task runs: its trigger and, for a time trigger, the time on the user's clock it runs at or first runs at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskSchedule {
+    pub trigger: Trigger,
+    pub at: Option<NaiveDateTime>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskChanged {
+    Changed,
+    /// Nothing changed: a Round or a task runs.
+    Busy,
+    /// Nothing changed: the new schedule runs once, at a time that has passed.
+    Passed,
 }
 
 /// What the last Sync did, for the settings page. Kept in memory, not stored.

@@ -535,8 +535,9 @@ impl<'a> Pages<'a> {
         Some(page(DEVELOPMENTS.into(), format!("{DEVELOPMENTS}.md"), blocks.join("\n")))
     }
 
-    /// Each task under its title with its prompt, trigger and scope (`describe` names Gmail), then its kept runs,
-    /// oldest first, with the Session each posted in.
+    /// Each task under its title, the name the user gave it or the start of its prompt, with its prompt, trigger and
+    /// scope (`describe` names Gmail), then its kept runs, oldest first, with why a failed one failed and the Session
+    /// each posted in.
     fn tasks_page(&self, records: &AuditRecords<'_>) -> Option<AuditPage> {
         if records.tasks.is_empty() {
             return None;
@@ -566,7 +567,13 @@ impl<'a> Pages<'a> {
                         .and_then(|id| self.sessions.iter().find(|s| &s.id == id))
                         .map(|s| format!(" · {}", link(&session_title(s))))
                         .unwrap_or_default();
-                    let _ = writeln!(block, "- {} · {}{session}", minute(run.started_at), run.outcome.name());
+                    let failure = run.failure.map(|f| format!(" ({})", f.name())).unwrap_or_default();
+                    let _ = writeln!(
+                        block,
+                        "- {} · {}{failure}{session}",
+                        minute(run.started_at),
+                        run.outcome.name()
+                    );
                 }
                 block
             })

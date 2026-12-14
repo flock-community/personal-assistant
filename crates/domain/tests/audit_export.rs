@@ -8,7 +8,7 @@ use pa_domain::model::{
     AssistantMessage, Fact, FactId, Message, MessageId, Mode, Provenance, Relation, RelationId, RoundId,
     ScheduledTaskId, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
 };
-use pa_domain::round::{GMAIL, RoundBrief, RoundOutcome, ScheduledTask, TaskRun, Trigger};
+use pa_domain::round::{GMAIL, RoundBrief, RoundOutcome, ScheduledTask, TaskFailure, TaskRun, Trigger};
 use regex::Regex;
 use uuid::Uuid;
 
@@ -743,6 +743,7 @@ fn render_briefs(briefs: &[RoundBrief]) -> Vec<AuditPage> {
 fn the_scheduled_tasks_page_lists_each_task_with_its_prompt_and_its_runs() {
     let task = ScheduledTask {
         id: ScheduledTaskId::mint(),
+        name: Some("Garage".into()),
         prompt: "Remind me to call the garage".into(),
         enabled: true,
         trigger: Trigger::Once,
@@ -751,6 +752,7 @@ fn the_scheduled_tasks_page_lists_each_task_with_its_prompt_and_its_runs() {
     };
     let mail = ScheduledTask {
         id: ScheduledTaskId::mint(),
+        name: None,
         prompt: "Tell me what the school newsletter means for our week".into(),
         wait_for_idle: false,
         scope: vec![GMAIL.into()],
@@ -762,18 +764,28 @@ fn the_scheduled_tasks_page_lists_each_task_with_its_prompt_and_its_runs() {
         started_at: at(16, 5),
         ended_at: at(16, 6),
         outcome: RoundOutcome::Briefed,
+        failure: None,
         session_id: None,
         model: None,
     };
+    let failed = TaskRun {
+        id: RoundId::mint(),
+        started_at: at(16, 30),
+        ended_at: at(16, 31),
+        outcome: RoundOutcome::Failed,
+        failure: Some(TaskFailure::GaveWay),
+        ..run.clone()
+    };
 
-    let pages = render_scheduled(&[], &[task, mail], &[run]);
+    let pages = render_scheduled(&[], &[task, mail], &[failed, run]);
 
     assert_eq!(
         page(&pages, "Scheduled tasks"),
         "# Scheduled tasks\n\n\
-         ## Remind me to call the garage\n\n\
+         ## Garage\n\n\
          Created 2026-09-16 08:00 · Once · done · waits until you are idle · local only\n\n\
-         > Remind me to call the garage\n\n- 2026-09-16 08:05 · briefed\n\n\
+         > Remind me to call the garage\n\n- 2026-09-16 08:05 · briefed\n\
+         - 2026-09-16 08:30 · failed (gave_way)\n\n\
          ## Tell me what the school newsletter means for our week\n\n\
          Created 2026-09-16 08:00 · Once · done · reads Gmail\n\n\
          > Tell me what the school newsletter means for our week\n"

@@ -9,15 +9,17 @@ use pa_domain::model::{AssistantMessage, Message, MessageId, RoundId, ScheduledT
 use pa_domain::round::{
     BriefReply, CATCH_UP_IDLE_MINUTES, GMAIL, Gate, MAX_ATTEMPTS, MAX_EVENTS, MAX_MAILS, MAX_TASKS,
     MISSED_AFTER_MINUTES, NOTE_TASKS_WATERMARK, NoteTask, OFF_THE_LIST, Round, RoundBrief, RoundInput,
-    RoundMail, RoundOutcome, RoundPrompt, ScheduledTask, Skip, TaskRun, Trigger, VAULT_WATERMARK,
-    capped_brief, changed_notes, gate, is_due, is_quiet, mail_content, next_after, on_clock, round_prompt,
-    task_prompt,
+    RoundMail, RoundOutcome, RoundPrompt, ScheduledTask, Skip, TaskFailure, TaskRun, Trigger,
+    VAULT_WATERMARK, capped_brief, changed_notes, gate, is_due, is_quiet, mail_content, next_after, on_clock,
+    round_prompt, task_prompt,
 };
 use pa_domain::vault::VaultNote;
 use serde_json::json;
 use tokio::sync::{Mutex, watch};
 
-use crate::port::inbound::{Mail, NewScheduledTask, RoundRun, RoundStatus, Rounds, TaskStatus};
+use crate::port::inbound::{
+    Mail, NewScheduledTask, RoundRun, RoundStatus, Rounds, TaskChange, TaskChanged, TaskSchedule, TaskStatus,
+};
 use crate::port::outbound::{
     BriefStore, Calendar, Clock, MailAssistStore, ModelGateway, NoteTaskSource, RoundStore,
     SessionRepository, StoreError, Transactions, in_transaction,
@@ -148,6 +150,18 @@ impl RoundService {
             }
         }
         self.wakes.lock().expect("the wakes lock is never poisoned").0 = Some(self.clock.now());
+    }
+
+    /// When a task on `schedule` is due first: at its time, or now for a repeating task without one, and not before a
+    /// brief for a developments trigger. None for a one-off whose time has passed.
+    fn first_time(&self, schedule: &TaskSchedule) -> Option<Option<DateTime<Utc>>> {
+        let now = self.clock.now();
+        let at = schedule.at.and_then(|at| on_clock(at, self.settings.get().place.zone));
+        match schedule.trigger {
+            Trigger::Once if at.is_none_or(|at| at < now) => None,
+            Trigger::Developments => Some(None),
+            _ => Some(Some(at.unwrap_or(now))),
+        }
     }
 
     fn is_quiet(&self, settings: &RoundSettings, now: DateTime<Utc>) -> bool {
@@ -425,6 +439,7 @@ impl RoundService {
             started_at,
             ended_at: started_at,
             outcome: RoundOutcome::Unchanged,
+            failure: None,
             session_id: None,
             model: None,
         };
@@ -486,7 +501,10 @@ impl RoundService {
             Asked::Replied(reply) => reply,
             Asked::Yielded => return self.finish(task, run, RoundOutcome::Yielded, manual, None),
             Asked::Expired => return self.finish(task, run, RoundOutcome::Expired, manual, None),
-            Asked::Failed => return self.finish(task, run, RoundOutcome::Failed, manual, None),
+            Asked::Failed => {
+                let run = TaskRun { failure: Some(TaskFailure::Model), ..run };
+                return self.finish(task, run, RoundOutcome::Failed, manual, None);
+            }
         };
         task.mark = mark;
         let model = self.model.models().await.ok().and_then(|served| served.current);
@@ -521,6 +539,7 @@ impl RoundService {
             task.attempts = if outcome == RoundOutcome::Yielded { task.attempts + 1 } else { 0 };
             if task.attempts >= MAX_ATTEMPTS {
                 run.outcome = RoundOutcome::Failed;
+                run.failure = Some(TaskFailure::GaveWay);
                 task.attempts = 0;
             }
             if task.attempts == 0 {
@@ -601,6 +620,14 @@ impl RoundService {
     }
 }
 
+/// A task that reads mail on a trigger needs Gmail in its scope: the trigger puts it there.
+fn with_mail(trigger: &Trigger, mut scope: Vec<String>) -> Vec<String> {
+    if matches!(trigger, Trigger::Mail(_)) && !scope.iter().any(|c| c == GMAIL) {
+        scope.push(GMAIL.into());
+    }
+    scope
+}
+
 enum Asked {
     Replied(BriefReply),
     Yielded,
@@ -636,6 +663,7 @@ impl Rounds for RoundService {
             .into_iter()
             .map(|task| TaskStatus {
                 line: task.describe(zone),
+                next_local: task.next_at.map(|at| at.with_timezone(&zone).naive_local()),
                 last: runs.iter().find(|run| run.task_id == task.id).cloned(),
                 task,
             })
@@ -643,27 +671,22 @@ impl Rounds for RoundService {
     }
 
     async fn add_task(&self, new: NewScheduledTask) -> Result<Option<ScheduledTask>, StoreError> {
-        let now = self.clock.now();
-        let zone = self.settings.get().place.zone;
-        let at = new.at.and_then(|at| on_clock(at, zone));
-        if new.trigger == Trigger::Once && at.is_none_or(|at| at < now) {
+        let Some(next_at) = self.first_time(&TaskSchedule { trigger: new.trigger.clone(), at: new.at })
+        else {
             return Ok(None);
-        }
-        let mut scope = new.scope;
-        if matches!(new.trigger, Trigger::Mail(_)) && !scope.iter().any(|c| c == GMAIL) {
-            scope.push(GMAIL.into());
-        }
+        };
         let task = ScheduledTask {
             id: ScheduledTaskId::mint(),
+            name: new.name,
             prompt: new.prompt,
-            next_at: if new.trigger == Trigger::Developments { None } else { Some(at.unwrap_or(now)) },
+            next_at,
+            scope: with_mail(&new.trigger, new.scope),
             trigger: new.trigger,
             wait_for_idle: new.wait_for_idle,
-            scope,
             enabled: true,
             mark: None,
             attempts: 0,
-            created_at: now,
+            created_at: self.clock.now(),
         };
         self.rounds.save_task(&task)?;
         Ok(Some(task))
@@ -675,20 +698,36 @@ impl Rounds for RoundService {
         Ok(true)
     }
 
-    async fn edit_task(
-        &self,
-        id: ScheduledTaskId,
-        prompt: Option<String>,
-        enabled: Option<bool>,
-    ) -> Result<bool, StoreError> {
-        let Ok(_running) = self.running.try_lock() else { return Ok(false) };
+    async fn change_task(&self, id: ScheduledTaskId, change: TaskChange) -> Result<TaskChanged, StoreError> {
+        let Ok(_running) = self.running.try_lock() else { return Ok(TaskChanged::Busy) };
         let Some(mut task) = self.scheduled_tasks()?.into_iter().find(|t| t.id == id) else {
-            return Ok(true);
+            return Ok(TaskChanged::Changed);
         };
-        if let Some(prompt) = prompt {
+        if let Some(schedule) = change.schedule {
+            let Some(next_at) = self.first_time(&schedule) else { return Ok(TaskChanged::Passed) };
+            if task.trigger != schedule.trigger
+                && (matches!(task.trigger, Trigger::Mail(_)) || matches!(schedule.trigger, Trigger::Mail(_)))
+            {
+                task.mark = None;
+            }
+            task.next_at = next_at;
+            task.attempts = 0;
+            task.trigger = schedule.trigger;
+        }
+        if let Some(scope) = change.scope {
+            task.scope = scope;
+        }
+        task.scope = with_mail(&task.trigger, std::mem::take(&mut task.scope));
+        if let Some(wait_for_idle) = change.wait_for_idle {
+            task.wait_for_idle = wait_for_idle;
+        }
+        if let Some(name) = change.name {
+            task.name = name;
+        }
+        if let Some(prompt) = change.prompt {
             task.prompt = prompt;
         }
-        if let Some(enabled) = enabled {
+        if let Some(enabled) = change.enabled {
             let now = self.clock.now();
             if enabled && !task.enabled && task.trigger == Trigger::Developments {
                 task.next_at = None;
@@ -705,7 +744,7 @@ impl Rounds for RoundService {
             task.enabled = enabled;
         }
         self.rounds.save_task(&task)?;
-        Ok(true)
+        Ok(TaskChanged::Changed)
     }
 
     async fn run_task(&self, id: ScheduledTaskId) -> Result<Option<Result<TaskRun, Skip>>, StoreError> {

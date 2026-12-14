@@ -406,6 +406,8 @@ pub const MISSED_AFTER_MINUTES: i64 = 3;
 pub const MAIL_POLL_MINUTES: i64 = 15;
 const MAX_TASK_PROMPT: usize = 1_000;
 const MAX_TITLE: usize = 60;
+/// The longest name the user may give a task.
+pub const MAX_TASK_NAME: usize = 60;
 const TASK_INSTRUCTION: &str = include_str!("../prompts/task-instruction.md");
 
 /// What makes a Scheduled Task due (ADR 0079): a time, once or again each hour, day or week, a new mail that matches
@@ -466,6 +468,8 @@ impl Trigger {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScheduledTask {
     pub id: ScheduledTaskId,
+    /// A short name the user gave it; without one, the task goes by the start of its prompt.
+    pub name: Option<String>,
     pub prompt: String,
     pub trigger: Trigger,
     pub wait_for_idle: bool,
@@ -494,6 +498,7 @@ impl ScheduledTask {
     pub fn off_the_list(now: DateTime<Utc>) -> Self {
         Self {
             id: OFF_THE_LIST,
+            name: None,
             prompt: OFF_THE_LIST_PROMPT.into(),
             trigger: Trigger::Daily,
             wait_for_idle: true,
@@ -508,7 +513,11 @@ impl ScheduledTask {
 
     /// The name the Features page and the Sessions of its runs show.
     pub fn title(&self) -> String {
-        if self.id == OFF_THE_LIST { "One thing off the list".into() } else { text(&self.prompt, MAX_TITLE) }
+        match &self.name {
+            Some(name) => text(name, MAX_TITLE),
+            None if self.id == OFF_THE_LIST => "One thing off the list".into(),
+            None => text(&self.prompt, MAX_TITLE),
+        }
     }
 
     pub fn reads_mail(&self) -> bool {
@@ -580,6 +589,30 @@ pub fn on_clock(local: NaiveDateTime, zone: Tz) -> Option<DateTime<Utc>> {
         .map(|at| at.to_utc())
 }
 
+/// Why a run failed, kept so the user can see it. It names a cause and holds nothing the run read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskFailure {
+    /// The model call returned an error.
+    Model,
+    /// A turn interrupted it [`MAX_ATTEMPTS`] times in a row.
+    GaveWay,
+}
+
+impl TaskFailure {
+    const ALL: [Self; 2] = [Self::Model, Self::GaveWay];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Model => "model",
+            Self::GaveWay => "gave_way",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| f.name() == name)
+    }
+}
+
 /// One run of a Scheduled Task: when, how it ended, and the Session it posted its Message in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskRun {
@@ -588,6 +621,8 @@ pub struct TaskRun {
     pub started_at: DateTime<Utc>,
     pub ended_at: DateTime<Utc>,
     pub outcome: RoundOutcome,
+    /// Why a failed run failed; None for every other outcome.
+    pub failure: Option<TaskFailure>,
     pub session_id: Option<SessionId>,
     pub model: Option<String>,
 }
@@ -913,6 +948,7 @@ mod tests {
     fn a_task_is_due_at_its_time_and_missed_when_it_fell_due_while_no_wake_ran() {
         let task = ScheduledTask {
             id: ScheduledTaskId::mint(),
+            name: None,
             prompt: "Call the garage".into(),
             trigger: Trigger::Once,
             wait_for_idle: true,
@@ -946,10 +982,28 @@ mod tests {
     }
 
     #[test]
+    fn a_task_goes_by_its_name_and_without_one_by_the_start_of_its_prompt() {
+        let task = ScheduledTask { name: None, ..ScheduledTask::off_the_list(at("2026-11-14T09:00:00Z")) };
+        assert_eq!(task.title(), "One thing off the list");
+        let mine = ScheduledTask {
+            id: ScheduledTaskId::mint(),
+            prompt: "Call the garage\nabout the tyres".into(),
+            ..task
+        };
+        assert_eq!(mine.title(), "Call the garage about the tyres");
+        let named = ScheduledTask { name: Some("Garage".into()), ..mine };
+        assert_eq!(named.title(), "Garage");
+        for failure in [TaskFailure::Model, TaskFailure::GaveWay] {
+            assert_eq!(TaskFailure::from_name(failure.name()), Some(failure));
+        }
+    }
+
+    #[test]
     fn a_task_prompt_holds_the_task_then_the_data_and_the_brief_inside_markers() {
         let place = place();
         let task = ScheduledTask {
             id: ScheduledTaskId::mint(),
+            name: None,
             prompt: "Tell me what the school wrote".into(),
             trigger: Trigger::Developments,
             wait_for_idle: true,

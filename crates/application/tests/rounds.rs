@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, Duration, NaiveDateTime, Utc};
 use pa_application::port::inbound::{
     Approvals as _, NewScheduledTask, RoundRun, Rounds as _, SendMessages, SendOutcome, Sessions as _,
+    TaskChange, TaskChanged, TaskSchedule,
 };
 use pa_application::port::outbound::{
     BriefStore, Clock, Connector as _, MailAssistStore, ModelError, RoundStore, SessionRepository,
@@ -15,10 +16,10 @@ use pa_application::settings::{RoundSources, Settings};
 use pa_application::testing::{Answer, FakeCalendar, Fakes};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{MailAssistEntry, MailAssistKind};
-use pa_domain::model::{MessageId, SessionId, UserMessage};
+use pa_domain::model::{MessageId, ScheduledTaskId, SessionId, UserMessage};
 use pa_domain::round::{
     BriefReply, GMAIL, MAX_ATTEMPTS, MAX_BRIEF_WORDS, NOTE_TASKS_WATERMARK, OFF_THE_LIST, RoundBrief,
-    RoundOutcome, ScheduledTask, Skip, TaskRun, Trigger, VAULT_WATERMARK,
+    RoundOutcome, ScheduledTask, Skip, TaskFailure, TaskRun, Trigger, VAULT_WATERMARK,
 };
 use pa_domain::vault::VaultChoice;
 
@@ -570,6 +571,7 @@ fn tasks_only() -> Round {
 
 fn new_task(trigger: Trigger, at: Option<&str>, wait_for_idle: bool) -> NewScheduledTask {
     NewScheduledTask {
+        name: None,
         prompt: "Remind me to call the garage".into(),
         trigger,
         at: at.map(|at| NaiveDateTime::parse_from_str(at, "%Y-%m-%d %H:%M").unwrap()),
@@ -586,6 +588,22 @@ impl Round {
     fn runs(&self) -> Vec<TaskRun> {
         self.fakes.store.task_runs().unwrap()
     }
+
+    async fn change(&self, id: ScheduledTaskId, change: TaskChange) -> TaskChanged {
+        self.services.rounds.change_task(id, change).await.unwrap()
+    }
+
+    async fn task(&self, id: ScheduledTaskId) -> ScheduledTask {
+        self.services.rounds.tasks().await.unwrap().into_iter().find(|s| s.task.id == id).unwrap().task
+    }
+}
+
+fn change() -> TaskChange {
+    TaskChange { name: None, prompt: None, enabled: None, schedule: None, wait_for_idle: None, scope: None }
+}
+
+fn local(at: &str) -> Option<NaiveDateTime> {
+    Some(NaiveDateTime::parse_from_str(at, "%Y-%m-%d %H:%M").unwrap())
 }
 
 #[tokio::test]
@@ -767,6 +785,8 @@ async fn a_task_a_turn_interrupts_stays_due_and_fails_after_ten_tries() {
 
     let outcomes: Vec<RoundOutcome> = round.runs().iter().map(|run| run.outcome).collect();
     assert_eq!(outcomes[0], RoundOutcome::Failed);
+    assert_eq!(round.runs()[0].failure, Some(TaskFailure::GaveWay), "it says why");
+    assert!(round.runs()[1..].iter().all(|run| run.failure.is_none()));
     assert!(outcomes[1..].iter().all(|outcome| *outcome == RoundOutcome::Yielded));
     assert_eq!(outcomes.len(), MAX_ATTEMPTS as usize);
     assert!(
@@ -795,8 +815,104 @@ async fn the_built_in_task_is_off_until_switched_on_and_runs_now_when_asked() {
         SessionRepository::find(&*round.fakes.store, run.session_id.as_ref().unwrap()).unwrap().unwrap();
     assert_eq!(session.title.as_deref(), Some("One thing off the list"));
 
-    round.services.rounds.edit_task(OFF_THE_LIST, None, Some(true)).await.unwrap();
+    round.change(OFF_THE_LIST, TaskChange { enabled: Some(true), ..change() }).await;
     round.fakes.model.round_reply(brief("Done."));
     round.wake().await;
     assert_eq!(round.runs().len(), 2, "switched on, it runs first now");
+}
+
+#[tokio::test]
+async fn a_task_whose_model_call_fails_records_that_the_model_failed() {
+    let round = tasks_only();
+    let task = round.add(new_task(Trigger::Daily, None, false)).await;
+    round.fakes.model.round_reply(Err(ModelError::Failed("connection refused".into())));
+
+    let run = round.services.rounds.run_task(task.id).await.unwrap().unwrap().unwrap();
+
+    assert_eq!((run.outcome, run.failure), (RoundOutcome::Failed, Some(TaskFailure::Model)));
+    assert_eq!(round.runs(), [run]);
+}
+
+#[tokio::test]
+async fn a_task_takes_a_name_and_a_new_schedule_as_creating_it_would() {
+    let round = tasks_only();
+    let task = round.add(new_task(Trigger::Daily, None, true)).await;
+
+    let changed = round
+        .change(
+            task.id,
+            TaskChange {
+                name: Some(Some("Garage".into())),
+                schedule: Some(TaskSchedule { trigger: Trigger::Weekly, at: local("2026-11-20 08:00") }),
+                wait_for_idle: Some(false),
+                ..change()
+            },
+        )
+        .await;
+
+    assert_eq!(changed, TaskChanged::Changed);
+    let task = round.task(task.id).await;
+    assert_eq!(task.title(), "Garage");
+    assert_eq!(task.trigger, Trigger::Weekly);
+    assert_eq!(task.next_at, Some("2026-11-20T06:00:00Z".parse().unwrap()), "08:00 in Athens");
+    assert!(!task.wait_for_idle);
+    assert_eq!(task.prompt, "Remind me to call the garage", "the prompt stays");
+
+    round.change(task.id, TaskChange { name: Some(None), ..change() }).await;
+    assert_eq!(round.task(task.id).await.title(), "Remind me to call the garage");
+}
+
+#[tokio::test]
+async fn a_task_that_becomes_a_mail_trigger_or_another_one_looks_at_the_mail_afresh() {
+    let round = tasks_only();
+    let task = round.add(new_task(Trigger::Mail("from:school".into()), None, false)).await;
+    round.wake().await;
+    assert!(round.task(task.id).await.mark.is_some());
+
+    let to = |query: &str| TaskChange {
+        schedule: Some(TaskSchedule { trigger: Trigger::Mail(query.into()), at: None }),
+        ..change()
+    };
+    round.change(task.id, to("from:club")).await;
+    let changed = round.task(task.id).await;
+    assert_eq!(changed.mark, None, "another query starts again");
+    assert_eq!(changed.scope, [GMAIL]);
+
+    round.wake().await;
+    round.change(task.id, to("from:club")).await;
+    assert!(round.task(task.id).await.mark.is_some(), "the same query keeps what it saw");
+
+    round
+        .change(
+            task.id,
+            TaskChange {
+                schedule: Some(TaskSchedule { trigger: Trigger::Daily, at: None }),
+                scope: Some(Vec::new()),
+                ..change()
+            },
+        )
+        .await;
+    let daily = round.task(task.id).await;
+    assert_eq!((daily.mark, daily.scope), (None, Vec::<String>::new()));
+    assert_eq!(daily.next_at, Some(round.clock.now()), "a repeating task without a time runs first now");
+}
+
+#[tokio::test]
+async fn a_task_moved_to_a_time_that_has_passed_keeps_its_schedule() {
+    let round = tasks_only();
+    let task = round.add(new_task(Trigger::Daily, None, false)).await;
+
+    let changed = round
+        .change(
+            task.id,
+            TaskChange {
+                name: Some(Some("Garage".into())),
+                schedule: Some(TaskSchedule { trigger: Trigger::Once, at: local("2026-11-15 10:59") }),
+                ..change()
+            },
+        )
+        .await;
+
+    assert_eq!(changed, TaskChanged::Passed);
+    assert_eq!(round.task(task.id).await, task, "nothing changed");
 }
