@@ -959,10 +959,14 @@ function SwitchRow({
 }) {
   return (
     <div className="task-switch-row">
-      <label htmlFor={id} className="min-w-0 flex-1 text-sm">
-        {label}
-        {note && <span className="task-hint block">{note}</span>}
-      </label>
+      <div className="min-w-0 flex-1 text-sm">
+        <label htmlFor={id}>{label}</label>
+        {note && (
+          <span id={`${id}-note`} className="task-hint block">
+            {note}
+          </span>
+        )}
+      </div>
       <input
         id={id}
         type="checkbox"
@@ -970,7 +974,7 @@ function SwitchRow({
         checked={checked}
         aria-checked={checked}
         aria-invalid={problem ? true : undefined}
-        aria-describedby={problem ? `${id}-error` : undefined}
+        aria-describedby={[note && `${id}-note`, problem && `${id}-error`].filter(Boolean).join(" ") || undefined}
         onChange={(event) => onChange(event.target.checked)}
         className="settings-switch"
       />
