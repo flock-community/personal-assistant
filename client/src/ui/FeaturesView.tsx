@@ -1084,7 +1084,7 @@ function FieldRow({
             className="hud-input w-24 font-mono text-sm"
           />
           {field.unit && (
-            <span className="font-mono text-xs text-muted">{field.unit}</span>
+            <span className="w-[7ch] shrink-0 font-mono text-xs text-muted">{field.unit}</span>
           )}
         </span>
       );
