@@ -26,10 +26,14 @@ The Round's service is the scheduler. It runs **Scheduled Tasks**. The Round is 
 developments", and it runs as before. A second built-in task, "One thing off the list", and the tasks the user writes
 run under the same gate, with these differences.
 
-**A task.** A task has a prompt in the user's words, a trigger, a scope, a "wait until you are idle" setting and a
-switch. The trigger is a time, once or every hour, day or week from a first time on the user's clock, a new mail that
+**A task.** A task has an optional name of at most 60 characters, a prompt in the user's words, a trigger, a scope, a
+"wait until you are idle" setting and a switch. The trigger is a time, once or every hour, day or week from a first time on the user's clock, a new mail that
 matches a Gmail query, or new Latest developments. "Wait until you are idle" is on by default for every task. The user
-creates a task, changes its prompt, switches it and deletes it on the Features page, in the Feature that was Rounds.
+creates a task, changes its name, prompt, trigger, time or query, scope and "wait until you are idle", switches it and
+deletes it on the Features page, in the Feature that was Rounds. A changed trigger, time or query is taken as creating
+the task takes it: the task is due at its new time, a one-off at a time that has passed is refused, and a mail trigger
+with another query, or a task that becomes or stops being one, looks at the mail afresh. The built-in tasks keep their
+prompt and their switch as the only things the user changes.
 The Feature's switch starts and stops every scheduled run.
 
 **The gate.** A task runs when its time came, outside the quiet hours, when no turn runs, when the model server has
@@ -66,8 +70,11 @@ cannot be deleted. When it is missing, as after Erase Everything, the scheduler 
 
 **Storage.** The tasks and their last 200 runs are Personal Data in the encrypted database (ADR 0030). A look of a
 mail trigger that finds no new mail is not kept as a run. A mail trigger remembers every mail its last look found, so a
-mail the user archived hides no newer one. Erase Everything deletes the tasks and their runs. The Audit Export lists each task with
-its prompt, trigger and scope, and its runs with the Session each posted in.
+mail the user archived hides no newer one. A failed run keeps why it failed: the model call
+failed, or a turn interrupted it 10 times in a row. That cause holds nothing the run read, and the Features page shows
+it. Erase Everything deletes the tasks and their runs. The Audit Export lists each task under its name, or the start of
+its prompt, with its prompt, trigger and scope, and its runs with the Session each posted in and why a failed one
+failed.
 
 ## Why
 
@@ -112,7 +119,9 @@ its prompt, trigger and scope, and its runs with the Session each posted in.
 - Web search is not in a task's scope. ADR 0054 asks an Approval for every query.
 - The mail-assist sweeper blanks the mail exchange of a run's Session that the user never wrote in, as for a mail
   Session (ADR 0058).
-- The tasks have no name: the Session and the Features page show the start of the prompt.
+- A task the user gave no name goes by the start of its prompt, in its Sessions and on the Features page.
+- The Features page does not say "Round": the user sees the built-in task as "Latest developments" and the Feature as
+  "Scheduled tasks". The code and these ADRs keep the word.
 - The user cannot keep the Latest developments off and their own tasks on, other than by switching every Round source
   off. Open this again when a user asks for it.
 - Open this decision again when a run should use tools, propose an Outward Act, or reach the phone.
