@@ -552,10 +552,12 @@ export interface MailMessage {
  * YYYY-MM-DD) are those of the Task of a TASK or WAITING_FOR proposal.
  */
 export interface MailProposal {
-  act: "ARCHIVE" | "REPLY" | "TASK" | "KEEP" | "WAITING_FOR";
+  act: "ARCHIVE" | "REPLY" | "TASK" | "KEEP" | "WAITING_FOR" | "UNSUBSCRIBE";
   reason: string;
   title?: string;
   due?: string;
+  /** The https link of UNSUBSCRIBE, from the mail's own header. The client opens it; the assistant never requests it (ADR 0082). */
+  link?: string;
 }
 
 /**

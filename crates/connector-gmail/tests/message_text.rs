@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD};
-use pa_connector_gmail::message_text::{MAX_RAW_BODY_CHARS, body, strip_html};
+use pa_connector_gmail::message_text::{MAX_RAW_BODY_CHARS, body, strip_html, unsubscribe_link};
 use serde_json::{Value, json};
 
 fn enc(text: &str) -> String {
@@ -106,4 +106,165 @@ fn the_charset_comes_from_the_parts_content_type_with_utf8_as_the_fallback() {
 #[test]
 fn part_data_that_is_not_base64url_is_unusable() {
     assert!(body(&plain_part("not+base64/", None)).is_err());
+}
+
+fn link(value: &str) -> Option<String> {
+    unsubscribe_link(&json!({ "headers": [{ "name": "list-unsubscribe", "value": value }] }))
+}
+
+/// A host of exactly `len` characters: three labels of 63 and a last one that fills the rest.
+fn host_of(len: usize) -> String {
+    format!("{0}.{0}.{0}.{1}", "a".repeat(63), "b".repeat(len - 3 * 64))
+}
+
+#[test]
+fn the_https_entry_of_the_list_unsubscribe_header_is_the_link() {
+    assert_eq!(link("<https://news.example/u?id=1>").as_deref(), Some("https://news.example/u?id=1"));
+    assert_eq!(
+        link("<mailto:off@news.example?subject=x>, <https://news.example/u>").as_deref(),
+        Some("https://news.example/u")
+    );
+    assert_eq!(link("  <https://Bücher.example/u>  ").as_deref(), Some("https://xn--bcher-kva.example/u"));
+}
+
+#[test]
+fn the_first_https_entry_wins() {
+    assert_eq!(
+        link("<https://first.example/a>, <https://second.example/b>").as_deref(),
+        Some("https://first.example/a")
+    );
+    assert_eq!(
+        unsubscribe_link(&json!({ "headers": [
+            { "name": "List-Unsubscribe", "value": "<https://first.example/a>" },
+            { "name": "List-Unsubscribe", "value": "<https://second.example/b>" },
+        ] }))
+        .as_deref(),
+        Some("https://first.example/a")
+    );
+}
+
+#[test]
+fn a_mail_without_the_header_or_with_only_mailto_has_no_link() {
+    assert_eq!(unsubscribe_link(&json!({ "headers": [] })), None);
+    assert_eq!(unsubscribe_link(&json!({})), None);
+    assert_eq!(link("<mailto:off@news.example>"), None);
+}
+
+#[test]
+fn a_value_that_is_not_a_clean_list_of_angle_bracket_entries_has_no_link() {
+    for value in [
+        "https://news.example/u",
+        "<https://news.example/u",
+        "https://news.example/u>",
+        "(comment) <https://news.example/u>",
+        "<https://news.example/u> junk",
+        "<https://news.example/u>, junk",
+        "",
+    ] {
+        assert_eq!(link(value), None, "{value:?}");
+    }
+}
+
+#[test]
+fn an_empty_entry_rejects_the_whole_value() {
+    assert_eq!(link("<>"), None);
+    assert_eq!(link("<>, <https://news.example/u>"), None);
+}
+
+#[test]
+fn a_bracket_inside_an_entry_rejects_the_whole_value() {
+    assert_eq!(link("<https://news.example/>x>"), None);
+    assert_eq!(link("<<https://news.example/>, <https://other.example/>"), None);
+}
+
+#[test]
+fn only_the_https_scheme_written_as_https_slash_slash_counts() {
+    for value in
+        ["<http://news.example/u>", "<ftp://news.example/u>", "<javascript:alert(1)>", "<//news.example/u>"]
+    {
+        assert_eq!(link(value), None, "{value:?}");
+    }
+    assert_eq!(link("<HTTPS://news.example/u>").as_deref(), Some("https://news.example/u"));
+}
+
+#[test]
+fn a_third_slash_after_the_scheme_has_no_link() {
+    assert_eq!(link("<https:///news.example/u>"), None);
+    assert_eq!(link("<https:///u>"), None);
+}
+
+#[test]
+fn a_backslash_has_no_link() {
+    assert_eq!(link("<https://news.example\\@evil.example/>"), None);
+    assert_eq!(link("<https://news.example/a\\b>"), None);
+}
+
+#[test]
+fn a_user_name_or_a_password_has_no_link() {
+    assert_eq!(link("<https://user@news.example/u>"), None);
+    assert_eq!(link("<https://user:pw@news.example/u>"), None);
+    assert_eq!(link("<https://:pw@news.example/u>"), None);
+    assert_eq!(link("<https://news.example@evil.example/u>"), None);
+}
+
+#[test]
+fn an_ip_address_as_host_has_no_link() {
+    assert_eq!(link("<https://127.0.0.1/u>"), None);
+    assert_eq!(link("<https://[::1]/u>"), None);
+    assert_eq!(link("<https://2130706433/u>"), None);
+}
+
+#[test]
+fn a_host_of_one_label_or_below_localhost_has_no_link() {
+    assert_eq!(link("<https://intranet/u>"), None);
+    assert_eq!(link("<https://localhost/u>"), None);
+    assert_eq!(link("<https://localhost./u>"), None);
+    assert_eq!(link("<https://app.localhost/u>"), None);
+    assert_eq!(link("<https://APP.LOCALHOST/u>"), None);
+    assert_eq!(link("<https://localhost.example/u>").as_deref(), Some("https://localhost.example/u"));
+}
+
+#[test]
+fn a_host_longer_than_253_characters_has_no_link() {
+    let (ok, long) = (host_of(253), host_of(254));
+    assert_eq!(link(&format!("<https://{ok}/u>")), Some(format!("https://{ok}/u")));
+    assert_eq!(link(&format!("<https://{long}/u>")), None);
+}
+
+#[test]
+fn whitespace_inside_an_entry_has_no_link() {
+    assert_eq!(link("<https://news.example/u v>"), None);
+    assert_eq!(link("<https://news.example/u\u{a0}v>"), None);
+}
+
+#[test]
+fn a_control_character_has_no_link() {
+    for value in [
+        "<https://news.example/u\u{0}>",
+        "<https://news.example/u\u{7f}>",
+        "<https://news.example/\tu>",
+        "<https://news.example/\nu>",
+    ] {
+        assert_eq!(link(value), None, "{value:?}");
+    }
+}
+
+#[test]
+fn a_folded_value_is_unfolded_before_it_is_read() {
+    assert_eq!(
+        link("<mailto:off@news.example>,\r\n <https://news.example/u>").as_deref(),
+        Some("https://news.example/u")
+    );
+    assert_eq!(
+        link("<mailto:off@news.example>,\r\n\t<https://news.example/u>").as_deref(),
+        Some("https://news.example/u")
+    );
+    assert_eq!(link("<https://news.example/u>\r\n "), link("<https://news.example/u>"));
+    // A line break that is not followed by white space is not a fold.
+    assert_eq!(link("<https://news.example/\r\nu>"), None);
+}
+
+#[test]
+fn an_over_long_value_has_no_link() {
+    assert_eq!(link(&format!("<https://news.example/{}>", "a".repeat(2_100))), None);
 }

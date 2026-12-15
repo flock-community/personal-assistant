@@ -8,9 +8,9 @@ use chrono_tz::Tz;
 use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
-    ContextSource, InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistKind,
-    MailProposal, MailRunOutcome, ProposedAct, RunContext, add_working_days, mail_run_summary_prompt,
-    sender_name, task_title,
+    AuthResult, ContextSource, InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin,
+    MailAssistKind, MailProposal, MailRunOutcome, ProposedAct, RunContext, add_working_days,
+    mail_run_summary_prompt, sender_name, task_title,
 };
 use pa_domain::model::ApprovalId;
 use serde_json::json;
@@ -75,8 +75,8 @@ impl RunReading {
     }
 }
 
-/// Sender, subject and date of a mail, as a row shows them.
-type Texts = (String, String, String);
+/// Sender, subject, date and unsubscribe link of a mail, as a row shows them.
+type Texts = (String, String, String, Option<String>);
 
 /// What one mail of the batch came to.
 enum Step {
@@ -502,7 +502,12 @@ impl MailInboxRunService {
                     }
                 };
                 let thread_id = message.thread_id.clone();
-                let texts = (message.from.clone(), message.subject.clone(), message.date.clone());
+                let texts = (
+                    message.from.clone(),
+                    message.subject.clone(),
+                    message.date.clone(),
+                    message.unsubscribe_link.clone(),
+                );
                 match until_turn(&mut turns, self.take(&id)).await {
                     None => outcome = MailRunOutcome::Stopped,
                     Some(Step::Stop(stop)) => outcome = stop,
@@ -590,6 +595,7 @@ impl MailInboxRunService {
         spam: bool,
         from: &str,
         subject: &str,
+        unsubscribe: Option<&str>,
     ) -> Result<Vec<MailProposal>, StoreError> {
         let today = self.clock.now().with_timezone(&self.settings.get().place.zone).date_naive();
         // A day in the past, or more than a year ahead, is a misreading of the mail: the Task has none.
@@ -630,6 +636,13 @@ impl MailInboxRunService {
                     ..MailProposal::new(ProposedAct::WaitingFor, "You wrote the last message of this thread.")
                 },
             );
+        }
+        // The link is the mail's own and nothing is sent to it: the user opens it in the browser (ADR 0082).
+        if let Some(link) = unsubscribe {
+            proposals.push(MailProposal {
+                link: Some(link.to_string()),
+                ..MailProposal::new(ProposedAct::Unsubscribe, "")
+            });
         }
         Ok(proposals)
     }
@@ -726,14 +739,20 @@ impl MailInboxRuns for MailInboxRunService {
                 continue;
             }
             let texts = match read.ok().flatten() {
-                Some(m) => Some((m.from, m.subject, m.date)),
+                Some(m) => Some((m.from, m.subject, m.date, m.unsubscribe_link)),
                 None => cached,
             };
-            let spam = self
+            let verdict = self
                 .assist_store
                 .find(&mail.mail_id, MailAssistKind::Verdict)?
-                .and_then(|row| parse_verdict(&row.body))
-                .is_some_and(|v| v.spam_or_phishing);
+                .and_then(|row| parse_verdict(&row.body));
+            let spam = verdict.as_ref().is_some_and(|v| v.spam_or_phishing);
+            // Only a mail with a clean verdict and a sender that passed the check (a missing result does not pass),
+            // and not reported as spam (ADR 0082).
+            let unsubscribe = texts.as_ref().and_then(|t| t.3.as_deref()).filter(|_| {
+                mail.closed_as != Some(InboxRowClosed::Spam)
+                    && verdict.as_ref().is_some_and(|v| !v.flags() && v.auth == AuthResult::Pass)
+            });
             let failure = match mail.state {
                 InboxRowState::NoVerdict => {
                     self.assist_store.failure(&mail.mail_id, MailAssistKind::Verdict)?.map(|f| f.cause)
@@ -741,14 +760,14 @@ impl MailInboxRuns for MailInboxRunService {
                 _ => None,
             };
             let proposals = if mail.state == InboxRowState::Proposed {
-                let (from, subject, _) = texts.clone().unwrap_or_default();
-                self.proposals_of(&mail, spam, &from, &subject)?
+                let (from, subject, ..) = texts.clone().unwrap_or_default();
+                self.proposals_of(&mail, spam, &from, &subject, unsubscribe)?
             } else {
                 Vec::new()
             };
             let done = acts.iter().filter(|a| a.mail_id == mail.mail_id).map(|a| a.act).collect();
             let found = texts.is_some();
-            let (from, subject, date) = texts.clone().unwrap_or_default();
+            let (from, subject, date, _) = texts.clone().unwrap_or_default();
             if let Some(texts) = texts {
                 shown.insert(mail.mail_id.clone(), texts);
             }

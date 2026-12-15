@@ -48,6 +48,9 @@ struct MailEntry {
     archived: bool,
     #[serde(default)]
     dmarc: Option<String>,
+    /// The https link of the `List-Unsubscribe` header, none unless given.
+    #[serde(default)]
+    unsubscribe_link: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -59,6 +62,7 @@ struct Mail {
     body: String,
     date: DateTime<Utc>,
     dmarc: String,
+    unsubscribe_link: Option<String>,
     /// Label names; INBOX while it is in the inbox.
     labels: BTreeSet<String>,
 }
@@ -103,6 +107,7 @@ impl DemoMailbox {
                 body: entry.body,
                 date: now - Duration::seconds((entry.hours_ago * 3600.0) as i64),
                 dmarc: entry.dmarc.unwrap_or_else(|| "pass".into()),
+                unsubscribe_link: entry.unsubscribe_link,
                 labels,
             });
         }
@@ -194,6 +199,7 @@ impl DemoMailbox {
                 mail.dmarc,
                 domain.unwrap_or_default()
             )],
+            "unsubscribe_link": mail.unsubscribe_link,
             "in_inbox": in_inbox,
             "archived": !in_inbox && !in_spam,
             "in_spam": in_spam,
@@ -397,7 +403,7 @@ mod tests {
             "me": "Sam <sam@example.com>",
             "labels": ["Housing"],
             "messages": [
-                { "id": "m1", "hours_ago": 1, "from": "Anouk <anouk@example.org>", "subject": "Dinner", "body": "Friday at seven?", "labels": ["UNREAD"] },
+                { "id": "m1", "hours_ago": 1, "from": "Anouk <anouk@example.org>", "subject": "Dinner", "body": "Friday at seven?", "labels": ["UNREAD"], "unsubscribe_link": "https://example.org/unsubscribe?u=1" },
                 { "id": "m2", "hours_ago": 30, "from": "Landlord <verhuur@example.net>", "subject": "Boiler check", "body": "The engineer comes Tuesday.", "labels": ["Housing"] },
                 { "id": "m3", "hours_ago": 200, "from": "News <news@example.com>", "subject": "Weekly", "body": "Old news.", "archived": true, "dmarc": "fail" }
             ]
@@ -492,6 +498,15 @@ mod tests {
         let inbox = call(&mailbox, "search_messages", json!({ "query": "in:inbox" })).await.unwrap();
         assert_eq!(ids(&inbox), ["m1", "m2"]);
         assert!(call(&mailbox, "label_assistant", json!({ "message_id": "m9" })).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_mail_carries_its_unsubscribe_link_or_null() {
+        let mailbox = mailbox();
+        let with = call(&mailbox, "get_message", json!({ "id": "m1" })).await.unwrap();
+        assert_eq!(with["unsubscribe_link"], "https://example.org/unsubscribe?u=1");
+        let without = call(&mailbox, "get_message", json!({ "id": "m2" })).await.unwrap();
+        assert_eq!(without["unsubscribe_link"], json!(null));
     }
 
     #[tokio::test]

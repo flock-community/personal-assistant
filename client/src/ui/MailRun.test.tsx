@@ -1,7 +1,17 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BackendRejected, type MailRunRow } from "../capture/port";
-import { ProposalLine, applyRefusal, offersReportSpam, outcomeNote, runRefusal, undoRefusal } from "./MailRun";
+import {
+  ProposalLine,
+  applyRefusal,
+  httpsHost,
+  offersReportSpam,
+  outcomeNote,
+  runRefusal,
+  shownHost,
+  undoRefusal,
+  unsubscribeOf,
+} from "./MailRun";
 
 const row = (over: Partial<MailRunRow>): MailRunRow => ({
   mailId: "m1",
@@ -70,6 +80,45 @@ describe("ProposalLine", () => {
 
     expect(html).toContain("No Proposal");
     expect(html).toContain("Gmail did not answer.");
+  });
+});
+
+describe("httpsHost", () => {
+  it("is the host of an https link and nothing for any other link", () => {
+    expect(httpsHost("https://lists.example.org/u?id=1")).toBe("lists.example.org");
+    for (const link of ["javascript:alert(1)", "data:text/html,x", "http://lists.example.org/u", "", undefined, "not a url"]) {
+      expect(httpsHost(link), String(link)).toBeUndefined();
+    }
+  });
+});
+
+describe("shownHost", () => {
+  it("keeps a short host and cuts a long one at its start, so the end stays", () => {
+    expect(shownHost("lists.example.org")).toBe("lists.example.org");
+    const long = `${"a".repeat(200)}.example.org`;
+    const shown = shownHost(long);
+    expect(shown.length).toBe(40);
+    expect(shown.startsWith("…")).toBe(true);
+    expect(shown.endsWith(".example.org")).toBe(true);
+  });
+
+  it("shows the end of a long host in the Proposal line", () => {
+    const link = `https://${"a".repeat(200)}.example.org/u`;
+    const html = line({ proposals: [{ act: "UNSUBSCRIBE", reason: "", link }] });
+
+    expect(html).toContain("example.org in your browser");
+    expect(html).toContain(`title="${"a".repeat(200)}.example.org"`);
+    expect(html.replace(/title="[^"]*"/, "")).not.toContain("a".repeat(100));
+  });
+
+  it("gives a link that is not https to neither the href nor the line", () => {
+    for (const link of ["javascript:alert(1)", "http://lists.example.org/u", "data:text/html,x", ""]) {
+      const unsubscribe = row({ proposals: [{ act: "UNSUBSCRIBE", reason: "", link }] });
+      expect(unsubscribeOf(unsubscribe), link).toBeUndefined();
+      expect(line({ proposals: unsubscribe.proposals })).not.toContain("Unsubscribe");
+    }
+    const good = row({ proposals: [{ act: "UNSUBSCRIBE", reason: "", link: "https://lists.example.org/u" }] });
+    expect(unsubscribeOf(good)).toBe("https://lists.example.org/u");
   });
 });
 

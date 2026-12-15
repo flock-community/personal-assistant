@@ -96,6 +96,29 @@ const NO_VERDICT_CAUSE = {
   NO_ROOM: "The mail is too long for the model.",
 } as const;
 
+const HOST_SHOWN = 40;
+
+/** A long host cut at its start, so the end that names the site stays on screen. */
+export function shownHost(host: string): string {
+  return host.length > HOST_SHOWN ? `…${host.slice(-(HOST_SHOWN - 1))}` : host;
+}
+
+/** The host of an https link, from the parsed URL. Undefined for anything else: the row then offers no link. */
+export function httpsHost(link: string | undefined): string | undefined {
+  try {
+    const url = new URL(link ?? "");
+    return url.protocol === "https:" ? url.host : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The link of the row's Proposal Unsubscribe, when it has a usable one. */
+export function unsubscribeOf(row: MailRunRow): string | undefined {
+  const link = row.proposals.find((p) => p.act === "UNSUBSCRIBE")?.link;
+  return httpsHost(link) ? link : undefined;
+}
+
 /** The line under a row: its Proposal and why, or why it has none. */
 export function ProposalLine({ row, assistant }: { row: MailRunRow; assistant: string }) {
   if (row.state === "INSTRUCTING") return <p className="m-0 text-sm text-warn">{assistant} does not process this mail.</p>;
@@ -110,12 +133,21 @@ export function ProposalLine({ row, assistant }: { row: MailRunRow; assistant: s
   // A Task and a Waiting-for are the form of their own (TaskProposals): ticked, edited and applied there.
   // A row with Tasks offers its Archive as the checkbox of that form.
   const withTasks = row.proposals.some((p) => p.act === "TASK" || p.act === "WAITING_FOR");
-  const shown = row.proposals.filter((p) => p.act !== "TASK" && p.act !== "WAITING_FOR" && !(withTasks && p.act === "ARCHIVE"));
+  const shown = row.proposals.filter(
+    (p) => p.act !== "TASK" && p.act !== "WAITING_FOR" && !(withTasks && p.act === "ARCHIVE") && (p.act !== "UNSUBSCRIBE" || unsubscribeOf(row)),
+  );
   return (
     <>
       {shown.map((p) => (
         <p key={p.act} className="m-0 text-sm text-ink">
-          <span className="hud-label">Proposal</span> {p.act === "ARCHIVE" ? (row.spam ? "Archive or Report spam" : "Archive") : "Keep"}
+          <span className="hud-label">Proposal</span>{" "}
+          {p.act === "ARCHIVE" ? (row.spam ? "Archive or Report spam" : "Archive") : p.act === "UNSUBSCRIBE" ? "Unsubscribe" : "Keep"}
+          {p.act === "UNSUBSCRIBE" && (
+            <span className="text-muted" title={httpsHost(p.link)}>
+              {" "}
+              · opens {shownHost(httpsHost(p.link) ?? "")} in your browser
+            </span>
+          )}
           {p.reason && <span className="text-muted"> · {p.reason}</span>}
         </p>
       ))}
@@ -410,6 +442,7 @@ function RunRow({
             acts={acts}
             hideArchive={settled || (canApply && hasArchive && acts.inInbox)}
             reportSpam={offersReportSpam(row.closed)}
+            unsubscribe={unsubscribeOf(row)}
           />
           {open && (
             <>

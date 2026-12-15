@@ -287,7 +287,7 @@ impl OutboundPort {
         match target.connector.call(tool, &call.arguments).await {
             Ok(content) => ToolExchange {
                 call: call.clone(),
-                result: wrap_connector_content(connector, tool, &content),
+                result: wrap_connector_content(connector, tool, &for_the_model(connector, tool, &content)),
                 connector_content: true,
                 links: mail_links(connector, tool, &content),
             },
@@ -382,7 +382,11 @@ impl OutboundPort {
                 }
                 ToolExchange {
                     call: call.clone(),
-                    result: wrap_connector_content(connector, tool, &acted.content),
+                    result: wrap_connector_content(
+                        connector,
+                        tool,
+                        &for_the_model(connector, tool, &acted.content),
+                    ),
                     connector_content: true,
                     links: mail_links(connector, tool, &acted.content),
                 }
@@ -440,6 +444,25 @@ fn write_sorted(value: &Value) -> String {
         Value::Array(items) => format!("[{}]", items.iter().map(write_sorted).collect::<Vec<_>>().join(",")),
         other => other.to_string(),
     }
+}
+
+/// What a Connector result shows the model and the Session. The unsubscribe link of a mail is for the Mail Inbox Run
+/// Report only (ADR 0082): it is a stranger's text, and a chat lookup leaves it out.
+fn for_the_model(connector: &str, tool: &str, content: &str) -> String {
+    if (connector, tool) == ("gmail", "get_message")
+        && let Ok(Value::Object(mut mail)) = serde_json::from_str(content)
+    {
+        let Some(link) = mail.remove("unsubscribe_link") else { return content.to_string() };
+        // Cut the pair out of the text, so the field order stays: the stored copy is cut at the end, and the sender and
+        // subject come first. A key written with quotes cannot be inside a string value, so the pair is the key's.
+        let pair = format!("\"unsubscribe_link\":{link}");
+        let cut = content.replacen(&format!("{pair},"), "", 1).replacen(&format!(",{pair}"), "", 1);
+        if serde_json::from_str::<Value>(&cut).is_ok_and(|v| v.get("unsubscribe_link").is_none()) {
+            return cut;
+        }
+        return Value::Object(mail).to_string();
+    }
+    content.to_string()
 }
 
 /// The mails a Gmail read returned, for the client to link under the reply: every hit of a search, or the mail read.

@@ -69,6 +69,8 @@ pub struct MessageDetail {
     pub date: String,
     pub body: String,
     pub authentication_results: Vec<String>,
+    /// The https link of the `List-Unsubscribe` header, checked by [`message_text::unsubscribe_link`].
+    pub unsubscribe_link: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     pub in_inbox: bool,
@@ -190,6 +192,7 @@ impl GmailApi {
             subject: message_text::header(&payload, "Subject"),
             date: message_text::header(&payload, "Date"),
             authentication_results: message_text::headers(&payload, "Authentication-Results"),
+            unsubscribe_link: message_text::unsubscribe_link(&payload),
             truncated: kept.len() < body.len(),
             body: kept.to_string(),
             in_inbox: labels.contains(&INBOX),

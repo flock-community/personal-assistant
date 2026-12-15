@@ -168,6 +168,18 @@ async fn get_message_returns_the_thread_id_and_every_authentication_results_head
 }
 
 #[tokio::test]
+async fn get_message_returns_the_https_unsubscribe_link_and_null_without_the_header() {
+    let (_google, mut connector) = started().await;
+
+    let message = connector.call("get_message", json!({ "id": "m-plain" })).await.json();
+    assert_eq!(message["unsubscribe_link"], "https://example.invalid/unsubscribe?u=1");
+
+    let html = connector.call("get_message", json!({ "id": "m-html" })).await.json();
+    assert_eq!(html["unsubscribe_link"], json!(null));
+    connector.close().await;
+}
+
+#[tokio::test]
 async fn get_message_falls_back_to_stripped_html() {
     let (_google, mut connector) = started().await;
 

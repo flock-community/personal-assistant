@@ -405,6 +405,7 @@ impl MailVerdict {
 
 /// An act proposed for a mail (ADR 0066). A hint for the user: nothing acts on it by itself. The model answers one of
 /// the first four; `WaitingFor` is added by the run when the user wrote the last message of the thread (ADR 0076).
+/// `Unsubscribe` is added by the run from the mail's own `List-Unsubscribe` link (ADR 0082); it is never stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProposedAct {
     Archive,
@@ -412,6 +413,7 @@ pub enum ProposedAct {
     Task,
     Keep,
     WaitingFor,
+    Unsubscribe,
 }
 
 impl ProposedAct {
@@ -425,6 +427,7 @@ impl ProposedAct {
             Self::Task => "task",
             Self::Keep => "keep",
             Self::WaitingFor => "waiting_for",
+            Self::Unsubscribe => "unsubscribe",
         }
     }
 
@@ -440,18 +443,20 @@ impl ProposedAct {
 }
 
 /// What the model answers to a triage prompt, and what a `triage` row of `mail_assist` holds. `title` and `due` are
-/// those of a Task: set for the act `Task` and `WaitingFor` only. Both derive from mail text.
+/// those of a Task: set for the act `Task` and `WaitingFor` only. Both derive from mail text. `link` is the https
+/// link of `Unsubscribe`, from a header the Connector checked; the model never writes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailProposal {
     pub act: ProposedAct,
     pub reason: String,
     pub title: Option<String>,
     pub due: Option<NaiveDate>,
+    pub link: Option<String>,
 }
 
 impl MailProposal {
     pub fn new(act: ProposedAct, reason: impl Into<String>) -> Self {
-        Self { act, reason: reason.into(), title: None, due: None }
+        Self { act, reason: reason.into(), title: None, due: None, link: None }
     }
 }
 

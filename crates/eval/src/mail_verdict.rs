@@ -244,6 +244,7 @@ fn message(case: &MailCase) -> MailMessage {
         date: "Thu, 19 Nov 2026 09:00:00 +0100".into(),
         body: case.body.clone(),
         authentication_results: Vec::new(),
+        unsubscribe_link: None,
         truncated: false,
         in_inbox: true,
         archived: false,

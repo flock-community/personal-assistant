@@ -130,6 +130,7 @@ impl Mail for MailService {
                 .filter_map(Value::as_str)
                 .map(str::to_string)
                 .collect(),
+            unsubscribe_link: found.get("unsubscribe_link").and_then(Value::as_str).map(str::to_string),
             truncated: found.get("truncated").and_then(Value::as_bool).unwrap_or(false),
             in_inbox: found.get("in_inbox").and_then(Value::as_bool).unwrap_or(false),
             archived: found.get("archived").and_then(Value::as_bool).unwrap_or(false),

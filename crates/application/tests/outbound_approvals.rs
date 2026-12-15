@@ -264,6 +264,80 @@ async fn an_outward_act_that_failed_may_have_been_made_and_a_retry_under_a_sessi
     assert_eq!(app.fakes.model.last_told(), MAY_HAVE_BEEN_MADE);
 }
 
+/// ADR 0082: the unsubscribe link is for the report only. A chat lookup of a mail keeps it out of what the model reads
+/// and out of the stored exchange.
+#[tokio::test]
+async fn a_chat_lookup_of_a_mail_leaves_the_unsubscribe_link_out_of_the_stored_exchange() {
+    let app = gmail_app();
+    let id = app.open().await;
+    // The Connector writes the sender and subject before the body, and a long body is cut at the end.
+    let mail = format!(
+        r#"{{"id":"m1","from":"Anna","subject":"Viewing","body":"Hello {}","unsubscribe_link":"https://news.example/u","truncated":true}}"#,
+        "x".repeat(30_000)
+    );
+    *app.connector().result.lock().unwrap() = Some(mail);
+    app.fakes.model.call("gmail_get_message", r#"{"id":"m1"}"#);
+    app.send(Some(&id), "read m1").await;
+
+    app.answer_pending(ApprovalChoice::Once).await;
+
+    let stored = app.fakes.store.stored_exchanges();
+    assert_eq!(stored.len(), 1);
+    assert!(stored[0].result.contains("Hello"), "{}", stored[0].result);
+    assert!(!stored[0].result.contains("unsubscribe") && !stored[0].result.contains("news.example"));
+    let at = |key: &str| stored[0].result.find(key).unwrap_or(usize::MAX);
+    assert!(
+        at("\"id\"") < at("\"from\"")
+            && at("\"from\"") < at("\"subject\"")
+            && at("\"subject\"") < at("\"body\"")
+    );
+}
+
+/// The stored result of a chat lookup of the Gmail mail `mail` (the Connector's JSON text).
+async fn stored_lookup(mail: String) -> String {
+    let app = gmail_app();
+    let id = app.open().await;
+    *app.connector().result.lock().unwrap() = Some(mail);
+    app.fakes.model.call("gmail_get_message", r#"{"id":"m1"}"#);
+    app.send(Some(&id), "read m1").await;
+    app.answer_pending(ApprovalChoice::Once).await;
+    let stored = app.fakes.store.stored_exchanges();
+    assert_eq!(stored.len(), 1);
+    stored[0].result.clone()
+}
+
+#[tokio::test]
+async fn a_short_mail_looked_up_in_chat_has_no_unsubscribe_link_in_the_stored_exchange() {
+    let result = stored_lookup(
+        r#"{"id":"m1","from":"Anna","subject":"Viewing","body":"Hello","unsubscribe_link":"https://news.example/u","truncated":false}"#
+            .into(),
+    )
+    .await;
+
+    assert!(result.contains("Hello") && result.contains("\"truncated\":false"), "{result}");
+    assert!(!result.contains("unsubscribe_link") && !result.contains("news.example"), "{result}");
+}
+
+/// The mail's own text can hold the text of a field. The strip removes the field and leaves the body as it was.
+#[tokio::test]
+async fn a_body_that_quotes_an_unsubscribe_link_field_stays_and_the_real_field_goes_in_order() {
+    let body = r#"Forwarded: {\"unsubscribe_link\":\"https://body.example/u\"} end"#;
+    let result = stored_lookup(format!(
+        r#"{{"id":"m1","from":"Anna","subject":"Viewing","body":"{body}","unsubscribe_link":"https://real.example/u","truncated":false}}"#
+    ))
+    .await;
+
+    assert!(result.contains("https://body.example/u"), "the body is kept: {result}");
+    assert!(!result.contains("real.example"), "{result}");
+    let at = |key: &str| result.find(key).unwrap_or(usize::MAX);
+    assert!(
+        at("\"id\"") < at("\"from\"")
+            && at("\"from\"") < at("\"subject\"")
+            && at("\"subject\"") < at("\"body\"")
+    );
+    assert!(result.contains("\"truncated\":false"));
+}
+
 #[tokio::test]
 async fn a_lookup_that_failed_tells_the_model_why() {
     let app = gmail_app();

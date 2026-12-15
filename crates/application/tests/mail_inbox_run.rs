@@ -1422,3 +1422,96 @@ async fn the_setting_is_off_by_default_and_switching_it_on_makes_the_next_run_re
 
     assert!(batch_prompt(&fakes).contains("Anna rows on Sundays."));
 }
+
+/// PER-187: a link from the mail's `List-Unsubscribe` header becomes a Proposal Unsubscribe, for a mail that passed
+/// the verdict and the sender check. The assistant makes no request to the link.
+fn unsubscribe_links(report: &InboxReport) -> Vec<Option<&str>> {
+    report
+        .rows
+        .iter()
+        .map(|row| {
+            row.proposals.iter().find(|p| p.act == ProposedAct::Unsubscribe).and_then(|p| p.link.as_deref())
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_clean_mail_with_a_link_gets_proposal_unsubscribe_after_its_other_proposals() {
+    let fakes = Fakes::new().with_gmail_mails(2);
+    fakes.gmail.as_ref().unwrap().with_unsubscribe_link("m1");
+    let services = services_with(&fakes, &[]).await;
+
+    run(&services).await;
+
+    let report = report(&services).await;
+    assert_eq!(row_ids(&report), ["m2", "m1"]);
+    assert_eq!(unsubscribe_links(&report), [None, Some("https://news.example/unsubscribe?id=m1")]);
+    let acts: Vec<_> = report.rows[1].proposals.iter().map(|p| p.act).collect();
+    assert_eq!(acts, [ProposedAct::Keep, ProposedAct::Unsubscribe]);
+    assert_eq!(gmail_calls(&fakes, "unsubscribe"), 0);
+}
+
+#[tokio::test]
+async fn a_spam_or_a_failed_sender_check_gets_no_proposal_unsubscribe() {
+    let fakes = Fakes::new().with_gmail_mails(2);
+    let gmail = fakes.gmail.as_ref().unwrap();
+    ["m1", "m2"].into_iter().for_each(|id| gmail.with_unsubscribe_link(id));
+    gmail.spoof("m1");
+    // m2 is the oldest and taken first: spam. m1 fails the sender check.
+    fakes.model.verdict(verdict(true, false));
+    fakes.model.verdict(verdict(false, false));
+    let services = services_with(&fakes, &[]).await;
+
+    run(&services).await;
+
+    let report = report(&services).await;
+    assert_eq!(row_ids(&report), ["m2", "m1"]);
+    assert!(report.rows[0].spam);
+    assert_eq!(report.rows[1].proposals.len(), 1, "m1 keeps its other Proposal");
+    assert_eq!(unsubscribe_links(&report), [None, None]);
+}
+
+#[tokio::test]
+async fn a_mail_whose_sender_check_has_no_result_gets_no_proposal_unsubscribe() {
+    let fakes = Fakes::new().with_gmail_mails(2);
+    let gmail = fakes.gmail.as_ref().unwrap();
+    ["m1", "m2"].into_iter().for_each(|id| gmail.with_unsubscribe_link(id));
+    gmail.authentication_results("m1", &[]);
+    // m2 has an SPF pass and no DMARC result: Missing as well.
+    gmail.authentication_results("m2", &["mx.google.com; spf=pass smtp.mailfrom=example.com"]);
+    let services = services_with(&fakes, &[]).await;
+
+    run(&services).await;
+
+    let report = report(&services).await;
+    assert_eq!(row_ids(&report), ["m2", "m1"]);
+    assert_eq!(unsubscribe_links(&report), [None, None]);
+}
+
+#[tokio::test]
+async fn a_mail_with_no_verdict_gets_no_proposal_unsubscribe() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    fakes.gmail.as_ref().unwrap().with_unsubscribe_link("m1");
+    let services = without_room(&fakes);
+
+    run(&services).await;
+
+    let report = report(&services).await;
+    assert_eq!(report.rows[0].state, InboxRowState::NoVerdict);
+    assert_eq!(unsubscribe_links(&report), [None]);
+}
+
+#[tokio::test]
+async fn a_row_closed_as_spam_does_not_offer_unsubscribe() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    fakes.gmail.as_ref().unwrap().with_unsubscribe_link("m1");
+    let services = services_with(&fakes, &[]).await;
+    run(&services).await;
+    assert_eq!(unsubscribe_links(&report(&services).await), [Some("https://news.example/unsubscribe?id=m1")]);
+
+    services.mail_acts.act("m1", MailAct::ReportSpam, Some(ApprovalChoice::Once)).await.unwrap();
+
+    let shown = report(&services).await;
+    assert_eq!(shown.rows[0].closed_as, Some(InboxRowClosed::Spam));
+    assert_eq!(unsubscribe_links(&shown), [None]);
+}

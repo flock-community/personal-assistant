@@ -594,6 +594,7 @@ pub(super) fn parse_proposal(content: &str) -> Result<MailProposal, ModelError> 
         reason: dto.reason,
         title: task.then(|| task_title(&dto.title)).flatten(),
         due: task.then(|| dto.due.parse().ok()).flatten(),
+        link: None,
     })
 }
 
