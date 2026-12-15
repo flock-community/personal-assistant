@@ -915,6 +915,8 @@ pub struct MailMessage {
     pub body: String,
     /// Every `Authentication-Results` header of the mail, topmost first.
     pub authentication_results: Vec<String>,
+    /// The https link of the `List-Unsubscribe` header, as the Connector checked it (ADR 0082).
+    pub unsubscribe_link: Option<String>,
     pub truncated: bool,
     pub in_inbox: bool,
     pub archived: bool,

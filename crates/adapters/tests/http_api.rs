@@ -1968,7 +1968,7 @@ async fn the_mail_inbox_run_is_run_read_as_a_report_and_closed_row_by_row() {
         json!({
             "mailId": "m2", "runId": 1, "from": "Anna <anna@example.com>", "subject": "Viewing",
             "date": "Tue, 22 Sep 2026 09:00:00 +0200", "found": true, "state": "PROPOSED",
-            "proposals": [{ "act": "KEEP", "reason": "ok", "title": null, "due": null }], "applied": [],
+            "proposals": [{ "act": "KEEP", "reason": "ok", "title": null, "due": null, "link": null }], "applied": [],
             "spam": false, "failure": null, "closed": null
         })
     );
@@ -2286,7 +2286,7 @@ async fn the_proposal_route_asks_once_and_the_stored_proposal_comes_with_the_ass
 
     assert_eq!(
         (status, proposal.clone()),
-        (200, json!({ "act": "KEEP", "reason": "ok", "title": null, "due": null }))
+        (200, json!({ "act": "KEEP", "reason": "ok", "title": null, "due": null, "link": null }))
     );
     assert_eq!(api.call("GET", "/mail/m1/assist", None).await.1["proposal"], proposal);
     let (status, problem) = api_on(Fakes::new()).call("POST", "/mail/m1/proposal", None).await;

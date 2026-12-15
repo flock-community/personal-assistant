@@ -945,22 +945,25 @@ type MailDraft {
 
 /* An act proposed for a mail (ADR 0066), with its reason. A hint for the user: a proposal never changes Gmail. The model
    proposes one of the first four; a Mail Inbox Run adds WAITING_FOR when the user wrote the last message of the thread
-   (ADR 0076). */
+   (ADR 0076), and UNSUBSCRIBE when the mail's own List-Unsubscribe header has an https link (ADR 0082). */
 enum MailProposalAct {
   ARCHIVE,
   REPLY,
   TASK,
   KEEP,
-  WAITING_FOR
+  WAITING_FOR,
+  UNSUBSCRIBE
 }
 
 /* title and due are the Task of the proposal, for TASK and WAITING_FOR only: a line of text made from the mail, and the
-   day (YYYY-MM-DD) it is due. Both are absent when the model gave none. */
+   day (YYYY-MM-DD) it is due. Both are absent when the model gave none. link is the https link of UNSUBSCRIBE, taken
+   from the mail's header and never from the model; the client opens it in the browser, the assistant never requests it. */
 type MailProposal {
   act: MailProposalAct,
   reason: String,
   title: String?,
-  due: String?
+  due: String?,
+  link: String?
 }
 
 /* Why the last try at a summary or a verdict failed: MAILBOX, Gmail did not answer; MODEL, the model did not answer

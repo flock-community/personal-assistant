@@ -762,3 +762,41 @@ test("a mail in Spam shows Not spam in the reading pane, and Not spam moves it b
   await expect(pane.getByRole("status").filter({ hasText: "Back in the inbox." })).toBeVisible();
   await expect(pane.getByRole("button", { name: "Archive", exact: true }).first()).toBeVisible();
 });
+
+test("a mail with an unsubscribe link shows its host and opens the link in a new window; no other row offers it, and the app asks the backend for nothing", async ({
+  page,
+  context,
+}) => {
+  await context.route("https://lists.example.org/**", (route) => route.fulfill({ body: "unsubscribed" }));
+  const backendCalls: string[] = [];
+  page.on("request", (request) => {
+    if (/unsubscribe/i.test(request.url()) && !request.url().startsWith("https://lists.example.org/")) backendCalls.push(request.url());
+  });
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  await expect(rows.getByRole("listitem")).toHaveCount(4);
+
+  const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
+  await expect(anna).toContainText("Unsubscribe · opens lists.example.org in your browser");
+  const link = anna.getByRole("link", { name: "Unsubscribe" });
+  await expect(link).toHaveAttribute("href", "https://lists.example.org/unsubscribe?u=42");
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  await expect(rows.getByRole("link", { name: "Unsubscribe" })).toHaveCount(1);
+
+  const popup = context.waitForEvent("page");
+  await link.click();
+  expect((await popup).url()).toBe("https://lists.example.org/unsubscribe?u=42");
+  expect(backendCalls).toEqual([]);
+
+  // The link stays on a kept row, as the line about it does.
+  await anna.getByRole("button", { name: "Keep" }).click();
+  await expect(anna).toContainText("Kept");
+  await expect(anna.getByRole("link", { name: "Unsubscribe" })).toHaveAttribute("href", "https://lists.example.org/unsubscribe?u=42");
+
+  await anna.getByRole("button", { name: "Report spam" }).click();
+  await anna.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  await expect(anna).toContainText("Reported as spam");
+  await expect(anna.getByRole("link", { name: "Unsubscribe" })).toHaveCount(0);
+});

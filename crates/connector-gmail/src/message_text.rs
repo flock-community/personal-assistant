@@ -8,6 +8,7 @@ use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use encoding_rs::{Encoding, UTF_8};
 use regex::Regex;
 use serde_json::Value;
+use url::{Host, Url};
 
 use crate::Failure;
 
@@ -48,6 +49,55 @@ pub fn headers(payload: &Value, name: &str) -> Vec<String> {
         .filter_map(|h| h.get("value").and_then(Value::as_str))
         .map(str::to_string)
         .collect()
+}
+
+/// The longest `List-Unsubscribe` value read; a longer one is dropped whole.
+const MAX_UNSUBSCRIBE_CHARS: usize = 2_000;
+
+/// The longest host name DNS allows.
+const MAX_HOST_CHARS: usize = 253;
+
+/// The https link of the `List-Unsubscribe` header, or None. The header is a stranger's text: it must be a list of
+/// `<...>` entries and nothing else, and the link must be https with a public-looking domain host (at least two
+/// labels, not `localhost`, at most 253 characters) and no userinfo. Entries of other schemes (mailto) are skipped.
+/// A folded value is unfolded first (RFC 5322). Whitespace and control characters inside an entry reject the value,
+/// since URL parsing would drop some of them silently. The first https entry is the link; the result is the parsed
+/// URL, with the host in punycode.
+pub fn unsubscribe_link(payload: &Value) -> Option<String> {
+    let value = header(payload, "List-Unsubscribe").replace("\r\n ", " ").replace("\r\n\t", " ");
+    let value = value.trim();
+    if value.chars().count() > MAX_UNSUBSCRIBE_CHARS || value.chars().any(char::is_control) {
+        return None;
+    }
+    let mut link = None;
+    for entry in value.split(',') {
+        let inner = entry.trim().strip_prefix('<')?.strip_suffix('>')?;
+        if inner.is_empty() || inner.contains(['<', '>']) || inner.chars().any(char::is_whitespace) {
+            return None;
+        }
+        // The URL parser reads `https:///u` as host `u` and a backslash as a slash; the text must have the plain form.
+        // The `https://` prefix is also what makes the scheme https.
+        let plain = inner.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+            && !inner[8..].starts_with('/')
+            && !inner.contains('\\');
+        if link.is_none()
+            && plain
+            && let Ok(url) = Url::parse(inner)
+            && url.username().is_empty()
+            && url.password().is_none()
+            && let Some(Host::Domain(host)) = url.host()
+            && public_looking(host)
+        {
+            link = Some(url.to_string());
+        }
+    }
+    link
+}
+
+/// A host of at least two labels (so not `localhost`) that is not below `.localhost`, and fits the DNS limit.
+fn public_looking(host: &str) -> bool {
+    let host = host.trim_end_matches('.');
+    host.len() <= MAX_HOST_CHARS && host.contains('.') && !host.to_ascii_lowercase().ends_with(".localhost")
 }
 
 /// Prefers a non-blank text/plain part anywhere in the tree; falls back to the first non-blank text/html part with

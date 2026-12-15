@@ -37,6 +37,7 @@ fn mail(from: &str, subject: &str, body: &str) -> MailMessage {
         date: "Tue, 22 Sep 2026 09:00:00 +0200".into(),
         body: body.into(),
         authentication_results: vec!["mx.google.com; dkim=pass; spf=pass; dmarc=pass (p=NONE)".into()],
+        unsubscribe_link: None,
         truncated: false,
         in_inbox: true,
         archived: false,

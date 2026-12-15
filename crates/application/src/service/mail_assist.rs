@@ -132,6 +132,7 @@ pub(crate) fn parse_proposal(body: &str) -> Option<MailProposal> {
         // A row stored before the run (ADR 0076) has neither.
         title: stored.get("title").and_then(Value::as_str).map(str::to_string),
         due: stored.get("due").and_then(Value::as_str).and_then(|day| day.parse().ok()),
+        link: None,
     })
 }
 

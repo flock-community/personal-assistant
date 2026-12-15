@@ -220,6 +220,7 @@ export function MailActsPanel({
   onNext,
   hideArchive,
   reportSpam,
+  unsubscribe,
   className = "",
 }: {
   acts: MailActsView;
@@ -227,6 +228,8 @@ export function MailActsPanel({
   /** Another control shows Archive already (a Run row's checkbox, the open mail's assist row) or the row is kept or skipped: the button would show Archive twice or not belong. */
   hideArchive?: boolean;
   reportSpam?: boolean;
+  /** An https link from the mail's own header: opened as an ordinary link in a new window. The assistant never requests it. */
+  unsubscribe?: string;
   className?: string;
 }) {
   const { inInbox, archived, archivedHere, inSpam, spamHere, state } = acts;
@@ -247,6 +250,11 @@ export function MailActsPanel({
       <div className="flex flex-wrap gap-2">
         {inInbox && !hideArchive && button("Archive", acts.archive)}
         {inInbox && reportSpam && button("Report spam", acts.spam)}
+        {unsubscribe && (
+          <a href={unsubscribe} target="_blank" rel="noopener noreferrer" className="hud-button">
+            Unsubscribe
+          </a>
+        )}
         {inSpam && button(spamHere ? "Undo" : "Not spam", acts.unspam)}
         {!inInbox && !inSpam && archivedHere && button("Undo", acts.unarchive)}
         {!inInbox && !inSpam && !archivedHere && archived && button("Move to inbox", acts.unarchive)}

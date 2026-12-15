@@ -1277,10 +1277,16 @@ export const MAIL_RUN_DELAY_MS = 800;
 
 /**
  * A Mail Inbox Run over the fake inbox, oldest first (m4 is the oldest): the spam mail gets Archive without a reason,
- * m3 instructs the assistant, m2 gets Archive and m1 Keep. Nothing is sent to Gmail.
+ * m3 instructs the assistant, m2 gets Archive and m1 Keep and an Unsubscribe link. Nothing is sent to Gmail.
  */
 export function runMailInbox(store: Store): { status: 200; body: MailRunReport } {
-  const proposal = (act: MailProposal["act"], reason: string, title?: string, due?: string): MailProposal => ({ act, reason, title, due });
+  const proposal = (act: MailProposal["act"], reason: string, title?: string, due?: string, link?: string): MailProposal => ({
+    act,
+    reason,
+    title,
+    due,
+    link,
+  });
   const canned: { id: string; state: MailRunRow["state"]; proposals: MailProposal[] }[] = [
     { id: "m4", state: "PROPOSED", proposals: [proposal("ARCHIVE", "")] },
     { id: "m3", state: "INSTRUCTING", proposals: [] },
@@ -1293,7 +1299,14 @@ export function runMailInbox(store: Store): { status: 200; body: MailRunReport }
         proposal("ARCHIVE", ""),
       ],
     },
-    { id: "m1", state: "PROPOSED", proposals: [proposal("KEEP", "Anna asks for an answer.")] },
+    {
+      id: "m1",
+      state: "PROPOSED",
+      proposals: [
+        proposal("KEEP", "Anna asks for an answer."),
+        proposal("UNSUBSCRIBE", "", undefined, undefined, "https://lists.example.org/unsubscribe?u=42"),
+      ],
+    },
   ];
   store.mailRunTasks = new Map();
   const rows: MailRunRow[] = canned.flatMap(({ id, state, proposals }) => {
@@ -1334,7 +1347,13 @@ export function runMailInbox(store: Store): { status: 200; body: MailRunReport }
 /** The report as GET /mail/runs/latest shows it: the latest one, running while a run goes; none before the first. */
 export function mailRunView(store: Store): MailRunReport | undefined {
   const running = store.mailRunPending === true;
-  if (store.mailRun) return { ...store.mailRun, running };
+  if (store.mailRun) {
+    // As the backend: a row closed as spam offers no Unsubscribe.
+    const rows = store.mailRun.rows.map((row) =>
+      row.closed === "SPAM" ? { ...row, proposals: row.proposals.filter((p) => p.act !== "UNSUBSCRIBE") } : row,
+    );
+    return { ...store.mailRun, rows, running };
+  }
   if (!running) return undefined;
   return { id: 0, startedAt: new Date().toISOString(), endedAt: undefined, outcome: undefined, summary: undefined, olderNotRead: false, open: 0, running, rows: [] };
 }
@@ -1433,8 +1452,8 @@ export function proposeMailAct(
   return assisted(store, id, (mail, stored) => {
     const proposal: MailProposal = stored.proposal ??
       (mail.id === "m2"
-        ? { act: "ARCHIVE", reason: "An appointment confirmation that asks nothing of you.", title: undefined, due: undefined }
-        : { act: "REPLY", reason: "The sender asks you a question.", title: undefined, due: undefined });
+        ? { act: "ARCHIVE", reason: "An appointment confirmation that asks nothing of you.", title: undefined, due: undefined, link: undefined }
+        : { act: "REPLY", reason: "The sender asks you a question.", title: undefined, due: undefined, link: undefined });
     store.mailAssist.set(id, { ...stored, proposal });
     return proposal;
   });
