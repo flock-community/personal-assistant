@@ -9,7 +9,7 @@ function render(
   onRecordVoiceNote?: () => void,
   voiceNotesNeedUser?: number,
   sessions: SessionListItem[] = [],
-  views: { mailOpen?: boolean; chatShown?: boolean; closingSession?: string } = {},
+  views: { mailOpen?: boolean; chatShown?: boolean; closingSession?: string; onToggleScheduled?: () => void; scheduledOpen?: boolean } = {},
 ): string {
   return renderToStaticMarkup(
     <SessionsPanel
@@ -25,6 +25,8 @@ function render(
       mailOpen={views.mailOpen ?? false}
       onToggleCalendar={noop}
       calendarOpen={false}
+      onToggleScheduled={views.onToggleScheduled}
+      scheduledOpen={views.scheduledOpen}
       onToggleTasks={noop}
       tasksOpen={false}
       onToggleNotebook={noop}
@@ -46,6 +48,18 @@ function render(
 }
 
 describe("SessionsPanel", () => {
+  it("lists Scheduled tasks after Calendar only while its Feature is on", () => {
+    expect(render()).not.toContain("Scheduled tasks");
+    const html = render(undefined, undefined, [], { onToggleScheduled: noop });
+    expect(html).toMatch(/Calendar<\/span>.*?<\/button><button type="button" class="nav-row ">.*?Scheduled tasks<\/span>/);
+  });
+
+  it("marks Scheduled tasks as the page while its view is open", () => {
+    expect(render(undefined, undefined, [], { onToggleScheduled: noop, scheduledOpen: true })).toMatch(
+      /aria-current="page"[^>]*>.*?Scheduled tasks/,
+    );
+  });
+
   it("puts the voice note button next to New session in the Android app", () => {
     expect(render(noop)).toMatch(/New session<\/span>(<kbd[^>]*>[^<]*<\/kbd>)?<\/button><button[^>]*aria-label="New session from a voice note"/);
   });

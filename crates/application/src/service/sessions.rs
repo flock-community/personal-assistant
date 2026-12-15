@@ -10,6 +10,7 @@ use pa_domain::model::{
     SessionId, Thread, ThreadId, UserMessage,
 };
 
+use super::mail_assist::DISCUSSED_MAIL;
 use super::{AssistantService, ConsolidationService, ModeService, NotebookService, Ports, ReplyService};
 use crate::port::inbound::{
     Consolidation, RetryOutcome, SendMessages, SendOutcome, SessionListItem, SessionMail, SessionView,
@@ -125,10 +126,16 @@ impl SessionService {
     }
 
     /// The exchange on the opening Message of a Session the user opened with Discuss in chat (ADR 0058). A reply to
-    /// the user always follows a Message of the user, so only an attached mail hangs on the first Message.
+    /// the user always follows a Message of the user, so only an attached mail hangs on the first Message. A Scheduled
+    /// Task's run also stores what it read there (ADR 0080), as a search, which is no attached mail.
     fn attached_mail(&self, session: &Session) -> Result<Option<ConnectorExchange>, StoreError> {
         let Some(Message::Assistant(opening)) = session.messages.first() else { return Ok(None) };
-        Ok(self.ports.sessions.exchanges(&session.id)?.remove(&opening.id).and_then(|e| e.into_iter().next()))
+        Ok(self
+            .ports
+            .sessions
+            .exchanges(&session.id)?
+            .remove(&opening.id)
+            .and_then(|e| e.into_iter().find(|e| e.exchange.call.name == DISCUSSED_MAIL)))
     }
 
     fn found(&self, id: &SessionId) -> Result<Session, StoreError> {
@@ -358,6 +365,8 @@ impl Sessions for SessionService {
             inbox_runs: &self.ports.mail_inbox_runs.runs()?,
             inbox_mails: &self.ports.mail_inbox_runs.mails()?,
             briefs: &self.ports.briefs.briefs()?,
+            tasks: &self.ports.rounds.scheduled_tasks()?,
+            task_runs: &self.ports.rounds.task_runs()?,
             place: &self.replies.place(),
         });
         tracing::debug!(

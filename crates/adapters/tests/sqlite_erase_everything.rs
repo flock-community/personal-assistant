@@ -26,7 +26,7 @@ use pa_domain::model::{
     Provenance, RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
     UserMessage,
 };
-use pa_domain::round::{Round, RoundBrief, RoundOutcome};
+use pa_domain::round::{Round, RoundBrief, RoundOutcome, ScheduledTask, TaskRun};
 use pa_domain::tasks::{
     Author, Change, Consent, ExtensionSettings, Fields, Kept, PendingChange, Project, RemoteProject,
     RemoteTask, Replaced, Subtask, Task,
@@ -318,6 +318,28 @@ fn fill(store: &SqliteStore) -> SessionId {
                 text: format!("The move to {TOKEN} is Friday."),
                 fingerprint: "f".into(),
                 from_mail: true,
+                model: None,
+            },
+            10,
+        )
+        .unwrap();
+    let task = ScheduledTask {
+        name: Some(format!("Move {TOKEN}")),
+        prompt: format!("Remind me of the move to {TOKEN}"),
+        enabled: true,
+        ..ScheduledTask::off_the_list(at("2026-09-25T06:00:00Z"))
+    };
+    store.save_task(&task).unwrap();
+    store
+        .record_task_run(
+            &TaskRun {
+                id: RoundId::mint(),
+                task_id: task.id,
+                started_at: at("2026-09-25T06:07:00Z"),
+                ended_at: at("2026-09-25T06:08:00Z"),
+                outcome: RoundOutcome::Briefed,
+                failure: None,
+                session_id: Some(SessionId(TOKEN.into())),
                 model: None,
             },
             10,

@@ -40,6 +40,7 @@ import {
   type MailProposal,
   type MailDraft,
   type MailVerdict,
+  ServerFailed,
   Unreachable,
   attachmentUrl,
   type AnswerResult,
@@ -388,7 +389,6 @@ async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse>
   // A 5xx says the request failed, not what the backend thinks of it: a
   // proxy in front of a sleeping laptop answers 502. The contract declares
   // no other 5xx, so the generated client would throw a plain Error on one.
-  if (response.status >= 500 && response.status !== 503) throw new Unreachable();
   let body: string;
   try {
     body = await response.text();
@@ -396,6 +396,8 @@ async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse>
     // The answer was cut off: we cannot tell what the backend did.
     throw new Unreachable();
   }
+  if (response.status === 500 && body !== "") throw new ServerFailed();
+  if (response.status >= 500 && response.status !== 503) throw new Unreachable();
   // The one 5xx the contract declares: the mail assist endpoints' 503 model-unavailable, which the backend itself
   // answers. Any other 503 is still Unreachable.
   if (response.status === 503 && problemCode(body) !== "model-unavailable") throw new Unreachable();

@@ -23,6 +23,7 @@ import { httpTransport } from "../capture/http-transport";
 import { followReplies } from "../capture/reply-stream";
 import {
   BackendRejected,
+  ServerFailed,
   FeatureQuestionAsked,
   type FeatureView,
   Unreachable,
@@ -107,8 +108,11 @@ import { SettingsView } from "./SettingsView";
 import {
   FeaturesView,
   type FeatureActions,
+  type FeatureListOutcome,
   type FeatureOutcome,
 } from "./FeaturesView";
+import { ScheduledView, type ScheduledFeature } from "./ScheduledView";
+import { SCHEDULED_TASKS } from "./scheduled";
 import { Composer } from "./Composer";
 import { BootSequence } from "./BootSequence";
 import { Announce } from "./announce";
@@ -209,6 +213,8 @@ const POLL_INTERVAL_MS = 3000;
 const APPROVAL_POLL_EVERY = 6;
 // The title arrives with the first Extraction, after the reply that stops the poll.
 const SESSION_LIST_INTERVAL_MS = 15_000;
+/** How often the open Scheduled tasks view reads its Feature again, as the Features page does when idle. */
+const SCHEDULED_READ_MS = 10_000;
 // The model server's memory (ADR 0052): the header light follows it.
 const MODEL_HEALTH_INTERVAL_MS = 15_000;
 
@@ -240,6 +246,7 @@ const VIEW_NAMES = {
   mail: "Mail",
   tasks: "Tasks",
   calendar: "Calendar",
+  scheduled: "Scheduled tasks",
   erase: "Erase",
   privacy: "Privacy",
   audit: "Audit",
@@ -327,6 +334,10 @@ export function App() {
   const [featuresOpen, setFeaturesOpen] = useState(false);
   /** The Feature the Features page shows first when another view sent the user there (Mail: Gmail). */
   const [featureShown, setFeatureShown] = useState<string | undefined>(undefined);
+  /** The Scheduled tasks view (ADR 0080), in the menu while its Feature is on. */
+  const [scheduledOpen, setScheduledOpen] = useState(false);
+  const [scheduledFeature, setScheduledFeature] = useState<ScheduledFeature>({ read: false });
+  const scheduledOn = scheduledFeature.read && scheduledFeature.view?.on === true;
   /** Whether the laptop can transcribe speech recorded in the composer now (ADR 0061). Never inside the Android app. */
   const [dictation, setDictation] = useState(false);
   const noteDictation = useCallback(
@@ -478,6 +489,7 @@ export function App() {
     mail ||
     tasksOpen ||
     calendarOpen ||
+    scheduledOpen ||
     settings !== undefined ||
     featuresOpen;
   // The open view, in the order the page picks it: its name heads the page, and a routed one is in the address.
@@ -491,7 +503,9 @@ export function App() {
           ? "tasks"
           : calendarOpen
             ? "calendar"
-            : erase !== undefined
+            : scheduledOpen
+              ? "scheduled"
+              : erase !== undefined
               ? "erase"
               : privacy !== undefined
                 ? "privacy"
@@ -723,6 +737,7 @@ export function App() {
     setCalendarOpen(false);
     setSettings(undefined);
     setFeaturesOpen(false);
+    setScheduledOpen(false);
   }
 
   useEffect(() => {
@@ -755,6 +770,7 @@ export function App() {
     else if (view === "erase") openErase("");
     else if (view === "tasks") setTasksOpen(true);
     else if (view === "calendar") setCalendarOpen(true);
+    else if (view === "scheduled") setScheduledOpen(true);
     else if (view === "features") setFeaturesOpen(true);
     else if (view === "settings") void onToggleSettings();
     else if (view === "audit") void onToggleAudit();
@@ -1072,10 +1088,12 @@ export function App() {
 
   useEffect(() => {
     refreshCalendar().catch(() => undefined);
+    void featureActions.onList();
     const handle = setInterval(() => {
       if (document.visibilityState !== "visible") return;
       void refreshSessions();
       refreshCalendar().catch(() => undefined);
+      void featureActions.onList();
     }, SESSION_LIST_INTERVAL_MS);
     return () => clearInterval(handle);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1273,6 +1291,7 @@ export function App() {
       setCalendarOpen(false);
       setSettings(undefined);
       setFeaturesOpen(false);
+      setScheduledOpen(false);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected)
@@ -1297,6 +1316,7 @@ export function App() {
     setErase(undefined);
     setSettings(undefined);
     setFeaturesOpen(false);
+    setScheduledOpen(false);
     setCalendarOpen(false);
     setSessionsOpen(false);
     setTasksOpen(false);
@@ -1315,6 +1335,7 @@ export function App() {
     setErase(undefined);
     setSettings(undefined);
     setFeaturesOpen(false);
+    setScheduledOpen(false);
     setMail(false);
     setCalendarOpen(false);
     setSessionsOpen(false);
@@ -1326,6 +1347,7 @@ export function App() {
     setFeatureShown(undefined);
     if (featuresOpen) {
       setFeaturesOpen(false);
+      setScheduledOpen(false);
       return;
     }
     setNotebook(undefined);
@@ -1338,7 +1360,26 @@ export function App() {
     setSettings(undefined);
     setSessionsOpen(false);
     setTelemetryOpen(false);
+    setScheduledOpen(false);
     setFeaturesOpen(true);
+  }
+
+  function onToggleScheduled() {
+    setViewError(undefined);
+    if (scheduledOpen) {
+      setScheduledOpen(false);
+      return;
+    }
+    closeViews();
+    setSessionsOpen(false);
+    setTelemetryOpen(false);
+    setScheduledOpen(true);
+  }
+
+  /** The Feature on the Features page, as Mail sends the user to Gmail. */
+  function openFeature(id: string) {
+    onToggleFeatures();
+    setFeatureShown(id);
   }
 
   async function onToggleSettings() {
@@ -1346,6 +1387,7 @@ export function App() {
     if (settings !== undefined) {
       setSettings(undefined);
       setFeaturesOpen(false);
+      setScheduledOpen(false);
       return;
     }
     setNotebook(undefined);
@@ -1358,6 +1400,7 @@ export function App() {
     setSessionsOpen(false);
     setTelemetryOpen(false);
     setFeaturesOpen(false);
+    setScheduledOpen(false);
     setSettings({});
     try {
       const view = await transportRef.current.getHarness();
@@ -1426,6 +1469,7 @@ export function App() {
     async (work: () => Promise<FeatureView>): Promise<FeatureOutcome> => {
       try {
         const value = await work();
+        if (value.id === SCHEDULED_TASKS) setScheduledFeature({ read: true, view: value });
         // A Feature can change what the composer offers, such as its microphone.
         void transportRef.current
           .getTranscription()
@@ -1453,27 +1497,44 @@ export function App() {
     },
     [noteDictation],
   );
+  const readFeatures = useCallback(async (): Promise<FeatureListOutcome> => {
+    try {
+      return { ok: true, value: await transportRef.current.listFeatures() };
+    } catch (error) {
+      if (error instanceof ServerFailed)
+        return {
+          ok: false,
+          problem: "Couldn't read the Features. The backend ran into an error.",
+        };
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        return {
+          ok: false,
+          problem: "Couldn't read the Features. The backend is unreachable.",
+        };
+      }
+      if (error instanceof BackendRejected)
+        return {
+          ok: false,
+          problem: `The backend did not return the Features: ${error.message}`,
+        };
+      throw error;
+    }
+  }, []);
+  /** Every read of the Features also says whether Scheduled tasks is on, so the menu lists it, or not. */
+  function noteScheduled(outcome: FeatureListOutcome): FeatureListOutcome {
+    setScheduledFeature((current) =>
+      outcome.ok
+        ? { read: true, view: outcome.value.find((view) => view.id === SCHEDULED_TASKS) }
+        : current.read
+          ? current
+          : { read: false, error: outcome.problem },
+    );
+    return outcome;
+  }
   const featureActions = useMemo<FeatureActions>(
     () => ({
-      onList: async () => {
-        try {
-          return { ok: true, value: await transportRef.current.listFeatures() };
-        } catch (error) {
-          if (error instanceof Unreachable) {
-            setBackend({ kind: "unreachable" });
-            return {
-              ok: false,
-              problem: "Backend unreachable. The Features could not be read.",
-            };
-          }
-          if (error instanceof BackendRejected)
-            return {
-              ok: false,
-              problem: `The backend did not return the Features: ${error.message}`,
-            };
-          throw error;
-        }
-      },
+      onList: async () => noteScheduled(await readFeatures()),
       onSwitch: (id, on, confirmed) =>
         featureCall(() =>
           transportRef.current.switchFeature(id, on, confirmed),
@@ -1486,13 +1547,27 @@ export function App() {
         ),
       onRemoveSecret: (id, key) =>
         featureCall(() => transportRef.current.removeFeatureSecret(id, key)),
-      onAction: (id, action, argument) =>
-        featureCall(() =>
+      onAction: async (id, action, argument) => {
+        const outcome = await featureCall(() =>
           transportRef.current.runFeatureAction(id, action, argument),
-        ),
+        );
+        // An action can open a Session, as a Scheduled Task run now does.
+        void refreshSessions();
+        return outcome;
+      },
     }),
-    [featureCall],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [featureCall, readFeatures],
   );
+  // Open, it reads the Feature again as the Features page does, so a run's result shows without a reload.
+  useEffect(() => {
+    if (!scheduledOpen) return;
+    void featureActions.onList();
+    const handle = setInterval(() => {
+      if (document.visibilityState === "visible") void featureActions.onList();
+    }, SCHEDULED_READ_MS);
+    return () => clearInterval(handle);
+  }, [scheduledOpen, featureActions]);
   const listSyncs = useCallback(async (): Promise<SyncListOutcome> => {
     try {
       return { ok: true, value: await transportRef.current.listSyncs() };
@@ -1632,6 +1707,7 @@ export function App() {
     setTasksOpen(false);
     setSettings(undefined);
     setFeaturesOpen(false);
+    setScheduledOpen(false);
     setSessionsOpen(false);
     setCalendarOpen(true);
   }
@@ -1770,6 +1846,7 @@ export function App() {
       setCalendarOpen(false);
       setSettings(undefined);
       setFeaturesOpen(false);
+      setScheduledOpen(false);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected)
@@ -1798,6 +1875,7 @@ export function App() {
       setCalendarOpen(false);
       setSettings(undefined);
       setFeaturesOpen(false);
+      setScheduledOpen(false);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected)
@@ -1844,6 +1922,7 @@ export function App() {
     setCalendarOpen(false);
     setSettings(undefined);
     setFeaturesOpen(false);
+    setScheduledOpen(false);
     setViewError(undefined);
     setSessionsOpen(false);
     eraseOpenings.current += 1;
@@ -2455,6 +2534,8 @@ export function App() {
       mail: [mail, onToggleMail],
       tasks: [tasksOpen, onToggleTasks],
       calendar: [calendarOpen, onToggleCalendar],
+      // Off, the Feature has no row in the menu, and its keys open nothing.
+      scheduled: [scheduledOpen || !scheduledOn, onToggleScheduled],
       notebook: [notebook !== undefined, onToggleNotebook],
       settings: [settings !== undefined, onToggleSettings],
       features: [featuresOpen, onToggleFeatures],
@@ -2510,6 +2591,8 @@ export function App() {
         tasksOpen={tasksOpen}
         onToggleCalendar={navigate(onToggleCalendar)}
         calendarOpen={calendarOpen}
+        onToggleScheduled={scheduledOn ? navigate(onToggleScheduled) : undefined}
+        scheduledOpen={scheduledOpen}
         onToggleNotebook={navigate(onToggleNotebook)}
         notebookOpen={notebook !== undefined}
         onToggleAudit={navigate(onToggleAudit)}
@@ -2655,6 +2738,17 @@ export function App() {
         shortcut: desktop ? keysLabel("C", true) : goLabel("calendar"),
         run: onToggleCalendar,
       },
+      ...(scheduledOn
+        ? [
+            {
+              id: "scheduled",
+              group: "Views",
+              label: "Scheduled tasks",
+              shortcut: goLabel("scheduled"),
+              run: onToggleScheduled,
+            },
+          ]
+        : []),
       {
         id: "notebook",
         group: "Views",
@@ -2879,7 +2973,16 @@ export function App() {
                 onScroll={onTranscriptScroll}
                 className={`relative flex min-h-0 flex-col overflow-y-auto ${composerCentred ? "flex-auto" : "flex-1"}`}
               >
-                {featuresOpen ? (
+                {scheduledOpen ? (
+                  <ScheduledView
+                    feature={scheduledFeature}
+                    onRetry={async () => void (await featureActions.onList())}
+                    onSave={(values) => featureActions.onSave(SCHEDULED_TASKS, values)}
+                    onAction={(action) => featureActions.onAction(SCHEDULED_TASKS, action.id, action.argument)}
+                    onTurnOn={() => featureActions.onSwitch(SCHEDULED_TASKS, true, false)}
+                    onOpenFeature={() => openFeature(SCHEDULED_TASKS)}
+                  />
+                ) : featuresOpen ? (
                   <FeaturesView actions={featureActions} openId={featureShown} sections={{ calendar: <CalendarAddresses actions={calendarAddressActions} /> }} />
                 ) : settings !== undefined ? (
                   <SettingsView

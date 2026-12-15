@@ -125,6 +125,7 @@ pub mod sync_token;
 pub mod feature_reach;
 pub mod feature_media;
 pub mod feature_field_option;
+pub mod feature_field_condition;
 pub mod feature_field;
 pub mod feature_action;
 pub mod feature_view;

@@ -20,6 +20,29 @@ const PATHS = {
   copy: <path d="M5.5 5.5h8v8h-8zM10.5 2.5h-8v8" />,
   pencil: <path d="M2.5 13.5l.75-3 7.5-7.5 2.25 2.25-7.5 7.5zM9.5 4.25l2.25 2.25" />,
   trash: <path d="M2.5 4h11M6 4V2.5h4V4M3.75 4l.75 9.5h7l.75-9.5M6.5 6.5v4.5M9.5 6.5v4.5" />,
+  play: <path d="M4.5 2.75v10.5L13 8z" />,
+  clock: (
+    <>
+      <circle cx="8" cy="8" r="6" />
+      <path d="M8 4.5V8l2.5 1.75" />
+    </>
+  ),
+  alarm: (
+    <>
+      <circle cx="8" cy="8.75" r="5" />
+      <path d="M8 6.25v2.5l1.75 1.25M2 3.75L3.75 2M14 3.75L12.25 2M4.5 13l-1 1.25M11.5 13l1 1.25" />
+    </>
+  ),
+  repeat: <path d="M2.5 7.5V5h9.5M10 3l2 2-2 2M13.5 8.5V11H4M6 13l-2-2 2-2" />,
+  spark: <path d="M8 1.5v3.5M8 11v3.5M1.5 8H5M11 8h3.5M3.75 3.75l2 2M10.25 10.25l2 2M3.75 12.25l2-2M10.25 5.75l2-2" />,
+  reactor: (
+    <>
+      <circle cx="8" cy="8" r="6" />
+      <circle cx="8" cy="8" r="2.25" />
+      <path d="M8 2v1.75M8 12.25V14M2 8h1.75M12.25 8H14" />
+    </>
+  ),
+  idle: <path d="M13 9.5A5.5 5.5 0 1 1 6.5 3a4.5 4.5 0 0 0 6.5 6.5z" />,
   warning: <path d="M8 1.75l6.5 12H1.5zM8 6v4M8 11.75v.5" />,
   features: <path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM11.5 9v5M9 11.5h5" />,
   settings: (

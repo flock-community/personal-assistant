@@ -21,6 +21,8 @@ pub struct FeatureAction {
     pub enabled: bool,
     #[serde(rename = "confirm")]
     pub confirm: Option<String>,
+    #[serde(rename = "section")]
+    pub section: Option<String>,
 }
 impl FeatureAction {
     pub fn validate(&self) -> Vec<String> {

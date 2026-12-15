@@ -9,9 +9,11 @@ pub enum FeatureFieldKind {
     CHOICE,
     MULTI,
     TEXT,
+    LONGTEXT,
     PATH,
     SECRET,
     FIXED,
+    PROSE,
 }
 impl Enum for FeatureFieldKind {
     fn label(&self) -> &str {
@@ -21,9 +23,11 @@ impl Enum for FeatureFieldKind {
             FeatureFieldKind::CHOICE => "CHOICE",
             FeatureFieldKind::MULTI => "MULTI",
             FeatureFieldKind::TEXT => "TEXT",
+            FeatureFieldKind::LONGTEXT => "LONG_TEXT",
             FeatureFieldKind::PATH => "PATH",
             FeatureFieldKind::SECRET => "SECRET",
             FeatureFieldKind::FIXED => "FIXED",
+            FeatureFieldKind::PROSE => "PROSE",
         }
     }
     fn from_label(s: &str) -> Option<Self> {
@@ -33,9 +37,11 @@ impl Enum for FeatureFieldKind {
             "CHOICE" => Some(FeatureFieldKind::CHOICE),
             "MULTI" => Some(FeatureFieldKind::MULTI),
             "TEXT" => Some(FeatureFieldKind::TEXT),
+            "LONG_TEXT" => Some(FeatureFieldKind::LONGTEXT),
             "PATH" => Some(FeatureFieldKind::PATH),
             "SECRET" => Some(FeatureFieldKind::SECRET),
             "FIXED" => Some(FeatureFieldKind::FIXED),
+            "PROSE" => Some(FeatureFieldKind::PROSE),
             _ => None,
         }
     }

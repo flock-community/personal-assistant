@@ -3,30 +3,40 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Timelike, Utc};
 use pa_domain::calendar::CalendarEvent;
+use pa_domain::connector::{ToolCall, ToolExchange, wrap_connector_content};
 use pa_domain::mail::MailAssistKind;
-use pa_domain::model::RoundId;
+use pa_domain::model::{AssistantMessage, Message, MessageId, RoundId, ScheduledTaskId, Session, SessionId};
 use pa_domain::round::{
-    BriefReply, Gate, MAX_EVENTS, MAX_MAILS, MAX_TASKS, NOTE_TASKS_WATERMARK, NoteTask, Round, RoundBrief,
-    RoundInput, RoundMail, RoundOutcome, RoundPrompt, Skip, VAULT_WATERMARK, capped_brief, changed_notes,
-    gate, is_due, is_quiet, round_prompt,
+    BriefReply, CATCH_UP_IDLE_MINUTES, GMAIL, Gate, MAX_ATTEMPTS, MAX_EVENTS, MAX_MAILS, MAX_TASKS,
+    MISSED_AFTER_MINUTES, NOTE_TASKS_WATERMARK, NoteTask, OFF_THE_LIST, Round, RoundBrief, RoundInput,
+    RoundMail, RoundOutcome, RoundPrompt, ScheduledTask, Skip, TaskFailure, TaskRun, Trigger,
+    VAULT_WATERMARK, capped_brief, changed_notes, first_after, gate, is_due, is_quiet, mail_content,
+    next_after, on_clock, round_prompt, task_prompt,
 };
 use pa_domain::vault::VaultNote;
+use serde_json::json;
 use tokio::sync::{Mutex, watch};
 
-use crate::port::inbound::{Mail, RoundRun, RoundStatus, Rounds};
+use crate::port::inbound::{
+    Mail, NewScheduledTask, RoundRun, RoundStatus, Rounds, TaskChange, TaskChanged, TaskSchedule, TaskStatus,
+};
 use crate::port::outbound::{
     BriefStore, Calendar, Clock, MailAssistStore, ModelGateway, NoteTaskSource, RoundStore,
     SessionRepository, StoreError, Transactions, in_transaction,
 };
 use crate::service::background::until_turn;
 use crate::service::{MailService, MemoryWatch, Ports, ReplyService, VaultService, kind};
-use crate::settings::{LiveSettings, RoundSettings};
+use crate::settings::{LiveSettings, RoundSettings, RoundSources};
 
 /// How many recently changed notes a Round looks through.
 const RECENT_NOTES: usize = 50;
 /// How many Rounds and Latest developments are kept.
 const ROUNDS_KEPT: usize = 200;
 const BRIEFS_KEPT: usize = 20;
+/// How many runs of the user's Scheduled Tasks are kept, of all tasks together.
+const TASK_RUNS_KEPT: usize = 200;
+/// A stretch of time in which no wake ran.
+type Gap = (DateTime<Utc>, DateTime<Utc>);
 /// The fixed query of the mail source: the inbox, newest first.
 const INBOX: &str = "in:inbox";
 /// How far ahead the calendar source reads.
@@ -41,9 +51,10 @@ struct Read {
     mails: Vec<RoundMail>,
 }
 
-/// Rounds (ADR 0040): a background pass, outside any Session, over the user's notes, Tasks, calendar and, when
-/// switched on, inbox, which keeps the Latest developments up to date. It never offers the model a tool, so it never
-/// asks for an Approval and never acts.
+/// The scheduler (ADR 0080). Its built-in task is the Round (ADR 0040): a background pass, outside any Session, over
+/// the user's notes, Tasks, calendar and, when switched on, inbox, which keeps the Latest developments up to date. The
+/// user's own Scheduled Tasks run under the same gate and give way to a turn the same way; each posts a Message in a
+/// new Session. No run offers the model a tool, so none asks for an Approval and none acts.
 pub struct RoundService {
     vault: Arc<VaultService>,
     tasks: Arc<dyn NoteTaskSource>,
@@ -61,6 +72,9 @@ pub struct RoundService {
     memory: Arc<MemoryWatch>,
     turns: watch::Receiver<usize>,
     running: Mutex<()>,
+    /// When the last wake ended, and the times in the latest gap between wakes, as while the laptop slept: a run due
+    /// in that gap was missed.
+    wakes: std::sync::Mutex<(Option<DateTime<Utc>>, Option<Gap>)>,
 }
 
 impl RoundService {
@@ -90,6 +104,7 @@ impl RoundService {
             settings,
             memory,
             running: Mutex::new(()),
+            wakes: std::sync::Mutex::new((None, None)),
         }
     }
 
@@ -99,8 +114,17 @@ impl RoundService {
         self.running.lock().await
     }
 
-    /// One wake of the background task: a Round, when the gate lets one start.
+    /// One wake of the background task: a Round, then each Scheduled Task, when the gate lets one start.
     pub async fn wake(&self) {
+        let missed = {
+            let mut wakes = self.wakes.lock().expect("the wakes lock is never poisoned");
+            let late = self.clock.now() - Duration::minutes(MISSED_AFTER_MINUTES);
+            let ended = wakes.0.unwrap_or(DateTime::<Utc>::MIN_UTC);
+            if late > ended {
+                wakes.1 = Some((ended, late));
+            }
+            wakes.1
+        };
         match self.round(false).await {
             Ok(RoundRun::Ran(round)) => tracing::info!(
                 outcome = round.outcome.name(),
@@ -112,6 +136,32 @@ impl RoundService {
             ),
             Ok(RoundRun::Skipped(skip)) => tracing::debug!(reason = skip.name(), "no round"),
             Err(error) => tracing::warn!(error = kind(&error), "the round failed"),
+        }
+        let tasks = self.scheduled_tasks().unwrap_or_else(|error| {
+            tracing::warn!(error = kind(&error), "the scheduled tasks could not be read");
+            Vec::new()
+        });
+        for task in tasks {
+            match self.task(task.id, false, missed).await {
+                Ok(Some(Ok(run))) => tracing::info!(outcome = run.outcome.name(), "a scheduled task ran"),
+                Ok(Some(Err(skip))) => tracing::debug!(reason = skip.name(), "no scheduled task"),
+                Ok(None) => {}
+                Err(error) => tracing::warn!(error = kind(&error), "the scheduled task failed"),
+            }
+        }
+        self.wakes.lock().expect("the wakes lock is never poisoned").0 = Some(self.clock.now());
+    }
+
+    /// When a task on `schedule` is due first, as [`first_after`] says, and not before a brief for a developments
+    /// trigger. None for a one-off whose time has passed.
+    fn first_time(&self, schedule: &TaskSchedule) -> Option<Option<DateTime<Utc>>> {
+        let now = self.clock.now();
+        let zone = self.settings.get().place.zone;
+        let at = schedule.at.and_then(|at| on_clock(at, zone));
+        match schedule.trigger {
+            Trigger::Once if at.is_none_or(|at| at < now) => None,
+            Trigger::Developments => Some(None),
+            _ => Some(first_after(&schedule.trigger, at, now, zone)),
         }
     }
 
@@ -128,8 +178,11 @@ impl RoundService {
     }
 
     fn is_idle(&self, settings: &RoundSettings, now: DateTime<Utc>) -> Result<bool, StoreError> {
-        let idle = Duration::minutes(i64::from(settings.idle_minutes));
-        Ok(self.sessions.last_user_message_at()?.is_none_or(|at| now - at >= idle))
+        self.idle_for(i64::from(settings.idle_minutes), now)
+    }
+
+    fn idle_for(&self, minutes: i64, now: DateTime<Utc>) -> Result<bool, StoreError> {
+        Ok(self.sessions.last_user_message_at()?.is_none_or(|at| now - at >= Duration::minutes(minutes)))
     }
 
     fn turn_running(&self) -> bool {
@@ -204,7 +257,7 @@ impl RoundService {
             return Ok(None);
         }
         if self.reads_mail(settings) {
-            read.mails = self.inbox().await?;
+            read.mails = self.inbox(INBOX).await?;
         }
         if self.turn_running() {
             return Ok(None);
@@ -212,8 +265,8 @@ impl RoundService {
         Ok(Some(read))
     }
 
-    async fn inbox(&self) -> Result<Vec<RoundMail>, StoreError> {
-        let found = match self.mail.search(INBOX, None).await {
+    async fn inbox(&self, query: &str) -> Result<Vec<RoundMail>, StoreError> {
+        let found = match self.mail.search(query, None).await {
             Ok(found) => found.messages,
             Err(_) => {
                 tracing::warn!("the round could not read the inbox");
@@ -307,6 +360,12 @@ impl RoundService {
             if let Some(mark) = tasks_mark {
                 self.rounds.set_watermark(NOTE_TASKS_WATERMARK, mark)?;
             }
+            for mut task in self.rounds.scheduled_tasks()? {
+                if task.trigger == Trigger::Developments && task.enabled {
+                    task.next_at = Some(round.ended_at);
+                    self.rounds.save_task(&task)?;
+                }
+            }
             self.rounds.record(&round, ROUNDS_KEPT)
         })?;
         Ok(round)
@@ -318,6 +377,229 @@ impl RoundService {
         round.ended_at = self.clock.now();
         self.rounds.record(&round, ROUNDS_KEPT)?;
         Ok(round)
+    }
+
+    /// The stored tasks, with the built-in "One thing off the list" stored first when it is missing, as after Erase
+    /// Everything.
+    fn scheduled_tasks(&self) -> Result<Vec<ScheduledTask>, StoreError> {
+        let mut tasks = self.rounds.scheduled_tasks()?;
+        if !tasks.iter().any(|task| task.id == OFF_THE_LIST) {
+            let built_in = ScheduledTask::off_the_list(self.clock.now());
+            self.rounds.save_task(&built_in)?;
+            tasks.push(built_in);
+        }
+        tasks.sort_by_key(|task| task.id != OFF_THE_LIST);
+        Ok(tasks)
+    }
+
+    /// One Scheduled Task, read again under the lock: a run now and a wake never run it twice, and a deleted task does
+    /// not come back. None when there is no such task.
+    async fn task(
+        &self,
+        id: ScheduledTaskId,
+        manual: bool,
+        missed: Option<Gap>,
+    ) -> Result<Option<Result<TaskRun, Skip>>, StoreError> {
+        let Ok(_running) = self.running.try_lock() else { return Ok(Some(Err(Skip::Running))) };
+        let Some(mut task) = self.scheduled_tasks()?.into_iter().find(|t| t.id == id) else {
+            return Ok(None);
+        };
+        let settings = self.settings.get().rounds;
+        let now = self.clock.now();
+        let (due, missed) = task.due(now, missed);
+        let wait = if task.wait_for_idle { i64::from(settings.idle_minutes) } else { 0 };
+        let wait = if missed { wait.max(CATCH_UP_IDLE_MINUTES) } else { wait };
+        let checked = Gate {
+            manual,
+            enabled: settings.enabled && task.enabled,
+            quiet: self.is_quiet(&settings, now),
+            turns: *self.turns.borrow(),
+            idle: self.idle_for(wait, now)?,
+            memory_refused: self.memory.refused(),
+            due,
+            source: !matches!(task.trigger, Trigger::Mail(_)) || self.mail.configured(),
+        };
+        if let Some(skip) = gate(&checked) {
+            return Ok(Some(Err(skip)));
+        }
+        self.run_task(&mut task, &settings, now, manual).await.map(|run| Some(Ok(run)))
+    }
+
+    /// A run reads what a Round reads, all local sources on, and Gmail only when the task's scope holds it. A mail
+    /// trigger asks for its query and goes on only with mail newer than the last it saw.
+    async fn run_task(
+        &self,
+        task: &mut ScheduledTask,
+        settings: &RoundSettings,
+        started_at: DateTime<Utc>,
+        manual: bool,
+    ) -> Result<TaskRun, StoreError> {
+        let run = TaskRun {
+            id: RoundId::mint(),
+            task_id: task.id,
+            started_at,
+            ended_at: started_at,
+            outcome: RoundOutcome::Unchanged,
+            failure: None,
+            session_id: None,
+            model: None,
+        };
+        let local = RoundSettings {
+            sources: RoundSources { vault: true, note_tasks: true, calendar: true, mail: false },
+            ..*settings
+        };
+        let Some(mut read) = self.read(&local, started_at).await? else {
+            return self.finish(task, run, RoundOutcome::Yielded, manual, None);
+        };
+        let query = match &task.trigger {
+            Trigger::Mail(query) => Some(query.clone()),
+            _ => task.reads_mail().then(|| INBOX.to_string()),
+        };
+        if let Some(query) = &query
+            && self.mail.configured()
+        {
+            read.mails = self.inbox(query).await?;
+            if self.turn_running() {
+                return self.finish(task, run, RoundOutcome::Yielded, manual, None);
+            }
+        }
+        let mut mark = task.mark.clone();
+        if matches!(task.trigger, Trigger::Mail(_)) {
+            // The mark holds the ids of the mails the last look found, one a line, so a seen mail that left the
+            // results, as one the user archived, hides no newer one. The first look only remembers.
+            let found: Vec<String> = read.mails.iter().map(|mail| mail.id.clone()).collect();
+            match &mark {
+                Some(seen) => read.mails.retain(|mail| !seen.lines().any(|id| id == mail.id)),
+                None => read.mails.clear(),
+            }
+            if !found.is_empty() {
+                mark = Some(found.join("\n"));
+            }
+            if read.mails.is_empty() {
+                task.mark = mark;
+                return self.finish(task, run, RoundOutcome::Unchanged, manual, None);
+            }
+        }
+        let place = self.settings.get().place;
+        let brief = match task.trigger {
+            Trigger::Developments => self.briefs.latest_brief()?.filter(|b| b.is_current(started_at, &place)),
+            _ => None,
+        };
+        let focus = self.replies.todays_focus()?;
+        let input = RoundInput {
+            now: started_at,
+            place: &place,
+            focus: focus.as_deref(),
+            notes: &read.notes,
+            notes_mark: Some(started_at),
+            tasks: &read.tasks,
+            tasks_mark: Some(started_at),
+            events: &read.events,
+            mails: &read.mails,
+        };
+        let prompt = task_prompt(task, &input, brief.as_ref().map(|b| b.text.as_str()));
+        let reply = match self.ask(&prompt, settings).await {
+            Asked::Replied(reply) => reply,
+            Asked::Yielded => return self.finish(task, run, RoundOutcome::Yielded, manual, None),
+            Asked::Expired => return self.finish(task, run, RoundOutcome::Expired, manual, None),
+            Asked::Failed => {
+                let run = TaskRun { failure: Some(TaskFailure::Model), ..run };
+                return self.finish(task, run, RoundOutcome::Failed, manual, None);
+            }
+        };
+        task.mark = mark;
+        let model = self.model.models().await.ok().and_then(|served| served.current);
+        let run = TaskRun { model, ..run };
+        let Some(text) = capped_brief(&reply) else {
+            return self.finish(task, run, RoundOutcome::Nothing, manual, None);
+        };
+        let connector = match (&query, &brief) {
+            (Some(query), _) if !read.mails.is_empty() => Some((query.as_str(), mail_content(&read.mails))),
+            (_, Some(brief)) if brief.from_mail => {
+                Some((INBOX, wrap_connector_content(GMAIL, "search_messages", &brief.text)))
+            }
+            _ => None,
+        };
+        self.finish(task, run, RoundOutcome::Briefed, manual, Some((text, connector)))
+    }
+
+    /// Stores the run and the task's new state, and the Message it wrote in a new Session, in one transaction. A
+    /// scheduled run moves the task on to its next time; one a turn interrupted stays due, up to [`MAX_ATTEMPTS`]
+    /// times in a row, and then fails. A run now leaves the schedule as it is.
+    fn finish(
+        &self,
+        task: &mut ScheduledTask,
+        mut run: TaskRun,
+        outcome: RoundOutcome,
+        manual: bool,
+        message: Option<(String, Option<(&str, String)>)>,
+    ) -> Result<TaskRun, StoreError> {
+        run.ended_at = self.clock.now();
+        run.outcome = outcome;
+        if !manual {
+            task.attempts = if outcome == RoundOutcome::Yielded { task.attempts + 1 } else { 0 };
+            if task.attempts >= MAX_ATTEMPTS {
+                run.outcome = RoundOutcome::Failed;
+                run.failure = Some(TaskFailure::GaveWay);
+                task.attempts = 0;
+            }
+            if task.attempts == 0 {
+                let zone = self.settings.get().place.zone;
+                task.next_at = task.next_at.and_then(|at| next_after(&task.trigger, at, run.ended_at, zone));
+            }
+        }
+        if message.is_some() {
+            run.session_id = Some(SessionId::mint());
+        }
+        // A mail trigger that found no new mail keeps no run: its polls would push out the runs of every other task.
+        let poll = matches!(task.trigger, Trigger::Mail(_)) && run.outcome == RoundOutcome::Unchanged;
+        in_transaction(&*self.transactions, || {
+            if let (Some((text, connector)), Some(id)) = (message, &run.session_id) {
+                self.post(task, id, text, connector, run.ended_at)?;
+            }
+            self.rounds.save_task(task)?;
+            if poll { Ok(()) } else { self.rounds.record_task_run(&run, TASK_RUNS_KEPT) }
+        })?;
+        Ok(run)
+    }
+
+    /// Opens a Session named after the task with the run's Message. What the run read from a Connector is stored as
+    /// one exchange on that Message, as a mail attached with Discuss in chat is (ADR 0058), so a turn in the Session
+    /// reads it as Connector content and is tainted (ADR 0048). No Extraction is recorded.
+    fn post(
+        &self,
+        task: &ScheduledTask,
+        id: &SessionId,
+        text: String,
+        connector: Option<(&str, String)>,
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        let session = Session::new(id.clone(), at, None);
+        let message = AssistantMessage {
+            id: MessageId::mint(),
+            authored_at: at,
+            text,
+            answers: Vec::new(),
+            recalled: Vec::new(),
+        };
+        match connector {
+            Some((query, result)) => {
+                let call = ToolCall {
+                    id: format!("call_{}", message.id),
+                    name: "gmail_search_messages".into(),
+                    arguments: json!({ "query": query }).to_string(),
+                };
+                let exchange = ToolExchange { connector_content: true, ..ToolExchange::told(call, result) };
+                self.sessions.open_with_exchange(&session, &message, &exchange)?;
+            }
+            None => {
+                self.sessions.open(&session)?;
+                self.sessions.append(id, &[Message::Assistant(message)])?;
+            }
+        }
+        let title = task.title();
+        self.sessions.update(id, &mut |session| session.title = Some(title.clone()))?;
+        Ok(())
     }
 
     /// Asks the model, until a turn starts or the time is up. A dropped call stores nothing.
@@ -337,6 +619,14 @@ impl RoundService {
             }
         }
     }
+}
+
+/// A task that reads mail on a trigger needs Gmail in its scope: the trigger puts it there.
+fn with_mail(trigger: &Trigger, mut scope: Vec<String>) -> Vec<String> {
+    if matches!(trigger, Trigger::Mail(_)) && !scope.iter().any(|c| c == GMAIL) {
+        scope.push(GMAIL.into());
+    }
+    scope
 }
 
 enum Asked {
@@ -364,5 +654,95 @@ impl Rounds for RoundService {
 
     async fn run(&self) -> Result<RoundRun, StoreError> {
         self.round(true).await
+    }
+
+    async fn tasks(&self) -> Result<Vec<TaskStatus>, StoreError> {
+        let zone = self.settings.get().place.zone;
+        let runs = self.rounds.task_runs()?;
+        Ok(self
+            .scheduled_tasks()?
+            .into_iter()
+            .map(|task| TaskStatus {
+                line: task.describe(zone),
+                next_local: task.next_at.map(|at| at.with_timezone(&zone).naive_local()),
+                last: runs.iter().find(|run| run.task_id == task.id).cloned(),
+                task,
+            })
+            .collect())
+    }
+
+    async fn add_task(&self, new: NewScheduledTask) -> Result<Option<ScheduledTask>, StoreError> {
+        let Some(next_at) = self.first_time(&TaskSchedule { trigger: new.trigger.clone(), at: new.at })
+        else {
+            return Ok(None);
+        };
+        let task = ScheduledTask {
+            id: ScheduledTaskId::mint(),
+            name: new.name,
+            prompt: new.prompt,
+            next_at,
+            scope: with_mail(&new.trigger, new.scope),
+            trigger: new.trigger,
+            wait_for_idle: new.wait_for_idle,
+            enabled: true,
+            mark: None,
+            attempts: 0,
+            created_at: self.clock.now(),
+        };
+        self.rounds.save_task(&task)?;
+        Ok(Some(task))
+    }
+
+    async fn delete_task(&self, id: ScheduledTaskId) -> Result<bool, StoreError> {
+        let Ok(_running) = self.running.try_lock() else { return Ok(false) };
+        self.rounds.delete_task(id)?;
+        Ok(true)
+    }
+
+    async fn change_task(&self, id: ScheduledTaskId, change: TaskChange) -> Result<TaskChanged, StoreError> {
+        let Ok(_running) = self.running.try_lock() else { return Ok(TaskChanged::Busy) };
+        let Some(mut task) = self.scheduled_tasks()?.into_iter().find(|t| t.id == id) else {
+            return Ok(TaskChanged::Changed);
+        };
+        if let Some(schedule) = change.schedule {
+            let Some(next_at) = self.first_time(&schedule) else { return Ok(TaskChanged::Passed) };
+            if task.trigger != schedule.trigger
+                && (matches!(task.trigger, Trigger::Mail(_)) || matches!(schedule.trigger, Trigger::Mail(_)))
+            {
+                task.mark = None;
+            }
+            task.next_at = next_at;
+            task.attempts = 0;
+            task.trigger = schedule.trigger;
+        }
+        if let Some(scope) = change.scope {
+            task.scope = scope;
+        }
+        task.scope = with_mail(&task.trigger, std::mem::take(&mut task.scope));
+        if let Some(wait_for_idle) = change.wait_for_idle {
+            task.wait_for_idle = wait_for_idle;
+        }
+        if let Some(name) = change.name {
+            task.name = name;
+        }
+        if let Some(prompt) = change.prompt {
+            task.prompt = prompt;
+        }
+        if let Some(enabled) = change.enabled {
+            let now = self.clock.now();
+            if enabled && !task.enabled && task.trigger == Trigger::Developments {
+                task.next_at = None;
+            }
+            if enabled && !task.enabled && task.trigger.repeats() {
+                task.next_at = first_after(&task.trigger, task.next_at, now, self.settings.get().place.zone);
+            }
+            task.enabled = enabled;
+        }
+        self.rounds.save_task(&task)?;
+        Ok(TaskChanged::Changed)
+    }
+
+    async fn run_task(&self, id: ScheduledTaskId) -> Result<Option<Result<TaskRun, Skip>>, StoreError> {
+        self.task(id, true, None).await
     }
 }

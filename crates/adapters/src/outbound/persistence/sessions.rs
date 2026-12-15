@@ -160,7 +160,8 @@ impl SessionRepository for SqliteStore {
             c.prepare(&format!(
                 "SELECT {SESSION_COLUMNS}, (SELECT MAX(m.authored_at) FROM messages m WHERE m.session_id = s.id)
                  FROM sessions s
-                 WHERE EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'USER')
+                 WHERE s.title IS NOT NULL
+                    OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'USER')
                  ORDER BY s.opened_at DESC"
             ))?
             .query_map([], |row| {
@@ -340,7 +341,8 @@ impl SessionRepository for SqliteStore {
     fn blank_unused_exchanges(&self, opened_before: DateTime<Utc>) -> Result<usize, StoreError> {
         self.with(|c| {
             c.execute(
-                "UPDATE connector_exchanges SET result = '', arguments = '{}', connector_content = 0, links = '[]'
+                "UPDATE connector_exchanges SET result = '', arguments = '{}', links = '[]',
+                     connector_content = (SELECT s.title IS NOT NULL FROM sessions s WHERE s.id = session_id)
                  WHERE result <> '' AND session_id IN (
                      SELECT s.id FROM sessions s WHERE s.opened_at < ?1
                      AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'USER'))",

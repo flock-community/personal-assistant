@@ -20,7 +20,7 @@ pub fn feature(harness: Arc<dyn HarnessSettings>) -> HarnessFeature {
         surfaces: vec![
             "The Agenda".into(),
             "The coming days in each conversation".into(),
-            "The next day in a Round".into(),
+            "The next day in Latest developments".into(),
         ],
         requires: Vec::new(),
         reach: vec![

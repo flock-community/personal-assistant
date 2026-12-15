@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 import type { FeatureField, FeatureView } from "../capture/port";
 import { FeaturesView, type FeatureActions } from "./FeaturesView";
 import {
+  applies,
   cannotSwitchOn,
   inputs,
   installed,
   invalid,
   refusedKey,
+  sections,
   shown,
   stateWord,
   statusLine,
@@ -169,6 +171,26 @@ describe("the settings of a Feature", () => {
     expect(invalid(number({}), { interval: "0" })).toBe("At least 1.");
     expect(invalid(number({}), { interval: "1.5" })).toBe("A whole number.");
     expect(invalid(number({}), { interval: "" })).toBe("A whole number.");
+  });
+
+  it("shows a field only while the field it depends on holds one of its values", () => {
+    const trigger = number({ key: "trigger", kind: "CHOICE", value: "once" });
+    const query = number({ key: "query", kind: "TEXT", shownWhen: { key: "trigger", values: ["mail"] } });
+    expect(applies(query, [trigger, query], {})).toBe(false);
+    expect(applies(query, [trigger, query], { trigger: "mail" })).toBe(true);
+    expect(applies(trigger, [trigger, query], {})).toBe(true);
+  });
+
+  it("is split into parts by their headings, in order", () => {
+    expect(sections(feature({}))).toEqual([undefined]);
+    expect(
+      sections(
+        feature({
+          fields: [number({ section: "Round" }), number({ key: "b", section: "Task" })],
+          actions: [{ id: "run", label: "Run now", place: "SETTINGS", primary: false, enabled: true, section: "Task" }],
+        }),
+      ),
+    ).toEqual(["Round", "Task"]);
   });
 
   it("names the field a refusal of the backend is about", () => {

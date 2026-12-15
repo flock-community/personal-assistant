@@ -6,9 +6,9 @@ use pa_domain::context::{Place, SessionState};
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailRunOutcome};
 use pa_domain::model::{
     AssistantMessage, Fact, FactId, Message, MessageId, Mode, Provenance, Relation, RelationId, RoundId,
-    Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
+    ScheduledTaskId, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
 };
-use pa_domain::round::RoundBrief;
+use pa_domain::round::{GMAIL, RoundBrief, RoundOutcome, ScheduledTask, TaskFailure, TaskRun, Trigger};
 use regex::Regex;
 use uuid::Uuid;
 
@@ -146,6 +146,8 @@ fn render(records: &Records) -> Vec<AuditPage> {
         inbox_runs: &[],
         inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     })
 }
@@ -324,6 +326,8 @@ fn a_thread_page_without_a_thread_summary_says_so() {
         inbox_runs: &[],
         inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     });
     assert!(
@@ -395,6 +399,8 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
         inbox_runs: &[],
         inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     });
 
@@ -456,6 +462,8 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
         inbox_runs: &[],
         inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     });
 
@@ -505,6 +513,8 @@ fn a_disclosure_of_a_sync_has_no_session_and_no_reply_and_shows_on_the_disclosur
         inbox_runs: &[],
         inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     });
 
@@ -543,6 +553,8 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         inbox_runs: &[],
         inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     });
 
@@ -584,6 +596,8 @@ fn a_relations_page_lists_the_mail_addresses_the_user_gave_it_also_without_facts
         inbox_runs: &[],
         inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     });
 
@@ -627,6 +641,8 @@ fn render_mail_assist(rows: &[MailAssistEntry], runs: &[MailAssistRun]) -> Vec<A
         inbox_runs: &[],
         inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     })
 }
@@ -696,7 +712,7 @@ fn the_mail_assist_page_lists_the_runs_oldest_first_also_without_rows() {
     assert!(page(&pages, "Index").contains("## Mail assist (0)\n\n- [[Mail assist]] · Runs: 2\n"));
 }
 
-fn render_briefs(briefs: &[RoundBrief]) -> Vec<AuditPage> {
+fn render_scheduled(briefs: &[RoundBrief], tasks: &[ScheduledTask], task_runs: &[TaskRun]) -> Vec<AuditPage> {
     audit_export(&AuditRecords {
         sessions: &[],
         facts: &[],
@@ -713,8 +729,68 @@ fn render_briefs(briefs: &[RoundBrief]) -> Vec<AuditPage> {
         inbox_runs: &[],
         inbox_mails: &[],
         briefs,
+        tasks,
+        task_runs,
         place: &place(),
     })
+}
+
+fn render_briefs(briefs: &[RoundBrief]) -> Vec<AuditPage> {
+    render_scheduled(briefs, &[], &[])
+}
+
+#[test]
+fn the_scheduled_tasks_page_lists_each_task_with_its_prompt_and_its_runs() {
+    let task = ScheduledTask {
+        id: ScheduledTaskId::mint(),
+        name: Some("Garage".into()),
+        prompt: "Remind me to call the garage".into(),
+        enabled: true,
+        trigger: Trigger::Once,
+        next_at: None,
+        ..ScheduledTask::off_the_list(at(16, 0))
+    };
+    let mail = ScheduledTask {
+        id: ScheduledTaskId::mint(),
+        name: None,
+        prompt: "Tell me what the school newsletter means for our week".into(),
+        wait_for_idle: false,
+        scope: vec![GMAIL.into()],
+        ..task.clone()
+    };
+    let run = TaskRun {
+        id: RoundId::mint(),
+        task_id: task.id,
+        started_at: at(16, 5),
+        ended_at: at(16, 6),
+        outcome: RoundOutcome::Briefed,
+        failure: None,
+        session_id: None,
+        model: None,
+    };
+    let failed = TaskRun {
+        id: RoundId::mint(),
+        started_at: at(16, 30),
+        ended_at: at(16, 31),
+        outcome: RoundOutcome::Failed,
+        failure: Some(TaskFailure::GaveWay),
+        ..run.clone()
+    };
+
+    let pages = render_scheduled(&[], &[task, mail], &[failed, run]);
+
+    assert_eq!(
+        page(&pages, "Scheduled tasks"),
+        "# Scheduled tasks\n\n\
+         ## Garage\n\n\
+         Created 2026-09-16 08:00 · Once · done · waits until you are idle · local only\n\n\
+         > Remind me to call the garage\n\n- 2026-09-16 08:05 · briefed\n\
+         - 2026-09-16 08:30 · failed (gave_way)\n\n\
+         ## Tell me what the school newsletter means for our week\n\n\
+         Created 2026-09-16 08:00 · Once · done · reads Gmail\n\n\
+         > Tell me what the school newsletter means for our week\n"
+    );
+    assert!(page(&pages, "Index").contains("## Scheduled tasks (2)\n\n- [[Scheduled tasks]]"));
 }
 
 #[test]
@@ -782,6 +858,8 @@ fn render_sessions(
         inbox_runs: &[],
         inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     })
 }
@@ -925,6 +1003,8 @@ fn the_mail_inbox_runs_page_lists_each_run_with_its_summary_and_the_mails_it_too
         inbox_runs: &[run],
         inbox_mails: &mails,
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     });
 

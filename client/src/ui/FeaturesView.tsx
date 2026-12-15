@@ -22,9 +22,12 @@ import { Icon } from "./Icon";
 import { LoadingRows } from "./LoadingRows";
 import { useMediaQuery } from "./motion";
 import { Markdown } from "./Markdown";
+import { ScheduledTasks } from "./ScheduledTasks";
 import { SegmentedTabs, tabId } from "./SegmentedTabs";
+import { SCHEDULED_TASKS } from "./scheduled";
 import {
   GROUPS,
+  applies,
   cannotSwitchOn,
   editable,
   inputs,
@@ -32,6 +35,7 @@ import {
   invalid,
   needsConfirmation,
   refusedKey,
+  sections,
   shown,
   shownValue,
   shownValues,
@@ -198,6 +202,20 @@ export function FeaturesView({
     return outcome;
   }
 
+  /** A call whose outcome its caller shows where it was asked, such as on a task's card: the page shows none. */
+  async function inPlace(
+    work: () => Promise<FeatureOutcome>,
+  ): Promise<FeatureOutcome> {
+    const outcome = await work();
+    if (outcome.ok)
+      setViews((current) =>
+        current?.map((each) =>
+          each.id === outcome.value.id ? outcome.value : each,
+        ),
+      );
+    return outcome;
+  }
+
   function toggle(view: FeatureView, on: boolean) {
     if (on && needsConfirmation(view)) setDialog({ kind: "switch", view });
     else void run(view, () => onSwitch(view.id, on, false));
@@ -256,28 +274,38 @@ export function FeaturesView({
           </h2>
         </div>
         {loadError ? (
-          <div className="flex flex-col items-start gap-3">
-            <p role="alert" className="m-0 text-danger">
-              {loadError}
-            </p>
-            <button type="button" onClick={() => void read()} className="hud-button">
-              Retry
-            </button>
-          </div>
+          <LoadError text={loadError} onRetry={read} />
         ) : (
-          <LoadingRows
-            label="Loading the Features."
-            className="flex max-w-md flex-col gap-1"
-            row={
-              <div className="feature-row items-center gap-3 p-2">
-                <span className="skeleton h-5 w-5 flex-none" />
-                <span className="flex flex-1 flex-col gap-1.5">
-                  <span className="skeleton h-4 w-2/5" />
-                  <span className="skeleton h-3 w-1/4" />
+          <div className="features-layout">
+            <LoadingRows
+              label="Loading the Features."
+              className="features-list gap-1"
+              row={
+                <div className="feature-row items-center gap-3 p-2">
+                  <span className="skeleton h-5 w-5 flex-none" />
+                  <span className="flex flex-1 flex-col gap-1.5">
+                    <span className="skeleton h-4 w-2/5" />
+                    <span className="skeleton h-3 w-1/4" />
+                  </span>
+                  <span className="skeleton h-6 w-11 flex-none" />
+                </div>
+              }
+            />
+            {/* The detail's shape too, so nothing moves when the list arrives. */}
+            <div aria-hidden="true" className="features-detail hud-frame flex flex-col gap-3">
+              <div className="flex items-start gap-4">
+                <span className="skeleton h-14 w-14 flex-none" />
+                <span className="flex flex-1 flex-col gap-2 pt-1">
+                  <span className="skeleton h-5 w-1/3" />
+                  <span className="skeleton h-3 w-4/5" />
+                  <span className="skeleton h-3 w-3/5" />
                 </span>
               </div>
-            }
-          />
+              <span className="skeleton mt-4 h-4 w-1/2" />
+              <span className="skeleton h-16 w-full" />
+              <span className="skeleton h-16 w-full" />
+            </div>
+          </div>
         )}
       </article>
     );
@@ -294,7 +322,7 @@ export function FeaturesView({
       {detailOnly && (
         <button type="button" onClick={backToList} className="header-back mb-3">
           <span aria-hidden="true">←</span>
-          Back to Features
+          All Features
         </button>
       )}
       <div className={`view-head ${detailOnly ? "hidden" : ""}`}>
@@ -462,6 +490,10 @@ export function FeaturesView({
             onNextStep={() => nextStep(detail)}
             onAction={(action) => act(detail, action)}
             onSave={(values) => save(detail, values)}
+            onSaveInPlace={(values) => inPlace(() => onSave(detail.id, values))}
+            onActInPlace={(action) =>
+              inPlace(() => onAction(detail.id, action.id, action.argument))
+            }
             onSetSecret={(key, value) =>
               run(detail, () => onSetSecret(detail.id, key, value))
             }
@@ -612,6 +644,39 @@ function FeatureIcon({
   );
 }
 
+/**
+ * The list could not be read, said as the cold open says a lost link, in a HUD frame with danger corner marks: a danger
+ * glyph in the reactor's ring style, its caption, what went wrong, and Retry, which says it is trying while it does. The glyph is not the reactor itself: the
+ * backend may well be up, only this read failed.
+ */
+export function LoadError({ text, onRetry }: { text: string; onRetry: () => Promise<void> }) {
+  const [trying, setTrying] = useState(false);
+  return (
+    <div role="alert" className="load-error hud-frame">
+      <svg aria-hidden="true" viewBox="0 0 96 96" className="load-error-glyph">
+        <circle cx="48" cy="48" r="45" className="load-error-ticks" />
+        <circle cx="48" cy="48" r="36" className="load-error-ring" />
+        <path d="M48 26l20 36H28z" className="load-error-mark" />
+        <path d="M48 40v10M48 55v1" className="load-error-mark" />
+      </svg>
+      <span className="hud-label load-error-caption">Read failed</span>
+      <p className="m-0 max-w-[40ch] text-center break-words">{text}</p>
+      <button
+        type="button"
+        disabled={trying}
+        onClick={async () => {
+          setTrying(true);
+          await onRetry();
+          setTrying(false);
+        }}
+        className="hud-button"
+      >
+        {trying ? "Trying again…" : "Retry"}
+      </button>
+    </div>
+  );
+}
+
 function Reach({ view }: { view: FeatureView }) {
   return (
     <dl className="settings-list m-0">
@@ -639,6 +704,8 @@ function FeatureDetail({
   onNextStep,
   onAction,
   onSave,
+  onSaveInPlace,
+  onActInPlace,
   onSetSecret,
   onRemoveSecret,
 }: {
@@ -655,6 +722,8 @@ function FeatureDetail({
   onNextStep: () => void;
   onAction: (action: FeatureAction) => void;
   onSave: (values: FeatureFieldInput[]) => Promise<boolean>;
+  onSaveInPlace: (values: FeatureFieldInput[]) => Promise<FeatureOutcome>;
+  onActInPlace: (action: FeatureAction) => Promise<FeatureOutcome>;
   onSetSecret: (key: string, value: string) => Promise<FeatureOutcome>;
   onRemoveSecret: (key: string) => Promise<FeatureOutcome>;
 }) {
@@ -691,6 +760,11 @@ function FeatureDetail({
             {/* As on the settings page: only a change that waits for a restart is marked. */}
             {view.appliesAtRestart && <span className="hud-chip hud-chip-warn">Restart</span>}
           </div>
+          {status && (
+            <p role="status" className={`m-0 mt-2 text-xs ${view.busy ? "text-pending" : "text-muted"}`}>
+              {status}
+            </p>
+          )}
         </div>
         <div className="feature-enable flex-none">
           {ready ? (
@@ -716,14 +790,6 @@ function FeatureDetail({
         </div>
       </div>
 
-      {status && (
-        <p
-          role="status"
-          className={`m-0 mt-3 text-sm ${view.busy ? "text-pending" : "text-muted"}`}
-        >
-          {status}
-        </p>
-      )}
       {view.waitingFor.length > 0 && (
         <p className="m-0 mt-2 text-sm text-muted">
           Requires {view.waitingFor.join(", ")}, which{" "}
@@ -818,16 +884,28 @@ function FeatureDetail({
 
         {sub === "settings" && (
           <div className="flex flex-col gap-6">
-            {!(section && view.fields.length === 0 && view.actions.every((action) => action.place !== "SETTINGS")) && (
-              <FeatureSettings
+            {view.id === SCHEDULED_TASKS ? (
+              <ScheduledTasks
                 view={view}
-                busy={busy}
-                problem={problem}
-                onAction={onAction}
-                onSave={onSave}
-                onSetSecret={onSetSecret}
-                onRemoveSecret={onRemoveSecret}
+                disabled={busy}
+                onSave={onSaveInPlace}
+                onAction={onActInPlace}
               />
+            ) : (
+              !(section && view.fields.length === 0 && view.actions.every((action) => action.place !== "SETTINGS")) &&
+              sections(view).map((heading) => (
+                <FeatureSettings
+                  key={heading ?? ""}
+                  heading={heading}
+                  view={view}
+                  busy={busy}
+                  problem={problem}
+                  onAction={onAction}
+                  onSave={onSave}
+                  onSetSecret={onSetSecret}
+                  onRemoveSecret={onRemoveSecret}
+                />
+              ))
             )}
             {section}
           </div>
@@ -882,6 +960,7 @@ function FeatureDetail({
 }
 
 function FeatureSettings({
+  heading,
   view,
   busy,
   problem,
@@ -890,6 +969,7 @@ function FeatureSettings({
   onSetSecret,
   onRemoveSecret,
 }: {
+  heading?: string;
   view: FeatureView;
   busy: boolean;
   problem?: { text: string; key?: string };
@@ -900,13 +980,15 @@ function FeatureSettings({
 }) {
   const [draft, setDraft] = useState<Draft>({});
   const [saved, setSaved] = useState(false);
-  const changes = inputs(view.fields, draft);
-  const anyInvalid = view.fields.some(
+  const own = view.fields.filter((field) => field.section === heading);
+  const fields = own.filter((field) => applies(field, own, draft));
+  const changes = inputs(fields, draft);
+  const anyInvalid = fields.some(
     (field) => invalid(field, draft) !== undefined,
   );
-  const savable = view.fields.some(editable);
+  const savable = fields.some(editable);
   const settingsActions = view.actions.filter(
-    (action) => action.place === "SETTINGS",
+    (action) => action.place === "SETTINGS" && action.section === heading,
   );
 
   function edit(key: string, value: string | string[]) {
@@ -923,17 +1005,17 @@ function FeatureSettings({
     }
   }
 
-  if (view.fields.length === 0 && settingsActions.length === 0) {
+  if (fields.length === 0 && settingsActions.length === 0) {
     return <p className="m-0 text-sm text-muted">Nothing to set.</p>;
   }
 
-  return (
+  const form = (
     <form
       onSubmit={(event) => void submit(event)}
-      aria-label={`${view.name} settings`}
+      aria-label={heading === undefined ? `${view.name} settings` : undefined}
       noValidate
     >
-      {view.fields.map((field) => (
+      {fields.map((field) => (
         <FieldRow
           key={field.key}
           field={field}
@@ -950,7 +1032,7 @@ function FeatureSettings({
         />
       ))}
       {settingsActions.length > 0 && (
-        <ul className="m-0 mt-3 flex list-none flex-col gap-2 p-0">
+        <ul className="m-0 mt-3 flex list-none flex-wrap gap-2 p-0">
           {settingsActions.map((action) => (
             <li
               key={`${action.id}-${action.argument ?? ""}`}
@@ -976,7 +1058,12 @@ function FeatureSettings({
         </ul>
       )}
       {savable && (
-        <div className="settings-actions feature-save mt-3">
+        <div
+          className={`settings-actions feature-save mt-3 ${changes.length > 0 ? "feature-save-dirty" : ""}`}
+        >
+          {changes.length > 0 && (
+            <span className="mr-auto text-sm text-warn">Unsaved changes</span>
+          )}
           <button
             type="submit"
             disabled={busy || changes.length === 0 || anyInvalid}
@@ -993,16 +1080,27 @@ function FeatureSettings({
               Discard changes
             </button>
           )}
-          <span role="status" className="text-xs text-muted">
+          <span role="status" className="saved-note text-xs">
             {saved ? "Saved." : ""}
           </span>
         </div>
       )}
     </form>
   );
+  return heading === undefined ? (
+    form
+  ) : (
+    <section aria-label={heading}>
+      <h3 className="hud-label m-0 text-accent">{heading}</h3>
+      {form}
+    </section>
+  );
 }
 
-function FieldRow({
+/** The backend's units as a reader takes them: a bare "h" is a clock hour. */
+const unitText = (unit: string): string => (unit === "h" ? "hour, 0–23" : unit);
+
+export function FieldRow({
   field,
   draft,
   busy,
@@ -1016,18 +1114,21 @@ function FieldRow({
   busy: boolean;
   refused?: string;
   onEdit: (key: string, value: string | string[]) => void;
-  onSetSecret: (key: string, value: string) => Promise<FeatureOutcome>;
-  onRemoveSecret: (key: string) => Promise<FeatureOutcome>;
+  onSetSecret?: (key: string, value: string) => Promise<FeatureOutcome>;
+  onRemoveSecret?: (key: string) => Promise<FeatureOutcome>;
 }) {
   const id = useId();
+  const notesId = `${id}-notes`;
   const [secret, setSecret] = useState("");
   const locked = field.locked !== undefined;
   const problem = refused ?? invalid(field, draft);
+  const described = problem ? notesId : undefined;
   const value = shownValue(field, draft);
   const values = shownValues(field, draft);
 
+  const group = field.kind === "CHOICE" || field.kind === "MULTI";
   const label =
-    field.kind === "CHOICE" || field.kind === "MULTI" ? (
+    group || field.kind === "PROSE" ? (
       <span className="text-ink">{field.label}</span>
     ) : (
       <label htmlFor={id} className="text-ink">
@@ -1053,7 +1154,7 @@ function FieldRow({
       break;
     case "NUMBER":
       control = (
-        <span className="flex items-center gap-2">
+        <span className="flex items-baseline gap-2">
           <input
             id={id}
             type="number"
@@ -1062,11 +1163,12 @@ function FieldRow({
             value={value}
             disabled={busy || locked}
             aria-invalid={problem ? true : undefined}
+            aria-describedby={described}
             onChange={(event) => onEdit(field.key, event.target.value)}
             className="hud-input w-24 font-mono text-sm"
           />
           {field.unit && (
-            <span className="font-mono text-xs text-muted">{field.unit}</span>
+            <span className="settings-unit shrink-0 font-mono text-xs text-muted">{unitText(field.unit)}</span>
           )}
         </span>
       );
@@ -1080,9 +1182,31 @@ function FieldRow({
           value={value}
           disabled={busy || locked}
           aria-invalid={problem ? true : undefined}
+          aria-describedby={described}
           onChange={(event) => onEdit(field.key, event.target.value)}
           className="hud-input w-full text-sm"
         />
+      );
+      break;
+    case "LONG_TEXT":
+      control = (
+        <textarea
+          id={id}
+          rows={4}
+          value={value}
+          disabled={busy || locked}
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={described}
+          onChange={(event) => onEdit(field.key, event.target.value)}
+          className="hud-input w-full resize-y text-sm leading-relaxed [field-sizing:content]"
+        />
+      );
+      break;
+    case "PROSE":
+      control = (
+        <p className="m-0 text-sm leading-relaxed break-words whitespace-pre-line">
+          {field.value}
+        </p>
       );
       break;
     case "FIXED":
@@ -1121,7 +1245,7 @@ function FieldRow({
                   const entered = secret.trim();
                   // The field is emptied at once: the value is not kept in the page.
                   setSecret("");
-                  void onSetSecret(field.key, entered);
+                  void onSetSecret?.(field.key, entered);
                 }}
                 className="hud-button hud-button-primary"
               >
@@ -1131,7 +1255,7 @@ function FieldRow({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void onRemoveSecret(field.key)}
+                  onClick={() => void onRemoveSecret?.(field.key)}
                   className="hud-button hud-button-warn"
                 >
                   Remove
@@ -1217,22 +1341,24 @@ function FieldRow({
       break;
   }
 
-  const wide = field.kind === "CHOICE" || field.kind === "MULTI";
+  const wide = group || field.kind === "LONG_TEXT" || field.kind === "PROSE";
   return (
     <div
       className={wide ? "py-2" : "settings-row"}
-      role={wide ? "group" : undefined}
-      aria-label={wide ? field.label : undefined}
+      role={group ? "group" : undefined}
+      aria-label={group ? field.label : undefined}
     >
       <div className={wide ? "mb-1" : "settings-label"}>{label}</div>
       <div className={wide ? "" : "settings-control"}>{control}</div>
       <div
+        id={notesId}
         className={
           wide ? "mt-1 text-xs text-muted" : "settings-notes text-xs text-muted"
         }
       >
         {problem && (
-          <span role="alert" className="block text-danger">
+          <span role="alert" className="field-error">
+            <Icon name="warning" className="h-3.5 w-3.5" />
             {problem}
           </span>
         )}
