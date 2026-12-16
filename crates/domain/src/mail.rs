@@ -452,11 +452,13 @@ pub struct MailProposal {
     pub title: Option<String>,
     pub due: Option<NaiveDate>,
     pub link: Option<String>,
+    /// The reply the run wrote, for the act `Reply` only (ADR 0083). Text derived from mail text; not a `draft` row.
+    pub draft: Option<String>,
 }
 
 impl MailProposal {
     pub fn new(act: ProposedAct, reason: impl Into<String>) -> Self {
-        Self { act, reason: reason.into(), title: None, due: None, link: None }
+        Self { act, reason: reason.into(), title: None, due: None, link: None, draft: None }
     }
 }
 
@@ -682,6 +684,16 @@ pub struct AppliedAct {
     pub mail_id: String,
     pub act: ProposedAct,
     pub task_id: crate::model::TaskId,
+    pub applied_at: DateTime<Utc>,
+}
+
+/// The local draft an Apply of a Reply Proposal covers (ADR 0083). `created` is false when the mail had a draft
+/// already: Apply kept it, and Undo all leaves it. `body` is the text Apply saved, to tell a draft the user changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppliedDraft {
+    pub mail_id: String,
+    pub body: String,
+    pub created: bool,
     pub applied_at: DateTime<Utc>,
 }
 

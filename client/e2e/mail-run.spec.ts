@@ -800,3 +800,158 @@ test("a mail with an unsubscribe link shows its host and opens the link in a new
   await expect(anna).toContainText("Reported as spam");
   await expect(anna.getByRole("link", { name: "Unsubscribe" })).toHaveCount(0);
 });
+
+test("a Reply row shows the draft read-only with Archive unticked; Apply opens the mail on its saved draft, and Undo all removes it", async ({ page }) => {
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
+  const form = anna.getByRole("form", { name: "Apply Proposals" });
+  await expect(form.getByLabel("Draft text")).toContainText("Yes, Thursday works for me.");
+  await expect(form.getByRole("checkbox", { name: "Reply draft" })).toBeChecked();
+  await expect(form.getByRole("checkbox", { name: "Archive" })).not.toBeChecked();
+  // The mail is open in the reading pane already: Apply must not move on to the next mail.
+  await anna.getByRole("button", { name: /Viewing on Thursday/ }).click();
+  await expect(page.getByRole("heading", { name: "Viewing on Thursday" })).toBeVisible();
+
+  await anna.getByRole("button", { name: "Apply", exact: true }).click();
+
+  await expect(anna).toContainText("Made Reply draft");
+  // The reading pane is on Anna's mail, with the draft in the editor and in view.
+  const editor = page.getByRole("textbox", { name: "Draft", exact: true });
+  await expect(editor).toHaveValue(/Yes, Thursday works for me\./);
+  await expect(editor).toBeInViewport();
+  expect(((await (await page.request.get("/mail/drafts")).json()) as { messages: { id: string }[] }).messages.map((m) => m.id)).toContain("m1");
+
+  await anna.getByRole("button", { name: "Undo all" }).click();
+  await expect(anna.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
+  expect(((await (await page.request.get("/mail/drafts")).json()) as { messages: { id: string }[] }).messages.map((m) => m.id)).not.toContain("m1");
+});
+
+test("at the draft cap Apply refuses the whole set, deletes nothing and links to Draft replies", async ({ page }) => {
+  await page.request.put("/harness", { data: { mailAssist: { draft: { cap: 0, ttlDays: 60 } } } });
+  try {
+    const run = await openRunView(page);
+    await run.getByRole("button", { name: "Run now" }).click();
+    const rows = run.getByRole("list", { name: "Inbox run mails" });
+    const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
+
+    await anna.getByRole("button", { name: "Apply", exact: true }).click();
+
+    await expect(anna.getByRole("alert")).toContainText("Nothing was made: the drafts are at their cap");
+    await expect(anna.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
+    await anna.getByRole("button", { name: "Open Draft replies" }).click();
+    await expect(page.getByRole("tab", { name: "Draft replies" }).first()).toHaveAttribute("aria-selected", "true");
+  } finally {
+    await page.request.put("/harness", { data: { mailAssist: { draft: { cap: 100, ttlDays: 60 } } } });
+  }
+});
+
+test.describe("on a phone", () => {
+  // A short screen, so the editor under the mail is below the fold unless the pane scrolls to it.
+  test.use({ viewport: { width: 390, height: 560 } });
+
+  test("Apply of a Reply scrolls the pane to the saved draft once; opening the mail later does not scroll again", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("banner").getByRole("button", { name: "Sessions" }).click();
+    await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Mail/ }).click();
+    const mail = page.getByRole("region", { name: "Mail" });
+    await mail.getByRole("tab", { name: "Inbox run" }).first().click();
+    const run = mail.getByRole("region", { name: "Inbox run" });
+    await run.getByRole("button", { name: "Run now" }).click();
+    const rows = run.getByRole("list", { name: "Inbox run mails" });
+    const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
+    const editor = page.getByRole("textbox", { name: "Draft", exact: true });
+
+    await anna.getByRole("button", { name: "Apply", exact: true }).click();
+
+    // The editor is below the fold: only the scroll brings it into view.
+    await expect(editor).toHaveValue(/Yes, Thursday works for me\./);
+    await expect(editor).toBeInViewport();
+
+    // Another mail, then this one again from the list: a plain open, with no scroll to the draft.
+    await page.getByRole("button", { name: "Back to Inbox run" }).click();
+    await rows.getByRole("listitem").filter({ hasText: "new passport" }).getByRole("button", { name: /passport/ }).click();
+    await page.getByRole("button", { name: "Back to Inbox run" }).click();
+    await anna.getByRole("button", { name: /Viewing on Thursday/ }).click();
+    await expect(page.getByRole("article", { name: "Message" }).getByRole("heading", { level: 2 })).toContainText("Viewing");
+    await expect(editor).toHaveValue(/Yes, Thursday works for me\./);
+    await expect(editor).not.toBeInViewport();
+  });
+});
+
+test("the reading pane drops the draft Undo all deleted, and after a refused Apply shows the mail without it", async ({ page }) => {
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
+  const editor = page.getByRole("textbox", { name: "Draft", exact: true });
+  const pane = page.getByRole("article", { name: "Message" });
+
+  await anna.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(editor).toHaveValue(/Yes, Thursday works for me\./);
+  await expect(pane).toContainText("Kept until");
+
+  await anna.getByRole("button", { name: "Undo all" }).click();
+  await expect(anna.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
+  // The draft is gone from the store, so the pane shows the mail with an empty editor: a Save there is a new draft.
+  await expect(editor).toHaveValue("");
+  await expect(pane).not.toContainText("Kept until");
+
+  await page.request.put("/harness", { data: { mailAssist: { draft: { cap: 0, ttlDays: 60 } } } });
+  try {
+    await anna.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(anna.getByRole("alert")).toContainText("Nothing was made");
+    await expect(editor).toHaveValue("");
+    await expect(pane).not.toContainText("Kept until");
+  } finally {
+    await page.request.put("/harness", { data: { mailAssist: { draft: { cap: 100, ttlDays: 60 } } } });
+  }
+});
+
+test.describe("on a laptop screen", () => {
+  // Short enough that Apply scrolls the pane down to the saved draft.
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("after Undo all the pane is back at its top, with the Keep and Next bar in view", async ({ page }) => {
+    const run = await openRunView(page);
+    await run.getByRole("button", { name: "Run now" }).click();
+    const rows = run.getByRole("list", { name: "Inbox run mails" });
+    const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
+    const pane = page.getByRole("article", { name: "Message" });
+
+    await anna.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(pane).toContainText("Kept until");
+    await anna.getByRole("button", { name: "Undo all" }).click();
+
+    await expect(anna.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Run row" })).toBeInViewport();
+  });
+});
+
+test("a mail opened while Undo all is out shows no draft once Undo all is done", async ({ page }) => {
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
+  const editor = page.getByRole("textbox", { name: "Draft", exact: true });
+  await anna.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(editor).toHaveValue(/Yes, Thursday works for me\./);
+  // Another mail is in the pane when Undo all is clicked; the undo itself is sent late.
+  await rows.getByRole("listitem").filter({ hasText: "new passport" }).getByRole("button", { name: /passport/ }).click();
+  await expect(page.getByRole("article", { name: "Message" }).getByRole("heading", { level: 2 })).toContainText("passport");
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/mail/runs/mails/*/undo", async (route) => {
+    await held;
+    await route.continue();
+  });
+
+  await anna.getByRole("button", { name: "Undo all" }).click();
+  await anna.getByRole("button", { name: /Viewing on Thursday/ }).click();
+  await expect(editor).toHaveValue(/Yes, Thursday works for me\./);
+  release();
+
+  await expect(anna.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
+  await expect(editor).toHaveValue("");
+});

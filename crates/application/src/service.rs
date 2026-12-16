@@ -235,11 +235,6 @@ impl Services {
         ));
         let consolidation = ConsolidationService::new(ports.clone());
         let tasks = Arc::new(TaskService::new(ports.clone()));
-        let mail_run_acts = Arc::new(MailRunActService::new(
-            tasks.clone(),
-            ports.mail_inbox_runs.clone(),
-            ports.clock.clone(),
-        ));
         let replies = Arc::new(ReplyService::new(
             ports.clone(),
             settings.clone(),
@@ -262,6 +257,12 @@ impl Services {
             replies.turns(),
         ));
         let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone(), settings.clone()));
+        let mail_run_acts = Arc::new(MailRunActService::new(
+            tasks.clone(),
+            mail_assist.clone(),
+            ports.mail_inbox_runs.clone(),
+            ports.clock.clone(),
+        ));
         let mail_inbox_runs = MailInboxRunService::new(
             mail.clone(),
             notebook.clone(),

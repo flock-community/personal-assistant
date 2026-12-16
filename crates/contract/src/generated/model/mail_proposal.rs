@@ -15,6 +15,8 @@ pub struct MailProposal {
     pub due: Option<String>,
     #[serde(rename = "link")]
     pub link: Option<String>,
+    #[serde(rename = "draft")]
+    pub draft: Option<String>,
 }
 impl MailProposal {
     pub fn validate(&self) -> Vec<String> {

@@ -258,7 +258,7 @@ async fn a_spam_mail_gets_archive_without_a_reason_and_no_other_model_call() {
 }
 
 #[tokio::test]
-async fn a_proposal_to_reply_is_shown_as_keep_with_the_models_reason() {
+async fn a_proposal_to_reply_is_shown_as_reply_with_the_models_reason_and_a_draft() {
     let fakes = Fakes::new().with_gmail_mails(2);
     fakes.model.proposal(Ok(pa_domain::mail::MailProposal::new(ProposedAct::Reply, "Anna asks.")));
     fakes.model.proposal(Ok(pa_domain::mail::MailProposal::new(ProposedAct::Archive, "Old.")));
@@ -275,7 +275,7 @@ async fn a_proposal_to_reply_is_shown_as_keep_with_the_models_reason() {
             (p.act, p.reason.as_str())
         })
         .collect();
-    assert_eq!(acts, [(ProposedAct::Keep, "Anna asks."), (ProposedAct::Archive, "Old.")]);
+    assert_eq!(acts, [(ProposedAct::Reply, "Anna asks."), (ProposedAct::Archive, "Old.")]);
     assert!(report.rows.iter().all(|r| !r.spam));
 }
 
@@ -1514,4 +1514,22 @@ async fn a_row_closed_as_spam_does_not_offer_unsubscribe() {
     let shown = report(&services).await;
     assert_eq!(shown.rows[0].closed_as, Some(InboxRowClosed::Spam));
     assert_eq!(unsubscribe_links(&shown), [None]);
+}
+
+#[tokio::test]
+async fn a_model_that_is_down_for_the_draft_ends_the_run_and_the_next_run_writes_it() {
+    let fakes = Fakes::new().with_gmail_mails(1);
+    fakes.model.proposal(Ok(pa_domain::mail::MailProposal::new(ProposedAct::Reply, "Anna asks.")));
+    fakes.model.reply_draft(Err(ModelError::Failed("down".into())));
+    let services = services_with(&fakes, &[]).await;
+
+    run(&services).await;
+
+    assert_eq!(fakes.store.runs().unwrap()[0].outcome, Some(MailRunOutcome::Failed));
+    assert!(taken_ids(&fakes).is_empty());
+    fakes.model.proposal(Ok(pa_domain::mail::MailProposal::new(ProposedAct::Reply, "Anna asks.")));
+    run(&services).await;
+    let proposals = report(&services).await.rows.remove(0).proposals;
+    assert_eq!(proposals[0].act, ProposedAct::Reply);
+    assert_eq!(proposals[0].draft.as_deref(), Some("Reply draft."));
 }

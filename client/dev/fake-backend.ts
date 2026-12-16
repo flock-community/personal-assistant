@@ -89,6 +89,8 @@ export interface Store {
   taskCall?: (method: string, url: string, body?: unknown) => { status: number; body?: unknown } | undefined;
   /** The Task ids Apply made, by mail id. */
   mailRunTasks?: Map<string, string[]>;
+  /** The drafts Apply saved for a Reply: whether it made the draft, and the text. */
+  mailRunDrafts?: Map<string, { created: boolean; body: string }>;
   approvals: Map<string, StoredApproval>;
   standing: StandingApproval[];
   disclosures: Disclosure[];
@@ -1277,16 +1279,17 @@ export const MAIL_RUN_DELAY_MS = 800;
 
 /**
  * A Mail Inbox Run over the fake inbox, oldest first (m4 is the oldest): the spam mail gets Archive without a reason,
- * m3 instructs the assistant, m2 gets Archive and m1 Keep and an Unsubscribe link. Nothing is sent to Gmail.
+ * m3 instructs the assistant, m2 gets Archive and m1 a Reply with its draft, Archive and an Unsubscribe link. Nothing is sent to Gmail.
  */
 export function runMailInbox(store: Store): { status: 200; body: MailRunReport } {
-  const proposal = (act: MailProposal["act"], reason: string, title?: string, due?: string, link?: string): MailProposal => ({
-    act,
-    reason,
-    title,
-    due,
-    link,
-  });
+  const proposal = (
+    act: MailProposal["act"],
+    reason: string,
+    title?: string,
+    due?: string,
+    link?: string,
+    draft?: string,
+  ): MailProposal => ({ act, reason, title, due, link, draft });
   const canned: { id: string; state: MailRunRow["state"]; proposals: MailProposal[] }[] = [
     { id: "m4", state: "PROPOSED", proposals: [proposal("ARCHIVE", "")] },
     { id: "m3", state: "INSTRUCTING", proposals: [] },
@@ -1303,12 +1306,14 @@ export function runMailInbox(store: Store): { status: 200; body: MailRunReport }
       id: "m1",
       state: "PROPOSED",
       proposals: [
-        proposal("KEEP", "Anna asks for an answer."),
+        proposal("REPLY", "Anna asks for an answer.", undefined, undefined, undefined, "Hi Anna,\n\nYes, Thursday works for me.\n\nBest regards"),
+        proposal("ARCHIVE", ""),
         proposal("UNSUBSCRIBE", "", undefined, undefined, "https://lists.example.org/unsubscribe?u=42"),
       ],
     },
   ];
   store.mailRunTasks = new Map();
+  store.mailRunDrafts = new Map();
   const rows: MailRunRow[] = canned.flatMap(({ id, state, proposals }) => {
     const mail = mailMessage(id, store);
     if (!mail?.inInbox) return [];
@@ -1375,21 +1380,35 @@ export function closeMailRunRow(
 export function applyMailRunRow(
   store: Store,
   id: string,
-  tasks: { act: string; title: string; due?: string }[],
+  allTasks: { act: string; title: string; due?: string }[],
 ): { status: 200; body: MailRunReport } | { status: 400 | 404 | 409; body: Problem } {
+  let tasks = allTasks;
   const row = store.mailRun?.rows.find((r) => r.mailId === id);
   if (!store.mailRun || !row) return { status: 404, body: problem("mail-run-not-found") };
   if (row.state !== "PROPOSED" || row.applied.length > 0 || (row.closed && row.closed !== "ARCHIVED"))
     return { status: 409, body: problem("mail-run-apply-refused") };
-  if (tasks.length === 0 || tasks.some((t) => !t.title.trim() || !["TASK", "WAITING_FOR"].includes(t.act)))
+  if (tasks.length === 0 || tasks.some((t) => (!t.title.trim() && t.act !== "REPLY") || !["TASK", "WAITING_FOR", "REPLY"].includes(t.act)))
     return { status: 400, body: problem("invalid-fields") };
+  // A Reply saves the draft the run wrote first; at the cap the whole set is refused and nothing is made.
+  const reply = tasks.some((t) => t.act === "REPLY");
+  const text = row.proposals.find((p) => p.act === "REPLY")?.draft;
+  if (reply) {
+    if (!text) return { status: 409, body: problem("mail-run-apply-refused") };
+    if (mailAssist(store, id).draft) store.mailRunDrafts?.set(id, { created: false, body: text });
+    else {
+      const saved = saveMailDraft(store, id, text);
+      if (saved.status !== 200) return { status: 409, body: problem("mail-run-drafts-full") };
+      store.mailRunDrafts?.set(id, { created: true, body: text });
+    }
+  }
+  tasks = tasks.filter((t) => t.act !== "REPLY");
   const made: string[] = [];
   for (const task of tasks) {
     const created = store.taskCall?.("POST", "/tasks", { title: task.title.trim(), description: `#/mail/${id}`, due: task.due });
     made.push((created?.body as { taskId: string }).taskId);
   }
   store.mailRunTasks?.set(id, made);
-  row.applied = tasks.map((t) => t.act as MailProposal["act"]);
+  row.applied = [...(reply ? (["REPLY"] as const) : []), ...tasks.map((t) => t.act as MailProposal["act"])];
   if (!row.closed) row.closed = "APPLIED";
   store.mailRun.open = store.mailRun.rows.filter((r) => !r.closed).length;
   return { status: 200, body: mailRunView(store)! };
@@ -1401,6 +1420,13 @@ export function undoMailRunRow(store: Store, id: string): { status: 200; body: M
   if (!store.mailRun || !row) return { status: 404, body: problem("mail-run-not-found") };
   for (const taskId of store.mailRunTasks?.get(id) ?? []) store.taskCall?.("DELETE", `/tasks/${taskId}`);
   store.mailRunTasks?.delete(id);
+  // The draft Apply saved goes unless the user changed it since.
+  const saved = store.mailRunDrafts?.get(id);
+  if (saved?.created && mailAssist(store, id).draft?.body === saved.body) {
+    const { draft: _, ...rest } = mailAssist(store, id);
+    store.mailAssist.set(id, rest as MailAssist);
+  }
+  store.mailRunDrafts?.delete(id);
   row.applied = [];
   if (row.closed === "APPLIED") row.closed = undefined;
   store.mailRun.open = store.mailRun.rows.filter((r) => !r.closed).length;
@@ -1452,8 +1478,8 @@ export function proposeMailAct(
   return assisted(store, id, (mail, stored) => {
     const proposal: MailProposal = stored.proposal ??
       (mail.id === "m2"
-        ? { act: "ARCHIVE", reason: "An appointment confirmation that asks nothing of you.", title: undefined, due: undefined, link: undefined }
-        : { act: "REPLY", reason: "The sender asks you a question.", title: undefined, due: undefined, link: undefined });
+        ? { act: "ARCHIVE", reason: "An appointment confirmation that asks nothing of you.", title: undefined, due: undefined, link: undefined, draft: undefined }
+        : { act: "REPLY", reason: "The sender asks you a question.", title: undefined, due: undefined, link: undefined, draft: undefined });
     store.mailAssist.set(id, { ...stored, proposal });
     return proposal;
   });

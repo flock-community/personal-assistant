@@ -558,6 +558,8 @@ export interface MailProposal {
   due?: string;
   /** The https link of UNSUBSCRIBE, from the mail's own header. The client opens it; the assistant never requests it (ADR 0082). */
   link?: string;
+  /** The reply a Mail Inbox Run wrote, for REPLY only (ADR 0083). */
+  draft?: string;
 }
 
 /**
@@ -600,7 +602,8 @@ export interface MailRunRow {
 
 /** The Task of a Proposal the user ticked, with the title and due day after any change (ADR 0076). */
 export interface MailRunTask {
-  act: "TASK" | "WAITING_FOR";
+  /** REPLY asks for the draft the run wrote (ADR 0083); its title and due day are not read. */
+  act: "TASK" | "WAITING_FOR" | "REPLY";
   title: string;
   due?: string;
 }

@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use chrono::{DateTime, Utc};
 use pa_application::port::outbound::{MailInboxRunStore, StoreError};
 use pa_domain::mail::{
-    AppliedAct, InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin, MailRunOutcome,
-    ProposedAct,
+    AppliedAct, AppliedDraft, InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin,
+    MailRunOutcome, ProposedAct,
 };
 use pa_domain::model::TaskId;
 use rusqlite::types::Type;
@@ -243,5 +243,34 @@ impl MailInboxRunStore for SqliteStore {
             )
         })
         .map(drop)
+    }
+
+    fn add_draft(&self, draft: &AppliedDraft) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "INSERT OR REPLACE INTO mail_inbox_run_drafts (mail_id, body, created, applied_at) VALUES (?1, ?2, ?3, ?4)",
+                params![draft.mail_id, draft.body, draft.created, encode_instant(draft.applied_at)],
+            )
+        })
+        .map(drop)
+    }
+
+    fn drafts(&self) -> Result<Vec<AppliedDraft>, StoreError> {
+        self.with(|c| {
+            c.prepare("SELECT mail_id, body, created, applied_at FROM mail_inbox_run_drafts")?
+                .query_map([], |r| {
+                    Ok(AppliedDraft {
+                        mail_id: r.get(0)?,
+                        body: r.get(1)?,
+                        created: r.get(2)?,
+                        applied_at: decode_instant(r.get(3)?),
+                    })
+                })?
+                .collect()
+        })
+    }
+
+    fn remove_draft(&self, mail_id: &str) -> Result<(), StoreError> {
+        self.with(|c| c.execute("DELETE FROM mail_inbox_run_drafts WHERE mail_id = ?1", [mail_id])).map(drop)
     }
 }

@@ -81,6 +81,10 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
   /** The rows of the Run view as last reported, for Next and Keep in the reading pane. */
   const [runRows, setRunRows] = useState<MailRunRow[]>([]);
   const [keepFailed, setKeepFailed] = useState(false);
+  /** The mail whose draft Apply saved; `n` changes each time, so the pane reads the mail's assist again. */
+  const [draftOpened, setDraftOpened] = useState<{ id: string; n: number } | undefined>(undefined);
+  /** The mail whose draft the pane scrolls to once: cleared when the pane has read it, so a later open does not scroll. */
+  const [scrollDraftId, setScrollDraftId] = useState<string | undefined>(undefined);
   /** The last act in the reading pane on a mail of the Run view, for its Undo toast; cleared when the view is left. */
   const [paneActed, setPaneActed] = useState<{ id: string; act: MailAct; n: number } | undefined>(undefined);
   useEffect(() => {
@@ -420,6 +424,23 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
     onOpenId?.(id);
   }
 
+  /** Apply saved a Reply's draft: the pane opens the mail again, reads the draft and scrolls to it. */
+  function openDraft(id: string) {
+    setDraftOpened((was) => ({ id, n: (was?.n ?? 0) + 1 }));
+    setScrollDraftId(id);
+    openRun(id);
+  }
+
+  /**
+   * Undo all changed the draft of a mail: the pane, when it shows that mail, reads it again from its top (Apply had
+   * scrolled it to the draft). The key tells which mail that is, so no check of `open` is made here: it is from the
+   * render that began Undo all, and a mail opened since would be skipped.
+   */
+  function refreshPane(id: string) {
+    setDraftOpened((was) => ({ id, n: (was?.n ?? 0) + 1 }));
+    if (paneRef.current) paneRef.current.scrollTop = 0;
+  }
+
   /** Keep on the open run row marks it kept and opens the next open mail. */
   function keepRunRow(id: string) {
     const following = nextOpenRow(runRows, id);
@@ -566,6 +587,9 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
               onOpen={openRun}
               onRows={setRunRows}
               actedInPane={paneActed}
+              onDraftSaved={openDraft}
+              onDraftChanged={refreshPane}
+              onOpenDrafts={() => choose(DRAFT_REPLIES.query)}
             />
           ) : (
             <>
@@ -677,6 +701,9 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
             onActed={acted}
             nextIndex={nextIndex}
             onOpenIndex={(index) => select(index, true)}
+            draftOpened={draftOpened}
+            scrollDraftId={scrollDraftId}
+            onDraftShown={() => setScrollDraftId(undefined)}
           />
         </article>
       </div>
@@ -695,6 +722,10 @@ interface OpenMailProps {
   onActed: (act: MailAct, message: MailMessage) => void;
   nextIndex: (id: string) => number;
   onOpenIndex: (index: number) => void;
+  /** Set for the mail whose draft a Run Apply just saved: the pane starts again on it and scrolls to the draft. */
+  draftOpened?: { id: string; n: number };
+  scrollDraftId?: string;
+  onDraftShown: () => void;
 }
 
 function ReadingPane({
@@ -740,7 +771,7 @@ function ReadingPane({
       </div>
     );
   }
-  return <OpenMail key={message.id} message={message} {...rest} />;
+  return <OpenMail key={`${message.id}:${rest.draftOpened?.id === message.id ? rest.draftOpened.n : 0}`} message={message} {...rest} />;
 }
 
 /** The shape of one mail row while the list loads. */
@@ -784,7 +815,7 @@ function DiscardUnread({ onDiscard }: { onDiscard: () => Promise<void> }) {
 }
 
 /** One open mail, keyed by it: the acts and what the model wrote about it start again for each mail. */
-function OpenMail({ message, onBack, backLabel, assist, settings, onAct, related, onActed, nextIndex, onOpenIndex }: { message: MailMessage } & OpenMailProps) {
+function OpenMail({ message, onBack, backLabel, assist, settings, onAct, related, onActed, nextIndex, onOpenIndex, scrollDraftId, onDraftShown }: { message: MailMessage } & OpenMailProps) {
   const acts = useMailActs(message.id, message.inInbox, message.archived, onAct, (act) => onActed(act, message), message.inSpam);
   const next = nextIndex(message.id);
   const openNext = next >= 0 ? () => onOpenIndex(next) : undefined;
@@ -831,6 +862,8 @@ function OpenMail({ message, onBack, backLabel, assist, settings, onAct, related
         onArchive={acts.inInbox ? acts.archive : undefined}
         archiveWaiting={acts.state.kind === "busy" || acts.state.kind === "asking"}
         onKeep={openNext}
+        focusDraft={scrollDraftId === message.id}
+        onDraftShown={onDraftShown}
       >
         <div className="mail-body flex flex-col gap-3 text-sm leading-relaxed break-words text-ink">
           {paragraphs(message.body).map((paragraph, index) => (

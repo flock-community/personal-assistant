@@ -122,9 +122,10 @@ impl MailActs for MailActService {
                 // The act was sent: a row that cannot be marked must not turn it into an error.
                 let followed = self.runs.close(mail_id, closed, self.clock.now()).and_then(|_| {
                     // The Undo of an Archive or of a report as spam after Apply leaves the row applied: its Tasks
-                    // are still there.
+                    // and the draft of a Reply are still there.
                     let applied = matches!(act, MailAct::Unarchive | MailAct::UnreportSpam)
-                        && self.runs.acts()?.iter().any(|a| a.mail_id == mail_id);
+                        && (self.runs.acts()?.iter().any(|a| a.mail_id == mail_id)
+                            || self.runs.drafts()?.iter().any(|d| d.mail_id == mail_id));
                     applied
                         .then(|| self.runs.close(mail_id, Some(InboxRowClosed::Applied), self.clock.now()))
                         .transpose()

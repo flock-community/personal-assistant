@@ -1,19 +1,22 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use pa_domain::mail::{AppliedAct, InboxRowClosed, InboxRowState, ProposedAct, task_title};
+use pa_domain::mail::{AppliedAct, AppliedDraft, InboxRowClosed, InboxRowState, ProposedAct, task_title};
 use pa_domain::model::TaskId;
 
 use crate::port::inbound::{
-    ApplyOutcome, MailRunActs, ProposedTask, TaskCreation, TaskError, Tasks, UndoOutcome,
+    ApplyOutcome, MailAssist, MailAssistError, MailRunActs, ProposedTask, TaskCreation, TaskError, Tasks,
+    UndoOutcome,
 };
 use crate::port::outbound::{Clock, MailInboxRunStore, StoreError};
 use crate::service::kind;
 
 /// Apply and Undo all of the Mail Inbox Run Report (ADR 0076). A Task is local and the user pressed the button, so it
-/// asks no Approval. Archive is not here: it is the button act of `MailActService`, with its own Approval.
+/// asks no Approval. Archive is not here: it is the button act of `MailActService`, with its own Approval. A Reply
+/// Proposal becomes the local draft of the mail (ADR 0083); nothing is sent.
 pub struct MailRunActService {
     tasks: Arc<dyn Tasks>,
+    assist: Arc<dyn MailAssist>,
     store: Arc<dyn MailInboxRunStore>,
     clock: Arc<dyn Clock>,
     /// One Apply or Undo all at a time: the check that the row has no Tasks and the making of them are one step, so
@@ -22,8 +25,13 @@ pub struct MailRunActService {
 }
 
 impl MailRunActService {
-    pub fn new(tasks: Arc<dyn Tasks>, store: Arc<dyn MailInboxRunStore>, clock: Arc<dyn Clock>) -> Self {
-        Self { tasks, store, clock, busy: tokio::sync::Mutex::new(()) }
+    pub fn new(
+        tasks: Arc<dyn Tasks>,
+        assist: Arc<dyn MailAssist>,
+        store: Arc<dyn MailInboxRunStore>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self { tasks, assist, store, clock, busy: tokio::sync::Mutex::new(()) }
     }
 }
 
@@ -39,18 +47,52 @@ impl MailRunActs for MailRunActService {
         if row.state != InboxRowState::Proposed
             || row.closed_as.is_some_and(|c| c != InboxRowClosed::Applied && c != InboxRowClosed::Archived)
             || self.store.acts()?.iter().any(|a| a.mail_id == mail_id)
+            || self.store.drafts()?.iter().any(|d| d.mail_id == mail_id)
         {
             return Ok(ApplyOutcome::Refused);
         }
         let mut drafts = Vec::new();
+        let mut reply = false;
         for task in tasks {
             match (task.act, task_title(&task.title)) {
                 (ProposedAct::Task | ProposedAct::WaitingFor, Some(title)) => drafts.push((task, title)),
+                (ProposedAct::Reply, _) => reply = true,
                 _ => return Ok(ApplyOutcome::Blank),
             }
         }
-        if drafts.is_empty() {
+        if drafts.is_empty() && !reply {
             return Ok(ApplyOutcome::Blank);
+        }
+        // The text is the one the run wrote and stored with the Proposal; a request carries none. A Proposal that was
+        // swept since the report was read is a row that changed, as for a closed row.
+        let mut draft_made: Option<String> = None;
+        if reply {
+            let stored = self.assist.stored(mail_id).await.map_err(store_error)?;
+            let Some(text) = stored.proposal.filter(|p| p.act == ProposedAct::Reply).and_then(|p| p.draft)
+            else {
+                return Ok(ApplyOutcome::Refused);
+            };
+            // The draft comes first: at the cap nothing at all is made (ADR 0083). A draft the mail has already is
+            // kept, also one the user saved a moment ago.
+            let created = match self.assist.create_draft(mail_id, &text).await {
+                Ok(Some(_)) => true,
+                Ok(None) => return Ok(ApplyOutcome::Refused),
+                Err(MailAssistError::DraftExists) => false,
+                Err(MailAssistError::DraftsFull) => return Ok(ApplyOutcome::DraftsFull),
+                Err(MailAssistError::Store(error)) => return Err(error),
+                Err(_) => return Ok(ApplyOutcome::Failed),
+            };
+            let recorded = AppliedDraft {
+                mail_id: mail_id.to_string(),
+                body: text,
+                created,
+                applied_at: self.clock.now(),
+            };
+            if let Err(error) = self.store.add_draft(&recorded) {
+                self.rollback(mail_id, &[], created.then_some(&recorded.body)).await;
+                return Err(error);
+            }
+            draft_made = created.then_some(recorded.body);
         }
         let mut made = Vec::new();
         for (task, title) in drafts {
@@ -59,11 +101,11 @@ impl MailRunActs for MailRunActService {
             let made_task = match created {
                 Ok(TaskCreation::Created(made)) => made,
                 Ok(_) => {
-                    self.rollback(mail_id, &made).await;
+                    self.rollback(mail_id, &made, draft_made.as_deref()).await;
                     return Ok(ApplyOutcome::Blank);
                 }
                 Err(error) => {
-                    self.rollback(mail_id, &made).await;
+                    self.rollback(mail_id, &made, draft_made.as_deref()).await;
                     return match error {
                         TaskError::Store(error) => Err(error),
                         error => {
@@ -85,7 +127,7 @@ impl MailRunActs for MailRunActService {
             if let Err(error) = self.store.add_act(&act) {
                 // Without its record Undo all could not remove the Task.
                 let _ = self.tasks.delete_task(made_task.id).await;
-                self.rollback(mail_id, &made).await;
+                self.rollback(mail_id, &made, draft_made.as_deref()).await;
                 return Err(error);
             }
             made.push(made_task.id);
@@ -113,6 +155,13 @@ impl MailRunActs for MailRunActService {
             }
             self.store.remove_act(mail_id, act.task_id)?;
         }
+        // A draft the user changed since is theirs; one the mail had before Apply was never ours.
+        if let Some(draft) = self.store.drafts()?.into_iter().find(|d| d.mail_id == mail_id) {
+            if draft.created {
+                self.assist.delete_draft_if(mail_id, &draft.body).await?;
+            }
+            self.store.remove_draft(mail_id)?;
+        }
         // An archived row is opened again by the Undo of the archive (`MailActService`), not here.
         if row.closed_as == Some(InboxRowClosed::Applied) {
             self.store.close(mail_id, None, self.clock.now())?;
@@ -122,13 +171,27 @@ impl MailRunActs for MailRunActService {
 }
 
 impl MailRunActService {
-    /// Removes the Tasks a failed Apply made and their records, so the row stays open and the user can try again.
-    async fn rollback(&self, mail_id: &str, made: &[TaskId]) {
+    /// Removes what a failed Apply made, so the row stays open and the user can try again: the Tasks and their records,
+    /// and the record of the draft with the draft itself when Apply created it (`draft_made` is its text).
+    async fn rollback(&self, mail_id: &str, made: &[TaskId], draft_made: Option<&str>) {
         for id in made {
             // The record stays when the Task could not be removed: Undo all can still reach it.
             if self.tasks.delete_task(*id).await.is_ok() {
                 let _ = self.store.remove_act(mail_id, *id);
             }
         }
+        // A draft the user saved since is theirs, as for Undo all.
+        if let Some(text) = draft_made {
+            let _ = self.assist.delete_draft_if(mail_id, text).await;
+        }
+        let _ = self.store.remove_draft(mail_id);
+    }
+}
+
+/// `MailAssist::stored` reads the database only; any other error is reported as a store failure.
+fn store_error(error: MailAssistError) -> StoreError {
+    match error {
+        MailAssistError::Store(error) => error,
+        other => StoreError(other.to_string()),
     }
 }

@@ -948,6 +948,9 @@ pub enum MailAssistError {
     /// The drafts are at their cap; a new draft is refused, and none is deleted to make room.
     #[error("the drafts are at their cap")]
     DraftsFull,
+    /// The mail has a draft already, and `create_draft` does not replace it.
+    #[error("the mail has a draft already")]
+    DraftExists,
     /// The verdict flags the mail for spam or phishing or for assistant instructions, so no proposal is made (ADR 0066).
     #[error("the verdict flags the mail")]
     Flagged,
@@ -999,6 +1002,12 @@ pub trait MailAssist: Send + Sync {
 
     /// Stores the user's draft for a mail. A new draft at the cap is refused; a draft that exists is replaced.
     async fn save_draft(&self, mail_id: &str, body: &str) -> Result<Option<MailDraft>, MailAssistError>;
+
+    /// Stores a draft only for a mail that has none (`DraftExists` otherwise); the cap refuses as for `save_draft`.
+    async fn create_draft(&self, mail_id: &str, body: &str) -> Result<Option<MailDraft>, MailAssistError>;
+
+    /// Deletes the draft of the mail only when its text is `body`, in one step: a draft saved a moment ago stays.
+    async fn delete_draft_if(&self, mail_id: &str, body: &str) -> Result<(), StoreError>;
 
     /// Deletes the draft of the mail, if there is one.
     async fn delete_draft(&self, mail_id: &str) -> Result<(), StoreError>;
@@ -1214,7 +1223,7 @@ pub trait MailInboxRuns: Send + Sync {
 /// A Task to make from a Proposal of the report: the user's title and due day, after any change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProposedTask {
-    /// `Task` or `WaitingFor`.
+    /// `Task` or `WaitingFor`; `Reply` for the draft the run wrote (the title and day are not read).
     pub act: ProposedAct,
     pub title: String,
     pub due: Option<chrono::NaiveDate>,
@@ -1232,6 +1241,9 @@ pub enum ApplyOutcome {
     Blank,
     /// A Task could not be made. Those made before it are removed again and the row stays open.
     Failed,
+    /// The set holds a Reply and the drafts are at their cap: the whole set is refused, nothing was made and no draft was
+    /// deleted, and the row stays open (ADR 0083).
+    DraftsFull,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

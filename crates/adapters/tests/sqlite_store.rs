@@ -2209,7 +2209,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 44);
+        assert_eq!(versions, 45);
     }
 
     #[test]
@@ -2227,8 +2227,8 @@ mod migrations {
         );
         assert!(store.addresses().unwrap().is_empty());
         let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        // V38 to V44.
-        assert_eq!(after, before + 7);
+        // V38 to V45.
+        assert_eq!(after, before + 8);
     }
 
     #[test]
@@ -2314,7 +2314,11 @@ mod migrations {
             ]
         );
         let max: i64 = raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(max, 44);
+        assert_eq!(max, 45);
+        let v42: i64 = raw
+            .query_row("SELECT count(*) FROM schema_history WHERE version = 42", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v42, 1);
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.
@@ -2629,7 +2633,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 44);
+        assert_eq!(versions, 45);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);
@@ -3031,6 +3035,48 @@ mod mail_inbox_runs {
         let closed: Vec<(Option<InboxRowClosed>, bool)> =
             store.mails().unwrap().into_iter().map(|m| (m.closed_as, m.closed_at.is_some())).collect();
         assert_eq!(closed, [(None, false), (Some(InboxRowClosed::Kept), true)]);
+    }
+
+    #[test]
+    fn a_draft_is_deleted_only_when_its_body_is_the_one_given() {
+        use pa_application::port::outbound::MailAssistStore;
+        use pa_domain::mail::{MailAssistEntry, MailAssistKind};
+        let db = db();
+        let entry = MailAssistEntry {
+            mail_id: "m1".into(),
+            thread_id: "t1".into(),
+            kind: MailAssistKind::Draft,
+            body: "Edited".into(),
+            model: None,
+            origin: None,
+            created_at: at(1),
+            updated_at: at(1),
+        };
+        MailAssistStore::save(&db.store, &entry).unwrap();
+
+        let none =
+            MailAssistStore::delete_if_body(&db.store, "m1", MailAssistKind::Draft, "Applied").unwrap();
+        let one = MailAssistStore::delete_if_body(&db.store, "m1", MailAssistKind::Draft, "Edited").unwrap();
+
+        assert_eq!((none, one), (0, 1));
+        assert!(MailAssistStore::find(&db.store, "m1", MailAssistKind::Draft).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_applied_draft_is_stored_and_removed() {
+        use pa_domain::mail::AppliedDraft;
+        let db = db();
+        let run = db.store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        db.store.add_mail(&mail("m1", run, 1)).unwrap();
+        let draft =
+            AppliedDraft { mail_id: "m1".into(), body: "Dear Anna".into(), created: true, applied_at: at(2) };
+        db.store.add_draft(&draft).unwrap();
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+
+        assert_eq!(reopened.drafts().unwrap(), [draft]);
+        reopened.remove_draft("m1").unwrap();
+        assert!(reopened.drafts().unwrap().is_empty());
     }
 
     #[test]

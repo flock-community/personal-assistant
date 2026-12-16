@@ -48,9 +48,9 @@ use crate::port::outbound::{
     VaultText, WholeNote, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{
-    AppliedAct, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistEntry, MailAssistFailure,
-    MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt, MailProposal, MailRunOutcome, ProposedAct,
-    VerdictReply,
+    AppliedAct, AppliedDraft, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistEntry,
+    MailAssistFailure, MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt, MailProposal,
+    MailRunOutcome, ProposedAct, VerdictReply,
 };
 
 use crate::service::Ports;
@@ -98,6 +98,7 @@ struct State {
     inbox_runs: Vec<InboxRun>,
     inbox_mails: Vec<InboxRunMail>,
     inbox_acts: Vec<AppliedAct>,
+    inbox_drafts: Vec<AppliedDraft>,
     rounds: Vec<Round>,
     watermarks: HashMap<String, DateTime<Utc>>,
     briefs: Vec<RoundBrief>,
@@ -2316,6 +2317,20 @@ impl MailInboxRunStore for InMemoryStore {
         self.with(|s| s.inbox_acts.retain(|a| !(a.mail_id == mail_id && a.task_id == task_id)));
         Ok(())
     }
+
+    fn add_draft(&self, draft: &AppliedDraft) -> Result<(), StoreError> {
+        self.with(|s| s.inbox_drafts.push(draft.clone()));
+        Ok(())
+    }
+
+    fn drafts(&self) -> Result<Vec<AppliedDraft>, StoreError> {
+        Ok(self.with(|s| s.inbox_drafts.clone()))
+    }
+
+    fn remove_draft(&self, mail_id: &str) -> Result<(), StoreError> {
+        self.with(|s| s.inbox_drafts.retain(|d| d.mail_id != mail_id));
+        Ok(())
+    }
 }
 
 impl MailAssistStore for InMemoryStore {
@@ -2423,6 +2438,14 @@ impl MailAssistStore for InMemoryStore {
         Ok(self.with(|s| {
             let before = s.mail_assist.len();
             s.mail_assist.retain(|e| e.mail_id != mail_id || e.kind != kind);
+            before - s.mail_assist.len()
+        }))
+    }
+
+    fn delete_if_body(&self, mail_id: &str, kind: MailAssistKind, body: &str) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let before = s.mail_assist.len();
+            s.mail_assist.retain(|e| e.mail_id != mail_id || e.kind != kind || e.body != body);
             before - s.mail_assist.len()
         }))
     }
@@ -3425,6 +3448,7 @@ pub struct ScriptedModel {
     mail_summaries: Mutex<VecDeque<Result<String, ModelError>>>,
     verdicts: Mutex<VecDeque<Result<VerdictReply, ModelError>>>,
     proposals: Mutex<VecDeque<Result<MailProposal, ModelError>>>,
+    reply_drafts: Mutex<VecDeque<Result<String, ModelError>>>,
     mail_summary_hold: Mutex<Option<PageHold>>,
     mail_summary_hold_on: Mutex<Option<(String, PageHold)>>,
     turn_hold: Mutex<Option<PageHold>>,
@@ -3477,6 +3501,11 @@ impl ScriptedModel {
     /// The next verdict. Without one the verdict is clean with the reason "ok".
     pub fn verdict(&self, verdict: Result<VerdictReply, ModelError>) {
         self.verdicts.lock().unwrap().push_back(verdict);
+    }
+
+    /// The next answer to a reply prompt. Without one the model answers "Reply draft.".
+    pub fn reply_draft(&self, draft: Result<String, ModelError>) {
+        self.reply_drafts.lock().unwrap().push_back(draft);
     }
 
     /// The next mail proposal. Without one the model proposes to keep the mail, with the reason "ok".
@@ -3665,10 +3694,10 @@ impl ModelGateway for ScriptedModel {
         })
     }
 
-    /// Always "Reply draft.".
+    /// The queued answer, else "Reply draft.".
     async fn draft_mail_reply(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
         self.mail_prompts.lock().unwrap().push(prompt.clone());
-        Ok("Reply draft.".into())
+        self.reply_drafts.lock().unwrap().pop_front().unwrap_or_else(|| Ok("Reply draft.".into()))
     }
 
     async fn propose_mail_act(&self, prompt: &MailPrompt) -> Result<MailProposal, ModelError> {

@@ -1968,7 +1968,7 @@ async fn the_mail_inbox_run_is_run_read_as_a_report_and_closed_row_by_row() {
         json!({
             "mailId": "m2", "runId": 1, "from": "Anna <anna@example.com>", "subject": "Viewing",
             "date": "Tue, 22 Sep 2026 09:00:00 +0200", "found": true, "state": "PROPOSED",
-            "proposals": [{ "act": "KEEP", "reason": "ok", "title": null, "due": null, "link": null }], "applied": [],
+            "proposals": [{ "act": "KEEP", "reason": "ok", "title": null, "due": null, "link": null, "draft": null }], "applied": [],
             "spam": false, "failure": null, "closed": null
         })
     );
@@ -2062,6 +2062,35 @@ async fn apply_makes_the_tasks_of_a_row_and_undo_removes_them() {
     assert_eq!((status, refused["code"].clone()), (409, json!("mail-run-undo-archived")));
     let (_, latest) = api.call("GET", "/mail/runs/latest", None).await;
     assert_eq!(latest["rows"][0]["applied"], json!(["TASK"]));
+}
+
+#[tokio::test]
+async fn a_reply_row_carries_its_draft_and_apply_at_the_draft_cap_answers_409_and_makes_nothing() {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    settings.mail_assist.draft.cap = 0;
+    let fakes = Fakes::new().with_gmail_mails(1);
+    fakes
+        .model
+        .proposal(Ok(pa_domain::mail::MailProposal::new(pa_domain::mail::ProposedAct::Reply, "Anna asks.")));
+    let api = api_with(fakes, settings);
+    let (_, mut report) = api.call("POST", "/mail/runs", None).await;
+    while report["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        report = api.call("GET", "/mail/runs/latest", None).await.1;
+    }
+    assert_eq!(report["rows"][0]["proposals"][0]["act"], json!("REPLY"));
+    assert_eq!(report["rows"][0]["proposals"][0]["draft"], json!("Reply draft."));
+
+    let reply = json!({ "tasks": [{ "act": "REPLY", "title": "", "due": null }] });
+    let (status, full) = api.call("POST", "/mail/runs/mails/m1/apply", Some(reply)).await;
+
+    assert_eq!((status, full["code"].clone()), (409, json!("mail-run-drafts-full")));
+    let (_, latest) = api.call("GET", "/mail/runs/latest", None).await;
+    assert_eq!(
+        (latest["rows"][0]["closed"].clone(), latest["rows"][0]["applied"].clone()),
+        (json!(null), json!([]))
+    );
 }
 
 #[tokio::test]
@@ -2286,7 +2315,10 @@ async fn the_proposal_route_asks_once_and_the_stored_proposal_comes_with_the_ass
 
     assert_eq!(
         (status, proposal.clone()),
-        (200, json!({ "act": "KEEP", "reason": "ok", "title": null, "due": null, "link": null }))
+        (
+            200,
+            json!({ "act": "KEEP", "reason": "ok", "title": null, "due": null, "link": null, "draft": null })
+        )
     );
     assert_eq!(api.call("GET", "/mail/m1/assist", None).await.1["proposal"], proposal);
     let (status, problem) = api_on(Fakes::new()).call("POST", "/mail/m1/proposal", None).await;
