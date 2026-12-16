@@ -289,6 +289,16 @@ fn fill(store: &SqliteStore) -> SessionId {
         },
     )
     .unwrap();
+    MailInboxRunStore::add_draft(
+        store,
+        &pa_domain::mail::AppliedDraft {
+            mail_id: "m1".into(),
+            body: format!("Dear Anouk, {TOKEN}"),
+            created: true,
+            applied_at: at("2026-09-25T06:03:40Z"),
+        },
+    )
+    .unwrap();
     MailInboxRunStore::end(
         store,
         inbox_run,

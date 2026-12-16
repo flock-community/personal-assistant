@@ -17,9 +17,9 @@ use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{
-    AppliedAct, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistEntry, MailAssistFailure,
-    MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt, MailProposal, MailRunOutcome, MailVerdict,
-    VerdictReply,
+    AppliedAct, AppliedDraft, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistEntry,
+    MailAssistFailure, MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt, MailProposal,
+    MailRunOutcome, MailVerdict, VerdictReply,
 };
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
@@ -737,6 +737,9 @@ pub trait MailAssistStore: Send + Sync {
     /// Deletes the row of the mail and kind and returns how many there were.
     fn delete(&self, mail_id: &str, kind: MailAssistKind) -> Result<usize, StoreError>;
 
+    /// Deletes the row of the mail and kind only when its body is `body`, in one statement; returns how many.
+    fn delete_if_body(&self, mail_id: &str, kind: MailAssistKind, body: &str) -> Result<usize, StoreError>;
+
     /// Deletes the rows of `kind` last updated before `before`.
     fn delete_older_than(&self, kind: MailAssistKind, before: DateTime<Utc>) -> Result<usize, StoreError>;
 
@@ -815,6 +818,15 @@ pub trait MailInboxRunStore: Send + Sync {
 
     /// Forgets the applied act that made the Task, after the Task was removed.
     fn remove_act(&self, mail_id: &str, task_id: TaskId) -> Result<(), StoreError>;
+
+    /// Records the local draft an Apply covered for the mail (ADR 0083).
+    fn add_draft(&self, draft: &AppliedDraft) -> Result<(), StoreError>;
+
+    /// The recorded drafts of every mail.
+    fn drafts(&self) -> Result<Vec<AppliedDraft>, StoreError>;
+
+    /// Forgets the recorded draft of the mail, after Undo all.
+    fn remove_draft(&self, mail_id: &str) -> Result<(), StoreError>;
 }
 
 /// The Rounds that ran and the Watermark of each source (ADR 0040), and the Scheduled Tasks the user wrote with

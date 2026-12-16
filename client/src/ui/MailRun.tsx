@@ -69,11 +69,15 @@ export function outcomeNote(report: Pick<MailRunReport, "endedAt" | "outcome" | 
   }
 }
 
+const DRAFTS_FULL = "Nothing was made: the drafts are at their cap, and no draft was deleted. Discard one under Draft replies, then Apply again.";
+
 /** Why Apply made no Task, in words. The backend removes the Tasks it made before the failure. */
 export function applyRefusal(error: unknown): string {
   switch (error instanceof BackendRejected ? error.code : undefined) {
     case "invalid-fields":
       return "The Tasks were not made. Check the titles and the due days.";
+    case "mail-run-drafts-full":
+      return DRAFTS_FULL;
     case "mail-run-apply-refused":
       return "This mail was applied or closed already. The list shows its state now.";
     case "mail-run-not-found":
@@ -132,9 +136,9 @@ export function ProposalLine({ row, assistant }: { row: MailRunRow; assistant: s
   if (row.state === "NO_PROPOSAL") return <p className="m-0 text-sm text-muted">No Proposal could be made.</p>;
   // A Task and a Waiting-for are the form of their own (TaskProposals): ticked, edited and applied there.
   // A row with Tasks offers its Archive as the checkbox of that form.
-  const withTasks = row.proposals.some((p) => p.act === "TASK" || p.act === "WAITING_FOR");
+  const withTasks = row.proposals.some((p) => inForm(p.act));
   const shown = row.proposals.filter(
-    (p) => p.act !== "TASK" && p.act !== "WAITING_FOR" && !(withTasks && p.act === "ARCHIVE") && (p.act !== "UNSUBSCRIBE" || unsubscribeOf(row)),
+    (p) => !inForm(p.act) && !(withTasks && p.act === "ARCHIVE") && (p.act !== "UNSUBSCRIBE" || unsubscribeOf(row)),
   );
   return (
     <>
@@ -157,21 +161,34 @@ export function ProposalLine({ row, assistant }: { row: MailRunRow; assistant: s
 
 const CLOSED_LABEL = { ARCHIVED: "Archived", KEPT: "Kept", SKIPPED: "Skipped", APPLIED: "Applied", SPAM: "Reported as spam", GONE: "Gone" } as const;
 
-const TASK_LABEL = { TASK: "Task", WAITING_FOR: "Waiting for" } as const;
+const TASK_LABEL = { TASK: "Task", WAITING_FOR: "Waiting for", REPLY: "Reply draft" } as const;
+
+/** The Proposals of the Apply form: ticked there, with the Archive of the row as the form's checkbox. */
+const inForm = (act: string): act is keyof typeof TASK_LABEL => act in TASK_LABEL;
 
 /** One Task of a Proposal, as the user edits it before Apply. */
 interface TaskEdit {
-  act: "TASK" | "WAITING_FOR";
+  act: "TASK" | "WAITING_FOR" | "REPLY";
   on: boolean;
   title: string;
   due: string;
   reason: string;
+  /** The reply the run wrote, shown read-only under the Reply line (ADR 0083). */
+  draft?: string;
 }
 
 function taskEdits(row: MailRunRow): TaskEdit[] {
   return row.proposals
-    .filter((p): p is MailProposal & { act: "TASK" | "WAITING_FOR" } => p.act === "TASK" || p.act === "WAITING_FOR")
-    .map((p) => ({ act: p.act, on: true, title: p.title ?? row.subject, due: p.due ?? "", reason: p.reason }));
+    .filter((p): p is MailProposal & { act: TaskEdit["act"] } => inForm(p.act))
+    // A Reply has no title of its own: the text is the draft the run wrote, saved as the local draft by Apply.
+    .map((p) => ({
+      act: p.act,
+      on: true,
+      title: p.act === "REPLY" ? "Reply" : (p.title ?? row.subject),
+      due: p.due ?? "",
+      reason: p.reason,
+      draft: p.draft,
+    }));
 }
 
 /**
@@ -203,6 +220,8 @@ function RunRow({
   onApply,
   onUndo,
   onFocus,
+  onDraftSaved,
+  onOpenDrafts,
 }: {
   row: MailRunRow;
   now: Date;
@@ -216,6 +235,8 @@ function RunRow({
   onApply: MailRunActions["onApply"];
   onUndo: MailRunActions["onUndo"];
   onFocus: (id: string) => void;
+  onDraftSaved: (id: string) => void;
+  onOpenDrafts: () => void;
 }) {
   const assistant = useAssistantName();
   const archived = row.closed === "ARCHIVED";
@@ -261,7 +282,8 @@ function RunRow({
   };
   const rowRef = useRef<HTMLLIElement>(null);
   const [edits, setEdits] = useState<TaskEdit[]>(() => taskEdits(row));
-  const [archiveOn, setArchiveOn] = useState(true);
+  // Archive is ticked by default, except beside a Reply: the user answers first and archives when they choose.
+  const [archiveOn, setArchiveOn] = useState(() => !row.proposals.some((p) => p.act === "REPLY"));
   const [applying, setApplying] = useState<"idle" | "busy" | "failed">("idle");
   const [applyProblem, setApplyProblem] = useState("");
   /** The archive was sent with the Tasks: if it is denied, the Tasks stay and the mail too. */
@@ -278,12 +300,14 @@ function RunRow({
   const applySet = async () => {
     if (applying === "busy" || blank || (ticked.length === 0 && !archiveNow)) return;
     setApplying("busy");
+    let replied = false;
     if (ticked.length > 0) {
       try {
         await onApply(
           row.mailId,
           ticked.map((edit) => ({ act: edit.act, title: edit.title.trim(), due: edit.due || undefined })),
         );
+        replied = ticked.some((edit) => edit.act === "REPLY");
       } catch (error) {
         setApplyProblem(applyRefusal(error));
         setApplying("failed");
@@ -295,7 +319,10 @@ function RunRow({
     if (archiveNow) {
       setArchivedWithApply(ticked.length > 0);
       acts.archive();
-    } else onClosed(row.mailId); // the row is applied: the focus goes on to the next open row
+    }
+    // The draft shows in the reading pane and the pane stays on the mail; else the focus goes on to the next open row.
+    if (replied) onDraftSaved(row.mailId);
+    else if (!archiveNow) onClosed(row.mailId);
   };
   const sender = parseSender(row.from);
   const close = (closed: "KEPT" | "SKIPPED") => {
@@ -366,6 +393,7 @@ function RunRow({
                   <input type="checkbox" checked={edit.on} onChange={(event) => set({ on: event.target.checked })} />
                   {TASK_LABEL[edit.act]}
                 </label>
+                {edit.act !== "REPLY" && (<>
                 <input
                   aria-label={`${TASK_LABEL[edit.act]} title`}
                   value={edit.title}
@@ -382,7 +410,13 @@ function RunRow({
                   onChange={(event) => set({ due: event.target.value })}
                   className="hud-input"
                 />
+                </>)}
                 {edit.reason && <span className="basis-full text-sm text-muted">{edit.reason}</span>}
+                {edit.draft && (
+                  <p aria-label="Draft text" className="m-0 basis-full whitespace-pre-wrap border-l-2 border-line pl-3 text-sm text-ink">
+                    {edit.draft}
+                  </p>
+                )}
               </div>
             );
           })}
@@ -410,6 +444,14 @@ function RunRow({
           {applying === "failed" && (
             <p role="alert" className="m-0 text-sm text-danger">
               {applyProblem}
+              {applyProblem === DRAFTS_FULL && (
+                <>
+                  {" "}
+                  <button type="button" onClick={onOpenDrafts} className="hud-link">
+                    Open Draft replies
+                  </button>
+                </>
+              )}
             </p>
           )}
         </form>
@@ -418,7 +460,7 @@ function RunRow({
       {row.applied.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <p className="m-0 text-sm text-ink">
-            <span className="hud-label">Made</span> {row.applied.map((act) => (act === "WAITING_FOR" ? "Waiting for" : "Task")).join(", ")}
+            <span className="hud-label">Made</span> {row.applied.map((act) => (inForm(act) ? TASK_LABEL[act] : "Task")).join(", ")}
           </p>
           {/* Not while the Archive of the same Apply asks its Approval: the Tasks would go and the mail be archived. */}
           {acts.state.kind !== "busy" && acts.state.kind !== "asking" && (
@@ -490,6 +532,9 @@ export function MailRun({
   actedInPane,
   openId,
   version,
+  onDraftSaved,
+  onDraftChanged,
+  onOpenDrafts,
 }: {
   actions: MailRunActions;
   onAct: (id: string, act: MailAct, choice?: ApprovalChoice) => Promise<MailActOutcome>;
@@ -500,6 +545,12 @@ export function MailRun({
   actedInPane?: { id: string; act: MailAct; n: number };
   openId?: string;
   version: number;
+  /** Apply saved the draft of a Reply: the reading pane opens the mail on its draft (ADR 0083). */
+  onDraftSaved: (id: string) => void;
+  /** Undo all deleted the draft the pane may still show: the pane reads the mail again. */
+  onDraftChanged: (id: string) => void;
+  /** Opens the Draft replies folder. */
+  onOpenDrafts: () => void;
 }) {
   const [report, setReport] = useState<MailRunReport | undefined>(undefined);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
@@ -722,6 +773,11 @@ export function MailRun({
                 }}
                 onActed={acted}
                 onClosed={moveFrom}
+                onDraftSaved={(id) => {
+                  setFocusId(id);
+                  onDraftSaved(id);
+                }}
+                onOpenDrafts={onOpenDrafts}
                 onClose={(id, closed) => {
                   const request = ++reads.current;
                   return latest.current.actions.onClose(id, closed).then((closedReport) => {
@@ -747,6 +803,7 @@ export function MailRun({
                   return latest.current.actions.onUndo(id).then(
                     (next) => {
                       apply(request, next);
+                      onDraftChanged(id);
                       return next;
                     },
                     (error: unknown) => {

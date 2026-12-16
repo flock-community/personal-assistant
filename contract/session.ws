@@ -957,13 +957,16 @@ enum MailProposalAct {
 
 /* title and due are the Task of the proposal, for TASK and WAITING_FOR only: a line of text made from the mail, and the
    day (YYYY-MM-DD) it is due. Both are absent when the model gave none. link is the https link of UNSUBSCRIBE, taken
-   from the mail's header and never from the model; the client opens it in the browser, the assistant never requests it. */
+   from the mail's header and never from the model; the client opens it in the browser, the assistant never requests it.
+   draft is the reply a Mail Inbox Run wrote, for REPLY only (ADR 0083): text made from the mail, shown read-only; Apply
+   saves it as the local draft. */
 type MailProposal {
   act: MailProposalAct,
   reason: String,
   title: String?,
   due: String?,
-  link: String?
+  link: String?,
+  draft: String?
 }
 
 /* Why the last try at a summary or a verdict failed: MAILBOX, Gmail did not answer; MODEL, the model did not answer
@@ -1250,7 +1253,8 @@ endpoint CloseMailRunRow POST MailRunCloseRequest /mail/runs/mails/{id: String}/
   404 -> Problem
 }
 
-/* The Task of a Proposal the user ticked, with the title and due day after any change. act is TASK or WAITING_FOR. */
+/* The Task of a Proposal the user ticked, with the title and due day after any change. act is TASK or WAITING_FOR; REPLY
+   asks for the draft the run wrote (ADR 0083): the client sends a fixed title, which is not read, and no due; the text comes from the stored Proposal. */
 type MailRunApplyTask {
   act: MailProposalAct,
   title: String,
@@ -1267,7 +1271,8 @@ type MailRunApplyRequest {
    invalid-fields (no Task, a blank title, an act that makes no Task, or a due that is not a day): nothing was made.
    404 mail-run-not-found. 409 mail-run-apply-refused: the row has no Proposal, was closed by Keep or Skip, or was applied
    already (Undo all first). 500 mail-run-apply-failed: a Task could not be made; the ones made before it are removed
-   again and the row stays open. */
+   again and the row stays open. 409 mail-run-drafts-full: a REPLY was asked and the drafts are at their cap; the whole set is
+   refused, nothing was made or deleted, and the row stays open. */
 endpoint ApplyMailRunRow POST MailRunApplyRequest /mail/runs/mails/{id: String}/apply -> {
   200 -> MailRunReport
   400 -> Problem

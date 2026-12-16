@@ -64,6 +64,13 @@ describe("ProposalLine", () => {
     expect(line({ proposals: [{ act: "ARCHIVE", reason: "Booked." }] })).not.toContain("Report spam");
   });
 
+  it("leaves the Reply to the form of its own, with its Archive as the checkbox of that form", () => {
+    const html = line({ proposals: [{ act: "REPLY", reason: "Anna asks." }, { act: "ARCHIVE", reason: "" }] });
+
+    expect(html).not.toContain("Reply");
+    expect(html).not.toContain("Archive");
+  });
+
   it("names the assistant on a mail that instructs it, and shows no Proposal", () => {
     const html = line({ state: "INSTRUCTING" });
 
@@ -146,6 +153,13 @@ describe("applyRefusal", () => {
     const failed = applyRefusal(new BackendRejected("mail-run-apply-failed", ""));
     expect(failed).toContain("none was kept");
     expect(failed).not.toContain("titles");
+  });
+
+  it("points to Draft replies when the drafts are at their cap, and says nothing was deleted", () => {
+    const full = applyRefusal(new BackendRejected("mail-run-drafts-full", ""));
+
+    expect(full).toContain("Draft replies");
+    expect(full).toContain("no draft was deleted");
   });
 });
 

@@ -9,14 +9,14 @@ use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
     AuthResult, ContextSource, InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin,
-    MailAssistKind, MailProposal, MailRunOutcome, ProposedAct, RunContext, add_working_days,
+    MailAssistEntry, MailAssistKind, MailProposal, MailRunOutcome, ProposedAct, RunContext, add_working_days,
     mail_run_summary_prompt, sender_name, task_title,
 };
 use pa_domain::model::ApprovalId;
 use serde_json::json;
 use tokio::sync::watch;
 
-use super::mail_assist::{parse_proposal, parse_verdict, room};
+use super::mail_assist::{parse_proposal, parse_verdict, proposal_body, room};
 use crate::port::inbound::{
     InboxReport, InboxRow, Mail, MailAssist, MailAssistError, MailAssistUnavailable, MailInboxRuns,
     MailMessage, Notebook, NotebookReading, RunRefusal,
@@ -306,6 +306,11 @@ impl MailInboxRunService {
             return Step::Taken(InboxRowState::Proposed, None);
         }
         match self.assist.propose(id).await {
+            Ok(Some(proposal)) if proposal.act == ProposedAct::Reply && proposal.draft.is_none() => {
+                if let Err(step) = self.write_draft(id, proposal).await {
+                    return step;
+                }
+            }
             Ok(Some(_)) => {}
             Ok(None) => return Step::Gone,
             Err(error) => return self.failed(error, InboxRowState::NoProposal),
@@ -314,6 +319,23 @@ impl MailInboxRunService {
             Ok(summary) => Step::Taken(InboxRowState::Proposed, summary),
             Err(error) => self.failed(error, InboxRowState::Proposed),
         }
+    }
+
+    /// The draft of a Reply Proposal, written with the reply prompt and stored in the Proposal's row, not as a `draft`
+    /// row (ADR 0083). A draft that cannot be written leaves the row without one: it shows Keep. Err: the run goes on
+    /// with this step instead.
+    async fn write_draft(&self, id: &str, proposal: MailProposal) -> Result<(), Step> {
+        let text = match self.assist.draft_revision(id, None, None).await {
+            Ok(Some(text)) => text,
+            Ok(None) => return Err(Step::Gone),
+            Err(MailAssistError::Store(error)) => return Err(Step::Store(error)),
+            Err(error) => return self.stops(&error).map_or(Ok(()), |outcome| Err(Step::Stop(outcome))),
+        };
+        if let Some(row) = self.assist_store.find(id, MailAssistKind::Triage).map_err(Step::Store)? {
+            let body = proposal_body(&MailProposal { draft: Some(text), ..proposal });
+            self.assist_store.save(&MailAssistEntry { body, ..row }).map_err(Step::Store)?;
+        }
+        Ok(())
     }
 
     /// The one summary of the batch. Err: the outcome the run ends with instead.
@@ -586,9 +608,9 @@ impl MailInboxRunService {
     }
 
     /// The Proposals the report shows for a mail that has them (ADR 0076). Spam or phishing: Archive, without a reason.
-    /// Else by the stored act: `archive` is Archive; `task` is a Task and Archive; any other act is Keep (PER-186
-    /// gives `reply` its own). A mail the user already answered also gets Waiting-for first, and it takes the place
-    /// of Keep with Archive.
+    /// Else by the stored act: `archive` is Archive; `task` is a Task and Archive; `reply` with a draft is a Reply and
+    /// Archive (ADR 0083); any other act is Keep. A mail the user already answered also gets Waiting-for first, and it
+    /// takes the place of Keep with Archive.
     fn proposals_of(
         &self,
         mail: &InboxRunMail,
@@ -620,6 +642,13 @@ impl MailInboxRunService {
                         },
                         archive(String::new()),
                     ],
+                    // A Reply with a draft is offered; without one (the draft could not be written) it is Keep.
+                    // A report as spam closed the row: it offers no Reply any more.
+                    ProposedAct::Reply
+                        if p.draft.is_some() && mail.closed_as != Some(InboxRowClosed::Spam) =>
+                    {
+                        vec![p, archive(String::new())]
+                    }
                     _ => vec![MailProposal::new(ProposedAct::Keep, p.reason)],
                 },
             }
@@ -706,6 +735,7 @@ impl MailInboxRuns for MailInboxRunService {
         let mut rows = Vec::new();
         let mut shown = HashMap::new();
         let acts = self.store.acts()?;
+        let drafts = self.store.drafts()?;
         // shortcut: one Gmail read after another, the rows of the latest run and the open rows of earlier ones; read
         // them at the same time if the report is slow.
         for mail in self.store.mails()? {
@@ -765,7 +795,12 @@ impl MailInboxRuns for MailInboxRunService {
             } else {
                 Vec::new()
             };
-            let done = acts.iter().filter(|a| a.mail_id == mail.mail_id).map(|a| a.act).collect();
+            let done = acts
+                .iter()
+                .filter(|a| a.mail_id == mail.mail_id)
+                .map(|a| a.act)
+                .chain(drafts.iter().any(|d| d.mail_id == mail.mail_id).then_some(ProposedAct::Reply))
+                .collect();
             let found = texts.is_some();
             let (from, subject, date, _) = texts.clone().unwrap_or_default();
             if let Some(texts) = texts {

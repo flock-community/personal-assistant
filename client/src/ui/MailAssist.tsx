@@ -46,6 +46,8 @@ export function MailAssistPane({
   onArchive,
   archiveWaiting = false,
   onKeep,
+  focusDraft = false,
+  onDraftShown,
   children,
 }: {
   mailId: string;
@@ -59,6 +61,10 @@ export function MailAssistPane({
   archiveWaiting?: boolean;
   /** Opens the next mail of the list; absent when none follows. */
   onKeep?: () => void;
+  /** Scrolls to the draft once it is read: Apply of a Reply saved it just now (ADR 0083). */
+  focusDraft?: boolean;
+  /** Told once the pane has read the mail, so the scroll to the draft happens for that open only. */
+  onDraftShown?: () => void;
   children: ReactNode;
 }) {
   const [assist, setAssist] = useState<MailAssist>({});
@@ -104,6 +110,8 @@ export function MailAssistPane({
           ),
         );
         setText(stored.draft?.body ?? "");
+        if (focusDraft && stored.draft) requestAnimationFrame(() => editorRef.current?.scrollIntoView({ block: "center" }));
+        if (focusDraft) onDraftShown?.();
         const draftCap = values["mail_assist.draft.cap"];
         setCap(typeof draftCap === "number" ? draftCap : undefined);
         const open = onOpen(stored, values["mail_assist.summarize_on_open"] === true);

@@ -1443,6 +1443,8 @@ fn mail_assisted<T>(
             "drafts-full",
             Some("The drafts are at their cap; discard one to save this".into()),
         ),
+        // Only `create_draft` answers it, and no route calls that.
+        Err(MailAssistError::DraftExists) => problem(StatusCode::CONFLICT, "draft-exists", None),
         Err(MailAssistError::Flagged) => problem(
             StatusCode::CONFLICT,
             "mail-flagged",
@@ -1618,6 +1620,8 @@ async fn apply_mail_run_row(cx: &Cx, JsonBody(body): JsonBody<MailRunApplyReques
         let act = match task.act {
             MailProposalAct::TASK => ProposedAct::Task,
             MailProposalAct::WAITINGFOR => ProposedAct::WaitingFor,
+            // The text is the one the run wrote; the title and the day are not read.
+            MailProposalAct::REPLY => ProposedAct::Reply,
             _ => return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("act".into()))),
         };
         tasks.push(ProposedTask { act, title: task.title, due });
@@ -1628,6 +1632,7 @@ async fn apply_mail_run_row(cx: &Cx, JsonBody(body): JsonBody<MailRunApplyReques
         ApplyOutcome::Refused => Ok(problem(StatusCode::CONFLICT, "mail-run-apply-refused", None)),
         ApplyOutcome::Blank => Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("tasks".into()))),
         ApplyOutcome::Failed => Ok(problem(StatusCode::INTERNAL_SERVER_ERROR, "mail-run-apply-failed", None)),
+        ApplyOutcome::DraftsFull => Ok(problem(StatusCode::CONFLICT, "mail-run-drafts-full", None)),
     }
 }
 

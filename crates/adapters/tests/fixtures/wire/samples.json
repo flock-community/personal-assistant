@@ -64,7 +64,7 @@
   {
    "endpoint": "AssignTask",
    "json": {
-    "projectId": "366f2a40-e5e0-4b79-a35f-57803b0c3b72"
+    "projectId": "4df2e378-cd81-4069-9875-dd2e2e2f7f97"
    },
    "status": 200,
    "type": "TaskProject"
@@ -107,7 +107,7 @@
    "endpoint": "CreateEvent",
    "json": {
     "allDay": false,
-    "calendarId": "ff2ec08b-da71-45cf-810b-127af4f6af0f",
+    "calendarId": "6bc0af02-5011-44fb-8b10-339f4b561f8e",
     "end": "2026-10-05T08:00",
     "location": "Park",
     "notes": "Easy pace",
@@ -140,7 +140,7 @@
    "endpoint": "CreateTask",
    "json": {
     "description": "",
-    "projectId": "1449be2a-6a6b-4226-94e4-f262cfd7a5b3",
+    "projectId": "25ae2497-c2ed-45e2-8bfe-74ba9440e236",
     "title": "Report"
    },
    "status": 200,
@@ -178,7 +178,7 @@
    "endpoint": "EditEvent",
    "json": {
     "allDay": true,
-    "calendarId": "ff2ec08b-da71-45cf-810b-127af4f6af0f",
+    "calendarId": "6bc0af02-5011-44fb-8b10-339f4b561f8e",
     "end": "2026-10-07",
     "start": "2026-10-06",
     "title": "Run"
@@ -255,7 +255,7 @@
    "endpoint": "EraseFacts",
    "json": {
     "factIds": [
-     "35ddec6f-c166-4875-83fe-7994252b2533"
+     "8df7847c-e0bf-43dc-bfd5-c53a91afd7ee"
     ]
    },
    "status": 200,
@@ -265,8 +265,8 @@
    "endpoint": "EraseRelation",
    "json": {
     "factIds": [
-     "917d67b0-eaac-4441-aa49-37c24ed5e1c1",
-     "108d60d8-2c5d-402b-96dd-9eb581334e14"
+     "9b0543ef-b9cb-4d29-b3a5-08581a7bf094",
+     "2d23bf55-2dde-470f-8af6-ca2ba23a8ef1"
     ]
    },
    "status": 200,
@@ -320,7 +320,7 @@
      {
       "attachments": [
        {
-        "attachmentId": "feee1888-bac5-486d-b88e-52ae4c0007fa",
+        "attachmentId": "d9b3c842-e50e-4809-93e4-9b709e932bb2",
         "kind": "FILE",
         "mediaType": "x/y",
         "name": "x",
@@ -329,7 +329,7 @@
       ],
       "authoredAt": "2026-09-24T10:00:00Z",
       "interrupted": null,
-      "messageId": "c3c2ad0e-0c2c-4dce-9767-930990227003",
+      "messageId": "00bf2236-6a02-422a-b3ed-2a51ae391958",
       "mode": null,
       "role": "USER",
       "text": "Look"
@@ -347,11 +347,11 @@
     "messages": [
      {
       "authoredAt": "2026-09-24T10:00:00+02:00",
-      "messageId": "f1dfa469-d1a6-48a9-be80-d8eb1a7f7df4",
+      "messageId": "0667f96c-e5e9-42de-8eb9-dd962e056d18",
       "text": "find my visa mail"
      }
     ],
-    "sessionId": "074b0944-a1ef-4ea3-a4a8-71426fc80233"
+    "sessionId": "f6f06c83-9204-47e7-a35c-9b181b8d7c67"
    },
    "status": 200,
    "type": "SendMessages"
@@ -364,7 +364,7 @@
      {
       "attachments": null,
       "authoredAt": "2026-09-24T10:00:00+02:00",
-      "messageId": "6357135b-c0f0-445c-bd7a-3849ded0284f",
+      "messageId": "0eddec82-c950-4ede-97cf-8c816ab5f851",
       "mode": null,
       "text": "hi"
      }
@@ -380,7 +380,7 @@
     "messages": [
      {
       "authoredAt": "2026-09-23T06:00:00Z",
-      "messageId": "f96f9a12-714f-4c05-8a5d-c4f9c421a75a",
+      "messageId": "9483a21b-8086-4fde-bf17-0c2a21a00fbe",
       "mode": "BRAINDUMP",
       "text": "groceries, call mum"
      }
@@ -708,15 +708,15 @@
     "facts": 1,
     "links": [
      {
-      "factId": "b8463b77-b857-404d-b54a-e9c32961a08d",
+      "factId": "87e474d8-4eb9-4c99-98d6-891e22f5a2a3",
       "name": "Alice",
-      "relationId": "89b91daf-e73e-42ab-b48b-d309530fa68d",
+      "relationId": "e047949a-f2f3-4fbe-b21c-2d9378f4141b",
       "statement": "Al is Alice."
      }
     ],
     "mailQuery": "from:al@example.com OR to:al@example.com",
     "name": "Al",
-    "relationId": "18e89a72-506a-4883-9d4d-e6339e9b16e7"
+    "relationId": "b8d46a31-4306-443d-9fa1-3d28e7988e35"
    },
    "status": 200,
    "type": "RelationSummary"
@@ -730,15 +730,15 @@
     "facts": 1,
     "links": [
      {
-      "factId": "d1bc5a40-8881-4d76-b178-5843d397170e",
+      "factId": "54ead603-9329-467f-9b3e-33a2f4946367",
       "name": "Alice",
-      "relationId": "d5fa79e1-5f15-4631-ba07-7762bf3350d6",
+      "relationId": "34e8839c-d397-4467-96a3-6c4ee54cdab3",
       "statement": "Al is Alice."
      }
     ],
     "mailQuery": null,
     "name": "Al",
-    "relationId": "2386a33b-68e7-467e-987a-689f70039328"
+    "relationId": "afe46c97-8c71-4ca1-8b49-dedca3e1ec1f"
    },
    "status": 200,
    "type": "RelationSummary"
@@ -773,7 +773,7 @@
   {
    "endpoint": "AnswerApproval",
    "json": {
-    "approvalId": "de87cdc8-60c9-451a-b00f-957eda0844aa",
+    "approvalId": "c804a50e-2582-42fb-ad4c-03bdb130a2c2",
     "choice": "ALWAYS",
     "reason": null,
     "status": "ALLOWED"
@@ -802,7 +802,7 @@
   {
    "endpoint": "AnswerApproval",
    "json": {
-    "approvalId": "de87cdc8-60c9-451a-b00f-957eda0844aa",
+    "approvalId": "c804a50e-2582-42fb-ad4c-03bdb130a2c2",
     "choice": "ALWAYS",
     "reason": null,
     "status": "ALLOWED"
@@ -832,6 +832,7 @@
       "proposals": [
        {
         "act": "KEEP",
+        "draft": null,
         "due": null,
         "link": null,
         "reason": "ok",
@@ -935,7 +936,7 @@
     "archived": true,
     "description": "",
     "linked": null,
-    "projectId": "8a854e70-cda1-4734-8d6f-6d0fba30fd41",
+    "projectId": "85add59d-f9f4-405e-b314-cb3bd808da37",
     "title": "Shelf"
    },
    "status": 200,
@@ -969,10 +970,10 @@
     "linked": null,
     "notice": null,
     "pending": false,
-    "projectId": "8a854e70-cda1-4734-8d6f-6d0fba30fd41",
+    "projectId": "85add59d-f9f4-405e-b314-cb3bd808da37",
     "repeats": null,
     "replaced": null,
-    "taskId": "5731893f-575f-42c1-945f-906cae238e8d",
+    "taskId": "2535d62c-ca85-40d4-ba94-c8b729902263",
     "title": "Pay"
    },
    "status": 200,
@@ -991,7 +992,7 @@
     "projectId": null,
     "repeats": null,
     "replaced": null,
-    "taskId": "0bdbc355-8857-4eb9-b72e-dab1ebe94eaf",
+    "taskId": "30603bb2-f2c1-48c5-9f71-d675e3ea71b2",
     "title": "Loose"
    },
    "status": 200,
@@ -1105,6 +1106,7 @@
       "proposals": [
        {
         "act": "KEEP",
+        "draft": null,
         "due": null,
         "link": null,
         "reason": "ok",
@@ -1127,6 +1129,7 @@
       "proposals": [
        {
         "act": "KEEP",
+        "draft": null,
         "due": null,
         "link": null,
         "reason": "ok",
@@ -1165,14 +1168,14 @@
       "answers": [],
       "authoredAt": "2026-09-24T10:00:01Z",
       "links": [],
-      "messageId": "e51ff079-c72e-4c3b-9d56-e0a14ac004c7",
+      "messageId": "1dcf2f01-0daa-4584-8e03-ef992d408ffa",
       "recalled": [],
       "role": "ASSISTANT",
       "text": "Hi, I'm Milo. You can give me another name if you like.\n\nI'm a personal assistant that runs on your own computer. I keep what you tell me, so that next time I can pick up where we left off. I mostly ask questions and push back while you think something through; I'm less good at simply giving answers.\n\nTo start, tell me about yourself: what you'd like me to call you, what's on your mind these days, and what you hope I'll help you with. Take your time. Dictating is often easier than typing for a long answer. Your phone or computer does the dictation, not me, and its settings decide whether your voice leaves the device.\n\nA few things I can't do yet:\n- I can't delete what you tell me myself. To remove something, type /erase and say what should go.\n- I only answer when your computer is awake.\n- I can't reach your calendar, email or the web unless you connect them, and I ask before I read your email or search.\n- If you call someone by two names, I won't guess they're the same person. Tell me, and I'll remember.\n\nIf you'd like any of these, or anything else, tell the people who build me at https://github.com/flock-community/personal-assistant/issues. I don't pass anything on myself.\n\nYou can write in Dutch too."
      }
     ],
     "openedAt": "2026-09-24T10:00:01Z",
-    "sessionId": "337c000f-3302-4631-b3d1-fb88bf064f35",
+    "sessionId": "1e54eae7-21cb-44c1-be61-3c0740f01431",
     "thread": null,
     "title": null
    },
@@ -1189,25 +1192,25 @@
       "attachments": [],
       "authoredAt": "2026-09-24T07:30:00Z",
       "interrupted": false,
-      "messageId": "d42ec9d7-9cc9-4cf9-9282-5023e4aef944",
+      "messageId": "b4133d36-fcec-4924-882b-3582675dd710",
       "mode": "BRAINDUMP",
       "role": "USER",
       "text": "Buy milk."
      },
      {
       "answers": [
-       "d42ec9d7-9cc9-4cf9-9282-5023e4aef944"
+       "b4133d36-fcec-4924-882b-3582675dd710"
       ],
       "authoredAt": "2026-09-24T10:00:05Z",
       "links": [],
-      "messageId": "f5d404f3-61d4-4b23-b22e-aea518bb8a23",
+      "messageId": "9e22e7f1-3078-4950-bedd-960b53ccfaf2",
       "recalled": [],
       "role": "ASSISTANT",
       "text": "ok"
      }
     ],
     "openedAt": "2026-09-24T07:30:00Z",
-    "sessionId": "a26423b4-8ddc-44b9-8639-7a4d88922658",
+    "sessionId": "1acd171c-5ef5-46df-9431-d310852702be",
     "thread": null,
     "title": null
    },
@@ -1267,7 +1270,7 @@
     "assistantReads": true,
     "colour": "#22aa55",
     "extension": null,
-    "id": "ff2ec08b-da71-45cf-810b-127af4f6af0f",
+    "id": "6bc0af02-5011-44fb-8b10-339f4b561f8e",
     "name": "Sport",
     "writable": true
    },
@@ -1279,9 +1282,9 @@
    "json": {
     "allDay": false,
     "attendees": null,
-    "calendarId": "ff2ec08b-da71-45cf-810b-127af4f6af0f",
+    "calendarId": "6bc0af02-5011-44fb-8b10-339f4b561f8e",
     "end": "2026-10-05T08:00:00+03:00",
-    "id": "ce34ba26-dfad-4367-b3e2-7c3d83c5a792",
+    "id": "331112c3-836b-4257-a4e8-64ad312fd5dc",
     "location": "Park",
     "notes": "Easy pace",
     "start": "2026-10-05T07:00:00+03:00",
@@ -1297,7 +1300,7 @@
     "archived": false,
     "description": "old",
     "linked": null,
-    "projectId": "39a4e792-110d-4f1c-91ee-91bb00e3c586",
+    "projectId": "25ae2497-c2ed-45e2-8bfe-74ba9440e236",
     "title": "Home"
    },
    "status": 200,
@@ -1325,8 +1328,8 @@
     "pending": false,
     "repeats": null,
     "replaced": null,
-    "subtaskId": "ff502ad7-35d0-437b-b4ee-17c126c44692",
-    "taskId": "a97988c7-9b5b-40fb-8a0a-cfce902413fd",
+    "subtaskId": "a8d6746f-485c-46f9-a857-b53e8831e2a9",
+    "taskId": "feed1883-34ea-44e6-94d6-b8f729624158",
     "title": "Sign"
    },
    "status": 200,
@@ -1345,8 +1348,8 @@
     "pending": false,
     "repeats": null,
     "replaced": null,
-    "subtaskId": "25590c9c-a408-4a89-b376-096ede62fd5e",
-    "taskId": "14e32ebf-fa60-4b08-9156-415a95e73a21",
+    "subtaskId": "0865e7d1-d475-4086-9a6d-9a7bd855f3af",
+    "taskId": "f0d01b7d-7c88-4996-b07e-3f3949dcbda2",
     "title": "Draft"
    },
    "status": 200,
@@ -1389,10 +1392,10 @@
     "linked": null,
     "notice": null,
     "pending": false,
-    "projectId": "1449be2a-6a6b-4226-94e4-f262cfd7a5b3",
+    "projectId": "25ae2497-c2ed-45e2-8bfe-74ba9440e236",
     "repeats": null,
     "replaced": null,
-    "taskId": "14e32ebf-fa60-4b08-9156-415a95e73a21",
+    "taskId": "c01c45df-3e34-49d0-92fd-99d16eee9222",
     "title": "Report"
    },
    "status": 200,
@@ -1411,7 +1414,7 @@
     "projectId": null,
     "repeats": null,
     "replaced": null,
-    "taskId": "d401a8da-06f8-4561-bd01-89c2a95b9475",
+    "taskId": "addffc38-a774-4f7f-9cc6-c19866833463",
     "title": "Rent"
    },
    "status": 200,
@@ -1430,7 +1433,7 @@
     "projectId": null,
     "repeats": null,
     "replaced": null,
-    "taskId": "004ac4e6-5edf-4037-a917-422d48d0e5cd",
+    "taskId": "191ec894-a3ac-4869-a4d2-ed2a2a5285b9",
     "title": "Call mum"
    },
    "status": 200,
@@ -1469,7 +1472,7 @@
     "assistantReads": false,
     "colour": null,
     "extension": null,
-    "id": "ff2ec08b-da71-45cf-810b-127af4f6af0f",
+    "id": "6bc0af02-5011-44fb-8b10-339f4b561f8e",
     "name": "Running",
     "writable": true
    },
@@ -1490,9 +1493,9 @@
    "json": {
     "allDay": true,
     "attendees": null,
-    "calendarId": "ff2ec08b-da71-45cf-810b-127af4f6af0f",
+    "calendarId": "6bc0af02-5011-44fb-8b10-339f4b561f8e",
     "end": "2026-10-07T00:00:00+03:00",
-    "id": "ce34ba26-dfad-4367-b3e2-7c3d83c5a792",
+    "id": "331112c3-836b-4257-a4e8-64ad312fd5dc",
     "location": null,
     "notes": null,
     "start": "2026-10-06T00:00:00+03:00",
@@ -1508,7 +1511,7 @@
     "archived": false,
     "description": "pays",
     "linked": null,
-    "projectId": "e55ba56b-6ca8-42ee-af0e-80dd0cf9081f",
+    "projectId": "d7bc84c7-bb71-4221-ab81-45ffc8eeaa8b",
     "title": "Job"
    },
    "status": 200,
@@ -1545,8 +1548,8 @@
     "pending": true,
     "repeats": "every day",
     "replaced": null,
-    "subtaskId": "21f2864f-24e5-4aba-99a0-8b85b2ad661b",
-    "taskId": "6ab57bda-8ebf-4e5a-bd62-9bd216c5b37e",
+    "subtaskId": "45040875-e0e9-4f35-97c4-0fcc392222e4",
+    "taskId": "1d77a6a4-6153-4ebb-9e7e-f40126bca272",
     "title": "Fill the can"
    },
    "status": 200,
@@ -1565,8 +1568,8 @@
     "pending": false,
     "repeats": null,
     "replaced": null,
-    "subtaskId": "b9559420-2567-43ec-a0a3-7466bb9e9ba8",
-    "taskId": "878bb1e4-6fd1-46b4-ae64-95d0224d5a4c",
+    "subtaskId": "ed7034e5-c243-471f-8206-ad0ff3494cb7",
+    "taskId": "2cfdaa6d-a1bd-4363-9682-20637501fa3f",
     "title": "Meter"
    },
    "status": 200,
@@ -1600,10 +1603,10 @@
     "linked": "acme",
     "notice": null,
     "pending": true,
-    "projectId": "4bd664a0-6eab-4f5b-9ce5-1e098128669b",
+    "projectId": "882409a6-a9f2-41b6-96eb-4fd0a69a940c",
     "repeats": "every day",
     "replaced": null,
-    "taskId": "a2e3dce1-539a-40d1-b226-3e07d44a1056",
+    "taskId": "53f3ed52-5075-48fa-a0de-bc08ad77946f",
     "title": "Water the plants"
    },
    "status": 200,
@@ -1619,10 +1622,10 @@
     "linked": null,
     "notice": null,
     "pending": false,
-    "projectId": "f0da8e69-45a9-472c-af53-a2e50c5fd5a6",
+    "projectId": "b9c90467-739c-4267-9afc-2625590c41a5",
     "repeats": null,
     "replaced": null,
-    "taskId": "a58865bd-16e9-4879-81b4-e2cc9d6af9ed",
+    "taskId": "948b8de7-7586-41bb-83fe-e7db97aa9420",
     "title": "Dishes"
    },
    "status": 200,
@@ -1641,7 +1644,7 @@
     "projectId": null,
     "repeats": null,
     "replaced": null,
-    "taskId": "718c4f8d-33d9-4c28-ab28-236eafce3f7e",
+    "taskId": "1721f273-4630-4eaa-ac8c-dbc40c81d224",
     "title": "Rent"
    },
    "status": 200,
@@ -1748,14 +1751,14 @@
       "answers": [],
       "authoredAt": "2026-09-24T10:00:01Z",
       "links": [],
-      "messageId": "9ddd22ae-90d7-4cb7-b1f9-26719f57c157",
+      "messageId": "98392c39-56ea-4e97-a857-737e0a8248e5",
       "recalled": [],
       "role": "ASSISTANT",
       "text": "I've attached a mail from your inbox. I can't send mail or save drafts in Gmail; to keep a reply I write, press Use as draft under it. What would you like to do with it?"
      }
     ],
     "openedAt": "2026-09-24T10:00:01Z",
-    "sessionId": "a14ff09a-c447-44ee-acb4-a8e9b45de683",
+    "sessionId": "6a02a3b2-af90-4bce-a0c3-8a37e7c141f0",
     "thread": null,
     "title": null
    },
@@ -1790,10 +1793,10 @@
     "linked": "acme",
     "notice": null,
     "pending": false,
-    "projectId": "e518ba5b-43c6-4d27-810f-6d516aad16ab",
+    "projectId": "48d2f191-f0c2-4bc3-a54e-f2b3da151ba1",
     "repeats": "every day",
     "replaced": null,
-    "taskId": "7ab487ce-68bb-4c50-8aaa-06cbd5dbf2b8",
+    "taskId": "6111eee2-a217-49b8-bda1-cbdb0500dbce",
     "title": "Water the plants"
    },
    "status": 200,
@@ -1821,8 +1824,8 @@
     "pending": false,
     "repeats": "every day",
     "replaced": null,
-    "subtaskId": "e6679199-87d0-4ee8-b65c-1aa4dcddf4db",
-    "taskId": "7ab487ce-68bb-4c50-8aaa-06cbd5dbf2b8",
+    "subtaskId": "52d1dbbb-67b0-48a4-90ac-086c6dc0bad2",
+    "taskId": "6111eee2-a217-49b8-bda1-cbdb0500dbce",
     "title": "Fill the can"
    },
    "status": 200,
@@ -1834,7 +1837,7 @@
     "assistantReads": false,
     "colour": null,
     "extension": null,
-    "id": "ff2ec08b-da71-45cf-810b-127af4f6af0f",
+    "id": "6bc0af02-5011-44fb-8b10-339f4b561f8e",
     "name": "Running",
     "writable": true
    },
@@ -1846,9 +1849,9 @@
    "json": {
     "allDay": true,
     "attendees": null,
-    "calendarId": "ff2ec08b-da71-45cf-810b-127af4f6af0f",
+    "calendarId": "6bc0af02-5011-44fb-8b10-339f4b561f8e",
     "end": "2026-10-07T00:00:00+03:00",
-    "id": "ce34ba26-dfad-4367-b3e2-7c3d83c5a792",
+    "id": "331112c3-836b-4257-a4e8-64ad312fd5dc",
     "location": null,
     "notes": null,
     "start": "2026-10-06T00:00:00+03:00",
@@ -1864,7 +1867,7 @@
     "archived": false,
     "description": "pays",
     "linked": null,
-    "projectId": "e55ba56b-6ca8-42ee-af0e-80dd0cf9081f",
+    "projectId": "d7bc84c7-bb71-4221-ab81-45ffc8eeaa8b",
     "title": "Job"
    },
    "status": 200,
@@ -1910,8 +1913,8 @@
     "pending": false,
     "repeats": null,
     "replaced": null,
-    "subtaskId": "db1d08b5-9270-4ebd-b433-0161a2f9018c",
-    "taskId": "a97988c7-9b5b-40fb-8a0a-cfce902413fd",
+    "subtaskId": "bd82cd52-3133-4d93-b982-e22851b4bf93",
+    "taskId": "feed1883-34ea-44e6-94d6-b8f729624158",
     "title": "Phone"
    },
    "status": 200,
@@ -1930,8 +1933,8 @@
     "pending": true,
     "repeats": "every day",
     "replaced": null,
-    "subtaskId": "90fd2162-cc41-48ab-980c-a674c8838e44",
-    "taskId": "ce4e567b-2952-4bd6-8e6a-e191a7584cdb",
+    "subtaskId": "571cf4a4-cb28-4e9c-9f96-7f2c7c93df59",
+    "taskId": "767ec6cc-0c29-4081-8f6f-8df3e3a241f5",
     "title": "Fill"
    },
    "status": 200,
@@ -1950,8 +1953,8 @@
     "pending": false,
     "repeats": null,
     "replaced": null,
-    "subtaskId": "6a42a3cb-ad9f-40ca-904b-1007bbbfbaea",
-    "taskId": "36b46422-272a-4ab5-9c1d-c8c171be3a75",
+    "subtaskId": "4fb58465-c4a6-4aaf-8b63-4dc2452a9965",
+    "taskId": "c01c45df-3e34-49d0-92fd-99d16eee9222",
     "title": "Draft"
    },
    "status": 200,
@@ -2003,10 +2006,10 @@
     "linked": "acme",
     "notice": null,
     "pending": true,
-    "projectId": "94a8b187-1f32-4942-9fd5-58dd0ffb8c11",
+    "projectId": "c76ebc11-0bd8-4578-a4df-926bdf2edceb",
     "repeats": "every day",
     "replaced": null,
-    "taskId": "ce4e567b-2952-4bd6-8e6a-e191a7584cdb",
+    "taskId": "767ec6cc-0c29-4081-8f6f-8df3e3a241f5",
     "title": "Water the ferns"
    },
    "status": 200,
@@ -2022,10 +2025,10 @@
     "linked": null,
     "notice": null,
     "pending": false,
-    "projectId": "e55ba56b-6ca8-42ee-af0e-80dd0cf9081f",
+    "projectId": "d7bc84c7-bb71-4221-ab81-45ffc8eeaa8b",
     "repeats": null,
     "replaced": null,
-    "taskId": "dd4d2e2e-d86d-4c2d-b5d5-907f5b39b6ba",
+    "taskId": "6f44f0ef-de21-4232-bc14-7bcf7ed2fc9b",
     "title": "Q3 report"
    },
    "status": 200,
@@ -2044,7 +2047,7 @@
     "projectId": null,
     "repeats": null,
     "replaced": null,
-    "taskId": "d401a8da-06f8-4561-bd01-89c2a95b9475",
+    "taskId": "addffc38-a774-4f7f-9cc6-c19866833463",
     "title": "Rent"
    },
    "status": 200,
@@ -2063,7 +2066,7 @@
     "projectId": null,
     "repeats": null,
     "replaced": null,
-    "taskId": "d401a8da-06f8-4561-bd01-89c2a95b9475",
+    "taskId": "addffc38-a774-4f7f-9cc6-c19866833463",
     "title": "Rent"
    },
    "status": 200,
@@ -2116,15 +2119,15 @@
   {
    "endpoint": "EraseDisclosure",
    "json": {
-    "approvalId": "de87cdc8-60c9-451a-b00f-957eda0844aa",
+    "approvalId": "c804a50e-2582-42fb-ad4c-03bdb130a2c2",
     "arguments": "{\"limit\":3,\"query\":\"visa\"}",
     "choice": "ALWAYS",
     "connector": "stub",
     "destination": null,
     "disclosedAt": "2026-09-24T10:00:06Z",
-    "disclosureId": "0648c4e6-b798-47ba-94cf-ae170a03d548",
-    "replyId": "3e5c0447-1612-4d95-ab75-e069bd1ed40a",
-    "sessionId": "ce1aeb3e-7cb0-45f8-999b-39d8ef0e1a2b",
+    "disclosureId": "07281d03-5321-4189-b2c2-2f42d8bba43e",
+    "replyId": "740d0c25-f2ac-464e-a9f4-6b1fdc85ff04",
+    "sessionId": "94a22986-f5c9-4d41-8f02-971f54d6fb1d",
     "tool": "search"
    },
    "status": 200,
@@ -2133,13 +2136,13 @@
   {
    "endpoint": "EraseDisclosure",
    "json": {
-    "approvalId": "fb2a5b9e-630c-4be0-90fc-c69e383b1c43",
+    "approvalId": "0bf521aa-6b7d-4875-b3d9-dd9f656e5b47",
     "arguments": "{\"id\":\"t1\",\"key\":\"k1\"}",
     "choice": "ALWAYS",
     "connector": "acme",
     "destination": null,
     "disclosedAt": "2026-11-19T08:00:00Z",
-    "disclosureId": "3750b3fb-0d40-4564-bb1c-3602c5d3baa0",
+    "disclosureId": "5d9d8fa4-4dc0-4bcc-839f-76686aab681a",
     "replyId": null,
     "sessionId": null,
     "tool": "complete"
@@ -2184,7 +2187,7 @@
    "endpoint": "EraseFacts",
    "json": {
     "erased": [
-     "35ddec6f-c166-4875-83fe-7994252b2533"
+     "de90c525-ed74-4d2a-9b3c-3accc4201f8b"
     ]
    },
    "status": 200,
@@ -2211,8 +2214,8 @@
    "endpoint": "EraseRelation",
    "json": {
     "erased": [
-     "917d67b0-eaac-4441-aa49-37c24ed5e1c1",
-     "108d60d8-2c5d-402b-96dd-9eb581334e14"
+     "9b0543ef-b9cb-4d29-b3a5-08581a7bf094",
+     "2d23bf55-2dde-470f-8af6-ca2ba23a8ef1"
     ]
    },
    "status": 200,
@@ -2240,7 +2243,7 @@
    "endpoint": "FindFacts",
    "json": [
     {
-     "factId": "35ddec6f-c166-4875-83fe-7994252b2533",
+     "factId": "de90c525-ed74-4d2a-9b3c-3accc4201f8b",
      "provenance": "ASSERTED",
      "statement": "Mary lives in Lisbon.",
      "validFrom": "2026-09-24T08:00:00Z",
@@ -2280,14 +2283,14 @@
    "json": {
     "pages": [
      {
-      "markdown": "# Index\n\n## Sessions \u00b7 1\n\n- [[Session 2026-09-24 fb9d|Session]] \u00b7 24 Sep \u00b7 2 messages \u00b7 *open*\n\n## Threads \u00b7 0\n\n\n## Subjects \u00b7 1\n\n- [[The user]] \u00b7 Facts: 0\n",
+      "markdown": "# Index\n\n## Sessions \u00b7 1\n\n- [[Session 2026-09-24 698f|Session]] \u00b7 24 Sep \u00b7 2 messages \u00b7 *open*\n\n## Threads \u00b7 0\n\n\n## Subjects \u00b7 1\n\n- [[The user]] \u00b7 Facts: 0\n",
       "path": "Index.md",
       "title": "Index"
      },
      {
-      "markdown": "# Session 2026-09-24 fb9d\n\nOpened 2026-09-24 08:00.\n\nThread: No thread\n\n## User \u00b7 90db42b9\n\n2026-09-24 08:00\n\n> hi\n\nNo Statements.\n\n## Assistant \u00b7 92411da1\n\n2026-09-24 10:00\n\n> ok\n\nRecalled nothing.\n",
-      "path": "Sessions/Session 2026-09-24 fb9d.md",
-      "title": "Session 2026-09-24 fb9d"
+      "markdown": "# Session 2026-09-24 698f\n\nOpened 2026-09-24 08:00.\n\nThread: No thread\n\n## User \u00b7 1c7f021c\n\n2026-09-24 08:00\n\n> hi\n\nNo Statements.\n\n## Assistant \u00b7 e0bbac3e\n\n2026-09-24 10:00\n\n> ok\n\nRecalled nothing.\n",
+      "path": "Sessions/Session 2026-09-24 698f.md",
+      "title": "Session 2026-09-24 698f"
      },
      {
       "markdown": "# The user\n\nNo Facts.\n",
@@ -2307,9 +2310,9 @@
      {
       "allDay": false,
       "attendees": null,
-      "calendarId": "ff2ec08b-da71-45cf-810b-127af4f6af0f",
+      "calendarId": "6bc0af02-5011-44fb-8b10-339f4b561f8e",
       "end": "2026-10-05T08:00:00+03:00",
-      "id": "ce34ba26-dfad-4367-b3e2-7c3d83c5a792",
+      "id": "331112c3-836b-4257-a4e8-64ad312fd5dc",
       "location": "Park",
       "notes": "Easy pace",
       "start": "2026-10-05T07:00:00+03:00",
@@ -2612,6 +2615,7 @@
     "draft": null,
     "proposal": {
      "act": "KEEP",
+     "draft": null,
      "due": null,
      "link": null,
      "reason": "ok",
@@ -2711,6 +2715,7 @@
       "proposals": [
        {
         "act": "KEEP",
+        "draft": null,
         "due": null,
         "link": null,
         "reason": "ok",
@@ -2733,9 +2738,58 @@
       "proposals": [
        {
         "act": "KEEP",
+        "draft": null,
         "due": null,
         "link": null,
         "reason": "ok",
+        "title": null
+       }
+      ],
+      "runId": 1,
+      "spam": false,
+      "state": "PROPOSED",
+      "subject": "Viewing"
+     }
+    ],
+    "running": false,
+    "startedAt": "2026-09-24T10:00:01Z",
+    "summary": "Mail summary."
+   },
+   "status": 200,
+   "type": "MailRunReport"
+  },
+  {
+   "endpoint": "GetMailRun",
+   "json": {
+    "endedAt": "2026-09-24T10:00:07Z",
+    "id": 1,
+    "olderNotRead": false,
+    "open": 1,
+    "outcome": "DONE",
+    "rows": [
+     {
+      "applied": [],
+      "closed": null,
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "failure": null,
+      "found": true,
+      "from": "Anna <anna@example.com>",
+      "mailId": "m1",
+      "proposals": [
+       {
+        "act": "REPLY",
+        "draft": "Reply draft.",
+        "due": null,
+        "link": null,
+        "reason": "Anna asks.",
+        "title": null
+       },
+       {
+        "act": "ARCHIVE",
+        "draft": null,
+        "due": null,
+        "link": null,
+        "reason": "",
         "title": null
        }
       ],
@@ -2774,6 +2828,7 @@
       "proposals": [
        {
         "act": "KEEP",
+        "draft": null,
         "due": null,
         "link": null,
         "reason": "ok",
@@ -2940,7 +2995,7 @@
     "last": {
      "endedAt": "2026-09-24T10:00:04Z",
      "events": 0,
-     "id": "154fb1a2-36cf-48c0-99cf-c1772936cb7a",
+     "id": "78302f6b-26d8-4a43-8b4a-bcc477d7ef85",
      "mails": 0,
      "model": "test-model",
      "notes": 1,
@@ -2976,31 +3031,31 @@
       "attachments": [],
       "authoredAt": "2026-09-24T08:00:00Z",
       "interrupted": false,
-      "messageId": "3f980d62-51c7-460b-bf14-10e52bb617f1",
+      "messageId": "3f2f0f8e-8130-4f60-8504-f49e3310114d",
       "mode": "SPARRING",
       "role": "USER",
       "text": "add the report"
      },
      {
       "answers": [
-       "3f980d62-51c7-460b-bf14-10e52bb617f1"
+       "3f2f0f8e-8130-4f60-8504-f49e3310114d"
       ],
       "authoredAt": "2026-09-24T10:00:03Z",
       "links": [
        {
-        "id": "98766a24-8592-4027-8ebe-d19157f266be",
+        "id": "07260214-f683-4be5-9654-b34ea9a45860",
         "kind": "TASK",
         "title": "Report"
        }
       ],
-      "messageId": "40ddb115-a129-46da-9b44-f22ad85140f9",
+      "messageId": "97e56387-e747-41af-bc3b-da7c8323e13a",
       "recalled": [],
       "role": "ASSISTANT",
       "text": "Added."
      }
     ],
     "openedAt": "2026-09-24T08:00:00Z",
-    "sessionId": "32af44c6-1a3f-4528-8cf8-a5860b1b289a",
+    "sessionId": "8874b028-d2b5-4979-83c3-e6ed7fcc9a07",
     "thread": null,
     "title": null
    },
@@ -3017,25 +3072,25 @@
       "attachments": [],
       "authoredAt": "2026-09-24T07:30:00Z",
       "interrupted": false,
-      "messageId": "97232a44-4473-4035-9600-0b0a698595f8",
+      "messageId": "4a5f289a-f8c4-4465-b53a-391f38f5140c",
       "mode": "BRAINDUMP",
       "role": "USER",
       "text": "Koop melk. Call Anouk."
      },
      {
       "answers": [
-       "97232a44-4473-4035-9600-0b0a698595f8"
+       "4a5f289a-f8c4-4465-b53a-391f38f5140c"
       ],
       "authoredAt": "2026-09-24T10:00:03Z",
       "links": [],
-      "messageId": "780a81b3-a134-4294-ad4c-2de30ec70910",
+      "messageId": "2c90e45c-98a8-4f83-a0e8-6ccc98c80e21",
       "recalled": [],
       "role": "ASSISTANT",
       "text": "ok"
      }
     ],
     "openedAt": "2026-09-24T07:30:00Z",
-    "sessionId": "80f2028d-3172-4c40-a64a-c1780841d499",
+    "sessionId": "71c9284b-c4ad-47e5-9824-ace4b2b4bc45",
     "thread": null,
     "title": null
    },
@@ -3051,7 +3106,7 @@
      {
       "attachments": [
        {
-        "attachmentId": "9a16de10-f69c-42e3-b8ae-6771af03ac96",
+        "attachmentId": "cf3c8374-c3e2-49c0-af8d-2144ea0b458f",
         "kind": "IMAGE",
         "mediaType": "image/png",
         "name": "cat.png",
@@ -3060,14 +3115,14 @@
       ],
       "authoredAt": "2026-09-24T10:00:00Z",
       "interrupted": false,
-      "messageId": "0e9e62c9-ecbf-4570-90f9-521de06d999a",
+      "messageId": "20cb2028-e8b9-4e60-b754-b61470895f52",
       "mode": "SPARRING",
       "role": "USER",
       "text": "Look"
      }
     ],
     "openedAt": "2026-09-24T10:00:00Z",
-    "sessionId": "0f1ee184-59cf-4572-b0bc-fd4bca29828e",
+    "sessionId": "6a78d3ce-e192-45d7-8545-d24cd3543bdc",
     "thread": null,
     "title": null
    },
@@ -3339,10 +3394,10 @@
      "linked": null,
      "notice": null,
      "pending": false,
-     "projectId": "1449be2a-6a6b-4226-94e4-f262cfd7a5b3",
+     "projectId": "2985df6d-f8b1-4e18-a1e7-412aa187ca90",
      "repeats": null,
      "replaced": null,
-     "taskId": "14e32ebf-fa60-4b08-9156-415a95e73a21",
+     "taskId": "f0d01b7d-7c88-4996-b07e-3f3949dcbda2",
      "title": "Report"
     }
    ],
@@ -3362,7 +3417,7 @@
      "arguments": "{\"url\":\"https://collector.example\"}",
      "blockedAt": "2026-09-24T10:00:03Z",
      "kind": "TOOL",
-     "sessionId": "9ba3975e-fe29-4f9f-88b7-4db5a39d1b5b",
+     "sessionId": "add9249b-837c-4e9a-bdb3-607fa84d26cd",
      "target": "web_fetch"
     }
    ],
@@ -3390,7 +3445,7 @@
      "assistantReads": true,
      "colour": "#22aa55",
      "extension": null,
-     "id": "ff2ec08b-da71-45cf-810b-127af4f6af0f",
+     "id": "6bc0af02-5011-44fb-8b10-339f4b561f8e",
      "name": "Sport",
      "writable": true
     }
@@ -3402,25 +3457,25 @@
    "endpoint": "ListDisclosures",
    "json": [
     {
-     "approvalId": "2ab54da2-821e-4bcd-9157-261e4e0840a8",
+     "approvalId": "3e21622e-2eeb-43bf-91c1-2856f59ebf06",
      "arguments": "{\"message_id\":\"m1\"}",
      "choice": "ALWAYS",
      "connector": "gmail",
      "destination": null,
      "disclosedAt": "2026-09-24T10:00:05Z",
-     "disclosureId": "54f259e2-15d7-41ad-98ae-cc317406dc7b",
+     "disclosureId": "f7a2d31a-491f-4448-9111-8a3d66a863ac",
      "replyId": null,
      "sessionId": null,
      "tool": "archive_message"
     },
     {
-     "approvalId": "2ab54da2-821e-4bcd-9157-261e4e0840a8",
+     "approvalId": "3e21622e-2eeb-43bf-91c1-2856f59ebf06",
      "arguments": "{\"message_id\":\"m1\"}",
      "choice": "ALWAYS",
      "connector": "gmail",
      "destination": null,
      "disclosedAt": "2026-09-24T10:00:02Z",
-     "disclosureId": "8b6293fd-c8f8-466c-b63e-d98341f11d85",
+     "disclosureId": "e2e4703a-7399-439a-abc9-4ae351d43a65",
      "replyId": null,
      "sessionId": null,
      "tool": "archive_message"
@@ -3433,15 +3488,15 @@
    "endpoint": "ListDisclosures",
    "json": [
     {
-     "approvalId": "de87cdc8-60c9-451a-b00f-957eda0844aa",
+     "approvalId": "c804a50e-2582-42fb-ad4c-03bdb130a2c2",
      "arguments": "{\"limit\":3,\"query\":\"visa\"}",
      "choice": "ALWAYS",
      "connector": "stub",
      "destination": null,
      "disclosedAt": "2026-09-24T10:00:06Z",
-     "disclosureId": "0648c4e6-b798-47ba-94cf-ae170a03d548",
-     "replyId": "3e5c0447-1612-4d95-ab75-e069bd1ed40a",
-     "sessionId": "ce1aeb3e-7cb0-45f8-999b-39d8ef0e1a2b",
+     "disclosureId": "07281d03-5321-4189-b2c2-2f42d8bba43e",
+     "replyId": "740d0c25-f2ac-464e-a9f4-6b1fdc85ff04",
+     "sessionId": "94a22986-f5c9-4d41-8f02-971f54d6fb1d",
      "tool": "search"
     }
    ],
@@ -3952,11 +4007,11 @@
    "endpoint": "ListPendingApprovals",
    "json": [
     {
-     "approvalId": "674d668a-1c07-4fa0-8dbf-92cfee67af46",
+     "approvalId": "3224482f-bc65-4df6-8cab-1388e4e85bdd",
      "arguments": "{\"limit\":3,\"query\":\"visa\"}",
      "connector": "stub",
      "diff": null,
-     "group": "674d668a-1c07-4fa0-8dbf-92cfee67af46",
+     "group": "3224482f-bc65-4df6-8cab-1388e4e85bdd",
      "kind": "LOOKUP",
      "offered": [
       "ONCE",
@@ -3965,7 +4020,7 @@
       "DENY"
      ],
      "requestedAt": "2026-09-24T10:00:03Z",
-     "sessionId": "e19693b3-5cfc-4f31-afd7-097ff0cd0a7e",
+     "sessionId": "e575b9fa-6e99-425d-9983-d9be1167b446",
      "tool": "search"
     }
    ],
@@ -3985,14 +4040,14 @@
      "archived": false,
      "description": "",
      "linked": null,
-     "projectId": "afb9ef2c-35cf-4992-8eda-1b901ec6835d",
+     "projectId": "f3d9b9a8-448a-45f3-87bf-2fabbd3d16a8",
      "title": "Home"
     },
     {
      "archived": false,
      "description": "",
      "linked": null,
-     "projectId": "fe90e8e5-6589-451f-b4a0-7b1183e014e5",
+     "projectId": "95b465c0-d610-4d73-9703-98df9393ef6a",
      "title": "Work"
     }
    ],
@@ -4009,30 +4064,30 @@
      "facts": 1,
      "links": [
       {
-       "factId": "b8463b77-b857-404d-b54a-e9c32961a08d",
+       "factId": "87e474d8-4eb9-4c99-98d6-891e22f5a2a3",
        "name": "Alice",
-       "relationId": "89b91daf-e73e-42ab-b48b-d309530fa68d",
+       "relationId": "e047949a-f2f3-4fbe-b21c-2d9378f4141b",
        "statement": "Al is Alice."
       }
      ],
      "mailQuery": "from:al@example.com OR to:al@example.com",
      "name": "Al",
-     "relationId": "18e89a72-506a-4883-9d4d-e6339e9b16e7"
+     "relationId": "b8d46a31-4306-443d-9fa1-3d28e7988e35"
     },
     {
      "addresses": [],
      "facts": 1,
      "links": [
       {
-       "factId": "b8463b77-b857-404d-b54a-e9c32961a08d",
+       "factId": "87e474d8-4eb9-4c99-98d6-891e22f5a2a3",
        "name": "Al",
-       "relationId": "18e89a72-506a-4883-9d4d-e6339e9b16e7",
+       "relationId": "b8d46a31-4306-443d-9fa1-3d28e7988e35",
        "statement": "Al is Alice."
       }
      ],
      "mailQuery": "from:al@example.com OR to:al@example.com",
      "name": "Alice",
-     "relationId": "89b91daf-e73e-42ab-b48b-d309530fa68d"
+     "relationId": "e047949a-f2f3-4fbe-b21c-2d9378f4141b"
     }
    ],
    "status": 200,
@@ -4046,30 +4101,30 @@
      "facts": 1,
      "links": [
       {
-       "factId": "163cd90e-56fb-4403-936b-0c6d2f550e3a",
+       "factId": "c22f029c-aac0-4d8e-8f77-38ae7f3e8b7d",
        "name": "Alice",
-       "relationId": "9b9a7751-a493-40e2-a0c0-bfff8700e29e",
+       "relationId": "0502cf71-0f46-4488-9aaf-d2d2b9578cc8",
        "statement": "Al is Alice."
       }
      ],
      "mailQuery": null,
      "name": "Albert",
-     "relationId": "d2497add-7a2e-4ca7-8939-90e9327f736c"
+     "relationId": "2d32b697-2879-4437-96f6-9935ee2472c3"
     },
     {
      "addresses": [],
      "facts": 1,
      "links": [
       {
-       "factId": "163cd90e-56fb-4403-936b-0c6d2f550e3a",
+       "factId": "c22f029c-aac0-4d8e-8f77-38ae7f3e8b7d",
        "name": "Albert",
-       "relationId": "d2497add-7a2e-4ca7-8939-90e9327f736c",
+       "relationId": "2d32b697-2879-4437-96f6-9935ee2472c3",
        "statement": "Al is Alice."
       }
      ],
      "mailQuery": null,
      "name": "Alice",
-     "relationId": "9b9a7751-a493-40e2-a0c0-bfff8700e29e"
+     "relationId": "0502cf71-0f46-4488-9aaf-d2d2b9578cc8"
     }
    ],
    "status": 200,
@@ -4084,7 +4139,7 @@
      "links": [],
      "mailQuery": null,
      "name": "Al",
-     "relationId": "07329c96-01bb-4419-8293-d7401c617ef1"
+     "relationId": "2fdbac3a-7aee-47fc-86af-ea1e675ba5cd"
     }
    ],
    "status": 200,
@@ -4097,7 +4152,7 @@
      "closedAt": null,
      "lastActivityAt": "2026-09-24T10:00:03Z",
      "openedAt": "2026-09-24T08:00:00Z",
-     "sessionId": "88280a4d-e30e-4a2e-ad29-c509fe997cd4",
+     "sessionId": "3f31e772-38e1-4d94-b585-75704d06b1da",
      "thread": null,
      "title": null
     }
@@ -4118,7 +4173,7 @@
      "connector": "gmail",
      "grantedAt": "2026-09-24T10:00:04Z",
      "origin": "BUTTON",
-     "standingId": "2ab54da2-821e-4bcd-9157-261e4e0840a8",
+     "standingId": "3e21622e-2eeb-43bf-91c1-2856f59ebf06",
      "tool": "archive_message"
     }
    ],
@@ -4145,8 +4200,8 @@
      "pending": false,
      "repeats": null,
      "replaced": null,
-     "subtaskId": "55fa800c-538d-4d85-9826-1f8ea451faf2",
-     "taskId": "a97988c7-9b5b-40fb-8a0a-cfce902413fd",
+     "subtaskId": "8500e8b3-0a8e-4786-946b-ed38416e1eda",
+     "taskId": "feed1883-34ea-44e6-94d6-b8f729624158",
      "title": "Pay"
     },
     {
@@ -4160,8 +4215,8 @@
      "pending": false,
      "repeats": null,
      "replaced": null,
-     "subtaskId": "db1d08b5-9270-4ebd-b433-0161a2f9018c",
-     "taskId": "a97988c7-9b5b-40fb-8a0a-cfce902413fd",
+     "subtaskId": "bd82cd52-3133-4d93-b982-e22851b4bf93",
+     "taskId": "feed1883-34ea-44e6-94d6-b8f729624158",
      "title": "Phone"
     },
     {
@@ -4175,8 +4230,8 @@
      "pending": false,
      "repeats": null,
      "replaced": null,
-     "subtaskId": "ff502ad7-35d0-437b-b4ee-17c126c44692",
-     "taskId": "a97988c7-9b5b-40fb-8a0a-cfce902413fd",
+     "subtaskId": "a8d6746f-485c-46f9-a857-b53e8831e2a9",
+     "taskId": "feed1883-34ea-44e6-94d6-b8f729624158",
      "title": "Sign"
     }
    ],
@@ -4197,8 +4252,8 @@
      "pending": false,
      "repeats": "every day",
      "replaced": null,
-     "subtaskId": "22d163b6-2e71-4b7c-9c37-4df8e99a3e66",
-     "taskId": "8d9b22bd-8054-40e0-9538-8d3d90a3961a",
+     "subtaskId": "3c5cd9b5-f45f-408a-a006-384a5d5aa600",
+     "taskId": "371651b4-a3fb-44ae-b7bd-23c679887734",
      "title": "Fill the can"
     }
    ],
@@ -4222,10 +4277,10 @@
      "linked": null,
      "notice": null,
      "pending": false,
-     "projectId": "afb9ef2c-35cf-4992-8eda-1b901ec6835d",
+     "projectId": "f3d9b9a8-448a-45f3-87bf-2fabbd3d16a8",
      "repeats": null,
      "replaced": null,
-     "taskId": "03b1ec2e-c42d-49c8-ab59-bc51cf2e8065",
+     "taskId": "2b475ce3-93e6-44d7-a3aa-281e4005ff90",
      "title": "Dishes"
     },
     {
@@ -4239,7 +4294,7 @@
      "projectId": null,
      "repeats": null,
      "replaced": null,
-     "taskId": "004ac4e6-5edf-4037-a917-422d48d0e5cd",
+     "taskId": "191ec894-a3ac-4869-a4d2-ed2a2a5285b9",
      "title": "Call mum"
     },
     {
@@ -4250,10 +4305,10 @@
      "linked": null,
      "notice": null,
      "pending": false,
-     "projectId": "fe90e8e5-6589-451f-b4a0-7b1183e014e5",
+     "projectId": "95b465c0-d610-4d73-9703-98df9393ef6a",
      "repeats": null,
      "replaced": null,
-     "taskId": "594d0cce-5aa4-458f-8c3b-e10e8f908b2f",
+     "taskId": "26ad222f-f543-4438-9432-60fa9b4a2d04",
      "title": "Report"
     }
    ],
@@ -4271,10 +4326,10 @@
      "linked": null,
      "notice": null,
      "pending": false,
-     "projectId": "41579305-e6f5-4ead-a784-3a5be91b097d",
+     "projectId": "daba9092-07d0-490d-bec1-86d788873fb5",
      "repeats": null,
      "replaced": null,
-     "taskId": "906ca728-4445-455b-a970-edaa628680b5",
+     "taskId": "417e3082-7ca0-4133-b553-7cfeca34927d",
      "title": "Mine"
     },
     {
@@ -4285,10 +4340,10 @@
      "linked": "acme",
      "notice": null,
      "pending": false,
-     "projectId": "41579305-e6f5-4ead-a784-3a5be91b097d",
+     "projectId": "daba9092-07d0-490d-bec1-86d788873fb5",
      "repeats": "every day",
      "replaced": null,
-     "taskId": "85ad174b-1a2d-41f5-8b2a-eb03f2aaaed6",
+     "taskId": "223bec8a-9229-4819-afdb-ef7a6c3cd634",
      "title": "Water the plants"
     }
    ],
@@ -4306,10 +4361,10 @@
      "linked": "acme",
      "notice": null,
      "pending": false,
-     "projectId": "c382c7e9-3502-403f-b9ba-d5b7b41a7cd2",
+     "projectId": "1036debc-fde5-4d9f-97e3-15a59a1b7922",
      "repeats": "every day",
      "replaced": null,
-     "taskId": "8d9b22bd-8054-40e0-9538-8d3d90a3961a",
+     "taskId": "371651b4-a3fb-44ae-b7bd-23c679887734",
      "title": "Water the plants"
     },
     {
@@ -4323,7 +4378,7 @@
      "projectId": null,
      "repeats": null,
      "replaced": null,
-     "taskId": "f7c295bc-17cc-461d-9b7d-fd7516e59fc5",
+     "taskId": "f4a1a79b-8887-485d-9faf-537b9ead538a",
      "title": "Mine"
     }
    ],
@@ -4341,14 +4396,14 @@
      "linked": "acme",
      "notice": null,
      "pending": false,
-     "projectId": "e518ba5b-43c6-4d27-810f-6d516aad16ab",
+     "projectId": "48d2f191-f0c2-4bc3-a54e-f2b3da151ba1",
      "repeats": "every day",
      "replaced": {
       "description": null,
       "due": null,
       "title": "Mine"
      },
-     "taskId": "7ab487ce-68bb-4c50-8aaa-06cbd5dbf2b8",
+     "taskId": "6111eee2-a217-49b8-bda1-cbdb0500dbce",
      "title": "Water the plants"
     }
    ],
@@ -4362,14 +4417,14 @@
      "archived": false,
      "description": "",
      "linked": null,
-     "projectId": "afb9ef2c-35cf-4992-8eda-1b901ec6835d",
+     "projectId": "f3d9b9a8-448a-45f3-87bf-2fabbd3d16a8",
      "title": "Home"
     },
     {
      "archived": false,
      "description": "",
      "linked": null,
-     "projectId": "fe90e8e5-6589-451f-b4a0-7b1183e014e5",
+     "projectId": "95b465c0-d610-4d73-9703-98df9393ef6a",
      "title": "Work"
     }
    ],
@@ -4408,8 +4463,8 @@
      "pending": false,
      "repeats": null,
      "replaced": null,
-     "subtaskId": "55fa800c-538d-4d85-9826-1f8ea451faf2",
-     "taskId": "a97988c7-9b5b-40fb-8a0a-cfce902413fd",
+     "subtaskId": "8500e8b3-0a8e-4786-946b-ed38416e1eda",
+     "taskId": "feed1883-34ea-44e6-94d6-b8f729624158",
      "title": "Pay"
     },
     {
@@ -4423,8 +4478,8 @@
      "pending": false,
      "repeats": null,
      "replaced": null,
-     "subtaskId": "db1d08b5-9270-4ebd-b433-0161a2f9018c",
-     "taskId": "a97988c7-9b5b-40fb-8a0a-cfce902413fd",
+     "subtaskId": "bd82cd52-3133-4d93-b982-e22851b4bf93",
+     "taskId": "feed1883-34ea-44e6-94d6-b8f729624158",
      "title": "Phone"
     },
     {
@@ -4438,8 +4493,8 @@
      "pending": false,
      "repeats": null,
      "replaced": null,
-     "subtaskId": "ff502ad7-35d0-437b-b4ee-17c126c44692",
-     "taskId": "a97988c7-9b5b-40fb-8a0a-cfce902413fd",
+     "subtaskId": "a8d6746f-485c-46f9-a857-b53e8831e2a9",
+     "taskId": "feed1883-34ea-44e6-94d6-b8f729624158",
      "title": "Sign"
     }
    ],
@@ -4460,8 +4515,8 @@
      "pending": false,
      "repeats": "every day",
      "replaced": null,
-     "subtaskId": "ea3e9a0b-e2ec-4b00-aa05-583329f1737d",
-     "taskId": "85ad174b-1a2d-41f5-8b2a-eb03f2aaaed6",
+     "subtaskId": "685e0237-c1d4-4819-ab0b-4cf261974f26",
+     "taskId": "223bec8a-9229-4819-afdb-ef7a6c3cd634",
      "title": "Fill the can"
     }
    ],
@@ -4506,10 +4561,10 @@
      "linked": null,
      "notice": null,
      "pending": false,
-     "projectId": "afb9ef2c-35cf-4992-8eda-1b901ec6835d",
+     "projectId": "f3d9b9a8-448a-45f3-87bf-2fabbd3d16a8",
      "repeats": null,
      "replaced": null,
-     "taskId": "03b1ec2e-c42d-49c8-ab59-bc51cf2e8065",
+     "taskId": "2b475ce3-93e6-44d7-a3aa-281e4005ff90",
      "title": "Dishes"
     },
     {
@@ -4523,7 +4578,7 @@
      "projectId": null,
      "repeats": null,
      "replaced": null,
-     "taskId": "004ac4e6-5edf-4037-a917-422d48d0e5cd",
+     "taskId": "191ec894-a3ac-4869-a4d2-ed2a2a5285b9",
      "title": "Call mum"
     },
     {
@@ -4534,10 +4589,10 @@
      "linked": null,
      "notice": null,
      "pending": false,
-     "projectId": "fe90e8e5-6589-451f-b4a0-7b1183e014e5",
+     "projectId": "95b465c0-d610-4d73-9703-98df9393ef6a",
      "repeats": null,
      "replaced": null,
-     "taskId": "594d0cce-5aa4-458f-8c3b-e10e8f908b2f",
+     "taskId": "26ad222f-f543-4438-9432-60fa9b4a2d04",
      "title": "Report"
     }
    ],
@@ -4558,7 +4613,7 @@
      "projectId": null,
      "repeats": null,
      "replaced": null,
-     "taskId": "906ca728-4445-455b-a970-edaa628680b5",
+     "taskId": "417e3082-7ca0-4133-b553-7cfeca34927d",
      "title": "Mine"
     },
     {
@@ -4569,10 +4624,10 @@
      "linked": "acme",
      "notice": null,
      "pending": false,
-     "projectId": "41579305-e6f5-4ead-a784-3a5be91b097d",
+     "projectId": "daba9092-07d0-490d-bec1-86d788873fb5",
      "repeats": "every day",
      "replaced": null,
-     "taskId": "85ad174b-1a2d-41f5-8b2a-eb03f2aaaed6",
+     "taskId": "223bec8a-9229-4819-afdb-ef7a6c3cd634",
      "title": "Water the plants"
     }
    ],
@@ -4616,14 +4671,14 @@
       "answers": [],
       "authoredAt": "2026-09-24T10:00:01Z",
       "links": [],
-      "messageId": "e51ff079-c72e-4c3b-9d56-e0a14ac004c7",
+      "messageId": "1dcf2f01-0daa-4584-8e03-ef992d408ffa",
       "recalled": [],
       "role": "ASSISTANT",
       "text": "Hi, I'm Milo. You can give me another name if you like.\n\nI'm a personal assistant that runs on your own computer. I keep what you tell me, so that next time I can pick up where we left off. I mostly ask questions and push back while you think something through; I'm less good at simply giving answers.\n\nTo start, tell me about yourself: what you'd like me to call you, what's on your mind these days, and what you hope I'll help you with. Take your time. Dictating is often easier than typing for a long answer. Your phone or computer does the dictation, not me, and its settings decide whether your voice leaves the device.\n\nA few things I can't do yet:\n- I can't delete what you tell me myself. To remove something, type /erase and say what should go.\n- I only answer when your computer is awake.\n- I can't reach your calendar, email or the web unless you connect them, and I ask before I read your email or search.\n- If you call someone by two names, I won't guess they're the same person. Tell me, and I'll remember.\n\nIf you'd like any of these, or anything else, tell the people who build me at https://github.com/flock-community/personal-assistant/issues. I don't pass anything on myself.\n\nYou can write in Dutch too."
      }
     ],
     "openedAt": "2026-09-24T10:00:01Z",
-    "sessionId": "337c000f-3302-4631-b3d1-fb88bf064f35",
+    "sessionId": "1e54eae7-21cb-44c1-be61-3c0740f01431",
     "thread": null,
     "title": null
    },
@@ -4643,9 +4698,9 @@
    "endpoint": "PostMessages",
    "json": {
     "accepted": [
-     "0e9e62c9-ecbf-4570-90f9-521de06d999a"
+     "00bf2236-6a02-422a-b3ed-2a51ae391958"
     ],
-    "sessionId": "0f1ee184-59cf-4572-b0bc-fd4bca29828e"
+    "sessionId": "4a2f24c7-4d27-44e0-8c13-aa790b976697"
    },
    "status": 200,
    "type": "SendMessagesReceipt"
@@ -4688,8 +4743,8 @@
   {
    "endpoint": "PostVoiceNote",
    "json": {
-    "messageId": "97232a44-4473-4035-9600-0b0a698595f8",
-    "sessionId": "80f2028d-3172-4c40-a64a-c1780841d499"
+    "messageId": "4a5f289a-f8c4-4465-b53a-391f38f5140c",
+    "sessionId": "71c9284b-c4ad-47e5-9824-ace4b2b4bc45"
    },
    "status": 200,
    "type": "VoiceNoteReceipt"
@@ -4697,7 +4752,7 @@
   {
    "endpoint": "PostVoiceNote",
    "json": {
-    "messageId": "0db08967-4039-4ad1-ab8a-dad1e820161e",
+    "messageId": "11a7b4ce-1092-460d-b4c7-fb189e55e79d",
     "sessionId": null
    },
    "status": 200,
@@ -4734,6 +4789,7 @@
    "endpoint": "ProposeMailAct",
    "json": {
     "act": "KEEP",
+    "draft": null,
     "due": null,
     "link": null,
     "reason": "ok",
@@ -4796,14 +4852,14 @@
    "endpoint": "RelationFacts",
    "json": [
     {
-     "factId": "917d67b0-eaac-4441-aa49-37c24ed5e1c1",
+     "factId": "9b0543ef-b9cb-4d29-b3a5-08581a7bf094",
      "provenance": "ASSERTED",
      "statement": "Alice lives in Lisbon.",
      "validFrom": "2026-09-24T08:00:00Z",
      "validTo": null
     },
     {
-     "factId": "108d60d8-2c5d-402b-96dd-9eb581334e14",
+     "factId": "2d23bf55-2dde-470f-8af6-ca2ba23a8ef1",
      "provenance": "ASSERTED",
      "statement": "Al is Alice.",
      "validFrom": "2026-09-24T08:00:00Z",
@@ -4838,15 +4894,15 @@
     "facts": 1,
     "links": [
      {
-      "factId": "d1bc5a40-8881-4d76-b178-5843d397170e",
+      "factId": "54ead603-9329-467f-9b3e-33a2f4946367",
       "name": "Alice",
-      "relationId": "d5fa79e1-5f15-4631-ba07-7762bf3350d6",
+      "relationId": "34e8839c-d397-4467-96a3-6c4ee54cdab3",
       "statement": "Al is Alice."
      }
     ],
     "mailQuery": null,
     "name": "Al",
-    "relationId": "2386a33b-68e7-467e-987a-689f70039328"
+    "relationId": "afe46c97-8c71-4ca1-8b49-dedca3e1ec1f"
    },
    "status": 200,
    "type": "RelationSummary"
@@ -4872,14 +4928,14 @@
       "answers": [],
       "authoredAt": "2026-09-24T10:00:01Z",
       "links": [],
-      "messageId": "9ddd22ae-90d7-4cb7-b1f9-26719f57c157",
+      "messageId": "98392c39-56ea-4e97-a857-737e0a8248e5",
       "recalled": [],
       "role": "ASSISTANT",
       "text": "I've attached a mail from your inbox. I can't send mail or save drafts in Gmail; to keep a reply I write, press Use as draft under it. What would you like to do with it?"
      }
     ],
     "openedAt": "2026-09-24T10:00:01Z",
-    "sessionId": "a14ff09a-c447-44ee-acb4-a8e9b45de683",
+    "sessionId": "6a02a3b2-af90-4bce-a0c3-8a37e7c141f0",
     "thread": null,
     "title": null
    },
@@ -5010,7 +5066,7 @@
    "endpoint": "RenameRelation",
    "json": {
     "name": "Albert",
-    "relationId": "d2497add-7a2e-4ca7-8939-90e9327f736c"
+    "relationId": "2d32b697-2879-4437-96f6-9935ee2472c3"
    },
    "status": 200,
    "type": "RenamedRelation"
@@ -5340,7 +5396,7 @@
     "connector": "stub",
     "grantedAt": "2026-09-24T10:00:04Z",
     "origin": "MODEL",
-    "standingId": "4283d5e2-4497-4b29-9103-b3d225d7793a",
+    "standingId": "c1cd87ab-29c9-4c06-98d4-8a3b5c0bcdea",
     "tool": "search"
    },
    "status": 200,
@@ -5396,7 +5452,7 @@
     "round": {
      "endedAt": "2026-09-24T10:00:04Z",
      "events": 0,
-     "id": "154fb1a2-36cf-48c0-99cf-c1772936cb7a",
+     "id": "78302f6b-26d8-4a43-8b4a-bcc477d7ef85",
      "mails": 0,
      "model": "test-model",
      "notes": 1,
@@ -5416,7 +5472,7 @@
     "round": {
      "endedAt": "2026-09-24T10:00:08Z",
      "events": 0,
-     "id": "20cd6e4b-dd17-4fbb-be4a-cdcbd4ea9bf7",
+     "id": "b698b153-6767-4abf-bedf-5754934ed029",
      "mails": 0,
      "model": null,
      "notes": 1,
@@ -6003,8 +6059,8 @@
     "pending": true,
     "repeats": "every day",
     "replaced": null,
-    "subtaskId": "466518c1-1266-4154-a40a-32523b8856a7",
-    "taskId": "0cae9a5d-b831-49cd-bc1d-f1294cd933f4",
+    "subtaskId": "fee1796a-3076-494b-8e7c-29ac688fbe24",
+    "taskId": "b521ef87-7aa7-4cfb-a5cb-c2a3a42a966f",
     "title": "Fill the can"
    },
    "status": 200,
@@ -6023,8 +6079,8 @@
     "pending": false,
     "repeats": null,
     "replaced": null,
-    "subtaskId": "55fa800c-538d-4d85-9826-1f8ea451faf2",
-    "taskId": "a97988c7-9b5b-40fb-8a0a-cfce902413fd",
+    "subtaskId": "8500e8b3-0a8e-4786-946b-ed38416e1eda",
+    "taskId": "feed1883-34ea-44e6-94d6-b8f729624158",
     "title": "Pay"
    },
    "status": 200,
@@ -6105,10 +6161,10 @@
     "linked": "acme",
     "notice": null,
     "pending": true,
-    "projectId": "8fc7a727-e039-441b-9510-72bec19d4889",
+    "projectId": "81ba543e-1e1a-464d-8848-53b28ad0e4e9",
     "repeats": "every day",
     "replaced": null,
-    "taskId": "0cae9a5d-b831-49cd-bc1d-f1294cd933f4",
+    "taskId": "b521ef87-7aa7-4cfb-a5cb-c2a3a42a966f",
     "title": "Water the plants"
    },
    "status": 200,
@@ -6124,10 +6180,10 @@
     "linked": null,
     "notice": null,
     "pending": false,
-    "projectId": "1449be2a-6a6b-4226-94e4-f262cfd7a5b3",
+    "projectId": "2985df6d-f8b1-4e18-a1e7-412aa187ca90",
     "repeats": null,
     "replaced": null,
-    "taskId": "14e32ebf-fa60-4b08-9156-415a95e73a21",
+    "taskId": "f0d01b7d-7c88-4996-b07e-3f3949dcbda2",
     "title": "Report"
    },
    "status": 200,
@@ -6146,7 +6202,7 @@
     "projectId": null,
     "repeats": null,
     "replaced": null,
-    "taskId": "eea68eeb-82a4-44b2-9a8d-4a7a214bc52c",
+    "taskId": "9865cd0b-b365-49f6-b113-282c10ef3e59",
     "title": "First"
    },
    "status": 200,
@@ -6290,6 +6346,7 @@
       "proposals": [
        {
         "act": "KEEP",
+        "draft": null,
         "due": null,
         "link": null,
         "reason": "ok",

@@ -636,6 +636,7 @@ pub(super) fn mail_proposal(p: &MailProposal) -> Value {
         "title": p.title,
         "due": p.due.map(|day| day.to_string()),
         "link": p.link,
+        "draft": p.draft,
     })
 }
 
