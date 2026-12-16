@@ -11,7 +11,7 @@ import {
 import { useAssistantName } from "./assistantName";
 import { usePresence } from "./motion";
 import { BusyButton } from "./MailAssist";
-import { MailActsPanel, useMailActs, type MailAct } from "./MailActs";
+import { ActApproval, MailActsPanel, useMailActs, type MailAct } from "./MailActs";
 import { listDate, parseSender } from "./mail";
 import { RUN_KEYS } from "./shortcuts";
 import { finishedLine, nextOpenRow, pollWhile, runKey } from "./runView";
@@ -28,6 +28,10 @@ export interface MailRunActions {
   onApply: (id: string, tasks: MailRunTask[]) => Promise<MailRunReport>;
   /** Removes the Tasks Apply made for the mail. */
   onUndo: (id: string) => Promise<MailRunReport>;
+  /** Adds text to a Vault note: a button act of the Vault, asked Once (ADR 0081). Without `choice` it asks. */
+  onInform: (id: string, note: string, text: string, choice?: ApprovalChoice) => Promise<MailActOutcome>;
+  /** Takes the text Inform wrote out of the note again, under an Approval of its own. */
+  onInformUndo: (id: string, choice?: ApprovalChoice) => Promise<MailActOutcome>;
 }
 
 /** Why a run did not start, in words. */
@@ -94,6 +98,26 @@ export function undoRefusal(error: unknown): string {
     : "The Tasks were not removed. Try again.";
 }
 
+/** Why Inform wrote nothing, or took nothing out, in words. */
+export function informRefusal(error: unknown): string {
+  switch (error instanceof BackendRejected ? error.code : undefined) {
+    case "invalid-fields":
+      return "Give a note and a text. A note name has no folder that starts with a dot.";
+    case "mail-inform-refused":
+      return "Inform was refused and nothing was changed. The note may already hold this text. Untick Inform, or change the note or the text.";
+    case "mail-act-refused":
+      return "The Vault refused the change: the note changed meanwhile, or a note or folder of that name is in the way. Nothing was changed.";
+    case "mail-act-failed":
+      return "The Vault did not confirm the change. The note may have been changed. Check it before you try again.";
+    case "mail-unavailable":
+      return "No Vault is in use, or a folder of it cannot be read. Check the Vault on the Features page.";
+    case "mail-run-not-found":
+      return "This mail is no longer in the report.";
+    default:
+      return "The note may have been changed. Check it before you try again.";
+  }
+}
+
 const NO_VERDICT_CAUSE = {
   MAILBOX: "Gmail did not answer.",
   MODEL: "The model did not answer with a usable result.",
@@ -136,9 +160,14 @@ export function ProposalLine({ row, assistant }: { row: MailRunRow; assistant: s
   if (row.state === "NO_PROPOSAL") return <p className="m-0 text-sm text-muted">No Proposal could be made.</p>;
   // A Task and a Waiting-for are the form of their own (TaskProposals): ticked, edited and applied there.
   // A row with Tasks offers its Archive as the checkbox of that form.
-  const withTasks = row.proposals.some((p) => inForm(p.act));
+  // Inform is one of them: its note and text are edited there.
+  const withForm = row.proposals.some((p) => inForm(p.act) || p.act === "INFORM");
   const shown = row.proposals.filter(
-    (p) => !inForm(p.act) && !(withTasks && p.act === "ARCHIVE") && (p.act !== "UNSUBSCRIBE" || unsubscribeOf(row)),
+    (p) =>
+      !inForm(p.act) &&
+      p.act !== "INFORM" &&
+      !(withForm && p.act === "ARCHIVE") &&
+      (p.act !== "UNSUBSCRIBE" || unsubscribeOf(row)),
   );
   return (
     <>
@@ -165,6 +194,44 @@ const TASK_LABEL = { TASK: "Task", WAITING_FOR: "Waiting for", REPLY: "Reply dra
 
 /** The Proposals of the Apply form: ticked there, with the Archive of the row as the form's checkbox. */
 const inForm = (act: string): act is keyof typeof TASK_LABEL => act in TASK_LABEL;
+
+/** What the user is told when Undo all could not take the text out: from the arguments of the STAYS answer. */
+export function staysLine(args: string): string {
+  try {
+    const { does, note } = JSON.parse(args) as { does?: string; note?: string };
+    if (typeof note !== "string" || typeof does !== "string") return "The text stays in the note.";
+    return does.startsWith("The text stays") ? `The text stays in ${note}.` : `${note}: ${does}.`;
+  } catch {
+    return "The text stays in the note.";
+  }
+}
+
+/** Rows of the Inform text box that hold the whole text, counting wrapped lines. */
+export function textRows(text: string): number {
+  const lines = text.split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 60)), 0);
+  return Math.min(16, Math.max(3, lines + 1));
+}
+
+
+/** The Inform of a Proposal, as the user edits it before Apply (ADR 0081). */
+interface InformEdit {
+  on: boolean;
+  note: string;
+  text: string;
+  reason: string;
+}
+
+function informEdit(row: MailRunRow): InformEdit | undefined {
+  const p = row.proposals.find((each) => each.act === "INFORM");
+  return p && { on: true, note: p.note ?? "", text: p.text ?? "", reason: p.reason };
+}
+
+/** The Approval of a Vault act of the row, kept on screen while the user decides: `resolve` takes the answer. */
+interface InformAsk {
+  outcome: MailActOutcome;
+  sending: boolean;
+  resolve: (choice: ApprovalChoice) => void;
+}
 
 /** One Task of a Proposal, as the user edits it before Apply. */
 interface TaskEdit {
@@ -219,6 +286,8 @@ function RunRow({
   onClose,
   onApply,
   onUndo,
+  onInform,
+  onInformUndo,
   onFocus,
   onDraftSaved,
   onOpenDrafts,
@@ -234,6 +303,8 @@ function RunRow({
   onClose: MailRunActions["onClose"];
   onApply: MailRunActions["onApply"];
   onUndo: MailRunActions["onUndo"];
+  onInform: MailRunActions["onInform"];
+  onInformUndo: MailRunActions["onInformUndo"];
   onFocus: (id: string) => void;
   onDraftSaved: (id: string) => void;
   onOpenDrafts: () => void;
@@ -247,25 +318,74 @@ function RunRow({
   const [undoProblem, setUndoProblem] = useState("");
   /** Undo all of an archived mail: the Task comes off once the unarchive, which asks its own Approval, went through. */
   const undoAfterUnarchive = useRef(false);
-  const undoTasks = () => {
+  /** The Vault act of Inform or its undo: the backend asks, the card shows the exact request, the user answers Once or
+   * Deny. "denied" ends the set. */
+  /** What Undo all says about the text Inform added, when it could not take it out now. */
+  const [undoNote, setUndoNote] = useState("");
+  const [informAsk, setInformAsk] = useState<InformAsk | undefined>(undefined);
+  const approvalRef = useRef<HTMLElement>(null);
+  useEffect(() => approvalRef.current?.focus(), [informAsk?.outcome]);
+  const askVault = async (
+    call: (choice?: ApprovalChoice) => Promise<MailActOutcome>,
+  ): Promise<"done" | "denied" | { stays: string }> => {
+    try {
+      let outcome = await call();
+      while (outcome.status === "APPROVAL_NEEDED") {
+        const asked = outcome;
+        const choice = await new Promise<ApprovalChoice>((resolve) =>
+          setInformAsk({ outcome: asked, sending: false, resolve }),
+        );
+        setInformAsk({ outcome: asked, sending: true, resolve: () => undefined });
+        outcome = await call(choice);
+      }
+      if (outcome.status === "STAYS") return { stays: staysLine(outcome.arguments) };
+      return outcome.status === "DONE" ? "done" : "denied";
+    } finally {
+      setInformAsk(undefined);
+    }
+  };
+  const undoTasks = async () => {
     setUndoing("busy");
-    onUndo(row.mailId).then(
-      () => {
-        setUndoing("idle");
-        onFocus(row.mailId); // the row is open again: the keys act on it
-        rowRef.current?.focus(); // the Undo all button is gone, and the focus must not fall to the page
-      },
-      (error: unknown) => {
-        setUndoProblem(undoRefusal(error));
-        setUndoing("failed");
-      },
-    );
+    setUndoNote("");
+    let informUndone = false;
+    try {
+      // The text comes out of the note first, under its own Approval; a denied one leaves everything as it is.
+      if (row.applied.includes("INFORM")) {
+        informUndone = true;
+        try {
+          const answered = await askVault((choice) => onInformUndo(row.mailId, choice));
+          if (answered === "denied") {
+            setUndoing("idle");
+            return;
+          }
+          // The text cannot be taken out (changed, moved, or the note is too long): the Tasks and the Archive go on.
+          if (typeof answered === "object") {
+            setUndoNote(answered.stays);
+            setInform(undefined); // the same text is not offered again for the note the user changed
+          }
+        } catch (error) {
+          // No Vault is in use: the Tasks and the Archive are undone now, and the text comes out once a Vault is back.
+          if (!(error instanceof BackendRejected && error.code === "mail-unavailable")) throw error;
+          setUndoNote(
+            `No Vault is in use, so the text Inform added to ${row.informNote ?? "the note"} is still there. Press Undo all again when a Vault is in use to take it out.`,
+          );
+        }
+      }
+      await onUndo(row.mailId);
+    } catch (error) {
+      setUndoProblem(informUndone && !(error instanceof BackendRejected && error.code.startsWith("mail-run-undo")) ? informRefusal(error) : undoRefusal(error));
+      setUndoing("failed");
+      return;
+    }
+    setUndoing("idle");
+    onFocus(row.mailId); // the row is open again: the keys act on it
+    rowRef.current?.focus(); // the Undo all button is gone, and the focus must not fall to the page
   };
   const acts = useMailActs(row.mailId, !archived && !reported, archived, onAct, (act) => {
     onActed(row.mailId, act);
     if (act === "unarchive" && undoAfterUnarchive.current) {
       undoAfterUnarchive.current = false;
-      undoTasks();
+      void undoTasks();
     }
   }, reported, reported);
   // A denied or failed unarchive ends the wait: the Tasks stay.
@@ -278,10 +398,13 @@ function RunRow({
     if (!acts.inInbox && (archived || acts.archivedHere)) {
       undoAfterUnarchive.current = true;
       acts.unarchive();
-    } else undoTasks();
+    } else void undoTasks();
   };
   const rowRef = useRef<HTMLLIElement>(null);
   const [edits, setEdits] = useState<TaskEdit[]>(() => taskEdits(row));
+  const [inform, setInform] = useState<InformEdit | undefined>(() => informEdit(row));
+  /** Inform was tried in this row and not made (denied or failed): its part of the form stays after Apply. */
+  const [informTried, setInformTried] = useState(false);
   // Archive is ticked by default, except beside a Reply: the user answers first and archives when they choose.
   const [archiveOn, setArchiveOn] = useState(() => !row.proposals.some((p) => p.act === "REPLY"));
   const [applying, setApplying] = useState<"idle" | "busy" | "failed">("idle");
@@ -291,14 +414,23 @@ function RunRow({
   const [closing, setClosing] = useState<"idle" | "busy" | "failed">("idle");
   const open = row.closed === undefined;
   const hasArchive = row.proposals.some((p) => p.act === "ARCHIVE");
-  const canApply = open && row.state === "PROPOSED" && edits.length > 0 && row.applied.length === 0;
-  const ticked = edits.filter((edit) => edit.on);
+  // After a partial Apply the form stays for what is not made yet: Tasks made and Inform denied or failed, or Inform
+  // made and the Tasks not.
+  const tasksMade = row.applied.some((act) => act !== "INFORM"); // a Reply draft counts too
+  const informMade = row.applied.includes("INFORM");
+  const canApply =
+    (open || applied) &&
+    row.state === "PROPOSED" &&
+    ((edits.length > 0 && !tasksMade) || (inform !== undefined && !informMade && (open || informTried)));
+  const ticked = tasksMade ? [] : edits.filter((edit) => edit.on);
   const archiveNow = hasArchive && archiveOn && acts.inInbox;
-  const blank = ticked.some((edit) => !edit.title.trim());
+  const informNow = inform?.on === true && !informMade;
+  const blank = ticked.some((edit) => !edit.title.trim()) || (informNow && (!inform.note.trim() || !inform.text.trim()));
   const apply = usePresence(canApply);
-  /** The Tasks first, then the archive, which asks its own Approval; a denied archive leaves the Tasks (ADR 0076). */
+  /** The Tasks first, then Inform and then the archive, each Vault or mailbox act with its own Approval; a denied one
+   * leaves what came before it (ADR 0076, ADR 0081). */
   const applySet = async () => {
-    if (applying === "busy" || blank || (ticked.length === 0 && !archiveNow)) return;
+    if (applying === "busy" || blank || (ticked.length === 0 && !archiveNow && !informNow)) return;
     setApplying("busy");
     let replied = false;
     if (ticked.length > 0) {
@@ -314,10 +446,25 @@ function RunRow({
         return;
       }
     }
+    if (informNow) {
+      setInformTried(true);
+      try {
+        const answered = await askVault((choice) => onInform(row.mailId, inform.note.trim(), inform.text.trim(), choice));
+        if (answered === "denied") {
+          setApplyProblem("Inform was denied. Nothing was written. Apply again to retry, or change the note first.");
+          setApplying("failed");
+          return; // the Tasks stay; the Archive waits for the user
+        }
+      } catch (error) {
+        setApplyProblem(informRefusal(error));
+        setApplying("failed");
+        return;
+      }
+    }
     setApplying("idle");
     setApplyProblem("");
     if (archiveNow) {
-      setArchivedWithApply(ticked.length > 0);
+      setArchivedWithApply(ticked.length > 0 || informNow);
       acts.archive();
     }
     // The draft shows in the reading pane and the pane stays on the mail; else the focus goes on to the next open row.
@@ -338,7 +485,7 @@ function RunRow({
   };
   const canKeep = open && row.state === "PROPOSED" && !row.spam;
   // On a row with a ticked Task, e is Apply: the Archive of the row follows the Tasks, and never goes ahead of them.
-  const applyKey = canApply && ticked.length > 0; // applySet ignores a press while it is busy
+  const applyKey = canApply && (ticked.length > 0 || informNow); // applySet ignores a press while it is busy
   keys.set(row.mailId, {
     archive: applyKey
       ? () => void applySet()
@@ -384,7 +531,7 @@ function RunRow({
             void applySet();
           }}
         >
-          {edits.map((edit, i) => {
+          {!tasksMade && edits.map((edit, i) => {
             const set = (change: Partial<TaskEdit>) =>
               setEdits((all) => all.map((each, at) => (at === i ? { ...each, ...change } : each)));
             return (
@@ -420,10 +567,41 @@ function RunRow({
               </div>
             );
           })}
-          {blank && (
+          {inform && !informMade && (
+            <div className="flex flex-col gap-2">
+              <label className="flex items-center gap-2 text-sm text-ink">
+                <input
+                  type="checkbox"
+                  checked={inform.on}
+                  onChange={(event) => setInform({ ...inform, on: event.target.checked })}
+                />
+                Inform
+              </label>
+              <input
+                aria-label="Inform note"
+                value={inform.note}
+                onChange={(event) => setInform({ ...inform, note: event.target.value })}
+                className="hud-input min-w-0"
+                autoComplete="off"
+              />
+              <textarea
+                aria-label="Inform text"
+                value={inform.text}
+                rows={textRows(inform.text)}
+                onChange={(event) => setInform({ ...inform, text: event.target.value })}
+                className="hud-input min-w-0 resize-y"
+              />
+              {inform.reason && <span className="text-sm text-muted">{inform.reason}</span>}
+              {inform.on && <span className="text-sm text-muted">The Vault asks its own Approval and shows the text.</span>}
+            </div>
+          )}
+          {ticked.some((edit) => !edit.title.trim()) && (
             <p id={`${row.mailId}-blank`} className="m-0 text-sm text-danger">
               Give each ticked Task a title.
             </p>
+          )}
+          {informNow && (!inform.note.trim() || !inform.text.trim()) && (
+            <p className="m-0 text-sm text-danger">Give Inform a note and a text.</p>
           )}
           {hasArchive && acts.inInbox && (
             <label className="flex items-center gap-2 text-sm text-ink">
@@ -434,7 +612,7 @@ function RunRow({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="submit"
-              aria-disabled={applying === "busy" || blank || (ticked.length === 0 && !archiveNow) || undefined}
+              aria-disabled={applying === "busy" || blank || (ticked.length === 0 && !archiveNow && !informNow) || undefined}
               className="hud-button aria-disabled:cursor-default aria-disabled:opacity-40"
             >
               Apply
@@ -460,15 +638,39 @@ function RunRow({
       {row.applied.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <p className="m-0 text-sm text-ink">
-            <span className="hud-label">Made</span> {row.applied.map((act) => (inForm(act) ? TASK_LABEL[act] : "Task")).join(", ")}
+            <span className="hud-label">Made</span>{" "}
+            {row.applied
+              .map((act) =>
+                act === "INFORM" ? (row.informNote ? `Inform in ${row.informNote}` : "Inform") : inForm(act) ? TASK_LABEL[act] : "Task",
+              )
+              .join(", ")}
           </p>
           {/* Not while the Archive of the same Apply asks its Approval: the Tasks would go and the mail be archived. */}
-          {acts.state.kind !== "busy" && acts.state.kind !== "asking" && (
+          {acts.state.kind !== "busy" && acts.state.kind !== "asking" && !informAsk && (
             <BusyButton busy={undoing === "busy"} onClick={undoAll} className="hud-button">
               Undo all
             </BusyButton>
           )}
         </div>
+      )}
+      {informMade && (archived || acts.archivedHere) && (
+        <p className="m-0 text-sm text-muted">
+          Undo all asks two Approvals: Gmail’s for bringing the mail back and the Vault’s for the note. One Approval never
+          covers a set.
+        </p>
+      )}
+      {undoNote && (
+        <p role="status" className="m-0 text-sm text-ink">
+          {undoNote}
+        </p>
+      )}
+      {informAsk && (
+        <ActApproval
+          ref={approvalRef}
+          outcome={informAsk.outcome}
+          sending={informAsk.sending}
+          onAnswer={informAsk.resolve}
+        />
       )}
       {archivedWithApply && acts.state.kind === "done" && !acts.archivedHere && (
         <p role="status" className="m-0 text-sm text-ink">The Tasks were made. The mail stays in the inbox.</p>
@@ -812,6 +1014,18 @@ export function MailRun({
                     },
                   );
                 }}
+                onInform={(id, note, text, choice) =>
+                  latest.current.actions.onInform(id, note, text, choice).then((outcome) => {
+                    if (outcome.status === "DONE") void read(); // the row is applied now
+                    return outcome;
+                  })
+                }
+                onInformUndo={(id, choice) =>
+                  latest.current.actions.onInformUndo(id, choice).then((outcome) => {
+                    if (outcome.status === "DONE") void read();
+                    return outcome;
+                  })
+                }
                 onFocus={setFocusId}
               />
             ))}

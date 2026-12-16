@@ -116,6 +116,7 @@ pub mod mail_run_report_generator;
 pub mod mail_run_close_request_generator;
 pub mod mail_run_apply_task_generator;
 pub mod mail_run_apply_request_generator;
+pub mod mail_run_inform_request_generator;
 pub mod vault_setting_generator;
 pub mod vault_choice_generator;
 pub mod sync_project_generator;

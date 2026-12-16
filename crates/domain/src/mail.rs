@@ -404,7 +404,7 @@ impl MailVerdict {
 }
 
 /// An act proposed for a mail (ADR 0066). A hint for the user: nothing acts on it by itself. The model answers one of
-/// the first four; `WaitingFor` is added by the run when the user wrote the last message of the thread (ADR 0076).
+/// the first four and `Inform`; `WaitingFor` is added by the run when the user wrote the last message of the thread (ADR 0076).
 /// `Unsubscribe` is added by the run from the mail's own `List-Unsubscribe` link (ADR 0082); it is never stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProposedAct {
@@ -414,11 +414,13 @@ pub enum ProposedAct {
     Keep,
     WaitingFor,
     Unsubscribe,
+    /// Text added to a Vault note (ADR 0081). The run picks the note and the text.
+    Inform,
 }
 
 impl ProposedAct {
     /// What the model may answer.
-    const ALL: [Self; 4] = [Self::Archive, Self::Reply, Self::Task, Self::Keep];
+    const ALL: [Self; 5] = [Self::Archive, Self::Reply, Self::Task, Self::Keep, Self::Inform];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -428,6 +430,7 @@ impl ProposedAct {
             Self::Keep => "keep",
             Self::WaitingFor => "waiting_for",
             Self::Unsubscribe => "unsubscribe",
+            Self::Inform => "inform",
         }
     }
 
@@ -454,12 +457,37 @@ pub struct MailProposal {
     pub link: Option<String>,
     /// The reply the run wrote, for the act `Reply` only (ADR 0083). Text derived from mail text; not a `draft` row.
     pub draft: Option<String>,
+    /// For `Inform` only, set by the run and never by the model: the Vault note, relative to the Vault, and the text
+    /// to add to it. The text comes from the stored summary of the mail.
+    pub note: Option<String>,
+    pub text: Option<String>,
 }
 
 impl MailProposal {
     pub fn new(act: ProposedAct, reason: impl Into<String>) -> Self {
-        Self { act, reason: reason.into(), title: None, due: None, link: None, draft: None }
+        Self {
+            act,
+            reason: reason.into(),
+            title: None,
+            due: None,
+            link: None,
+            draft: None,
+            note: None,
+            text: None,
+        }
     }
+}
+
+/// The Inform the user applied from the report, so Undo all knows what to remove (ADR 0081). `written` is the exact
+/// text put into the note: the whole note when `created`, else what was added at its end. It is mail text, so it goes
+/// with Erase Everything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppliedInform {
+    pub mail_id: String,
+    pub note: String,
+    pub written: String,
+    pub created: bool,
+    pub applied_at: DateTime<Utc>,
 }
 
 /// The longest title of a Task made from a mail.

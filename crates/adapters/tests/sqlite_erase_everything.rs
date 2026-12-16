@@ -299,6 +299,17 @@ fn fill(store: &SqliteStore) -> SessionId {
         },
     )
     .unwrap();
+    MailInboxRunStore::add_inform(
+        store,
+        &pa_domain::mail::AppliedInform {
+            mail_id: "m1".into(),
+            note: "Projects/Viewing plan.md".into(),
+            written: "\n\nSummary of a mail.\n".into(),
+            created: false,
+            applied_at: at("2026-09-25T06:03:40Z"),
+        },
+    )
+    .unwrap();
     MailInboxRunStore::end(
         store,
         inbox_run,

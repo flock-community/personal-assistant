@@ -20,6 +20,7 @@ export type MailRunRow = {
   "spam": boolean,
   "failure": MailAssistFailureCause | undefined,
   "closed": MailRunRowClosed | undefined,
+  "informNote": string | undefined,
 }
 export function validateMailRunRow(obj: MailRunRow): string[] {
   return obj.proposals.flatMap((el, i) => validateMailProposal(el).map(e => `proposals[${i}].${e}`));

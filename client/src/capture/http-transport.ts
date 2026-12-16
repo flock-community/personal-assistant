@@ -928,6 +928,18 @@ export function httpTransport(): Transport {
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
+    async informMailRunRow(id: string, note: string, text: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
+      const response = await answered(() => api.informMailRunRow({ id: encodeURIComponent(id), body: { note, text, choice } }));
+      if (response.status === 200) return withoutNulls(response.body) as MailActOutcome;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async undoInformMailRunRow(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
+      const response = await answered(() => api.undoInformMailRunRow({ id: encodeURIComponent(id), body: { choice } }));
+      if (response.status === 200) return withoutNulls(response.body) as MailActOutcome;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
     async removeSessionMail(id: SessionId): Promise<SessionView> {
       const response = await answered(() => api.removeSessionMail({ id }));
       if (response.status === 200) return toSessionView(response.body);

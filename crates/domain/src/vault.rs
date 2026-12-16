@@ -122,6 +122,15 @@ pub fn vault_path(input: &str) -> Result<Vec<String>, VaultPathError> {
     Ok(parts)
 }
 
+/// Like [`vault_path`], and also a note inside `.trash`, the one hidden folder Erase Everything may delete a copy from
+/// (ADR 0081): the copy of a note Undo all moved there.
+pub fn erasable_path(input: &str) -> Result<Vec<String>, VaultPathError> {
+    match input.trim().strip_prefix(&format!("{TRASH_FOLDER}/")) {
+        Some(rest) => Ok([vec![TRASH_FOLDER.to_string()], vault_path(rest)?].concat()),
+        None => vault_path(input),
+    }
+}
+
 /// The writable folder as one relative path, or why it is refused. The Vault's own folder is not allowed: the
 /// assistant writes in a folder of its own.
 pub fn writable_folder(input: &str) -> Result<String, VaultPathError> {
@@ -205,6 +214,47 @@ pub fn is_note_name(name: &str) -> bool {
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| NOTE_EXTENSIONS.contains(&e.to_lowercase().as_str()))
+}
+
+/// Words of 4 or more letters that say nothing about a subject, in English and Dutch.
+const STOP_WORDS: [&str; 55] = [
+    "about", "after", "again", "also", "been", "before", "could", "dear", "does", "from", "have", "hello",
+    "here", "into", "just", "more", "over", "please", "regards", "should", "some", "than", "thank", "thanks",
+    "that", "their", "them", "then", "there", "these", "they", "this", "those", "were", "what", "when",
+    "will", "with", "would", "your", "alle", "bedankt", "deze", "geen", "graag", "heeft", "hier", "maar",
+    "niet", "voor", "worden", "zijn", "antw", "doorst", "forward",
+];
+
+/// The words of a mail's subject that look for a note (ADR 0081): the first 4 words of 4 or more letters or digits
+/// that are no stop word. `Re:` and `Fwd:` are too short to count.
+pub fn subject_words(subject: &str) -> Vec<String> {
+    subject
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 4 && !STOP_WORDS.contains(&w.to_lowercase().as_str()))
+        .take(4)
+        .map(str::to_string)
+        .collect()
+}
+
+/// True when `text` holds `word` as a whole word, ignoring case: no letter or digit on either side.
+pub fn holds_word(text: &str, word: &str) -> bool {
+    let (text, word) = (text.to_lowercase(), word.to_lowercase());
+    text.match_indices(&word).any(|(at, found)| {
+        !text[..at].chars().next_back().is_some_and(char::is_alphanumeric)
+            && !text[at + found.len()..].chars().next().is_some_and(char::is_alphanumeric)
+    })
+}
+
+/// A name for a new note: the day, then the subject cleaned of what a file name cannot hold, at most 60 characters.
+pub fn note_name(day: &str, subject: &str) -> String {
+    let clean: String = subject
+        .chars()
+        .map(|c| if c.is_control() || is_format(c) || "/\\:*?\"<>|#^[]".contains(c) { ' ' } else { c })
+        .collect();
+    let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    let clean = clean.trim_start_matches('.').chars().take(60).collect::<String>();
+    let clean = clean.trim();
+    if clean.is_empty() { format!("{day}.md") } else { format!("{day} {clean}.md") }
 }
 
 /// The version of a note (ADR 0064): the first 16 hex digits of the SHA-256 of its bytes.
@@ -684,6 +734,23 @@ mod tests {
         assert!(capped.contains("n20.md") && !capped.contains("n13.md"));
         assert_eq!(vault_block(&[], chrono_tz::UTC, 300, &chars), None);
         assert_eq!(vault_block(&notes, chrono_tz::UTC, 10, &chars), None);
+    }
+
+    #[test]
+    fn a_subject_gives_its_first_four_long_words_and_a_note_name_without_path_characters() {
+        assert_eq!(
+            subject_words("Re: Kerkstraat offer: new price, 2 weeks left"),
+            ["Kerkstraat", "offer", "price", "weeks"]
+        );
+        assert_eq!(subject_words("Update from the team about this week"), ["Update", "team", "week"]);
+        assert_eq!(subject_words("Antw: Doorst: Fwd: Kerkstraat offer"), ["Kerkstraat", "offer"]);
+        assert_eq!(subject_words("Forward: Kerkstraat offer"), ["Kerkstraat", "offer"]);
+        assert!(holds_word("The Flat, in Kerkstraat.", "kerkstraat") && !holds_word("fromage", "from"));
+        assert!(!holds_word("updates", "update") && holds_word("update:", "Update"));
+        assert_eq!(note_name("2026-09-24", " ../Offer: A/B? "), "2026-09-24 Offer A B.md");
+        assert_eq!(note_name("2026-09-24", "***"), "2026-09-24.md");
+        assert_eq!(note_name("2026-09-24", "Offer \u{202E}txt.exe"), "2026-09-24 Offer txt.exe.md");
+        assert_eq!(note_name("2026-09-24", &"x".repeat(90)).chars().count(), 11 + 60 + 3);
     }
 
     #[test]

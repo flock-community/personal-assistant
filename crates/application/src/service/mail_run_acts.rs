@@ -163,7 +163,9 @@ impl MailRunActs for MailRunActService {
             self.store.remove_draft(mail_id)?;
         }
         // An archived row is opened again by the Undo of the archive (`MailActService`), not here.
-        if row.closed_as == Some(InboxRowClosed::Applied) {
+        if row.closed_as == Some(InboxRowClosed::Applied)
+            && !self.store.informs()?.iter().any(|i| i.mail_id == mail_id)
+        {
             self.store.close(mail_id, None, self.clock.now())?;
         }
         Ok(UndoOutcome::Undone)

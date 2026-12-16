@@ -17,9 +17,9 @@ use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{
-    AppliedAct, AppliedDraft, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistEntry,
-    MailAssistFailure, MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt, MailProposal,
-    MailRunOutcome, MailVerdict, VerdictReply,
+    AppliedAct, AppliedDraft, AppliedInform, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin,
+    MailAssistEntry, MailAssistFailure, MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt,
+    MailProposal, MailRunOutcome, MailVerdict, VerdictReply,
 };
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
@@ -827,6 +827,14 @@ pub trait MailInboxRunStore: Send + Sync {
 
     /// Forgets the recorded draft of the mail, after Undo all.
     fn remove_draft(&self, mail_id: &str) -> Result<(), StoreError>;
+    /// Records the Inform the user applied for the mail (ADR 0081): at most one for each mail.
+    fn add_inform(&self, inform: &AppliedInform) -> Result<(), StoreError>;
+
+    /// The Informs applied and not undone, of every mail.
+    fn informs(&self) -> Result<Vec<AppliedInform>, StoreError>;
+
+    /// Forgets the Inform of the mail, after its text was taken out of the note.
+    fn remove_inform(&self, mail_id: &str) -> Result<(), StoreError>;
 }
 
 /// The Rounds that ran and the Watermark of each source (ADR 0040), and the Scheduled Tasks the user wrote with
@@ -1779,6 +1787,11 @@ pub trait VaultFolder: Send + Sync {
 
     fn read(&self, vault: &Vault, note: &str) -> Result<VaultText, VaultError>;
 
+    /// Whether a note is at `note`, found the way `read` finds it: links inside the Vault are followed, and the case of
+    /// the name is the file system's. `Ok(false)` when the note or a folder on its way is not there. Any other failure
+    /// is an error, so a failure is never taken for a note that is gone.
+    fn exists(&self, vault: &Vault, note: &str) -> Result<bool, VaultError>;
+
     /// The notes whose path or text holds every word of `query`, ignoring case: matches in the path first, then
     /// the most recently changed. At most `limit`.
     fn search(&self, vault: &Vault, query: &str, limit: usize) -> Result<Vec<VaultNote>, VaultError>;
@@ -1849,6 +1862,10 @@ impl VaultFolder for NoVault {
 
     fn read(&self, _: &Vault, _: &str) -> Result<VaultText, VaultError> {
         Err(VaultError("no such note".into()))
+    }
+
+    fn exists(&self, _: &Vault, _: &str) -> Result<bool, VaultError> {
+        Err(VaultError("no vault can be used here".into()))
     }
 
     fn search(&self, _: &Vault, _: &str, _: usize) -> Result<Vec<VaultNote>, VaultError> {

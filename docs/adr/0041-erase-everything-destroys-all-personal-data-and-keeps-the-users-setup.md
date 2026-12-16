@@ -1,5 +1,7 @@
 # Erase Everything destroys all Personal Data and keeps the user's setup
 
+Amended by ADR 0081: with the Vault notes ticked, Erase Everything also takes the text a Mail Inbox Run's Inform added out of the notes Inform made, and deletes such a note when nothing else is in it.
+
 Amended by ADR 0047: the next Sync brings the Linked Tasks back.
 
 Amends ADR 0001 and ADR 0013.

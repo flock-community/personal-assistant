@@ -1729,6 +1729,12 @@ body {
     overflow-x: auto;
   }
 
+  /* The Approval of a Mail Inbox Run act shows text the user reads and can change: it wraps. */
+  .approval pre.code-wrap {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   /* Transcript */
   .utterance-body {
     border-right: 2px solid var(--color-user-edge);

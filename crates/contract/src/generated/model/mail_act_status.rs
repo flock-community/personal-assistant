@@ -7,6 +7,7 @@ pub enum MailActStatus {
     DONE,
     APPROVALNEEDED,
     DENIED,
+    STAYS,
 }
 impl Enum for MailActStatus {
     fn label(&self) -> &str {
@@ -14,6 +15,7 @@ impl Enum for MailActStatus {
             MailActStatus::DONE => "DONE",
             MailActStatus::APPROVALNEEDED => "APPROVAL_NEEDED",
             MailActStatus::DENIED => "DENIED",
+            MailActStatus::STAYS => "STAYS",
         }
     }
     fn from_label(s: &str) -> Option<Self> {
@@ -21,6 +23,7 @@ impl Enum for MailActStatus {
             "DONE" => Some(MailActStatus::DONE),
             "APPROVAL_NEEDED" => Some(MailActStatus::APPROVALNEEDED),
             "DENIED" => Some(MailActStatus::DENIED),
+            "STAYS" => Some(MailActStatus::STAYS),
             _ => None,
         }
     }

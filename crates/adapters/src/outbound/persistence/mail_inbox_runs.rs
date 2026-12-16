@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use chrono::{DateTime, Utc};
 use pa_application::port::outbound::{MailInboxRunStore, StoreError};
 use pa_domain::mail::{
-    AppliedAct, AppliedDraft, InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin,
-    MailRunOutcome, ProposedAct,
+    AppliedAct, AppliedDraft, AppliedInform, InboxRowClosed, InboxRowState, InboxRun, InboxRunMail,
+    InboxRunOrigin, MailRunOutcome, ProposedAct,
 };
 use pa_domain::model::TaskId;
 use rusqlite::types::Type;
@@ -255,6 +255,22 @@ impl MailInboxRunStore for SqliteStore {
         .map(drop)
     }
 
+    fn add_inform(&self, inform: &AppliedInform) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO mail_inbox_run_informs (mail_id, note, written, created, applied_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    inform.mail_id,
+                    inform.note,
+                    inform.written,
+                    inform.created,
+                    encode_instant(inform.applied_at)
+                ],
+            )
+        })
+        .map(drop)
+    }
+
     fn drafts(&self) -> Result<Vec<AppliedDraft>, StoreError> {
         self.with(|c| {
             c.prepare("SELECT mail_id, body, created, applied_at FROM mail_inbox_run_drafts")?
@@ -270,7 +286,27 @@ impl MailInboxRunStore for SqliteStore {
         })
     }
 
+    fn informs(&self) -> Result<Vec<AppliedInform>, StoreError> {
+        self.with(|c| {
+            c.prepare("SELECT mail_id, note, written, created, applied_at FROM mail_inbox_run_informs")?
+                .query_map([], |row| {
+                    Ok(AppliedInform {
+                        mail_id: row.get(0)?,
+                        note: row.get(1)?,
+                        written: row.get(2)?,
+                        created: row.get(3)?,
+                        applied_at: decode_instant(row.get(4)?),
+                    })
+                })?
+                .collect()
+        })
+    }
+
     fn remove_draft(&self, mail_id: &str) -> Result<(), StoreError> {
         self.with(|c| c.execute("DELETE FROM mail_inbox_run_drafts WHERE mail_id = ?1", [mail_id])).map(drop)
+    }
+
+    fn remove_inform(&self, mail_id: &str) -> Result<(), StoreError> {
+        self.with(|c| c.execute("DELETE FROM mail_inbox_run_informs WHERE mail_id = ?1", [mail_id])).map(drop)
     }
 }

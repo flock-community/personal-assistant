@@ -9,8 +9,8 @@ use std::sync::Arc;
 use pa_application::feature::{FeatureRegistry, Features};
 use pa_application::port::inbound::{
     Approvals, Assistant, Attachments, CalendarAddresses, CalendarEvents, CalendarRefusal, Calendars, Erase,
-    EventInput, HarnessSettings, Mail, MailActs, MailAssist, MailInboxRuns, MailRunActs, Models, Modes,
-    Notebook, Relations, Rounds, Sessions, TaskSync, Tasks, Transcription, VaultSettings, VoiceNotes,
+    EventInput, HarnessSettings, Mail, MailActs, MailAssist, MailInboxRuns, MailInforms, MailRunActs, Models,
+    Modes, Notebook, Relations, Rounds, Sessions, TaskSync, Tasks, Transcription, VaultSettings, VoiceNotes,
 };
 
 pub use stream::ReplyStreamHub;
@@ -41,6 +41,8 @@ pub struct Inbound {
     pub mail_inbox_runs: Arc<dyn MailInboxRuns>,
     /// Apply and Undo all of the report (ADR 0076).
     pub mail_run_acts: Arc<dyn MailRunActs>,
+    /// Inform and its undo (ADR 0081).
+    pub mail_informs: Arc<dyn MailInforms>,
     pub harness: Arc<dyn HarnessSettings>,
     pub vault: Arc<dyn VaultSettings>,
     pub rounds: Arc<dyn Rounds>,
@@ -74,6 +76,7 @@ impl Inbound {
             mail_assist: services.mail_assist.clone(),
             mail_inbox_runs: services.mail_inbox_runs.clone(),
             mail_run_acts: services.mail_run_acts.clone(),
+            mail_informs: services.mail_informs.clone(),
             harness: services.harness.clone(),
             vault: services.vault.clone(),
             rounds: services.rounds.clone(),

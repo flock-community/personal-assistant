@@ -6,10 +6,11 @@ use pa_domain::connector::{ApprovalChoice, ConnectorTool, Disclosure, ToolKind};
 use pa_domain::round::{NoteTask, changed_notes, open_tasks};
 use pa_domain::vault::{
     DEFAULT_WRITABLE_FOLDER, MAX_NOTE_BYTES, NoteChange, Vault, VaultChoice, VaultNote, apply_changes,
-    note_to_change, note_to_write, text, unescape, writable_folder,
+    holds_word, note_to_change, note_to_write, subject_words, text, unescape, writable_folder,
 };
 use serde_json::Value;
 
+use super::mail_run_inform::{ADDS, MAKES, TRASHES, whole_line_matches};
 use crate::port::inbound::{VaultChange, VaultRefusal, VaultSettings, VaultSource, VaultView};
 use crate::port::outbound::{
     Acted, Connector, ConnectorError, ErasedVaultNotes, NOTE_CHANGED, NOTE_CUT, NoteTaskSource, StoreError,
@@ -24,6 +25,17 @@ const MAX_QUERY_CHARS: usize = 200;
 /// A note and its conflict files are returned together up to this size, so the model can merge them in one turn.
 const MAX_CONFLICT_BYTES: usize = 48_000;
 const EXCERPT: usize = 160;
+/// How many notes the search for a subject's note reads to check whole words.
+const CANDIDATES: usize = 10;
+
+/// Whether a note is in the Vault (see [`VaultService::note_state`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteState {
+    Present,
+    Missing,
+    /// No Vault is in use, or the folder cannot be read: nothing is known about the note.
+    Unreadable,
+}
 
 /// The user's Vault (ADR 0037): which folder is in use, as the user chose it in the client or the configuration
 /// names it, and what the assistant reads from it. A saved choice takes the place of the configured one until the
@@ -106,6 +118,50 @@ impl VaultService {
         }
     }
 
+    /// The whole note with its version, when a Vault is in use and the note is there and short enough to change.
+    pub fn whole(&self, note: &str) -> Option<WholeNote> {
+        let vault = self.in_use()?;
+        self.folder.whole(&vault, note).ok()
+    }
+
+    /// True when a Vault is in use and holds a note at `note`, also one too long to change.
+    pub fn has_note(&self, note: &str) -> bool {
+        self.in_use().is_some_and(|vault| self.folder.read(&vault, note).is_ok())
+    }
+
+    /// The folder the assistant's own notes go in, when a Vault is in use.
+    pub fn writable_folder(&self) -> Option<String> {
+        self.in_use().map(|vault| vault.writable_folder)
+    }
+
+    /// The note that fits a mail's subject best: the newest note whose path or text holds every one of its words as a
+    /// whole word, and when none does, one that holds all but the last, never fewer than three words (ADR 0081).
+    /// None when nothing fits or no Vault is in use. A keyword match, not the match of the related pages (ADR 0072),
+    /// which reads Notebook pages.
+    pub fn matching_note(&self, subject: &str) -> Option<String> {
+        let vault = self.in_use()?;
+        let words = subject_words(subject);
+        (words.len().min(3)..=words.len()).rev().find_map(|n| {
+            // The search matches inside words; the notes it finds are read and checked for whole words.
+            let found = self.folder.search(&vault, &words[..n].join(" "), CANDIDATES).ok()?;
+            found.into_iter().map(|note| note.path).find(|path| {
+                let text = self.folder.read(&vault, path).map(|read| read.text).unwrap_or_default();
+                words[..n].iter().all(|word| holds_word(path, word) || holds_word(&text, word))
+            })
+        })
+    }
+
+    /// Whether the note is there, found by looking for the note and not by listing its folder: a listing fails for a
+    /// folder that is not there yet, stops at 200 entries and skips links. A failure is `Unreadable`, never `Missing`.
+    pub fn note_state(&self, note: &str) -> NoteState {
+        let Some(vault) = self.in_use() else { return NoteState::Unreadable };
+        match self.folder.exists(&vault, note) {
+            Ok(true) => NoteState::Present,
+            Ok(false) => NoteState::Missing,
+            Err(_) => NoteState::Unreadable,
+        }
+    }
+
     /// Erase Everything with the Vault notes (ADR 0041): deletes each note the `write` Disclosures say the assistant
     /// wrote, while its text is still what it wrote. A note the user changed, or one that cannot be removed, stays.
     /// Runs before the Disclosures are erased: they are the only record of which notes the assistant wrote.
@@ -138,7 +194,88 @@ impl VaultService {
                 }
             }
         }
+        self.erase_informed(&vault, disclosures, &mut erased);
         erased
+    }
+
+    /// The notes a Mail Inbox Run's Inform made (ADR 0081): every text Inform added to them is taken out, also the
+    /// texts of later Informs. A note with nothing else left is deleted, as any note the assistant wrote; one that holds the user's own
+    /// text stays without Inform's. A note Inform only added to is the user's and is not touched.
+    fn erase_informed(&self, vault: &Vault, disclosures: &[Disclosure], erased: &mut ErasedVaultNotes) {
+        // Note -> (made by Inform, the texts Inform put in it).
+        let mut informed: Vec<(String, bool, Vec<String>)> = Vec::new();
+        // Only Inform's own button acts count: they are the Vault Disclosures without a Session. A call the model made
+        // keeps its raw arguments, which can hold any fields, and must never decide what is cut or deleted.
+        let own = |d: &&Disclosure| d.connector == NAME && d.session_id.is_none();
+        for d in disclosures.iter().filter(own).filter(|d| matches!(d.tool.as_str(), "write" | "edit")) {
+            let Ok(shown) = serde_json::from_str::<Value>(&d.arguments) else { continue };
+            let made = shown["does"] == MAKES;
+            if !made && shown["does"] != ADDS {
+                continue;
+            }
+            let (Some(note), Some(text)) = (shown["note"].as_str(), shown["text"].as_str()) else { continue };
+            // A made note is named by where the Vault put it; an entry without that is not trusted to name a note.
+            let note = if made {
+                let Some(destination) = d.destination.clone() else { continue };
+                destination
+            } else {
+                note.to_string()
+            };
+            match informed.iter_mut().find(|(n, _, _)| *n == note) {
+                Some((_, was_made, texts)) => {
+                    *was_made |= made;
+                    texts.push(text.to_string());
+                }
+                None => informed.push((note, made, vec![text.to_string()])),
+            }
+        }
+        // The copy Undo all left in `.trash` of a note Inform made holds the same text: it goes too.
+        for d in disclosures.iter().filter(own).filter(|d| d.tool == "trash") {
+            let Ok(shown) = serde_json::from_str::<Value>(&d.arguments) else { continue };
+            let (TRASHES, Some(text), Some(copy)) =
+                (shown["does"].as_str().unwrap_or(""), shown["text"].as_str(), &d.destination)
+            else {
+                continue;
+            };
+            match self.folder.erase_written(vault, copy, &format!("{text}\n")) {
+                Ok(WrittenNote::Erased) => erased.erased += 1,
+                Ok(WrittenNote::Gone) => {}
+                Ok(WrittenNote::Changed) | Err(_) => erased.kept += 1,
+            }
+        }
+        for (note, _, texts) in informed.into_iter().filter(|(_, made, _)| *made) {
+            if !matches!(self.folder.exists(vault, &note), Ok(true)) {
+                continue;
+            }
+            let Ok(read) = self.folder.read(vault, &note) else {
+                erased.kept += 1;
+                continue;
+            };
+            let (Some(version), false) = (read.version, read.truncated) else {
+                erased.kept += 1;
+                continue;
+            };
+            let read_text = read.text.clone();
+            let mut left = read.text;
+            let mut missed = false;
+            for text in &texts {
+                match without(&left, text) {
+                    Some(rest) => left = rest,
+                    None => missed = true,
+                }
+            }
+            let done = if left.trim().is_empty() {
+                // Nothing but Inform's text was in it: deleted, as any note the assistant wrote (ADR 0041).
+                matches!(self.folder.erase_written(vault, &note, &read_text), Ok(WrittenNote::Erased))
+            } else {
+                self.folder.replace(vault, &note, &version, &left).is_ok()
+            };
+            if done && !missed {
+                erased.erased += 1;
+            } else {
+                erased.kept += 1;
+            }
+        }
     }
 
     fn choice(&self) -> Result<(Option<VaultChoice>, VaultSource), StoreError> {
@@ -622,4 +759,22 @@ fn file_name_holds(path: &str, title: &str) -> bool {
         && stem.match_indices(&title).any(|(at, found)| {
             !word(stem[..at].chars().next_back()) && !word(stem[at + found.len()..].chars().next())
         })
+}
+
+/// The note without `text` and the line breaks that set it apart, when the text is on whole lines of the note exactly
+/// once: it starts a line and ends at a line break or at the end. A user's line that holds the text stays whole.
+fn without(note: &str, text: &str) -> Option<String> {
+    let [start] = whole_line_matches(note, text)[..] else { return None };
+    let end = start + text.len();
+    // One line break goes with the text, so the user's lines on both sides stay apart. shortcut: the blank line Inform
+    // put before its text is taken out only when it is there; a note the user reshaped keeps what it has.
+    let after = usize::from(note[end..].starts_with('\n'));
+    let (from, to) = if start == 0 && note[end..].starts_with("\n\n") {
+        (0, end + 2)
+    } else if start > 0 && note[..start].ends_with("\n\n") {
+        (start - 1, end + after)
+    } else {
+        (start, end + after)
+    };
+    Some(format!("{}{}", &note[..from], &note[to..]))
 }

@@ -2209,7 +2209,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 45);
+        assert_eq!(versions, 46);
     }
 
     #[test]
@@ -2227,8 +2227,8 @@ mod migrations {
         );
         assert!(store.addresses().unwrap().is_empty());
         let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        // V38 to V45.
-        assert_eq!(after, before + 8);
+        // V38 to V46.
+        assert_eq!(after, before + 9);
     }
 
     #[test]
@@ -2314,7 +2314,7 @@ mod migrations {
             ]
         );
         let max: i64 = raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(max, 45);
+        assert_eq!(max, 46);
         let v42: i64 = raw
             .query_row("SELECT count(*) FROM schema_history WHERE version = 42", [], |r| r.get(0))
             .unwrap();
@@ -2633,7 +2633,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 45);
+        assert_eq!(versions, 46);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);
@@ -3102,6 +3102,30 @@ mod mail_inbox_runs {
         assert!(reopened.mails().unwrap()[0].waiting_for);
         reopened.remove_act("m1", a).unwrap();
         assert_eq!(reopened.acts().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_inform_is_stored_once_for_a_mail_and_forgotten_after_its_undo() {
+        use pa_domain::mail::AppliedInform;
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", run, 1)).unwrap();
+        let inform = AppliedInform {
+            mail_id: "m1".into(),
+            note: "Projects/House.md".into(),
+            written: "\n\nOffer accepted.\n".into(),
+            created: true,
+            applied_at: at(2),
+        };
+        store.add_inform(&inform).unwrap();
+        assert!(store.add_inform(&inform).is_err(), "one Inform for each mail");
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+
+        assert_eq!(reopened.informs().unwrap(), [inform]);
+        reopened.remove_inform("m1").unwrap();
+        assert!(reopened.informs().unwrap().is_empty());
     }
 
     #[test]

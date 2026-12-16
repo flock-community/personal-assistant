@@ -284,7 +284,7 @@ export function MailActsPanel({
 }
 
 /** The question before the mailbox changes, as the chat's Approval card asks it: what is sent, in full. */
-function ActApproval({
+export function ActApproval({
   ref,
   outcome,
   sending,
@@ -308,7 +308,7 @@ function ActApproval({
       </p>
       <p className="m-0 mb-3 text-sm text-muted">{toolKindExplanation({ connector: outcome.connector, kind: "OUTWARD_ACT" })}</p>
       <p className="hud-label m-0 mb-1 text-warn">Exactly what is sent</p>
-      <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn mb-3">
+      <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn code-wrap mb-3">
         {formatArguments(outcome.arguments)}
       </pre>
       {outcome.tool === "report_spam" && (

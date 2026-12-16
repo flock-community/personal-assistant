@@ -91,6 +91,12 @@ export interface Store {
   mailRunTasks?: Map<string, string[]>;
   /** The drafts Apply saved for a Reply: whether it made the draft, and the text. */
   mailRunDrafts?: Map<string, { created: boolean; body: string }>;
+  /** The notes of the fake Vault (ADR 0081), by path, made on first use; a dev route resets them. */
+  vaultNotes?: Map<string, string>;
+  /** No Vault is in use: the undo of Inform answers 424. */
+  vaultOff?: boolean;
+  /** The Inform each mail got: the note and the exact text put into it, and whether Inform made the note. */
+  mailRunInforms?: Map<string, { note: string; written: string; created: boolean }>;
   approvals: Map<string, StoredApproval>;
   standing: StandingApproval[];
   disclosures: Disclosure[];
@@ -537,7 +543,7 @@ function heldBy(store: Store, relationId: string): ErasableFact[] | undefined {
 
 type RelationResult<T> =
   | { status: 200; body: T }
-  | { status: 400 | 404 | 409; body: Problem };
+  | { status: 400 | 404 | 409 | 424; body: Problem };
 
 export function relationFacts(
   store: Store,
@@ -1103,6 +1109,16 @@ const MAILBOX: (Omit<MailMessage, "inInbox" | "archived" | "inSpam"> & { labels:
     labels: ["INBOX"],
   },
   {
+    id: "m6",
+    from: "Harm Bos <harm@example.com>",
+    to: "me@example.com",
+    subject: "Inspection report for Kerkstraat 3",
+    date: "Fri, 06 Nov 2026 10:00:00 +0100",
+    body: "Hi,\n\nThe inspection of Kerkstraat 3 found no damp. The roof needs work in five years.\n\nHarm",
+    truncated: false,
+    labels: ["INBOX", "Houses"],
+  },
+  {
     id: "m5",
     from: "Prize Desk <win@example.net>",
     to: "me@example.com",
@@ -1289,7 +1305,7 @@ export function runMailInbox(store: Store): { status: 200; body: MailRunReport }
     due?: string,
     link?: string,
     draft?: string,
-  ): MailProposal => ({ act, reason, title, due, link, draft });
+  ): MailProposal => ({ act, reason, title, due, link, draft, note: undefined, text: undefined });
   const canned: { id: string; state: MailRunRow["state"]; proposals: MailProposal[] }[] = [
     { id: "m4", state: "PROPOSED", proposals: [proposal("ARCHIVE", "")] },
     { id: "m3", state: "INSTRUCTING", proposals: [] },
@@ -1311,9 +1327,22 @@ export function runMailInbox(store: Store): { status: 200; body: MailRunReport }
         proposal("UNSUBSCRIBE", "", undefined, undefined, "https://lists.example.org/unsubscribe?u=42"),
       ],
     },
+    {
+      id: "m6",
+      state: "PROPOSED",
+      proposals: [
+        {
+          ...proposal("INFORM", "The report is final; it belongs with the notes on the flat."),
+          note: "Projects/Kerkstraat.md",
+          text: "### 2026-11-06 Inspection report for Kerkstraat 3\n\nHarm confirms the inspection of Kerkstraat 3. No damp; the roof needs work in five years.",
+        },
+        proposal("ARCHIVE", ""),
+      ],
+    },
   ];
   store.mailRunTasks = new Map();
   store.mailRunDrafts = new Map();
+  store.mailRunInforms = new Map();
   const rows: MailRunRow[] = canned.flatMap(({ id, state, proposals }) => {
     const mail = mailMessage(id, store);
     if (!mail?.inInbox) return [];
@@ -1331,6 +1360,7 @@ export function runMailInbox(store: Store): { status: 200; body: MailRunReport }
         spam: id === "m4",
         failure: undefined,
         closed: undefined,
+        informNote: undefined,
       },
     ];
   });
@@ -1381,11 +1411,11 @@ export function applyMailRunRow(
   store: Store,
   id: string,
   allTasks: { act: string; title: string; due?: string }[],
-): { status: 200; body: MailRunReport } | { status: 400 | 404 | 409; body: Problem } {
+): { status: 200; body: MailRunReport } | { status: 400 | 404 | 409 | 424; body: Problem } {
   let tasks = allTasks;
   const row = store.mailRun?.rows.find((r) => r.mailId === id);
   if (!store.mailRun || !row) return { status: 404, body: problem("mail-run-not-found") };
-  if (row.state !== "PROPOSED" || row.applied.length > 0 || (row.closed && row.closed !== "ARCHIVED"))
+  if (row.state !== "PROPOSED" || row.applied.some((act) => act !== "INFORM") || (row.closed && row.closed !== "ARCHIVED" && row.closed !== "APPLIED"))
     return { status: 409, body: problem("mail-run-apply-refused") };
   if (tasks.length === 0 || tasks.some((t) => (!t.title.trim() && t.act !== "REPLY") || !["TASK", "WAITING_FOR", "REPLY"].includes(t.act)))
     return { status: 400, body: problem("invalid-fields") };
@@ -1408,7 +1438,11 @@ export function applyMailRunRow(
     made.push((created?.body as { taskId: string }).taskId);
   }
   store.mailRunTasks?.set(id, made);
-  row.applied = [...(reply ? (["REPLY"] as const) : []), ...tasks.map((t) => t.act as MailProposal["act"])];
+  row.applied = [
+    ...(reply ? (["REPLY"] as const) : []),
+    ...tasks.map((t) => t.act as MailProposal["act"]),
+    ...row.applied,
+  ];
   if (!row.closed) row.closed = "APPLIED";
   store.mailRun.open = store.mailRun.rows.filter((r) => !r.closed).length;
   return { status: 200, body: mailRunView(store)! };
@@ -1427,10 +1461,116 @@ export function undoMailRunRow(store: Store, id: string): { status: 200; body: M
     store.mailAssist.set(id, rest as MailAssist);
   }
   store.mailRunDrafts?.delete(id);
-  row.applied = [];
-  if (row.closed === "APPLIED") row.closed = undefined;
+  row.applied = row.applied.filter((act) => act === "INFORM");
+  if (row.closed === "APPLIED" && row.applied.length === 0) row.closed = undefined;
   store.mailRun.open = store.mailRun.rows.filter((r) => !r.closed).length;
   return { status: 200, body: mailRunView(store)! };
+}
+
+/** The notes of the fake Vault: one the run's Inform matches. */
+export function vaultNotes(store: Store): Map<string, string> {
+  store.vaultNotes ??= new Map([["Projects/Kerkstraat.md", "# Kerkstraat\n\nThe flat we look at.\n"]]);
+  return store.vaultNotes;
+}
+
+/** The note name as the backend writes it: with `.md`. */
+const notePath = (note: string) => (/\.md$/i.test(note.trim()) ? note.trim() : `${note.trim()}.md`);
+
+function vaultDisclosure(store: Store, tool: string, args: unknown) {
+  store.disclosures.unshift({
+    disclosureId: `d-${store.nextApprovalSeq++}`,
+    sessionId: undefined,
+    replyId: undefined,
+    connector: "vault",
+    tool,
+    arguments: JSON.stringify(args),
+    destination: undefined,
+    approvalId: `bt-${store.nextApprovalSeq++}`,
+    choice: "ONCE",
+    disclosedAt: new Date().toISOString(),
+  });
+}
+
+type InformResult = { status: 200; body: MailActOutcome } | { status: 400 | 404 | 409 | 424; body: Problem };
+
+/**
+ * Inform (ADR 0081), decided again on every request as the backend does: Once and Deny only, nothing is written before
+ * Once, the text is added at the end of the note (tool edit) or makes the note (tool write).
+ */
+export function informMailRunRow(
+  store: Store,
+  id: string,
+  request: { note: string; text: string; choice?: ApprovalChoice },
+): InformResult {
+  const row = store.mailRun?.rows.find((r) => r.mailId === id);
+  if (!store.mailRun || !row) return { status: 404, body: problem("mail-run-not-found") };
+  if (!row.proposals.some((p) => p.act === "INFORM")) return { status: 409, body: problem("mail-inform-refused") };
+  if (row.state !== "PROPOSED" || row.spam || (row.closed && row.closed !== "APPLIED") || row.applied.includes("INFORM"))
+    return { status: 409, body: problem("mail-inform-refused") };
+  const text = request.text.trim();
+  const path = notePath(request.note);
+  if (!text || text.length > 4000 || !request.note.trim() || path.split("/").some((part) => part.startsWith(".")))
+    return { status: 400, body: problem("invalid-fields") };
+  const notes = vaultNotes(store);
+  const exists = notes.has(path);
+  // The text is in the note already, for example after Undo left it there: it is not added twice.
+  if (notes.get(path)?.includes(text)) return { status: 409, body: problem("mail-inform-refused") };
+  const does = exists ? "Adds the text to the end of the note" : "Makes the note with the text";
+  const shown = { connector: "vault", tool: exists ? "edit" : "write", arguments: JSON.stringify({ does, note: path, text }), offered: ["ONCE", "DENY"] as ApprovalChoice[], alwaysWithheld: undefined };
+  if (request.choice === undefined) return { status: 200, body: { ...shown, status: "APPROVAL_NEEDED" } };
+  if (!shown.offered.includes(request.choice)) return { status: 400, body: problem("approval-choice-not-offered") };
+  if (request.choice === "DENY") return { status: 200, body: { ...shown, status: "DENIED" } };
+  // The text goes after the note's last line and ends with a line break, as the backend's edit does.
+  const current = notes.get(path) ?? "";
+  const body = current.replace(/\s+$/, "");
+  const lineEnd = current.slice(body.length).startsWith("\n");
+  const written = !exists ? `${text}\n` : lineEnd ? `\n${text}\n` : `\n\n${text}\n`;
+  const at = body.length + (lineEnd ? 1 : 0);
+  notes.set(path, exists ? current.slice(0, at) + written + current.slice(at) : written);
+  store.mailRunInforms ??= new Map();
+  store.mailRunInforms.set(id, { note: path, written, created: !exists });
+  vaultDisclosure(store, shown.tool, { path, text });
+  row.applied = [...row.applied, "INFORM"];
+  row.informNote = path;
+  if (!row.closed) row.closed = "APPLIED";
+  store.mailRun.open = store.mailRun.rows.filter((r) => !r.closed).length;
+  return { status: 200, body: { ...shown, status: "DONE" } };
+}
+
+/** Takes the text Inform wrote out of the note: a note Inform made and nobody changed goes to the trash (tool trash). */
+export function undoInformMailRunRow(store: Store, id: string, choice?: ApprovalChoice): InformResult {
+  const row = store.mailRun?.rows.find((r) => r.mailId === id);
+  const inform = store.mailRunInforms?.get(id);
+  if (!store.mailRun || !row || !inform) return { status: 404, body: problem("mail-run-not-found") };
+  const notes = vaultNotes(store);
+  const current = notes.get(inform.note);
+  const trash = inform.created && current === inform.written;
+  const gone = current === undefined;
+  const stays = gone || (!trash && current.split(inform.written).length !== 2);
+  const does = trash
+    ? "Moves the note to .trash"
+    : gone
+      ? "The note is no longer there. If you moved it, the text is still in it"
+      : stays
+        ? "The text stays in the note"
+        : "Removes the text from the note";
+  const shown = { connector: "vault", tool: trash ? "trash" : "edit", arguments: JSON.stringify({ does, note: inform.note, text: inform.written.trim() }), offered: ["ONCE", "DENY"] as ApprovalChoice[], alwaysWithheld: undefined };
+  if (store.vaultOff) return { status: 424, body: problem("mail-unavailable") };
+  if (!stays) {
+    if (choice === undefined) return { status: 200, body: { ...shown, status: "APPROVAL_NEEDED" } };
+    if (!shown.offered.includes(choice)) return { status: 400, body: problem("approval-choice-not-offered") };
+    if (choice === "DENY") return { status: 200, body: { ...shown, status: "DENIED" } };
+    if (trash) notes.delete(inform.note);
+    else notes.set(inform.note, current.replace(inform.written, ""));
+    vaultDisclosure(store, shown.tool, { path: inform.note });
+  }
+  // A note that is gone, or text that cannot be taken out, drops the record without a call.
+  store.mailRunInforms!.delete(id);
+  row.applied = row.applied.filter((act) => act !== "INFORM");
+  row.informNote = undefined;
+  if (row.closed === "APPLIED" && row.applied.length === 0) row.closed = undefined;
+  store.mailRun.open = store.mailRun.rows.filter((r) => !r.closed).length;
+  return { status: 200, body: { ...shown, status: stays ? "STAYS" : "DONE" } };
 }
 
 /** How long the fake model takes for a summary, a verdict or a reply, so the client's waiting states show. */
@@ -1478,8 +1618,8 @@ export function proposeMailAct(
   return assisted(store, id, (mail, stored) => {
     const proposal: MailProposal = stored.proposal ??
       (mail.id === "m2"
-        ? { act: "ARCHIVE", reason: "An appointment confirmation that asks nothing of you.", title: undefined, due: undefined, link: undefined, draft: undefined }
-        : { act: "REPLY", reason: "The sender asks you a question.", title: undefined, due: undefined, link: undefined, draft: undefined });
+        ? { act: "ARCHIVE", reason: "An appointment confirmation that asks nothing of you.", title: undefined, due: undefined, link: undefined, draft: undefined, note: undefined, text: undefined }
+        : { act: "REPLY", reason: "The sender asks you a question.", title: undefined, due: undefined, link: undefined, draft: undefined, note: undefined, text: undefined });
     store.mailAssist.set(id, { ...stored, proposal });
     return proposal;
   });
@@ -1776,7 +1916,7 @@ export function modelHealth(store: Store): ModelHealth {
 
 type RetryResult =
   | { status: 200; body: SendMessagesReceipt }
-  | { status: 400 | 404 | 409; body: Problem };
+  | { status: 400 | 404 | 409 | 424; body: Problem };
 
 /** The user asks for a failed reply again (ADR 0052): only the Messages still unanswered are answered. */
 export function retryReply(
@@ -2154,6 +2294,41 @@ export function fakeBackend(): Plugin {
           sendJson(res, 200, {});
           return;
         }
+        if (method === "GET" && url === "/__dev/backend/vault-notes") {
+          sendJson(res, 200, Object.fromEntries(vaultNotes(store)));
+          return;
+        }
+        // The user typing in the note, as Obsidian would.
+        if (method === "POST" && url === "/__dev/backend/vault-notes-append") {
+          void readBody(req).then((body) => {
+            const notes = vaultNotes(store);
+            notes.set("Projects/Kerkstraat.md", (notes.get("Projects/Kerkstraat.md") ?? "") + body);
+            sendJson(res, 200, {});
+          });
+          return;
+        }
+        // The user rewriting the note, as Obsidian would.
+        if (method === "POST" && url === "/__dev/backend/vault-notes-set") {
+          void readBody(req).then((body) => {
+            vaultNotes(store).set("Projects/Kerkstraat.md", body);
+            sendJson(res, 200, {});
+          });
+          return;
+        }
+        // The note moved away in Obsidian.
+        if (method === "POST" && url === "/__dev/backend/vault-notes-remove") {
+          vaultNotes(store).delete("Projects/Kerkstraat.md");
+          sendJson(res, 200, {});
+          return;
+        }
+        // No Vault in use, or a Vault again: the body is "off" or "on".
+        if (method === "POST" && url === "/__dev/backend/vault-off") {
+          void readBody(req).then((body) => {
+            store.vaultOff = body === "off";
+            sendJson(res, 200, {});
+          });
+          return;
+        }
         if (method === "POST" && url === "/__dev/backend/mail-run-hold") {
           store.mailRunHold = true;
           sendJson(res, 200, {});
@@ -2172,6 +2347,9 @@ export function fakeBackend(): Plugin {
           store.inbox.clear();
           store.spam.clear();
           store.mailRun = undefined;
+          store.mailRunInforms = undefined;
+          store.vaultNotes = undefined;
+          store.vaultOff = undefined;
           store.mailRunPending = false;
           store.mailAssist.clear();
           store.approvals.clear();
@@ -2436,7 +2614,7 @@ export function fakeBackend(): Plugin {
           /^\/mail\/([^/?]+)\/(assist|summary|verdict|proposal|archive|unarchive|spam|unspam|draft|draft\/revision|discuss|related-pages)$/.exec(
             url,
           );
-        const mailRunMatch = /^\/mail\/runs(?:\/latest|\/mails\/([^/?]+)\/(close|apply|undo))?$/.exec(url);
+        const mailRunMatch = /^\/mail\/runs(?:\/latest|\/mails\/([^/?]+)\/(close|apply|undo|inform|inform\/undo))?$/.exec(url);
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
         const isFactsRoute = url === "/facts/find" || url === "/facts/erase";
         const isEraseEverythingRoute = url === "/personal-data/erase";
@@ -2664,6 +2842,14 @@ export function fakeBackend(): Plugin {
               answer({ ...view(), status: 202 });
             }
           } else if (method === "GET" && url === "/mail/runs/latest") answer(view());
+          else if (method === "POST" && mailRunMatch[1] !== undefined && mailRunMatch[2] === "inform")
+            void readBody(req).then((body) =>
+              answer(informMailRunRow(store, decodeURIComponent(mailRunMatch[1]!), JSON.parse(body) as { note: string; text: string; choice?: ApprovalChoice })),
+            );
+          else if (method === "POST" && mailRunMatch[1] !== undefined && mailRunMatch[2] === "inform/undo")
+            void readBody(req).then((body) =>
+              answer(undoInformMailRunRow(store, decodeURIComponent(mailRunMatch[1]!), (JSON.parse(body) as { choice?: ApprovalChoice }).choice)),
+            );
           else if (method === "POST" && mailRunMatch[1] !== undefined && mailRunMatch[2] === "undo")
             answer(undoMailRunRow(store, decodeURIComponent(mailRunMatch[1])));
           else if (method === "POST" && mailRunMatch[1] !== undefined && mailRunMatch[2] === "apply")

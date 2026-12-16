@@ -57,6 +57,8 @@ pub mod get_mail_run_client;
 pub mod close_mail_run_row_client;
 pub mod apply_mail_run_row_client;
 pub mod undo_mail_run_row_client;
+pub mod inform_mail_run_row_client;
+pub mod undo_inform_mail_run_row_client;
 pub mod discuss_mail_client;
 pub mod get_vault_client;
 pub mod choose_vault_client;
@@ -167,6 +169,7 @@ use super::model::mail_act_outcome::MailActOutcome;
 use super::model::mail_run_report::MailRunReport;
 use super::model::mail_run_close_request::MailRunCloseRequest;
 use super::model::mail_run_apply_request::MailRunApplyRequest;
+use super::model::mail_run_inform_request::MailRunInformRequest;
 use super::model::vault_setting::VaultSetting;
 use super::model::vault_choice::VaultChoice;
 use super::model::sync_view::SyncView;
@@ -325,6 +328,10 @@ use super::endpoint::apply_mail_run_row;
 use apply_mail_run_row_client::ApplyMailRunRowClient;
 use super::endpoint::undo_mail_run_row;
 use undo_mail_run_row_client::UndoMailRunRowClient;
+use super::endpoint::inform_mail_run_row;
+use inform_mail_run_row_client::InformMailRunRowClient;
+use super::endpoint::undo_inform_mail_run_row;
+use undo_inform_mail_run_row_client::UndoInformMailRunRowClient;
 use super::endpoint::discuss_mail;
 use discuss_mail_client::DiscussMailClient;
 use super::endpoint::get_vault;
@@ -802,6 +809,18 @@ impl<S: Serialization, T: Transportation> undo_mail_run_row::UndoMailRunRow::Cal
     async fn undo_mail_run_row(&self, id: String) -> Result<undo_mail_run_row::Response, WirespecError> {
         UndoMailRunRowClient { serialization: &self.serialization, transportation: &self.transportation }
             .undo_mail_run_row(id).await
+    }
+}
+impl<S: Serialization, T: Transportation> inform_mail_run_row::InformMailRunRow::Call for Client<S, T> {
+    async fn inform_mail_run_row(&self, id: String, body: MailRunInformRequest) -> Result<inform_mail_run_row::Response, WirespecError> {
+        InformMailRunRowClient { serialization: &self.serialization, transportation: &self.transportation }
+            .inform_mail_run_row(id, body).await
+    }
+}
+impl<S: Serialization, T: Transportation> undo_inform_mail_run_row::UndoInformMailRunRow::Call for Client<S, T> {
+    async fn undo_inform_mail_run_row(&self, id: String, body: MailActAnswer) -> Result<undo_inform_mail_run_row::Response, WirespecError> {
+        UndoInformMailRunRowClient { serialization: &self.serialization, transportation: &self.transportation }
+            .undo_inform_mail_run_row(id, body).await
     }
 }
 impl<S: Serialization, T: Transportation> discuss_mail::DiscussMail::Call for Client<S, T> {

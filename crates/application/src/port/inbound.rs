@@ -1114,6 +1114,35 @@ pub enum MailActOutcome {
     Unavailable,
     /// Not spam for a mail that is not in Spam. Nothing was asked, stored or sent (ADR 0078).
     NotInSpam,
+    /// Only for Inform: the mail is in no run.
+    NotInRun,
+    /// Only for Inform: the row, the verdict or the note does not allow it, or the note changed. Nothing was sent.
+    NotAllowed,
+    /// Only for Inform: the note or the text is not usable. Nothing was sent.
+    Invalid,
+    /// Only for the undo of Inform: the text cannot be removed (changed, removed, or the note is over 24 kB). The
+    /// record is dropped and nothing was sent; the request shows the note the text stays in.
+    TextStays(MailActRequest),
+}
+
+/// Inform of the Mail Inbox Run Report and its undo (ADR 0081): text added to a Vault note, and taken out again. Each
+/// is a button act of the Vault with its own Approval, Once only. No pending Approval is stored: a request with a
+/// choice is the user's answer, and the backend decides again what it offers.
+#[async_trait]
+pub trait MailInforms: Send + Sync {
+    /// Adds `text` at the end of the note `note`, or makes the note when it does not exist, after the user chose Once.
+    async fn inform(
+        &self,
+        mail_id: &str,
+        note: &str,
+        text: &str,
+        choice: Option<ApprovalChoice>,
+    ) -> Result<MailActOutcome, StoreError>;
+
+    /// Takes the text Inform wrote out of the note again: moves a note Inform made to `.trash/` while its text is
+    /// unchanged, else removes the text from the note.
+    async fn undo(&self, mail_id: &str, choice: Option<ApprovalChoice>)
+    -> Result<MailActOutcome, StoreError>;
 }
 
 /// Archive and Move to inbox in the Mail tab (ADR 0066). No pending Approval is stored: each request decides again
@@ -1149,6 +1178,8 @@ pub struct InboxRow {
     /// Why a `NoVerdict` row has none, when a failure is stored.
     pub failure: Option<MailFailureCause>,
     pub closed_as: Option<InboxRowClosed>,
+    /// The note Inform added its text to, while Inform is applied (ADR 0081).
+    pub inform_note: Option<String>,
 }
 
 /// The Mail Inbox Run Report (ADR 0074): the latest run, and its rows with the open rows of earlier runs, oldest

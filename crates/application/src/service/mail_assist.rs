@@ -135,6 +135,8 @@ pub(crate) fn parse_proposal(body: &str) -> Option<MailProposal> {
         due: stored.get("due").and_then(Value::as_str).and_then(|day| day.parse().ok()),
         link: None,
         draft: stored.get("draft").and_then(Value::as_str).map(str::to_string),
+        note: None,
+        text: None,
     })
 }
 

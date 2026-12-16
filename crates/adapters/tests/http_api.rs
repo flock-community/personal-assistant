@@ -1968,8 +1968,8 @@ async fn the_mail_inbox_run_is_run_read_as_a_report_and_closed_row_by_row() {
         json!({
             "mailId": "m2", "runId": 1, "from": "Anna <anna@example.com>", "subject": "Viewing",
             "date": "Tue, 22 Sep 2026 09:00:00 +0200", "found": true, "state": "PROPOSED",
-            "proposals": [{ "act": "KEEP", "reason": "ok", "title": null, "due": null, "link": null, "draft": null }], "applied": [],
-            "spam": false, "failure": null, "closed": null
+            "proposals": [{ "act": "KEEP", "reason": "ok", "title": null, "due": null, "link": null, "draft": null, "note": null, "text": null }], "applied": [],
+            "spam": false, "failure": null, "closed": null, "informNote": null
         })
     );
     let (status, again) = api.call("GET", "/mail/runs/latest", None).await;
@@ -2252,7 +2252,7 @@ async fn archive_offers_no_always_for_a_mail_without_a_verdict_refuses_it_and_an
         refusing.call("POST", "/mail/m1/unarchive", Some(json!({ "choice": "ONCE" }))).await;
     assert_eq!(
         (status, problem["code"].clone(), problem["description"].clone()),
-        (409, json!("mail-act-refused"), json!("Gmail refused the change. Nothing was changed"))
+        (409, json!("mail-act-refused"), json!("The change was refused. Nothing was changed"))
     );
     assert_eq!(refusing.call("GET", "/disclosures", None).await.1.as_array().unwrap().len(), 1);
 }
@@ -2317,7 +2317,7 @@ async fn the_proposal_route_asks_once_and_the_stored_proposal_comes_with_the_ass
         (status, proposal.clone()),
         (
             200,
-            json!({ "act": "KEEP", "reason": "ok", "title": null, "due": null, "link": null, "draft": null })
+            json!({ "act": "KEEP", "reason": "ok", "title": null, "due": null, "link": null, "draft": null, "note": null, "text": null })
         )
     );
     assert_eq!(api.call("GET", "/mail/m1/assist", None).await.1["proposal"], proposal);
@@ -3526,4 +3526,68 @@ async fn a_reply_lists_the_task_its_call_created_as_a_link() {
         session["messages"][1]["links"],
         json!([{ "kind": "TASK", "id": tasks[0]["taskId"], "title": "Report" }])
     );
+}
+
+#[tokio::test]
+async fn the_undo_of_inform_answers_stays_when_the_text_cannot_be_removed_and_424_with_a_vault_word_when_the_vault_is_off()
+ {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    settings.mail_assist.enabled = true;
+    settings.vault = Some(pa_domain::vault::VaultChoice::new("/home/me/vault", None));
+    let fakes = Fakes::new().with_gmail_mails(1);
+    fakes.vault.folder("/home/me/vault");
+    fakes.vault.put("Projects/Plan.md", "# Plan\n\nPapers.\n", "2026-09-20T10:00:00Z");
+    fakes
+        .model
+        .proposal(Ok(pa_domain::mail::MailProposal::new(pa_domain::mail::ProposedAct::Inform, "News.")));
+    let api = api_with(fakes, settings);
+    api.call("POST", "/mail/runs", None).await;
+    while api.call("GET", "/mail/runs/latest", None).await.1["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let inform = json!({ "note": "Projects/Plan.md", "text": "Viewing at 14:00.", "choice": "ONCE" });
+    let (status, done) = api.call("POST", "/mail/runs/mails/m1/inform", Some(inform)).await;
+    assert_eq!((status, done["status"].clone()), (200, json!("DONE")));
+
+    api.fakes.vault.remove_folder("/home/me/vault");
+    let (status, off) =
+        api.call("POST", "/mail/runs/mails/m1/inform/undo", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, off["code"].clone()), (424, json!("mail-unavailable")));
+    assert!(!off["description"].as_str().unwrap().contains("mailbox"), "{off}");
+    api.fakes.vault.folder("/home/me/vault");
+
+    let edited = api.fakes.vault.get("Projects/Plan.md").unwrap().replace("Viewing at 14:00.", "My words.");
+    api.fakes.vault.put("Projects/Plan.md", &edited, "2026-09-26T10:00:00Z");
+    let (status, stays) =
+        api.call("POST", "/mail/runs/mails/m1/inform/undo", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, stays["status"].clone()), (200, json!("STAYS")));
+    let shown: Value = serde_json::from_str(stays["arguments"].as_str().unwrap()).unwrap();
+    assert_eq!(shown["note"], json!("Projects/Plan.md"));
+    assert_eq!(api.fakes.vault.get("Projects/Plan.md").unwrap(), edited);
+}
+
+#[tokio::test]
+async fn inform_on_a_row_whose_proposals_do_not_include_inform_is_refused_with_409_and_writes_nothing() {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    settings.mail_assist.enabled = true;
+    settings.vault = Some(pa_domain::vault::VaultChoice::new("/home/me/vault", None));
+    let fakes = Fakes::new().with_gmail_mails(1);
+    fakes.vault.folder("/home/me/vault");
+    fakes.vault.put("Projects/Plan.md", "# Plan\n\nPapers.\n", "2026-09-20T10:00:00Z");
+    fakes
+        .model
+        .proposal(Ok(pa_domain::mail::MailProposal::new(pa_domain::mail::ProposedAct::Archive, "News.")));
+    let api = api_with(fakes, settings);
+    api.call("POST", "/mail/runs", None).await;
+    while api.call("GET", "/mail/runs/latest", None).await.1["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let inform = json!({ "note": "Projects/Plan.md", "text": "Viewing at 14:00.", "choice": "ONCE" });
+
+    let (status, refused) = api.call("POST", "/mail/runs/mails/m1/inform", Some(inform)).await;
+
+    assert_eq!((status, refused["code"].clone()), (409, json!("mail-inform-refused")));
+    assert_eq!(api.fakes.vault.get("Projects/Plan.md").as_deref(), Some("# Plan\n\nPapers.\n"));
 }

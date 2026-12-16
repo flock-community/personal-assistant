@@ -229,7 +229,7 @@ pub(super) fn proposal_format() -> Value {
             "strict": true,
             "schema": object(&[
                 ("reason", json!({ "type": "string" })),
-                ("act", json!({ "type": "string", "enum": ["archive", "reply", "task", "keep"] })),
+                ("act", json!({ "type": "string", "enum": ["archive", "reply", "task", "keep", "inform"] })),
                 ("title", json!({ "type": "string" })),
                 ("due", json!({ "type": "string" })),
             ]),
@@ -596,6 +596,8 @@ pub(super) fn parse_proposal(content: &str) -> Result<MailProposal, ModelError> 
         due: task.then(|| dto.due.parse().ok()).flatten(),
         link: None,
         draft: None,
+        note: None,
+        text: None,
     })
 }
 
