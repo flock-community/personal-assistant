@@ -103,6 +103,7 @@ export type {MailRunClose} from './MailRunClose';
 export type {MailRunCloseRequest} from './MailRunCloseRequest';
 export type {MailRunApplyTask} from './MailRunApplyTask';
 export type {MailRunApplyRequest} from './MailRunApplyRequest';
+export type {MailRunInformRequest} from './MailRunInformRequest';
 export type {VaultSource} from './VaultSource';
 export type {VaultSetting} from './VaultSetting';
 export type {VaultChoice} from './VaultChoice';

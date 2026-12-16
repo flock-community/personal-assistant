@@ -216,6 +216,23 @@ fn erase_written_deletes_a_note_only_while_it_holds_what_the_assistant_wrote() {
 }
 
 #[test]
+fn erase_written_deletes_a_trash_copy_of_a_note_only_while_it_holds_what_was_written() {
+    let s = setup();
+    s.folder.create(&s.vault, "Journal/Viewings", "Call Anna\n").unwrap();
+    let version = s.folder.read(&s.vault, "Journal/Viewings.md").unwrap().version.unwrap();
+    let copy = s.folder.trash(&s.vault, "Journal/Viewings.md", &version).unwrap();
+    assert_eq!(copy, ".trash/Viewings.md");
+
+    assert_eq!(s.folder.erase_written(&s.vault, &copy, "Other\n").unwrap(), WrittenNote::Changed);
+    assert_eq!(s.folder.erase_written(&s.vault, &copy, "Call Anna\n").unwrap(), WrittenNote::Erased);
+    assert!(!s.vault.root.join(".trash/Viewings.md").exists());
+    assert!(
+        s.folder.erase_written(&s.vault, ".obsidian/workspace.json", "x").is_err(),
+        "other hidden folders stay refused"
+    );
+}
+
+#[test]
 fn erase_written_follows_no_link_and_keeps_a_longer_note() {
     let s = setup();
     fs::create_dir_all(s.vault.root.join("Assistant")).unwrap();

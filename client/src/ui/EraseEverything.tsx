@@ -91,6 +91,7 @@ export function EraseEverything({
             <li>Your settings, the Modes, the Vault and the assistant’s name</li>
             <li>Your own notes, in the Vault and in the Notebook folder</li>
             <li>The notes the assistant wrote in the Vault, unless you tick the box below</li>
+            <li>Text a Mail Inbox Run added to a note that was already there, also if you tick the box</li>
           </ul>
         </div>
       </div>
@@ -103,7 +104,7 @@ export function EraseEverything({
             onChange={(event) => setVaultNotes(event.target.checked)}
             className="mt-1"
           />
-          <span>Also erase the notes the assistant wrote in the Vault. A note changed since it wrote it stays.</span>
+          <span>Also erase the notes the assistant wrote in the Vault. A note changed since it wrote it stays. From a note a Mail Inbox Run made, the text it added is taken out; the note, and the copy Undo all left in .trash, are deleted; the note stays if your own text is in it.</span>
         </label>
         <label htmlFor={fieldId} className="w-full text-sm text-muted">
           Type {ERASE_EVERYTHING_WORD} to confirm.

@@ -9,6 +9,8 @@ export type MailProposal = {
   "due": string | undefined,
   "link": string | undefined,
   "draft": string | undefined,
+  "note": string | undefined,
+  "text": string | undefined,
 }
 export function validateMailProposal(obj: MailProposal): string[] {
   return [] as string[];

@@ -108,8 +108,10 @@ impl MailActs for MailActService {
             // A fresh id for the Disclosure; for a new Always it becomes the grant's id once the act was sent.
             Some(choice) => (ApprovalId::mint(), choice),
         };
-        let sent =
-            self.outbound.send_button_act(CONNECTOR, tool, &request.arguments, approval, choice).await?;
+        let sent = self
+            .outbound
+            .send_button_act(CONNECTOR, tool, &request.arguments, &request.arguments, approval, choice)
+            .await?;
         tracing::debug!(tool, choice = choice.name(), "mail act");
         let outcome = match sent {
             ButtonAct::Sent => {
@@ -121,11 +123,12 @@ impl MailActs for MailActService {
                 };
                 // The act was sent: a row that cannot be marked must not turn it into an error.
                 let followed = self.runs.close(mail_id, closed, self.clock.now()).and_then(|_| {
-                    // The Undo of an Archive or of a report as spam after Apply leaves the row applied: its Tasks
-                    // and the draft of a Reply are still there.
+                    // The Undo of an Archive or of a report as spam after Apply leaves the row applied: its Tasks,
+                    // the draft of a Reply or its Inform are still there.
                     let applied = matches!(act, MailAct::Unarchive | MailAct::UnreportSpam)
                         && (self.runs.acts()?.iter().any(|a| a.mail_id == mail_id)
-                            || self.runs.drafts()?.iter().any(|d| d.mail_id == mail_id));
+                            || self.runs.drafts()?.iter().any(|d| d.mail_id == mail_id)
+                            || self.runs.informs()?.iter().any(|i| i.mail_id == mail_id));
                     applied
                         .then(|| self.runs.close(mail_id, Some(InboxRowClosed::Applied), self.clock.now()))
                         .transpose()

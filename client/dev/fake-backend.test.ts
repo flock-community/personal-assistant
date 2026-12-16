@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { answerCalendars, createCalendarData } from "./fake-calendars";
-import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, mailDrafts, mailAct, runMailInbox, proposeMailAct, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, mailDrafts, mailAct, runMailInbox, informMailRunRow, undoInformMailRunRow, vaultNotes, proposeMailAct, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -363,8 +363,8 @@ describe("the People view's Relations", () => {
 
 describe("mail", () => {
   it("lists the inbox and folders by label, and searches by word", () => {
-    expect(mailList("in:inbox").messages.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"]);
-    expect(mailList('label:"Houses"').messages.map((m) => m.id)).toEqual(["m1"]);
+    expect(mailList("in:inbox").messages.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4", "m6"]);
+    expect(mailList('label:"Houses"').messages.map((m) => m.id)).toEqual(["m1", "m6"]);
     expect(mailList("is:starred").messages.map((m) => m.id)).toEqual(["m3"]);
     expect(mailList("passport").messages.map((m) => m.id)).toEqual(["m2"]);
   });
@@ -440,9 +440,9 @@ describe("mail", () => {
     checkMail(store, "m3");
 
     expect(mailAct(store, "m1", "archive", "DENY").body).toMatchObject({ status: "DENIED" });
-    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"]);
+    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4", "m6"]);
     expect(mailAct(store, "m2", "archive", "ALWAYS").body).toMatchObject({ status: "DONE" });
-    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m3", "m4"]);
+    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m3", "m4", "m6"]);
     expect(mailList("passport", undefined, store).messages.map((m) => m.id)).toEqual(["m2"]);
     expect(mailMessage("m2", store)).toMatchObject({ inInbox: false, archived: true });
     expect(mailMessage("m1", store)).toMatchObject({ inInbox: true, archived: false });
@@ -452,7 +452,7 @@ describe("mail", () => {
     expect(mailAct(store, "m1", "archive").body).toMatchObject({ status: "APPROVAL_NEEDED" });
     expect(mailAct(store, "m2", "unarchive").body).toMatchObject({ status: "APPROVAL_NEEDED", tool: "unarchive_message" });
     expect(mailAct(store, "m2", "unarchive", "ONCE").body).toMatchObject({ status: "DONE" });
-    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m2", "m4"]);
+    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m2", "m4", "m6"]);
     expect(store.disclosures).toHaveLength(3);
     expect(mailAct(store, "nope", "archive").status).toBe(424);
   });
@@ -475,7 +475,7 @@ describe("mail", () => {
     expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).not.toContain("m2");
     expect(mailList("in:spam", undefined, store).messages.map((m) => m.id)).toEqual(["m2", "m5"]);
     expect(store.mailRun?.rows.find((r) => r.mailId === "m2")).toMatchObject({ closed: "SPAM" });
-    expect(store.mailRun?.open).toBe(3);
+    expect(store.mailRun?.open).toBe(4);
 
     expect(mailAct(store, "m2", "unspam").body).toMatchObject({ status: "APPROVAL_NEEDED", tool: "unreport_spam", offered: ["ONCE", "DENY"] });
     expect(mailAct(store, "m2", "unspam", "ONCE").body).toMatchObject({ status: "DONE" });
@@ -506,5 +506,25 @@ describe("mail", () => {
     expect(removeSessionMail(store, sessionId).body).toMatchObject({ mail: { mailId: undefined } });
     expect(discussMail(store, "nope").status).toBe(404);
     expect(removeSessionMail(store, openSession(store, false).sessionId).status).toBe(404);
+  });
+});
+
+describe("Inform in the fake backend", () => {
+  const request = { note: "Projects/Kerkstraat.md", text: "Viewing at 14:00.", choice: "ONCE" as const };
+
+  it("refuses a row whose proposals do not include Inform, and text the note already holds, as the real backend does", () => {
+    const store = createStore();
+    runMailInbox(store);
+    // m2 is a clean row whose proposals are Waiting-for, Task and Archive.
+    expect(informMailRunRow(store, "m2", request)).toMatchObject({ status: 409, body: { code: "mail-inform-refused" } });
+
+    expect(informMailRunRow(store, "m6", request).body).toMatchObject({ status: "DONE" });
+    const notes = vaultNotes(store);
+    const held = notes.get("Projects/Kerkstraat.md")!;
+    notes.set("Projects/Kerkstraat.md", `${held}${held}`); // the text twice: Undo cannot take it out
+    expect(undoInformMailRunRow(store, "m6", "ONCE").body).toMatchObject({ status: "STAYS" });
+
+    expect(informMailRunRow(store, "m6", request)).toMatchObject({ status: 409, body: { code: "mail-inform-refused" } });
+    expect(notes.get("Projects/Kerkstraat.md")).toBe(`${held}${held}`);
   });
 });

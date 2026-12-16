@@ -8,11 +8,12 @@ use chrono_tz::Tz;
 use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
-    AuthResult, ContextSource, InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin,
-    MailAssistEntry, MailAssistKind, MailProposal, MailRunOutcome, ProposedAct, RunContext, add_working_days,
-    mail_run_summary_prompt, sender_name, task_title,
+    AppliedInform, AuthResult, ContextSource, InboxRowClosed, InboxRowState, InboxRun, InboxRunMail,
+    InboxRunOrigin, MailAssistEntry, MailAssistKind, MailProposal, MailRunOutcome, ProposedAct, RunContext,
+    add_working_days, mail_run_summary_prompt, sender_name, task_title,
 };
 use pa_domain::model::ApprovalId;
+use pa_domain::vault::note_name;
 use serde_json::json;
 use tokio::sync::watch;
 
@@ -165,6 +166,9 @@ pub struct MailInboxRunService {
     /// The texts of the rows last shown or taken, so a report read while a run goes lists its rows without a Gmail
     /// read. Memory only: no mail text is stored in the database.
     texts: Mutex<HashMap<String, Texts>>,
+    /// The note each Inform proposal found for its mail, so a report does not search the Vault again and the proposed
+    /// note stays the same while the row is open (ADR 0081).
+    inform_notes: Mutex<HashMap<String, String>>,
 }
 
 impl MailInboxRunService {
@@ -201,6 +205,7 @@ impl MailInboxRunService {
             stopping: Arc::new(AtomicBool::new(false)),
             scheduled: Mutex::new(None),
             texts: Mutex::new(HashMap::new()),
+            inform_notes: Mutex::new(HashMap::new()),
         })
     }
 
@@ -213,6 +218,7 @@ impl MailInboxRunService {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         self.texts.lock().unwrap().clear();
+        self.inform_notes.lock().unwrap().clear();
         RunHold { _running: Running(self.running.clone()), stopping: self.stopping.clone() }
     }
 
@@ -598,13 +604,53 @@ impl MailInboxRunService {
         let arguments = json!({ "message_id": mail_id }).to_string();
         match self
             .outbound
-            .send_button_act("gmail", LABEL_TOOL, &arguments, standing.id, ApprovalChoice::Always)
+            .send_button_act("gmail", LABEL_TOOL, &arguments, &arguments, standing.id, ApprovalChoice::Always)
             .await
         {
             Ok(ButtonAct::Sent) => {}
             Ok(other) => tracing::warn!(result = ?other, "the label was not put on a mail of the run"),
             Err(error) => tracing::warn!(error = kind(&error), "the label could not be put on a mail"),
         }
+    }
+
+    /// Inform is still to be done for the row: it is open or applied. The caller has checked that no Inform is recorded.
+    fn inform_open(mail: &InboxRunMail) -> bool {
+        matches!(mail.closed_as, None | Some(InboxRowClosed::Applied))
+    }
+
+    /// The Inform of a mail (ADR 0081): its stored summary as text for a Vault note, the note the subject matches or
+    /// else a new one in the writable folder named by day and subject. None without a Vault in use or a stored summary.
+    fn inform_of(
+        &self,
+        mail: &InboxRunMail,
+        subject: &str,
+        today: NaiveDate,
+    ) -> Result<Option<MailProposal>, StoreError> {
+        let Some(folder) = self.vault.writable_folder() else { return Ok(None) };
+        let Some(summary) = self.assist_store.find(&mail.mail_id, MailAssistKind::Summary)? else {
+            return Ok(None);
+        };
+        // The day of the run that took the mail, so the note is the same on every report built later.
+        let day =
+            self.store.runs()?.iter().find(|run| run.id == mail.run_id).map_or(today, |run| {
+                run.started_at.with_timezone(&self.settings.get().place.zone).date_naive()
+            });
+        let day = day.to_string();
+        let cached = self.inform_notes.lock().unwrap().get(&mail.mail_id).cloned();
+        let note = cached.unwrap_or_else(|| {
+            let found = self
+                .vault
+                .matching_note(subject)
+                .unwrap_or_else(|| format!("{folder}/{}", note_name(&day, subject)));
+            self.inform_notes.lock().unwrap().insert(mail.mail_id.clone(), found.clone());
+            found
+        });
+        let title = task_title(subject).unwrap_or_default();
+        Ok(Some(MailProposal {
+            note: Some(note),
+            text: Some(format!("### {day} {title}\n\n{}", summary.body.trim())),
+            ..MailProposal::new(ProposedAct::Inform, "")
+        }))
     }
 
     /// The Proposals the report shows for a mail that has them (ADR 0076). Spam or phishing: Archive, without a reason.
@@ -618,6 +664,7 @@ impl MailInboxRunService {
         from: &str,
         subject: &str,
         unsubscribe: Option<&str>,
+        informs: &[AppliedInform],
     ) -> Result<Vec<MailProposal>, StoreError> {
         let today = self.clock.now().with_timezone(&self.settings.get().place.zone).date_naive();
         // A day in the past, or more than a year ahead, is a misreading of the mail: the Task has none.
@@ -649,6 +696,24 @@ impl MailInboxRunService {
                     {
                         vec![p, archive(String::new())]
                     }
+                    // The proposal of a row that has its Inform is built from the stored record, with no search, so
+                    // Undo all brings the form back. A row the user closed is not searched for a note again.
+                    ProposedAct::Inform => match match informs.iter().find(|i| i.mail_id == mail.mail_id) {
+                        Some(record) => Some(MailProposal {
+                            note: Some(record.note.clone()),
+                            text: Some(record.written.trim().to_string()),
+                            ..MailProposal::new(ProposedAct::Inform, "")
+                        }),
+                        None => Self::inform_open(mail)
+                            .then(|| self.inform_of(mail, subject, today))
+                            .transpose()?
+                            .flatten(),
+                    } {
+                        Some(inform) => {
+                            vec![MailProposal { reason: p.reason.clone(), ..inform }, archive(String::new())]
+                        }
+                        None => vec![archive(p.reason)],
+                    },
                     _ => vec![MailProposal::new(ProposedAct::Keep, p.reason)],
                 },
             }
@@ -736,6 +801,7 @@ impl MailInboxRuns for MailInboxRunService {
         let mut shown = HashMap::new();
         let acts = self.store.acts()?;
         let drafts = self.store.drafts()?;
+        let informs = self.store.informs()?;
         // shortcut: one Gmail read after another, the rows of the latest run and the open rows of earlier ones; read
         // them at the same time if the report is slow.
         for mail in self.store.mails()? {
@@ -744,9 +810,17 @@ impl MailInboxRuns for MailInboxRunService {
             }
             // The rows of the latest run stay, closed or not. Of an earlier run the open ones stay, and the ones
             // closed since the latest run started, so an Archive keeps its Undo.
+            // An applied row with an Inform and no Task stays until Undo all takes the text out.
+            let informed = informs.iter().any(|i| i.mail_id == mail.mail_id);
+            // shortcut: an applied row with only an Inform stays for as long as its record lasts; no age limit, add one if
+            // such rows pile up.
+            let text_only = mail.closed_as == Some(InboxRowClosed::Applied)
+                && informed
+                && !acts.iter().any(|a| a.mail_id == mail.mail_id);
             if mail.run_id != run.id
                 && mail.closed_as.is_some()
                 && mail.closed_at.is_none_or(|at| at < run.started_at)
+                && !text_only
             {
                 continue;
             }
@@ -762,7 +836,11 @@ impl MailInboxRuns for MailInboxRunService {
                 Ok(Some(m)) => !m.in_inbox,
                 Err(_) => false,
             };
-            if left && !matches!(mail.closed_as, Some(InboxRowClosed::Archived | InboxRowClosed::Spam)) {
+            // A row with an Inform stays too: Undo all has the text to take out.
+            if left
+                && !informed
+                && !matches!(mail.closed_as, Some(InboxRowClosed::Archived | InboxRowClosed::Spam))
+            {
                 if mail.closed_as.is_none() {
                     self.store.close(&mail.mail_id, Some(InboxRowClosed::Gone), self.clock.now())?;
                 }
@@ -791,7 +869,7 @@ impl MailInboxRuns for MailInboxRunService {
             };
             let proposals = if mail.state == InboxRowState::Proposed {
                 let (from, subject, ..) = texts.clone().unwrap_or_default();
-                self.proposals_of(&mail, spam, &from, &subject, unsubscribe)?
+                self.proposals_of(&mail, spam, &from, &subject, unsubscribe, &informs)?
             } else {
                 Vec::new()
             };
@@ -800,7 +878,9 @@ impl MailInboxRuns for MailInboxRunService {
                 .filter(|a| a.mail_id == mail.mail_id)
                 .map(|a| a.act)
                 .chain(drafts.iter().any(|d| d.mail_id == mail.mail_id).then_some(ProposedAct::Reply))
+                .chain(informs.iter().filter(|i| i.mail_id == mail.mail_id).map(|_| ProposedAct::Inform))
                 .collect();
+            let inform_note = informs.iter().find(|i| i.mail_id == mail.mail_id).map(|i| i.note.clone());
             let found = texts.is_some();
             let (from, subject, date, _) = texts.clone().unwrap_or_default();
             if let Some(texts) = texts {
@@ -819,6 +899,7 @@ impl MailInboxRuns for MailInboxRunService {
                 spam,
                 failure,
                 closed_as: mail.closed_as,
+                inform_note,
             });
         }
         // A report that began with no run going must not wipe the texts a run took meanwhile, and after Erase

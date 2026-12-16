@@ -944,29 +944,34 @@ type MailDraft {
 }
 
 /* An act proposed for a mail (ADR 0066), with its reason. A hint for the user: a proposal never changes Gmail. The model
-   proposes one of the first four; a Mail Inbox Run adds WAITING_FOR when the user wrote the last message of the thread
-   (ADR 0076), and UNSUBSCRIBE when the mail's own List-Unsubscribe header has an https link (ADR 0082). */
+   proposes one of the first four and INFORM; a Mail Inbox Run adds WAITING_FOR when the user wrote the last message of the
+   thread (ADR 0076), and UNSUBSCRIBE when the mail's own List-Unsubscribe header has an https link (ADR 0082). */
 enum MailProposalAct {
   ARCHIVE,
   REPLY,
   TASK,
   KEEP,
   WAITING_FOR,
-  UNSUBSCRIBE
+  UNSUBSCRIBE,
+  INFORM
 }
 
 /* title and due are the Task of the proposal, for TASK and WAITING_FOR only: a line of text made from the mail, and the
    day (YYYY-MM-DD) it is due. Both are absent when the model gave none. link is the https link of UNSUBSCRIBE, taken
    from the mail's header and never from the model; the client opens it in the browser, the assistant never requests it.
    draft is the reply a Mail Inbox Run wrote, for REPLY only (ADR 0083): text made from the mail, shown read-only; Apply
-   saves it as the local draft. */
+   saves it as the local draft. note and text are those of an INFORM proposal in a Mail Inbox Run Report (ADR 0081): the
+   Vault note, relative to the Vault, and the text to add to it, from the stored summary of the mail. Both are absent
+   anywhere else. */
 type MailProposal {
   act: MailProposalAct,
   reason: String,
   title: String?,
   due: String?,
   link: String?,
-  draft: String?
+  draft: String?,
+  note: String?,
+  text: String?
 }
 
 /* Why the last try at a summary or a verdict failed: MAILBOX, Gmail did not answer; MODEL, the model did not answer
@@ -1086,11 +1091,14 @@ endpoint ProposeMailAct POST /mail/{id: String}/proposal -> {
    flags nothing, ONCE and DENY for a flagged mail, a mail whose sender check failed (FLAGGED) or a mail without a
    verdict (UNCHECKED), and alwaysWithheld says which. The second
    request carries the user's choice; the backend decides again what it offers and refuses any other choice. Nothing is
-   stored while the user decides. A request that is sent writes a Disclosure without a Session first. */
+   stored while the user decides. A request that is sent writes a Disclosure without a Session first. STAYS answers only
+   the undo of Inform (ADR 0081): the text cannot be removed, so the backend dropped its record and sent nothing; the
+   arguments name the note it stays in. */
 enum MailActStatus {
   DONE,
   APPROVAL_NEEDED,
-  DENIED
+  DENIED,
+  STAYS
 }
 
 /* NEVER: Report spam and Not spam never offer ALWAYS, whatever the verdict says (ADR 0078). */
@@ -1201,7 +1209,8 @@ type MailRunRow {
   applied: MailProposalAct[],
   spam: Boolean,
   failure: MailAssistFailureCause?,
-  closed: MailRunRowClosed?
+  closed: MailRunRowClosed?,
+  informNote: String?
 }
 
 /* id, startedAt and outcome are those of the latest run. endedAt and outcome are absent while it runs, and for a run the
@@ -1290,6 +1299,45 @@ endpoint UndoMailRunRow POST /mail/runs/mails/{id: String}/undo -> {
   404 -> Problem
   409 -> Problem
   500 -> Problem
+}
+
+/* The note and the text of an Inform the user ticked, after any change, and the user's answer once asked. Like the button acts
+   of ArchiveMail, the first request has no choice and answers APPROVAL_NEEDED with the exact request: connector vault, tool
+   write (the note is new) or edit (the text is added at its end), and in arguments the note and the text. Only ONCE and DENY
+   are offered. The second request carries the choice. */
+type MailRunInformRequest {
+  note: String,
+  text: String,
+  choice: ApprovalChoice?
+}
+
+/* Adds text to a Vault note, or makes the note (ADR 0081), after an Approval; the Vault's own change shows the same text.
+   Records it so that UndoInformMailRunRow can take it out, and closes an open row as APPLIED. 404 mail-run-not-found. 409
+   mail-inform-refused: the row is closed by Keep, Skip or Archive, has an Inform already or no Proposal, the mail is flagged,
+   unchecked or failed its sender check, or the note is too long to change. 424 mail-unavailable: no Vault is in use, or
+   a folder of it cannot be read. 400
+   invalid-fields (the note or the text) and approval-choice-not-offered. 409 mail-act-refused: the Vault refused, such as
+   when the note changed since it was read; nothing was changed. 424 mail-act-failed. */
+endpoint InformMailRunRow POST MailRunInformRequest /mail/runs/mails/{id: String}/inform -> {
+  200 -> MailActOutcome
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+  424 -> Problem
+}
+
+/* Takes the text Inform wrote out of the note, after an Approval: a note Inform made and nobody changed moves to .trash,
+   else the text is removed from the note. Tool trash or edit. A row Apply closed stays APPLIED while its Tasks remain.
+   200 with status STAYS: the text cannot be removed (the user changed it, it is not in the note once, or the note is
+   too long to change); nothing was sent and the Inform record is dropped. 404 mail-run-not-found: no Inform recorded
+   for the mail. 424 mail-unavailable: no Vault is in use, or a folder of it cannot be read; the record stays, and the client undoes the Tasks and the Archive anyway. STAYS also answers a note that is no longer there. Errors as
+   InformMailRunRow. */
+endpoint UndoInformMailRunRow POST MailActAnswer /mail/runs/mails/{id: String}/inform/undo -> {
+  200 -> MailActOutcome
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+  424 -> Problem
 }
 
 /* Opens a new Session with the mail, and the saved draft if there is one, attached to its opening Message for the model to read (ADR 0058). No model call; the reply comes when the user writes. Like any Session, it is left out of ListSessions until the user writes in it. 404 mail-not-found. 424 mail-unavailable. */

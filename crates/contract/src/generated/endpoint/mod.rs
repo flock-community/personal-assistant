@@ -57,6 +57,8 @@ pub mod get_mail_run;
 pub mod close_mail_run_row;
 pub mod apply_mail_run_row;
 pub mod undo_mail_run_row;
+pub mod inform_mail_run_row;
+pub mod undo_inform_mail_run_row;
 pub mod discuss_mail;
 pub mod get_vault;
 pub mod choose_vault;

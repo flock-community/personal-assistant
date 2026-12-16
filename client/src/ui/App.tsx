@@ -1790,6 +1790,10 @@ export function App() {
         mailCall(() => transportRef.current.closeMailRunRow(id, closed)),
       onApply: (id, tasks) => mailCall(() => transportRef.current.applyMailRunRow(id, tasks)),
       onUndo: (id) => mailCall(() => transportRef.current.undoMailRunRow(id)),
+      onInform: (id, note, text, choice) =>
+        mailCall(() => transportRef.current.informMailRunRow(id, note, text, choice)),
+      onInformUndo: (id, choice) =>
+        mailCall(() => transportRef.current.undoInformMailRunRow(id, choice)),
     }),
     [mailCall],
   );

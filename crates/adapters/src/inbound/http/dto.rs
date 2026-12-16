@@ -613,6 +613,7 @@ pub(super) fn mail_run_report(r: &InboxReport) -> Value {
                 "spam": row.spam,
                 "failure": row.failure.map(|cause| cause.name().to_uppercase()),
                 "closed": row.closed_as.map(|closed| closed.name().to_uppercase()),
+                "informNote": row.inform_note,
             })
         })
         .collect();
@@ -637,6 +638,8 @@ pub(super) fn mail_proposal(p: &MailProposal) -> Value {
         "due": p.due.map(|day| day.to_string()),
         "link": p.link,
         "draft": p.draft,
+        "note": p.note,
+        "text": p.text,
     })
 }
 

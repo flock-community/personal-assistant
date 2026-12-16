@@ -549,10 +549,11 @@ export interface MailMessage {
 /**
  * An act proposed for a mail, as a hint. A proposal never changes Gmail. The model proposes one of the first four; a Mail
  * Inbox Run adds WAITING_FOR when the user wrote the last message of the thread (ADR 0076). `title` and `due` (a day,
- * YYYY-MM-DD) are those of the Task of a TASK or WAITING_FOR proposal.
+ * YYYY-MM-DD) are those of the Task of a TASK or WAITING_FOR proposal. An INFORM proposal of a Mail Inbox Run carries
+ * the Vault note (`note`, relative to the Vault) and the `text` to add to it, from the stored summary (ADR 0081).
  */
 export interface MailProposal {
-  act: "ARCHIVE" | "REPLY" | "TASK" | "KEEP" | "WAITING_FOR" | "UNSUBSCRIBE";
+  act: "ARCHIVE" | "REPLY" | "TASK" | "KEEP" | "WAITING_FOR" | "UNSUBSCRIBE" | "INFORM";
   reason: string;
   title?: string;
   due?: string;
@@ -560,6 +561,8 @@ export interface MailProposal {
   link?: string;
   /** The reply a Mail Inbox Run wrote, for REPLY only (ADR 0083). */
   draft?: string;
+  note?: string;
+  text?: string;
 }
 
 /**
@@ -568,7 +571,7 @@ export interface MailProposal {
  * (Report spam, Not spam) never offers it (ADR 0078).
  */
 export interface MailActOutcome {
-  status: "DONE" | "APPROVAL_NEEDED" | "DENIED";
+  status: "DONE" | "APPROVAL_NEEDED" | "DENIED" | "STAYS";
   connector: string;
   tool: string;
   arguments: string;
@@ -598,6 +601,8 @@ export interface MailRunRow {
   spam: boolean;
   failure?: "MAILBOX" | "MODEL" | "NO_ROOM";
   closed?: "ARCHIVED" | "KEPT" | "SKIPPED" | "APPLIED" | "SPAM" | "GONE";
+  /** The note Inform added its text to, while Inform is applied (ADR 0081). */
+  informNote?: string;
 }
 
 /** The Task of a Proposal the user ticked, with the title and due day after any change (ADR 0076). */
@@ -1150,6 +1155,16 @@ export interface Transport {
   applyMailRunRow(id: string, tasks: MailRunTask[]): Promise<MailRunReport>;
   /** Removes the Tasks Apply made for the mail and resolves to the report. Rejects with "mail-run-undo-failed", or "mail-run-undo-archived" when a Task is in an archived Project. */
   undoMailRunRow(id: string): Promise<MailRunReport>;
+  /**
+   * Adds `text` to the Vault note `note`, or makes the note (ADR 0081): a button act of the Vault, asked Once. Like
+   * archiveMail, the first call has no `choice` and resolves to APPROVAL_NEEDED with the exact request. Rejects with
+   * BackendRejected "invalid-fields", "mail-run-not-found", "mail-inform-refused" (the row, the mail or the note does not
+   * allow it), "mail-unavailable" (no Vault), "approval-choice-not-offered", "mail-act-refused" (the Vault refused: the
+   * note changed since it was read) or "mail-act-failed".
+   */
+  informMailRunRow(id: string, note: string, text: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
+  /** Takes the text Inform wrote out of the note again, under its own Approval. Rejects as informMailRunRow does. */
+  undoInformMailRunRow(id: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
   /** Removes the attached mail from the Session; replies that quoted it stay. */
   removeSessionMail(id: SessionId): Promise<SessionView>;
   getHarness(): Promise<HarnessView>;

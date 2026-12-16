@@ -101,7 +101,7 @@ fn through(name: &str, wire: &Value) -> Findings {
         find_facts_request::FindFactsRequest, harness_settings::HarnessSettings, harness_view::HarnessView,
         mail_act_answer::MailActAnswer, mail_act_outcome::MailActOutcome, mail_proposal::MailProposal,
         mail_assist::MailAssist, mail_draft::MailDraft, mail_draft_body::MailDraftBody, mail_labels::MailLabels,
-        mail_list::MailList, mail_message::MailMessage, mail_run_apply_request::MailRunApplyRequest, mail_run_close_request::MailRunCloseRequest,
+        mail_list::MailList, mail_message::MailMessage, mail_run_apply_request::MailRunApplyRequest, mail_run_close_request::MailRunCloseRequest, mail_run_inform_request::MailRunInformRequest,
         mail_run_report::MailRunReport, mail_summary_text::MailSummaryText,
         mail_verdict_view::MailVerdictView, mode_catalog::ModeCatalog,
         mode_catalog_input::ModeCatalogInput, model_choice::ModelChoice,
@@ -267,6 +267,7 @@ fn every_captured_request_reads_into_the_generated_type_and_writes_back_with_nul
         ("MailDraftBody", clean),
         ("MailRunApplyRequest", clean),
         ("MailRunCloseRequest", clean),
+        ("MailRunInformRequest", clean),
         // The suite sends the catalog back as it read it; SaveModes does not read builtIn.
         ("ModeCatalogInput", &["Lost .modes[].builtIn"]),
         ("ModelChoice", clean),

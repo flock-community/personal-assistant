@@ -33,6 +33,8 @@ pub struct MailRunRow {
     pub failure: Option<MailAssistFailureCause>,
     #[serde(rename = "closed")]
     pub closed: Option<MailRunRowClosed>,
+    #[serde(rename = "informNote")]
+    pub inform_note: Option<String>,
 }
 impl MailRunRow {
     pub fn validate(&self) -> Vec<String> {

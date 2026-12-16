@@ -1,5 +1,7 @@
 # The summary of a Mail Inbox Run reads the Notebook pages and Vault notes its mails are about
 
+Amended by ADR 0081: Inform searches the Vault with the words of a mail's subject to pick the note for its text.
+
 ## Context
 
 - The summary of a Mail Inbox Run is written from the stored summaries of its mails (ADR 0074). It knows nothing of the

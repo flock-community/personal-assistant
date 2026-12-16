@@ -31,7 +31,8 @@ use pa_domain::tasks::{
 };
 use pa_domain::vault::{
     ConflictedNote, MAX_READ_BYTES, SYNC_CONFLICTS_FOLDER, TRASH_FOLDER, Vault, VaultChoice, VaultNote,
-    conflicted_notes, is_sync_conflict, note_to_change, note_to_write, note_version, trash_name, vault_path,
+    conflicted_notes, erasable_path, is_sync_conflict, note_to_change, note_to_write, note_version,
+    trash_name, vault_path,
 };
 
 use crate::port::inbound::TaskAssignment;
@@ -48,9 +49,9 @@ use crate::port::outbound::{
     VaultText, WholeNote, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{
-    AppliedAct, AppliedDraft, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistEntry,
-    MailAssistFailure, MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt, MailProposal,
-    MailRunOutcome, ProposedAct, VerdictReply,
+    AppliedAct, AppliedDraft, AppliedInform, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin,
+    MailAssistEntry, MailAssistFailure, MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt,
+    MailProposal, MailRunOutcome, ProposedAct, VerdictReply,
 };
 
 use crate::service::Ports;
@@ -99,6 +100,7 @@ struct State {
     inbox_mails: Vec<InboxRunMail>,
     inbox_acts: Vec<AppliedAct>,
     inbox_drafts: Vec<AppliedDraft>,
+    inbox_informs: Vec<AppliedInform>,
     rounds: Vec<Round>,
     watermarks: HashMap<String, DateTime<Utc>>,
     briefs: Vec<RoundBrief>,
@@ -2331,6 +2333,20 @@ impl MailInboxRunStore for InMemoryStore {
         self.with(|s| s.inbox_drafts.retain(|d| d.mail_id != mail_id));
         Ok(())
     }
+
+    fn add_inform(&self, inform: &AppliedInform) -> Result<(), StoreError> {
+        self.with(|s| s.inbox_informs.push(inform.clone()));
+        Ok(())
+    }
+
+    fn informs(&self) -> Result<Vec<AppliedInform>, StoreError> {
+        Ok(self.with(|s| s.inbox_informs.clone()))
+    }
+
+    fn remove_inform(&self, mail_id: &str) -> Result<(), StoreError> {
+        self.with(|s| s.inbox_informs.retain(|i| i.mail_id != mail_id));
+        Ok(())
+    }
 }
 
 impl MailAssistStore for InMemoryStore {
@@ -2699,9 +2715,21 @@ pub struct InMemoryVault {
     folders: Mutex<HashSet<String>>,
     notes: Mutex<std::collections::BTreeMap<String, (String, DateTime<Utc>)>>,
     searching_fails: std::sync::atomic::AtomicBool,
+    /// Makes every check of whether a note is there fail, as a folder that cannot be read does.
+    unreadable: Mutex<bool>,
+    searched: std::sync::atomic::AtomicUsize,
 }
 
 impl InMemoryVault {
+    /// How many searches the Vault answered.
+    pub fn searches(&self) -> usize {
+        self.searched.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn set_unreadable(&self, unreadable: bool) {
+        *self.unreadable.lock().unwrap() = unreadable;
+    }
+
     /// Makes `path` an existing folder, as the user's vault.
     pub fn folder(&self, path: &str) {
         self.folders.lock().unwrap().insert(path.into());
@@ -2723,6 +2751,11 @@ impl InMemoryVault {
 
     pub fn get(&self, path: &str) -> Option<String> {
         self.notes.lock().unwrap().get(path).map(|(content, _)| content.clone())
+    }
+
+    /// Removes a note, as the user would outside the contract.
+    pub fn remove(&self, path: &str) {
+        self.notes.lock().unwrap().remove(path);
     }
 
     fn summaries(&self) -> Vec<VaultNote> {
@@ -2785,10 +2818,19 @@ impl VaultFolder for InMemoryVault {
         Ok(VaultText { version: Some(note_version(text.as_bytes())), text, truncated: false })
     }
 
+    fn exists(&self, _: &Vault, note: &str) -> Result<bool, VaultError> {
+        if *self.unreadable.lock().unwrap() {
+            return Err(VaultError("Could not check the note (PermissionDenied).".into()));
+        }
+        let path = vault_path(note).map_err(refused)?.join("/");
+        Ok(self.get(&path).is_some())
+    }
+
     fn search(&self, _: &Vault, query: &str, limit: usize) -> Result<Vec<VaultNote>, VaultError> {
         if self.searching_fails.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(VaultError("The search failed.".into()));
         }
+        self.searched.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
         let notes = self.notes.lock().unwrap().clone();
         Ok(self
@@ -2862,7 +2904,7 @@ impl VaultFolder for InMemoryVault {
     }
 
     fn erase_written(&self, _: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError> {
-        let path = vault_path(note).map_err(refused)?.join("/");
+        let path = erasable_path(note).map_err(refused)?.join("/");
         let mut notes = self.notes.lock().unwrap();
         match notes.get(&path) {
             None => Ok(WrittenNote::Gone),

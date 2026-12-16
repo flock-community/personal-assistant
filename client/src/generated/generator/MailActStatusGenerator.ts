@@ -4,6 +4,6 @@ import type {MailActStatus} from '../model/MailActStatus';
 
 export namespace MailActStatusGenerator {
   export function generate(generator: Wirespec.Generator, path: string[]): MailActStatus {
-    return generator.generate([...path, ...['value']], { kind: 'enum', values: ['DONE', 'APPROVAL_NEEDED', 'DENIED'], annotations: [] as Record<string, any>[], type: "MailActStatus" });
+    return generator.generate([...path, ...['value']], { kind: 'enum', values: ['DONE', 'APPROVAL_NEEDED', 'DENIED', 'STAYS'], annotations: [] as Record<string, any>[], type: "MailActStatus" });
   }
 }

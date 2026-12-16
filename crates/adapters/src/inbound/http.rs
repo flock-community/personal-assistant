@@ -53,6 +53,7 @@ use pa_contract::model::mail_proposal_act::MailProposalAct;
 use pa_contract::model::mail_run_apply_request::MailRunApplyRequest;
 use pa_contract::model::mail_run_close::MailRunClose;
 use pa_contract::model::mail_run_close_request::MailRunCloseRequest;
+use pa_contract::model::mail_run_inform_request::MailRunInformRequest;
 use pa_contract::model::mode_catalog_input::ModeCatalogInput;
 use pa_contract::model::model_choice::ModelChoice;
 use pa_contract::model::open_session_request::OpenSessionRequest;
@@ -173,6 +174,8 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(unarchive_mail)
         .route(report_spam)
         .route(unreport_spam)
+        .route(inform_mail_run_row)
+        .route(undo_inform_mail_run_row)
         .route(run_mail_inbox)
         .route(get_mail_run)
         .route(close_mail_run_row)
@@ -1535,10 +1538,27 @@ async fn unreport_spam(cx: &Cx, JsonBody(body): JsonBody<MailActAnswer>) -> Resu
 /// The first request has no choice; the second carries the user's answer. The backend decides what it offers each time.
 async fn mail_act(cx: &Cx, act: MailAct, body: MailActAnswer) -> Result<JsonResponse> {
     let id = path_param::<params::Id>(cx).to_string();
-    Ok(match inbound(cx).mail_acts.act(&id, act, body.choice.map(dto::approval_choice)).await? {
+    Ok(mail_act_outcome(inbound(cx).mail_acts.act(&id, act, body.choice.map(dto::approval_choice)).await?))
+}
+
+/// The outcome of a Vault act: as a mail act, but 424 says the Vault, not the mailbox.
+fn vault_act_outcome(outcome: MailActOutcome) -> JsonResponse {
+    match outcome {
+        MailActOutcome::Unavailable => problem(
+            StatusCode::FAILED_DEPENDENCY,
+            "mail-unavailable",
+            Some("No Vault is in use, or a folder of it cannot be read".into()),
+        ),
+        other => mail_act_outcome(other),
+    }
+}
+
+fn mail_act_outcome(outcome: MailActOutcome) -> JsonResponse {
+    match outcome {
         MailActOutcome::Done(request) => ok(dto::mail_act("DONE", &request)),
         MailActOutcome::ApprovalNeeded(request) => ok(dto::mail_act("APPROVAL_NEEDED", &request)),
         MailActOutcome::Denied(request) => ok(dto::mail_act("DENIED", &request)),
+        MailActOutcome::TextStays(request) => ok(dto::mail_act("STAYS", &request)),
         MailActOutcome::NotOffered => problem(
             StatusCode::BAD_REQUEST,
             "approval-choice-not-offered",
@@ -1547,12 +1567,12 @@ async fn mail_act(cx: &Cx, act: MailAct, body: MailActAnswer) -> Result<JsonResp
         MailActOutcome::Failed => problem(
             StatusCode::FAILED_DEPENDENCY,
             "mail-act-failed",
-            Some("Gmail did not confirm the change. It may have been made".into()),
+            Some("The change was not confirmed. It may have been made".into()),
         ),
         MailActOutcome::Refused => problem(
             StatusCode::CONFLICT,
             "mail-act-refused",
-            Some("Gmail refused the change. Nothing was changed".into()),
+            Some("The change was refused. Nothing was changed".into()),
         ),
         MailActOutcome::Unavailable => mail_unavailable(),
         MailActOutcome::NotInSpam => problem(
@@ -1560,7 +1580,12 @@ async fn mail_act(cx: &Cx, act: MailAct, body: MailActAnswer) -> Result<JsonResp
             "mail-not-in-spam",
             Some("Nothing was changed: the mail is not in Spam".into()),
         ),
-    })
+        MailActOutcome::NotInRun => problem(StatusCode::NOT_FOUND, "mail-run-not-found", None),
+        MailActOutcome::NotAllowed => problem(StatusCode::CONFLICT, "mail-inform-refused", None),
+        MailActOutcome::Invalid => {
+            problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("note or text".into()))
+        }
+    }
 }
 
 /// Starts a Mail Inbox Run in the background and answers 202 with the report as it is (ADR 0074).
@@ -1646,6 +1671,25 @@ async fn undo_mail_run_row(cx: &Cx) -> Result<JsonResponse> {
         UndoOutcome::ProjectArchived => Ok(problem(StatusCode::CONFLICT, "mail-run-undo-archived", None)),
         UndoOutcome::Failed => Ok(problem(StatusCode::INTERNAL_SERVER_ERROR, "mail-run-undo-failed", None)),
     }
+}
+
+/// Adds the text the user ticked to a Vault note, after an Approval (ADR 0081). Archive is sent apart.
+#[route(POST "/mail/runs/mails/{id}/inform")]
+async fn inform_mail_run_row(
+    cx: &Cx,
+    JsonBody(body): JsonBody<MailRunInformRequest>,
+) -> Result<JsonResponse> {
+    let id = path_param::<params::Id>(cx).to_string();
+    let choice = body.choice.map(dto::approval_choice);
+    Ok(vault_act_outcome(inbound(cx).mail_informs.inform(&id, &body.note, &body.text, choice).await?))
+}
+
+/// Takes the text Inform wrote out of the Vault note again, after an Approval (ADR 0081).
+#[route(POST "/mail/runs/mails/{id}/inform/undo")]
+async fn undo_inform_mail_run_row(cx: &Cx, JsonBody(body): JsonBody<MailActAnswer>) -> Result<JsonResponse> {
+    let id = path_param::<params::Id>(cx).to_string();
+    let choice = body.choice.map(dto::approval_choice);
+    Ok(vault_act_outcome(inbound(cx).mail_informs.undo(&id, choice).await?))
 }
 
 /// A new Session with the mail, and the saved draft, attached to its opening Message (ADR 0058).

@@ -203,6 +203,7 @@ fn the_mail_tabs_and_the_runs_only_writes_are_the_button_act_of_the_port_for_exa
         [
             "crates/application/src/service/mail_acts.rs",
             "crates/application/src/service/mail_inbox_run.rs",
+            "crates/application/src/service/mail_run_inform.rs",
             "crates/application/src/service/outbound.rs"
         ]
     );
@@ -216,12 +217,13 @@ fn the_mail_tabs_and_the_runs_only_writes_are_the_button_act_of_the_port_for_exa
     let port = std::fs::read_to_string(root.join("crates/application/src/service/outbound.rs")).unwrap();
     let allowed = Regex::new(r"(?s)const BUTTON_ACTS: \[\(&str, &str\); (\d)\] =\s*\[(.*?)\];").unwrap();
     let found = allowed.captures(&port).expect("the port names its button acts in one list");
-    assert_eq!(&found[1], "5");
+    assert_eq!(&found[1], "8");
     let names: Vec<&str> = Regex::new(r#""([a-z_-]+)""#)
         .unwrap()
         .captures_iter(found.get(2).unwrap().as_str())
         .map(|c| c.get(1).unwrap().as_str())
         .collect();
+    // The last three are the Vault's, for Inform and its undo (ADR 0081); only the Gmail ones reach Gmail.
     assert_eq!(
         names,
         [
@@ -234,9 +236,20 @@ fn the_mail_tabs_and_the_runs_only_writes_are_the_button_act_of_the_port_for_exa
             "gmail",
             "report_spam",
             "gmail",
-            "unreport_spam"
+            "unreport_spam",
+            "vault",
+            "write",
+            "vault",
+            "edit",
+            "vault",
+            "trash"
         ]
     );
+    let inform =
+        std::fs::read_to_string(root.join("crates/application/src/service/mail_run_inform.rs")).unwrap();
+    assert!(!calls_a_connector(&inform), "Inform never calls a Connector itself");
+    assert_eq!(inform.matches("send_button_act(").count(), 1);
+    assert!(!inform.contains("gmail"), "Inform names no Gmail tool");
     let mail = std::fs::read_to_string(root.join("crates/application/src/service/mail.rs")).unwrap();
     assert!(!mail.contains("archive_message"), "the read-only Mail service names no act");
 }

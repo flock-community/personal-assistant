@@ -14,6 +14,7 @@ mod mail_acts;
 mod mail_assist;
 mod mail_inbox_run;
 mod mail_run_acts;
+mod mail_run_inform;
 mod memory;
 mod models;
 mod modes;
@@ -44,6 +45,7 @@ pub use mail_acts::MailActService;
 pub use mail_assist::{ChatModelDetector, MailAssistService};
 pub use mail_inbox_run::{MailInboxRunService, RunHold};
 pub use mail_run_acts::MailRunActService;
+pub use mail_run_inform::MailInformService;
 pub use memory::{Backlog, MemoryWatch};
 pub use models::ModelService;
 pub use modes::ModeService;
@@ -56,7 +58,7 @@ pub use sessions::SessionService;
 pub use sync::{MAX_DELETES_PER_SYNC, SyncService, Syncs};
 pub use tasks::TaskService;
 pub use transcription::TranscriptionService;
-pub use vault::{VaultService, VaultTasks, VaultTools};
+pub use vault::{NoteState, VaultService, VaultTasks, VaultTools};
 pub use voice_notes::VoiceNoteService;
 
 use std::sync::Arc;
@@ -163,6 +165,7 @@ pub struct Services {
     pub mail_assist: Arc<MailAssistService>,
     pub mail_inbox_runs: Arc<MailInboxRunService>,
     pub mail_run_acts: Arc<MailRunActService>,
+    pub mail_informs: Arc<MailInformService>,
     pub rounds: Arc<RoundService>,
     pub harness: Arc<HarnessService>,
     pub vault: Arc<VaultService>,
@@ -235,6 +238,13 @@ impl Services {
         ));
         let consolidation = ConsolidationService::new(ports.clone());
         let tasks = Arc::new(TaskService::new(ports.clone()));
+        let mail_informs = Arc::new(MailInformService::new(
+            outbound.clone(),
+            vault.clone(),
+            ports.mail_inbox_runs.clone(),
+            ports.mail_assist.clone(),
+            ports.clock.clone(),
+        ));
         let replies = Arc::new(ReplyService::new(
             ports.clone(),
             settings.clone(),
@@ -349,6 +359,7 @@ impl Services {
             mail_acts,
             mail_assist,
             mail_run_acts,
+            mail_informs,
             mail_inbox_runs,
             rounds,
             harness,

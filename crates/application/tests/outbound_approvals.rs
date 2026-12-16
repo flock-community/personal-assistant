@@ -1159,23 +1159,28 @@ async fn the_port_sends_a_button_act_for_archive_and_unarchive_of_gmail_only() {
     let arguments = r#"{"message_id":"m1"}"#;
 
     for (connector, name) in [("gmail", "modify_labels"), ("stub", "label"), ("gmail", "send_message")] {
-        let sent =
-            port.send_button_act(connector, name, arguments, ApprovalId::mint(), ApprovalChoice::Once).await;
+        let sent = port
+            .send_button_act(connector, name, arguments, arguments, ApprovalId::mint(), ApprovalChoice::Once)
+            .await;
         assert_eq!(sent.unwrap(), ButtonAct::NotOnOffer, "{connector} {name}");
     }
     assert!(gmail.calls().is_empty() && stub.calls().is_empty());
     assert!(pa_application::port::outbound::DisclosureStore::all(&*fakes.store).unwrap().is_empty());
 
+    // Only a Vault call may disclose less than it sends: for Gmail the Disclosure keeps what was sent.
     let sent = port.send_button_act(
         "gmail",
         "unarchive_message",
         arguments,
+        r#"{"message_id":"other"}"#,
         ApprovalId::mint(),
         ApprovalChoice::Once,
     );
     assert!(matches!(sent.await.unwrap(), ButtonAct::Sent));
     assert_eq!(gmail.calls(), [("unarchive_message".to_string(), arguments.to_string())]);
-    assert_eq!(pa_application::port::outbound::DisclosureStore::all(&*fakes.store).unwrap().len(), 1);
+    let kept = pa_application::port::outbound::DisclosureStore::all(&*fakes.store).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].arguments, arguments);
 }
 
 /// ADR 0075: the label of a Mail Inbox Run is for the run only. The model is not offered it, a call it makes anyway is
@@ -1228,6 +1233,7 @@ async fn the_model_is_not_offered_the_label_tool_and_the_button_path_still_sends
     let sent = port.send_button_act(
         "gmail",
         "label_assistant",
+        arguments,
         arguments,
         ApprovalId::mint(),
         ApprovalChoice::Always,
@@ -1286,7 +1292,14 @@ async fn the_model_is_not_offered_report_spam_or_its_undo_and_the_button_path_se
     assert!(gmail.calls().is_empty());
 
     for name in ["report_spam", "unreport_spam"] {
-        let sent = port.send_button_act("gmail", name, arguments, ApprovalId::mint(), ApprovalChoice::Once);
+        let sent = port.send_button_act(
+            "gmail",
+            name,
+            arguments,
+            arguments,
+            ApprovalId::mint(),
+            ApprovalChoice::Once,
+        );
         assert!(matches!(sent.await.unwrap(), ButtonAct::Sent), "{name}");
     }
 }

@@ -402,6 +402,26 @@ describe("httpTransport", () => {
     expect(JSON.parse(fetchMock.mock.calls[3]![1].body)).toEqual({ closed: "KEPT" });
   });
 
+  it("sends Inform and its undo to the two Inform routes and answers the Approval or the refusal", async () => {
+    const asked = { status: "APPROVAL_NEEDED", connector: "vault", tool: "edit", arguments: "{}", offered: ["ONCE", "DENY"], alwaysWithheld: null };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(asked), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "mail-inform-refused" }), { status: 409 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...asked, status: "DONE" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const outcome = await httpTransport().informMailRunRow("m1", "Projects/House.md", "Offer accepted.");
+    expect(outcome).toMatchObject({ status: "APPROVAL_NEEDED", tool: "edit", offered: ["ONCE", "DENY"] });
+    expect(outcome.alwaysWithheld).toBeUndefined();
+    expect(fetchMock.mock.calls[0]![0]).toBe("/mail/runs/mails/m1/inform");
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ note: "Projects/House.md", text: "Offer accepted." });
+    await expect(httpTransport().informMailRunRow("m1", "x", "y", "ONCE")).rejects.toMatchObject({ code: "mail-inform-refused" });
+    expect((await httpTransport().undoInformMailRunRow("m1", "ONCE")).status).toBe("DONE");
+    expect(fetchMock.mock.calls[2]![0]).toBe("/mail/runs/mails/m1/inform/undo");
+    expect(JSON.parse(fetchMock.mock.calls[2]![1].body)).toEqual({ choice: "ONCE" });
+  });
+
   it("applies the Tasks of a row and undoes them with the two row routes", async () => {
     const report = { id: 1, startedAt: "t", olderNotRead: false, open: 0, running: false, rows: [] };
     const fetchMock = vi

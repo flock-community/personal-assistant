@@ -116,6 +116,7 @@ pub mod mail_run_report;
 pub mod mail_run_close_request;
 pub mod mail_run_apply_task;
 pub mod mail_run_apply_request;
+pub mod mail_run_inform_request;
 pub mod vault_setting;
 pub mod vault_choice;
 pub mod sync_project;

@@ -5,10 +5,12 @@ import {
   ProposalLine,
   applyRefusal,
   httpsHost,
+  informRefusal,
   offersReportSpam,
   outcomeNote,
   runRefusal,
   shownHost,
+  textRows,
   undoRefusal,
   unsubscribeOf,
 } from "./MailRun";
@@ -69,6 +71,18 @@ describe("ProposalLine", () => {
 
     expect(html).not.toContain("Reply");
     expect(html).not.toContain("Archive");
+  });
+
+  it("leaves Inform to its own form: its note and text are edited there, and Archive is its checkbox", () => {
+    const html = line({
+      proposals: [
+        { act: "INFORM", reason: "News.", note: "Projects/House.md", text: "### 2026-09-24 Offer" },
+        { act: "ARCHIVE", reason: "" },
+      ],
+    });
+
+    expect(html).not.toContain("Archive");
+    expect(html).not.toContain("Projects/House.md");
   });
 
   it("names the assistant on a mail that instructs it, and shows no Proposal", () => {
@@ -183,5 +197,27 @@ describe("offersReportSpam", () => {
       true,
       true,
     ]);
+  });
+});
+
+describe("Inform text", () => {
+  it("fits the text box to the text, counting wrapped lines, between 3 and 16 rows", () => {
+    expect(textRows("short")).toBe(3);
+    expect(textRows("one\ntwo\nthree\nfour\nfive")).toBe(6);
+    expect(textRows("x".repeat(130))).toBe(4);
+    expect(textRows("line\n".repeat(40))).toBe(16);
+  });
+
+  it("does not name Gmail when the Vault failed", () => {
+    expect(informRefusal(new BackendRejected("mail-act-failed", ""))).toContain("Vault");
+    expect(informRefusal(new BackendRejected("mail-act-refused", ""))).not.toContain("Gmail");
+  });
+});
+
+describe("Inform refusals", () => {
+  it("does not say the text was changed when Inform is refused", () => {
+    expect(informRefusal(new BackendRejected("mail-inform-refused", ""))).not.toContain("text was changed");
+    expect(informRefusal(new BackendRejected("mail-inform-refused", ""))).toContain("Untick Inform, or change the note or the text.");
+    expect(informRefusal(new BackendRejected("mail-unavailable", ""))).toContain("cannot be read");
   });
 });

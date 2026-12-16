@@ -45,14 +45,17 @@ pub enum Assessment {
 }
 
 /// The acts a button in the client may send through the port (ADR 0066), by Connector and tool, and the label a Mail
-/// Inbox Run puts on the mails it took, under the standing Approval the user gave a button (ADR 0075), and Report spam
-/// and its undo (ADR 0078).
-const BUTTON_ACTS: [(&str, &str); 5] = [
+/// Inbox Run puts on the mails it took, under the standing Approval the user gave a button (ADR 0075), Report spam and
+/// its undo (ADR 0078), and the Vault's own acts for Inform and its undo (ADR 0081), asked Once.
+const BUTTON_ACTS: [(&str, &str); 8] = [
     ("gmail", "archive_message"),
     ("gmail", "unarchive_message"),
     ("gmail", "label_assistant"),
     ("gmail", "report_spam"),
     ("gmail", "unreport_spam"),
+    ("vault", "write"),
+    ("vault", "edit"),
+    ("vault", "trash"),
 ];
 
 /// Tools only a button path sends, never the model: it is not offered them, and a call it makes anyway is a Blocked
@@ -234,12 +237,14 @@ impl OutboundPort {
 
     /// Sends an Outward Act the user started with a button in the client, under `approval` (ADR 0066). The caller has
     /// decided the Approval; there is no Session and no reply. The Disclosure is written before the call and stays
-    /// when the call fails. Only the acts in [`BUTTON_ACTS`] are sent.
+    /// when the call fails. For a Vault call the Disclosure keeps `disclosed`, which carries less than `arguments` when the call
+    /// holds more than the user needs to keep, such as a note; for any other Connector it keeps `arguments`. Only the acts in [`BUTTON_ACTS`] are sent.
     pub async fn send_button_act(
         &self,
         connector: &str,
         tool: &str,
         arguments: &str,
+        disclosed: &str,
         approval: ApprovalId,
         choice: ApprovalChoice,
     ) -> Result<ButtonAct, StoreError> {
@@ -252,22 +257,39 @@ impl OutboundPort {
         let (Some(target), true) = (target, BUTTON_ACTS.contains(&(connector, tool))) else {
             return Ok(ButtonAct::NotOnOffer);
         };
+        let disclosure = DisclosureId::mint();
         self.disclosures.save(&Disclosure {
-            id: DisclosureId::mint(),
+            id: disclosure,
             session_id: None,
             reply_id: None,
             connector: connector.to_string(),
             tool: tool.to_string(),
-            arguments: arguments.to_string(),
+            arguments: if target.connector.within_custody() { disclosed } else { arguments }.to_string(),
             destination: None,
             approval_id: approval,
             choice,
             disclosed_at: self.clock.now(),
         })?;
         tracing::debug!(connector, tool, approval = %approval, "sending a button act");
-        Ok(match target.connector.call(tool, arguments).await {
-            Ok(_) => ButtonAct::Sent,
+        let answered = match target.connector.act(tool, arguments).await {
+            Some(acted) => acted,
+            None => target
+                .connector
+                .call(tool, arguments)
+                .await
+                .map(|content| Acted { content, destination: None }),
+        };
+        Ok(match answered {
+            Ok(acted) => {
+                // The Vault says where it put a note, so Erase Everything can find it again.
+                if let Some(destination) = &acted.destination {
+                    self.disclosures.set_destination(disclosure, destination)?;
+                }
+                ButtonAct::Sent
+            }
             Err(e) if e.0 == CONNECTOR_REFUSED => ButtonAct::Refused,
+            // A refused Vault call wrote nothing: its failures are fixed texts about files on this machine.
+            Err(_) if target.connector.within_custody() => ButtonAct::Refused,
             Err(e) => {
                 tracing::warn!(connector, tool, reason = %e.0, "button act failed");
                 ButtonAct::Failed

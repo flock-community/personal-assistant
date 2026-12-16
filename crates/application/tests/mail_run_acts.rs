@@ -416,6 +416,15 @@ impl MailInboxRunStore for FailingSecondAct {
     fn remove_draft(&self, mail_id: &str) -> Result<(), StoreError> {
         self.inner.remove_draft(mail_id)
     }
+    fn add_inform(&self, inform: &pa_domain::mail::AppliedInform) -> Result<(), StoreError> {
+        self.inner.add_inform(inform)
+    }
+    fn informs(&self) -> Result<Vec<pa_domain::mail::AppliedInform>, StoreError> {
+        self.inner.informs()
+    }
+    fn remove_inform(&self, mail_id: &str) -> Result<(), StoreError> {
+        self.inner.remove_inform(mail_id)
+    }
 }
 
 #[tokio::test]

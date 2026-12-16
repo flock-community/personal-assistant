@@ -433,6 +433,7 @@ const PROPOSAL_ACTS: { act: MailProposal["act"]; label: string; unavailable: str
   { act: "REPLY", label: "Reply", unavailable: "Reply is proposed, but the mail could not be read." },
   { act: "TASK", label: "Task", unavailable: "" },
   { act: "KEEP", label: "Keep", unavailable: "Keep is proposed. No mail follows in the list." },
+  { act: "INFORM", label: "Inform", unavailable: "Inform is proposed. Apply it from the Mail Inbox Run, which shows the note and the text." },
 ];
 
 /**
@@ -482,7 +483,7 @@ export function ProposalPanel({
       </BusyButton>
     );
   }
-  const handlers: Record<MailProposal["act"], (() => void) | undefined> = { ARCHIVE: onArchive, REPLY: onReply, TASK: onTask, KEEP: onKeep, WAITING_FOR: undefined, UNSUBSCRIBE: undefined };
+  const handlers: Record<MailProposal["act"], (() => void) | undefined> = { ARCHIVE: onArchive, REPLY: onReply, TASK: onTask, KEEP: onKeep, WAITING_FOR: undefined, UNSUBSCRIBE: undefined, INFORM: undefined };
   const blocked = PROPOSAL_ACTS.find(({ act }) => act === proposal.act && !handlers[act]);
   return (
     <section ref={focusRef} tabIndex={-1} aria-label="Proposal" className="record flex flex-col gap-2">
