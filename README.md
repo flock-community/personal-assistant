@@ -169,3 +169,7 @@ Not built yet:
 - 🚧 The count of pending captures in Privacy Status ([ADR-0010](docs/adr/0010-the-capture-buffer-drains-in-the-foreground.md)).
 
 The project is built by deciding before building: open questions are worked one at a time in Linear, and decisions that are hard to reverse become ADRs.
+
+## License
+
+Licensed under the GNU Affero General Public License v3.0 or later. See [LICENSE](LICENSE).
