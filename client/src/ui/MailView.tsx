@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ApprovalChoice, HarnessValues, MailActOutcome, MailLabel, MailLabelListing, MailListing, MailMessage, MailRunRow, MailSummary } from "../capture/port";
+import type { ApprovalChoice, HarnessValues, MailActOutcome, MailLabel, MailLabelListing, MailListing, MailMessage, MailSummary } from "../capture/port";
 import { BusyButton, MailAssistPane, type MailAssistActions } from "./MailAssist";
-import { MailActsPanel, useMailActs, type MailAct } from "./MailActs";
+import { MailActsPanel, useMailActs, type MailAct, type MailActsView } from "./MailActs";
 import { RelatedPagesPanel, type RelatedPagesActions } from "./RelatedPages";
-import { MailRun, type MailRunActions } from "./MailRun";
-import { nextOpenRow } from "./runView";
+import { MailRun, type MailRunActions, type RunMailProps } from "./MailRun";
 import { LoadingRows } from "./LoadingRows";
 import { SegmentedTabs } from "./SegmentedTabs";
 import { useMediaQuery } from "./motion";
@@ -76,20 +75,6 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
   const [open, setOpen] = useState<MailMessage | undefined>(undefined);
   const [openFailed, setOpenFailed] = useState(false);
   const [reading, setReading] = useState(false);
-  /** Changes when a mail was archived or undone in the reading pane, so the Run view reads its report again. */
-  const [runVersion, setRunVersion] = useState(0);
-  /** The rows of the Run view as last reported, for Next and Keep in the reading pane. */
-  const [runRows, setRunRows] = useState<MailRunRow[]>([]);
-  const [keepFailed, setKeepFailed] = useState(false);
-  /** The mail whose draft Apply saved; `n` changes each time, so the pane reads the mail's assist again. */
-  const [draftOpened, setDraftOpened] = useState<{ id: string; n: number } | undefined>(undefined);
-  /** The mail whose draft the pane scrolls to once: cleared when the pane has read it, so a later open does not scroll. */
-  const [scrollDraftId, setScrollDraftId] = useState<string | undefined>(undefined);
-  /** The last act in the reading pane on a mail of the Run view, for its Undo toast; cleared when the view is left. */
-  const [paneActed, setPaneActed] = useState<{ id: string; act: MailAct; n: number } | undefined>(undefined);
-  useEffect(() => {
-    if (query !== INBOX_RUN.query) setPaneActed(undefined);
-  }, [query]);
   /** Said in the status line under the list, e.g. after a discard that closed the pane. */
   const [notice, setNotice] = useState("");
   /** The index of the row to focus once the list is on screen again; past the end, the last row or the empty state. */
@@ -141,6 +126,8 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
     measureChips();
   }, [query, folderList, measureChips, reading]);
   const queryRef = useRef(query);
+  const runRef = useRef(run);
+  runRef.current = run;
   shownRef.current = messages;
   selectedRef.current = selected;
   queryRef.current = query;
@@ -323,10 +310,26 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
 
   // A mail opened from its address (#/mail/<id>) need not be in the list on screen.
   useEffect(() => {
-    if (openId === undefined || openId === readId.current) return;
-    fromAddress.current = true;
-    setReading(true);
-    read(openId);
+    if (openId === undefined || openId === readId.current || queryRef.current === INBOX_RUN.query) return; // a Run card opens its own
+    let stale = false;
+    setReading(true); // at once, so an Escape while the report is read closes the open (and drops the answer, see close())
+    const inInbox = () => {
+      if (stale) return;
+      fromAddress.current = true;
+      read(openId);
+    };
+    // A mail of the latest run opens as a card in the Run folder; any other mail opens in the pane.
+    runRef.current.onReport().then(
+      (report) => {
+        if (stale) return;
+        if (report?.rows.some((row) => row.mailId === openId && row.found)) setQuery(INBOX_RUN.query);
+        else inInbox();
+      },
+      inInbox,
+    );
+    return () => {
+      stale = true;
+    };
   }, [openId, read]);
 
   useEffect(() => {
@@ -358,42 +361,40 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
     [messages, open, read, onOpenId],
   );
 
+  // The handler is renewed on every render and listened to once: a key pressed while React swaps listeners is not lost.
+  const onKey = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  onKey.current = (event: KeyboardEvent) => {
+    // Taken already, as the letter of a G sequence (App).
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (typing(event.target)) {
+      if (event.key === "Escape") (event.target as HTMLElement).blur();
+      return;
+    }
+    if (event.key !== "/" && queryRef.current === INBOX_RUN.query) return; // the Run view has its own keys
+    if (event.key === "/") {
+      event.preventDefault();
+      searchRef.current?.focus();
+    } else if (event.key === "j" || event.key === "ArrowDown") {
+      event.preventDefault();
+      select(stepSelection(selected, messages.length, 1), false);
+    } else if (event.key === "k" || event.key === "ArrowUp") {
+      event.preventDefault();
+      select(stepSelection(selected, messages.length, -1), false);
+    } else if (event.key === "Enter" && selected >= 0) {
+      select(selected, true);
+    } else if (event.key === "Escape" && reading) {
+      event.preventDefault();
+      close();
+    }
+  };
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      // Taken already, as the letter of a G sequence (App).
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (typing(event.target)) {
-        if (event.key === "Escape") (event.target as HTMLElement).blur();
-        return;
-      }
-      if (event.key === "/") {
-        event.preventDefault();
-        searchRef.current?.focus();
-      } else if (event.key === "j" || event.key === "ArrowDown") {
-        event.preventDefault();
-        select(stepSelection(selected, messages.length, 1), false);
-      } else if (event.key === "k" || event.key === "ArrowUp") {
-        event.preventDefault();
-        select(stepSelection(selected, messages.length, -1), false);
-      } else if (event.key === "Enter" && selected >= 0) {
-        select(selected, true);
-      } else if (event.key === "Escape" && reading) {
-        event.preventDefault();
-        close();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [select, selected, messages.length, reading]);
+    const forward = (event: KeyboardEvent) => onKey.current(event);
+    window.addEventListener("keydown", forward);
+    return () => window.removeEventListener("keydown", forward);
+  }, []);
 
   /** The mail leaves the shown and the cached inbox on archive, and comes back to both. Other lists keep it: it is in All Mail. */
   function acted(act: MailAct, message: MailMessage) {
-    setRunVersion((version) => version + 1);
-    if (query === INBOX_RUN.query) setPaneActed((last) => ({ id: message.id, act, n: (last?.n ?? 0) + 1 }));
-    if (act === "archive" && query === INBOX_RUN.query) {
-      const following = nextOpenRow(runRows, message.id);
-      if (following) openRun(following);
-    }
     const lists = listsOf(onList);
     const cached = lists.get(INBOX);
     const shownInbox = query === INBOX ? messages : undefined;
@@ -416,42 +417,6 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
         setSelected(restored.findIndex((hit) => hit.id === message.id));
       }
     }
-  }
-
-  function openRun(id: string) {
-    setReading(true);
-    read(id);
-    onOpenId?.(id);
-  }
-
-  /** Apply saved a Reply's draft: the pane opens the mail again, reads the draft and scrolls to it. */
-  function openDraft(id: string) {
-    setDraftOpened((was) => ({ id, n: (was?.n ?? 0) + 1 }));
-    setScrollDraftId(id);
-    openRun(id);
-  }
-
-  /**
-   * Undo all changed the draft of a mail: the pane, when it shows that mail, reads it again from its top (Apply had
-   * scrolled it to the draft). The key tells which mail that is, so no check of `open` is made here: it is from the
-   * render that began Undo all, and a mail opened since would be skipped.
-   */
-  function refreshPane(id: string) {
-    setDraftOpened((was) => ({ id, n: (was?.n ?? 0) + 1 }));
-    if (paneRef.current) paneRef.current.scrollTop = 0;
-  }
-
-  /** Keep on the open run row marks it kept and opens the next open mail. */
-  function keepRunRow(id: string) {
-    const following = nextOpenRow(runRows, id);
-    setKeepFailed(false);
-    run.onClose(id, "KEPT").then(
-      () => {
-        setRunVersion((version) => version + 1);
-        if (following) openRun(following);
-      },
-      () => setKeepFailed(true),
-    );
   }
 
   /** The index of the mail after this one in the shown list, by its old place when it left the list; -1 for none. */
@@ -526,7 +491,7 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
   );
   const folderName = folderList.find((folder) => folder.query === query)?.name;
 
-  const runRow = query === INBOX_RUN.query ? runRows.find((row) => row.mailId === open?.id) : undefined;
+  const inRun = query === INBOX_RUN.query;
   return (
     <section aria-labelledby="view-title-mail" className="mail page-wide @container flex min-h-0 flex-1 flex-col">
       {/* The top offset of a .page's 1.25rem padding (the 1rem margin is .page-wide's own), so the rule lands where it does on the other views. */}
@@ -576,20 +541,25 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
           role="tabpanel"
           // A label of its own: the folder tabs are a list on a wide pane and chips on a phone, with different ids.
           aria-label={folderName ? `${folderName} messages` : "Search results"}
-          className={`min-h-0 w-full flex-none flex-col border-line @3xl:flex @3xl:w-[22rem] @3xl:border-r ${reading ? "hidden" : "flex"}`}
+          className={`min-h-0 w-full flex-none flex-col border-line @3xl:flex ${inRun ? "@3xl:flex-1" : "@3xl:w-[22rem] @3xl:border-r"} ${reading && !inRun ? "hidden" : "flex"}`}
         >
-          {query === INBOX_RUN.query ? (
+          {inRun ? (
             <MailRun
               actions={run}
               onAct={onAct}
-              version={runVersion}
-              openId={open?.id}
-              onOpen={openRun}
-              onRows={setRunRows}
-              actedInPane={paneActed}
-              onDraftSaved={openDraft}
-              onDraftChanged={refreshPane}
+              renderMail={(props) => (
+                <RunMail
+                  id={props.id}
+                  key={`${props.id}:${props.version}`}
+                  onGet={onGet}
+                  assist={assistHere}
+                  settings={settings}
+                  related={related}
+                />
+              )}
               onOpenDrafts={() => choose(DRAFT_REPLIES.query)}
+              openId={openId}
+              onOpenId={onOpenId}
             />
           ) : (
             <>
@@ -659,30 +629,12 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
             </>
           )}
         </div>
+        {!inRun && (
         <article
           ref={paneRef}
           aria-label="Message"
           className={`mail-reading min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @3xl:flex ${reading ? "flex" : "hidden"}`}
         >
-          {runRow && runRow.closed === undefined && (
-            <div role="group" aria-label="Run row" className="flex flex-wrap gap-2 border-b border-line p-3">
-              {runRow.state === "PROPOSED" && !runRow.spam && (
-                <button type="button" className="hud-button" onClick={() => keepRunRow(runRow.mailId)}>
-                  Keep
-                </button>
-              )}
-              {nextOpenRow(runRows, runRow.mailId) && (
-                <button type="button" className="hud-button" onClick={() => openRun(nextOpenRow(runRows, runRow.mailId)!)}>
-                  Next
-                </button>
-              )}
-              {keepFailed && (
-                <p role="alert" className="m-0 text-sm text-danger">
-                  The row was not marked. Try again.
-                </p>
-              )}
-            </div>
-          )}
           <ReadingPane
             message={open}
             failed={openFailed}
@@ -701,18 +653,16 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
             onActed={acted}
             nextIndex={nextIndex}
             onOpenIndex={(index) => select(index, true)}
-            draftOpened={draftOpened}
-            scrollDraftId={scrollDraftId}
-            onDraftShown={() => setScrollDraftId(undefined)}
           />
         </article>
+        )}
       </div>
     </section>
   );
 }
 
 interface OpenMailProps {
-  onBack: () => void;
+  onBack?: () => void;
   /** What Back returns to: the folder or the search results. */
   backLabel: string;
   assist: MailAssistActions;
@@ -722,10 +672,6 @@ interface OpenMailProps {
   onActed: (act: MailAct, message: MailMessage) => void;
   nextIndex: (id: string) => number;
   onOpenIndex: (index: number) => void;
-  /** Set for the mail whose draft a Run Apply just saved: the pane starts again on it and scrolls to the draft. */
-  draftOpened?: { id: string; n: number };
-  scrollDraftId?: string;
-  onDraftShown: () => void;
 }
 
 function ReadingPane({
@@ -771,7 +717,40 @@ function ReadingPane({
       </div>
     );
   }
-  return <OpenMail key={`${message.id}:${rest.draftOpened?.id === message.id ? rest.draftOpened.n : 0}`} message={message} {...rest} />;
+  return <OpenMail key={message.id} message={message} {...rest} />;
+}
+
+/** The mail of a Run card: read when the card opens it, with the related pages and the assist of the reading pane. */
+function RunMail({
+  id,
+  onGet,
+  assist,
+  settings,
+  related,
+}: Pick<RunMailProps, "id"> & Pick<MailViewProps, "onGet" | "related"> & { assist: MailAssistActions; settings: Promise<HarnessValues> }) {
+  const [found, setFound] = useState<{ message?: MailMessage } | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    onGet(id).then(
+      (message) => live && setFound({ message }),
+      () => live && setFound({}),
+    );
+    return () => {
+      live = false;
+    };
+  }, [id, onGet]);
+  if (!found) return <p className="m-0 text-sm text-muted">Loading…</p>;
+  if (!found.message)
+    return (
+      <p role="alert" className="m-0 text-sm text-danger">
+        That mail could not be read.
+      </p>
+    );
+  return (
+    <article aria-label="Message" className="mail-reading flex min-w-0 flex-col gap-4">
+      <MailContent message={found.message} assist={assist} settings={settings} related={related} />
+    </article>
+  );
 }
 
 /** The shape of one mail row while the list loads. */
@@ -815,16 +794,42 @@ function DiscardUnread({ onDiscard }: { onDiscard: () => Promise<void> }) {
 }
 
 /** One open mail, keyed by it: the acts and what the model wrote about it start again for each mail. */
-function OpenMail({ message, onBack, backLabel, assist, settings, onAct, related, onActed, nextIndex, onOpenIndex, scrollDraftId, onDraftShown }: { message: MailMessage } & OpenMailProps) {
+function OpenMail({ message, onBack, backLabel, assist, settings, onAct, related, onActed, nextIndex, onOpenIndex }: { message: MailMessage } & OpenMailProps) {
   const acts = useMailActs(message.id, message.inInbox, message.archived, onAct, (act) => onActed(act, message), message.inSpam);
   const next = nextIndex(message.id);
   const openNext = next >= 0 ? () => onOpenIndex(next) : undefined;
-  const sender = parseSender(message.from);
   return (
     <div className="flex flex-col gap-4 p-4 @3xl:p-6">
       <button type="button" onClick={onBack} className="hud-button back-button self-start @3xl:hidden">
         {backLabel}
       </button>
+      <MailContent message={message} assist={assist} settings={settings} related={related} acts={acts} onNext={openNext} />
+    </div>
+  );
+}
+
+/**
+ * The mail itself: header, the acts when `acts` is given, the related pages and the assist with the body. A Run card
+ * has its own acts, so it passes none.
+ */
+function MailContent({
+  message,
+  assist,
+  settings,
+  related,
+  acts,
+  onNext,
+}: {
+  message: MailMessage;
+  assist: MailAssistActions;
+  settings: Promise<HarnessValues>;
+  related?: RelatedPagesActions;
+  acts?: MailActsView;
+  onNext?: () => void;
+}) {
+  const sender = parseSender(message.from);
+  return (
+    <>
       <header className="flex flex-col gap-3 border-b border-line pb-4">
         <h2 tabIndex={-1} className="m-0 text-xl leading-snug font-semibold break-words text-ink">
           {message.subject || "(no subject)"}
@@ -844,7 +849,7 @@ function OpenMail({ message, onBack, backLabel, assist, settings, onAct, related
         </p>
       </header>
       {/* The Archive is in the assist row: with nothing else to show, the group takes no gap either. */}
-      <MailActsPanel acts={acts} onNext={openNext} hideArchive className={acts.inInbox && acts.state.kind === "idle" ? "-mb-4" : ""} />
+      {acts && <MailActsPanel acts={acts} onNext={onNext} hideArchive className={acts.inInbox && acts.state.kind === "idle" ? "-mb-4" : ""} />}
       {/* The related pages follow the mail, so its first lines show without a scroll. */}
       {related && (
         <RelatedPagesPanel
@@ -859,11 +864,9 @@ function OpenMail({ message, onBack, backLabel, assist, settings, onAct, related
         subject={message.subject}
         actions={assist}
         settings={settings}
-        onArchive={acts.inInbox ? acts.archive : undefined}
-        archiveWaiting={acts.state.kind === "busy" || acts.state.kind === "asking"}
-        onKeep={openNext}
-        focusDraft={scrollDraftId === message.id}
-        onDraftShown={onDraftShown}
+        onArchive={acts?.inInbox ? acts.archive : undefined}
+        archiveWaiting={acts !== undefined && (acts.state.kind === "busy" || acts.state.kind === "asking")}
+        onKeep={onNext}
       >
         <div className="mail-body flex flex-col gap-3 text-sm leading-relaxed break-words text-ink">
           {paragraphs(message.body).map((paragraph, index) => (
@@ -874,6 +877,6 @@ function OpenMail({ message, onBack, backLabel, assist, settings, onAct, related
         </div>
         {message.truncated && <p className="m-0 text-xs text-warn">The mail is longer than this; the rest is cut off.</p>}
       </MailAssistPane>
-    </div>
+    </>
   );
 }

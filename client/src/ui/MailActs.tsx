@@ -33,6 +33,8 @@ const WITHHELD: Record<NonNullable<MailActOutcome["alwaysWithheld"]>, string> = 
   NEVER: "Always allow is not offered for this act.",
 };
 
+const DENIED_TEXT = "Denied. Nothing was changed.";
+
 const DONE: Record<MailAct, string> = {
   archive: "Archived. The mail is still in All Mail.",
   unarchive: "Back in the inbox.",
@@ -85,7 +87,7 @@ export function mailActController(io: MailActIo) {
         io.focus("approval");
         return;
       }
-      if (outcome.status === "DENIED") io.setState({ kind: "done", text: "Denied. Nothing was changed." });
+      if (outcome.status === "DENIED") io.setState({ kind: "done", text: DENIED_TEXT });
       else {
         io.onDone(act);
         io.setState({ kind: "done", text: DONE[act] });
@@ -221,6 +223,10 @@ export function MailActsPanel({
   hideArchive,
   reportSpam,
   unsubscribe,
+  unsubscribeHost,
+  describedBy,
+  hideUndo,
+  quiet,
   className = "",
 }: {
   acts: MailActsView;
@@ -230,14 +236,24 @@ export function MailActsPanel({
   reportSpam?: boolean;
   /** An https link from the mail's own header: opened as an ordinary link in a new window. The assistant never requests it. */
   unsubscribe?: string;
+  /** The host the link opens, shown in its text: the user's check of where a link from a stranger goes. */
+  unsubscribeHost?: string;
+  /** Another control undoes the act (a Run row's Undo all): no Undo or Move to inbox here. */
+  hideUndo?: boolean;
+  /** The id of the text that says which mail the buttons act on, for a list of cards. */
+  describedBy?: string;
+  /** Another control announces the result of an act (the Run view's toast and status): it is not shown or announced here. */
+  quiet?: boolean;
   className?: string;
 }) {
   const { inInbox, archived, archivedHere, inSpam, spamHere, state } = acts;
   const busy = state.kind === "busy" || state.kind === "asking";
+  const hush = quiet && state.kind === "done" && state.text !== DENIED_TEXT; // a denial is said here, nothing else says it
   const button = (label: string, onClick: () => void, extra = "") => (
     <button
       type="button"
       aria-disabled={busy || undefined}
+      aria-describedby={describedBy}
       onClick={busy ? undefined : onClick}
       className={`hud-button aria-disabled:cursor-default aria-disabled:opacity-40 ${extra}`}
     >
@@ -251,20 +267,25 @@ export function MailActsPanel({
         {inInbox && !hideArchive && button("Archive", acts.archive)}
         {inInbox && reportSpam && button("Report spam", acts.spam)}
         {unsubscribe && (
-          <a href={unsubscribe} target="_blank" rel="noopener noreferrer" className="hud-button">
-            Unsubscribe
+          <a href={unsubscribe} target="_blank" rel="noopener noreferrer" aria-describedby={describedBy} className="hud-button">
+            Unsubscribe{unsubscribeHost && ` · ${unsubscribeHost}`}
           </a>
         )}
         {inSpam && button(spamHere ? "Undo" : "Not spam", acts.unspam)}
-        {!inInbox && !inSpam && archivedHere && button("Undo", acts.unarchive)}
-        {!inInbox && !inSpam && !archivedHere && archived && button("Move to inbox", acts.unarchive)}
+        {!hideUndo && !inInbox && !inSpam && archivedHere && button("Undo", acts.unarchive)}
+        {!hideUndo && !inInbox && !inSpam && !archivedHere && archived && button("Move to inbox", acts.unarchive)}
         {(archivedHere || spamHere) && onNext && button("Next mail", onNext)}
       </div>
       {approval && (
         <ActApproval ref={acts.approvalRef} outcome={approval} sending={state.kind === "busy"} onAnswer={acts.answer} />
       )}
       {/* Out of the flow while empty, but kept in the tree, so the first announcement is read out. */}
-      <p role="status" className="m-0 text-sm text-muted empty:absolute">
+      {/* The Run view says the result itself (toast, status): this line is then neither announced nor shown. */}
+      <p
+        role={hush ? undefined : "status"}
+        hidden={hush}
+        className="m-0 text-sm text-muted empty:absolute"
+      >
         {state.kind === "busy" ? "Sending…" : state.kind === "done" ? state.text : ""}
       </p>
       {state.kind === "failed" && (

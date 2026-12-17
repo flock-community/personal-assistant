@@ -11,7 +11,7 @@ export const SHORTCUT_EVENT = "pa:shortcut";
 export type MenuCommand = "new-chat" | "palette" | "mail" | "calendar" | "notebook" | "settings" | "tasks";
 
 /** The keys of the Inbox run view (ADR 0074): move between open rows, and Archive, Keep or Skip the focused one. */
-export const RUN_KEYS = { next: "j", previous: "k", archive: "e", keep: "l", skip: "s" } as const;
+export const RUN_KEYS = { next: "j", previous: "k", archive: "e", keep: "l", skip: "s", undo: "u" } as const;
 
 export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
 

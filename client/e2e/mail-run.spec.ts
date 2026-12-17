@@ -21,6 +21,22 @@ async function answerNextLate(page: Page, url: string, ms: number, count = 1) {
   });
 }
 
+/** Opens the mail of a card with Read mail and returns the reading pane inside the card. */
+async function readMail(card: Locator) {
+  await card.getByRole("button", { name: "Read mail" }).click();
+  return card.getByRole("article", { name: "Message" });
+}
+
+const ARCHIVE_TOAST = /^Archived .+\.\s*Undo$/;
+
+/** Archives a card that has no form (the Newsletter) by its own Archive button and its Approval. */
+async function archiveNewsletter(rows: Locator) {
+  const card = rows.getByRole("listitem").filter({ hasText: "Newsletter" });
+  await card.getByRole("button", { name: "Archive", exact: true }).click();
+  await card.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  return card;
+}
+
 const answerNextReportLate = (page: Page, ms: number) => answerNextLate(page, "**/mail/runs/latest", ms);
 
 test.use({ viewport: { width: 1600, height: 1000 } });
@@ -84,7 +100,7 @@ test("keys move between open rows, Archive asks first and offers Undo in a toast
 
   await expect(spam).toContainText("Archived");
   await expect(current).toContainText("Sam");
-  const toast = run.getByRole("status").filter({ hasText: "Archived." });
+  const toast = run.getByRole("status").filter({ hasText: ARCHIVE_TOAST });
   await expect(toast.getByRole("button", { name: "Undo" })).toBeVisible();
 
   await page.keyboard.press("s");
@@ -94,8 +110,9 @@ test("keys move between open rows, Archive asks first and offers Undo in a toast
   await expect(rows.getByRole("listitem").filter({ hasText: "new passport" })).toContainText("Kept");
   await expect(current).toContainText("Viewing on Thursday");
   await expect(run).toContainText("2 open");
+  await expect(toast).toHaveCount(0); // a Skip of another mail closed the toast
 
-  await toast.getByRole("button", { name: "Undo" }).click();
+  await spam.getByRole("button", { name: "Undo", exact: true }).click();
   await spam.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
   await expect(spam).not.toContainText("Archived");
 });
@@ -125,162 +142,140 @@ test("a row opened with the mouse is the row the keys act on", async ({ page }) 
   const rows = run.getByRole("list", { name: "Inbox run mails" });
   await expect(rows.getByRole("listitem")).toHaveCount(5);
 
-  await rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" }).getByRole("button", { name: /Viewing/ }).click();
+  await readMail(rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" }));
   await page.keyboard.press("s");
 
   await expect(rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" })).toContainText("Skipped");
   await expect(rows.getByRole("listitem").filter({ hasText: "new passport" })).not.toContainText("Skipped");
 });
 
-test("Archive in the reading pane archives the row, opens the next open mail and leaves the row without its Archive button", async ({
+test("Archive on a card whose mail is open archives the row, the card has the Archive button once, and the keys' focus moves on", async ({
   page,
 }) => {
   const run = await openRunView(page);
   await run.getByRole("button", { name: "Run now" }).click();
   const rows = run.getByRole("list", { name: "Inbox run mails" });
   await expect(rows.getByRole("listitem")).toHaveCount(5);
-  const passport = rows.getByRole("listitem").filter({ hasText: "new passport" });
-  const pane = page.getByRole("article", { name: "Message" });
+  const newsletter = rows.getByRole("listitem").filter({ hasText: "Newsletter" });
+  await readMail(newsletter);
 
-  await passport.getByRole("button", { name: /passport/ }).click();
-  await expect(pane.getByRole("heading", { level: 2 })).toContainText("passport");
-  await pane.getByRole("button", { name: "Archive", exact: true }).first().click();
-  await pane.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  await expect(newsletter.getByRole("button", { name: "Archive", exact: true })).toHaveCount(1);
+  await archiveNewsletter(rows);
 
-  await expect(passport).toContainText("Archived");
-  await expect(passport.getByRole("button", { name: "Archive", exact: true })).toHaveCount(0);
-  await expect(passport.getByRole("button", { name: "Move to inbox" })).toBeVisible();
-  await expect(pane.getByRole("heading", { level: 2 })).toContainText("Viewing on Thursday");
+  await expect(newsletter).toContainText("Archived");
+  await expect(newsletter.getByRole("button", { name: "Archive", exact: true })).toHaveCount(0);
+  await expect(newsletter.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+  await expect(rows.locator("[aria-current=true]")).toContainText("Sam");
 });
 
-test("the reading pane of a run row offers Next and Keep", async ({ page }) => {
+test("Read mail opens the mail in its card, Hide mail closes it, and Keep is on the card", async ({ page }) => {
   const run = await openRunView(page);
   await run.getByRole("button", { name: "Run now" }).click();
   const rows = run.getByRole("list", { name: "Inbox run mails" });
   await expect(rows.getByRole("listitem")).toHaveCount(5);
-  const pane = page.getByRole("article", { name: "Message" });
-  const group = page.getByRole("group", { name: "Run row" });
+  const sam = rows.getByRole("listitem").filter({ hasText: "Book club" });
 
-  await rows.getByRole("listitem").filter({ hasText: "Book club" }).getByRole("button", { name: /Book club/ }).click();
-  await expect(group.getByRole("button", { name: "Keep" })).toHaveCount(0); // an instructing mail has no Proposal
-  await group.getByRole("button", { name: "Next", exact: true }).click();
-  await expect(pane.getByRole("heading", { level: 2 })).toContainText("passport");
-
-  await group.getByRole("button", { name: "Keep" }).click();
-  await expect(rows.getByRole("listitem").filter({ hasText: "new passport" })).toContainText("Kept");
-  await expect(pane.getByRole("heading", { level: 2 })).toContainText("Viewing on Thursday");
-});
-
-test("j and k open the row they move to, so the reading pane shows the row the keys act on", async ({ page }) => {
-  const run = await openRunView(page);
-  await run.getByRole("button", { name: "Run now" }).click();
-  const rows = run.getByRole("list", { name: "Inbox run mails" });
-  await expect(rows.getByRole("listitem")).toHaveCount(5);
-  const pane = page.getByRole("article", { name: "Message" });
-
-  await rows.getByRole("listitem").filter({ hasText: "Newsletter" }).getByRole("button", { name: /Newsletter/ }).click();
-  await expect(pane).toContainText("Newsletter");
-  await page.keyboard.press("j");
+  await expect(sam.getByRole("button", { name: "Keep" })).toHaveCount(0); // an instructing mail has no Proposal
+  const pane = await readMail(sam);
   await expect(pane.getByRole("heading", { level: 2 })).toContainText("Book club");
-  await page.keyboard.press("k");
-  await expect(pane).toContainText("Newsletter");
+  await sam.getByRole("button", { name: "Hide mail" }).click();
+  await expect(pane).toHaveCount(0);
+
+  await rows.getByRole("listitem").filter({ hasText: "new passport" }).getByRole("button", { name: "Keep" }).click();
+  await expect(rows.getByRole("listitem").filter({ hasText: "new passport" })).toContainText("Kept");
 });
 
-test("Archive in the reading pane shows the Undo toast of the Run view", async ({ page }) => {
+test("j and k move the focus mark, and Enter and Escape open and close the mail of the card the keys act on", async ({ page }) => {
   const run = await openRunView(page);
   await run.getByRole("button", { name: "Run now" }).click();
   const rows = run.getByRole("list", { name: "Inbox run mails" });
   await expect(rows.getByRole("listitem")).toHaveCount(5);
-  const passport = rows.getByRole("listitem").filter({ hasText: "new passport" });
-  const pane = page.getByRole("article", { name: "Message" });
+  const current = rows.locator("[aria-current=true]");
 
-  await passport.getByRole("button", { name: /passport/ }).click();
-  await pane.getByRole("button", { name: "Archive", exact: true }).first().click();
-  await pane.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
-  const toast = run.getByRole("status").filter({ hasText: "Archived." });
-  await expect(toast.getByRole("button", { name: "Undo" })).toBeVisible();
+  await page.keyboard.press("j");
+  await expect(current).toContainText("Newsletter");
+  await page.keyboard.press("Enter");
+  await expect(current.getByRole("article", { name: "Message" })).toContainText("Newsletter");
+  await page.keyboard.press("Escape");
+  await expect(current.getByRole("article", { name: "Message" })).toHaveCount(0);
+  await page.keyboard.press("j");
+  await expect(current).toContainText("Book club");
+  await page.keyboard.press("k");
+  await expect(current).toContainText("Newsletter");
+});
+
+test("Archive on a card shows the Undo toast of the Run view, which names the mail", async ({ page }) => {
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  await expect(rows.getByRole("listitem")).toHaveCount(5);
+  const newsletter = await archiveNewsletter(rows);
+  const toast = run.getByRole("status").filter({ hasText: ARCHIVE_TOAST });
+  await expect(toast).toContainText("Archived Newsletter.");
 
   await toast.getByRole("button", { name: "Undo" }).click();
-  await passport.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
-  await expect(passport).not.toContainText("Archived");
+  await newsletter.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  await expect(newsletter).not.toContainText("Archived");
 });
 
 test.describe("in a narrow window", () => {
   test.use({ viewport: { width: 1000, height: 900 } });
 
-  test("a key act does not start an Archive whose Approval card is in the hidden list", async ({ page }) => {
+  test("a key act asks its Approval in the card, which is on screen", async ({ page }) => {
     const run = await openRunView(page);
     await run.getByRole("button", { name: "Run now" }).click();
     const rows = run.getByRole("list", { name: "Inbox run mails" });
     await expect(rows.getByRole("listitem")).toHaveCount(5);
+    const passport = rows.getByRole("listitem").filter({ hasText: "new passport" });
 
-    await rows.getByRole("listitem").filter({ hasText: "new passport" }).getByRole("button", { name: /passport/ }).click();
-    await expect(page.getByRole("article", { name: "Message" }).getByRole("heading", { level: 2 })).toContainText("passport");
+    await readMail(passport);
     await page.keyboard.press("e");
-    await page.keyboard.press("s");
 
-    await expect(page.locator("[aria-label='Approval request']")).toHaveCount(0);
-    await page.getByRole("button", { name: "Back" }).click();
-    await expect(rows.getByRole("listitem").filter({ hasText: "new passport" })).not.toContainText("Skipped");
+    await expect(passport.getByRole("region", { name: "Approval request" })).toBeVisible();
   });
 });
 
-test("the toast's Undo of an Archive in the reading pane works while the report is still being read", async ({ page }) => {
+test("the toast's Undo of an Archive works while the report is still being read", async ({ page }) => {
   const run = await openRunView(page);
   await run.getByRole("button", { name: "Run now" }).click();
   const rows = run.getByRole("list", { name: "Inbox run mails" });
   await expect(rows.getByRole("listitem")).toHaveCount(5);
-  const passport = rows.getByRole("listitem").filter({ hasText: "new passport" });
-  const pane = page.getByRole("article", { name: "Message" });
-
-  await passport.getByRole("button", { name: /passport/ }).click();
   await answerNextReportLate(page, 4000); // the read after the Archive answers late
-  await pane.getByRole("button", { name: "Archive", exact: true }).first().click();
-  await pane.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
-  const toast = run.getByRole("status").filter({ hasText: "Archived." });
+  const newsletter = await archiveNewsletter(rows);
+  const toast = run.getByRole("status").filter({ hasText: ARCHIVE_TOAST });
   await toast.getByRole("button", { name: "Undo" }).click();
 
-  await expect(passport.getByRole("region", { name: "Approval request" })).toBeVisible({ timeout: 2000 });
+  await expect(newsletter.getByRole("region", { name: "Approval request" })).toBeVisible({ timeout: 2000 });
 });
 
-test("the Undo toast of an Archive in the reading pane is gone when the Run view is left and opened again", async ({ page }) => {
+test("the Undo toast is gone when the Run view is left and opened again", async ({ page }) => {
   const run = await openRunView(page);
   await run.getByRole("button", { name: "Run now" }).click();
   const rows = run.getByRole("list", { name: "Inbox run mails" });
   await expect(rows.getByRole("listitem")).toHaveCount(5);
-  const pane = page.getByRole("article", { name: "Message" });
-
-  await rows.getByRole("listitem").filter({ hasText: "new passport" }).getByRole("button", { name: /passport/ }).click();
-  await pane.getByRole("button", { name: "Archive", exact: true }).first().click();
-  await pane.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
-  await expect(run.getByRole("status").filter({ hasText: "Archived." })).toBeVisible();
+  await archiveNewsletter(rows);
+  await expect(run.getByRole("status").filter({ hasText: ARCHIVE_TOAST })).toBeVisible();
 
   const mail = page.getByRole("region", { name: "Mail" });
   await mail.getByRole("tab", { name: "Inbox", exact: true }).first().click();
   await mail.getByRole("tab", { name: "Inbox run" }).first().click();
 
   await expect(mail.getByRole("region", { name: "Inbox run" })).toBeVisible();
-  await expect(mail.getByRole("status").filter({ hasText: "Archived." })).toHaveCount(0);
+  await expect(mail.getByRole("status").filter({ hasText: ARCHIVE_TOAST })).toHaveCount(0);
 });
 
-test("Undo in the reading pane takes the toast away", async ({ page }) => {
+test("Undo on the card takes the toast away", async ({ page }) => {
   const run = await openRunView(page);
   await run.getByRole("button", { name: "Run now" }).click();
   const rows = run.getByRole("list", { name: "Inbox run mails" });
   await expect(rows.getByRole("listitem")).toHaveCount(5);
-  const passport = rows.getByRole("listitem").filter({ hasText: "new passport" });
-  const pane = page.getByRole("article", { name: "Message" });
+  const newsletter = await archiveNewsletter(rows);
+  await expect(run.getByRole("status").filter({ hasText: ARCHIVE_TOAST })).toBeVisible();
 
-  await passport.getByRole("button", { name: /passport/ }).click();
-  await pane.getByRole("button", { name: "Archive", exact: true }).first().click();
-  await pane.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
-  await expect(run.getByRole("status").filter({ hasText: "Archived." })).toBeVisible();
+  await newsletter.getByRole("button", { name: "Undo", exact: true }).click();
+  await newsletter.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
 
-  await passport.getByRole("button", { name: /passport/ }).click();
-  await pane.getByRole("button", { name: "Move to inbox" }).click();
-  await pane.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
-
-  await expect(run.getByRole("status").filter({ hasText: "Archived." })).toHaveCount(0, { timeout: 3000 });
+  await expect(run.getByRole("status").filter({ hasText: ARCHIVE_TOAST })).toHaveCount(0, { timeout: 3000 });
 });
 
 test("a report answer that is older than the last one does not overwrite it", async ({ page }) => {
@@ -289,21 +284,19 @@ test("a report answer that is older than the last one does not overwrite it", as
   const rows = run.getByRole("list", { name: "Inbox run mails" });
   await expect(rows.getByRole("listitem")).toHaveCount(5);
   const passport = rows.getByRole("listitem").filter({ hasText: "new passport" });
-  const pane = page.getByRole("article", { name: "Message" });
 
   // Keep on Anna reads the report again; that answer is taken before the Archive below and
   // arrives after it.
-  await rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" }).getByRole("button", { name: /Viewing/ }).click();
   await answerNextReportLate(page, 3000);
-  await page.getByRole("group", { name: "Run row" }).getByRole("button", { name: "Keep" }).click();
-  await rows.getByRole("listitem").filter({ hasText: "new passport" }).getByRole("button", { name: /passport/ }).click();
-  await expect(pane.getByRole("heading", { level: 2 })).toContainText("passport");
-  await pane.getByRole("button", { name: "Archive", exact: true }).first().click();
-  await pane.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
-  await expect(passport.getByRole("button", { name: "Move to inbox" })).toBeVisible();
+  await rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" }).getByRole("button", { name: "Keep" }).click();
+  await passport.getByRole("checkbox", { name: "Task", exact: true }).uncheck();
+  await passport.getByRole("checkbox", { name: "Waiting for" }).uncheck();
+  await passport.getByRole("button", { name: "Apply", exact: true }).click();
+  await passport.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  await expect(passport.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
 
   await page.waitForTimeout(3600);
-  await expect(passport.getByRole("button", { name: "Move to inbox" })).toBeVisible();
+  await expect(passport.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
   await expect(passport.getByRole("button", { name: "Archive", exact: true })).toHaveCount(0);
 });
 
@@ -368,25 +361,43 @@ test("a refused Run now does not hide the report the first read brought, even wh
   await expect(view.getByRole("list", { name: "Inbox run mails" }).getByRole("listitem")).toHaveCount(5);
 });
 
+/** Holds the answer of every call to `url` until `gate` opens; the server has handled the call by then. */
+async function holdAnswer(page: Page, url: string, gate: Promise<void>, method = "POST") {
+  await page.route(url, async (route) => {
+    if (route.request().method() !== method) return route.continue();
+    const response = await route.fetch();
+    await gate;
+    await route.fulfill({ response });
+  });
+}
+
+const closeResponse = (page: Page) =>
+  page.waitForResponse((response) => /\/mail\/runs\/mails\/[^/]+\/close$/.test(response.url()) && response.request().method() === "POST");
+
 test("a Run now answer that a Keep made out of date is read again, and the run's results show when it ends", async ({ page }) => {
   const run = await openRunView(page);
   await run.getByRole("button", { name: "Run now" }).click();
   const rows = run.getByRole("list", { name: "Inbox run mails" });
   await expect(rows.getByRole("listitem")).toHaveCount(5);
 
-  // The second Run now reaches the server late, as when the inbox is long to page.
-  let held = true;
-  await page.route("**/mail/runs", async (route) => {
-    if (route.request().method() === "POST" && held) {
-      held = false;
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-    }
-    await route.continue();
-  });
+  // The second Run now reaches the server and is held there; its answer is kept back until the Keep was answered, and
+  // the run ended before the Keep: the Keep's answer says no run goes, the Run now answer is older and is dropped.
+  await page.request.post("/__dev/backend/mail-run-hold");
+  let open!: () => void;
+  await holdAnswer(page, "**/mail/runs", new Promise<void>((resolve) => (open = resolve)));
   await run.getByRole("button", { name: "Run now" }).click();
+  await page.request.post("/__dev/backend/mail-run-release");
+  await expect.poll(async () => ((await (await page.request.get("/mail/runs/latest")).json()) as { running: boolean }).running).toBe(false);
+  const kept = closeResponse(page);
   await rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" }).getByRole("button", { name: "Keep" }).click();
+  await kept;
+  open();
 
-  await expect(run).toContainText("Run finished", { timeout: 9000 });
+  await expect(run).toContainText("Run finished. 4 open.");
+
+  // The count in the line follows a later close.
+  await rows.getByRole("listitem").filter({ hasText: "Book club" }).getByRole("button", { name: "Skip" }).click();
+  await expect(run).toContainText("Run finished. 3 open.");
 });
 
 test("a poll read that a Keep made out of date does not stop the polling", async ({ page }) => {
@@ -398,20 +409,76 @@ test("a poll read that a Keep made out of date does not stop the polling", async
   await page.request.post("/__dev/backend/mail-run-hold");
   await run.getByRole("button", { name: "Run now" }).click();
   await expect(run).toContainText("Reading your inbox");
-  // The first poll reaches the server only after the run ended; the Keep is answered while the run still goes.
-  let held = true;
-  await page.route("**/mail/runs/latest", async (route) => {
-    if (held) {
-      held = false;
-      await new Promise((resolve) => setTimeout(resolve, 3000));
-    }
-    await route.continue();
-  });
+  // The first poll is held at the server until the Keep was answered and the run has ended: its answer says no run goes
+  // and is older than the Keep's, so it is dropped and the polling must go on.
+  let open!: () => void;
+  await holdAnswer(page, "**/mail/runs/latest", new Promise<void>((resolve) => (open = resolve)), "GET");
   await page.waitForRequest((request) => request.url().endsWith("/mail/runs/latest"));
+  const kept = closeResponse(page);
   await rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" }).getByRole("button", { name: "Keep" }).click();
+  await kept;
   await page.request.post("/__dev/backend/mail-run-release");
+  open();
 
   await expect(run).toContainText("Run finished", { timeout: 12000 });
+});
+
+test("a polled run that took nothing says so", async ({ page }) => {
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  await expect(rows.getByRole("listitem")).toHaveCount(5);
+  const latest = await (await page.request.get("/mail/runs/latest")).json();
+
+  // The run ends with the report it started from: the poll finds the same id, running no more.
+  await page.request.post("/__dev/backend/mail-run-hold");
+  await run.getByRole("button", { name: "Run now" }).click();
+  await expect(run).toContainText("Reading your inbox");
+  await page.route("**/mail/runs/latest", (route) => route.fulfill({ json: { ...latest, running: false } }));
+
+  await expect(run).toContainText("No new mail to take.", { timeout: 9000 });
+});
+
+test("a Run now refused because a run goes reads the report, and the scheduled run is polled", async ({ page }) => {
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  await expect(run.getByRole("list", { name: "Inbox run mails" }).getByRole("listitem")).toHaveCount(5);
+
+  await page.request.post("/__dev/backend/mail-run-hold");
+  expect((await page.request.post("/mail/runs")).status()).toBe(202); // a run the view does not know of
+  await run.getByRole("button", { name: "Run now" }).click();
+  await expect(run.getByRole("alert")).toContainText("A run is going");
+  await expect(run).toContainText("Reading your inbox");
+
+  await page.request.post("/__dev/backend/mail-run-release");
+  await expect(run).toContainText("Run finished", { timeout: 9000 });
+  await expect(run.getByRole("alert")).toHaveCount(0); // "A run is going." is done with once that run ended
+});
+
+test("a Keep whose answer is older than the report on screen is followed by a read", async ({ page }) => {
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  await expect(rows.getByRole("listitem")).toHaveCount(5);
+  const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
+
+  // The Keep reaches the server after the Skip: the Skip's report does not know of the Keep, the Keep's answer is older.
+  let open!: () => void;
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  let first = true;
+  await page.route("**/mail/runs/mails/*/close", async (route) => {
+    if (!first) return route.continue();
+    first = false;
+    await gate;
+    await route.continue();
+  });
+  await anna.getByRole("button", { name: "Keep" }).click();
+  const skipped = closeResponse(page);
+  await rows.getByRole("listitem").filter({ hasText: "Book club" }).getByRole("button", { name: "Skip" }).click();
+  await skipped;
+  open();
+
+  await expect(anna).toContainText("Kept");
 });
 
 test("Apply makes the ticked Tasks first and asks the Archive its own Approval; a denied archive leaves the Tasks, and Undo all removes them", async ({
@@ -438,14 +505,14 @@ test("Apply makes the ticked Tasks first and asks the Archive its own Approval; 
   expect(made.find((task) => task.title === "Find the old passport")?.due).toBe("2026-10-05");
 
   await approval.getByRole("button", { name: "Deny" }).click();
-  await expect(passport).toContainText("Applied");
+  await expect(passport).toContainText("Made");
   await expect(passport).toContainText("Made Waiting for, Task");
   await expect(passport.getByRole("button", { name: "Archive", exact: true })).toBeVisible();
   // Report spam would replace the Undo all of the Tasks (ADR 0078).
   await expect(passport.getByRole("button", { name: "Report spam" })).toHaveCount(0);
 
   await passport.getByRole("button", { name: "Undo all" }).click();
-  await expect(passport).not.toContainText("Applied");
+  await expect(passport).not.toContainText("Made");
   await expect(passport.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
   expect(await (await page.request.get("/tasks")).json()).toEqual([]);
 });
@@ -495,7 +562,7 @@ test("a row with Tasks shows Archive once, flags a blank title, and the focus go
   await passport.getByRole("checkbox", { name: "Archive" }).uncheck();
   await passport.getByRole("button", { name: "Apply", exact: true }).click();
 
-  await expect(passport).toContainText("Applied");
+  await expect(passport).toContainText("Made");
   await expect(current).toContainText("Viewing on Thursday");
 });
 
@@ -608,7 +675,7 @@ test("after Undo all by the mouse the row is the row the keys act on", async ({ 
   const { passport, current } = await passportRow(page);
   await passport.getByRole("checkbox", { name: "Archive" }).uncheck();
   await passport.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect(passport).toContainText("Applied");
+  await expect(passport).toContainText("Made");
   await expect(current).not.toContainText("new passport");
 
   await passport.getByRole("button", { name: "Undo all" }).click();
@@ -633,7 +700,7 @@ test("Undo all of a Task in an archived Project says to bring the Project back",
   const { passport } = await passportRow(page);
   await passport.getByRole("checkbox", { name: "Archive" }).uncheck();
   await passport.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect(passport).toContainText("Applied");
+  await expect(passport).toContainText("Made");
   await page.route("**/mail/runs/mails/m2/undo", (route) =>
     route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ code: "mail-run-undo-archived" }) }),
   );
@@ -691,7 +758,7 @@ test("Deny on Report spam leaves the row open, and the toast after Report spam o
 
   await anna.getByRole("button", { name: "Report spam" }).click();
   await anna.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
-  const toast = run.getByRole("status").filter({ hasText: "Reported as spam." });
+  const toast = run.getByRole("status").filter({ hasText: /^Reported .+ as spam\.\s*Undo$/ });
   await toast.getByRole("button", { name: "Undo" }).click();
   const undo = anna.getByRole("region", { name: "Approval request" });
   await expect(undo).toContainText("unreport_spam");
@@ -706,7 +773,7 @@ test("a flagged mail proposes Archive or Report spam, and a kept row offers Repo
   await run.getByRole("button", { name: "Run now" }).click();
   const rows = run.getByRole("list", { name: "Inbox run mails" });
   await expect(rows.getByRole("listitem")).toHaveCount(5);
-  await expect(rows.getByRole("listitem").filter({ hasText: "Newsletter" })).toContainText("Archive or Report spam");
+  await expect(rows.getByRole("listitem").filter({ hasText: "Newsletter" })).toContainText("Archive or report spam");
   await expect(rows.getByRole("listitem").filter({ hasText: "new passport" })).not.toContainText("Report spam.");
 
   const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
@@ -761,7 +828,7 @@ test("a mail in Spam shows Not spam in the reading pane, and Not spam moves it b
   await approval.getByRole("button", { name: "Allow once" }).click();
 
   await expect(pane.getByRole("status").filter({ hasText: "Back in the inbox." })).toBeVisible();
-  await expect(pane.getByRole("button", { name: "Archive", exact: true }).first()).toBeVisible();
+  await expect(pane.getByRole("button", { name: "Archive", exact: true })).toBeVisible();
 });
 
 test("a mail with an unsubscribe link shows its host and opens the link in a new window; no other row offers it, and the app asks the backend for nothing", async ({
@@ -779,8 +846,8 @@ test("a mail with an unsubscribe link shows its host and opens the link in a new
   await expect(rows.getByRole("listitem")).toHaveCount(5);
 
   const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
-  await expect(anna).toContainText("Unsubscribe · opens lists.example.org in your browser");
   const link = anna.getByRole("link", { name: "Unsubscribe" });
+  await expect(link).toHaveText("Unsubscribe · lists.example.org"); // the host is in the text of the link, where a user reads it
   await expect(link).toHaveAttribute("href", "https://lists.example.org/unsubscribe?u=42");
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");
@@ -802,7 +869,7 @@ test("a mail with an unsubscribe link shows its host and opens the link in a new
   await expect(anna.getByRole("link", { name: "Unsubscribe" })).toHaveCount(0);
 });
 
-test("a Reply row shows the draft read-only with Archive unticked; Apply opens the mail on its saved draft, and Undo all removes it", async ({ page }) => {
+test("a Reply row shows the draft read-only with Archive unticked; Apply keeps an opened mail on its saved draft, and Undo all removes it", async ({ page }) => {
   const run = await openRunView(page);
   await run.getByRole("button", { name: "Run now" }).click();
   const rows = run.getByRole("list", { name: "Inbox run mails" });
@@ -811,9 +878,9 @@ test("a Reply row shows the draft read-only with Archive unticked; Apply opens t
   await expect(form.getByLabel("Draft text")).toContainText("Yes, Thursday works for me.");
   await expect(form.getByRole("checkbox", { name: "Reply draft" })).toBeChecked();
   await expect(form.getByRole("checkbox", { name: "Archive" })).not.toBeChecked();
-  // The mail is open in the reading pane already: Apply must not move on to the next mail.
-  await anna.getByRole("button", { name: /Viewing on Thursday/ }).click();
-  await expect(page.getByRole("heading", { name: "Viewing on Thursday" })).toBeVisible();
+  // The mail is open in its card already: Apply keeps it open, on the saved draft.
+  await readMail(anna);
+  await expect(anna.getByRole("heading", { name: "Viewing on Thursday" })).toBeVisible();
 
   await anna.getByRole("button", { name: "Apply", exact: true }).click();
 
@@ -821,8 +888,8 @@ test("a Reply row shows the draft read-only with Archive unticked; Apply opens t
   // Nothing is left to apply, and the Archive of the row is not in a form: its panel button and key work.
   await expect(anna.getByRole("form", { name: "Apply Proposals" })).toHaveCount(0);
   await expect(anna.getByRole("button", { name: "Archive", exact: true })).toBeVisible();
-  // The reading pane is on Anna's mail, with the draft in the editor and in view.
-  const editor = page.getByRole("textbox", { name: "Draft", exact: true });
+  // The card shows Anna's mail, with the draft in the editor and in view.
+  const editor = anna.getByRole("textbox", { name: "Draft", exact: true });
   await expect(editor).toHaveValue(/Yes, Thursday works for me\./);
   await expect(editor).toBeInViewport();
   expect(((await (await page.request.get("/mail/drafts")).json()) as { messages: { id: string }[] }).messages.map((m) => m.id)).toContain("m1");
@@ -851,48 +918,17 @@ test("at the draft cap Apply refuses the whole set, deletes nothing and links to
   }
 });
 
-test.describe("on a phone", () => {
-  // A short screen, so the editor under the mail is below the fold unless the pane scrolls to it.
-  test.use({ viewport: { width: 390, height: 560 } });
-
-  test("Apply of a Reply scrolls the pane to the saved draft once; opening the mail later does not scroll again", async ({ page }) => {
-    await page.goto("/");
-    await page.getByRole("banner").getByRole("button", { name: "Sessions" }).click();
-    await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Mail/ }).click();
-    const mail = page.getByRole("region", { name: "Mail" });
-    await mail.getByRole("tab", { name: "Inbox run" }).first().click();
-    const run = mail.getByRole("region", { name: "Inbox run" });
-    await run.getByRole("button", { name: "Run now" }).click();
-    const rows = run.getByRole("list", { name: "Inbox run mails" });
-    const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
-    const editor = page.getByRole("textbox", { name: "Draft", exact: true });
-
-    await anna.getByRole("button", { name: "Apply", exact: true }).click();
-
-    // The editor is below the fold: only the scroll brings it into view.
-    await expect(editor).toHaveValue(/Yes, Thursday works for me\./);
-    await expect(editor).toBeInViewport();
-
-    // Another mail, then this one again from the list: a plain open, with no scroll to the draft.
-    await page.getByRole("button", { name: "Back to Inbox run" }).click();
-    await rows.getByRole("listitem").filter({ hasText: "new passport" }).getByRole("button", { name: /passport/ }).click();
-    await page.getByRole("button", { name: "Back to Inbox run" }).click();
-    await anna.getByRole("button", { name: /Viewing on Thursday/ }).click();
-    await expect(page.getByRole("article", { name: "Message" }).getByRole("heading", { level: 2 })).toContainText("Viewing");
-    await expect(editor).toHaveValue(/Yes, Thursday works for me\./);
-    await expect(editor).not.toBeInViewport();
-  });
-});
-
 test("the reading pane drops the draft Undo all deleted, and after a refused Apply shows the mail without it", async ({ page }) => {
   const run = await openRunView(page);
   await run.getByRole("button", { name: "Run now" }).click();
   const rows = run.getByRole("list", { name: "Inbox run mails" });
   const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
-  const editor = page.getByRole("textbox", { name: "Draft", exact: true });
-  const pane = page.getByRole("article", { name: "Message" });
+  const editor = anna.getByRole("textbox", { name: "Draft", exact: true });
+  const pane = anna.getByRole("article", { name: "Message" });
 
   await anna.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(pane).toHaveCount(0); // the mail does not open by itself
+  await readMail(anna);
   await expect(editor).toHaveValue(/Yes, Thursday works for me\./);
   await expect(pane).toContainText("Kept until");
 
@@ -913,37 +949,16 @@ test("the reading pane drops the draft Undo all deleted, and after a refused App
   }
 });
 
-test.describe("on a laptop screen", () => {
-  // Short enough that Apply scrolls the pane down to the saved draft.
-  test.use({ viewport: { width: 1440, height: 900 } });
-
-  test("after Undo all the pane is back at its top, with the Keep and Next bar in view", async ({ page }) => {
-    const run = await openRunView(page);
-    await run.getByRole("button", { name: "Run now" }).click();
-    const rows = run.getByRole("list", { name: "Inbox run mails" });
-    const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
-    const pane = page.getByRole("article", { name: "Message" });
-
-    await anna.getByRole("button", { name: "Apply", exact: true }).click();
-    await expect(pane).toContainText("Kept until");
-    await anna.getByRole("button", { name: "Undo all" }).click();
-
-    await expect(anna.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
-    await expect(page.getByRole("group", { name: "Run row" })).toBeInViewport();
-  });
-});
-
 test("a mail opened while Undo all is out shows no draft once Undo all is done", async ({ page }) => {
   const run = await openRunView(page);
   await run.getByRole("button", { name: "Run now" }).click();
   const rows = run.getByRole("list", { name: "Inbox run mails" });
   const anna = rows.getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
-  const editor = page.getByRole("textbox", { name: "Draft", exact: true });
+  const editor = anna.getByRole("textbox", { name: "Draft", exact: true });
   await anna.getByRole("button", { name: "Apply", exact: true }).click();
+  await readMail(anna);
   await expect(editor).toHaveValue(/Yes, Thursday works for me\./);
-  // Another mail is in the pane when Undo all is clicked; the undo itself is sent late.
-  await rows.getByRole("listitem").filter({ hasText: "new passport" }).getByRole("button", { name: /passport/ }).click();
-  await expect(page.getByRole("article", { name: "Message" }).getByRole("heading", { level: 2 })).toContainText("passport");
+  // The undo itself is sent late.
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   await page.route("**/mail/runs/mails/*/undo", async (route) => {
@@ -952,12 +967,263 @@ test("a mail opened while Undo all is out shows no draft once Undo all is done",
   });
 
   await anna.getByRole("button", { name: "Undo all" }).click();
-  await anna.getByRole("button", { name: /Viewing on Thursday/ }).click();
+  await anna.getByRole("button", { name: "Hide mail" }).click();
+  await anna.getByRole("button", { name: "Read mail" }).click();
   await expect(editor).toHaveValue(/Yes, Thursday works for me\./);
   release();
 
   await expect(anna.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
   await expect(editor).toHaveValue("");
+});
+
+async function freshRun(page: Page) {
+  const run = await openRunView(page);
+  await run.getByRole("button", { name: "Run now" }).click();
+  const rows = run.getByRole("list", { name: "Inbox run mails" });
+  await expect(rows.getByRole("listitem")).toHaveCount(5);
+  const card = (text: string) => rows.getByRole("listitem").filter({ hasText: text });
+  return { run, rows, card };
+}
+
+test("a scheduled run first seen while it goes ends with the finished line, not 'No new mail to take.'", async ({ page }) => {
+  const { run } = await freshRun(page);
+  const latest = await (await page.request.get("/mail/runs/latest")).json();
+  // The real backend shows a run that has taken a mail under its new id; the fake keeps the old id until the run ends.
+  let goes = true;
+  await page.route("**/mail/runs/latest", (route) => route.fulfill({ json: { ...latest, id: latest.id + 1, running: goes } }));
+
+  const again = await openRunView(page);
+  await expect(again).toContainText("Reading your inbox");
+  goes = false;
+
+  await expect(again).toContainText("Run finished.", { timeout: 9000 });
+  await expect(again).not.toContainText("No new mail to take.");
+  expect(run).toBeDefined();
+});
+
+test("Escape with no mail open in a card is left to the rest of the app", async ({ page }) => {
+  await freshRun(page);
+  await page.keyboard.press("j");
+  await page.evaluate(() => {
+    // Added after the Run view's own handler: it sees the event as that handler left it.
+    window.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") (window as unknown as { escapePrevented: boolean }).escapePrevented = event.defaultPrevented;
+    });
+  });
+
+  await page.keyboard.press("Escape");
+
+  expect(await page.evaluate(() => (window as unknown as { escapePrevented: boolean }).escapePrevented)).toBe(false);
+});
+
+test("closing the mail with Escape while the focus is inside it puts the focus on the card", async ({ page }) => {
+  const { card } = await freshRun(page);
+  const passport = card("new passport");
+  await readMail(passport);
+  await passport.getByRole("button", { name: "Summarise and check" }).focus();
+
+  await page.keyboard.press("Escape");
+
+  await expect(passport.getByRole("article", { name: "Message" })).toHaveCount(0);
+  await expect(passport).toBeFocused();
+});
+
+test("the Applied count includes a mail whose Apply also archived it", async ({ page }) => {
+  await page.request.post("/__dev/backend/tasks-reset");
+  const { run, card } = await freshRun(page);
+  const count = (label: string) => run.locator("dl > div").filter({ hasText: label }).locator("dd");
+  await expect(count("Applied")).toHaveText("0");
+
+  const passport = card("new passport");
+  await passport.getByRole("button", { name: "Apply", exact: true }).click();
+  await passport.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+
+  await expect(passport).toContainText("Archived");
+  await expect(count("Applied")).toHaveText("1");
+  await expect(count("Archived")).toHaveText("1");
+  await expect(count("Read")).toHaveText("5");
+});
+
+test("the mail of a card does not open by itself, and the card stays in its place when it is done", async ({ page }) => {
+  const { run, rows, card } = await freshRun(page);
+
+  await card("Book club").getByRole("button", { name: "Skip" }).click();
+
+  await expect(card("Book club")).toContainText("Skipped");
+  await expect(rows.getByRole("listitem").nth(1)).toContainText("Book club");
+  await expect(rows.getByRole("listitem").nth(2)).toContainText("new passport");
+  await expect(run).not.toContainText("Done ·");
+  await expect(rows.getByRole("article", { name: "Message" })).toHaveCount(0);
+});
+
+test("a done card is one slim line", async ({ page }) => {
+  const { card } = await freshRun(page);
+  const sam = card("Book club");
+  const open = (await sam.boundingBox())!.height;
+
+  await sam.getByRole("button", { name: "Skip" }).click();
+  await expect(sam).toContainText("Skipped");
+
+  const done = (await sam.boundingBox())!.height;
+  expect(done).toBeLessThan(70);
+  expect(done).toBeLessThan(open);
+});
+
+test("every card has one main row: Apply and Keep are in it, and Keep is in the same place on each card", async ({ page }) => {
+  const { card } = await freshRun(page);
+  const box = async (text: string, name: string) => (await card(text).getByRole("button", { name, exact: true }).boundingBox())!;
+  const keeps = [await box("new passport", "Keep"), await box("Viewing on Thursday", "Keep"), await box("Inspection report", "Keep")];
+  const applies = [await box("new passport", "Apply"), await box("Viewing on Thursday", "Apply"), await box("Inspection report", "Apply")];
+
+  for (const [at, keep] of keeps.entries()) {
+    expect(Math.abs(keep.y - applies[at]!.y)).toBeLessThan(4);
+    expect(keep.x).toBe(keeps[0]!.x);
+    expect(applies[at]!.x).toBe(applies[0]!.x);
+  }
+});
+
+test("every card has a headline, and a single act is not said twice", async ({ page }) => {
+  const { card } = await freshRun(page);
+
+  await expect(card("Book club")).toContainText("does not process this mail");
+  await expect(card("Book club")).toContainText("Read it yourself, then archive or skip it.");
+  await expect(card("Newsletter")).toContainText("Archive or report spam");
+  await expect(card("Newsletter")).not.toContainText("Proposal");
+  await expect(card("new passport")).toContainText("Add a Waiting for, add a Task, then archive");
+});
+
+test("after Apply of a Reply the card says the mail stays in the inbox", async ({ page }) => {
+  const { card } = await freshRun(page);
+  const anna = card("Viewing on Thursday");
+
+  await anna.getByRole("button", { name: "Apply", exact: true }).click();
+
+  await expect(anna).toContainText("The mail stays in the inbox until you archive it.");
+  await expect(anna.getByRole("article", { name: "Message" })).toHaveCount(0);
+});
+
+test("the toast names the mail, closes when another mail is kept, skipped or applied, and u undoes it", async ({ page }) => {
+  const { run, rows, card } = await freshRun(page);
+  const toast = run.getByRole("status").filter({ hasText: ARCHIVE_TOAST });
+
+  await archiveNewsletter(rows);
+  await expect(toast).toContainText("Archived Newsletter.");
+  await card("Viewing on Thursday").getByRole("button", { name: "Keep" }).click();
+  await expect(toast).toHaveCount(0);
+
+  await card("Book club").getByRole("button", { name: "Archive", exact: true }).click();
+  await card("Book club").getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  await expect(toast).toContainText("Archived Sam.");
+  await page.keyboard.press("u");
+  await expect(card("Book club").getByRole("region", { name: "Approval request" })).toBeVisible();
+  await expect(toast).toHaveCount(0);
+});
+
+test("the toast closes when another mail is applied", async ({ page }) => {
+  await page.request.post("/__dev/backend/tasks-reset");
+  const { run, rows, card } = await freshRun(page);
+  await archiveNewsletter(rows);
+  await expect(run.getByRole("status").filter({ hasText: ARCHIVE_TOAST })).toBeVisible();
+
+  await card("new passport").getByRole("checkbox", { name: "Archive" }).uncheck();
+  await card("new passport").getByRole("button", { name: "Apply", exact: true }).click();
+
+  await expect(card("new passport")).toContainText("Made");
+  await expect(run.getByRole("status").filter({ hasText: ARCHIVE_TOAST })).toHaveCount(0);
+});
+
+test("the toast does not cover the last card", async ({ page }) => {
+  const { run, rows, card } = await freshRun(page);
+  await archiveNewsletter(rows);
+  const toast = run.getByRole("status").filter({ hasText: ARCHIVE_TOAST });
+  await expect(toast).toBeVisible();
+
+  await run.evaluate((view) => view.scrollTo(0, view.scrollHeight));
+  const skip = (await card("Inspection report").getByRole("button", { name: "Skip" }).boundingBox())!;
+  const covering = (await toast.boundingBox())!;
+
+  expect(skip.y + skip.height).toBeLessThanOrEqual(covering.y);
+});
+
+test("an archive is announced once, and the buttons of a card say which mail they are for", async ({ page }) => {
+  const { run, rows, card } = await freshRun(page);
+
+  await archiveNewsletter(rows);
+
+  await expect(run.getByRole("status").filter({ hasText: /Archived/ })).toHaveCount(1);
+  await expect(card("Book club").getByRole("button", { name: "Skip" })).toHaveAccessibleDescription(/Sam/);
+  await expect(card("Book club").getByRole("button", { name: "Read mail" })).toHaveAccessibleDescription(/Sam/);
+});
+
+test("Next in an opened mail closes it and opens the next open card's", async ({ page }) => {
+  const { card } = await freshRun(page);
+  const passport = card("new passport");
+  await readMail(passport);
+
+  await passport.getByRole("button", { name: "Next", exact: true }).click();
+
+  await expect(passport.getByRole("article", { name: "Message" })).toHaveCount(0);
+  await expect(card("Viewing on Thursday").getByRole("article", { name: "Message" })).toBeVisible();
+});
+
+test("opening a card sets the address of its mail, and closing it clears it", async ({ page }) => {
+  const { card } = await freshRun(page);
+  const passport = card("new passport");
+
+  await readMail(passport);
+  await expect(page).toHaveURL(/#\/mail\/m2/);
+  await passport.getByRole("button", { name: "Hide mail" }).click();
+
+  await expect(page).not.toHaveURL(/#\/mail\/m2/);
+});
+
+test("Undo all of one mail leaves the mail open in another card as it is", async ({ page }) => {
+  await page.request.post("/__dev/backend/tasks-reset");
+  const { card } = await freshRun(page);
+  const passport = card("new passport");
+  const harm = card("Inspection report");
+  await passport.getByRole("checkbox", { name: "Archive" }).uncheck();
+  await passport.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(passport).toContainText("Made");
+  await readMail(harm);
+
+  await passport.getByRole("button", { name: "Undo all" }).click();
+
+  await expect(passport.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
+  await expect(harm.getByRole("article", { name: "Message" })).toContainText("Inspection report");
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  async function phoneRun(page: Page) {
+    await page.goto("/");
+    await page.getByRole("banner").getByRole("button", { name: "Sessions" }).click();
+    await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Mail/ }).click();
+    const mail = page.getByRole("region", { name: "Mail" });
+    await mail.getByRole("tab", { name: "Inbox run" }).first().click();
+    const run = mail.getByRole("region", { name: "Inbox run" });
+    await run.getByRole("button", { name: "Run now" }).click();
+    const rows = run.getByRole("list", { name: "Inbox run mails" });
+    await expect(rows.getByRole("listitem")).toHaveCount(5);
+    return { run, rows };
+  }
+
+  test("the title of a Task is wide enough to read, nothing scrolls sideways, and the keys line is not shown", async ({ page }) => {
+    const { run, rows } = await phoneRun(page);
+    const passport = rows.getByRole("listitem").filter({ hasText: "new passport" });
+
+    const title = (await passport.getByRole("textbox", { name: "Task title" }).boundingBox())!;
+    expect(title.width).toBeGreaterThan(220);
+    await readMail(passport);
+    const overflow = await run.evaluate((view) => ({
+      view: view.scrollWidth - view.clientWidth,
+      assist: Math.max(...[...view.querySelectorAll(".mail-assist-row")].map((row) => row.scrollWidth - row.clientWidth)),
+    }));
+    expect(overflow.view).toBeLessThanOrEqual(1);
+    expect(overflow.assist).toBeLessThanOrEqual(1);
+    await expect(run.getByText("j k move")).toBeHidden();
+  });
 });
 
 // Inform (ADR 0081): text from the stored summary into a Vault note the run picks, on the Vault's own Approval.
@@ -994,7 +1260,7 @@ test("Inform shows the note and the text, the user changes the text, nothing is 
   expect((await vaultNotes(page))["Projects/Kerkstraat.md"]).toBe(KERKSTRAAT);
 
   await approval.getByRole("button", { name: "Allow once" }).click();
-  await expect(viewing).toContainText("Applied");
+  await expect(viewing).toContainText("Made");
   await expect(viewing).toContainText("Made Inform in Projects/Kerkstraat.md");
   expect((await vaultNotes(page))["Projects/Kerkstraat.md"]).toBe(`${KERKSTRAAT}\nViewing is on Thursday at 14:00.\n`);
 
@@ -1004,7 +1270,7 @@ test("Inform shows the note and the text, the user changes the text, nothing is 
   await expect(approval).toBeVisible();
   await expect(approval.getByLabel("Arguments sent")).toContainText("Viewing is on Thursday at 14:00.");
   await approval.getByRole("button", { name: "Allow once" }).click();
-  await expect(viewing).not.toContainText("Applied");
+  await expect(viewing).not.toContainText("Made");
   expect((await vaultNotes(page))["Projects/Kerkstraat.md"]).toBe(`${KERKSTRAAT}My own line.\n`);
 });
 
@@ -1015,7 +1281,7 @@ test("a denied Inform writes nothing and sends no Archive, and a new note name m
 
   await expect(viewing.getByRole("form", { name: "Apply Proposals" })).toBeVisible();
   await expect(viewing.getByRole("alert")).toContainText("Inform was denied");
-  await expect(viewing).not.toContainText("Applied");
+  await expect(viewing).not.toContainText("Made");
   await expect(viewing.getByRole("region", { name: "Approval request" })).toHaveCount(0);
   expect(await vaultNotes(page)).toEqual({ "Projects/Kerkstraat.md": KERKSTRAAT });
 
@@ -1030,7 +1296,7 @@ test("a denied Inform writes nothing and sends no Archive, and a new note name m
 
   await viewing.getByRole("button", { name: "Undo all" }).click();
   await approval.getByRole("button", { name: "Allow once" }).click();
-  await expect(viewing).not.toContainText("Applied");
+  await expect(viewing).not.toContainText("Made");
   expect(Object.keys(await vaultNotes(page))).toEqual(["Projects/Kerkstraat.md"]);
 });
 
@@ -1056,6 +1322,8 @@ test("the Approval says what Inform does, the note fits its text, and Undo all o
   await approval.getByRole("button", { name: "Allow once" }).click();
   await approval.getByRole("button", { name: "Allow once" }).click();
   await expect(viewing).toContainText("Archived");
+  await expect(viewing).not.toContainText("Undo all asks two Approvals"); // not before Undo all is pressed
+  await viewing.getByRole("button", { name: "Undo all" }).click();
   await expect(viewing).toContainText("Undo all asks two Approvals");
 });
 
@@ -1190,4 +1458,349 @@ test("Undo all of an archived row asks the unarchive first and then says the tex
   await approval.getByRole("button", { name: "Allow once" }).click(); // the unarchive
   const stays = viewing.getByRole("status").filter({ hasText: "The text stays in" });
   await expect(stays).toBeVisible();
+});
+
+// Cycle 3 of PER-201: focus, toast, one-line applied rows, the address on a reload, and Inform on a phone.
+
+/** The id of the card that holds the keyboard focus, or "" when the focus is outside every card. */
+const focusedCard = (page: Page) =>
+  page.evaluate(() => (document.activeElement?.closest("li[data-mail-id]") as HTMLElement | null)?.dataset.mailId ?? "");
+
+const heightOf = async (card: Locator) => (await card.boundingBox())!.height;
+
+async function skipCard(card: Locator) {
+  await card.getByRole("button", { name: "Skip" }).click();
+}
+
+test("j and k from a done line go to the open card after and before it, not to the first", async ({ page }) => {
+  const { card } = await freshRun(page);
+  await skipCard(card("new passport")); // the third of m4, m3, m2, m1, m6
+  await card("new passport").click(); // the done line is the card the keys act on now
+  await expect.poll(() => focusedCard(page)).toBe("m2");
+
+  await page.keyboard.press("j");
+  await expect.poll(() => focusedCard(page)).toBe("m1");
+
+  await card("new passport").click();
+  await page.keyboard.press("k");
+  await expect.poll(() => focusedCard(page)).toBe("m3");
+});
+
+test("after Apply of a Reply and after the last open card is skipped, the focus stays in a card", async ({ page }) => {
+  const { card } = await freshRun(page);
+  await card("Viewing on Thursday").getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(card("Viewing on Thursday")).toContainText("Made Reply draft");
+  await expect.poll(() => focusedCard(page)).not.toBe("");
+
+  for (const text of ["Newsletter", "Book club", "new passport", "Inspection report"]) await skipCard(card(text));
+
+  await expect(card("Inspection report")).toContainText("Skipped");
+  await expect.poll(() => focusedCard(page)).toBe("m6");
+});
+
+test("the Undo of the toast puts the focus on the card", async ({ page }) => {
+  const { run, rows, card } = await freshRun(page);
+  await archiveNewsletter(rows);
+  await run.getByRole("status").filter({ hasText: ARCHIVE_TOAST }).getByRole("button", { name: "Undo" }).click();
+  await card("Newsletter").getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+
+  await expect(card("Newsletter")).toBeFocused();
+  await page.keyboard.press("e"); // the card is back in the inbox: e archives it again
+  await expect(card("Newsletter").getByRole("region", { name: "Approval request" })).toBeVisible();
+});
+
+test("after the Undo of an archived card, no 'Back in the inbox.' line stays on it, and the card has the focus", async ({ page }) => {
+  const { rows, card } = await freshRun(page);
+  await archiveNewsletter(rows);
+  await card("Newsletter").getByRole("button", { name: "Undo", exact: true }).click();
+  await card("Newsletter").getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+
+  await expect(card("Newsletter").getByRole("button", { name: "Archive", exact: true })).toBeVisible();
+  await expect(card("Newsletter").getByText("Back in the inbox.")).toBeHidden(); // text may stay in a hidden node
+  await expect(card("Newsletter")).toBeFocused();
+});
+
+test("the toast closes when Inform is applied without the archive", async ({ page }) => {
+  const { run, rows, card } = await freshRun(page);
+  const toast = run.getByRole("status").filter({ hasText: ARCHIVE_TOAST });
+  await archiveNewsletter(rows);
+  await expect(toast).toBeVisible();
+
+  const harm = card("Inspection report");
+  await harm.getByRole("checkbox", { name: "Archive" }).uncheck();
+  await harm.getByRole("button", { name: "Apply", exact: true }).click();
+  await harm.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+
+  await expect(harm).toContainText("Made Inform");
+  await expect(toast).toHaveCount(0);
+});
+
+test("the toast closes when Undo all of another mail is pressed", async ({ page }) => {
+  const { run, rows, card } = await freshRun(page);
+  const toast = run.getByRole("status").filter({ hasText: ARCHIVE_TOAST });
+  await card("Viewing on Thursday").getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(card("Viewing on Thursday")).toContainText("Made Reply draft");
+  await archiveNewsletter(rows);
+  await expect(toast).toBeVisible();
+
+  await card("Viewing on Thursday").getByRole("button", { name: "Undo all" }).click();
+
+  await expect(toast).toHaveCount(0);
+});
+
+test("the toast's live region is in the page before its text, and the status of a run is gone after a few seconds", async ({ page }) => {
+  const { run, rows } = await freshRun(page);
+  await run.evaluate((view) => view.querySelectorAll("[role=status]").forEach((node) => !node.textContent && node.setAttribute("data-before", "")));
+
+  await archiveNewsletter(rows);
+
+  await expect(run.locator("[role=status][data-before]").filter({ hasText: ARCHIVE_TOAST })).toHaveCount(1);
+  // The count of the finished run is not read out again later, when it no longer holds.
+  await expect(run.locator("p.sr-only[role=status]").filter({ hasText: /\d+ open/ })).toHaveCount(0, { timeout: 8000 });
+});
+
+test("a Reply row that is applied stays closed: the mail does not open by itself", async ({ page }) => {
+  const { card } = await freshRun(page);
+  const anna = card("Viewing on Thursday");
+  await anna.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(anna).toContainText("Made Reply draft");
+  await expect.poll(async () => (await (await page.request.get("/mail/drafts")).json()).messages.length).toBeGreaterThan(0);
+
+  await page.waitForTimeout(700); // the saved draft's refresh has come and gone
+  await expect(anna.getByRole("article", { name: "Message" })).toHaveCount(0);
+});
+
+test("an applied row is one line on a desktop (Anna too, with her Unsubscribe link), with one Undo, and an Approval in it does not cut the title", async ({ page }) => {
+  await page.request.post("/__dev/backend/tasks-reset");
+  const { card } = await freshRun(page);
+  const passport = card("new passport");
+  await passport.getByRole("button", { name: "Apply", exact: true }).click();
+  await passport.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  await expect(passport).toContainText("Archived");
+  expect(await heightOf(passport)).toBeLessThan(70);
+  await expect(passport.getByRole("button", { name: "Undo all" })).toHaveCount(1);
+  await expect(passport.getByRole("button", { name: "Undo", exact: true })).toHaveCount(0);
+  await expect(passport.getByRole("button", { name: "Move to inbox" })).toHaveCount(0);
+  await expect(passport).not.toContainText("Undo all asks two Approvals");
+
+  const anna = card("Viewing on Thursday");
+  await anna.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(anna).toContainText("Made Reply draft");
+  expect(await heightOf(anna)).toBeLessThan(70); // one line, with the Unsubscribe link and its host (ADR 0082)
+  await expect(anna.getByRole("button", { name: "Undo", exact: true })).toHaveCount(0);
+
+  // An Approval asked in an applied row: the row is a card, its title is whole and no Archive stands disabled.
+  await passport.getByRole("button", { name: "Undo all" }).click();
+  await expect(passport.getByRole("region", { name: "Approval request" })).toBeVisible();
+  const title = passport.getByText("Your appointment for a new passport");
+  expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await expect(passport.locator("button[aria-disabled=true], button:disabled").filter({ hasText: "Archive" })).toHaveCount(0);
+});
+
+test("the Unsubscribe link names its host on an open and on an applied row, on a desktop and on a phone", async ({ page }) => {
+  const { card } = await freshRun(page);
+  const anna = card("Viewing on Thursday");
+  await expect(anna.getByRole("link", { name: "Unsubscribe" })).toHaveText("Unsubscribe · lists.example.org");
+  await anna.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(anna).toContainText("Made Reply draft");
+  await expect(anna.getByRole("link", { name: "Unsubscribe" })).toHaveText("Unsubscribe · lists.example.org");
+  await expect(anna.getByRole("link", { name: "Unsubscribe" })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(anna.getByRole("link", { name: "Unsubscribe" })).toBeVisible();
+});
+
+test("a reload with the address of a mail of the run opens its card; a mail outside the run opens in the Inbox", async ({ page }) => {
+  const { card } = await freshRun(page);
+  await card("Viewing on Thursday").getByRole("button", { name: "Read mail" }).click();
+  await expect(page).toHaveURL(/#\/mail\/m1/);
+
+  await page.reload();
+
+  const mail = page.getByRole("region", { name: "Mail" });
+  await expect(mail.getByRole("tab", { name: "Inbox run" }).first()).toHaveAttribute("aria-selected", "true");
+  const anna = mail.getByRole("list", { name: "Inbox run mails" }).getByRole("listitem").filter({ hasText: "Viewing on Thursday" });
+  await expect(anna.getByRole("article", { name: "Message" })).toBeVisible();
+
+  await page.goto("/#/mail/m5");
+  await page.reload();
+  await expect(mail.getByRole("tab", { name: "Inbox", exact: true }).first()).toHaveAttribute("aria-selected", "true");
+  await expect(mail.getByRole("article", { name: "Message" })).toContainText("claim your prize");
+});
+
+test.describe("on a phone, in cycle 3", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  async function phoneCards(page: Page) {
+    await page.goto("/");
+    await page.getByRole("banner").getByRole("button", { name: "Sessions" }).click();
+    await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Mail/ }).click();
+    const mail = page.getByRole("region", { name: "Mail" });
+    await mail.getByRole("tab", { name: "Inbox run" }).first().click();
+    const run = mail.getByRole("region", { name: "Inbox run" });
+    await run.getByRole("button", { name: "Run now" }).click();
+    const rows = run.getByRole("list", { name: "Inbox run mails" });
+    await expect(rows.getByRole("listitem")).toHaveCount(5);
+    return (text: string) => rows.getByRole("listitem").filter({ hasText: text });
+  }
+
+  test("an applied row is short, Harm's Inform row three lines at most, and the Inform text is not clipped", async ({ page }) => {
+    await page.request.post("/__dev/backend/tasks-reset");
+    const card = await phoneCards(page);
+    const text = card("Inspection report").getByRole("textbox", { name: "Inform text" });
+    await text.fill(`Viewing is on Thursday at 14:00. ${"The report is final and belongs with the notes on the flat. ".repeat(4)}`);
+    expect(await text.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+
+    const anna = card("Viewing on Thursday");
+    await anna.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(anna).toContainText("Made Reply draft");
+    expect(await heightOf(anna)).toBeLessThan(150); // the Unsubscribe link with its host stays on the row (ADR 0082)
+    const passport = card("new passport");
+    await passport.getByRole("button", { name: "Apply", exact: true }).click();
+    await passport.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+    await expect(passport).toContainText("Archived");
+    expect(await heightOf(passport)).toBeLessThan(130);
+    const harm = card("Inspection report");
+    await harm.getByRole("checkbox", { name: "Archive" }).uncheck();
+    await harm.getByRole("button", { name: "Apply", exact: true }).click();
+    await harm.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+    await expect(harm).toContainText("Made Inform");
+    expect(await heightOf(harm)).toBeLessThan(150); // three lines: the note name shows from its start (c6)
+  });
+});
+
+test("Escape while the report of an address is read cancels the open", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/mail/runs/latest", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/#/mail/m5");
+  await expect(page.getByRole("status").filter({ hasText: "Loading…" })).toBeVisible();
+  // The view takes the focus once its effects ran, which also start Mail's keys.
+  await expect(page.getByRole("region", { name: "Mail" })).toBeFocused();
+
+  await page.keyboard.press("Escape");
+  const landed = page.waitForResponse("**/mail/runs/latest");
+  release();
+  await (await landed).finished();
+
+  await expect(page).toHaveURL(/#\/mail$/);
+  await expect(page.waitForRequest("**/mail/m5", { timeout: 1000 })).rejects.toThrow(); // the cancelled open sends no read
+  await expect(page.locator('article[aria-label="Message"]')).not.toContainText("claim your prize");
+});
+
+test("an address that arrives while the Run folder shows opens that card, and its going closes it", async ({ page }) => {
+  const { card } = await freshRun(page);
+  await expect(card("Book club").getByRole("article", { name: "Message" })).toHaveCount(0);
+
+  await page.evaluate(() => (location.hash = "#/mail/m3"));
+  await expect(card("Book club").getByRole("article", { name: "Message" })).toBeVisible();
+
+  await page.evaluate(() => (location.hash = "#/mail"));
+  await expect(card("Book club").getByRole("article", { name: "Message" })).toHaveCount(0);
+});
+
+test("Undo all of an archived row dismisses the toast of its mail", async ({ page }) => {
+  await page.request.post("/__dev/backend/tasks-reset");
+  const { run, card } = await freshRun(page);
+  const toast = run.getByRole("status").filter({ hasText: ARCHIVE_TOAST });
+  const passport = card("new passport");
+  await passport.getByRole("button", { name: "Apply", exact: true }).click();
+  await passport.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  await expect(toast).toBeVisible();
+
+  await passport.getByRole("button", { name: "Undo all" }).click();
+
+  await expect(passport.getByRole("region", { name: "Approval request" })).toBeVisible();
+  await expect(toast).toHaveCount(0);
+});
+
+test("Harm's applied Inform row is one line on a desktop, and its subject has a title and a full name", async ({ page }) => {
+  const { viewing } = await viewingRow(page);
+  await viewing.getByRole("checkbox", { name: "Archive" }).uncheck();
+  await viewing.getByRole("button", { name: "Apply", exact: true }).click();
+  await viewing.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  await expect(viewing).toContainText("Made Inform in Projects/Kerkstraat.md");
+
+  expect(await heightOf(viewing)).toBeLessThan(70);
+  await expect(viewing.getByText("Inspection report for Kerkstraat 3")).toHaveAttribute("title", /^Inspection report for Kerkstraat 3/);
+  // The text is cut on the screen only: the name of the row holds the whole subject.
+  await expect(viewing.page().getByRole("listitem", { name: /Inspection report for Kerkstraat 3/ })).toHaveCount(1);
+});
+
+test("Escape leaves the search field and the text box of a card in the Run folder, and the keys work again", async ({ page }) => {
+  const { card } = await freshRun(page);
+  const search = page.locator('input[aria-label="Search mail"]');
+  await search.focus();
+  await page.keyboard.press("Escape");
+  await expect(search).not.toBeFocused();
+
+  const text = card("Inspection report").getByRole("textbox", { name: "Inform text" });
+  await text.focus();
+  await expect.poll(() => focusedCard(page)).toBe("m6");
+  await page.keyboard.press("Escape");
+  await expect(text).not.toBeFocused();
+  await page.keyboard.press("k");
+  await expect.poll(() => focusedCard(page)).toBe("m1");
+});
+
+/** True when the first characters of the element's text (up to and with `prefix`) are inside the box the element clips to. */
+async function showsStart(el: Locator, prefix: string): Promise<boolean> {
+  return el.evaluate((node, start) => {
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      const at = (text.textContent ?? "").indexOf(start);
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(text, at);
+      range.setEnd(text, at + start.length);
+      return range.getBoundingClientRect().right <= node.getBoundingClientRect().right + 1;
+    }
+    return false;
+  }, prefix);
+}
+
+test("applied rows on a desktop share the width: the sender's first name and the start of the Made text show, on one line", async ({ page }) => {
+  const { card } = await freshRun(page);
+  const anna = card("Viewing on Thursday");
+  await anna.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(anna).toContainText("Made Reply draft");
+  const harm = card("Inspection report");
+  await harm.getByRole("checkbox", { name: "Archive" }).uncheck();
+  await harm.getByRole("button", { name: "Apply", exact: true }).click();
+  await harm.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+  await expect(harm).toContainText("Made Inform in Projects/Kerkstraat.md");
+
+  for (const [row, first, made] of [[anna, "Anna", "Reply draft"], [harm, "Harm", "Inform in Projects/"]] as const) {
+    expect(await showsStart(row.getByText(new RegExp(`^${first}`)).first(), first)).toBe(true);
+    expect(await showsStart(row.getByText(made).first(), made)).toBe(true);
+  }
+  expect(await heightOf(harm)).toBeLessThan(70);
+  expect(await heightOf(anna)).toBeLessThan(70);
+  // The text is cut on the screen only: the title and the name of the row hold all of it.
+  await expect(harm.getByText("Inform in Projects/Kerkstraat.md")).toHaveAttribute("title", /Inform in Projects\/Kerkstraat\.md/);
+  await expect(page.getByRole("listitem", { name: /Harm Bos.*Inspection report for Kerkstraat 3/ })).toHaveCount(1);
+});
+
+test.describe("on a phone, share the row", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("Harm's applied row shows the start of the note name", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("banner").getByRole("button", { name: "Sessions" }).click();
+    await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Mail/ }).click();
+    const mail = page.getByRole("region", { name: "Mail" });
+    await mail.getByRole("tab", { name: "Inbox run" }).first().click();
+    const run = mail.getByRole("region", { name: "Inbox run" });
+    await run.getByRole("button", { name: "Run now" }).click();
+    const harm = run.getByRole("listitem").filter({ hasText: "Inspection report" });
+    await harm.getByRole("checkbox", { name: "Archive" }).uncheck();
+    await harm.getByRole("button", { name: "Apply", exact: true }).click();
+    await harm.getByRole("region", { name: "Approval request" }).getByRole("button", { name: "Allow once" }).click();
+    await expect(harm).toContainText("Made Inform");
+
+    expect(await showsStart(harm.getByText(/Inform in Projects/).first(), "Inform in Projects/")).toBe(true);
+  });
 });
