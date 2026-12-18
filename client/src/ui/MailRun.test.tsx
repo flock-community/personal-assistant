@@ -134,6 +134,10 @@ describe("undoRefusal", () => {
     expect(undoRefusal(new BackendRejected("mail-run-undo-archived", ""))).toContain("Bring the Project back");
     expect(undoRefusal(new BackendRejected("mail-run-undo-failed", ""))).toContain("Try again");
   });
+
+  it("says a Linked Task was not removed and to delete it in Tasks", () => {
+    expect(undoRefusal(new BackendRejected("mail-run-undo-linked", ""))).toContain("was not removed");
+  });
 });
 
 describe("offersReportSpam", () => {
