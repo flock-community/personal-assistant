@@ -181,3 +181,31 @@ test("the arrow keys move between the folders without opening them, and Enter op
   await expect(second).toHaveAttribute("aria-selected", "true");
   await expect(inbox).toHaveAttribute("aria-selected", "false");
 });
+
+test("text typed in the Draft box while the next mail loads goes into that mail's draft (PER-199)", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Mail/ }).click();
+  const mail = page.getByRole("region", { name: "Mail" });
+  const list = mail.getByRole("list", { name: "Messages" });
+  const message = mail.getByRole("article", { name: "Message" });
+
+  await list.getByRole("button", { name: /Viewing on Thursday/ }).click();
+  await expect(message.getByRole("heading", { level: 2 })).toHaveText(/Viewing on Thursday/);
+  await expect(message.getByRole("textbox", { name: "Draft" })).toBeVisible();
+
+  // The next mail is read from a slow mailbox: its GET /mail/{id} is answered late.
+  let late = 0;
+  await page.route(/\/mail\/[^/?]+$/, async (route) => {
+    if (route.request().method() !== "GET" || /\/(labels|drafts)$/.test(route.request().url())) return route.continue();
+    late++;
+    const response = await route.fetch();
+    setTimeout(() => void route.fulfill({ response }).catch(() => undefined), 1500);
+  });
+  await list.getByRole("button", { name: /Your appointment for a new passport/ }).click();
+  // No wait for the new heading: the user types at once, into whichever Draft box is there.
+  await message.getByRole("textbox", { name: "Draft" }).fill("Typed while the mail loads.");
+
+  await expect(message.getByRole("heading", { level: 2 })).toHaveText(/Your appointment for a new passport/);
+  expect(late).toBe(1);
+  await expect(message.getByRole("textbox", { name: "Draft" })).toHaveValue("Typed while the mail loads.");
+});

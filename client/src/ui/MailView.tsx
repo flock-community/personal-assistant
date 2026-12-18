@@ -292,6 +292,8 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
       const request = ++reads.current;
       readId.current = id;
       setOpenFailed(false);
+      // The pane of another mail goes at once: text typed in its Draft box would go to that mail and be lost.
+      setOpen((current) => (current?.id === id ? current : undefined));
       onGet(id).then(
         (found) => {
           if (request !== reads.current) return;
