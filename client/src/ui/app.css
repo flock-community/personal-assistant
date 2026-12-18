@@ -354,6 +354,7 @@ body {
   .hud-button,
   .hud-input,
   .record,
+  .run-card,
   .boot-panel,
   .hud-popover::before {
     clip-path: polygon(
@@ -376,6 +377,7 @@ body {
   .hud-button::after,
   .hud-input,
   .record,
+  .run-card,
   .approval[data-waiting]::after {
     --edge-width: 1px;
     --bevel:
@@ -3790,6 +3792,83 @@ body {
     border: 1px solid var(--color-line-soft);
     border-left: 2px solid var(--color-accent);
     background: var(--bevel), color-mix(in oklab, var(--color-accent) 4%, transparent);
+  }
+
+  /* The Inbox run: a card for each open mail (PER-201). The card the keys act on has the accent edge; the focus mark is
+     that edge, as the card itself takes the focus without a ring. */
+  .run-card {
+    --cut: 8px;
+    --edge: var(--color-line);
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--color-line);
+    background: var(--bevel), color-mix(in oklab, var(--color-panel) 85%, transparent);
+  }
+
+  .run-card[aria-current="true"] {
+    --edge: var(--color-accent);
+    border-color: var(--color-accent);
+    box-shadow: inset 0 0 0 1px var(--color-accent);
+  }
+
+  /* A done mail: a slim line, with its Undo beside it. */
+  .run-slim {
+    padding: 0.5rem 0.75rem 0.5rem 1rem;
+    border: 1px solid var(--color-line-soft);
+  }
+
+  .run-slim[aria-current="true"] {
+    border-color: var(--color-accent);
+  }
+
+  .run-slim .hud-button {
+    min-height: 2.25rem;
+    padding: 0 0.625rem;
+    font-size: 0.8125rem;
+  }
+
+  .run-card input[type="checkbox"],
+  .run-slim input[type="checkbox"] {
+    accent-color: var(--color-accent);
+  }
+
+  /* An Approval card asked in a row takes the whole width of the card. */
+  .run-slim .run-actions:has(.approval) {
+    flex: 1 0 100%;
+    margin-left: 0;
+  }
+
+  .run-slim .run-actions:has(.approval) > .run-acts {
+    flex: 1 0 100%;
+  }
+
+  @media (max-width: 639px) {
+    /* The buttons join the line of the label, so Read mail and Archive need no line of their own. */
+    .run-slim .run-actions,
+    .run-slim .run-acts {
+      display: contents !important; /* beats the flex utilities */
+    }
+  }
+
+  /* In a card the buttons and the Approval are a column; the Approval takes the width of the card. */
+  .run-card .run-actions:has(.approval) > .run-acts {
+    flex: 1 0 100%;
+  }
+
+  /* The assist buttons of an opened mail wrap in a card, on a phone too, instead of scrolling sideways. */
+  .run-mail .mail-assist-row {
+    flex-wrap: wrap;
+    overflow: visible !important;
+    mask-image: none !important;
+  }
+
+  .run-mail .mail-assist-row::after {
+    display: none;
+  }
+
+  @media (max-width: 640px) {
+    .run-card {
+      padding: 0.875rem;
+    }
   }
 
   /* Tasks: rows ranked by dragging */

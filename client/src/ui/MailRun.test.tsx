@@ -4,7 +4,6 @@ import { BackendRejected, type MailRunRow } from "../capture/port";
 import {
   ProposalLine,
   applyRefusal,
-  httpsHost,
   informRefusal,
   offersReportSpam,
   outcomeNote,
@@ -31,65 +30,37 @@ const row = (over: Partial<MailRunRow>): MailRunRow => ({
 const line = (over: Partial<MailRunRow>) => renderToStaticMarkup(<ProposalLine row={row(over)} assistant="Nova" />);
 
 describe("ProposalLine", () => {
-  it("shows the Proposal with its reason", () => {
+  it("says nothing for what the headline and the form already say", () => {
+    expect(line({ proposals: [{ act: "ARCHIVE", reason: "" }] })).toBe("");
+    expect(line({ proposals: [{ act: "KEEP", reason: "" }] })).toBe("");
+    expect(line({ spam: true, proposals: [{ act: "ARCHIVE", reason: "" }] })).toBe("");
+    const unsubscribe = [{ act: "UNSUBSCRIBE" as const, reason: "", link: "https://lists.example.org/u" }];
+    expect(line({ proposals: unsubscribe })).toBe(""); // the button says where it opens
+    const form = line({
+      proposals: [
+        { act: "WAITING_FOR", reason: "You wrote the last message.", title: "Waiting for Anna" },
+        { act: "TASK", reason: "Pay.", title: "Pay" },
+        { act: "REPLY", reason: "Anna asks.", draft: "Hi" },
+        { act: "INFORM", reason: "News.", note: "Projects/House.md", text: "x" },
+        { act: "ARCHIVE", reason: "Booked." },
+      ],
+    });
+    expect(form).toBe("");
+  });
+
+  it("shows the reason of an Archive or Keep alone", () => {
     const html = line({ proposals: [{ act: "ARCHIVE", reason: "Booked." }] });
 
-    expect(html).toContain("Archive");
     expect(html).toContain("Booked.");
+    expect(html).not.toContain("Proposal");
   });
 
-  it("shows an Archive Proposal for spam without a reason and without a separator", () => {
-    const html = line({ proposals: [{ act: "ARCHIVE", reason: "" }] });
-
-    expect(html).toContain("Archive");
-    expect(html).not.toContain("·");
-  });
-
-  it("leaves the Task and Waiting-for to their own form and shows the others", () => {
-    const html = line({
-      proposals: [
-        { act: "WAITING_FOR", reason: "You wrote the last message.", title: "Waiting for Anna", due: "2026-09-29" },
-        { act: "TASK", reason: "Pay.", title: "Pay", due: undefined },
-        { act: "ARCHIVE", reason: "" },
-      ],
-    });
-
-    expect(html).not.toContain("Archive"); // the checkbox of the form is its Archive
-    expect(html).not.toContain("Waiting for");
-    expect(html).not.toContain("Pay");
-  });
-
-  it("offers Archive and Report spam as the Proposal of a flagged mail", () => {
-    const html = line({ spam: true, proposals: [{ act: "ARCHIVE", reason: "" }] });
-
-    expect(html).toContain("Archive or Report spam");
-    expect(line({ proposals: [{ act: "ARCHIVE", reason: "Booked." }] })).not.toContain("Report spam");
-  });
-
-  it("leaves the Reply to the form of its own, with its Archive as the checkbox of that form", () => {
-    const html = line({ proposals: [{ act: "REPLY", reason: "Anna asks." }, { act: "ARCHIVE", reason: "" }] });
-
-    expect(html).not.toContain("Reply");
-    expect(html).not.toContain("Archive");
-  });
-
-  it("leaves Inform to its own form: its note and text are edited there, and Archive is its checkbox", () => {
-    const html = line({
-      proposals: [
-        { act: "INFORM", reason: "News.", note: "Projects/House.md", text: "### 2026-09-24 Offer" },
-        { act: "ARCHIVE", reason: "" },
-      ],
-    });
-
-    expect(html).not.toContain("Archive");
-    expect(html).not.toContain("Projects/House.md");
-  });
-
-  it("names the assistant on a mail that instructs it, and shows no Proposal", () => {
+  it("names the assistant on a mail that instructs it, with a help line, at the headline's size", () => {
     const html = line({ state: "INSTRUCTING" });
 
     expect(html).toContain("Nova does not process this mail.");
-    expect(html).not.toContain("Proposal");
+    expect(html).toContain("text-lg");
+    expect(html).toContain("Read it yourself, then archive or skip it.");
   });
 
   it("says that a Proposal could not be made, without a cause", () => {
@@ -104,15 +75,6 @@ describe("ProposalLine", () => {
   });
 });
 
-describe("httpsHost", () => {
-  it("is the host of an https link and nothing for any other link", () => {
-    expect(httpsHost("https://lists.example.org/u?id=1")).toBe("lists.example.org");
-    for (const link of ["javascript:alert(1)", "data:text/html,x", "http://lists.example.org/u", "", undefined, "not a url"]) {
-      expect(httpsHost(link), String(link)).toBeUndefined();
-    }
-  });
-});
-
 describe("shownHost", () => {
   it("keeps a short host and cuts a long one at its start, so the end stays", () => {
     expect(shownHost("lists.example.org")).toBe("lists.example.org");
@@ -123,20 +85,10 @@ describe("shownHost", () => {
     expect(shown.endsWith(".example.org")).toBe(true);
   });
 
-  it("shows the end of a long host in the Proposal line", () => {
-    const link = `https://${"a".repeat(200)}.example.org/u`;
-    const html = line({ proposals: [{ act: "UNSUBSCRIBE", reason: "", link }] });
-
-    expect(html).toContain("example.org in your browser");
-    expect(html).toContain(`title="${"a".repeat(200)}.example.org"`);
-    expect(html.replace(/title="[^"]*"/, "")).not.toContain("a".repeat(100));
-  });
-
-  it("gives a link that is not https to neither the href nor the line", () => {
+  it("offers a link that is not https nowhere", () => {
     for (const link of ["javascript:alert(1)", "http://lists.example.org/u", "data:text/html,x", ""]) {
       const unsubscribe = row({ proposals: [{ act: "UNSUBSCRIBE", reason: "", link }] });
       expect(unsubscribeOf(unsubscribe), link).toBeUndefined();
-      expect(line({ proposals: unsubscribe.proposals })).not.toContain("Unsubscribe");
     }
     const good = row({ proposals: [{ act: "UNSUBSCRIBE", reason: "", link: "https://lists.example.org/u" }] });
     expect(unsubscribeOf(good)).toBe("https://lists.example.org/u");

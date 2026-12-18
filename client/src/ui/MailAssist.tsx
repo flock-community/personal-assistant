@@ -46,8 +46,6 @@ export function MailAssistPane({
   onArchive,
   archiveWaiting = false,
   onKeep,
-  focusDraft = false,
-  onDraftShown,
   children,
 }: {
   mailId: string;
@@ -61,10 +59,6 @@ export function MailAssistPane({
   archiveWaiting?: boolean;
   /** Opens the next mail of the list; absent when none follows. */
   onKeep?: () => void;
-  /** Scrolls to the draft once it is read: Apply of a Reply saved it just now (ADR 0083). */
-  focusDraft?: boolean;
-  /** Told once the pane has read the mail, so the scroll to the draft happens for that open only. */
-  onDraftShown?: () => void;
   children: ReactNode;
 }) {
   const [assist, setAssist] = useState<MailAssist>({});
@@ -110,8 +104,6 @@ export function MailAssistPane({
           ),
         );
         setText(stored.draft?.body ?? "");
-        if (focusDraft && stored.draft) requestAnimationFrame(() => editorRef.current?.scrollIntoView({ block: "center" }));
-        if (focusDraft) onDraftShown?.();
         const draftCap = values["mail_assist.draft.cap"];
         setCap(typeof draftCap === "number" ? draftCap : undefined);
         const open = onOpen(stored, values["mail_assist.summarize_on_open"] === true);
@@ -687,6 +679,7 @@ export function BusyButton({
   running = false,
   onClick,
   className,
+  describedBy,
   children,
 }: {
   ref?: RefObject<HTMLButtonElement | null>;
@@ -694,6 +687,8 @@ export function BusyButton({
   running?: boolean;
   onClick: () => void;
   className: string;
+  /** The id of the text that says what the button acts on, for a list of cards. */
+  describedBy?: string;
   children: ReactNode;
 }) {
   return (
@@ -702,6 +697,7 @@ export function BusyButton({
       type="button"
       aria-disabled={busy || undefined}
       aria-busy={running || undefined}
+      aria-describedby={describedBy}
       onClick={busy ? undefined : onClick}
       className={`${className} aria-disabled:cursor-default aria-disabled:opacity-40`}
     >

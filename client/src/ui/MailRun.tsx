@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   BackendRejected,
   type ApprovalChoice,
@@ -12,9 +12,9 @@ import { useAssistantName } from "./assistantName";
 import { usePresence } from "./motion";
 import { BusyButton } from "./MailAssist";
 import { ActApproval, MailActsPanel, useMailActs, type MailAct } from "./MailActs";
-import { listDate, parseSender } from "./mail";
+import { initials, listDate, parseSender } from "./mail";
 import { RUN_KEYS } from "./shortcuts";
-import { finishedLine, nextOpenRow, pollWhile, runKey } from "./runView";
+import { finishedKind, finishedText, httpsHost, nextOpenRow, pollWhile, proposalSentence, runCounts, runHeadline, runKey, type Finished } from "./runView";
 
 /** What the Run view asks of the backend (ADR 0074). */
 export interface MailRunActions {
@@ -131,59 +131,44 @@ export function shownHost(host: string): string {
   return host.length > HOST_SHOWN ? `…${host.slice(-(HOST_SHOWN - 1))}` : host;
 }
 
-/** The host of an https link, from the parsed URL. Undefined for anything else: the row then offers no link. */
-export function httpsHost(link: string | undefined): string | undefined {
-  try {
-    const url = new URL(link ?? "");
-    return url.protocol === "https:" ? url.host : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** The link of the row's Proposal Unsubscribe, when it has a usable one. */
 export function unsubscribeOf(row: MailRunRow): string | undefined {
   const link = row.proposals.find((p) => p.act === "UNSUBSCRIBE")?.link;
   return httpsHost(link) ? link : undefined;
 }
 
-/** The line under a row: its Proposal and why, or why it has none. */
+/**
+ * What a card says under its headline: only what the headline leaves out. A bare Archive or Keep, an Unsubscribe (its
+ * button says where it opens) and the Task, Waiting for, Reply and Inform of the form show nothing; a reason shows alone.
+ * A mail that gets no Proposal says so at the headline's size.
+ */
 export function ProposalLine({ row, assistant }: { row: MailRunRow; assistant: string }) {
-  if (row.state === "INSTRUCTING") return <p className="m-0 text-sm text-warn">{assistant} does not process this mail.</p>;
+  const headline = "m-0 text-lg leading-snug font-semibold";
+  if (row.state === "INSTRUCTING") {
+    return (
+      <>
+        <p className={`${headline} text-warn`}>{assistant} does not process this mail.</p>
+        <p className="m-0 text-sm text-muted">Read it yourself, then archive or skip it.</p>
+      </>
+    );
+  }
   if (row.state === "NO_VERDICT") {
     return (
-      <p className="m-0 text-sm text-muted">
+      <p className={`${headline} text-ink`}>
         No Proposal: the mail could not be checked. {row.failure ? NO_VERDICT_CAUSE[row.failure] : "Open it and check it again."}
       </p>
     );
   }
-  if (row.state === "NO_PROPOSAL") return <p className="m-0 text-sm text-muted">No Proposal could be made.</p>;
-  // A Task and a Waiting-for are the form of their own (TaskProposals): ticked, edited and applied there.
-  // A row with Tasks offers its Archive as the checkbox of that form.
-  // Inform is one of them: its note and text are edited there.
-  const withForm = row.proposals.some((p) => inForm(p.act) || p.act === "INFORM");
-  const shown = row.proposals.filter(
-    (p) =>
-      !inForm(p.act) &&
-      p.act !== "INFORM" &&
-      !(withForm && p.act === "ARCHIVE") &&
-      (p.act !== "UNSUBSCRIBE" || unsubscribeOf(row)),
-  );
+  if (row.state === "NO_PROPOSAL") return <p className={`${headline} text-ink`}>No Proposal could be made.</p>;
   return (
     <>
-      {shown.map((p) => (
-        <p key={p.act} className="m-0 text-sm text-ink">
-          <span className="hud-label">Proposal</span>{" "}
-          {p.act === "ARCHIVE" ? (row.spam ? "Archive or Report spam" : "Archive") : p.act === "UNSUBSCRIBE" ? "Unsubscribe" : "Keep"}
-          {p.act === "UNSUBSCRIBE" && (
-            <span className="text-muted" title={httpsHost(p.link)}>
-              {" "}
-              · opens {shownHost(httpsHost(p.link) ?? "")} in your browser
-            </span>
-          )}
-          {p.reason && <span className="text-muted"> · {p.reason}</span>}
-        </p>
-      ))}
+      {row.proposals
+        .filter((p) => p.reason && (p.act === "ARCHIVE" || p.act === "KEEP") && !(p.act === "ARCHIVE" && row.proposals.some((each) => inForm(each.act) || each.act === "INFORM")))
+        .map((p) => (
+          <p key={p.act} className="m-0 text-sm text-muted">
+            {p.reason}
+          </p>
+        ))}
     </>
   );
 }
@@ -280,12 +265,16 @@ function RunRow({
   focused,
   keys,
   onAct,
-  onOpen,
+  reading,
+  mail,
+  onToggleMail,
+  onNext,
   onActed,
   onClosed,
   onClose,
   onApply,
   onUndo,
+  onUndoAll,
   onInform,
   onInformUndo,
   onFocus,
@@ -297,12 +286,20 @@ function RunRow({
   focused: boolean;
   keys: Map<string, RowKeys>;
   onAct: (id: string, act: MailAct, choice?: ApprovalChoice) => Promise<MailActOutcome>;
-  onOpen: (id: string) => void;
+  /** The mail is open in the card. */
+  reading: boolean;
+  /** The opened mail: the reading pane's content, made by the Mail tab. */
+  mail: ReactNode;
+  onToggleMail: () => void;
+  /** Closes the opened mail and opens the next open card's; absent when no open card follows. */
+  onNext?: () => void;
   onActed: (id: string, act: MailAct) => void;
   onClosed: (id: string) => void;
   onClose: MailRunActions["onClose"];
   onApply: MailRunActions["onApply"];
   onUndo: MailRunActions["onUndo"];
+  /** Undo all starts: the toast of this or another mail is not offered beside it. */
+  onUndoAll: () => void;
   onInform: MailRunActions["onInform"];
   onInformUndo: MailRunActions["onInformUndo"];
   onFocus: (id: string) => void;
@@ -394,6 +391,7 @@ function RunRow({
   }, [acts.state.kind]);
   const undoAll = () => {
     if (undoing === "busy") return;
+    onUndoAll();
     setArchivedWithApply(false);
     if (!acts.inInbox && (archived || acts.archivedHere)) {
       undoAfterUnarchive.current = true;
@@ -405,6 +403,14 @@ function RunRow({
   const [inform, setInform] = useState<InformEdit | undefined>(() => informEdit(row));
   /** Inform was tried in this row and not made (denied or failed): its part of the form stays after Apply. */
   const [informTried, setInformTried] = useState(false);
+  const informText = useRef<HTMLTextAreaElement>(null);
+  // `rows` is the least height; the box grows to hold the text at the width it has, so a narrow screen does not clip it.
+  useLayoutEffect(() => {
+    const box = informText.current;
+    if (!box) return;
+    box.style.height = "auto";
+    if (box.scrollHeight > box.clientHeight) box.style.height = `${box.scrollHeight + 2}px`;
+  }, [inform?.text]);
   // Archive is ticked by default, except beside a Reply: the user answers first and archives when they choose.
   const [archiveOn, setArchiveOn] = useState(() => !row.proposals.some((p) => p.act === "REPLY"));
   const [applying, setApplying] = useState<"idle" | "busy" | "failed">("idle");
@@ -489,43 +495,151 @@ function RunRow({
   keys.set(row.mailId, {
     archive: applyKey
       ? () => void applySet()
-      : (open || applied) && acts.inInbox && acts.state.kind === "idle"
+      : (open || applied) && acts.inInbox && acts.state.kind !== "busy" && acts.state.kind !== "asking"
         ? acts.archive
         : undefined,
     keep: canKeep ? () => close("KEPT") : undefined,
     skip: open ? () => close("SKIPPED") : undefined,
     undo: acts.inSpam ? acts.unspam : acts.unarchive, // the toast offers it before the report shows the row closed
   });
+  const name = row.found ? sender.name || "(unknown sender)" : "Gmail did not return this mail";
+  const headId = `${row.mailId}-head`;
+  const formId = `${row.mailId}-apply`;
+  // A done row is one line; while an Approval is asked in it, it is laid out as a card so the Approval has the room.
+  const approvalOpen = acts.state.kind === "asking" || acts.state.kind === "busy" || informAsk !== undefined;
+  const slim = row.closed !== undefined && !approvalOpen;
+  const unsubscribeLink = unsubscribeOf(row);
+  const showLabel = row.closed !== undefined && !(row.closed === "APPLIED" && row.applied.length > 0);
+  const sentence = row.state === "PROPOSED" ? proposalSentence(row.proposals, row.spam) : "";
+  const head = (
+    <div id={headId} className={`flex min-w-0 items-center text-sm ${slim ? "flex-1 basis-0 gap-2 max-sm:basis-full" : "gap-2.5"}`}>
+      <span aria-hidden="true" className="mail-avatar">
+        {row.found ? initials(sender.name) : "?"}
+      </span>
+      <span className="min-w-0 truncate font-semibold text-ink">{name}</span>
+      {row.found && (
+        <span title={row.subject || undefined} className="min-w-0 flex-1 truncate text-muted">
+          {row.subject || "(no subject)"}
+        </span>
+      )}
+      <span className={`ml-auto flex-none font-mono text-[0.6875rem] text-muted ${slim ? "hidden" : ""}`}>{row.found ? listDate(row.date, now) : ""}</span>
+    </div>
+  );
+  const madeText = row.applied
+    .map((act) => (act === "INFORM" ? (row.informNote ? `Inform in ${row.informNote}` : "Inform") : inForm(act) ? TASK_LABEL[act] : "Task"))
+    .join(", ");
+  const made = row.applied.length > 0 && (
+    <div className={`flex min-w-0 items-center gap-2 ${slim ? "grow-[1.4] sm:basis-0 max-sm:basis-auto" : "flex-wrap"}`}>
+      <p className={`m-0 text-sm text-ink ${slim ? "min-w-0 truncate" : ""}`} title={slim ? madeText : undefined}>
+        <span className={`hud-label ${slim ? "sr-only" : ""}`}>Made</span>{" "}
+        {madeText}
+        {row.applied.includes("REPLY") && acts.inInbox && (
+          <span className="text-muted">
+            <span aria-hidden="true" className={slim ? "hidden" : undefined}> · still in the inbox</span>
+            <span className="sr-only">The mail stays in the inbox until you archive it.</span>
+          </span>
+        )}
+      </p>
+      {/* Not while the Archive of the same Apply asks its Approval: the Tasks would go and the mail be archived. */}
+      {acts.state.kind !== "busy" && acts.state.kind !== "asking" && !informAsk && (
+        <BusyButton busy={undoing === "busy"} onClick={undoAll} describedBy={headId} className="hud-button flex-none">
+          Undo all
+        </BusyButton>
+      )}
+    </div>
+  );
+  const buttons = (open || archived || applied || reported || settled || apply.mounted) && (
+    <div className={`run-actions flex flex-wrap items-start gap-2 ${slim ? "ml-auto" : "border-t border-line-soft pt-3"}`}>
+      {apply.mounted && (
+        <button
+          type="submit"
+          form={formId}
+          inert={apply.closing}
+          aria-describedby={headId}
+          aria-disabled={applying === "busy" || blank || (ticked.length === 0 && !archiveNow && !informNow) || undefined}
+          className="hud-button hud-button-primary aria-disabled:cursor-default aria-disabled:opacity-40"
+        >
+          Apply
+        </button>
+      )}
+      {open && canKeep && (
+        <BusyButton busy={closing === "busy"} onClick={() => close("KEPT")} describedBy={headId} className="hud-button">
+          Keep
+        </BusyButton>
+      )}
+      {row.found && (
+        <button
+          type="button"
+          aria-expanded={reading}
+          aria-controls={`${row.mailId}-mail`}
+          aria-describedby={headId}
+          onClick={onToggleMail}
+          className="hud-button"
+        >
+          {reading ? "Hide mail" : "Read mail"}
+        </button>
+      )}
+      <MailActsPanel
+        acts={acts}
+        hideArchive={settled || (canApply && hasArchive && acts.inInbox)}
+        reportSpam={offersReportSpam(row.closed)}
+        unsubscribe={unsubscribeLink}
+        unsubscribeHost={unsubscribeLink ? shownHost(httpsHost(unsubscribeLink) ?? "") : undefined}
+        describedBy={headId}
+        hideUndo={row.applied.length > 0}
+        quiet
+        className="run-acts"
+      />
+      {open && (
+        <BusyButton busy={closing === "busy"} onClick={() => close("SKIPPED")} describedBy={headId} className="hud-button sm:ml-auto">
+          Skip
+        </BusyButton>
+      )}
+    </div>
+  );
   return (
     <li
       ref={rowRef}
       tabIndex={-1}
       data-mail-id={row.mailId}
+      aria-labelledby={headId}
       aria-current={focused ? "true" : undefined}
-      className="flex flex-col gap-2 border-b border-line-soft p-3 outline-none aria-[current=true]:bg-hover"
+      // Whatever the user touches in a card is the card the keys act on.
+      onFocusCapture={() => onFocus(row.mailId)}
+      onClickCapture={() => onFocus(row.mailId)}
+      className={`${slim ? "run-slim" : "run-card"} flex flex-col gap-3 outline-none`}
     >
-      <button type="button" onClick={() => onOpen(row.mailId)} className="mail-row !p-0 text-left">
-        <span className="min-w-0 flex-1">
-          <span className="flex items-baseline gap-2">
-            <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">
-              {row.found ? sender.name || "(unknown sender)" : "Gmail did not return this mail"}
-            </span>
-            <span className="flex-none font-mono text-[0.6875rem] text-muted">{row.found ? listDate(row.date, now) : ""}</span>
-          </span>
-          {row.found && <span className="block truncate text-sm text-ink">{row.subject || "(no subject)"}</span>}
-        </span>
-      </button>
-      <ProposalLine row={row} assistant={assistant} />
+      {slim ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-2 max-sm:gap-x-1.5">
+          {head}
+          {showLabel && <p className={`hud-label m-0 ${row.applied.length > 0 ? "max-sm:sr-only" : ""}`}>{CLOSED_LABEL[row.closed!]}</p>}
+          {made}
+          {buttons}
+        </div>
+      ) : (
+        <>
+          {head}
+          {row.closed && (
+            <div className="flex flex-wrap items-center gap-2">
+              {showLabel && <p className="hud-label m-0">{CLOSED_LABEL[row.closed]}</p>}
+              {made}
+            </div>
+          )}
+          {sentence && <p className="m-0 text-lg leading-snug font-semibold text-ink">{sentence}</p>}
+          <ProposalLine row={row} assistant={assistant} />
+        </>
+      )}
       {/* A closed row's Apply form slides out, then leaves the row at its animationend (app.css .run-exit). */}
       {apply.mounted && (
         <form
+          id={formId}
           aria-label="Apply Proposals"
           data-leaving={apply.closing || undefined}
           inert={apply.closing}
           onAnimationEnd={(event) => {
             if (event.target === event.currentTarget) apply.done();
           }}
-          className="run-exit flex flex-col gap-2"
+          className="run-exit flex flex-col gap-3"
           onSubmit={(event) => {
             event.preventDefault();
             void applySet();
@@ -535,7 +649,7 @@ function RunRow({
             const set = (change: Partial<TaskEdit>) =>
               setEdits((all) => all.map((each, at) => (at === i ? { ...each, ...change } : each)));
             return (
-              <div key={edit.act} className="flex flex-wrap items-center gap-2">
+              <div key={edit.act} className="grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-[8rem_1fr_10rem] sm:items-center">
                 <label className="flex items-center gap-2 text-sm text-ink">
                   <input type="checkbox" checked={edit.on} onChange={(event) => set({ on: event.target.checked })} />
                   {TASK_LABEL[edit.act]}
@@ -547,7 +661,7 @@ function RunRow({
                   onChange={(event) => set({ title: event.target.value })}
                   aria-invalid={edit.on && !edit.title.trim() ? true : undefined}
                   aria-describedby={edit.on && !edit.title.trim() ? `${row.mailId}-blank` : undefined}
-                  className="hud-input min-w-0 flex-1"
+                  className="hud-input min-w-0"
                   autoComplete="off"
                 />
                 <input
@@ -558,9 +672,9 @@ function RunRow({
                   className="hud-input"
                 />
                 </>)}
-                {edit.reason && <span className="basis-full text-sm text-muted">{edit.reason}</span>}
+                {edit.reason && <span className="text-sm text-muted sm:col-span-2 sm:col-start-2">{edit.reason}</span>}
                 {edit.draft && (
-                  <p aria-label="Draft text" className="m-0 basis-full whitespace-pre-wrap border-l-2 border-line pl-3 text-sm text-ink">
+                  <p aria-label="Draft text" className="m-0 whitespace-pre-wrap border-l-2 border-line pl-3 text-sm text-ink sm:col-span-2 sm:col-start-2">
                     {edit.draft}
                   </p>
                 )}
@@ -568,7 +682,7 @@ function RunRow({
             );
           })}
           {inform && !informMade && (
-            <div className="flex flex-col gap-2">
+            <div className="grid grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-[8rem_1fr_10rem] sm:items-center">
               <label className="flex items-center gap-2 text-sm text-ink">
                 <input
                   type="checkbox"
@@ -581,18 +695,21 @@ function RunRow({
                 aria-label="Inform note"
                 value={inform.note}
                 onChange={(event) => setInform({ ...inform, note: event.target.value })}
-                className="hud-input min-w-0"
+                className="hud-input min-w-0 sm:col-span-2"
                 autoComplete="off"
               />
               <textarea
+                ref={informText}
                 aria-label="Inform text"
                 value={inform.text}
                 rows={textRows(inform.text)}
                 onChange={(event) => setInform({ ...inform, text: event.target.value })}
-                className="hud-input min-w-0 resize-y"
+                className="hud-input min-w-0 resize-y sm:col-span-2 sm:col-start-2"
               />
-              {inform.reason && <span className="text-sm text-muted">{inform.reason}</span>}
-              {inform.on && <span className="text-sm text-muted">The Vault asks its own Approval and shows the text.</span>}
+              {inform.reason && <span className="text-sm text-muted sm:col-span-2 sm:col-start-2">{inform.reason}</span>}
+              {inform.on && (
+                <span className="text-sm text-muted sm:col-span-2 sm:col-start-2">The Vault asks its own Approval and shows the text.</span>
+              )}
             </div>
           )}
           {ticked.some((edit) => !edit.title.trim()) && (
@@ -609,16 +726,7 @@ function RunRow({
               Archive
             </label>
           )}
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="submit"
-              aria-disabled={applying === "busy" || blank || (ticked.length === 0 && !archiveNow && !informNow) || undefined}
-              className="hud-button aria-disabled:cursor-default aria-disabled:opacity-40"
-            >
-              Apply
-            </button>
-            {archiveNow && <span className="text-sm text-muted">Archive asks its own Approval.</span>}
-          </div>
+          {archiveNow && <p className="m-0 text-sm text-muted">Archive asks its own Approval.</p>}
           {applying === "failed" && (
             <p role="alert" className="m-0 text-sm text-danger">
               {applyProblem}
@@ -634,26 +742,7 @@ function RunRow({
           )}
         </form>
       )}
-      {row.closed && <p className="hud-label m-0">{CLOSED_LABEL[row.closed]}</p>}
-      {row.applied.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="m-0 text-sm text-ink">
-            <span className="hud-label">Made</span>{" "}
-            {row.applied
-              .map((act) =>
-                act === "INFORM" ? (row.informNote ? `Inform in ${row.informNote}` : "Inform") : inForm(act) ? TASK_LABEL[act] : "Task",
-              )
-              .join(", ")}
-          </p>
-          {/* Not while the Archive of the same Apply asks its Approval: the Tasks would go and the mail be archived. */}
-          {acts.state.kind !== "busy" && acts.state.kind !== "asking" && !informAsk && (
-            <BusyButton busy={undoing === "busy"} onClick={undoAll} className="hud-button">
-              Undo all
-            </BusyButton>
-          )}
-        </div>
-      )}
-      {informMade && (archived || acts.archivedHere) && (
+      {informMade && (archived || acts.archivedHere) && (undoing === "busy" || approvalOpen) && (
         <p className="m-0 text-sm text-muted">
           Undo all asks two Approvals: Gmail’s for bringing the mail back and the Vault’s for the note. One Approval never
           covers a set.
@@ -680,32 +769,21 @@ function RunRow({
           {undoProblem}
         </p>
       )}
-      {(open || archived || applied || reported || settled) && (
-        <div className="flex flex-wrap items-start gap-2">
-          <MailActsPanel
-            acts={acts}
-            hideArchive={settled || (canApply && hasArchive && acts.inInbox)}
-            reportSpam={offersReportSpam(row.closed)}
-            unsubscribe={unsubscribeOf(row)}
-          />
-          {open && (
-            <>
-              {canKeep && (
-                <BusyButton busy={closing === "busy"} onClick={() => close("KEPT")} className="hud-button">
-                  Keep
-                </BusyButton>
-              )}
-              <BusyButton busy={closing === "busy"} onClick={() => close("SKIPPED")} className="hud-button">
-                Skip
-              </BusyButton>
-            </>
-          )}
-        </div>
-      )}
+      {!slim && buttons}
       {closing === "failed" && (
         <p role="alert" className="m-0 text-sm text-danger">
           The row was not marked. Try again.
         </p>
+      )}
+      {reading && (
+        <div id={`${row.mailId}-mail`} className="run-mail flex flex-col gap-3 border-t border-line-soft pt-3">
+          {mail}
+          {onNext && (
+            <button type="button" onClick={onNext} aria-describedby={headId} className="hud-button self-start">
+              Next
+            </button>
+          )}
+        </div>
       )}
     </li>
   );
@@ -714,14 +792,24 @@ function RunRow({
 /** How long the Undo toast stays after an Archive. */
 const TOAST_MS = 8000;
 
+/** How long a screen reader's status keeps its text: long enough to be read, so it never holds an old count. */
+const ANNOUNCE_MS = 4000;
+
 function typing(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 }
 
+/** What the Mail tab gives a card to show the opened mail with. */
+export interface RunMailProps {
+  id: string;
+  /** Changes when a draft was saved or Undo all deleted it: the mail is read again, so it shows the draft as it is. */
+  version: number;
+}
+
 /**
- * The Mail Inbox Run Report as a view of the Mail tab (ADR 0074): the summary of the latest run, then its rows and the
- * open rows of earlier runs, oldest first. A row opens in the reading pane through `onOpen`. `version` changes when a
- * mail was changed in the reading pane, so the report is read again. `openId` is the mail in the reading pane.
+ * The Mail Inbox Run Report as a view of the Mail tab (ADR 0074): a summary of the latest run, then the rows of the
+ * report in its order, the open rows of earlier runs included: a card for each open mail, a slim line for each closed
+ * one. "Read mail" opens the mail in its card through `renderMail`; the address `#/mail/<id>` follows the opened card.
  *
  * Keys (RUN_KEYS): one listener for the life of the view reads the rows and the focus through refs, so a key pressed
  * while the view renders again is not lost (PER-198).
@@ -729,54 +817,76 @@ function typing(target: EventTarget | null): boolean {
 export function MailRun({
   actions,
   onAct,
-  onOpen,
-  onRows,
-  actedInPane,
-  openId,
-  version,
-  onDraftSaved,
-  onDraftChanged,
+  renderMail,
   onOpenDrafts,
+  openId,
+  onOpenId,
 }: {
   actions: MailRunActions;
   onAct: (id: string, act: MailAct, choice?: ApprovalChoice) => Promise<MailActOutcome>;
-  onOpen: (id: string) => void;
-  /** Told the rows after each report, so the reading pane can offer Next and Keep. */
-  onRows?: (rows: MailRunRow[]) => void;
-  /** The last act in the reading pane; `n` changes with each, so the same act twice is seen twice. */
-  actedInPane?: { id: string; act: MailAct; n: number };
-  openId?: string;
-  version: number;
-  /** Apply saved the draft of a Reply: the reading pane opens the mail on its draft (ADR 0083). */
-  onDraftSaved: (id: string) => void;
-  /** Undo all deleted the draft the pane may still show: the pane reads the mail again. */
-  onDraftChanged: (id: string) => void;
+  renderMail: (props: RunMailProps) => ReactNode;
   /** Opens the Draft replies folder. */
   onOpenDrafts: () => void;
+  /** The mail of the address: its card opens. */
+  openId?: string;
+  /** Told the mail whose card the user opened, or undefined when it closed, for the address. */
+  onOpenId?: (id: string | undefined) => void;
 }) {
   const [report, setReport] = useState<MailRunReport | undefined>(undefined);
   const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState("");
-  const [said, setSaid] = useState("");
+  const [finished, setFinished] = useState<Finished>("");
+  /** What a screen reader hears of a run: its start and its end, not each count that a Keep or Skip changes. */
+  const [announce, setAnnounce] = useState("");
   const [focusId, setFocusId] = useState<string | undefined>(undefined);
-  const [toast, setToast] = useState<{ id: string; act: MailAct } | undefined>(undefined);
+  const [toast, setToast] = useState<{ id: string; act: MailAct; name: string } | undefined>(undefined);
+  /** The mails opened in their cards. */
+  const [reading, setReading] = useState<ReadonlySet<string>>(new Set());
+  const [fresh, setFresh] = useState<Record<string, number>>({});
   const wasRunning = useRef(false);
+  /** The id of the report a run started from, to tell a run that took nothing; set when Run now starts. */
+  const startedFrom = useRef<{ id: number | undefined } | undefined>(undefined);
   const now = useRef(new Date());
-  const latest = useRef({ actions, openId, onOpen });
-  latest.current = { actions, openId, onOpen };
+  const latest = useRef({ actions });
+  latest.current = { actions };
   const rowsRef = useRef<MailRunRow[]>([]);
   rowsRef.current = report?.rows ?? [];
   const focusRef = useRef(focusId);
   focusRef.current = focusId;
   /** Set by a key step or a move after an act: only then does the row take the DOM focus, not when a mouse opened it. */
   const takeFocus = useRef(false);
+  /** Counts the moves, so a move to the card that has the focus mark already takes the DOM focus too. */
+  const [focusMoves, setFocusMoves] = useState(0);
   const focusOn = (id: string) => {
     takeFocus.current = true;
     setFocusId(id);
+    setFocusMoves((moves) => moves + 1);
   };
   const keys = useRef(new Map<string, RowKeys>());
   const listRef = useRef<HTMLUListElement>(null);
+  /** The mail whose card the address names: set by a card the user opened, or by an address that arrived. */
+  const addressed = useRef<string | undefined>(undefined);
+  const cardOf = (id: string) => [...(listRef.current?.children ?? [])].find((el) => (el as HTMLElement).dataset.mailId === id) as HTMLElement | undefined;
+  const openMail = (id: string, on: boolean, fromAddress = false) => {
+    if (!on && document.getElementById(`${id}-mail`)?.contains(document.activeElement)) cardOf(id)?.focus(); // not to the page
+    setReading((was) => {
+      const next = new Set(was);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    if (fromAddress) return;
+    if (on) {
+      addressed.current = id;
+      onOpenId?.(id);
+    } else if (addressed.current === id) {
+      addressed.current = undefined;
+      onOpenId?.(undefined);
+    }
+  };
+  const openMailRef = useRef(openMail);
+  openMailRef.current = openMail;
 
   /** The number of the last request for a report (a read, Run now, Keep or Skip), and of the last answer applied: an
    * answer older than the one on screen is dropped. */
@@ -788,13 +898,15 @@ export function MailRun({
     setReport(next);
     return true;
   };
-  /** Reads the report; true while a run goes, and after a failed read, so the polling goes on. */
-  const read = (): Promise<boolean> => {
+  /** Reads the report; true while a run goes, and after a failed read, so the polling goes on. `onFound` is told the
+   * report when it is the one on screen now. */
+  const read = (onFound?: (found: MailRunReport | undefined) => void): Promise<boolean> => {
     const request = ++reads.current;
     return latest.current.actions.onReport().then(
       (found) => {
         setState("ready");
         if (!apply(request, found)) return true; // dropped: the polling reads again
+        onFound?.(found);
         return found?.running === true;
       },
       () => {
@@ -806,7 +918,17 @@ export function MailRun({
 
   useEffect(() => {
     void read();
-  }, [version]);
+  }, []);
+
+  /** The run ended: the line says how, and the refusal of a Run now that met this run is done with. */
+  const ended = (before: number | undefined, answered: MailRunReport) => {
+    now.current = new Date();
+    const kind = finishedKind(before, answered);
+    setFinished(kind);
+    setAnnounce(finishedText(kind, answered.open));
+    setProblem("");
+    startedFrom.current = undefined;
+  };
 
   // A run goes on in the background: read the report again until it ended. A failed read does not stop the polling.
   const running = starting || report?.running === true;
@@ -817,55 +939,60 @@ export function MailRun({
     }
     if (wasRunning.current) {
       wasRunning.current = false;
-      now.current = new Date();
-      if (report) setSaid(`Run finished. ${report.open} open.`);
+      if (report) ended(startedFrom.current?.id, report);
     }
   }, [report?.running]);
 
   const run = () => {
     const before = report?.id;
     const request = ++reads.current;
+    startedFrom.current = { id: before };
     setStarting(true);
     setProblem("");
-    setSaid("");
+    setFinished("");
+    setAnnounce("Reading your inbox.");
     latest.current.actions.onRun().then(
       (started) => {
         const used = apply(request, started);
         setState("ready");
         setStarting(false);
-        if (!used) void read(); // a newer answer is on screen, and may not know this run
-        else if (!started.running) {
-          now.current = new Date();
-          setSaid(finishedLine(before, started));
-        }
+        if (!used) {
+          // a newer answer is on screen, and may not know this run: read again, and say how the run ended if it has
+          void read((found) => {
+            if (found && !found.running) ended(before, found);
+          });
+        } else if (!started.running) ended(before, started);
       },
       (error: unknown) => {
         setStarting(false);
         setProblem(runRefusal(error));
+        // A run goes already (the schedule's): read it, so the view shows it and polls until it ends.
+        if (error instanceof BackendRejected && error.code === "mail-run-running") void read();
+        else startedFrom.current = undefined;
       },
     );
   };
 
-  /** Moves the focus to the open row after `id`; with that mail in the reading pane, it opens the next one too. */
-  const moveFrom = (id: string) => {
-    const next = nextOpenRow(rowsRef.current, id);
-    if (next) {
-      focusOn(next);
-      if (latest.current.openId === id) latest.current.onOpen(next);
-    }
+  /** Moves the focus to the open row after `id`, or to `id` itself when it was the last open one. */
+  const moveFrom = (id: string) => focusOn(nextOpenRow(rowsRef.current, id) ?? id); // no open card left: the done line
+
+  const nameOf = (id: string) => {
+    const row = rowsRef.current.find((each) => each.mailId === id);
+    return (row && (parseSender(row.from).name || row.subject)) || "the mail";
   };
 
   const acted = (id: string, act: MailAct) => {
     void read();
     if (act === "archive" || act === "spam") {
-      setToast({ id, act });
+      setToast({ id, act, name: nameOf(id) });
       moveFrom(id);
-    } else setToast(undefined);
+    } else {
+      setToast(undefined);
+      // The Approval of the undo is gone: the focus is on the card again, so the keys act on it. Said once, not on the card.
+      setAnnounce("Back in the inbox.");
+      focusOn(id);
+    }
   };
-
-  useEffect(() => {
-    if (actedInPane) setToast(actedInPane.act === "archive" ? { id: actedInPane.id, act: "archive" } : undefined);
-  }, [actedInPane]);
 
   useEffect(() => {
     if (!toast) return;
@@ -873,35 +1000,64 @@ export function MailRun({
     return () => clearTimeout(timer);
   }, [toast]);
 
-  useEffect(() => onRows?.(report?.rows ?? []), [report?.rows]);
-
-  // The row in the reading pane is the row the keys act on, however it was opened.
   useEffect(() => {
-    if (openId !== undefined && rowsRef.current.some((row) => row.mailId === openId)) setFocusId(openId);
-  }, [openId]);
+    if (!announce || running) return;
+    const timer = setTimeout(() => setAnnounce(""), ANNOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [announce, running]);
+
+  const undoToast = () => {
+    if (!toast) return;
+    keys.current.get(toast.id)?.undo?.(); // the row asks its Approval in place
+    setToast(undefined);
+  };
+  const undoToastRef = useRef(undoToast);
+  undoToastRef.current = undoToast;
 
   useEffect(() => {
     if (focusId === undefined || !takeFocus.current) return;
     takeFocus.current = false;
-    const row = [...(listRef.current?.children ?? [])].find((el) => (el as HTMLElement).dataset.mailId === focusId);
-    (row as HTMLElement | undefined)?.focus();
-  }, [focusId]);
+    const row = cardOf(focusId);
+    row?.focus();
+    row?.scrollIntoView?.({ block: "nearest" });
+  }, [focusId, focusMoves]);
+
+  // The address names a mail: its card opens. The address going away (the card closed) closes it. Browser Back is out of scope: the app sets the address with replaceState.
+  useEffect(() => {
+    if (openId === addressed.current) return;
+    if (openId === undefined) {
+      const was = addressed.current;
+      addressed.current = undefined;
+      if (was) openMailRef.current(was, false, true);
+    } else if (report?.rows.some((row) => row.mailId === openId && row.found)) {
+      addressed.current = openId;
+      openMailRef.current(openId, true, true);
+      focusOn(openId);
+    }
+  }, [openId, report?.rows]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // A key App took, such as the letter of a G sequence, is not a run key.
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || typing(event.target)) return;
-      const open = rowsRef.current.filter((row) => row.closed === undefined).map((row) => row.mailId);
-      const pressed = runKey(event.key, open, focusRef.current);
+      const focusedId = focusRef.current;
+      const row = rowsRef.current.find((each) => each.mailId === focusedId);
+      // Enter on the card (not on a button of it) opens or closes its mail. Escape closes it, and does nothing else
+      // (not even keep other handlers from it) while the mail is closed, so App's Escape still closes its drawer.
+      const onCard = event.target === document.body || (event.target as HTMLElement).dataset?.mailId !== undefined;
+      const isOpen = focusedId !== undefined && document.getElementById(`${focusedId}-mail`) !== null;
+      if ((event.key === "Escape" && isOpen) || (event.key === "Enter" && onCard)) {
+        if (focusedId === undefined || !row?.found || listRef.current?.offsetParent === null) return;
+        openMailRef.current(focusedId, event.key === "Enter" ? !isOpen : false);
+        event.preventDefault();
+        return;
+      }
+      const pressed = runKey(event.key, rowsRef.current, focusedId);
       if (!pressed) return;
-      if ("focus" in pressed) {
-        focusOn(pressed.focus);
-        // With a mail in the reading pane, the pane follows the focus: the keys act on the row the user reads.
-        if (latest.current.openId !== undefined) latest.current.onOpen(pressed.focus);
-      } else {
-        // In a narrow window the list is hidden behind the reading pane, and so would be the Approval card of an Archive.
-        if (listRef.current?.offsetParent === null) return;
-        const focused = focusRef.current === undefined ? undefined : keys.current.get(focusRef.current);
+      if ("focus" in pressed) focusOn(pressed.focus);
+      else if (pressed.act === "undo") undoToastRef.current();
+      else {
+        const focused = focusedId === undefined ? undefined : keys.current.get(focusedId);
         focused?.[pressed.act]?.();
       }
       event.preventDefault();
@@ -911,127 +1067,174 @@ export function MailRun({
   }, []);
 
   const note = report && outcomeNote(report);
+  const rows = report?.rows ?? [];
+  const counts = report && runCounts(report);
+  const status = running ? "Reading your inbox. This can take a few minutes." : finishedText(finished, report?.open ?? 0);
   return (
     <div aria-label="Inbox run" role="region" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex flex-wrap items-center gap-3 border-b border-line p-3">
-        <h2 className="m-0 flex-1 text-base font-semibold text-ink">Inbox run</h2>
-        <BusyButton busy={running} running={running} onClick={run} className="hud-button">
-          Run now
-        </BusyButton>
-      </div>
-      <p aria-hidden="true" className="m-0 px-3 pt-2 font-mono text-label tracking-label text-muted uppercase">
-        {RUN_KEYS.next} {RUN_KEYS.previous} move · {RUN_KEYS.archive} archive (apply, on a row with Tasks) · {RUN_KEYS.keep} keep · {RUN_KEYS.skip} skip
-      </p>
-      <p role="status" className="m-0 px-3 pt-2 text-sm text-muted empty:absolute">
-        {running ? "Reading your inbox. This can take a few minutes." : said}
-      </p>
-      {toast && (
-        <p role="status" className="m-0 flex items-center gap-3 px-3 pt-2 text-sm text-ink">
-          {toast.act === "spam" ? "Reported as spam." : "Archived."}
-          <button
-            type="button"
-            className="hud-button"
-            onClick={() => {
-              keys.current.get(toast.id)?.undo?.(); // the row asks its Approval in place
-              setToast(undefined);
-            }}
-          >
-            Undo
-          </button>
-        </p>
-      )}
-      {problem && (
-        <p role="alert" className="m-0 p-3 text-sm text-danger">
-          {problem}
-        </p>
-      )}
-      {state === "loading" && <p className="m-0 p-3 text-sm text-muted">Loading…</p>}
-      {state === "failed" && (
-        <p role="alert" className="m-0 p-3 text-sm text-danger">
-          The report could not be read. Check the backend and try again.
-        </p>
-      )}
-      {state === "ready" && !report && (
-        <p className="m-0 p-3 text-sm text-muted">No run yet. Press Run now to read a batch of your inbox mail.</p>
-      )}
-      {report && (
-        <>
-          {report.summary && <p className="m-0 p-3 text-sm leading-relaxed whitespace-pre-wrap text-ink">{report.summary}</p>}
-          {note && <p className="m-0 px-3 pb-2 text-sm text-warn">{note}</p>}
-          {report.olderNotRead && <p className="m-0 px-3 pb-2 text-sm text-muted">Older mail was not read.</p>}
-          <p className="hud-label m-0 px-3 pb-2">{report.open} open</p>
-          <ul ref={listRef} aria-label="Inbox run mails" className="m-0 list-none p-0">
-            {report.rows.map((row) => (
-              <RunRow
-                key={row.mailId}
-                row={row}
-                now={now.current}
-                focused={row.mailId === focusId}
-                keys={keys.current}
-                onAct={onAct}
-                onOpen={(id) => {
-                  setFocusId(id);
-                  onOpen(id);
-                }}
-                onActed={acted}
-                onClosed={moveFrom}
-                onDraftSaved={(id) => {
-                  setFocusId(id);
-                  onDraftSaved(id);
-                }}
-                onOpenDrafts={onOpenDrafts}
-                onClose={(id, closed) => {
-                  const request = ++reads.current;
-                  return latest.current.actions.onClose(id, closed).then((closedReport) => {
-                    apply(request, closedReport);
-                    return closedReport;
-                  });
-                }}
-                onApply={(id, tasks) => {
-                  const request = ++reads.current;
-                  return latest.current.actions.onApply(id, tasks).then(
-                    (next) => {
-                      apply(request, next);
-                      return next;
-                    },
-                    (error: unknown) => {
-                      void read(); // the row may have changed under the user: show it as it is
-                      throw error;
-                    },
-                  );
-                }}
-                onUndo={(id) => {
-                  const request = ++reads.current;
-                  return latest.current.actions.onUndo(id).then(
-                    (next) => {
-                      apply(request, next);
-                      onDraftChanged(id);
-                      return next;
-                    },
-                    (error: unknown) => {
-                      void read(); // the backend may have removed some Tasks: show what is left
-                      throw error;
-                    },
-                  );
-                }}
-                onInform={(id, note, text, choice) =>
-                  latest.current.actions.onInform(id, note, text, choice).then((outcome) => {
-                    if (outcome.status === "DONE") void read(); // the row is applied now
-                    return outcome;
-                  })
-                }
-                onInformUndo={(id, choice) =>
-                  latest.current.actions.onInformUndo(id, choice).then((outcome) => {
-                    if (outcome.status === "DONE") void read();
-                    return outcome;
-                  })
-                }
-                onFocus={setFocusId}
-              />
-            ))}
+      <div className={`mx-auto flex w-full max-w-3xl flex-col gap-4 px-3 pt-4 @3xl:px-6 ${toast ? "pb-24" : "pb-6"}`}>
+        <div className="flex flex-wrap items-start gap-x-6 gap-y-3 border-b border-line pb-4">
+          <div className="min-w-0 flex-1 basis-60">
+            <p className="hud-label m-0">
+              Inbox run
+              {report?.endedAt ? ` · ${listDate(report.endedAt, now.current)}` : ""}
+            </p>
+            <h2 className="m-0 text-2xl leading-tight font-semibold text-ink">{report ? runHeadline(report.open) : "Inbox run"}</h2>
+          </div>
+          <BusyButton busy={running} running={running} onClick={run} className="hud-button">
+            Run now
+          </BusyButton>
+          {report?.summary && <p className="m-0 basis-full text-base leading-relaxed whitespace-pre-wrap text-ink">{report.summary}</p>}
+          {counts && (
+            <dl className="m-0 flex w-max max-w-full border border-line">
+              {(
+                [
+                  ["Open", counts.open],
+                  ["Applied", counts.applied],
+                  ["Archived", counts.archived],
+                  ...(counts.spam > 0 ? [["Spam", counts.spam] as const] : []),
+                  ["Read", counts.read],
+                ] as const
+              ).map(([label, value]) => (
+                <div key={label} className="flex flex-col-reverse border-r border-line px-4 py-2 last:border-r-0 max-sm:flex-1 max-sm:px-2">
+                  <dt className="hud-label">{label}</dt>
+                  <dd className="m-0 font-mono text-xl text-ink">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {note && <p className="m-0 basis-full text-sm text-warn">{note}</p>}
+          {report?.olderNotRead && <p className="m-0 basis-full text-sm text-muted">Older mail was not read.</p>}
+          <p aria-hidden="true" className="m-0 basis-full font-mono text-label tracking-label text-muted uppercase max-sm:hidden">
+            {RUN_KEYS.next} {RUN_KEYS.previous} move · {RUN_KEYS.archive} archive (apply, on a row with Tasks) · {RUN_KEYS.keep} keep · {RUN_KEYS.skip} skip · {RUN_KEYS.undo} undo · Enter read
+          </p>
+          <p className="m-0 basis-full text-sm text-muted empty:hidden">{status}</p>
+          <p role="status" className="sr-only">
+            {running ? "Reading your inbox." : announce}
+          </p>
+        </div>
+        {problem && (
+          <p role="alert" className="m-0 text-sm text-danger">
+            {problem}
+          </p>
+        )}
+        {state === "loading" && <p className="m-0 text-sm text-muted">Loading…</p>}
+        {state === "failed" && (
+          <p role="alert" className="m-0 text-sm text-danger">
+            The report could not be read. Check the backend and try again.
+          </p>
+        )}
+        {state === "ready" && !report && <p className="m-0 text-sm text-muted">No run yet. Press Run now to read a batch of your inbox mail.</p>}
+        {report && (
+          <ul ref={listRef} aria-label="Inbox run mails" className="m-0 flex list-none flex-col gap-3 p-0">
+            {rows.map((row) => {
+              const next = nextOpenRow(rows, row.mailId);
+              return (
+                <RunRow
+                  key={row.mailId}
+                  row={row}
+                  now={now.current}
+                  focused={row.mailId === focusId}
+                  keys={keys.current}
+                  onAct={onAct}
+                  reading={reading.has(row.mailId)}
+                  mail={reading.has(row.mailId) ? renderMail({ id: row.mailId, version: fresh[row.mailId] ?? 0 }) : null}
+                  onToggleMail={() => openMail(row.mailId, !reading.has(row.mailId))}
+                  onNext={
+                    next
+                      ? () => {
+                          openMail(row.mailId, false);
+                          openMail(next, true);
+                          focusOn(next);
+                        }
+                      : undefined
+                  }
+                  onActed={acted}
+                  onClosed={moveFrom}
+                  onDraftSaved={(id) => {
+                    focusOn(id); // the Apply button is gone with the form: the focus goes to the card, now a done line
+                    setFresh((was) => ({ ...was, [id]: (was[id] ?? 0) + 1 })); // an opened mail reads again: the draft exists now
+                  }}
+                  onOpenDrafts={onOpenDrafts}
+                  onClose={(id, closed) => {
+                    const request = ++reads.current;
+                    setToast(undefined); // the toast's Undo belongs to the mail before this one
+                    return latest.current.actions.onClose(id, closed).then((closedReport) => {
+                      if (!apply(request, closedReport)) void read(); // a newer report is on screen and may not know this close
+                      return closedReport;
+                    });
+                  }}
+                  onApply={(id, tasks) => {
+                    const request = ++reads.current;
+                    setToast(undefined);
+                    return latest.current.actions.onApply(id, tasks).then(
+                      (next) => {
+                        apply(request, next);
+                        return next;
+                      },
+                      (error: unknown) => {
+                        void read(); // the row may have changed under the user: show it as it is
+                        throw error;
+                      },
+                    );
+                  }}
+                  onUndoAll={() => setToast(undefined)}
+                  onUndo={(id) => {
+                    const request = ++reads.current;
+                    return latest.current.actions.onUndo(id).then(
+                      (next) => {
+                        apply(request, next);
+                        // The opened mail reads again, without the draft Undo all deleted.
+                        setFresh((was) => ({ ...was, [id]: (was[id] ?? 0) + 1 }));
+                        return next;
+                      },
+                      (error: unknown) => {
+                        void read(); // the backend may have removed some Tasks: show what is left
+                        throw error;
+                      },
+                    );
+                  }}
+                  onInform={(id, note, text, choice) => {
+                    setToast(undefined);
+                    return latest.current.actions.onInform(id, note, text, choice).then((outcome) => {
+                      if (outcome.status === "DONE") void read(); // the row is applied now
+                      return outcome;
+                    });
+                  }}
+                  onInformUndo={(id, choice) =>
+                    latest.current.actions.onInformUndo(id, choice).then((outcome) => {
+                      if (outcome.status === "DONE") void read();
+                      return outcome;
+                    })
+                  }
+                  onFocus={setFocusId}
+                />
+              );
+            })}
           </ul>
-        </>
-      )}
+        )}
+      </div>
+      {/* The toast floats at the foot of the view: a zero-height sticky box, so it moves nothing in the list. Its live
+          region is in the page before it has text, so a screen reader reads the text when it comes. */}
+      <div className="sticky bottom-3 z-10 h-0 flex-none px-3">
+        <p
+          role="status"
+          className={
+            toast
+              ? "m-0 mx-auto flex w-full max-w-md -translate-y-full items-center gap-3 border border-line bg-crust py-2 pr-2 pl-4 text-sm text-ink shadow-[0_8px_28px_var(--color-shadow)]"
+              : "sr-only"
+          }
+        >
+          {toast && (
+            <>
+              <span className="min-w-0 truncate">{toast.act === "spam" ? `Reported ${toast.name} as spam.` : `Archived ${toast.name}.`}</span>
+              <button type="button" aria-keyshortcuts={RUN_KEYS.undo} className="hud-button ml-auto flex-none" onClick={undoToast}>
+                Undo
+              </button>
+            </>
+          )}
+        </p>
+      </div>
     </div>
   );
 }

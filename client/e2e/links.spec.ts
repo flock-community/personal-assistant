@@ -168,11 +168,13 @@ for (const [how, leave] of [
       await held;
       await route.continue();
     });
+    const requested = page.waitForRequest("**/mail/m2");
     await page.goto("/#/mail/m2");
     const message = page.locator('article[aria-label="Message"]');
     await expect(message.getByRole("status")).toHaveText("Loading…");
     // The view takes the focus once its effects ran, which also start Mail's keys.
     await expect(page.getByRole("region", { name: "Mail" })).toBeFocused();
+    await requested; // the address first reads the report of the run; Escape before the read starts is tested in mail-run.spec.ts
 
     await leave(page);
     await expect(page).toHaveURL(/#\/mail$/);
