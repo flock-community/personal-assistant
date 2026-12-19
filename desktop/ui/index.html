@@ -4,6 +4,21 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Personal Assistant</title>
+    <script>
+      // The client sends its theme through `status`; the last one is kept here, so the next start shows in it before
+      // the client has loaded.
+      const THEMES = ["jarvis", "gilded", "catppuccin-mocha"];
+      function applyTheme(theme) {
+        if (!THEMES.includes(theme)) return;
+        document.documentElement.dataset.theme = theme;
+        try {
+          localStorage.setItem("theme", theme);
+        } catch (error) {}
+      }
+      try {
+        applyTheme(localStorage.getItem("theme"));
+      } catch (error) {}
+    </script>
     <style>
       :root {
         --page: #03070d;
@@ -16,6 +31,30 @@
         --warn: #ffb547;
         --danger: #ff5b6b;
         color-scheme: dark;
+      }
+      /* The client's themes (client/src/ui/app.css), so quitting or restarting keeps the colours the user chose. */
+      :root[data-theme="catppuccin-mocha"] {
+        --page: #1c1c20;
+        --panel: #161619;
+        --ink: #cdd6f4;
+        --muted: #a6adc8;
+        --line: #9399b247;
+        --accent: #cba6f7;
+        --core: #f5e0dc;
+        --warn: #fab387;
+        --danger: #f38ba8;
+      }
+      :root[data-theme="gilded"] {
+        --page: #f4f5f7;
+        --panel: #ffffff;
+        --ink: #1f2430;
+        --muted: #525a67;
+        --line: #8a93a35c;
+        --accent: #86630f;
+        --core: #fff6d8;
+        --warn: #a8430a;
+        --danger: #b4232c;
+        color-scheme: light;
       }
       * {
         box-sizing: border-box;
@@ -239,6 +278,7 @@
       async function refresh() {
         try {
           const status = await invoke("status");
+          applyTheme(status.theme);
           document.body.dataset.phase = status.phase;
           document.getElementById("phase").textContent = titles[status.phase];
           document.getElementById("detail").textContent = status.detail;
