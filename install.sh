@@ -251,6 +251,19 @@ if [[ "$OS" == Darwin ]]; then
       SKIPPED+=("Homebrew: install it from https://brew.sh")
     fi
   fi
+  xcode_fix="sudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -license accept && sudo xcodebuild -runFirstLaunch"
+  if [[ ! -d /Applications/Xcode.app ]]; then
+    warn "Xcode is missing. oMLX builds its Metal kernels with it; the Command Line Tools are not enough."
+    if confirm "Open Xcode in the App Store to start its download (several GB) while the install goes on?"; then
+      open "macappstores://apps.apple.com/app/id497799835" || true
+    fi
+    SKIPPED+=("Xcode: install it from the App Store, then run: $xcode_fix")
+  elif [[ "$(xcode-select -p 2>/dev/null)" != /Applications/Xcode.app/* ]] || ! xcodebuild -license check >/dev/null 2>&1; then
+    warn "Xcode is installed but not selected, or its license is not accepted yet; this asks for your password."
+    run_cmd "selecting Xcode and accepting its license" bash -c "$xcode_fix"
+  else
+    say "✓ Xcode is installed, selected and its license accepted."
+  fi
 fi
 
 missing=()
@@ -392,7 +405,7 @@ fi
 printf '\n'
 if [[ "$OS" == Darwin ]]; then
   mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))
-  note "Memory: ${mem} GB unified. The catalog models need about 16 GB of it."
+  note "Memory: ${mem} GB unified. Gemma 4 and Qwen3.8 need about 16 GB of it, Qwen4 35B about 36 GB."
   (( mem < 24 )) && warn "Under 24 GB the model and macOS will fight for memory."
 else
   ram=$(awk '/MemTotal/{printf "%d", $2/1048576}' /proc/meminfo)
@@ -411,17 +424,23 @@ if [[ -z "${keep_model:-}" ]]; then
     i=$((i + 1)); models+=("$(awk '{print $1}' <<<"$line")")
     printf '  %s%d.%s%s\n' "$BOLD" "$i" "$RESET" "$line"
   done < <(make -s models)
+  printf '  %s%d.%s%s\n' "$BOLD" "$((i + 1))" "$RESET" "  None for now (the first 'make serve' asks)"
   choice=""
   while :; do
     read -r -p "  Which one? [1] " choice || true
     choice="${choice:-1}"
-    [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#models[@]} )) && break
+    [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#models[@]} + 1 )) && break
     warn "type a number from the list"
   done
-  make -s choose MODEL="${models[$((choice - 1))]}"
+  if (( choice > ${#models[@]} )); then
+    no_model=1
+    SKIPPED+=("no model picked or downloaded; the first 'make serve' asks for one")
+  else
+    make -s choose MODEL="${models[$((choice - 1))]}"
+  fi
 fi
 
-if confirm "Download it now (and the small embedding model)? Otherwise the first 'make serve' does."; then
+if [[ -z "${no_model:-}" ]] && confirm "Download it now (and the small embedding model)? Otherwise the first 'make serve' does."; then
   run_cmd "the model download" make download
 fi
 pause

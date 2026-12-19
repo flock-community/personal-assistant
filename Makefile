@@ -17,7 +17,10 @@ MODEL_API_KEY_VAR := OMLX_API_KEY
 # oMLX loads each model from a direct subdirectory of MODEL_DIR holding a config.json.
 MODEL_MARKER := config.json
 
-MODELS_ALL := Qwen3.8-27B-4bit gemma-4-26b-a4b-it-4bit
+MODELS_ALL := Qwen3.8-27B-4bit gemma-4-26b-a4b-it-4bit Qwen4-35B-A3B-MLX-4bit
+
+REPO_Qwen4-35B-A3B-MLX-4bit := unsloth/Qwen4-35B-A3B-MLX-4bit
+SIZE_Qwen4-35B-A3B-MLX-4bit := 35.5 GB
 
 REPO_Qwen3.8-27B-4bit := mlx-community/Qwen3.8-27B-4bit
 SIZE_Qwen3.8-27B-4bit := 16.1 GB
@@ -40,12 +43,18 @@ MODEL_API_KEY_VAR := LLAMA_API_KEY
 MODEL_MARKER := *.gguf
 
 # Gemma first: the MoE fits a 12 GB GPU with its expert tensors on the CPU. Qwen is dense and fits only partly (NGL_<name>).
-MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen3.6-35B-A3B-Q4_K_M Qwen3.8-27B-Q4_K_M Inkling-2-Mini-Q4_K_M
+MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen4-35B-A3B-Q4_K_XL Qwen3.6-35B-A3B-Q4_K_M Qwen3.8-27B-Q4_K_M Inkling-2-Mini-Q4_K_M
 
 REPO_gemma-4-26b-a4b-it-Q4_K_M := unsloth/gemma-4-26B-A4B-it-GGUF
 FILE_gemma-4-26b-a4b-it-Q4_K_M := gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
 MMPROJ_gemma-4-26b-a4b-it-Q4_K_M := mmproj-F16.gguf
 SIZE_gemma-4-26b-a4b-it-Q4_K_M := 16.9 GB
+
+# Split in two shards under UD-Q4_K_XL/; fetch moves them up, where the server looks for them.
+REPO_Qwen4-35B-A3B-Q4_K_XL := unsloth/Qwen4-35B-A3B-GGUF
+FILE_Qwen4-35B-A3B-Q4_K_XL := UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf
+MMPROJ_Qwen4-35B-A3B-Q4_K_XL := mmproj-F16.gguf
+SIZE_Qwen4-35B-A3B-Q4_K_XL := 36.2 GB
 
 REPO_Qwen3.6-35B-A3B-Q4_K_M := unsloth/Qwen3.6-35B-A3B-GGUF
 FILE_Qwen3.6-35B-A3B-Q4_K_M := Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
@@ -309,10 +318,12 @@ fetch:
 	elif [ -d "$(MODEL_PATH)" ]; then \
 	  echo "==> resuming $(REPO_$(MODEL))"; \
 	  hf download "$(REPO_$(MODEL))" $(FILE_$(MODEL)) --local-dir "$(MODEL_PATH)"; \
+	  for f in $(FILE_$(MODEL)); do [ "$$f" = "$${f##*/}" ] || mv -f "$(MODEL_PATH)/$$f" "$(MODEL_PATH)/"; done; \
 	  touch "$(MODEL_PATH)/.download-complete"; \
 	else \
 	  echo "==> downloading $(REPO_$(MODEL))"; \
 	  hf download "$(REPO_$(MODEL))" $(FILE_$(MODEL)) --local-dir "$(MODEL_PATH)"; \
+	  for f in $(FILE_$(MODEL)); do [ "$$f" = "$${f##*/}" ] || mv -f "$(MODEL_PATH)/$$f" "$(MODEL_PATH)/"; done; \
 	  touch "$(MODEL_PATH)/.download-complete"; \
 	fi; \
 	if [ -n "$(MMPROJ_$(MODEL))" ] && [ ! -f "$(MODEL_PATH)/$(MMPROJ_$(MODEL))" ]; then \
