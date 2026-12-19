@@ -227,11 +227,13 @@ $(LLAMA_SERVER):
 
 check-metal: ## Check full Xcode and its Metal toolchain are there to build oMLX's custom kernels
 	@xcrun metal --version >/dev/null 2>&1 || { \
-	  echo "oMLX's custom kernels are built with full Xcode and its Metal toolchain; the Command Line Tools are not enough."; \
-	  echo "Install Xcode from the App Store, then run:"; \
-	  echo "  sudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -license accept && xcodebuild -downloadComponent MetalToolchain"; \
+	  red=$$'\033[1;31m'; bold=$$'\033[1m'; off=$$'\033[0m'; \
+	  printf '\n%s✗ oMLX needs the Metal compiler to build its custom kernels, and it is missing.%s\n' "$$red" "$$off"; \
+	  if [ -d /Applications/Xcode.app ]; then printf '%sRun this, then try again:%s\n' "$$red" "$$off"; \
+	  else printf '%sInstall Xcode from the App Store (the Command Line Tools are not enough), then run:%s\n' "$$red" "$$off"; fi; \
+	  printf '\n  %ssudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -license accept && xcodebuild -downloadComponent MetalToolchain%s\n\n' "$$bold" "$$off"; \
 	  exit 1; \
-	}
+	} >&2
 
 check-kernels: ## Check oMLX was installed with its custom kernels
 	@brew info --json=v2 omlx | python3 -c 'import json, sys; i = json.load(sys.stdin)["formulae"][0]["installed"]; \
