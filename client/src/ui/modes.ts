@@ -231,6 +231,19 @@ function spelled(number: number): string {
   return letters;
 }
 
+const MAX_PROMPT_CHARS = 2000;
+
+/** The most characters a prompt may have: what the backend reported fits under the framing cap, else 2000. */
+export function promptLimit(catalog: ModeCatalog): number {
+  return Math.min(MAX_PROMPT_CHARS, catalog.promptLimit ?? MAX_PROMPT_CHARS);
+}
+
+/** The backend counts the room in UTF-16 code units, as `length` does, and the 2000 in characters. */
+export function promptFits(prompt: string, catalog: ModeCatalog): boolean {
+  const trimmed = prompt.trim();
+  return trimmed !== "" && [...trimmed].length <= MAX_PROMPT_CHARS && trimmed.length <= promptLimit(catalog);
+}
+
 /** The Mode as it comes with the assistant; a Mode the user added stays as it is. */
 export function resetMode(mode: ModeInfo): ModeInfo {
   return mode.builtIn ? { ...mode, ...mode.builtIn } : mode;

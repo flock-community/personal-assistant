@@ -432,6 +432,8 @@ mod modes {
         assert_eq!(catalog["voiceNoteDefault"], "BRAINDUMP");
         assert_eq!(catalog["modes"][3]["id"], "PLAN");
         assert_eq!(catalog["modes"][3]["builtIn"]["command"], "plan");
+        let limit = catalog["promptLimit"].as_u64().unwrap();
+        assert!((1..2000).contains(&limit), "promptLimit {limit} is the room under the framing cap");
 
         let mut change = catalog.clone();
         change["modes"].as_array_mut().unwrap().push(json!({
@@ -444,6 +446,7 @@ mod modes {
         assert_eq!(saved["modes"][6]["name"], "Coach");
         assert_eq!(saved["modes"][6]["builtIn"], Value::Null);
         assert_eq!(saved["sessionDefault"], "c0ffee");
+        assert_eq!(saved["promptLimit"], limit);
 
         let plain = json!({ "messages": [{ "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hi" }] });
         let (_, receipt) = api.call("POST", "/messages", Some(plain)).await;

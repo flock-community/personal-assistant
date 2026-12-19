@@ -45,6 +45,8 @@ export interface ModeCatalog {
   modes: ModeInfo[];
   sessionDefault: Mode;
   voiceNoteDefault: Mode;
+  /** The most characters a prompt may have now: fewer than 2000 when the System Framing's cap leaves less room. */
+  promptLimit?: number;
 }
 
 /** What the assistant does with an Attachment (ADR 0059). */

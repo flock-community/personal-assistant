@@ -900,7 +900,7 @@ pub(super) fn into_mode_catalog(input: ModeCatalogInput) -> pa_domain::modes::Mo
 }
 
 /// The catalog with, for a built-in Mode, what it comes with, so the client can reset it.
-pub(super) fn mode_catalog(catalog: &pa_domain::modes::ModeCatalog) -> Value {
+pub(super) fn mode_catalog(catalog: &pa_domain::modes::ModeCatalog, prompt_limit: usize) -> Value {
     let modes: Vec<Value> = catalog
         .modes
         .iter()
@@ -931,5 +931,6 @@ pub(super) fn mode_catalog(catalog: &pa_domain::modes::ModeCatalog) -> Value {
         "modes": modes,
         "sessionDefault": catalog.session_default.0,
         "voiceNoteDefault": catalog.voice_note_default.0,
+        "promptLimit": prompt_limit,
     })
 }

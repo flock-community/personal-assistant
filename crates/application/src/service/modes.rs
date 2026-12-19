@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use pa_domain::context::{ONBOARDING_STANCE, TokenCounter, system_framing};
 use pa_domain::model::{Session, SessionId};
-use pa_domain::modes::{InvalidMode, ModeCatalog, ModeDefinition};
+use pa_domain::modes::{InvalidMode, MAX_PROMPT_CHARS, ModeCatalog, ModeDefinition};
 
 use crate::port::inbound::Modes;
 use crate::port::outbound::{ModeStore, StoreError};
@@ -48,7 +48,7 @@ impl ModeService {
         if let Err(invalid) = catalog.validate(&self.current()?) {
             return Ok(Err(invalid));
         }
-        let ordinary = Session::new(SessionId(String::new()), Utc::now(), None);
+        let ordinary = ordinary_session();
         for (index, mode) in catalog.modes.iter().enumerate() {
             if !self.fits(&ordinary, &mode.prompt)? {
                 return Ok(Err(InvalidMode { field: format!("modes[{index}].prompt") }));
@@ -57,6 +57,20 @@ impl ModeService {
         self.store.save_mode_catalog(&catalog)?;
         tracing::info!(modes = catalog.modes.len(), "modes saved");
         Ok(Ok(catalog))
+    }
+
+    fn longest_prompt(&self) -> Result<usize, StoreError> {
+        let ordinary = ordinary_session();
+        let (mut longest, mut over) = (0, MAX_PROMPT_CHARS + 1);
+        while over - longest > 1 {
+            let length = (longest + over) / 2;
+            if self.fits(&ordinary, &"x".repeat(length))? {
+                longest = length;
+            } else {
+                over = length;
+            }
+        }
+        Ok(longest)
     }
 
     fn fits(&self, session: &Session, prompt: &str) -> Result<bool, StoreError> {
@@ -73,7 +87,15 @@ impl Modes for ModeService {
         self.current()
     }
 
+    async fn prompt_limit(&self) -> Result<usize, StoreError> {
+        self.longest_prompt()
+    }
+
     async fn save(&self, catalog: ModeCatalog) -> Result<Result<ModeCatalog, InvalidMode>, StoreError> {
         self.save_catalog(catalog)
     }
+}
+
+fn ordinary_session() -> Session {
+    Session::new(SessionId(String::new()), Utc::now(), None)
 }

@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import type { ModeCatalog, ModeInfo } from "../capture/port";
-import { isChanged, menuModes, moveMode, newMode, refusedField, RESERVED_COMMANDS, resetMode } from "./modes";
+import { isChanged, menuModes, moveMode, newMode, promptFits, promptLimit, refusedField, RESERVED_COMMANDS, resetMode } from "./modes";
 
 export type ModesOutcome = { ok: true; value: ModeCatalog } | { ok: false; problem: string; code?: string };
 
@@ -13,7 +13,7 @@ export interface ModeActions {
 
 type Field = "name" | "symbol" | "description" | "command" | "prompt";
 
-const LIMITS = { name: 24, symbol: 2, description: 80, command: 20, prompt: 2000 } as const;
+const LIMITS = { name: 24, symbol: 2, description: 80, command: 20 } as const;
 
 const FIELD_PROBLEMS: Record<string, string> = {
   id: "This Mode cannot be removed, only retired.",
@@ -21,16 +21,27 @@ const FIELD_PROBLEMS: Record<string, string> = {
   symbol: "A symbol is 1 or 2 characters, without spaces.",
   description: "A description is at most 80 characters on one line.",
   command: `A command is 1 to 20 lowercase letters, not ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" or ")}, and no other Mode in the menu has it.`,
-  prompt: "A prompt is 1 to 2000 characters, and must fit in the assistant's standing instructions: shorten it.",
   sessionDefault: "New sessions must start in a Mode in the menu.",
   voiceNoteDefault: "Voice notes must start in a Mode in the menu.",
   modes: "Every built-in Mode stays; retire one instead.",
 };
 
+function promptProblem(catalog: ModeCatalog): string {
+  const limit = promptLimit(catalog);
+  return limit < 2000
+    ? `A prompt is 1 to ${limit} characters: a longer one does not fit in the assistant's standing instructions.`
+    : "A prompt is 1 to 2000 characters, and must fit in the assistant's standing instructions: shorten it.";
+}
+
+function fieldProblem(catalog: ModeCatalog, field: string): string | undefined {
+  return field === "prompt" ? promptProblem(catalog) : FIELD_PROBLEMS[field];
+}
+
 /** What is wrong with a field before it is sent; the backend checks it again. */
 function localProblem(catalog: ModeCatalog, index: number, field: Field): string | undefined {
   const mode = catalog.modes[index]!;
   const value = mode[field];
+  if (field === "prompt") return promptFits(value, catalog) ? undefined : promptProblem(catalog);
   if (field === "description") return value.length > LIMITS.description ? FIELD_PROBLEMS.description : undefined;
   if (value.trim() === "" || [...value.trim()].length > LIMITS[field]) return FIELD_PROBLEMS[field];
   if (field === "symbol" && /\s/.test(value.trim())) return FIELD_PROBLEMS.symbol;
@@ -125,7 +136,7 @@ export function ModesSection({ onLoad, onSave, onSaved }: ModeActions) {
       onSaved?.(outcome.value);
     } else {
       const at = outcome.code === "invalid-fields" ? refusedField(outcome.problem) : undefined;
-      const text = at ? (FIELD_PROBLEMS[at.field] ?? outcome.problem) : outcome.problem;
+      const text = at ? (fieldProblem(draft!, at.field) ?? outcome.problem) : outcome.problem;
       setRefused({ index: at?.index, field: at?.field ?? "", text });
       if (at?.index !== undefined) setOpen(draft!.modes[at.index]?.id);
       setStatus(undefined);
@@ -205,6 +216,7 @@ export function ModesSection({ onLoad, onSave, onSaved }: ModeActions) {
             mode={mode}
             index={index}
             count={draft.modes.length}
+            promptLimit={promptLimit(draft)}
             open={open === mode.id}
             isDefault={mode.id === draft.sessionDefault || mode.id === draft.voiceNoteDefault}
             problem={(field) =>
@@ -251,6 +263,7 @@ function ModeRow({
   mode,
   index,
   count,
+  promptLimit,
   open,
   isDefault,
   problem,
@@ -263,6 +276,7 @@ function ModeRow({
   mode: ModeInfo;
   index: number;
   count: number;
+  promptLimit: number;
   open: boolean;
   isDefault: boolean;
   problem: (field: Field) => string | undefined;
@@ -329,7 +343,7 @@ function ModeRow({
             field="prompt"
             value={mode.prompt}
             multiline
-            hint={`How the assistant behaves in this Mode. ${mode.prompt.length}/2000 characters.`}
+            hint={`How the assistant behaves in this Mode. ${mode.prompt.trim().length}/${promptLimit} characters.`}
             problem={problem("prompt")}
             onChange={(prompt) => onEdit({ prompt })}
           />

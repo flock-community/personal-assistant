@@ -7,6 +7,7 @@ export type ModeCatalog = {
   "modes": ModeDefinition[],
   "sessionDefault": string,
   "voiceNoteDefault": string,
+  "promptLimit": number,
 }
 export function validateModeCatalog(obj: ModeCatalog): string[] {
   return obj.modes.flatMap((el, i) => validateModeDefinition(el).map(e => `modes[${i}].${e}`));

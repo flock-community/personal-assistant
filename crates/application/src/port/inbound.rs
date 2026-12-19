@@ -630,6 +630,10 @@ pub trait Assistant: Send + Sync {
 pub trait Modes: Send + Sync {
     async fn catalog(&self) -> Result<pa_domain::modes::ModeCatalog, StoreError>;
 
+    /// The most characters a Mode's prompt may have now: fewer than the field allows when the System Framing's cap
+    /// leaves less room.
+    async fn prompt_limit(&self) -> Result<usize, StoreError>;
+
     /// Saves every Mode at once, or none: a refused catalog names the field and changes nothing.
     async fn save(
         &self,

@@ -14,6 +14,8 @@ import {
   modeInfo,
   moveMode,
   newMode,
+  promptFits,
+  promptLimit,
   refusedField,
   release,
   resetMode,
@@ -126,6 +128,16 @@ describe("the catalog", () => {
   it("moves a mode within bounds", () => {
     expect(moveMode(BUILT_IN_CATALOG, 0, 1).modes.map((m) => m.id).slice(0, 2)).toEqual(["BRAINDUMP", "SPARRING"]);
     expect(moveMode(BUILT_IN_CATALOG, 0, -1)).toBe(BUILT_IN_CATALOG);
+  });
+
+  it("limits a prompt to the room the backend reports under the framing cap, before it is sent", () => {
+    const tight: ModeCatalog = { ...BUILT_IN_CATALOG, promptLimit: 800 };
+    expect(promptLimit(tight)).toBe(800);
+    expect(promptLimit(BUILT_IN_CATALOG)).toBe(2000);
+    expect(promptFits("x".repeat(800), tight)).toBe(true);
+    expect(promptFits("x".repeat(801), tight)).toBe(false);
+    expect(promptFits("x".repeat(1500), BUILT_IN_CATALOG)).toBe(true);
+    expect(promptFits("   ", BUILT_IN_CATALOG)).toBe(false);
   });
 
   it("reads the field a refusal names", () => {

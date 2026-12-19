@@ -2,7 +2,7 @@ mod support;
 
 use pa_application::port::inbound::Modes;
 use pa_domain::model::UserMessage;
-use pa_domain::modes::{InvalidMode, Mode, ModeCatalog, ModeDefinition, ModeId};
+use pa_domain::modes::{InvalidMode, MAX_PROMPT_CHARS, Mode, ModeCatalog, ModeDefinition, ModeId};
 use support::{App, settings};
 
 fn coach() -> ModeDefinition {
@@ -135,4 +135,17 @@ async fn a_prompt_that_takes_the_framing_over_its_cap_is_refused() {
     catalog.modes[2].prompt = "Answer. ".repeat(240);
 
     assert_eq!(save(&app, catalog).await, Err(InvalidMode { field: "modes[2].prompt".into() }));
+}
+
+#[tokio::test]
+async fn the_prompt_limit_is_the_longest_prompt_the_framing_cap_still_holds() {
+    let app = App::new();
+    let limit = app.modes.prompt_limit().await.unwrap();
+    assert!(limit < MAX_PROMPT_CHARS, "the framing cap leaves less room than {MAX_PROMPT_CHARS} characters");
+    let mut catalog = app.modes.catalog().await.unwrap();
+    catalog.modes.push(ModeDefinition { prompt: "x".repeat(limit), ..coach() });
+    assert!(save(&app, catalog.clone()).await.is_ok());
+
+    catalog.modes[6].prompt = "x".repeat(limit + 1);
+    assert_eq!(save(&app, catalog).await, Err(InvalidMode { field: "modes[6].prompt".into() }));
 }
