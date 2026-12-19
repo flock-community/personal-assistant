@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use chrono::{DateTime, NaiveDate, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    AddressAdd, CalendarStore, FactStore, RelationRename, RelationStore, SessionRepository,
+    AddressAdd, CalendarStore, FactStore, ModeStore, RelationRename, RelationStore, SessionRepository,
     SessionStateStore, StoreError, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions,
     in_transaction,
 };
@@ -2209,7 +2209,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 46);
+        assert_eq!(versions, 47);
     }
 
     #[test]
@@ -2227,8 +2227,8 @@ mod migrations {
         );
         assert!(store.addresses().unwrap().is_empty());
         let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        // V38 to V46.
-        assert_eq!(after, before + 9);
+        // V38 to V47.
+        assert_eq!(after, before + 10);
     }
 
     #[test]
@@ -2314,7 +2314,7 @@ mod migrations {
             ]
         );
         let max: i64 = raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(max, 46);
+        assert_eq!(max, 47);
         let v42: i64 = raw
             .query_row("SELECT count(*) FROM schema_history WHERE version = 42", [], |r| r.get(0))
             .unwrap();
@@ -2633,7 +2633,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 46);
+        assert_eq!(versions, 47);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);
@@ -2864,6 +2864,33 @@ mod migrations {
             .query_row("SELECT v FROM facts_fts_config WHERE k = 'secure-delete'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(secure_delete, 1);
+    }
+
+    #[test]
+    fn v47_switches_off_the_built_in_modes_that_are_not_a_default_and_keeps_the_users_own() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        drop(SqliteStore::open(&path).unwrap());
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "DELETE FROM schema_history WHERE version = 47;
+             INSERT INTO modes (id, position, name, symbol, description, command, prompt, retired) VALUES
+                 ('SPARRING', 0, 'Sparring', '>', '', 'spar', 'p', 0),
+                 ('BRAINDUMP', 1, 'Braindump', '=', '', 'dump', 'p', 0),
+                 ('ANSWER', 2, 'Answer', '?', '', 'answer', 'p', 0),
+                 ('PLAN', 3, 'Plan', '-', '', 'plan', 'p', 0),
+                 ('DECIDE', 4, 'Decide', '<', '', 'decide', 'p', 0),
+                 ('REFLECT', 5, 'Reflect', '~', '', 'reflect', 'p', 0),
+                 ('c0ffee', 6, 'Coach', '!', '', 'coach', 'p', 0);
+             INSERT INTO mode_defaults (id, session_mode, voice_note_mode) VALUES (1, 'PLAN', 'BRAINDUMP');",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+        let catalog = store.mode_catalog().unwrap().unwrap();
+        let on: Vec<&str> = catalog.modes.iter().filter(|m| !m.retired).map(|m| m.id.0.as_str()).collect();
+        assert_eq!(on, ["SPARRING", "BRAINDUMP", "PLAN", "c0ffee"]);
     }
 
     #[test]

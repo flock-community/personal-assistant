@@ -31,13 +31,18 @@ Sparring Stance: its instructions leave no room under the framing cap for a long
 - **Added Modes** get an id the client mints: lowercase letters, digits and dashes.
 - **Retired, never deleted.** A Mode leaves the menu when the user retires it. Messages keep it, and the conversation
   still names it. A Session whose Mode is retired continues in the default for a new Session. The user can restore it.
+  On the settings page each Mode has a checkbox for the menu: unticked is retired.
+- **Off at first.** Only Sparring and Braindump, the defaults for a new Session and a Voice note, start in the menu.
+  Answer, Plan, Decide and Reflect start retired, and V47 retired them in a catalog stored before, unless one was a
+  default: the stored catalog never said the user wanted them.
 - **Defaults.** The user chooses the Mode a new Session starts in and the Mode a Voice note starts in. A default cannot
   be retired.
 - **API.** `GET /modes` returns the catalog in menu order and, for a built-in, what it comes with. `PUT /modes` saves
   every Mode at once, or none: a refusal is 400 `invalid-fields` naming the field, such as `modes[2].command`.
 - **Validation.** Name 1 to 24 characters on one line and unique; symbol 1 or 2 characters; description at most 80;
   command 1 to 20 lowercase letters, not `erase`, unique among the Modes in the menu; prompt 1 to 2000 characters that
-  keep the System Framing under its cap. No Mode in the stored catalog may be left out.
+  keep the System Framing under its cap, a cap a retired Mode's prompt is not held to, since it is never a Stance.
+  `promptLimit` in the catalog is the longest prompt that fits now. No Mode in the stored catalog may be left out.
 - **Never refused for its Mode.** A Message sent without a Mode, or in one the catalog does not know, is stored in the
   default for a new Session. A capture buffered on a device with an older catalog is not lost.
 - **Erase Everything** keeps the Modes: they are the user's setup, like the Harness Settings and the assistant's name.

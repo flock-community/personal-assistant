@@ -26,6 +26,12 @@ fn custom(id: &str, command: &str) -> ModeDefinition {
     }
 }
 
+fn all_on() -> ModeCatalog {
+    let mut catalog = ModeCatalog::default();
+    catalog.modes.iter_mut().for_each(|mode| mode.retired = false);
+    catalog
+}
+
 fn refused(catalog: &ModeCatalog, previous: &ModeCatalog) -> String {
     catalog.validate(previous).unwrap_err().field
 }
@@ -41,8 +47,21 @@ fn the_assistant_comes_with_six_modes_new_sessions_in_sparring_and_voice_notes_i
 }
 
 #[test]
+fn only_sparring_and_braindump_are_in_the_menu_until_the_user_switches_another_built_in_on() {
+    let catalog = ModeCatalog::default();
+    let menu: Vec<ModeId> =
+        catalog.modes.iter().filter(|mode| !mode.retired).map(|mode| mode.id.clone()).collect();
+    assert_eq!(menu, [Mode::Sparring.id(), Mode::Braindump.id()]);
+
+    let missing =
+        ModeCatalog { modes: vec![Mode::Sparring.definition()], ..ModeCatalog::default() }.with_built_ins();
+    assert!(missing.find(&Mode::Plan.id()).unwrap().retired);
+    assert!(!missing.find(&Mode::Braindump.id()).unwrap().retired);
+}
+
+#[test]
 fn a_session_is_in_the_mode_of_its_last_message_and_a_new_one_in_the_chosen_default() {
-    let catalog = ModeCatalog { session_default: Mode::Answer.id(), ..ModeCatalog::default() };
+    let catalog = ModeCatalog { session_default: Mode::Answer.id(), ..all_on() };
 
     assert_eq!(catalog.of_session(&session(vec![])).id, Mode::Answer.id());
     assert_eq!(
@@ -53,7 +72,7 @@ fn a_session_is_in_the_mode_of_its_last_message_and_a_new_one_in_the_chosen_defa
 
 #[test]
 fn a_session_in_a_retired_mode_continues_in_the_default_and_its_messages_keep_the_mode() {
-    let mut catalog = ModeCatalog::default();
+    let mut catalog = all_on();
     catalog.modes.iter_mut().find(|mode| mode.id == Mode::Plan.id()).unwrap().retired = true;
 
     assert_eq!(catalog.of_session(&session(vec![said(Mode::Plan.id())])).id, Mode::Sparring.id());
@@ -62,7 +81,7 @@ fn a_session_in_a_retired_mode_continues_in_the_default_and_its_messages_keep_th
 
 #[test]
 fn a_message_in_an_unknown_mode_or_none_is_stored_in_the_default_never_refused() {
-    let catalog = ModeCatalog { session_default: Mode::Decide.id(), ..ModeCatalog::default() };
+    let catalog = ModeCatalog { session_default: Mode::Decide.id(), ..all_on() };
 
     assert_eq!(catalog.received(&ModeId("gone".into())), Mode::Decide.id());
     assert_eq!(catalog.received(&ModeId::unspecified()), Mode::Decide.id());
@@ -70,7 +89,7 @@ fn a_message_in_an_unknown_mode_or_none_is_stored_in_the_default_never_refused()
 
 #[test]
 fn a_mode_the_user_adds_is_saved_and_a_mode_may_be_retired_but_never_dropped() {
-    let previous = ModeCatalog::default();
+    let previous = all_on();
     let mut added = previous.clone();
     added.modes.push(custom("5f0c2a9e-1d", "coach"));
     assert_eq!(added.validate(&previous), Ok(()));
@@ -93,7 +112,7 @@ fn a_mode_the_user_adds_is_saved_and_a_mode_may_be_retired_but_never_dropped() {
 
 #[test]
 fn each_field_out_of_range_is_refused_by_name() {
-    let previous = ModeCatalog::default();
+    let previous = all_on();
     let with = |edit: &dyn Fn(&mut ModeDefinition)| {
         let mut catalog = previous.clone();
         edit(&mut catalog.modes[2]);
@@ -120,7 +139,7 @@ fn each_field_out_of_range_is_refused_by_name() {
 
 #[test]
 fn a_retired_mode_frees_its_command_and_cannot_be_a_default() {
-    let previous = ModeCatalog::default();
+    let previous = all_on();
     let mut catalog = previous.clone();
     catalog.modes[3].retired = true;
     catalog.modes.push(custom("a1", "plan"));
@@ -135,7 +154,7 @@ fn a_retired_mode_frees_its_command_and_cannot_be_a_default() {
 
 #[test]
 fn a_stored_catalog_gains_a_built_in_it_lacks() {
-    let mut stored = ModeCatalog::default();
+    let mut stored = all_on();
     stored.modes.retain(|mode| mode.id != Mode::Reflect.id());
 
     assert!(stored.with_built_ins().find(&Mode::Reflect.id()).is_some());

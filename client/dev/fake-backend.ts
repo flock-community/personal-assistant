@@ -1822,7 +1822,7 @@ export function builtInModes(): ModeCatalog {
         description,
         command,
         prompt,
-        retired: false,
+        retired: id !== "SPARRING" && id !== "BRAINDUMP",
         builtIn: { name, symbol, description, command, prompt },
       }),
     ),

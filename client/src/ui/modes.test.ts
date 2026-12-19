@@ -34,8 +34,10 @@ const coach: ModeInfo = {
   retired: false,
 };
 
+const allOn: ModeCatalog = { ...BUILT_IN_CATALOG, modes: BUILT_IN_CATALOG.modes.map((mode) => ({ ...mode, retired: false })) };
+
 function catalogWith(edit: (modes: ModeInfo[]) => ModeInfo[], defaults: Partial<ModeCatalog> = {}): ModeCatalog {
-  return { ...BUILT_IN_CATALOG, ...defaults, modes: edit(BUILT_IN_CATALOG.modes.map((mode) => ({ ...mode }))) };
+  return { ...allOn, ...defaults, modes: edit(allOn.modes.map((mode) => ({ ...mode }))) };
 }
 
 const retiredPlan = catalogWith((modes) => modes.map((mode) => (mode.id === "PLAN" ? { ...mode, retired: true } : mode)));
@@ -47,33 +49,33 @@ function memory() {
 
 describe("modeCommand", () => {
   it("switches on a whole line that is the command of a mode in the menu", () => {
-    expect(modeCommand("/plan", BUILT_IN_CATALOG)).toBe("PLAN");
-    expect(modeCommand(" /DUMP ", BUILT_IN_CATALOG)).toBe("BRAINDUMP");
+    expect(modeCommand("/plan", allOn)).toBe("PLAN");
+    expect(modeCommand(" /DUMP ", allOn)).toBe("BRAINDUMP");
     expect(modeCommand("/coach", catalogWith((modes) => [...modes, coach]))).toBe("c0ffee");
   });
 
   it("leaves any other line, and the command of a retired mode, to be sent", () => {
-    expect(modeCommand("/plan the move", BUILT_IN_CATALOG)).toBeUndefined();
-    expect(modeCommand("plan", BUILT_IN_CATALOG)).toBeUndefined();
-    expect(modeCommand("/shout", BUILT_IN_CATALOG)).toBeUndefined();
+    expect(modeCommand("/plan the move", allOn)).toBeUndefined();
+    expect(modeCommand("plan", allOn)).toBeUndefined();
+    expect(modeCommand("/shout", allOn)).toBeUndefined();
     expect(modeCommand("/plan", retiredPlan)).toBeUndefined();
   });
 });
 
 describe("the session's mode", () => {
   it("is the mode of the last message from the user, else the default for a new session", () => {
-    const answerFirst = { ...BUILT_IN_CATALOG, sessionDefault: "ANSWER" };
+    const answerFirst = { ...allOn, sessionDefault: "ANSWER" };
     expect(sessionMode([], answerFirst)).toBe("ANSWER");
     expect(sessionMode([{ role: "user", mode: "PLAN" }, { role: "assistant" }], answerFirst)).toBe("PLAN");
   });
 
   it("falls back to the default when the last message's mode was retired or is unknown", () => {
     expect(sessionMode([{ role: "user", mode: "PLAN" }], retiredPlan)).toBe("SPARRING");
-    expect(sessionMode([{ role: "user", mode: "gone" }], BUILT_IN_CATALOG)).toBe("SPARRING");
+    expect(sessionMode([{ role: "user", mode: "gone" }], allOn)).toBe("SPARRING");
   });
 
   it("gives way to a held switch while that switch is in the menu", () => {
-    expect(composerMode("REFLECT", [{ role: "user", mode: "PLAN" }], BUILT_IN_CATALOG)).toBe("REFLECT");
+    expect(composerMode("REFLECT", [{ role: "user", mode: "PLAN" }], allOn)).toBe("REFLECT");
     expect(composerMode("PLAN", [], retiredPlan)).toBe("SPARRING");
   });
 });
@@ -87,8 +89,8 @@ describe("modeChanges", () => {
       { messageId: "4", role: "user" as const, mode: "PLAN" },
       { messageId: "5", role: "user" as const, mode: "SPARRING" },
     ];
-    expect([...modeChanges(messages, BUILT_IN_CATALOG)]).toEqual(["3", "5"]);
-    expect([...modeChanges(messages, { ...BUILT_IN_CATALOG, sessionDefault: "PLAN" })]).toEqual(["1", "3", "5"]);
+    expect([...modeChanges(messages, allOn)]).toEqual(["3", "5"]);
+    expect([...modeChanges(messages, { ...allOn, sessionDefault: "PLAN" })]).toEqual(["1", "3", "5"]);
   });
 });
 
@@ -128,6 +130,10 @@ describe("the catalog", () => {
   it("moves a mode within bounds", () => {
     expect(moveMode(BUILT_IN_CATALOG, 0, 1).modes.map((m) => m.id).slice(0, 2)).toEqual(["BRAINDUMP", "SPARRING"]);
     expect(moveMode(BUILT_IN_CATALOG, 0, -1)).toBe(BUILT_IN_CATALOG);
+  });
+
+  it("offers only Sparring and Braindump until the user switches another built-in Mode on", () => {
+    expect(menuModes(BUILT_IN_CATALOG).map((mode) => mode.id)).toEqual(["SPARRING", "BRAINDUMP"]);
   });
 
   it("limits a prompt to the room the backend reports under the framing cap, before it is sent", () => {

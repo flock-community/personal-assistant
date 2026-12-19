@@ -2598,6 +2598,7 @@ async fn a_voice_note_starts_in_the_mode_the_user_chose_for_voice_notes() {
     let api = api_on(Fakes::new().with_transcriber(ScriptedTranscriber::hearing("Pack the van.")));
     let (_, mut catalog) = api.call("GET", "/modes", None).await;
     catalog["voiceNoteDefault"] = json!("PLAN");
+    catalog["modes"][3]["retired"] = json!(false);
     assert_eq!(api.call("PUT", "/modes", Some(catalog)).await.0, 200);
 
     let (_, receipt) = api.voice_note(&MessageId::mint().to_string(), NOTE_AT, vec![1]).await;

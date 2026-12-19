@@ -8,25 +8,25 @@
 
 import type { Mode, ModeCatalog, ModeInfo } from "../capture/port";
 
-const builtIn = (id: string, name: string, symbol: string, description: string, command: string): ModeInfo => ({
+const builtIn = (id: string, name: string, symbol: string, description: string, command: string, on = true): ModeInfo => ({
   id,
   name,
   symbol,
   description,
   command,
   prompt: "",
-  retired: false,
+  retired: !on,
 });
 
-/** The catalog before the backend has sent one: the built-in Modes, without their prompts. */
+/** The catalog before the backend has sent one: the built-in Modes, without their prompts, Sparring and Braindump on. */
 export const BUILT_IN_CATALOG: ModeCatalog = {
   modes: [
     builtIn("SPARRING", "Sparring", "›", "Questions and pushes back", "spar"),
     builtIn("BRAINDUMP", "Braindump", "≡", "Lists your thoughts back, adds nothing", "dump"),
-    builtIn("ANSWER", "Answer", "?", "Answers directly, no pushback", "answer"),
-    builtIn("PLAN", "Plan", "→", "Turns a goal into steps", "plan"),
-    builtIn("DECIDE", "Decide", "⇆", "Weighs options, you pick one", "decide"),
-    builtIn("REFLECT", "Reflect", "~", "Listens and mirrors back", "reflect"),
+    builtIn("ANSWER", "Answer", "?", "Answers directly, no pushback", "answer", false),
+    builtIn("PLAN", "Plan", "→", "Turns a goal into steps", "plan", false),
+    builtIn("DECIDE", "Decide", "⇆", "Weighs options, you pick one", "decide", false),
+    builtIn("REFLECT", "Reflect", "~", "Listens and mirrors back", "reflect", false),
   ],
   sessionDefault: "SPARRING",
   voiceNoteDefault: "BRAINDUMP",

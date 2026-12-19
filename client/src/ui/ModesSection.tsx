@@ -29,14 +29,14 @@ const FIELDS: readonly Field[] = ["name", "symbol", "description", "command", "p
 const LIMITS = { name: 24, symbol: 2, description: 80, command: 20 } as const;
 
 const FIELD_PROBLEMS: Record<string, string> = {
-  id: "This Mode cannot be removed, only retired.",
+  id: "This Mode cannot be removed, only switched off.",
   name: "A name is 1 to 24 characters on one line, and no other Mode has it.",
   symbol: "A symbol is 1 or 2 characters, without spaces.",
   description: "A description is at most 80 characters on one line.",
   command: `A command is 1 to 20 lowercase letters, not ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" or ")}, and no other Mode in the menu has it.`,
   sessionDefault: "New sessions must start in a Mode in the menu.",
   voiceNoteDefault: "Voice notes must start in a Mode in the menu.",
-  modes: "Every built-in Mode stays; retire one instead.",
+  modes: "Every built-in Mode stays; untick one instead.",
   retiredPrompt: "A prompt is 1 to 2000 characters.",
 };
 
@@ -172,8 +172,8 @@ export function ModesSection({ onLoad, onSave, onSaved }: ModeActions) {
       <h3 className="hud-label m-0 mb-2 text-accent">Modes</h3>
       <p className="m-0 mb-3 text-sm text-muted">
         How the assistant answers. A Mode&apos;s prompt is how it behaves while a Session is in that Mode, in place
-        of the Sparring one. Changes apply from the next reply. A Mode is never deleted, because messages name it:
-        retire it to take it out of the menu.
+        of the Sparring one. Changes apply from the next reply. Tick a Mode to put it in the menu. A Mode is never
+        deleted, because messages name it: untick it to take it out of the menu.
       </p>
       <div className="settings-row">
         <div className="settings-label">
@@ -326,6 +326,15 @@ function ModeRow({
   return (
     <li className="mode-row" data-retired={mode.retired || undefined} data-mode-id={mode.id}>
       <div className="mode-row-head">
+        <input
+          type="checkbox"
+          aria-label={`${name} in the menu`}
+          title={!mode.retired && isDefault ? "A default Mode stays in the menu: pick another default first." : undefined}
+          checked={!mode.retired}
+          disabled={!mode.retired && isDefault}
+          onChange={(event) => onEdit({ retired: !event.target.checked })}
+          className="mode-row-switch"
+        />
         <button type="button" aria-expanded={open} aria-controls={bodyId} onClick={onToggle} className="mode-row-toggle">
           <span aria-hidden="true" className="mode-option-symbol">
             {mode.symbol}
@@ -338,7 +347,7 @@ function ModeRow({
           </span>
           {!mode.builtIn && <span className="settings-badge">Added</span>}
           {isChanged(mode) && <span className="settings-badge settings-badge-changed">Changed</span>}
-          {mode.retired && <span className="settings-badge settings-badge-restart">Retired</span>}
+          {mode.retired && <span className="settings-badge">Off</span>}
           {anyProblem && <span className="settings-badge settings-badge-restart">Check</span>}
         </button>
         <span className="flex flex-none gap-1">
@@ -386,16 +395,8 @@ function ModeRow({
                 Reset to default
               </button>
             )}
-            <button
-              type="button"
-              disabled={!mode.retired && isDefault}
-              onClick={() => onEdit({ retired: !mode.retired })}
-              className={`hud-button ${mode.retired ? "" : "hud-button-warn"}`}
-            >
-              {mode.retired ? "Restore" : "Retire"}
-            </button>
             {!mode.retired && isDefault && (
-              <span className="text-xs text-muted">A default Mode cannot be retired: pick another default first.</span>
+              <span className="text-xs text-muted">A default Mode stays in the menu: pick another default first.</span>
             )}
             {refusedHere && (
               <span role="alert" className="text-xs text-danger">
