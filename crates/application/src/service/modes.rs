@@ -50,7 +50,7 @@ impl ModeService {
         }
         let ordinary = ordinary_session();
         for (index, mode) in catalog.modes.iter().enumerate() {
-            if !self.fits(&ordinary, &mode.prompt)? {
+            if !mode.retired && !self.fits(&ordinary, &mode.prompt)? {
                 return Ok(Err(InvalidMode { field: format!("modes[{index}].prompt") }));
             }
         }

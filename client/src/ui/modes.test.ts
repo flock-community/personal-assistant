@@ -134,10 +134,10 @@ describe("the catalog", () => {
     const tight: ModeCatalog = { ...BUILT_IN_CATALOG, promptLimit: 800 };
     expect(promptLimit(tight)).toBe(800);
     expect(promptLimit(BUILT_IN_CATALOG)).toBe(2000);
-    expect(promptFits("x".repeat(800), tight)).toBe(true);
-    expect(promptFits("x".repeat(801), tight)).toBe(false);
-    expect(promptFits("x".repeat(1500), BUILT_IN_CATALOG)).toBe(true);
-    expect(promptFits("   ", BUILT_IN_CATALOG)).toBe(false);
+    expect(promptFits("x".repeat(800), promptLimit(tight))).toBe(true);
+    expect(promptFits("x".repeat(801), promptLimit(tight))).toBe(false);
+    expect(promptFits("x".repeat(1500), promptLimit(BUILT_IN_CATALOG))).toBe(true);
+    expect(promptFits("   ", 2000)).toBe(false);
   });
 
   it("reads the field a refusal names", () => {

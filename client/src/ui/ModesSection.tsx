@@ -1,6 +1,17 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import type { ModeCatalog, ModeInfo } from "../capture/port";
-import { isChanged, menuModes, moveMode, newMode, promptFits, promptLimit, refusedField, RESERVED_COMMANDS, resetMode } from "./modes";
+import {
+  isChanged,
+  MAX_PROMPT_CHARS,
+  menuModes,
+  moveMode,
+  newMode,
+  promptFits,
+  promptLimit,
+  refusedField,
+  RESERVED_COMMANDS,
+  resetMode,
+} from "./modes";
 
 export type ModesOutcome = { ok: true; value: ModeCatalog } | { ok: false; problem: string; code?: string };
 
@@ -13,6 +24,8 @@ export interface ModeActions {
 
 type Field = "name" | "symbol" | "description" | "command" | "prompt";
 
+const FIELDS: readonly Field[] = ["name", "symbol", "description", "command", "prompt"];
+
 const LIMITS = { name: 24, symbol: 2, description: 80, command: 20 } as const;
 
 const FIELD_PROBLEMS: Record<string, string> = {
@@ -24,6 +37,7 @@ const FIELD_PROBLEMS: Record<string, string> = {
   sessionDefault: "New sessions must start in a Mode in the menu.",
   voiceNoteDefault: "Voice notes must start in a Mode in the menu.",
   modes: "Every built-in Mode stays; retire one instead.",
+  retiredPrompt: "A prompt is 1 to 2000 characters.",
 };
 
 function promptProblem(catalog: ModeCatalog): string {
@@ -41,7 +55,10 @@ function fieldProblem(catalog: ModeCatalog, field: string): string | undefined {
 function localProblem(catalog: ModeCatalog, index: number, field: Field): string | undefined {
   const mode = catalog.modes[index]!;
   const value = mode[field];
-  if (field === "prompt") return promptFits(value, catalog) ? undefined : promptProblem(catalog);
+  if (field === "prompt") {
+    if (mode.retired) return promptFits(value, MAX_PROMPT_CHARS) ? undefined : FIELD_PROBLEMS.retiredPrompt;
+    return promptFits(value, promptLimit(catalog)) ? undefined : promptProblem(catalog);
+  }
   if (field === "description") return value.length > LIMITS.description ? FIELD_PROBLEMS.description : undefined;
   if (value.trim() === "" || [...value.trim()].length > LIMITS[field]) return FIELD_PROBLEMS[field];
   if (field === "symbol" && /\s/.test(value.trim())) return FIELD_PROBLEMS.symbol;
@@ -55,6 +72,18 @@ function localProblem(catalog: ModeCatalog, index: number, field: Field): string
     if (clash) return FIELD_PROBLEMS.command;
   }
   return undefined;
+}
+
+function label(mode: ModeInfo): string {
+  return mode.name.trim() || "Untitled mode";
+}
+
+/** Each Mode that keeps Save off, by name with its first problem: its row may be closed or out of sight. */
+export function blockingProblems(catalog: ModeCatalog): string[] {
+  return catalog.modes.flatMap((mode, index) => {
+    const problem = FIELDS.map((field) => localProblem(catalog, index, field)).find((found) => found !== undefined);
+    return problem ? [`${label(mode)}: ${problem}`] : [];
+  });
 }
 
 /**
@@ -98,12 +127,7 @@ export function ModesSection({ onLoad, onSave, onSaved }: ModeActions) {
   }
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
-  const problems = draft.modes.flatMap((_, index) =>
-    (["name", "symbol", "description", "command", "prompt"] as const).flatMap((field) => {
-      const problem = localProblem(draft, index, field);
-      return problem ? [{ index, field, problem }] : [];
-    }),
-  );
+  const problems = blockingProblems(draft);
   const usable = menuModes(draft);
 
   function change(next: ModeCatalog) {
@@ -249,9 +273,18 @@ export function ModesSection({ onLoad, onSave, onSaved }: ModeActions) {
             </span>
           )}
         </span>
-        {refused && refused.index === undefined && !["sessionDefault", "voiceNoteDefault"].includes(refused.field) && (
+        {refused && !["sessionDefault", "voiceNoteDefault"].includes(refused.field) && (
           <span role="alert" className="text-sm text-danger">
-            {refused.text}
+            {refused.index === undefined ? refused.text : `Not saved. ${label(draft.modes[refused.index]!)}: ${refused.text}`}
+          </span>
+        )}
+        {dirty && problems.length > 0 && (
+          <span role="alert" className="basis-full text-sm text-danger">
+            {problems.map((problem) => (
+              <span key={problem} className="block">
+                {problem}
+              </span>
+            ))}
           </span>
         )}
       </div>
@@ -288,8 +321,8 @@ function ModeRow({
 }) {
   const id = useId();
   const bodyId = `${id}-body`;
-  const label = mode.name.trim() || "Untitled mode";
-  const anyProblem = (["name", "symbol", "description", "command", "prompt"] as const).some((field) => problem(field));
+  const name = label(mode);
+  const anyProblem = FIELDS.some((field) => problem(field));
   return (
     <li className="mode-row" data-retired={mode.retired || undefined} data-mode-id={mode.id}>
       <div className="mode-row-head">
@@ -299,7 +332,7 @@ function ModeRow({
           </span>
           <span className="flex min-w-0 flex-1 flex-col text-left">
             <span className="text-ink">
-              {label} <span className="font-mono text-xs text-muted">/{mode.command}</span>
+              {name} <span className="font-mono text-xs text-muted">/{mode.command}</span>
             </span>
             <span className="mode-option-blurb">{mode.description}</span>
           </span>
@@ -309,16 +342,16 @@ function ModeRow({
           {anyProblem && <span className="settings-badge settings-badge-restart">Check</span>}
         </button>
         <span className="flex flex-none gap-1">
-          <button type="button" aria-label={`Move ${label} up`} disabled={index === 0} onClick={() => onMove(-1)} className="hud-button mode-row-move">
+          <button type="button" aria-label={`Move ${name} up`} disabled={index === 0} onClick={() => onMove(-1)} className="hud-button mode-row-move">
             ↑
           </button>
-          <button type="button" aria-label={`Move ${label} down`} disabled={index === count - 1} onClick={() => onMove(1)} className="hud-button mode-row-move">
+          <button type="button" aria-label={`Move ${name} down`} disabled={index === count - 1} onClick={() => onMove(1)} className="hud-button mode-row-move">
             ↓
           </button>
         </span>
       </div>
       {open && (
-        <div id={bodyId} role="group" aria-label={`${label} settings`} className="mode-row-body">
+        <div id={bodyId} role="group" aria-label={`${name} settings`} className="mode-row-body">
           <ModeField label="Name" field="name" value={mode.name} problem={problem("name")} onChange={(name) => onEdit({ name })} />
           <ModeField label="Symbol" field="symbol" value={mode.symbol} problem={problem("symbol")} onChange={(symbol) => onEdit({ symbol })} narrow />
           <ModeField

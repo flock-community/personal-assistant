@@ -149,3 +149,17 @@ async fn the_prompt_limit_is_the_longest_prompt_the_framing_cap_still_holds() {
     catalog.modes[6].prompt = "x".repeat(limit + 1);
     assert_eq!(save(&app, catalog).await, Err(InvalidMode { field: "modes[6].prompt".into() }));
 }
+
+#[tokio::test]
+async fn a_retired_mode_whose_prompt_no_longer_fits_does_not_block_saving_the_others() {
+    let mut tight = settings();
+    tight.budget.framing = 900;
+    let app = App::with_settings(tight);
+    let mut catalog = app.modes.catalog().await.unwrap();
+    catalog.modes[2].prompt = "Answer. ".repeat(240);
+    catalog.modes[2].retired = true;
+    catalog.modes.push(coach());
+
+    let saved = save(&app, catalog).await.unwrap();
+    assert_eq!(saved.modes[6].name, "Coach");
+}
