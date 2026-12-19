@@ -175,7 +175,7 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: generate-rust wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+.PHONY: generate-rust wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-metal check-kernels check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
         desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli stack
 
 help: ## Show this help
@@ -199,10 +199,12 @@ check-platform:
 deps: check-platform ## Install the model server and the HF CLI
 	@$(MAKE) --no-print-directory deps-$(ENGINE)
 
-deps-omlx:
+# Without its custom kernels oMLX runs Qwen3.5/3.6/4 and Gemma on slower generic paths; building them needs full Xcode.
+deps-omlx: check-metal
 	brew install hf
 	brew tap jundot/omlx https://github.com/jundot/omlx
-	brew install jundot/omlx/omlx
+	@if ! brew list omlx >/dev/null 2>&1; then brew install jundot/omlx/omlx --with-custom-kernel; \
+	 elif ! $(MAKE) -s check-kernels >/dev/null 2>&1; then brew reinstall jundot/omlx/omlx --with-custom-kernel; fi
 	$$(brew --prefix omlx)/libexec/bin/pip install 'xgrammar==0.2.3' 'apache-tvm-ffi==0.1.11'
 	@$(MAKE) --no-print-directory check-grammar
 
@@ -222,6 +224,19 @@ $(LLAMA_SERVER):
 	cmake -S $(LLAMA_CPP_DIR) -B $(LLAMA_CPP_DIR)/build -DCMAKE_BUILD_TYPE=Release \
 		$(if $(NVCC),-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=$(CUDA_ARCH) -DCMAKE_CUDA_COMPILER=$(NVCC),-DGGML_CUDA=OFF)
 	cmake --build $(LLAMA_CPP_DIR)/build --target llama-server -j
+
+check-metal: ## Check full Xcode and its Metal toolchain are there to build oMLX's custom kernels
+	@xcrun -f metal >/dev/null 2>&1 || { \
+	  echo "oMLX's custom kernels are built with full Xcode and its Metal toolchain; the Command Line Tools are not enough."; \
+	  echo "Install Xcode from the App Store, then run:"; \
+	  echo "  sudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -license accept && xcodebuild -downloadComponent MetalToolchain"; \
+	  exit 1; \
+	}
+
+check-kernels: ## Check oMLX was installed with its custom kernels
+	@brew info --json=v2 omlx | python3 -c 'import json, sys; i = json.load(sys.stdin)["formulae"][0]["installed"]; \
+	  sys.exit(0 if i and "--with-custom-kernel" in i[0]["used_options"] else 1)' || { \
+	  echo "oMLX is not installed with its custom kernels; 'make deps' reinstalls it with them."; exit 1; }
 
 check-grammar: ## Check oMLX still has the grammar extra (ADR 0005)
 	@$$(brew --prefix omlx)/libexec/bin/python -c \

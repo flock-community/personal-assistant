@@ -254,10 +254,10 @@ if [[ "$OS" == Darwin ]]; then
   xcode_fix="sudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -license accept && sudo xcodebuild -runFirstLaunch"
   if [[ ! -d /Applications/Xcode.app ]]; then
     warn "Xcode is missing. oMLX builds its Metal kernels with it; the Command Line Tools are not enough."
-    if confirm "Open Xcode in the App Store to start its download (several GB) while the install goes on?"; then
+    note "It is a long download; start it now and the model server step waits for it."
+    if confirm "Open Xcode in the App Store?"; then
       open "macappstores://apps.apple.com/app/id497799835" || true
     fi
-    SKIPPED+=("Xcode: install it from the App Store, then run: $xcode_fix")
   elif [[ "$(xcode-select -p 2>/dev/null)" != /Applications/Xcode.app/* ]] || ! xcodebuild -license check >/dev/null 2>&1; then
     warn "Xcode is installed but not selected, or its license is not accepted yet; this asks for your password."
     run_cmd "selecting Xcode and accepting its license" bash -c "$xcode_fix"
@@ -344,9 +344,16 @@ pause
 # ── 3 ─────────────────────────────────────────────────────────────────────
 stage "The model server"
 if [[ "$ENGINE" == omlx ]]; then
-  say "On Apple Silicon the model runs in oMLX, installed with Homebrew, plus its grammar extra (ADR 0005)."
-  if make -s check-grammar >/dev/null 2>&1; then
-    say "✓ oMLX with the grammar extra is installed."
+  say "On Apple Silicon the model runs in oMLX, installed with Homebrew with its custom kernels and grammar extra (ADR 0005)."
+  while ! make -s check-metal >/dev/null 2>&1; do
+    warn "oMLX's custom kernels are built with Xcode and its Metal toolchain, which are not ready yet."
+    [[ -d /Applications/Xcode.app ]] && run_cmd "selecting Xcode and fetching its Metal toolchain" \
+      bash -c "$xcode_fix && xcodebuild -downloadComponent MetalToolchain"
+    make -s check-metal >/dev/null 2>&1 && break
+    confirm "Wait for Xcode to finish installing, then check again?" || break
+  done
+  if make -s check-kernels >/dev/null 2>&1 && make -s check-grammar >/dev/null 2>&1; then
+    say "✓ oMLX with its custom kernels and the grammar extra is installed."
   else
     run_cmd "oMLX and the hf CLI" make deps
   fi
