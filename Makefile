@@ -17,7 +17,10 @@ MODEL_API_KEY_VAR := OMLX_API_KEY
 # oMLX loads each model from a direct subdirectory of MODEL_DIR holding a config.json.
 MODEL_MARKER := config.json
 
-MODELS_ALL := Qwen3.8-27B-4bit gemma-4-26b-a4b-it-4bit
+MODELS_ALL := Qwen3.8-27B-4bit gemma-4-26b-a4b-it-4bit Qwen4-35B-A3B-MLX-4bit
+
+REPO_Qwen4-35B-A3B-MLX-4bit := unsloth/Qwen4-35B-A3B-MLX-4bit
+SIZE_Qwen4-35B-A3B-MLX-4bit := 35.5 GB
 
 REPO_Qwen3.8-27B-4bit := mlx-community/Qwen3.8-27B-4bit
 SIZE_Qwen3.8-27B-4bit := 16.1 GB
@@ -40,12 +43,18 @@ MODEL_API_KEY_VAR := LLAMA_API_KEY
 MODEL_MARKER := *.gguf
 
 # Gemma first: the MoE fits a 12 GB GPU with its expert tensors on the CPU. Qwen is dense and fits only partly (NGL_<name>).
-MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen3.6-35B-A3B-Q4_K_M Qwen3.8-27B-Q4_K_M Inkling-2-Mini-Q4_K_M
+MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen4-35B-A3B-Q4_K_XL Qwen3.6-35B-A3B-Q4_K_M Qwen3.8-27B-Q4_K_M Inkling-2-Mini-Q4_K_M
 
 REPO_gemma-4-26b-a4b-it-Q4_K_M := unsloth/gemma-4-26B-A4B-it-GGUF
 FILE_gemma-4-26b-a4b-it-Q4_K_M := gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
 MMPROJ_gemma-4-26b-a4b-it-Q4_K_M := mmproj-F16.gguf
 SIZE_gemma-4-26b-a4b-it-Q4_K_M := 16.9 GB
+
+# Split in two shards under UD-Q4_K_XL/; fetch moves them up, where the server looks for them.
+REPO_Qwen4-35B-A3B-Q4_K_XL := unsloth/Qwen4-35B-A3B-GGUF
+FILE_Qwen4-35B-A3B-Q4_K_XL := UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf
+MMPROJ_Qwen4-35B-A3B-Q4_K_XL := mmproj-F16.gguf
+SIZE_Qwen4-35B-A3B-Q4_K_XL := 36.2 GB
 
 REPO_Qwen3.6-35B-A3B-Q4_K_M := unsloth/Qwen3.6-35B-A3B-GGUF
 FILE_Qwen3.6-35B-A3B-Q4_K_M := Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
@@ -166,7 +175,7 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: generate-rust wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+.PHONY: generate-rust wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-metal check-kernels check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
         desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli stack
 
 help: ## Show this help
@@ -190,10 +199,13 @@ check-platform:
 deps: check-platform ## Install the model server and the HF CLI
 	@$(MAKE) --no-print-directory deps-$(ENGINE)
 
-deps-omlx:
+# Without its custom kernels oMLX runs Qwen3.5/3.6/4 and Gemma on slower generic paths; building them needs full Xcode.
+deps-omlx: check-metal
 	brew install hf
 	brew tap jundot/omlx https://github.com/jundot/omlx
-	brew install jundot/omlx/omlx
+	@echo "==> oMLX builds its Rust packages and Metal kernels from source: expect several minutes without output"
+	@if ! brew list omlx >/dev/null 2>&1; then brew install jundot/omlx/omlx --with-custom-kernel; \
+	 elif ! $(MAKE) -s check-kernels >/dev/null 2>&1; then brew reinstall jundot/omlx/omlx --with-custom-kernel; fi
 	$$(brew --prefix omlx)/libexec/bin/pip install 'xgrammar==0.2.3' 'apache-tvm-ffi==0.1.11'
 	@$(MAKE) --no-print-directory check-grammar
 
@@ -213,6 +225,21 @@ $(LLAMA_SERVER):
 	cmake -S $(LLAMA_CPP_DIR) -B $(LLAMA_CPP_DIR)/build -DCMAKE_BUILD_TYPE=Release \
 		$(if $(NVCC),-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=$(CUDA_ARCH) -DCMAKE_CUDA_COMPILER=$(NVCC),-DGGML_CUDA=OFF)
 	cmake --build $(LLAMA_CPP_DIR)/build --target llama-server -j
+
+check-metal: ## Check full Xcode and its Metal toolchain are there to build oMLX's custom kernels
+	@xcrun metal --version >/dev/null 2>&1 || { \
+	  red=$$'\033[1;31m'; bold=$$'\033[1m'; off=$$'\033[0m'; \
+	  printf '\n%s✗ oMLX needs the Metal compiler to build its custom kernels, and it is missing.%s\n' "$$red" "$$off"; \
+	  if [ -d /Applications/Xcode.app ]; then printf '%sRun this, then try again:%s\n' "$$red" "$$off"; \
+	  else printf '%sInstall Xcode from the App Store (the Command Line Tools are not enough), then run:%s\n' "$$red" "$$off"; fi; \
+	  printf '\n  %ssudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -license accept && xcodebuild -downloadComponent MetalToolchain%s\n\n' "$$bold" "$$off"; \
+	  exit 1; \
+	} >&2
+
+check-kernels: ## Check oMLX was installed with its custom kernels
+	@brew info --json=v2 omlx | python3 -c 'import json, sys; i = json.load(sys.stdin)["formulae"][0]["installed"]; \
+	  sys.exit(0 if i and "--with-custom-kernel" in i[0]["used_options"] else 1)' || { \
+	  echo "oMLX is not installed with its custom kernels; 'make deps' reinstalls it with them."; exit 1; }
 
 check-grammar: ## Check oMLX still has the grammar extra (ADR 0005)
 	@$$(brew --prefix omlx)/libexec/bin/python -c \
@@ -309,10 +336,12 @@ fetch:
 	elif [ -d "$(MODEL_PATH)" ]; then \
 	  echo "==> resuming $(REPO_$(MODEL))"; \
 	  hf download "$(REPO_$(MODEL))" $(FILE_$(MODEL)) --local-dir "$(MODEL_PATH)"; \
+	  for f in $(FILE_$(MODEL)); do [ "$$f" = "$${f##*/}" ] || mv -f "$(MODEL_PATH)/$$f" "$(MODEL_PATH)/"; done; \
 	  touch "$(MODEL_PATH)/.download-complete"; \
 	else \
 	  echo "==> downloading $(REPO_$(MODEL))"; \
 	  hf download "$(REPO_$(MODEL))" $(FILE_$(MODEL)) --local-dir "$(MODEL_PATH)"; \
+	  for f in $(FILE_$(MODEL)); do [ "$$f" = "$${f##*/}" ] || mv -f "$(MODEL_PATH)/$$f" "$(MODEL_PATH)/"; done; \
 	  touch "$(MODEL_PATH)/.download-complete"; \
 	fi; \
 	if [ -n "$(MMPROJ_$(MODEL))" ] && [ ! -f "$(MODEL_PATH)/$(MMPROJ_$(MODEL))" ]; then \
