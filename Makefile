@@ -203,6 +203,7 @@ deps: check-platform ## Install the model server and the HF CLI
 deps-omlx: check-metal
 	brew install hf
 	brew tap jundot/omlx https://github.com/jundot/omlx
+	@echo "==> oMLX builds its Rust packages and Metal kernels from source: expect several minutes without output"
 	@if ! brew list omlx >/dev/null 2>&1; then brew install jundot/omlx/omlx --with-custom-kernel; \
 	 elif ! $(MAKE) -s check-kernels >/dev/null 2>&1; then brew reinstall jundot/omlx/omlx --with-custom-kernel; fi
 	$$(brew --prefix omlx)/libexec/bin/pip install 'xgrammar==0.2.3' 'apache-tvm-ffi==0.1.11'
