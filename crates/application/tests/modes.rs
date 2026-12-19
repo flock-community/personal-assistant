@@ -2,7 +2,7 @@ mod support;
 
 use pa_application::port::inbound::Modes;
 use pa_domain::model::UserMessage;
-use pa_domain::modes::{InvalidMode, Mode, ModeCatalog, ModeDefinition, ModeId};
+use pa_domain::modes::{InvalidMode, MAX_PROMPT_CHARS, Mode, ModeCatalog, ModeDefinition, ModeId};
 use support::{App, settings};
 
 fn coach() -> ModeDefinition {
@@ -21,9 +21,16 @@ async fn save(app: &App, catalog: ModeCatalog) -> Result<ModeCatalog, InvalidMod
     app.modes.save(catalog).await.unwrap()
 }
 
+async fn all_on(app: &App) -> ModeCatalog {
+    let mut catalog = app.modes.catalog().await.unwrap();
+    catalog.modes.iter_mut().for_each(|mode| mode.retired = false);
+    save(app, catalog).await.unwrap()
+}
+
 #[tokio::test]
 async fn the_framing_holds_the_stance_of_the_mode_the_message_was_sent_in() {
     let app = App::new();
+    all_on(&app).await;
     let plan = UserMessage { mode: Mode::Plan.id(), ..app.message("Move house by June") };
 
     let id = app.send_messages(None, vec![plan]).await;
@@ -37,7 +44,7 @@ async fn the_framing_holds_the_stance_of_the_mode_the_message_was_sent_in() {
 #[tokio::test]
 async fn an_edited_prompt_is_the_stance_from_the_next_turn() {
     let app = App::new();
-    let mut catalog = app.modes.catalog().await.unwrap();
+    let mut catalog = all_on(&app).await;
     catalog.modes[4].prompt = "  You decide with a coin flip.  ".into();
     let saved = save(&app, catalog).await.unwrap();
     assert_eq!(saved.modes[4].prompt, "You decide with a coin flip.");
@@ -90,7 +97,7 @@ async fn a_session_in_a_retired_mode_continues_in_the_default_and_keeps_the_mode
 #[tokio::test]
 async fn a_message_without_a_mode_or_in_an_unknown_one_is_stored_in_the_chosen_default() {
     let app = App::new();
-    let catalog = ModeCatalog { session_default: Mode::Answer.id(), ..app.modes.catalog().await.unwrap() };
+    let catalog = ModeCatalog { session_default: Mode::Answer.id(), ..all_on(&app).await };
     save(&app, catalog).await.unwrap();
 
     let id = app
@@ -133,6 +140,33 @@ async fn a_prompt_that_takes_the_framing_over_its_cap_is_refused() {
     let app = App::with_settings(tight);
     let mut catalog = app.modes.catalog().await.unwrap();
     catalog.modes[2].prompt = "Answer. ".repeat(240);
+    catalog.modes[2].retired = false;
 
     assert_eq!(save(&app, catalog).await, Err(InvalidMode { field: "modes[2].prompt".into() }));
+}
+
+#[tokio::test]
+async fn the_prompt_limit_is_the_longest_prompt_the_framing_cap_still_holds() {
+    let app = App::new();
+    let limit = app.modes.prompt_limit().await.unwrap();
+    assert!(limit < MAX_PROMPT_CHARS, "the framing cap leaves less room than {MAX_PROMPT_CHARS} characters");
+    let mut catalog = app.modes.catalog().await.unwrap();
+    catalog.modes.push(ModeDefinition { prompt: "x".repeat(limit), ..coach() });
+    assert!(save(&app, catalog.clone()).await.is_ok());
+
+    catalog.modes[6].prompt = "x".repeat(limit + 1);
+    assert_eq!(save(&app, catalog).await, Err(InvalidMode { field: "modes[6].prompt".into() }));
+}
+
+#[tokio::test]
+async fn a_retired_mode_whose_prompt_no_longer_fits_does_not_block_saving_the_others() {
+    let mut tight = settings();
+    tight.budget.framing = 900;
+    let app = App::with_settings(tight);
+    let mut catalog = app.modes.catalog().await.unwrap();
+    catalog.modes[2].prompt = "Answer. ".repeat(240);
+    catalog.modes.push(coach());
+
+    let saved = save(&app, catalog).await.unwrap();
+    assert_eq!(saved.modes[6].name, "Coach");
 }

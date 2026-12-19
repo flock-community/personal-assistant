@@ -1,6 +1,17 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import type { ModeCatalog, ModeInfo } from "../capture/port";
-import { isChanged, menuModes, moveMode, newMode, refusedField, RESERVED_COMMANDS, resetMode } from "./modes";
+import {
+  isChanged,
+  MAX_PROMPT_CHARS,
+  menuModes,
+  moveMode,
+  newMode,
+  promptFits,
+  promptLimit,
+  refusedField,
+  RESERVED_COMMANDS,
+  resetMode,
+} from "./modes";
 
 export type ModesOutcome = { ok: true; value: ModeCatalog } | { ok: false; problem: string; code?: string };
 
@@ -13,24 +24,41 @@ export interface ModeActions {
 
 type Field = "name" | "symbol" | "description" | "command" | "prompt";
 
-const LIMITS = { name: 24, symbol: 2, description: 80, command: 20, prompt: 2000 } as const;
+const FIELDS: readonly Field[] = ["name", "symbol", "description", "command", "prompt"];
+
+const LIMITS = { name: 24, symbol: 2, description: 80, command: 20 } as const;
 
 const FIELD_PROBLEMS: Record<string, string> = {
-  id: "This Mode cannot be removed, only retired.",
+  id: "This Mode cannot be removed, only switched off.",
   name: "A name is 1 to 24 characters on one line, and no other Mode has it.",
   symbol: "A symbol is 1 or 2 characters, without spaces.",
   description: "A description is at most 80 characters on one line.",
   command: `A command is 1 to 20 lowercase letters, not ${RESERVED_COMMANDS.map((c) => `/${c}`).join(" or ")}, and no other Mode in the menu has it.`,
-  prompt: "A prompt is 1 to 2000 characters, and must fit in the assistant's standing instructions: shorten it.",
   sessionDefault: "New sessions must start in a Mode in the menu.",
   voiceNoteDefault: "Voice notes must start in a Mode in the menu.",
-  modes: "Every built-in Mode stays; retire one instead.",
+  modes: "Every built-in Mode stays; untick one instead.",
+  retiredPrompt: "A prompt is 1 to 2000 characters.",
 };
+
+function promptProblem(catalog: ModeCatalog): string {
+  const limit = promptLimit(catalog);
+  return limit < 2000
+    ? `A prompt is 1 to ${limit} characters: a longer one does not fit in the assistant's standing instructions.`
+    : "A prompt is 1 to 2000 characters, and must fit in the assistant's standing instructions: shorten it.";
+}
+
+function fieldProblem(catalog: ModeCatalog, field: string): string | undefined {
+  return field === "prompt" ? promptProblem(catalog) : FIELD_PROBLEMS[field];
+}
 
 /** What is wrong with a field before it is sent; the backend checks it again. */
 function localProblem(catalog: ModeCatalog, index: number, field: Field): string | undefined {
   const mode = catalog.modes[index]!;
   const value = mode[field];
+  if (field === "prompt") {
+    if (mode.retired) return promptFits(value, MAX_PROMPT_CHARS) ? undefined : FIELD_PROBLEMS.retiredPrompt;
+    return promptFits(value, promptLimit(catalog)) ? undefined : promptProblem(catalog);
+  }
   if (field === "description") return value.length > LIMITS.description ? FIELD_PROBLEMS.description : undefined;
   if (value.trim() === "" || [...value.trim()].length > LIMITS[field]) return FIELD_PROBLEMS[field];
   if (field === "symbol" && /\s/.test(value.trim())) return FIELD_PROBLEMS.symbol;
@@ -44,6 +72,18 @@ function localProblem(catalog: ModeCatalog, index: number, field: Field): string
     if (clash) return FIELD_PROBLEMS.command;
   }
   return undefined;
+}
+
+function label(mode: ModeInfo): string {
+  return mode.name.trim() || "Untitled mode";
+}
+
+/** Each Mode that keeps Save off, by name with its first problem: its row may be closed or out of sight. */
+export function blockingProblems(catalog: ModeCatalog): string[] {
+  return catalog.modes.flatMap((mode, index) => {
+    const problem = FIELDS.map((field) => localProblem(catalog, index, field)).find((found) => found !== undefined);
+    return problem ? [`${label(mode)}: ${problem}`] : [];
+  });
 }
 
 /**
@@ -87,12 +127,7 @@ export function ModesSection({ onLoad, onSave, onSaved }: ModeActions) {
   }
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
-  const problems = draft.modes.flatMap((_, index) =>
-    (["name", "symbol", "description", "command", "prompt"] as const).flatMap((field) => {
-      const problem = localProblem(draft, index, field);
-      return problem ? [{ index, field, problem }] : [];
-    }),
-  );
+  const problems = blockingProblems(draft);
   const usable = menuModes(draft);
 
   function change(next: ModeCatalog) {
@@ -125,7 +160,7 @@ export function ModesSection({ onLoad, onSave, onSaved }: ModeActions) {
       onSaved?.(outcome.value);
     } else {
       const at = outcome.code === "invalid-fields" ? refusedField(outcome.problem) : undefined;
-      const text = at ? (FIELD_PROBLEMS[at.field] ?? outcome.problem) : outcome.problem;
+      const text = at ? (fieldProblem(draft!, at.field) ?? outcome.problem) : outcome.problem;
       setRefused({ index: at?.index, field: at?.field ?? "", text });
       if (at?.index !== undefined) setOpen(draft!.modes[at.index]?.id);
       setStatus(undefined);
@@ -137,8 +172,8 @@ export function ModesSection({ onLoad, onSave, onSaved }: ModeActions) {
       <h3 className="hud-label m-0 mb-2 text-accent">Modes</h3>
       <p className="m-0 mb-3 text-sm text-muted">
         How the assistant answers. A Mode&apos;s prompt is how it behaves while a Session is in that Mode, in place
-        of the Sparring one. Changes apply from the next reply. A Mode is never deleted, because messages name it:
-        retire it to take it out of the menu.
+        of the Sparring one. Changes apply from the next reply. Tick a Mode to put it in the menu. A Mode is never
+        deleted, because messages name it: untick it to take it out of the menu.
       </p>
       <div className="settings-row">
         <div className="settings-label">
@@ -205,6 +240,7 @@ export function ModesSection({ onLoad, onSave, onSaved }: ModeActions) {
             mode={mode}
             index={index}
             count={draft.modes.length}
+            promptLimit={promptLimit(draft)}
             open={open === mode.id}
             isDefault={mode.id === draft.sessionDefault || mode.id === draft.voiceNoteDefault}
             problem={(field) =>
@@ -237,9 +273,18 @@ export function ModesSection({ onLoad, onSave, onSaved }: ModeActions) {
             </span>
           )}
         </span>
-        {refused && refused.index === undefined && !["sessionDefault", "voiceNoteDefault"].includes(refused.field) && (
+        {refused && !["sessionDefault", "voiceNoteDefault"].includes(refused.field) && (
           <span role="alert" className="text-sm text-danger">
-            {refused.text}
+            {refused.index === undefined ? refused.text : `Not saved. ${label(draft.modes[refused.index]!)}: ${refused.text}`}
+          </span>
+        )}
+        {dirty && problems.length > 0 && (
+          <span role="alert" className="basis-full text-sm text-danger">
+            {problems.map((problem) => (
+              <span key={problem} className="block">
+                {problem}
+              </span>
+            ))}
           </span>
         )}
       </div>
@@ -251,6 +296,7 @@ function ModeRow({
   mode,
   index,
   count,
+  promptLimit,
   open,
   isDefault,
   problem,
@@ -263,6 +309,7 @@ function ModeRow({
   mode: ModeInfo;
   index: number;
   count: number;
+  promptLimit: number;
   open: boolean;
   isDefault: boolean;
   problem: (field: Field) => string | undefined;
@@ -274,37 +321,46 @@ function ModeRow({
 }) {
   const id = useId();
   const bodyId = `${id}-body`;
-  const label = mode.name.trim() || "Untitled mode";
-  const anyProblem = (["name", "symbol", "description", "command", "prompt"] as const).some((field) => problem(field));
+  const name = label(mode);
+  const anyProblem = FIELDS.some((field) => problem(field));
   return (
     <li className="mode-row" data-retired={mode.retired || undefined} data-mode-id={mode.id}>
       <div className="mode-row-head">
+        <input
+          type="checkbox"
+          aria-label={`${name} in the menu`}
+          title={!mode.retired && isDefault ? "A default Mode stays in the menu: pick another default first." : undefined}
+          checked={!mode.retired}
+          disabled={!mode.retired && isDefault}
+          onChange={(event) => onEdit({ retired: !event.target.checked })}
+          className="mode-row-switch"
+        />
         <button type="button" aria-expanded={open} aria-controls={bodyId} onClick={onToggle} className="mode-row-toggle">
           <span aria-hidden="true" className="mode-option-symbol">
             {mode.symbol}
           </span>
           <span className="flex min-w-0 flex-1 flex-col text-left">
             <span className="text-ink">
-              {label} <span className="font-mono text-xs text-muted">/{mode.command}</span>
+              {name} <span className="font-mono text-xs text-muted">/{mode.command}</span>
             </span>
             <span className="mode-option-blurb">{mode.description}</span>
           </span>
           {!mode.builtIn && <span className="settings-badge">Added</span>}
           {isChanged(mode) && <span className="settings-badge settings-badge-changed">Changed</span>}
-          {mode.retired && <span className="settings-badge settings-badge-restart">Retired</span>}
+          {mode.retired && <span className="settings-badge">Off</span>}
           {anyProblem && <span className="settings-badge settings-badge-restart">Check</span>}
         </button>
         <span className="flex flex-none gap-1">
-          <button type="button" aria-label={`Move ${label} up`} disabled={index === 0} onClick={() => onMove(-1)} className="hud-button mode-row-move">
+          <button type="button" aria-label={`Move ${name} up`} disabled={index === 0} onClick={() => onMove(-1)} className="hud-button mode-row-move">
             ↑
           </button>
-          <button type="button" aria-label={`Move ${label} down`} disabled={index === count - 1} onClick={() => onMove(1)} className="hud-button mode-row-move">
+          <button type="button" aria-label={`Move ${name} down`} disabled={index === count - 1} onClick={() => onMove(1)} className="hud-button mode-row-move">
             ↓
           </button>
         </span>
       </div>
       {open && (
-        <div id={bodyId} role="group" aria-label={`${label} settings`} className="mode-row-body">
+        <div id={bodyId} role="group" aria-label={`${name} settings`} className="mode-row-body">
           <ModeField label="Name" field="name" value={mode.name} problem={problem("name")} onChange={(name) => onEdit({ name })} />
           <ModeField label="Symbol" field="symbol" value={mode.symbol} problem={problem("symbol")} onChange={(symbol) => onEdit({ symbol })} narrow />
           <ModeField
@@ -329,7 +385,7 @@ function ModeRow({
             field="prompt"
             value={mode.prompt}
             multiline
-            hint={`How the assistant behaves in this Mode. ${mode.prompt.length}/2000 characters.`}
+            hint={`How the assistant behaves in this Mode. ${mode.prompt.trim().length}/${promptLimit} characters.`}
             problem={problem("prompt")}
             onChange={(prompt) => onEdit({ prompt })}
           />
@@ -339,16 +395,8 @@ function ModeRow({
                 Reset to default
               </button>
             )}
-            <button
-              type="button"
-              disabled={!mode.retired && isDefault}
-              onClick={() => onEdit({ retired: !mode.retired })}
-              className={`hud-button ${mode.retired ? "" : "hud-button-warn"}`}
-            >
-              {mode.retired ? "Restore" : "Retire"}
-            </button>
             {!mode.retired && isDefault && (
-              <span className="text-xs text-muted">A default Mode cannot be retired: pick another default first.</span>
+              <span className="text-xs text-muted">A default Mode stays in the menu: pick another default first.</span>
             )}
             {refusedHere && (
               <span role="alert" className="text-xs text-danger">

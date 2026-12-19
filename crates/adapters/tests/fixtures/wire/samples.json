@@ -3063,6 +3063,7 @@
       "symbol": "~"
      }
     ],
+    "promptLimit": 1318,
     "sessionDefault": "SPARRING",
     "voiceNoteDefault": "BRAINDUMP"
    },
@@ -6041,6 +6042,7 @@
       "symbol": "!"
      }
     ],
+    "promptLimit": 1318,
     "sessionDefault": "c0ffee",
     "voiceNoteDefault": "BRAINDUMP"
    },

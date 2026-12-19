@@ -8,25 +8,25 @@
 
 import type { Mode, ModeCatalog, ModeInfo } from "../capture/port";
 
-const builtIn = (id: string, name: string, symbol: string, description: string, command: string): ModeInfo => ({
+const builtIn = (id: string, name: string, symbol: string, description: string, command: string, on = true): ModeInfo => ({
   id,
   name,
   symbol,
   description,
   command,
   prompt: "",
-  retired: false,
+  retired: !on,
 });
 
-/** The catalog before the backend has sent one: the built-in Modes, without their prompts. */
+/** The catalog before the backend has sent one: the built-in Modes, without their prompts, Sparring and Braindump on. */
 export const BUILT_IN_CATALOG: ModeCatalog = {
   modes: [
     builtIn("SPARRING", "Sparring", "›", "Questions and pushes back", "spar"),
     builtIn("BRAINDUMP", "Braindump", "≡", "Lists your thoughts back, adds nothing", "dump"),
-    builtIn("ANSWER", "Answer", "?", "Answers directly, no pushback", "answer"),
-    builtIn("PLAN", "Plan", "→", "Turns a goal into steps", "plan"),
-    builtIn("DECIDE", "Decide", "⇆", "Weighs options, you pick one", "decide"),
-    builtIn("REFLECT", "Reflect", "~", "Listens and mirrors back", "reflect"),
+    builtIn("ANSWER", "Answer", "?", "Answers directly, no pushback", "answer", false),
+    builtIn("PLAN", "Plan", "→", "Turns a goal into steps", "plan", false),
+    builtIn("DECIDE", "Decide", "⇆", "Weighs options, you pick one", "decide", false),
+    builtIn("REFLECT", "Reflect", "~", "Listens and mirrors back", "reflect", false),
   ],
   sessionDefault: "SPARRING",
   voiceNoteDefault: "BRAINDUMP",
@@ -229,6 +229,19 @@ function spelled(number: number): string {
   let letters = "";
   for (let n = number; n > 0; n = Math.floor((n - 1) / 26)) letters = String.fromCharCode(97 + ((n - 1) % 26)) + letters;
   return letters;
+}
+
+export const MAX_PROMPT_CHARS = 2000;
+
+/** The most characters a prompt may have: what the backend reported fits under the framing cap, else 2000. */
+export function promptLimit(catalog: ModeCatalog): number {
+  return Math.min(MAX_PROMPT_CHARS, catalog.promptLimit ?? MAX_PROMPT_CHARS);
+}
+
+/** The backend counts the room in UTF-16 code units, as `length` does, and the 2000 in characters. */
+export function promptFits(prompt: string, limit: number): boolean {
+  const trimmed = prompt.trim();
+  return trimmed !== "" && [...trimmed].length <= MAX_PROMPT_CHARS && trimmed.length <= limit;
 }
 
 /** The Mode as it comes with the assistant; a Mode the user added stays as it is. */

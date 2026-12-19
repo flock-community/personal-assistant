@@ -951,9 +951,10 @@ export function httpTransport(): Transport {
     },
 
     async saveModes(catalog: ModeCatalog): Promise<ModeCatalog> {
+      const { promptLimit: _promptLimit, ...input } = catalog;
       const body = {
-        ...catalog,
-        modes: catalog.modes.map(({ builtIn: _builtIn, ...mode }) => mode),
+        ...input,
+        modes: input.modes.map(({ builtIn: _builtIn, ...mode }) => mode),
       };
       const response = await answered(() => api.saveModes({ body }));
       if (response.status === 200) return toModeCatalog(response.body);

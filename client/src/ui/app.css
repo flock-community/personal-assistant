@@ -4161,6 +4161,15 @@ body {
     gap: 0.5rem;
   }
 
+  .mode-row-switch {
+    flex: none;
+    width: 1.1rem;
+    height: 1.1rem;
+    margin-left: 0.25rem;
+    accent-color: var(--color-accent);
+    cursor: pointer;
+  }
+
   .mode-row-toggle {
     display: flex;
     flex: 1;

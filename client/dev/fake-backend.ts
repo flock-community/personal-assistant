@@ -1809,6 +1809,9 @@ const BUILT_IN_MODES: [string, string, string, string, string, string][] = [
   ],
 ];
 
+/** About the room the backend's framing cap leaves for a prompt with the default budget. */
+const PROMPT_LIMIT = 800;
+
 export function builtInModes(): ModeCatalog {
   return {
     modes: BUILT_IN_MODES.map(
@@ -1819,12 +1822,13 @@ export function builtInModes(): ModeCatalog {
         description,
         command,
         prompt,
-        retired: false,
+        retired: id !== "SPARRING" && id !== "BRAINDUMP",
         builtIn: { name, symbol, description, command, prompt },
       }),
     ),
     sessionDefault: "SPARRING",
     voiceNoteDefault: "BRAINDUMP",
+    promptLimit: PROMPT_LIMIT,
   };
 }
 
@@ -1852,7 +1856,7 @@ export function saveModes(
       return refuse(`modes[${index}].command`);
     }
     if (!mode.retired) commands.add(mode.command);
-    if (!mode.prompt.trim() || mode.prompt.length > 2000)
+    if (!mode.prompt.trim() || mode.prompt.trim().length > PROMPT_LIMIT)
       return refuse(`modes[${index}].prompt`);
   }
   const gone = store.modes.modes.findIndex(
@@ -1868,6 +1872,7 @@ export function saveModes(
   );
   store.modes = {
     ...change,
+    promptLimit: PROMPT_LIMIT,
     modes: change.modes.map((mode) => ({
       ...mode,
       name: mode.name.trim(),

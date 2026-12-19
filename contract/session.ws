@@ -331,11 +331,13 @@ type ModeDefinition {
   builtIn: BuiltInMode?
 }
 
-/* Every mode in menu order, and the modes a new session and a voice note start in. */
+/* Every mode in menu order, and the modes a new session and a voice note start in. promptLimit: the most characters
+   (UTF-16 code units) a prompt may have now, up to 2000; fewer when the System Framing's cap leaves less room. */
 type ModeCatalog {
   modes: ModeDefinition[],
   sessionDefault: String,
-  voiceNoteDefault: String
+  voiceNoteDefault: String,
+  promptLimit: Integer
 }
 
 endpoint GetModes GET /modes -> {

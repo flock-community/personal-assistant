@@ -1079,14 +1079,16 @@ async fn rename_assistant(cx: &Cx, JsonBody(body): JsonBody<AssistantName>) -> R
 /// The Modes the user manages (ADR 0043).
 #[route(GET "/modes")]
 async fn get_modes(cx: &Cx) -> Result<JsonResponse> {
-    Ok(ok(dto::mode_catalog(&inbound(cx).modes.catalog().await?)))
+    let modes = &inbound(cx).modes;
+    Ok(ok(dto::mode_catalog(&modes.catalog().await?, modes.prompt_limit().await?)))
 }
 
 /// Saves every Mode at once, or none. 400 with code invalid-fields names the field that is out of range.
 #[route(PUT "/modes")]
 async fn save_modes(cx: &Cx, JsonBody(body): JsonBody<ModeCatalogInput>) -> Result<JsonResponse> {
-    Ok(match inbound(cx).modes.save(dto::into_mode_catalog(body)).await? {
-        Ok(catalog) => ok(dto::mode_catalog(&catalog)),
+    let modes = &inbound(cx).modes;
+    Ok(match modes.save(dto::into_mode_catalog(body)).await? {
+        Ok(catalog) => ok(dto::mode_catalog(&catalog, modes.prompt_limit().await?)),
         Err(invalid) => problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(invalid.field)),
     })
 }

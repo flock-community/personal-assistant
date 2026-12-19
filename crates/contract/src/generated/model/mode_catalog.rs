@@ -11,6 +11,8 @@ pub struct ModeCatalog {
     pub session_default: String,
     #[serde(rename = "voiceNoteDefault")]
     pub voice_note_default: String,
+    #[serde(rename = "promptLimit")]
+    pub prompt_limit: i64,
 }
 impl ModeCatalog {
     pub fn validate(&self) -> Vec<String> {
