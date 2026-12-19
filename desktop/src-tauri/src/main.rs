@@ -7,7 +7,7 @@ use std::{
 };
 
 use pa_stack::{CLIENT_PORT, Launched, Screen, Stack, Status, control};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use signal_hook::{
     consts::{SIGHUP, SIGINT, SIGTERM},
     iterator::Signals,
@@ -171,9 +171,30 @@ fn own_quit(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The client's theme, which the client sends on every change so the status view, on another origin with its own
+/// storage, shows in the same colours. `None` until the client has loaded in this run.
+#[derive(Default)]
+struct ClientTheme(Mutex<Option<String>>);
+
+/// The status view's state, with the client's theme beside the stack's status.
+#[derive(Serialize)]
+struct StatusView {
+    #[serde(flatten)]
+    status: Status,
+    theme: Option<String>,
+}
+
 #[tauri::command]
-fn status(stack: State<Arc<Stack>>) -> Status {
-    stack.status()
+fn status(stack: State<Arc<Stack>>, theme: State<ClientTheme>) -> StatusView {
+    StatusView { status: stack.status(), theme: theme.0.lock().unwrap().clone() }
+}
+
+/// Called by the client (capabilities/client.json). The status view applies only the themes it knows.
+#[tauri::command]
+fn set_theme(theme: String, state: State<ClientTheme>) {
+    if theme.len() <= 64 {
+        *state.0.lock().unwrap() = Some(theme);
+    }
 }
 
 #[tauri::command]
@@ -260,7 +281,7 @@ fn main() {
                 let _ = webview.eval("document.documentElement.dataset.desktop = ''");
             }
         })
-        .invoke_handler(tauri::generate_handler![status, restart, log, assistant, answer_quit])
+        .invoke_handler(tauri::generate_handler![status, restart, log, assistant, answer_quit, set_theme])
         // Closing the window quits the app through the same question as Quit.
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -275,6 +296,7 @@ fn main() {
             let repo = repo_path(&config);
             app.manage(ConfigPath(config));
             app.manage(KeepModelServer::default());
+            app.manage(ClientTheme::default());
             let to_screen = {
                 let (handle, status_url) = (handle.clone(), status_url.clone());
                 move |screen| show(&handle, &status_url, screen)

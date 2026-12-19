@@ -42,3 +42,14 @@ export function saveTheme(theme: Theme) {
     // See loadTheme.
   }
 }
+
+type TauriWindow = { __TAURI__?: { core?: { invoke?: (command: string, args: object) => Promise<unknown> } } };
+
+/**
+ * Tells the desktop app the theme, so its status view (the quit question, a restart) shows in the same colours. That
+ * view has its own origin and storage, so it cannot read the theme itself. Outside the desktop app there is no
+ * `__TAURI__` and this does nothing.
+ */
+export function tellDesktop(theme: Theme, target: TauriWindow = window as TauriWindow) {
+  target.__TAURI__?.core?.invoke?.("set_theme", { theme }).catch(() => {});
+}
