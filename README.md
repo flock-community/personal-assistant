@@ -22,7 +22,33 @@ From a checkout, run `./install.sh`. `PA_REPO` and `PA_REF` point it at another 
 
 ## 🏗️ Architecture
 
-![v0 architecture: three clients (the React PWA on the phone, the terminal client and the server-rendered browser pages) reach the laptop through a TrustedOrigins origin check; inbound adapters (the session.ws JSON API, the ReplyStream WebSocket, the topcoat pages) call a Rust hexagon core of pa-application services and ports around the pure pa-domain; outbound adapters reach the SQLite fact store and the Notebook folder locally, and cross an egress boundary only through the model gateway, the Gmail Connector and the ICS calendar](docs/architecture-v0.webp)
+```mermaid
+flowchart LR
+    subgraph clients["Clients"]
+        pwa["PWA<br/>phone and browser"]
+        desktop["Desktop app<br/>Tauri"]
+        tui["Terminal client"]
+    end
+
+    subgraph laptop["The user's machine"]
+        backend["personal-assistant<br/>Rust backend, one binary"]
+        db[("Encrypted SQLite")]
+        folders["Notebook and Vault<br/>Markdown folders"]
+        model["Local model server<br/>oMLX or llama.cpp"]
+    end
+
+    subgraph outside["Beyond the egress boundary"]
+        connectors["Connectors and Extensions<br/>Gmail, ICS calendar, web search, Todoist"]
+    end
+
+    pwa --> backend
+    desktop --> backend
+    tui --> backend
+    backend --> db
+    backend --> folders
+    backend --> model
+    backend -. Egress Allowlist, Approval .-> connectors
+```
 
 The backend is a Rust workspace ([ADR-0027](docs/adr/0027-rust-for-the-backend.md)): a pure domain crate, an application crate that owns the ports, adapters on both sides, and a composition root that builds one `personal-assistant` binary. Every outbound call leaves through one port, and a test fails the build when anything else could open a connection.
 
