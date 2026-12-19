@@ -348,7 +348,7 @@ if [[ "$ENGINE" == omlx ]]; then
   while ! make -s check-metal >/dev/null 2>&1; do
     warn "oMLX's custom kernels are built with Xcode and its Metal toolchain, which are not ready yet."
     [[ -d /Applications/Xcode.app ]] && run_cmd "selecting Xcode and fetching its Metal toolchain" \
-      bash -c "$xcode_fix && xcodebuild -downloadComponent MetalToolchain"
+      bash -c "$xcode_fix && xcodebuild -downloadComponent MetalToolchain && rm -f \"\${TMPDIR:-/tmp}/xcrun_db\""
     make -s check-metal >/dev/null 2>&1 && break
     confirm "Wait for Xcode to finish installing, then check again?" || break
   done

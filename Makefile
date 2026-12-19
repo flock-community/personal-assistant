@@ -226,7 +226,7 @@ $(LLAMA_SERVER):
 	cmake --build $(LLAMA_CPP_DIR)/build --target llama-server -j
 
 check-metal: ## Check full Xcode and its Metal toolchain are there to build oMLX's custom kernels
-	@xcrun -f metal >/dev/null 2>&1 || { \
+	@xcrun metal --version >/dev/null 2>&1 || { \
 	  echo "oMLX's custom kernels are built with full Xcode and its Metal toolchain; the Command Line Tools are not enough."; \
 	  echo "Install Xcode from the App Store, then run:"; \
 	  echo "  sudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -license accept && xcodebuild -downloadComponent MetalToolchain"; \
