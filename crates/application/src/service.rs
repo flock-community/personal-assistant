@@ -67,12 +67,12 @@ use pa_domain::context::TokenCounter;
 
 use crate::harness::Harness;
 use crate::port::outbound::{
-    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, Clock,
-    Connector, DisclosureStore, DocumentReader, ExtensionStore, FactStore, HarnessStore, MailAssistStore,
-    MailInboxRunStore, ModeStore, ModelGateway, NotebookFolder, PageSources, PersonalDataStore,
-    RegisteredExtension, RelationStore, ReplyStreams, RoundStore, SessionRepository, SessionStateStore,
-    SpeechServer, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber,
-    VaultFolder, VaultSettingStore,
+    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, CalendarStore,
+    Clock, Connector, DisclosureStore, DocumentReader, ExtensionStore, FactStore, HarnessStore,
+    MailAssistStore, MailInboxRunStore, ModeStore, ModelGateway, NotebookFolder, PageSources,
+    PersonalDataStore, RegisteredExtension, RelationStore, ReplyStreams, RoundStore, SessionRepository,
+    SessionStateStore, SpeechServer, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions,
+    Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -109,6 +109,8 @@ pub struct Ports {
     pub streams: Arc<dyn ReplyStreams>,
     pub clock: Arc<dyn Clock>,
     pub calendar: Arc<dyn Calendar>,
+    /// The Calendars and their Events (ADR 0077).
+    pub calendars: Arc<dyn CalendarStore>,
     /// Turns a voice note into text (ADR 0056), once `speech` has a server ready.
     pub transcriber: Arc<dyn Transcriber>,
     /// Starts, stops and installs the Whisper server on this machine (ADR 0068).
@@ -158,6 +160,7 @@ pub struct Services {
     /// The background work a refusal for memory leaves waiting.
     pub backlog: Arc<Backlog>,
     pub calendar: Arc<CalendarService>,
+    pub calendar_editor: Arc<CalendarEditor>,
     pub voice_notes: Arc<VoiceNoteService>,
     pub transcription: Arc<TranscriptionService>,
     pub mail: Arc<MailService>,
@@ -196,6 +199,8 @@ impl Services {
             ports.connectors.clone(),
         ));
         let memory = Arc::new(MemoryWatch::new(ports.model.clone(), ports.clock.clone()));
+        let calendar_editor =
+            Arc::new(CalendarEditor::new(ports.calendars.clone(), harness.clone(), ports.clock.clone()));
         // The Calendar tab says whether the address is set, also while the switch is off (ADR 0023, ADR 0069).
         let addressed_calendar = ports.calendar.clone();
         let calendar_port: Arc<dyn crate::port::outbound::Calendar> =
@@ -355,6 +360,7 @@ impl Services {
             approvals: Arc::new(ApprovalService::new(ports.clone(), replies.clone())),
             models: Arc::new(ModelService::new(memory.clone(), ports.clone())),
             calendar,
+            calendar_editor,
             mail,
             mail_acts,
             mail_assist,

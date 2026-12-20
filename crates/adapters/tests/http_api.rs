@@ -1737,16 +1737,9 @@ impl pa_application::port::inbound::CalendarAddresses for OneAddress {
 #[tokio::test]
 async fn the_calendar_routes_list_create_change_and_delete_calendars_and_events() {
     let api = api();
-    let store = pa_adapters::outbound::persistence::SqliteStore::open_in_memory().unwrap();
-    let editor = pa_application::service::CalendarEditor::new(
-        Arc::new(store),
-        api.services.harness.clone(),
-        Arc::new(pa_application::port::outbound::SystemClock),
-    );
     let router = http::routes(Router::builder())
         .app_context(
-            Inbound::over(&api.services, api.streams.clone())
-                .with_calendars(Arc::new(editor), Arc::new(OneAddress)),
+            Inbound::over(&api.services, api.streams.clone()).with_calendar_addresses(Arc::new(OneAddress)),
         )
         .build();
     let api = Api { router, ..api };

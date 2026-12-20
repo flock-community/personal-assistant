@@ -30,7 +30,7 @@ use pa_application::port::outbound::{
     NotebookFolder, RegisteredCalendarExtension, SpeechServer, SystemClock, Transcriber,
 };
 use pa_application::port::outbound::{ExtensionStore, HarnessStore};
-use pa_application::service::{CalendarEditor, CalendarSync, HarnessStart, Ports, Services, StoredCalendars};
+use pa_application::service::{CalendarSync, HarnessStart, Ports, Services, StoredCalendars};
 use topcoat::router::Router;
 
 use config::{Config, Encryption, Environment};
@@ -84,8 +84,6 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     };
     let calendar_extensions =
         vec![RegisteredCalendarExtension { description: ics::description(), client: calendar_client }];
-    let calendar_sync =
-        Arc::new(CalendarSync::new(Arc::new(store.clone()), Arc::new(SystemClock), calendar_extensions));
     let (transcriber, speech): (Arc<dyn Transcriber>, Arc<dyn SpeechServer>) =
         match (config.transcription.base_url.trim(), config.speech_models_dir(environment)) {
             ("", _) | (_, None) => (Arc::new(NoTranscriber), Arc::new(NoSpeechServer)),
@@ -162,6 +160,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         streams: streams.clone(),
         clock: Arc::new(SystemClock),
         calendar: Arc::new(StoredCalendars::new(Arc::new(store.clone()), true)),
+        calendars: Arc::new(store.clone()),
         transcriber,
         speech,
         connectors,
@@ -172,6 +171,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         sync: Arc::new(store.clone()),
         extension_storage,
     };
+    let calendar_store = ports.calendars.clone();
     let start = HarnessStart {
         defaults,
         saved,
@@ -179,18 +179,15 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         fixed: configured.fixed(environment),
         secrets: configured.secrets(environment),
     };
+    let calendar_sync =
+        Arc::new(CalendarSync::new(calendar_store, Arc::new(SystemClock), calendar_extensions));
     let services = Arc::new(Services::with_harness(ports, start, Arc::new(EstimatedTokenCounter))?);
     services.harness.on_thinking_changed(Arc::new(move |on| model.set_thinking(on)));
     let trusted = TrustedOrigins::new(&config.server.trusted_origins)?;
     let features = Arc::new(features::registry(config, &services));
-    let calendars = Arc::new(CalendarEditor::new(
-        Arc::new(store.clone()),
-        services.harness.clone(),
-        Arc::new(SystemClock),
-    ));
     let addresses = Arc::new(calendars::IcsAddresses::new(ics_storage, calendar_sync.clone()));
     let builder = trusted.guard(Router::builder()).app_context(
-        Inbound::over(&services, streams).with_features(features).with_calendars(calendars, addresses),
+        Inbound::over(&services, streams).with_features(features).with_calendar_addresses(addresses),
     );
     let router = pa_web::pages(http::routes(builder)).build();
     Ok(App { router, services, calendar_sync })
