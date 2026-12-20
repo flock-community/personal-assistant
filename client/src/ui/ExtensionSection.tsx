@@ -2,32 +2,29 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import type { SyncSettings, SyncView } from "../capture/port";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { dropped, modeOf, needsConfirm, settingsFor, settingsOf, stage, validInterval, type KeepMode } from "./sync";
-
-export type SyncOutcome = { ok: true; value: SyncView } | { ok: false; problem: string; code?: string };
-
-export type SyncListOutcome = { ok: true; value: SyncView[] } | { ok: false; problem: string };
+import type { Outcome } from "./outcome";
 
 /** What the settings page asks of the backend for the task Extensions: the list, and one call per Extension, by its id. */
 export interface SyncActions {
-  onList: () => Promise<SyncListOutcome>;
-  onConnect: (extension: string) => Promise<SyncOutcome>;
-  onDisconnect: (extension: string) => Promise<SyncOutcome>;
-  onSave: (extension: string, settings: SyncSettings) => Promise<SyncOutcome>;
-  onRunNow: (extension: string) => Promise<SyncOutcome>;
+  onList: () => Promise<Outcome<SyncView[]>>;
+  onConnect: (extension: string) => Promise<Outcome<SyncView>>;
+  onDisconnect: (extension: string) => Promise<Outcome<SyncView>>;
+  onSave: (extension: string, settings: SyncSettings) => Promise<Outcome<SyncView>>;
+  onRunNow: (extension: string) => Promise<Outcome<SyncView>>;
   /** Stores the token (ADR 0051). The backend never sends it back. */
-  onSetToken: (extension: string, token: string) => Promise<SyncOutcome>;
-  onRemoveToken: (extension: string) => Promise<SyncOutcome>;
+  onSetToken: (extension: string, token: string) => Promise<Outcome<SyncView>>;
+  onRemoveToken: (extension: string) => Promise<Outcome<SyncView>>;
 }
 
 /** What one section calls: the same, for the one Extension it shows. `onLoad` reads its view again. */
 interface SectionActions {
-  onLoad: () => Promise<SyncOutcome>;
-  onConnect: () => Promise<SyncOutcome>;
-  onDisconnect: () => Promise<SyncOutcome>;
-  onSave: (settings: SyncSettings) => Promise<SyncOutcome>;
-  onRunNow: () => Promise<SyncOutcome>;
-  onSetToken: (token: string) => Promise<SyncOutcome>;
-  onRemoveToken: () => Promise<SyncOutcome>;
+  onLoad: () => Promise<Outcome<SyncView>>;
+  onConnect: () => Promise<Outcome<SyncView>>;
+  onDisconnect: () => Promise<Outcome<SyncView>>;
+  onSave: (settings: SyncSettings) => Promise<Outcome<SyncView>>;
+  onRunNow: () => Promise<Outcome<SyncView>>;
+  onSetToken: (token: string) => Promise<Outcome<SyncView>>;
+  onRemoveToken: () => Promise<Outcome<SyncView>>;
 }
 
 export function noTokenText(view: SyncView): string {
@@ -131,7 +128,7 @@ export function ExtensionSections({ onList, onConnect, onDisconnect, onSave, onR
     };
   }, [initial, onList]);
 
-  async function reload(extension: string): Promise<SyncOutcome> {
+  async function reload(extension: string): Promise<Outcome<SyncView>> {
     const outcome = await onList();
     if (!outcome.ok) return outcome;
     const found = outcome.value.find((view) => view.id === extension);
@@ -198,7 +195,7 @@ export function ExtensionSection({ onLoad, onConnect, onDisconnect, onSave, onRu
     return () => clearTimeout(timer);
   }, [view, onLoad]);
 
-  async function run(work: () => Promise<SyncOutcome>) {
+  async function run(work: () => Promise<Outcome<SyncView>>) {
     setBusy(true);
     const outcome = await work();
     setBusy(false);

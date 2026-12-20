@@ -17,6 +17,7 @@ import {
   type FeatureQuestion,
   type FeatureView,
 } from "../capture/port";
+import type { Outcome } from "./outcome";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon } from "./Icon";
 import { LoadingRows } from "./LoadingRows";
@@ -45,13 +46,9 @@ import {
   type Draft,
 } from "./features";
 
-export type FeatureOutcome =
-  | { ok: true; value: FeatureView }
-  | { ok: false; problem: string; code?: string; question?: FeatureQuestion };
+export type FeatureOutcome = Outcome<FeatureView> & { question?: FeatureQuestion };
 
-export type FeatureListOutcome =
-  | { ok: true; value: FeatureView[] }
-  | { ok: false; problem: string };
+export type FeatureListOutcome = Outcome<FeatureView[]>;
 
 /** What the Features page asks of the backend (ADR 0069). The model has none of these controls. */
 export interface FeatureActions {
