@@ -29,7 +29,6 @@ import {
   Unreachable,
   type ApprovalChoice,
   type ApprovalId,
-  type AuditPage,
   type CalendarInfo,
   type CalendarListing,
   type Disclosure,
@@ -43,13 +42,11 @@ import {
   type ModeCatalog,
   type ModelHealth,
   type ModelList,
-  type NotebookReading,
   type PendingAttachment,
   type ReplyStats,
   type SessionId,
   type SessionSummary,
   type SessionView,
-  type StandingApproval,
   type SyncView,
   type TranscriptionView,
 } from "../capture/port";
@@ -121,6 +118,7 @@ import { derivePosture } from "./posture";
 import { deriveReactorState } from "./reactorState";
 import type { RelatedPagesActions } from "./RelatedPages";
 import { mailHref, parseRoute, ROUTED_VIEWS, viewHref, type PageKind, type RoutedView } from "./route";
+import type { OpenView } from "./openView";
 import {
   forgetLastSession,
   loadLastSession,
@@ -304,37 +302,26 @@ export function App() {
     useState<SessionView["mail"]>(undefined);
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [settleChoices, setSettleChoices] = useState(loadSettleChoices);
-  const [notebook, setNotebook] = useState<NotebookReading | undefined>(undefined);
+  const [open, setOpen] = useState<OpenView | undefined>(undefined);
+  const openRef = useRef(open);
+  openRef.current = open;
   /** The page of the address (#/notebook/<title>) to move to once the Notebook view shows. */
   const [notebookAt, setNotebookAt] = useState<{ page: string; kind?: PageKind } | undefined>(undefined);
   const notebookRef = useRef<HTMLElement>(null);
-  const [audit, setAudit] = useState<[AuditPage, ...AuditPage[]] | undefined>(
-    undefined,
-  );
   const [models, setModels] = useState<ModelList | undefined>(undefined);
   const [assistantName, setAssistantName] = useState("Milo");
   const [calendar, setCalendar] = useState<CalendarListing | undefined>(
     undefined,
   );
   const [calendars, setCalendars] = useState<CalendarInfo[]>([]);
-  const [mail, setMail] = useState(false);
-  const [tasksOpen, setTasksOpen] = useState(false);
   /** What the Tasks view calls each Connector its items come from: the names of the task Extensions, by id. */
   const [extensionNames, setExtensionNames] = useState<ExtensionNames>({});
   // The mail or task in the address (#/mail/<id>, #/tasks/<id>), from a link in a chat or a reload.
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
   const routeShown = useRef(false);
-  const [calendarOpen, setCalendarOpen] = useState(false);
-  const [settings, setSettings] = useState<
-    { view?: HarnessView; error?: string } | undefined
-  >(undefined);
-  /** The Features page (ADR 0069). */
-  const [featuresOpen, setFeaturesOpen] = useState(false);
-  /** The Feature the Features page shows first when another view sent the user there (Mail: Gmail). */
-  const [featureShown, setFeatureShown] = useState<string | undefined>(undefined);
   /** The Scheduled tasks view (ADR 0080), in the menu while its Feature is on. */
-  const [scheduledOpen, setScheduledOpen] = useState(false);
   const [scheduledFeature, setScheduledFeature] = useState<ScheduledFeature>({ read: false });
+  const eraseOpenings = useRef(0);
   const scheduledOn = scheduledFeature.read && scheduledFeature.view?.on === true;
   /** Whether the laptop can transcribe speech recorded in the composer now (ADR 0061). Never inside the Android app. */
   const [dictation, setDictation] = useState(false);
@@ -376,24 +363,6 @@ export function App() {
   /** Requests the user answered whose answer is still on its way: the Session counts as replying already. */
   const [answering, setAnswering] = useState<ReadonlySet<ApprovalId>>(new Set());
   const [disclosures, setDisclosures] = useState<Disclosure[]>([]);
-  const [privacy, setPrivacy] = useState<
-    | {
-        disclosures: Disclosure[];
-        standing: StandingApproval[];
-        error?: string;
-      }
-    | undefined
-  >(undefined);
-  /** Privacy Status as last rendered, for work that ends long after it started, such as Erase Everything. */
-  const privacyRef = useRef(privacy);
-  privacyRef.current = privacy;
-  // key remounts the view, so each "/erase" line runs its own find step.
-  const [erase, setErase] = useState<
-    { key: number; request: string } | undefined
-  >(undefined);
-  const eraseOpenings = useRef(0);
-  const eraseRef = useRef(erase);
-  eraseRef.current = erase;
   /** True while Erase Everything runs: no capture is sent then. */
   const erasingRef = useRef(false);
   const transcriptRef = useRef<HTMLElement>(null);
@@ -466,7 +435,7 @@ export function App() {
   }, [backend, announce]);
   // The names are read each time the Tasks view opens. Without them an item shows its Connector's id.
   useEffect(() => {
-    if (!tasksOpen) return;
+    if (open?.kind !== "tasks") return;
     let current = true;
     transportRef.current.listSyncs().then(
       (views) =>
@@ -479,40 +448,9 @@ export function App() {
     return () => {
       current = false;
     };
-  }, [tasksOpen]);
-  const pageOpen =
-    notebook !== undefined ||
-    audit !== undefined ||
-    privacy !== undefined ||
-    erase !== undefined ||
-    mail ||
-    tasksOpen ||
-    calendarOpen ||
-    scheduledOpen ||
-    settings !== undefined ||
-    featuresOpen;
-  // The open view, in the order the page picks it: its name heads the page, and a routed one is in the address.
-  const viewKey = featuresOpen
-    ? "features"
-    : settings !== undefined
-      ? "settings"
-      : mail
-        ? "mail"
-        : tasksOpen
-          ? "tasks"
-          : calendarOpen
-            ? "calendar"
-            : scheduledOpen
-              ? "scheduled"
-              : erase !== undefined
-              ? "erase"
-              : privacy !== undefined
-                ? "privacy"
-                : audit !== undefined
-                  ? "audit"
-                  : notebook !== undefined
-                    ? "notebook"
-                    : undefined;
+  }, [open?.kind]);
+  const pageOpen = open !== undefined;
+  const viewKey = open?.kind;
 
   // Re-pins on new items, on the indicator's mount, and as the draft grows.
   useLayoutEffect(() => {
@@ -727,16 +665,7 @@ export function App() {
   }
 
   function closeViews() {
-    setNotebook(undefined);
-    setAudit(undefined);
-    setPrivacy(undefined);
-    setErase(undefined);
-    setMail(false);
-    setTasksOpen(false);
-    setCalendarOpen(false);
-    setSettings(undefined);
-    setFeaturesOpen(false);
-    setScheduledOpen(false);
+    setOpen(undefined);
   }
 
   useEffect(() => {
@@ -754,23 +683,23 @@ export function App() {
       return;
     }
     setViewError(undefined);
-    closeViews();
     setSessionsOpen(false);
-    if ("mail" in route || "search" in route) setMail(true);
-    else if ("task" in route) setTasksOpen(true);
-    else if ("view" in route) openRoutedView(route.view);
-    else void showNotebook(route);
+    // Keep the same open object when the kind does not change: a new object reference would trigger an extra render
+    // even though nothing the user sees has changed, which can race against async work in an already-open view.
+    if ("mail" in route || "search" in route) setOpen((current) => current?.kind === "mail" ? current : { kind: "mail" });
+    else if ("task" in route) setOpen((current) => current?.kind === "tasks" ? current : { kind: "tasks" });
+    else { closeViews(); if ("view" in route) openRoutedView(route.view); else void showNotebook(route); }
   }, [route]);
 
   /** A view of an address such as #/calendar. The toggles open it, as nothing is open after closeViews. */
   function openRoutedView(view: RoutedView) {
-    if (view === "mail") setMail(true);
+    if (view === "mail") setOpen({ kind: "mail" });
     else if (view === "notebook") void showNotebook();
     else if (view === "erase") openErase("");
-    else if (view === "tasks") setTasksOpen(true);
-    else if (view === "calendar") setCalendarOpen(true);
-    else if (view === "scheduled") setScheduledOpen(true);
-    else if (view === "features") setFeaturesOpen(true);
+    else if (view === "tasks") setOpen({ kind: "tasks" });
+    else if (view === "calendar") setOpen({ kind: "calendar" });
+    else if (view === "scheduled") setOpen({ kind: "scheduled" });
+    else if (view === "features") setOpen({ kind: "features" });
     else if (view === "settings") void onToggleSettings();
     else if (view === "audit") void onToggleAudit();
     else void onTogglePrivacy();
@@ -780,13 +709,13 @@ export function App() {
   useEffect(() => {
     const shown =
       route !== undefined &&
-      ("task" in route ? tasksOpen : "page" in route ? notebook !== undefined : "view" in route ? viewKey === route.view : mail);
+      ("task" in route ? open?.kind === "tasks" : "page" in route ? open?.kind === "notebook" : "view" in route ? viewKey === route.view : open?.kind === "mail");
     if (routeShown.current && !shown) {
       window.history.replaceState(null, "", window.location.pathname + window.location.search);
       setRoute(undefined);
     }
     routeShown.current = shown;
-  }, [route, mail, tasksOpen, notebook, viewKey]);
+  }, [route, open?.kind, viewKey]);
 
   // A view with an address of its own name puts it in the hash, as the Mail tab does a mail, without a history step;
   // leaving it takes it out. The address of a mail, a task or a page stays: the effect above owns it.
@@ -842,7 +771,7 @@ export function App() {
   // A page of the address: the heading that reads as the page's title takes the focus (the model writes the heading).
   // With none, the view itself does, so the user stays in the view.
   useEffect(() => {
-    if (notebook === undefined || notebookAt === undefined) return;
+    if (open?.kind !== "notebook" || notebookAt === undefined) return;
     setNotebookAt(undefined);
     const wanted = notebookAt.page.toLowerCase();
     // The kind is one of PAGE_KINDS (parseRoute), so it is safe in the selector.
@@ -855,7 +784,7 @@ export function App() {
     heading.tabIndex = -1;
     heading.focus();
     heading.scrollIntoView({ block: "start" });
-  }, [notebook, notebookAt]);
+  }, [open?.kind, notebookAt]);
 
   /** The Mail tab opened or closed a mail: the address follows, without a step in the browser's history. */
   const onMailOpenId = useCallback((id: string | undefined) => {
@@ -1264,7 +1193,8 @@ export function App() {
   /** The Notebook view, at the page of the address when there is one (a link in the Mail tab). */
   async function showNotebook(at?: { page: string; kind?: PageKind }) {
     try {
-      setNotebook(await transportRef.current.getNotebook());
+      const data = await transportRef.current.getNotebook();
+      setOpen({ kind: "notebook", data });
       if (at) setNotebookAt(at);
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
@@ -1276,21 +1206,13 @@ export function App() {
 
   async function onToggleNotebook() {
     setViewError(undefined);
-    if (notebook !== undefined) {
-      setNotebook(undefined);
+    if (open?.kind === "notebook") {
+      setOpen(undefined);
       return;
     }
     try {
-      setNotebook(await transportRef.current.getNotebook());
-      setAudit(undefined);
-      setPrivacy(undefined);
-      setErase(undefined);
-      setMail(false);
-      setTasksOpen(false);
-      setCalendarOpen(false);
-      setSettings(undefined);
-      setFeaturesOpen(false);
-      setScheduledOpen(false);
+      const data = await transportRef.current.getNotebook();
+      setOpen({ kind: "notebook", data });
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected)
@@ -1303,122 +1225,81 @@ export function App() {
 
   function onToggleMail() {
     setViewError(undefined);
-    if (mail) {
-      setMail(false);
-      setTasksOpen(false);
-      setCalendarOpen(false);
+    if (open?.kind === "mail") {
+      setOpen(undefined);
       return;
     }
-    setNotebook(undefined);
-    setAudit(undefined);
-    setPrivacy(undefined);
-    setErase(undefined);
-    setSettings(undefined);
-    setFeaturesOpen(false);
-    setScheduledOpen(false);
-    setCalendarOpen(false);
     setSessionsOpen(false);
-    setTasksOpen(false);
-    setMail(true);
+    setOpen({ kind: "mail" });
   }
 
   function onToggleTasks() {
     setViewError(undefined);
-    if (tasksOpen) {
-      setTasksOpen(false);
+    if (open?.kind === "tasks") {
+      setOpen(undefined);
       return;
     }
-    setNotebook(undefined);
-    setAudit(undefined);
-    setPrivacy(undefined);
-    setErase(undefined);
-    setSettings(undefined);
-    setFeaturesOpen(false);
-    setScheduledOpen(false);
-    setMail(false);
-    setCalendarOpen(false);
     setSessionsOpen(false);
-    setTasksOpen(true);
+    setOpen({ kind: "tasks" });
   }
 
   function onToggleFeatures() {
     setViewError(undefined);
-    setFeatureShown(undefined);
-    if (featuresOpen) {
-      setFeaturesOpen(false);
-      setScheduledOpen(false);
+    if (open?.kind === "features") {
+      setOpen(undefined);
       return;
     }
-    setNotebook(undefined);
-    setAudit(undefined);
-    setPrivacy(undefined);
-    setErase(undefined);
-    setMail(false);
-    setTasksOpen(false);
-    setCalendarOpen(false);
-    setSettings(undefined);
     setSessionsOpen(false);
     setTelemetryOpen(false);
-    setScheduledOpen(false);
-    setFeaturesOpen(true);
+    setOpen({ kind: "features" });
   }
 
   function onToggleScheduled() {
     setViewError(undefined);
-    if (scheduledOpen) {
-      setScheduledOpen(false);
+    if (open?.kind === "scheduled") {
+      setOpen(undefined);
       return;
     }
-    closeViews();
     setSessionsOpen(false);
     setTelemetryOpen(false);
-    setScheduledOpen(true);
+    setOpen({ kind: "scheduled" });
   }
 
   /** The Feature on the Features page, as Mail sends the user to Gmail. */
   function openFeature(id: string) {
-    onToggleFeatures();
-    setFeatureShown(id);
+    setViewError(undefined);
+    setSessionsOpen(false);
+    setTelemetryOpen(false);
+    setOpen({ kind: "features", shown: id });
   }
 
   async function onToggleSettings() {
     setViewError(undefined);
-    if (settings !== undefined) {
-      setSettings(undefined);
-      setFeaturesOpen(false);
-      setScheduledOpen(false);
+    if (open?.kind === "settings") {
+      setOpen(undefined);
       return;
     }
-    setNotebook(undefined);
-    setAudit(undefined);
-    setPrivacy(undefined);
-    setErase(undefined);
-    setMail(false);
-    setTasksOpen(false);
-    setCalendarOpen(false);
     setSessionsOpen(false);
     setTelemetryOpen(false);
-    setFeaturesOpen(false);
-    setScheduledOpen(false);
-    setSettings({});
+    setOpen({ kind: "settings" });
     try {
       const view = await transportRef.current.getHarness();
-      setSettings((current) => current && { view });
+      setOpen((current) => current?.kind === "settings" ? { kind: "settings", view } : current);
     } catch (error) {
       if (error instanceof Unreachable) {
         setBackend({ kind: "unreachable" });
-        setSettings(
+        setOpen(
           (current) =>
-            current && {
-              error: "Backend unreachable. The settings could not be read.",
-            },
+            current?.kind === "settings"
+              ? { kind: "settings", error: "Backend unreachable. The settings could not be read." }
+              : current,
         );
       } else if (error instanceof BackendRejected) {
-        setSettings(
+        setOpen(
           (current) =>
-            current && {
-              error: `The backend did not return the settings: ${error.message}`,
-            },
+            current?.kind === "settings"
+              ? { kind: "settings", error: `The backend did not return the settings: ${error.message}` }
+              : current,
         );
       } else throw error;
     }
@@ -1533,13 +1414,13 @@ export function App() {
   );
   // Open, it reads the Feature again as the Features page does, so a run's result shows without a reload.
   useEffect(() => {
-    if (!scheduledOpen) return;
+    if (open?.kind !== "scheduled") return;
     void featureActions.onList();
     const handle = setInterval(() => {
       if (document.visibilityState === "visible") void featureActions.onList();
     }, SCHEDULED_READ_MS);
     return () => clearInterval(handle);
-  }, [scheduledOpen, featureActions]);
+  }, [open?.kind === "scheduled", featureActions]);
   const listSyncs = useCallback(
     (): Promise<Outcome<SyncView[]>> =>
       call(() => transportRef.current.listSyncs(), "Backend unreachable. Nothing was saved."),
@@ -1613,8 +1494,7 @@ export function App() {
     android,
     laptopTranscription,
     noteDictation,
-    settings === undefined,
-    featuresOpen,
+    open?.kind,
   ]);
   const transcribeSpeech = useCallback(
     (wav: Blob) => transportRef.current.transcribe(wav),
@@ -1642,21 +1522,12 @@ export function App() {
 
   function onToggleCalendar() {
     setViewError(undefined);
-    if (calendarOpen) {
-      setCalendarOpen(false);
+    if (open?.kind === "calendar") {
+      setOpen(undefined);
       return;
     }
-    setNotebook(undefined);
-    setAudit(undefined);
-    setPrivacy(undefined);
-    setErase(undefined);
-    setMail(false);
-    setTasksOpen(false);
-    setSettings(undefined);
-    setFeaturesOpen(false);
-    setScheduledOpen(false);
     setSessionsOpen(false);
-    setCalendarOpen(true);
+    setOpen({ kind: "calendar" });
   }
 
   /** A read of the Mail or Calendar tab. Unreachable marks the backend so for the whole client; the view words the failure. */
@@ -1783,21 +1654,13 @@ export function App() {
 
   async function onToggleAudit() {
     setViewError(undefined);
-    if (audit !== undefined) {
-      setAudit(undefined);
+    if (open?.kind === "audit") {
+      setOpen(undefined);
       return;
     }
     try {
-      setAudit(await transportRef.current.getAudit());
-      setNotebook(undefined);
-      setPrivacy(undefined);
-      setErase(undefined);
-      setMail(false);
-      setTasksOpen(false);
-      setCalendarOpen(false);
-      setSettings(undefined);
-      setFeaturesOpen(false);
-      setScheduledOpen(false);
+      const data = await transportRef.current.getAudit();
+      setOpen({ kind: "audit", data });
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected)
@@ -1808,8 +1671,8 @@ export function App() {
 
   async function onTogglePrivacy() {
     setViewError(undefined);
-    if (privacy !== undefined) {
-      setPrivacy(undefined);
+    if (open?.kind === "privacy") {
+      setOpen(undefined);
       return;
     }
     try {
@@ -1817,16 +1680,7 @@ export function App() {
         transportRef.current.listDisclosures(),
         transportRef.current.listStandingApprovals(),
       ]);
-      setPrivacy({ disclosures: sent, standing });
-      setNotebook(undefined);
-      setAudit(undefined);
-      setErase(undefined);
-      setMail(false);
-      setTasksOpen(false);
-      setCalendarOpen(false);
-      setSettings(undefined);
-      setFeaturesOpen(false);
-      setScheduledOpen(false);
+      setOpen({ kind: "privacy", disclosures: sent, standing });
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
       else if (error instanceof BackendRejected)
@@ -1847,41 +1701,30 @@ export function App() {
         error instanceof Unreachable
           ? "Backend unreachable. Nothing was erased."
           : "The backend did not erase it. Reopen Privacy to see what is left.";
-      setPrivacy((current) => current && { ...current, error: text });
+      setOpen((current) => current?.kind === "privacy" ? { ...current, error: text } : current);
       return;
     }
     const gone = (list: Disclosure[]) =>
       list.filter((disclosure) => disclosure.disclosureId !== disclosureId);
     setDisclosures(gone);
-    setPrivacy(
+    setOpen(
       (current) =>
-        current && {
-          ...current,
-          disclosures: gone(current.disclosures),
-          error: undefined,
-        },
+        current?.kind === "privacy"
+          ? { ...current, disclosures: gone(current.disclosures), error: undefined }
+          : current,
     );
   }
 
   /** Opens Erase with the user's words, from the Records panel or a "/erase" line in the composer (ADR 0013). */
   function openErase(request: string) {
-    setNotebook(undefined);
-    setAudit(undefined);
-    setPrivacy(undefined);
-    setMail(false);
-    setTasksOpen(false);
-    setCalendarOpen(false);
-    setSettings(undefined);
-    setFeaturesOpen(false);
-    setScheduledOpen(false);
     setViewError(undefined);
     setSessionsOpen(false);
     eraseOpenings.current += 1;
-    setErase({ key: eraseOpenings.current, request });
+    setOpen({ kind: "erase", key: eraseOpenings.current, request });
   }
 
   function onToggleErase() {
-    if (erase !== undefined) setErase(undefined);
+    if (open?.kind === "erase") setOpen(undefined);
     else openErase("");
   }
 
@@ -1967,19 +1810,18 @@ export function App() {
       );
       forgetLastSession();
       // As the page is now, not as it was when the erase started: the user may have left it or revoked an Approval.
-      const privacyOpen = privacyRef.current;
-      const eraseOpen = eraseRef.current !== undefined;
+      const wasOpen = openRef.current;
       clearSession();
       setSessions([]);
       setApprovals([]);
       setDisclosures([]);
       // A page still open stays on its result: the lists it showed are empty now, the tools always allowed are not.
-      if (privacyOpen)
-        setPrivacy({ ...privacyOpen, disclosures: [], error: undefined });
+      if (wasOpen?.kind === "privacy")
+        setOpen({ kind: "privacy", disclosures: [], standing: wasOpen.standing, error: undefined });
       // Erase stays on its result too, with its people list asked again, now empty.
-      if (eraseOpen) {
+      else if (wasOpen?.kind === "erase") {
         eraseOpenings.current += 1;
-        setErase({ key: eraseOpenings.current, request: "" });
+        setOpen({ kind: "erase", key: eraseOpenings.current, request: "" });
       }
       void openSession(false);
       erasedAll = true;
@@ -1994,15 +1836,11 @@ export function App() {
   async function onRevokeStanding(standingId: string) {
     try {
       await transportRef.current.revokeStandingApproval(standingId);
-      setPrivacy(
+      setOpen(
         (current) =>
-          current && {
-            ...current,
-            standing: current.standing.filter(
-              (a) => a.standingId !== standingId,
-            ),
-            error: undefined,
-          },
+          current?.kind === "privacy"
+            ? { ...current, standing: current.standing.filter((a) => a.standingId !== standingId), error: undefined }
+            : current,
       );
     } catch (error) {
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
@@ -2011,7 +1849,7 @@ export function App() {
         error instanceof Unreachable
           ? "Backend unreachable. Nothing was revoked."
           : "The backend did not revoke it. Reopen Privacy to see what is still allowed.";
-      setPrivacy((current) => current && { ...current, error: text });
+      setOpen((current) => current?.kind === "privacy" ? { ...current, error: text } : current);
     }
   }
 
@@ -2423,19 +2261,19 @@ export function App() {
   /** The view of a G sequence, opened unless it already is: the keys go to a view, never away from it. */
   function goTo(view: GoView) {
     const views: Record<GoView, [boolean, () => unknown]> = {
-      mail: [mail, onToggleMail],
-      tasks: [tasksOpen, onToggleTasks],
-      calendar: [calendarOpen, onToggleCalendar],
+      mail: [open?.kind === "mail", onToggleMail],
+      tasks: [open?.kind === "tasks", onToggleTasks],
+      calendar: [open?.kind === "calendar", onToggleCalendar],
       // Off, the Feature has no row in the menu, and its keys open nothing.
-      scheduled: [scheduledOpen || !scheduledOn, onToggleScheduled],
-      notebook: [notebook !== undefined, onToggleNotebook],
-      settings: [settings !== undefined, onToggleSettings],
-      features: [featuresOpen, onToggleFeatures],
-      audit: [audit !== undefined, onToggleAudit],
-      privacy: [privacy !== undefined, onTogglePrivacy],
+      scheduled: [open?.kind === "scheduled" || !scheduledOn, onToggleScheduled],
+      notebook: [open?.kind === "notebook", onToggleNotebook],
+      settings: [open?.kind === "settings", onToggleSettings],
+      features: [open?.kind === "features", onToggleFeatures],
+      audit: [open?.kind === "audit", onToggleAudit],
+      privacy: [open?.kind === "privacy", onTogglePrivacy],
     };
-    const [open, toggle] = views[view];
-    if (!open) navigate(toggle)();
+    const [isOpen, toggle] = views[view];
+    if (!isOpen) navigate(toggle)();
   }
 
   /** "/": the composer, back on the Session when a view hides it. */
@@ -2478,25 +2316,25 @@ export function App() {
             : undefined
         }
         onToggleMail={navigate(onToggleMail)}
-        mailOpen={mail}
+        mailOpen={open?.kind === "mail"}
         onToggleTasks={navigate(onToggleTasks)}
-        tasksOpen={tasksOpen}
+        tasksOpen={open?.kind === "tasks"}
         onToggleCalendar={navigate(onToggleCalendar)}
-        calendarOpen={calendarOpen}
+        calendarOpen={open?.kind === "calendar"}
         onToggleScheduled={scheduledOn ? navigate(onToggleScheduled) : undefined}
-        scheduledOpen={scheduledOpen}
+        scheduledOpen={open?.kind === "scheduled"}
         onToggleNotebook={navigate(onToggleNotebook)}
-        notebookOpen={notebook !== undefined}
+        notebookOpen={open?.kind === "notebook"}
         onToggleAudit={navigate(onToggleAudit)}
-        auditOpen={audit !== undefined}
+        auditOpen={open?.kind === "audit"}
         onTogglePrivacy={navigate(onTogglePrivacy)}
-        privacyOpen={privacy !== undefined}
+        privacyOpen={open?.kind === "privacy"}
         onToggleErase={navigate(onToggleErase)}
-        eraseOpen={erase !== undefined}
+        eraseOpen={open?.kind === "erase"}
         onToggleFeatures={navigate(onToggleFeatures)}
-        featuresOpen={featuresOpen}
+        featuresOpen={open?.kind === "features"}
         onToggleSettings={navigate(onToggleSettings)}
-        settingsOpen={settings !== undefined}
+        settingsOpen={open?.kind === "settings"}
         chatShown={!pageOpen}
         closingSession={closingSession}
         id={id}
@@ -2843,7 +2681,7 @@ export function App() {
               setSessionsOpen(false);
               setTelemetryOpen((open) => !open);
             }}
-            settingsOpen={settings !== undefined}
+            settingsOpen={open?.kind === "settings"}
             onToggleSettings={() => void onToggleSettings()}
             onShowSession={focusComposer}
           />
@@ -2865,7 +2703,7 @@ export function App() {
                 onScroll={onTranscriptScroll}
                 className={`relative flex min-h-0 flex-col overflow-y-auto ${composerCentred ? "flex-auto" : "flex-1"}`}
               >
-                {scheduledOpen ? (
+                {open?.kind === "scheduled" ? (
                   <ScheduledView
                     feature={scheduledFeature}
                     onRetry={async () => void (await featureActions.onList())}
@@ -2874,12 +2712,12 @@ export function App() {
                     onTurnOn={() => featureActions.onSwitch(SCHEDULED_TASKS, true, false)}
                     onOpenFeature={() => openFeature(SCHEDULED_TASKS)}
                   />
-                ) : featuresOpen ? (
-                  <FeaturesView actions={featureActions} openId={featureShown} sections={{ calendar: <CalendarAddresses actions={calendarAddressActions} /> }} />
-                ) : settings !== undefined ? (
+                ) : open?.kind === "features" ? (
+                  <FeaturesView actions={featureActions} openId={open.shown} sections={{ calendar: <CalendarAddresses actions={calendarAddressActions} /> }} />
+                ) : open?.kind === "settings" ? (
                   <SettingsView
-                    view={settings.view}
-                    loadError={settings.error}
+                    view={open.view}
+                    loadError={open.error}
                     onSave={(values) =>
                       harnessCall(() => transportRef.current.saveHarness(values))
                     }
@@ -2899,12 +2737,9 @@ export function App() {
                     }
                     sync={syncActions}
                   />
-                ) : mail ? (
+                ) : open?.kind === "mail" ? (
                   <MailView
-                    onOpenFeature={(id) => {
-                      onToggleFeatures();
-                      setFeatureShown(id);
-                    }}
+                    onOpenFeature={openFeature}
                     onLabels={onMailLabels}
                     onList={onMailList}
                     onDrafts={onMailDrafts}
@@ -2917,7 +2752,7 @@ export function App() {
                     openQuery={route && "search" in route ? route.search : undefined}
                     related={mailRelated}
                   />
-                ) : tasksOpen ? (
+                ) : open?.kind === "tasks" ? (
                   <TasksView
                     openId={route && "task" in route ? route.task : undefined}
                     names={extensionNames}
@@ -3048,7 +2883,7 @@ export function App() {
                       )
                     }
                   />
-                ) : calendarOpen ? (
+                ) : open?.kind === "calendar" ? (
                   <Suspense
                     fallback={
                       <div className="page-wide">
@@ -3061,16 +2896,16 @@ export function App() {
                   >
                     <CalendarView calendars={calendars} actions={calendarActions} />
                   </Suspense>
-                ) : erase !== undefined ? (
+                ) : open?.kind === "erase" ? (
                   <>
                     <EraseView
-                      key={erase.key}
-                      initialRequest={erase.request}
+                      key={open.key}
+                      initialRequest={open.request}
                       onFind={findFacts}
                       onErase={eraseFacts}
                     />
                     <RelationsView
-                      key={`people-${erase.key}`}
+                      key={`people-${open.key}`}
                       onList={() =>
                         relationCall(() => transportRef.current.listRelations())
                       }
@@ -3114,19 +2949,19 @@ export function App() {
                     {/* No key: a new erase.key after Erase everything renews the lists above, and its result stays. */}
                     <EraseEverything onErase={eraseEverything} />
                   </>
-                ) : privacy !== undefined ? (
+                ) : open?.kind === "privacy" ? (
                   <PrivacyView
-                    disclosures={privacy.disclosures}
-                    standing={privacy.standing}
-                    error={privacy.error}
+                    disclosures={open.disclosures}
+                    standing={open.standing}
+                    error={open.error}
                     onRevoke={(id) => void onRevokeStanding(id)}
                     onErase={(id) => void onEraseDisclosure(id)}
                     onOpenErase={onToggleErase}
                     onListFeatures={featureActions.onList}
                   />
-                ) : audit !== undefined ? (
-                  <AuditView pages={audit} />
-                ) : notebook !== undefined ? (
+                ) : open?.kind === "audit" ? (
+                  <AuditView pages={open.data} />
+                ) : open?.kind === "notebook" ? (
                   <article ref={notebookRef} aria-labelledby="view-title-notebook" className="page">
                     <div className="view-head">
                       <h2 id="view-title-notebook" className="page-heading page-heading-repeat">
@@ -3134,7 +2969,7 @@ export function App() {
                       </h2>
                     </div>
                     <div className="prose-hud leading-relaxed break-words text-ink">
-                      <NotebookPages notebook={notebook} />
+                      <NotebookPages notebook={open.data} />
                     </div>
                   </article>
                 ) : isColdOpen ? (
