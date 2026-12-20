@@ -25,7 +25,7 @@ fn web_on(fakes: Fakes) -> Web {
     let streams = Arc::new(ReplyStreamHub::default());
     let ports = Ports { streams: streams.clone(), ..fakes.ports() };
     let services = Services::new(ports, Settings::default(), Arc::new(|text: &str| text.len() / 4)).unwrap();
-    let router = pa_web::pages(Router::builder()).app_context(Inbound::over(&services, streams)).build();
+    let router = pa_web::pages(Router::builder()).with(Inbound::over(&services, streams)).build();
     Web { router, services, fakes }
 }
 

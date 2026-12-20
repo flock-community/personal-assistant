@@ -16,11 +16,11 @@ use pa_domain::modes::ModeCatalog;
 use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::content::sse::{Event, KeepAlive, Sse};
 use topcoat::router::content::{Css, Form, Js};
 use topcoat::router::error::{RouterErrorExt, SeeOther, see_other};
-use topcoat::router::{RouterBuilder, Slot, layout, page, path_param, route};
+use topcoat::router::{RouterBuilder, Slot, layout, page, route};
 use topcoat::view::{View, class, view};
 
 mod params {
@@ -54,11 +54,11 @@ pub fn pages(builder: RouterBuilder) -> RouterBuilder {
 }
 
 fn inbound(cx: &Cx) -> &Inbound {
-    app_context::<Inbound>(cx)
+    context::<Inbound>(cx)
 }
 
 fn session_id(cx: &Cx) -> SessionId {
-    SessionId(path_param::<params::Id>(cx).to_string())
+    SessionId(params::id(cx).to_string())
 }
 
 fn conversation_url(id: &SessionId) -> String {
@@ -502,7 +502,7 @@ struct AnswerForm {
 #[route(POST "/s/{id}/approvals/{approval}")]
 async fn answer_approval(cx: &Cx, Form(form): Form<AnswerForm>) -> Result<SeeOther> {
     let id = session_id(cx);
-    let approval = path_param::<params::Approval>(cx).parse().map(ApprovalId).ok().ok_or_not_found()?;
+    let approval = params::approval(cx).parse().map(ApprovalId).ok().ok_or_not_found()?;
     let choice = ApprovalChoice::parse(&form.choice).ok_or_not_found()?;
     inbound(cx).approvals.answer(approval, choice, form.reason).await?;
     Ok(see_other(conversation_url(&id)))
@@ -633,7 +633,7 @@ async fn rename_assistant(cx: &Cx, Form(form): Form<NameForm>) -> Result<SeeOthe
 
 #[route(POST "/approvals/standing/{id}/revoke")]
 async fn revoke_standing(cx: &Cx) -> Result<SeeOther> {
-    if let Ok(id) = path_param::<params::Id>(cx).parse() {
+    if let Ok(id) = params::id(cx).parse() {
         inbound(cx).approvals.revoke(ApprovalId(id)).await?;
     }
     Ok(see_other("/settings"))
@@ -647,7 +647,7 @@ struct BackQuery {
 
 #[route(POST "/disclosures/{id}/erase")]
 async fn erase_disclosure(cx: &Cx) -> Result<SeeOther> {
-    if let Ok(id) = path_param::<params::Id>(cx).parse() {
+    if let Ok(id) = params::id(cx).parse() {
         inbound(cx).approvals.erase_disclosure(DisclosureId(id)).await?;
     }
     // Only a page of this server: an outside address is never a target.
@@ -660,11 +660,11 @@ async fn erase_disclosure(cx: &Cx) -> Result<SeeOther> {
 }
 
 #[route(GET "/assets/app.css")]
-async fn stylesheet() -> Result<Css<&'static str>> {
+async fn stylesheet(cx: &Cx) -> Result<Css<&'static str>> {
     Ok(Css(STYLESHEET))
 }
 
 #[route(GET "/assets/app.js")]
-async fn script() -> Result<Js<&'static str>> {
+async fn script(cx: &Cx) -> Result<Js<&'static str>> {
     Ok(Js(SCRIPT))
 }
