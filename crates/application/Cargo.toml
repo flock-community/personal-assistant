@@ -12,6 +12,7 @@ testing = ["dep:tracing-subscriber"]
 
 [dependencies]
 pa-domain.workspace = true
+serde.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true

@@ -295,6 +295,13 @@ fn the_vault_is_off_by_default_and_the_environment_names_its_folder() {
 }
 
 #[test]
+fn a_mail_assist_kind_table_requires_both_cap_and_ttl_days() {
+    assert!(Config::parse("[mail_assist]\nsummary = { cap = 100 }\n").is_err());
+    assert!(Config::parse("[mail_assist]\nsummary = { ttl_days = 7 }\n").is_err());
+    assert!(Config::parse("[mail_assist]\nsummary = { cap = 100, ttl_days = 7 }\n").is_ok());
+}
+
+#[test]
 fn the_todoist_token_is_in_no_configuration_and_the_address_is_fixed() {
     assert!(Config::parse("[connectors.todoist]\ntoken = \"x\"\n").is_err());
     let config = Config::default();
