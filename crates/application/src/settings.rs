@@ -3,6 +3,7 @@ use std::sync::{Arc, RwLock};
 use pa_domain::attachment::{AttachmentKind, MediaSupport};
 use pa_domain::context::{Budget, OnboardingLength, Place};
 use pa_domain::vault::VaultChoice;
+use serde::Deserialize;
 
 use crate::transcription::TranscriptionSettings;
 
@@ -33,7 +34,8 @@ impl ContextParts {
 }
 
 /// How many rows of one kind mail assist keeps, and for how many days after the last update (ADR 0038).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct KindLimit {
     pub cap: u32,
     pub ttl_days: u32,
@@ -41,7 +43,8 @@ pub struct KindLimit {
 
 /// The mail-assist limits and the timing of its background task (ADR 0038). The prefetch is off until the user
 /// switches it on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
 pub struct MailAssistSettings {
     /// The user's switch on the Features page (ADR 0069). Off, nothing new is summarised, checked or drafted; what is
     /// stored stays until the sweeper deletes it.
@@ -60,7 +63,8 @@ pub struct MailAssistSettings {
 
 /// The Mail Inbox Run (ADR 0074): off until the user switches it on. `max_mails` is the most open rows its report
 /// holds.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
 pub struct MailInboxRunSettings {
     pub enabled: bool,
     pub max_mails: u32,
@@ -94,7 +98,8 @@ pub fn parse_hours(text: &str) -> Result<Vec<u32>, &'static str> {
 
 /// The sources a Round reads (ADR 0040). The mail source is off until the user switches it on: it sends a fixed
 /// inbox query to the mail provider in the background.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
 pub struct RoundSources {
     pub vault: bool,
     pub note_tasks: bool,
@@ -104,7 +109,8 @@ pub struct RoundSources {
 
 /// When a Round runs (ADR 0040). Rounds are off until the user switches them on. The quiet hours run from
 /// `quiet_start` up to `quiet_end`, in the place's zone, and may cross midnight.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
 pub struct RoundSettings {
     pub enabled: bool,
     pub interval_minutes: u32,
@@ -118,7 +124,8 @@ pub struct RoundSettings {
 
 /// What the user may send with a Message and what reaches the model (ADR 0059). `vision` and `video` say whether the
 /// model in use takes images and videos: the model server does not tell. The sizes are in MiB.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
 pub struct AttachmentSettings {
     pub vision: bool,
     pub video: bool,
@@ -138,6 +145,36 @@ impl AttachmentSettings {
     pub fn max_bytes(&self, kind: AttachmentKind) -> u64 {
         let mb = if kind == AttachmentKind::Video { self.max_video_mb } else { self.max_file_mb };
         u64::from(mb) * 1024 * 1024
+    }
+}
+
+impl Default for AttachmentSettings {
+    fn default() -> Self {
+        Settings::default().attachments
+    }
+}
+
+impl Default for MailAssistSettings {
+    fn default() -> Self {
+        Settings::default().mail_assist
+    }
+}
+
+impl Default for MailInboxRunSettings {
+    fn default() -> Self {
+        Settings::default().mail_inbox_run
+    }
+}
+
+impl Default for RoundSources {
+    fn default() -> Self {
+        Settings::default().rounds.sources
+    }
+}
+
+impl Default for RoundSettings {
+    fn default() -> Self {
+        Settings::default().rounds
     }
 }
 

@@ -8,8 +8,8 @@ use pa_adapters::outbound::model::{Engine, ModelServer};
 use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
 use pa_application::settings::{
-    AttachmentSettings, ContextParts, KindLimit, MailAssistSettings, MailInboxRunSettings, RecallSettings,
-    RoundSettings, RoundSources, Settings,
+    AttachmentSettings, ContextParts, MailAssistSettings, MailInboxRunSettings, RecallSettings,
+    RoundSettings, Settings, check_hours,
 };
 use pa_application::transcription::TranscriptionSettings;
 use pa_domain::context::{Budget, OnboardingLength, Place, assistant_name};
@@ -29,12 +29,12 @@ pub struct Config {
     pub context: ContextConfig,
     pub notebook: NotebookConfig,
     pub calendar: CalendarConfig,
-    pub mail_assist: MailAssistConfig,
-    pub mail_inbox_run: MailInboxRunConfig,
-    pub rounds: RoundsConfig,
+    pub mail_assist: MailAssistSettings,
+    pub mail_inbox_run: MailInboxRunSettings,
+    pub rounds: RoundSettings,
     pub connectors: ConnectorsConfig,
     pub vault: VaultConfig,
-    pub attachments: AttachmentsConfig,
+    pub attachments: AttachmentSettings,
     pub demo: DemoConfig,
 }
 
@@ -51,50 +51,6 @@ pub struct DemoConfig {
 impl Default for DemoConfig {
     fn default() -> Self {
         Self { enabled: false, fixtures: "demo".into(), folder: ".demo".into() }
-    }
-}
-
-/// Attachments (ADR 0059): whether the chat model takes images and videos, and the limits of what the user sends.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct AttachmentsConfig {
-    pub vision: bool,
-    pub video: bool,
-    pub max_per_message: u32,
-    pub max_file_mb: u32,
-    pub max_video_mb: u32,
-    pub document_tokens: usize,
-}
-
-impl From<AttachmentSettings> for AttachmentsConfig {
-    fn from(a: AttachmentSettings) -> Self {
-        Self {
-            vision: a.vision,
-            video: a.video,
-            max_per_message: a.max_per_message,
-            max_file_mb: a.max_file_mb,
-            max_video_mb: a.max_video_mb,
-            document_tokens: a.document_tokens,
-        }
-    }
-}
-
-impl From<&AttachmentsConfig> for AttachmentSettings {
-    fn from(a: &AttachmentsConfig) -> Self {
-        Self {
-            vision: a.vision,
-            video: a.video,
-            max_per_message: a.max_per_message,
-            max_file_mb: a.max_file_mb,
-            max_video_mb: a.max_video_mb,
-            document_tokens: a.document_tokens,
-        }
-    }
-}
-
-impl Default for AttachmentsConfig {
-    fn default() -> Self {
-        Settings::default().attachments.into()
     }
 }
 
@@ -130,160 +86,6 @@ impl Default for NotebookConfig {
         #[cfg(not(unix))]
         let path = String::new();
         Self { path }
-    }
-}
-
-/// The limits of one kind of mail-assist row (ADR 0038). A table that is given names both values.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct MailAssistKindConfig {
-    pub cap: u32,
-    pub ttl_days: u32,
-}
-
-/// What the assistant stores about the user's mail, and when its background task runs (ADR 0038). `prefetch` switches
-/// the prefetch on; it is off by default.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct MailAssistConfig {
-    /// The switch of the Features page (ADR 0069).
-    pub enabled: bool,
-    pub summary: MailAssistKindConfig,
-    pub verdict: MailAssistKindConfig,
-    pub draft: MailAssistKindConfig,
-    pub wake_minutes: u32,
-    pub sweep_every_hours: u32,
-    pub prefetch: bool,
-    pub prefetch_every_hours: u32,
-    pub prefetch_max_mails: u32,
-    pub summarize_on_open: bool,
-}
-
-impl From<MailAssistSettings> for MailAssistConfig {
-    fn from(m: MailAssistSettings) -> Self {
-        let kind = |l: KindLimit| MailAssistKindConfig { cap: l.cap, ttl_days: l.ttl_days };
-        Self {
-            enabled: m.enabled,
-            summary: kind(m.summary),
-            verdict: kind(m.verdict),
-            draft: kind(m.draft),
-            wake_minutes: m.wake_minutes,
-            sweep_every_hours: m.sweep_every_hours,
-            prefetch: m.prefetch,
-            prefetch_every_hours: m.prefetch_every_hours,
-            prefetch_max_mails: m.prefetch_max_mails,
-            summarize_on_open: m.summarize_on_open,
-        }
-    }
-}
-
-impl Default for MailAssistConfig {
-    fn default() -> Self {
-        Settings::default().mail_assist.into()
-    }
-}
-
-/// The Mail Inbox Run (ADR 0074).
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct MailInboxRunConfig {
-    /// The switch of the Features page (ADR 0069).
-    pub enabled: bool,
-    pub max_mails: u32,
-    /// The hours of the day, in `place.zone`, at which a run starts: 1 to 24 different hours, 0 to 23.
-    pub hours: Vec<u32>,
-    /// Whether the summary of a run reads the Notebook pages and Vault notes about the mails (ADR 0079).
-    pub use_notes: bool,
-}
-
-impl From<MailInboxRunSettings> for MailInboxRunConfig {
-    fn from(m: MailInboxRunSettings) -> Self {
-        Self { enabled: m.enabled, max_mails: m.max_mails, hours: m.hours, use_notes: m.use_notes }
-    }
-}
-
-impl Default for MailInboxRunConfig {
-    fn default() -> Self {
-        Settings::default().mail_inbox_run.into()
-    }
-}
-
-/// The sources a Round reads (ADR 0040).
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct RoundSourcesConfig {
-    pub vault: bool,
-    pub note_tasks: bool,
-    pub calendar: bool,
-    pub mail: bool,
-}
-
-impl From<RoundSources> for RoundSourcesConfig {
-    fn from(s: RoundSources) -> Self {
-        Self { vault: s.vault, note_tasks: s.note_tasks, calendar: s.calendar, mail: s.mail }
-    }
-}
-
-impl From<&RoundSourcesConfig> for RoundSources {
-    fn from(s: &RoundSourcesConfig) -> Self {
-        Self { vault: s.vault, note_tasks: s.note_tasks, calendar: s.calendar, mail: s.mail }
-    }
-}
-
-impl Default for RoundSourcesConfig {
-    fn default() -> Self {
-        Settings::default().rounds.sources.into()
-    }
-}
-
-/// Rounds (ADR 0040): a background pass, while the user is idle, that keeps the Latest developments up to date. Off
-/// by default, and so is its mail source.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct RoundsConfig {
-    pub enabled: bool,
-    pub interval_minutes: u32,
-    pub idle_minutes: u32,
-    pub quiet_start: u32,
-    pub quiet_end: u32,
-    pub lookback_hours: u32,
-    pub max_round_seconds: u32,
-    pub sources: RoundSourcesConfig,
-}
-
-impl From<RoundSettings> for RoundsConfig {
-    fn from(r: RoundSettings) -> Self {
-        Self {
-            enabled: r.enabled,
-            interval_minutes: r.interval_minutes,
-            idle_minutes: r.idle_minutes,
-            quiet_start: r.quiet_start,
-            quiet_end: r.quiet_end,
-            lookback_hours: r.lookback_hours,
-            max_round_seconds: r.max_round_seconds,
-            sources: r.sources.into(),
-        }
-    }
-}
-
-impl From<&RoundsConfig> for RoundSettings {
-    fn from(r: &RoundsConfig) -> Self {
-        Self {
-            enabled: r.enabled,
-            interval_minutes: r.interval_minutes,
-            idle_minutes: r.idle_minutes,
-            quiet_start: r.quiet_start,
-            quiet_end: r.quiet_end,
-            lookback_hours: r.lookback_hours,
-            max_round_seconds: r.max_round_seconds,
-            sources: (&r.sources).into(),
-        }
-    }
-}
-
-impl Default for RoundsConfig {
-    fn default() -> Self {
-        Settings::default().rounds.into()
     }
 }
 
@@ -818,40 +620,19 @@ impl Config {
             },
             calendar_enabled: self.calendar.enabled,
             calendar_days: self.calendar.days,
-            mail_assist: {
-                let m = &self.mail_assist;
-                let kind = |k: &MailAssistKindConfig| KindLimit { cap: k.cap, ttl_days: k.ttl_days };
-                MailAssistSettings {
-                    enabled: m.enabled,
-                    summary: kind(&m.summary),
-                    verdict: kind(&m.verdict),
-                    draft: kind(&m.draft),
-                    wake_minutes: m.wake_minutes,
-                    sweep_every_hours: m.sweep_every_hours,
-                    prefetch: m.prefetch,
-                    prefetch_every_hours: m.prefetch_every_hours,
-                    prefetch_max_mails: m.prefetch_max_mails,
-                    summarize_on_open: m.summarize_on_open,
-                }
-            },
+            mail_assist: self.mail_assist,
             mail_inbox_run: {
-                let hours = &self.mail_inbox_run.hours;
-                if let Err(reason) = pa_application::settings::check_hours(hours) {
+                if let Err(reason) = check_hours(&self.mail_inbox_run.hours) {
                     anyhow::bail!("mail_inbox_run.hours {reason}");
                 }
-                MailInboxRunSettings {
-                    enabled: self.mail_inbox_run.enabled,
-                    max_mails: self.mail_inbox_run.max_mails,
-                    hours: hours.clone(),
-                    use_notes: self.mail_inbox_run.use_notes,
-                }
+                self.mail_inbox_run.clone()
             },
-            rounds: (&self.rounds).into(),
+            rounds: self.rounds,
             assistant_name: assistant_name(&self.assistant.name)
                 .context("assistant.name must be 1 to 40 characters on one line")?,
             vault: self.vault_choice(),
             vault_enabled: self.vault.enabled,
-            attachments: (&self.attachments).into(),
+            attachments: self.attachments,
             transcription: {
                 let t = &self.transcription;
                 if pa_application::transcription::speech_model(&t.model).is_none() {
@@ -923,10 +704,10 @@ impl Config {
         config.calendar.enabled = s.calendar_enabled;
         config.calendar.days = s.calendar_days;
         config.vault.enabled = s.vault_enabled;
-        config.mail_assist = s.mail_assist.into();
-        config.mail_inbox_run = s.mail_inbox_run.clone().into();
-        config.rounds = s.rounds.into();
-        config.attachments = s.attachments.into();
+        config.mail_assist = s.mail_assist;
+        config.mail_inbox_run = s.mail_inbox_run.clone();
+        config.rounds = s.rounds;
+        config.attachments = s.attachments;
         config.transcription.enabled = s.transcription.enabled;
         config.transcription.model = s.transcription.model.clone();
         config.transcription.idle_minutes = s.transcription.idle_minutes;
