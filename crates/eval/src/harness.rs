@@ -310,6 +310,7 @@ impl Backend {
             streams: Arc::new(NoStreams),
             clock: clock.clone(),
             calendar: Arc::new(NoCalendar),
+            calendars: Arc::new(store.clone()),
             transcriber: Arc::new(NoTranscriber),
             speech: Arc::new(NoSpeechServer),
             connectors: Vec::new(),
