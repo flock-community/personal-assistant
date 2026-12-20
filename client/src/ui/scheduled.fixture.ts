@@ -30,6 +30,7 @@ export function rounds(patch: Partial<FeatureView> = {}): FeatureView {
     overview: "",
     screenshots: [],
     surfaces: [],
+    menu: [{ view: "scheduled", label: "Scheduled tasks", icon: "alarm" }],
     requires: [],
     waitingFor: [],
     reach: [],

@@ -9,7 +9,8 @@ use async_trait::async_trait;
 use chrono::NaiveDateTime;
 use pa_application::feature::{
     Action, ActionPlace, Applies, Feature, FeatureDescription, FeatureDetail, FeatureGroup, Field,
-    FieldInput, FieldKind, FieldOption, HarnessFeature, Media, Outcome, Reach, Refusal, Setting, Stage,
+    FieldInput, FieldKind, FieldOption, HarnessFeature, Media, MenuItem, Outcome, Reach, Refusal, Setting,
+    Stage,
 };
 use pa_application::port::inbound::{
     HarnessSettings, NewScheduledTask, RoundRun, Rounds, TaskChange, TaskChanged, TaskSchedule, TaskStatus,
@@ -72,6 +73,7 @@ impl RoundsFeature {
                 "A new conversation for each run of your own tasks".into(),
                 "Scheduled tasks in the menu, to write and run your tasks, while it is on".into(),
             ],
+            menu: vec![MenuItem { view: "scheduled", label: "Scheduled tasks", icon: "alarm" }],
             requires: Vec::new(),
             reach: vec![
                 Reach::new(

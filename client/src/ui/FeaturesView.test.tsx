@@ -34,6 +34,7 @@ function feature(patch: Partial<FeatureView>): FeatureView {
     overview: "The tasks of **Acme** show up in Tasks.",
     screenshots: [],
     surfaces: ["Linked tasks in Tasks"],
+    menu: [],
     requires: [],
     waitingFor: [],
     reach: [{ kind: "Reads", text: "Your Acme projects." }],

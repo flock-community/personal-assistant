@@ -50,6 +50,7 @@ impl VoiceNotesFeature {
                 "The microphone in the message box".into(),
                 "Voice notes from the phone, transcribed on the laptop".into(),
             ],
+            menu: Vec::new(),
             requires: Vec::new(),
             reach: vec![
                 Reach::new("Local only", "Speech is turned into text on this laptop. The audio does not leave it."),

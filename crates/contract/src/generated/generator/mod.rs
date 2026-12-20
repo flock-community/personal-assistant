@@ -129,6 +129,7 @@ pub mod feature_field_option_generator;
 pub mod feature_field_condition_generator;
 pub mod feature_field_generator;
 pub mod feature_action_generator;
+pub mod feature_menu_item_generator;
 pub mod feature_view_generator;
 pub mod feature_question_generator;
 pub mod feature_problem_generator;

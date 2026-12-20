@@ -1586,7 +1586,16 @@ type FeatureAction {
   section: String?
 }
 
-/* icon: the name of its icon for GetFeatureMedia. requires: the ids of the Features it needs on. waitingFor: the names
+/* A row of the client's main menu (ADR 0084). view: a view the client carries, such as scheduled. icon: the name of an
+   icon the client carries. The client shows the row while the Feature is on and waitingFor is empty, and leaves out a
+   row whose view or icon it does not know. */
+type FeatureMenuItem {
+  view: String,
+  label: String,
+  icon: String
+}
+
+/* icon: the name of its icon for GetFeatureMedia. menu: the rows it adds to the main menu. requires: the ids of the Features it needs on. waitingFor: the names
    of those that are off now; while any is, it does nothing, whatever on says. crosses: something it does leaves the
    Custody Boundary, and switching it on needs the user's confirmation of reach. confirmed: the user confirmed reach as
    it is now. appliesAtRestart: its switch applies when the backend starts again; waitsForRestart: a change of it waits
@@ -1601,6 +1610,7 @@ type FeatureView {
   icon: String?,
   screenshots: FeatureMedia[],
   surfaces: String[],
+  menu: FeatureMenuItem[],
   requires: String[],
   waitingFor: String[],
   reach: FeatureReach[],

@@ -39,6 +39,7 @@ impl VaultFeature {
                 "The notes you changed last, in each conversation".into(),
                 "Changed notes and open checkboxes in Latest developments".into(),
             ],
+            menu: Vec::new(),
             requires: Vec::new(),
             reach: vec![
                 Reach::new("Reads", "The notes in the folder you choose, on this laptop."),

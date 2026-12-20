@@ -129,6 +129,7 @@ pub mod feature_field_option;
 pub mod feature_field_condition;
 pub mod feature_field;
 pub mod feature_action;
+pub mod feature_menu_item;
 pub mod feature_view;
 pub mod feature_question;
 pub mod feature_problem;

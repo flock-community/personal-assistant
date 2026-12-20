@@ -16,6 +16,7 @@ pub fn feature(harness: Arc<dyn HarnessSettings>) -> HarnessFeature {
         group: FeatureGroup::Connectors,
         overview: include_str!("web_search/overview.md").into(),
         surfaces: vec!["Web searches in a conversation, each after an Approval".into()],
+        menu: Vec::new(),
         requires: Vec::new(),
         reach: vec![Reach::new(
             "Sends",

@@ -113,6 +113,7 @@ import {
 } from "./FeaturesView";
 import { ScheduledView, type ScheduledFeature } from "./ScheduledView";
 import { SCHEDULED_TASKS } from "./scheduled";
+import { featureMenu, type FeatureViewId } from "./featureMenu";
 import { Composer } from "./Composer";
 import { BootSequence } from "./BootSequence";
 import { Announce } from "./announce";
@@ -337,8 +338,15 @@ export function App() {
   const [featureShown, setFeatureShown] = useState<string | undefined>(undefined);
   /** The Scheduled tasks view (ADR 0080), in the menu while its Feature is on. */
   const [scheduledOpen, setScheduledOpen] = useState(false);
-  const [scheduledFeature, setScheduledFeature] = useState<ScheduledFeature>({ read: false });
-  const scheduledOn = scheduledFeature.read && scheduledFeature.view?.on === true;
+  /** Every Feature as last read: the Scheduled tasks view reads its own, and the menu lists the rows of those that are on. */
+  const [featureList, setFeatureList] = useState<{ read: true; views: FeatureView[] } | { read: false; error?: string }>({ read: false });
+  const scheduledFeature: ScheduledFeature = featureList.read
+    ? { read: true, view: featureList.views.find((view) => view.id === SCHEDULED_TASKS) }
+    : featureList.error !== undefined
+      ? { read: false, error: featureList.error }
+      : { read: false };
+  const menu = featureList.read ? featureMenu(featureList.views) : [];
+  const scheduledOn = menu.some((row) => row.view === "scheduled");
   /** Whether the laptop can transcribe speech recorded in the composer now (ADR 0061). Never inside the Android app. */
   const [dictation, setDictation] = useState(false);
   const noteDictation = useCallback(
@@ -1471,7 +1479,9 @@ export function App() {
     async (work: () => Promise<FeatureView>): Promise<FeatureOutcome> => {
       try {
         const value = await work();
-        if (value.id === SCHEDULED_TASKS) setScheduledFeature({ read: true, view: value });
+        setFeatureList((current) =>
+          current.read ? { read: true, views: current.views.map((view) => (view.id === value.id ? value : view)) } : current,
+        );
         // A Feature can change what the composer offers, such as its microphone.
         void transportRef.current
           .getTranscription()
@@ -1523,11 +1533,11 @@ export function App() {
       throw error;
     }
   }, []);
-  /** Every read of the Features also says whether Scheduled tasks is on, so the menu lists it, or not. */
-  function noteScheduled(outcome: FeatureListOutcome): FeatureListOutcome {
-    setScheduledFeature((current) =>
+  /** Every read of the Features also says which are on, so the menu lists their rows, or not. */
+  function noteFeatures(outcome: FeatureListOutcome): FeatureListOutcome {
+    setFeatureList((current) =>
       outcome.ok
-        ? { read: true, view: outcome.value.find((view) => view.id === SCHEDULED_TASKS) }
+        ? { read: true, views: outcome.value }
         : current.read
           ? current
           : { read: false, error: outcome.problem },
@@ -1536,7 +1546,7 @@ export function App() {
   }
   const featureActions = useMemo<FeatureActions>(
     () => ({
-      onList: async () => noteScheduled(await readFeatures()),
+      onList: async () => noteFeatures(await readFeatures()),
       onSwitch: (id, on, confirmed) =>
         featureCall(() =>
           transportRef.current.switchFeature(id, on, confirmed),
@@ -2534,6 +2544,11 @@ export function App() {
     };
   }
 
+  /** The views a Feature opens from the menu (ADR 0084): whether each is open, and its toggle. */
+  const featureViews: Record<FeatureViewId, [open: boolean, toggle: () => void]> = {
+    scheduled: [scheduledOpen, onToggleScheduled],
+  };
+
   /** The view of a G sequence, opened unless it already is: the keys go to a view, never away from it. */
   function goTo(view: GoView) {
     const views: Record<GoView, [boolean, () => unknown]> = {
@@ -2597,8 +2612,7 @@ export function App() {
         tasksOpen={tasksOpen}
         onToggleCalendar={navigate(onToggleCalendar)}
         calendarOpen={calendarOpen}
-        onToggleScheduled={scheduledOn ? navigate(onToggleScheduled) : undefined}
-        scheduledOpen={scheduledOpen}
+        featureRows={menu.map((row) => ({ ...row, current: featureViews[row.view][0], onClick: navigate(featureViews[row.view][1]) }))}
         onToggleNotebook={navigate(onToggleNotebook)}
         notebookOpen={notebook !== undefined}
         onToggleAudit={navigate(onToggleAudit)}
@@ -2744,17 +2758,13 @@ export function App() {
         shortcut: desktop ? keysLabel("C", true) : goLabel("calendar"),
         run: onToggleCalendar,
       },
-      ...(scheduledOn
-        ? [
-            {
-              id: "scheduled",
-              group: "Views",
-              label: "Scheduled tasks",
-              shortcut: goLabel("scheduled"),
-              run: onToggleScheduled,
-            },
-          ]
-        : []),
+      ...menu.map((row) => ({
+        id: row.view,
+        group: "Views",
+        label: row.label,
+        shortcut: goLabel(row.view),
+        run: featureViews[row.view][1],
+      })),
       {
         id: "notebook",
         group: "Views",

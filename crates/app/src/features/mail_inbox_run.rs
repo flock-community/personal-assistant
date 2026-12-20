@@ -30,6 +30,7 @@ impl MailInboxRunFeature {
             group: FeatureGroup::Local,
             overview: include_str!("mail_inbox_run/overview.md").into(),
             surfaces: vec!["The Inbox run folder in the Mail tab".into()],
+            menu: Vec::new(),
             requires: vec![super::mail_assist::ID.into()],
             reach: vec![
                 Reach::new(

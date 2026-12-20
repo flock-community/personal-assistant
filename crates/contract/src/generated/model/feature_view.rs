@@ -2,6 +2,7 @@ use super::super::wirespec::*;
 use regex;
 use super::feature_group::FeatureGroup;
 use super::feature_media::FeatureMedia;
+use super::feature_menu_item::FeatureMenuItem;
 use super::feature_reach::FeatureReach;
 use super::feature_stage::FeatureStage;
 use super::instant::Instant;
@@ -27,6 +28,8 @@ pub struct FeatureView {
     pub screenshots: Vec<FeatureMedia>,
     #[serde(rename = "surfaces")]
     pub surfaces: Vec<String>,
+    #[serde(rename = "menu")]
+    pub menu: Vec<FeatureMenuItem>,
     #[serde(rename = "requires")]
     pub requires: Vec<String>,
     #[serde(rename = "waitingFor")]
@@ -60,6 +63,6 @@ pub struct FeatureView {
 }
 impl FeatureView {
     pub fn validate(&self) -> Vec<String> {
-        return vec![self.screenshots.iter().enumerate().flat_map(|(i, el)| el.validate().iter().map(|e| format!("screenshots[{}].{}", i, e)).collect::<Vec<_>>()).collect::<Vec<_>>().as_slice(), self.reach.iter().enumerate().flat_map(|(i, el)| el.validate().iter().map(|e| format!("reach[{}].{}", i, e)).collect::<Vec<_>>()).collect::<Vec<_>>().as_slice(), self.status_at.as_ref().map(|it| if !it.validate() { vec![String::from("statusAt")] } else { Vec::<String>::new() }).unwrap_or(Vec::<String>::new()).as_slice(), self.fields.iter().enumerate().flat_map(|(i, el)| el.validate().iter().map(|e| format!("fields[{}].{}", i, e)).collect::<Vec<_>>()).collect::<Vec<_>>().as_slice(), self.actions.iter().enumerate().flat_map(|(i, el)| el.validate().iter().map(|e| format!("actions[{}].{}", i, e)).collect::<Vec<_>>()).collect::<Vec<_>>().as_slice()].concat();
+        return vec![self.screenshots.iter().enumerate().flat_map(|(i, el)| el.validate().iter().map(|e| format!("screenshots[{}].{}", i, e)).collect::<Vec<_>>()).collect::<Vec<_>>().as_slice(), self.menu.iter().enumerate().flat_map(|(i, el)| el.validate().iter().map(|e| format!("menu[{}].{}", i, e)).collect::<Vec<_>>()).collect::<Vec<_>>().as_slice(), self.reach.iter().enumerate().flat_map(|(i, el)| el.validate().iter().map(|e| format!("reach[{}].{}", i, e)).collect::<Vec<_>>()).collect::<Vec<_>>().as_slice(), self.status_at.as_ref().map(|it| if !it.validate() { vec![String::from("statusAt")] } else { Vec::<String>::new() }).unwrap_or(Vec::<String>::new()).as_slice(), self.fields.iter().enumerate().flat_map(|(i, el)| el.validate().iter().map(|e| format!("fields[{}].{}", i, e)).collect::<Vec<_>>()).collect::<Vec<_>>().as_slice(), self.actions.iter().enumerate().flat_map(|(i, el)| el.validate().iter().map(|e| format!("actions[{}].{}", i, e)).collect::<Vec<_>>()).collect::<Vec<_>>().as_slice()].concat();
     }
 }

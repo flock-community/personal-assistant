@@ -52,6 +52,15 @@ pub struct Media {
     pub caption: &'static str,
 }
 
+/// A row a Feature adds to the client's main menu while it is on and waits for no other Feature (ADR 0084). `view`
+/// names a view the client carries; the client leaves out a row whose view or icon it does not know.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MenuItem {
+    pub view: &'static str,
+    pub label: &'static str,
+    pub icon: &'static str,
+}
+
 /// What a Feature says about itself. It does not change while the backend runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FeatureDescription {
@@ -65,6 +74,7 @@ pub struct FeatureDescription {
     pub overview: String,
     /// Where it shows up in the client while it is on.
     pub surfaces: Vec<String>,
+    pub menu: Vec<MenuItem>,
     /// The ids of the Features it needs on.
     pub requires: Vec<String>,
     pub reach: Vec<Reach>,
@@ -452,11 +462,19 @@ pub struct FeatureRegistry {
 
 impl FeatureRegistry {
     /// # Panics
-    /// When two Features share an id, or a Feature requires one that is not listed: both are mistakes of the build.
+    /// When two Features share an id or a menu view, or a Feature requires one that is not listed: each is a mistake
+    /// of the build.
     pub fn new(features: Vec<Arc<dyn Feature>>) -> Self {
         let ids: Vec<&str> = features.iter().map(|feature| feature.description().id.as_str()).collect();
         for (index, id) in ids.iter().enumerate() {
             assert!(!ids[..index].contains(id), "two Features have the id {id}");
+        }
+        let views: Vec<&str> = features
+            .iter()
+            .flat_map(|feature| feature.description().menu.iter().map(|item| item.view))
+            .collect();
+        for (index, view) in views.iter().enumerate() {
+            assert!(!views[..index].contains(view), "two menu items open the view {view}");
         }
         for feature in &features {
             for required in &feature.description().requires {
@@ -605,6 +623,7 @@ mod tests {
                     group: FeatureGroup::Local,
                     overview: String::new(),
                     surfaces: Vec::new(),
+                    menu: Vec::new(),
                     requires: requires.iter().map(ToString::to_string).collect(),
                     reach: Vec::new(),
                     crosses,
@@ -735,5 +754,21 @@ mod tests {
     fn a_feature_that_requires_one_the_build_does_not_list_is_a_mistake_of_the_build() {
         let assist = Stub::new("assist", false, &["mail"], FeatureState::new(Stage::Ready, true));
         registry(&[&assist]);
+    }
+
+    #[test]
+    #[should_panic(expected = "two menu items open the view scheduled")]
+    fn two_features_that_add_a_menu_row_for_the_same_view_are_a_mistake_of_the_build() {
+        let with_menu = |id: &str| {
+            let mut description =
+                Stub::new(id, false, &[], FeatureState::new(Stage::Ready, true)).description.clone();
+            description.menu = vec![MenuItem { view: "scheduled", label: "Scheduled tasks", icon: "alarm" }];
+            Arc::new(Stub {
+                description,
+                state: Mutex::new(FeatureState::new(Stage::Ready, true)),
+                switched: Mutex::new(Vec::new()),
+            })
+        };
+        registry(&[&with_menu("rounds"), &with_menu("reminders")]);
     }
 }

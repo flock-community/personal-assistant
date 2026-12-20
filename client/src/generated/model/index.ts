@@ -121,6 +121,7 @@ export type {FeatureFieldOption} from './FeatureFieldOption';
 export type {FeatureFieldCondition} from './FeatureFieldCondition';
 export type {FeatureField} from './FeatureField';
 export type {FeatureAction} from './FeatureAction';
+export type {FeatureMenuItem} from './FeatureMenuItem';
 export type {FeatureView} from './FeatureView';
 export type {FeatureQuestion} from './FeatureQuestion';
 export type {FeatureProblem} from './FeatureProblem';

@@ -51,6 +51,7 @@ impl TaskSyncFeature {
                 format!("Linked projects and tasks from {name} in Tasks"),
                 "The Sync of each linked project".into(),
             ],
+            menu: Vec::new(),
             requires: Vec::new(),
             reach: vec![
                 Reach::new(

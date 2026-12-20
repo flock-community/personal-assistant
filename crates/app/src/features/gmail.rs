@@ -21,6 +21,7 @@ pub fn feature(harness: Arc<dyn HarnessSettings>) -> HarnessFeature {
             "The Mail tab".into(),
             "Mail lookups in a conversation, each after an Approval".into(),
         ],
+        menu: Vec::new(),
         requires: Vec::new(),
         reach: vec![
             Reach::new(

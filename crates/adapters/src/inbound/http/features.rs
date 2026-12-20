@@ -225,6 +225,11 @@ pub(super) fn view(view: &FeatureView) -> Value {
             .map(|shot| json!({ "name": shot.name, "caption": shot.caption }))
             .collect::<Vec<_>>(),
         "surfaces": description.surfaces,
+        "menu": description
+            .menu
+            .iter()
+            .map(|item| json!({ "view": item.view, "label": item.label, "icon": item.icon }))
+            .collect::<Vec<_>>(),
         "requires": description.requires,
         "waitingFor": view.waiting_for,
         "reach": description

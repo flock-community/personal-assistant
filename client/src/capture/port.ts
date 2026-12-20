@@ -893,6 +893,8 @@ export interface FeatureView {
   icon?: string;
   screenshots: { name: string; caption: string }[];
   surfaces: string[];
+  /** Rows it adds to the main menu (ADR 0084). */
+  menu: { view: string; label: string; icon: string }[];
   requires: string[];
   /** The names of the Features it requires that are off: while any is, it does nothing. */
   waitingFor: string[];

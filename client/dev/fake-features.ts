@@ -69,6 +69,7 @@ function voiceNotes(
       "The microphone in the message box",
       "Voice notes from the phone, transcribed on the laptop",
     ],
+    menu: [],
     requires: [],
     waitingFor: [],
     reach: [
@@ -165,6 +166,7 @@ function tasks(state: FakeFeatureState): FeatureView {
     icon: undefined,
     screenshots: [],
     surfaces: ["Linked projects and tasks from Todoist in Tasks"],
+    menu: [],
     requires: [],
     waitingFor: [],
     reach: [
@@ -562,6 +564,7 @@ function harnessBacked(spec: HarnessBacked, harness: object): FeatureView {
     icon: undefined,
     screenshots: [],
     surfaces: spec.surfaces,
+    menu: spec.id === "rounds" ? [{ view: "scheduled", label: "Scheduled tasks", icon: "alarm" }] : [],
     requires: spec.requires,
     waitingFor: [],
     reach: spec.reach,
@@ -621,6 +624,7 @@ function vaultFeature(vault: FakeVault, harness: object): FeatureView {
       "Searching and reading notes in a conversation",
       "The notes you changed last, in each conversation",
     ],
+    menu: [],
     requires: [],
     waitingFor: [],
     reach: [

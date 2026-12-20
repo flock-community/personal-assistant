@@ -226,8 +226,8 @@ A key-value store in the database that belongs to one Extension, where it keeps 
 _Avoid_: Settings, config, vault
 
 **Feature**:
-An optional part of the assistant that the user installs, sets up and switches on, on the Features page: a Connector, an Extension, or a capability of the backend such as Voice notes. The build ships every Feature; none is fetched. It goes through Install, then Set up, then its switch, and skips a step it does not need. The switch is apart from the setup, so switching it off keeps both. One that crosses the Custody Boundary switches on only after the user confirmed what it reaches. One that requires another does nothing while that one is off, and keeps its switch. The core of the assistant is not a Feature: the Modes, Recall and the budgets of Context Assembly stay on the settings page (ADR 0069).
-_Avoid_: Plugin, add-on, integration, module, app
+An optional part of the assistant that the user installs, sets up and switches on, on the Features page: a Connector, an Extension, or a capability of the backend such as Voice notes. The build ships every Feature; none is fetched. It goes through Install, then Set up, then its switch, and skips a step it does not need. The switch is apart from the setup, so switching it off keeps both. One that crosses the Custody Boundary switches on only after the user confirmed what it reaches. One that requires another does nothing while that one is off, and keeps its switch. The core of the assistant is not a Feature: the Modes, Recall and the budgets of Context Assembly stay on the settings page (ADR 0069). It is the one extension API: a new optional part is a Feature. While it is on, it can add a row to the main menu that opens a view the client carries, and it can have a section on the Features page; it changes the client nowhere else (ADR 0084).
+_Avoid_: Plugin, add-on, integration, module, app, extension (for the API)
 
 **Features page**:
 Where the user installs, sets up and switches on the Features: a list of the Installed or the Available ones beside the detail of one, with its Overview, Settings and Privacy. The model has none of its controls.
