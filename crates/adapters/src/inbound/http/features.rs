@@ -12,13 +12,13 @@ use serde_json::{Value, json};
 use topcoat::Result;
 use topcoat::context::Cx;
 use topcoat::router::response::Response;
-use topcoat::router::{Body, StatusCode, path_param, route};
+use topcoat::router::{Body, StatusCode, route};
 
 use super::dto::instant;
 use super::{JsonBody, JsonResponse, inbound, ok, params, problem};
 
 fn id(cx: &Cx) -> String {
-    path_param::<params::Id>(cx).to_string()
+    params::id(cx).to_string()
 }
 
 fn not_found() -> JsonResponse {
@@ -64,13 +64,13 @@ pub(super) async fn set_feature_secret(
     cx: &Cx,
     JsonBody(FeatureSecret { value }): JsonBody<FeatureSecret>,
 ) -> Result<JsonResponse> {
-    let key = path_param::<params::Key>(cx).to_string();
+    let key = params::key(cx).to_string();
     Ok(changed(inbound(cx).features.set_secret(&id(cx), &key, &value).await?))
 }
 
 #[route(DELETE "/features/{id}/secrets/{key}")]
 pub(super) async fn remove_feature_secret(cx: &Cx) -> Result<JsonResponse> {
-    let key = path_param::<params::Key>(cx).to_string();
+    let key = params::key(cx).to_string();
     Ok(changed(inbound(cx).features.remove_secret(&id(cx), &key).await?))
 }
 
@@ -79,14 +79,14 @@ pub(super) async fn run_feature_action(
     cx: &Cx,
     JsonBody(body): JsonBody<FeatureActionRequest>,
 ) -> Result<JsonResponse> {
-    let action = path_param::<params::Action>(cx).to_string();
+    let action = params::action(cx).to_string();
     Ok(changed(inbound(cx).features.act(&id(cx), &action, body.argument.as_deref()).await?))
 }
 
 /// The icon or a screenshot the build carries for a Feature.
 #[route(GET "/features/{id}/media/{name}")]
 pub(super) async fn get_feature_media(cx: &Cx) -> Result<Response> {
-    let name = path_param::<params::Name>(cx).to_string();
+    let name = params::name(cx).to_string();
     let Some(media) = inbound(cx).features.media(&id(cx), &name) else {
         let (status, json) = problem(StatusCode::NOT_FOUND, "not-found", None);
         return Ok(Response::builder()

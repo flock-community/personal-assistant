@@ -186,9 +186,9 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     let trusted = TrustedOrigins::new(&config.server.trusted_origins)?;
     let features = Arc::new(features::registry(config, &services));
     let addresses = Arc::new(calendars::IcsAddresses::new(ics_storage, calendar_sync.clone()));
-    let builder = trusted.guard(Router::builder()).app_context(
-        Inbound::over(&services, streams).with_features(features).with_calendar_addresses(addresses),
-    );
+    let builder = trusted
+        .guard(Router::builder())
+        .with(Inbound::over(&services, streams).with_features(features).with_calendar_addresses(addresses));
     let router = pa_web::pages(http::routes(builder)).build();
     Ok(App { router, services, calendar_sync })
 }

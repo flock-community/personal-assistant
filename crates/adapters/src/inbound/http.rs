@@ -26,15 +26,13 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 use topcoat::Result;
-use topcoat::context::{Cx, app_context};
+use topcoat::context::{Cx, context};
 use topcoat::router::content::Json;
 use topcoat::router::content::websocket::{Message as Frame, WebSocketUpgrade};
 use topcoat::router::error::{BadRequestError, ContentTooLargeError};
 use topcoat::router::request::{Bytes, FromRequest, headers};
 use topcoat::router::response::{IntoResponse, Response};
-use topcoat::router::{
-    Body, BodyLimit, Layer, LayerFuture, Next, Path, RouterBuilder, StatusCode, path_param, route,
-};
+use topcoat::router::{Body, BodyLimit, Layer, LayerFuture, Next, Path, RouterBuilder, StatusCode, route};
 
 use super::Inbound;
 use pa_contract::model::approval_answer::ApprovalAnswer;
@@ -85,9 +83,6 @@ mod params {
 pub fn routes(builder: RouterBuilder) -> RouterBuilder {
     builder
         .layer(Problems)
-        .layer(BodyLimit::max(VOICE_NOTE_LIMIT).at("/voice-notes"))
-        .layer(BodyLimit::max(VOICE_NOTE_LIMIT).at("/transcriptions"))
-        .layer(BodyLimit::max(UPLOAD_LIMIT).at("/attachments"))
         .route(post_messages)
         .route(upload_attachment)
         .route(get_attachment)
@@ -264,11 +259,11 @@ fn problem(status: StatusCode, code: &str, description: Option<String>) -> JsonR
 }
 
 fn inbound(cx: &Cx) -> &Inbound {
-    app_context::<Inbound>(cx)
+    context::<Inbound>(cx)
 }
 
 fn session_id(cx: &Cx) -> SessionId {
-    SessionId(path_param::<params::Id>(cx).to_string())
+    SessionId(params::id(cx).to_string())
 }
 
 /// The ack is a durable-write acknowledgement (ADR 0010); it does not wait for the reply (ADR 0011).
@@ -299,13 +294,13 @@ async fn post_messages(cx: &Cx, JsonBody(body): JsonBody<SendMessages>) -> Resul
 const UPLOAD_LIMIT: usize = MAX_UPLOAD_MB as usize * 1024 * 1024;
 
 fn attachment_id(cx: &Cx) -> Option<AttachmentId> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     dto::is_message_id(&id).then(|| id.parse().ok().map(AttachmentId)).flatten()
 }
 
 /// A file the user sends with a Message, uploaded before the Message (ADR 0059). The client mints the id; the body is
 /// the file, `Content-Type` the type it declares and `Attachment-Name` the file name, percent-encoded UTF-8.
-#[route(PUT "/attachments/{id}")]
+#[route(PUT "/attachments/{id}", with(BodyLimit::max(UPLOAD_LIMIT)))]
 async fn upload_attachment(cx: &Cx, body: Bytes) -> Result<JsonResponse> {
     let invalid = |field: &str| problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field.to_string()));
     let Some(id) = attachment_id(cx) else { return Ok(invalid("id")) };
@@ -395,7 +390,7 @@ const VOICE_NOTE_LIMIT: usize = 64 * 1024 * 1024;
 /// follows the transcription and the durable write of the transcript as a Braindump Message; the audio is not
 /// stored. A `text/plain` body is the transcript the phone made itself (ADR 0057), stored the same way. Anything but
 /// a 200 tells the phone to keep the voice note.
-#[route(POST "/voice-notes")]
+#[route(POST "/voice-notes", with(BodyLimit::max(VOICE_NOTE_LIMIT)))]
 async fn post_voice_note(cx: &Cx, body: Bytes) -> Result<JsonResponse> {
     let header = |name: &str| headers(cx).get(name).and_then(|value| value.to_str().ok()).map(str::trim);
     let invalid = |field: &str| problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field.to_string()));
@@ -637,14 +632,14 @@ fn address_changed(change: AddressChange) -> JsonResponse {
 #[route(PUT "/relations/{id}/addresses/{address}")]
 async fn add_relation_address(cx: &Cx) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx).map(RelationId) else { return Ok(relation_not_found()) };
-    let address = path_param::<params::Address>(cx).to_string();
+    let address = params::address(cx).to_string();
     Ok(address_changed(inbound(cx).relations.add_address(id, &address).await?))
 }
 
 #[route(DELETE "/relations/{id}/addresses/{address}")]
 async fn remove_relation_address(cx: &Cx) -> Result<JsonResponse> {
     let Some(id) = uuid_param(cx).map(RelationId) else { return Ok(relation_not_found()) };
-    let address = path_param::<params::Address>(cx).to_string();
+    let address = params::address(cx).to_string();
     Ok(address_changed(inbound(cx).relations.remove_address(id, &address).await?))
 }
 
@@ -1051,7 +1046,7 @@ fn frame(event: &super::stream::ReplyEvent) -> Frame {
 }
 
 fn uuid_param(cx: &Cx) -> Option<uuid::Uuid> {
-    path_param::<params::Id>(cx).parse().ok()
+    params::id(cx).parse().ok()
 }
 
 fn models_unavailable() -> JsonResponse {
@@ -1170,7 +1165,7 @@ async fn install_transcription(cx: &Cx) -> Result<JsonResponse> {
 /// Deletes a downloaded model, after it stops the server the backend runs with it. 404 for a name not in the list.
 #[route(DELETE "/transcription/models/{id}")]
 async fn remove_speech_model(cx: &Cx) -> Result<JsonResponse> {
-    let name = path_param::<params::Id>(cx).to_string();
+    let name = params::id(cx).to_string();
     Ok(match inbound(cx).transcription.remove(&name).await? {
         Some(view) => ok(dto::transcription(&view)),
         None => problem(StatusCode::NOT_FOUND, "unknown-model", Some(name)),
@@ -1180,7 +1175,7 @@ async fn remove_speech_model(cx: &Cx) -> Result<JsonResponse> {
 /// Speech the client recorded in a conversation (ADR 0061): a WAV body, 16 kHz mono 16-bit PCM, at most 64 MiB. The
 /// answer is the transcript for the composer; neither the audio nor the text is stored. 503 transcription-off or
 /// transcription-unavailable as for a voice note; 422 transcription-unreadable when the server cannot read the audio.
-#[route(POST "/transcriptions")]
+#[route(POST "/transcriptions", with(BodyLimit::max(VOICE_NOTE_LIMIT)))]
 async fn post_transcription(cx: &Cx, body: Bytes) -> Result<JsonResponse> {
     if body.is_empty() {
         return Ok(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("body".into())));
@@ -1278,7 +1273,7 @@ fn event_input(draft: EventDraft) -> EventInput {
 }
 
 fn id_param(cx: &Cx) -> String {
-    path_param::<params::Id>(cx).to_string()
+    params::id(cx).to_string()
 }
 
 #[route(GET "/calendars")]
@@ -1400,7 +1395,7 @@ async fn list_mail_drafts(cx: &Cx) -> Result<JsonResponse> {
 /// One mail with its plain-text body (ADR 0034).
 #[route(GET "/mail/{id}")]
 async fn get_mail(cx: &Cx) -> Result<JsonResponse> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     Ok(match inbound(cx).mail.message(&id).await {
         Ok(Some(found)) => ok(dto::mail_message(&found)),
         Ok(None) => problem(StatusCode::NOT_FOUND, "mail-not-found", None),
@@ -1411,7 +1406,7 @@ async fn get_mail(cx: &Cx) -> Result<JsonResponse> {
 /// The Notebook pages the mail is about (ADR 0072). The mail is read from Gmail and kept nowhere.
 #[route(GET "/mail/{id}/related-pages")]
 async fn related_mail_pages(cx: &Cx) -> Result<JsonResponse> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     Ok(match inbound(cx).mail.message(&id).await {
         Ok(Some(found)) => ok(dto::related_pages(&inbound(cx).notebook.related(&found).await?)),
         Ok(None) => problem(StatusCode::NOT_FOUND, "mail-not-found", None),
@@ -1462,28 +1457,28 @@ fn mail_assisted<T>(
 /// What is stored for the mail (ADR 0038). No mailbox call and no model call.
 #[route(GET "/mail/{id}/assist")]
 async fn get_mail_assist(cx: &Cx) -> Result<JsonResponse> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     mail_assisted(inbound(cx).mail_assist.stored(&id).await.map(Some), |stored| dto::mail_assist(&stored))
 }
 
 /// The stored summary, or one the model writes now and that is stored.
 #[route(POST "/mail/{id}/summary")]
 async fn summarize_mail(cx: &Cx) -> Result<JsonResponse> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     mail_assisted(inbound(cx).mail_assist.summary(&id).await, |summary| json!({ "summary": summary }))
 }
 
 /// The stored verdict, or one the model gives now and that is stored.
 #[route(POST "/mail/{id}/verdict")]
 async fn check_mail(cx: &Cx) -> Result<JsonResponse> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     mail_assisted(inbound(cx).mail_assist.verdict(&id).await, |verdict| dto::mail_verdict(&verdict))
 }
 
 /// A reply the model writes now, never stored.
 #[route(POST "/mail/{id}/draft/revision")]
 async fn revise_mail_draft(cx: &Cx, JsonBody(body): JsonBody<DraftRevisionRequest>) -> Result<JsonResponse> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     let revised = inbound(cx)
         .mail_assist
         .draft_revision(&id, body.current.as_deref(), body.instruction.as_deref())
@@ -1494,14 +1489,14 @@ async fn revise_mail_draft(cx: &Cx, JsonBody(body): JsonBody<DraftRevisionReques
 /// Saves the user's draft over the one stored.
 #[route(PUT "/mail/{id}/draft")]
 async fn save_mail_draft(cx: &Cx, JsonBody(body): JsonBody<MailDraftBody>) -> Result<JsonResponse> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     mail_assisted(inbound(cx).mail_assist.save_draft(&id, &body.body).await, |draft| dto::mail_draft(&draft))
 }
 
 /// Deletes the draft of the mail, if there is one.
 #[route(DELETE "/mail/{id}/draft")]
 async fn delete_mail_draft(cx: &Cx) -> Result<StatusCode> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     inbound(cx).mail_assist.delete_draft(&id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1509,7 +1504,7 @@ async fn delete_mail_draft(cx: &Cx) -> Result<StatusCode> {
 /// The stored proposal of one act, or one the model makes now outside any Session (ADR 0066).
 #[route(POST "/mail/{id}/proposal")]
 async fn propose_mail_act(cx: &Cx) -> Result<JsonResponse> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     mail_assisted(inbound(cx).mail_assist.propose(&id).await, |proposal| dto::mail_proposal(&proposal))
 }
 
@@ -1539,7 +1534,7 @@ async fn unreport_spam(cx: &Cx, JsonBody(body): JsonBody<MailActAnswer>) -> Resu
 
 /// The first request has no choice; the second carries the user's answer. The backend decides what it offers each time.
 async fn mail_act(cx: &Cx, act: MailAct, body: MailActAnswer) -> Result<JsonResponse> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     Ok(mail_act_outcome(inbound(cx).mail_acts.act(&id, act, body.choice.map(dto::approval_choice)).await?))
 }
 
@@ -1623,7 +1618,7 @@ async fn mail_run_report(cx: &Cx) -> Result<JsonResponse> {
 /// Marks the row of a mail in a report as kept or skipped, and answers the report. Nothing is sent to Gmail (ADR 0074).
 #[route(POST "/mail/runs/mails/{id}/close")]
 async fn close_mail_run_row(cx: &Cx, JsonBody(body): JsonBody<MailRunCloseRequest>) -> Result<JsonResponse> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     let closed = match body.closed {
         MailRunClose::KEPT => InboxRowClosed::Kept,
         MailRunClose::SKIPPED => InboxRowClosed::Skipped,
@@ -1638,7 +1633,7 @@ async fn close_mail_run_row(cx: &Cx, JsonBody(body): JsonBody<MailRunCloseReques
 /// Makes the Tasks of the Proposals the user ticked, in no Project (ADR 0076). Archive is sent apart, with its Approval.
 #[route(POST "/mail/runs/mails/{id}/apply")]
 async fn apply_mail_run_row(cx: &Cx, JsonBody(body): JsonBody<MailRunApplyRequest>) -> Result<JsonResponse> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     let mut tasks = Vec::new();
     for task in body.tasks {
         let due = match due_day(task.due) {
@@ -1667,7 +1662,7 @@ async fn apply_mail_run_row(cx: &Cx, JsonBody(body): JsonBody<MailRunApplyReques
 /// Removes the Tasks Apply made for the mail and opens an applied row again (ADR 0076).
 #[route(POST "/mail/runs/mails/{id}/undo")]
 async fn undo_mail_run_row(cx: &Cx) -> Result<JsonResponse> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     match inbound(cx).mail_run_acts.undo(&id).await? {
         UndoOutcome::Undone => mail_run_report(cx).await,
         UndoOutcome::NotInRun => Ok(problem(StatusCode::NOT_FOUND, "mail-run-not-found", None)),
@@ -1682,7 +1677,7 @@ async fn inform_mail_run_row(
     cx: &Cx,
     JsonBody(body): JsonBody<MailRunInformRequest>,
 ) -> Result<JsonResponse> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     let choice = body.choice.map(dto::approval_choice);
     Ok(vault_act_outcome(inbound(cx).mail_informs.inform(&id, &body.note, &body.text, choice).await?))
 }
@@ -1690,7 +1685,7 @@ async fn inform_mail_run_row(
 /// Takes the text Inform wrote out of the Vault note again, after an Approval (ADR 0081).
 #[route(POST "/mail/runs/mails/{id}/inform/undo")]
 async fn undo_inform_mail_run_row(cx: &Cx, JsonBody(body): JsonBody<MailActAnswer>) -> Result<JsonResponse> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     let choice = body.choice.map(dto::approval_choice);
     Ok(vault_act_outcome(inbound(cx).mail_informs.undo(&id, choice).await?))
 }
@@ -1698,7 +1693,7 @@ async fn undo_inform_mail_run_row(cx: &Cx, JsonBody(body): JsonBody<MailActAnswe
 /// A new Session with the mail, and the saved draft, attached to its opening Message (ADR 0058).
 #[route(POST "/mail/{id}/discuss")]
 async fn discuss_mail(cx: &Cx) -> Result<JsonResponse> {
-    let id = path_param::<params::Id>(cx).to_string();
+    let id = params::id(cx).to_string();
     match inbound(cx).mail_assist.discuss(&id).await {
         Ok(Some(session_id)) => Ok(match inbound(cx).sessions.get(&session_id).await? {
             Some(view) => ok(dto::session(&view)),
@@ -1715,7 +1710,7 @@ async fn get_syncs(cx: &Cx) -> Result<JsonResponse> {
 }
 
 fn extension_param(cx: &Cx) -> String {
-    path_param::<params::Extension>(cx).to_string()
+    params::extension(cx).to_string()
 }
 
 fn extension_not_found() -> JsonResponse {

@@ -36,7 +36,7 @@ impl TrustedOrigins {
 
     /// Puts this check in place of topcoat's origin policy on every request the router takes.
     pub fn guard(self, builder: RouterBuilder) -> RouterBuilder {
-        builder.origin_policy(OriginPolicy::dangerous_disable()).layer(self)
+        builder.with(OriginPolicy::dangerous_disable()).layer(self)
     }
 
     fn trusts(&self, origin: &str) -> bool {

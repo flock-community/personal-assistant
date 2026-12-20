@@ -35,8 +35,7 @@ fn api_with(fakes: Fakes, settings: Settings) -> Api {
     let ports = Ports { streams: streams.clone(), ..fakes.ports() };
     let fakes = fakes.clone();
     let services = Services::new(ports, settings, Arc::new(|text: &str| text.len() / 4)).unwrap();
-    let router =
-        http::routes(Router::builder()).app_context(Inbound::over(&services, streams.clone())).build();
+    let router = http::routes(Router::builder()).with(Inbound::over(&services, streams.clone())).build();
     Api { fakes, router, services, streams }
 }
 
@@ -286,7 +285,7 @@ fn trusting(patterns: &[&str]) -> Api {
     let trusted = TrustedOrigins::new(patterns.iter().copied()).unwrap();
     api.router = trusted
         .guard(http::routes(Router::builder()))
-        .app_context(Inbound::over(&api.services, api.streams.clone()))
+        .with(Inbound::over(&api.services, api.streams.clone()))
         .build();
     api
 }
@@ -1738,9 +1737,7 @@ impl pa_application::port::inbound::CalendarAddresses for OneAddress {
 async fn the_calendar_routes_list_create_change_and_delete_calendars_and_events() {
     let api = api();
     let router = http::routes(Router::builder())
-        .app_context(
-            Inbound::over(&api.services, api.streams.clone()).with_calendar_addresses(Arc::new(OneAddress)),
-        )
+        .with(Inbound::over(&api.services, api.streams.clone()).with_calendar_addresses(Arc::new(OneAddress)))
         .build();
     let api = Api { router, ..api };
 

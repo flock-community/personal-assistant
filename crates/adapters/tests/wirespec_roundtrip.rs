@@ -322,7 +322,7 @@ fn api() -> Api {
     let streams = Arc::new(ReplyStreamHub::default());
     let ports = Ports { streams: streams.clone(), ..fakes.ports() };
     let services = Services::new(ports, Settings::default(), Arc::new(|text: &str| text.len() / 4)).unwrap();
-    let router = http::routes(Router::builder()).app_context(Inbound::over(&services, streams)).build();
+    let router = http::routes(Router::builder()).with(Inbound::over(&services, streams)).build();
     Api { router }
 }
 
