@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
 import type { ModeCatalog, ModeInfo } from "../capture/port";
+import type { Outcome } from "./outcome";
 import {
   isChanged,
   MAX_PROMPT_CHARS,
@@ -13,11 +14,9 @@ import {
   resetMode,
 } from "./modes";
 
-export type ModesOutcome = { ok: true; value: ModeCatalog } | { ok: false; problem: string; code?: string };
-
 export interface ModeActions {
-  onLoad: () => Promise<ModesOutcome>;
-  onSave: (catalog: ModeCatalog) => Promise<ModesOutcome>;
+  onLoad: () => Promise<Outcome<ModeCatalog>>;
+  onSave: (catalog: ModeCatalog) => Promise<Outcome<ModeCatalog>>;
   /** The catalog the backend saved, so the composer menu follows at once. */
   onSaved?: (catalog: ModeCatalog) => void;
 }

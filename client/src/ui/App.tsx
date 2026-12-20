@@ -57,12 +57,9 @@ import { AttachedMail, ReplyLinks, UseAsDraft } from "./MailChat";
 import { ApprovalCard, ApprovalGroupCard } from "./ApprovalCard";
 import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
+import { outcomeOf } from "./outcome";
 import { EraseEverything } from "./EraseEverything";
-import type {
-  SyncActions,
-  SyncListOutcome,
-  SyncOutcome,
-} from "./ExtensionSection";
+import type { SyncActions } from "./ExtensionSection";
 import { RelationsView } from "./RelationsView";
 import { relationProblem } from "./relations";
 import { TasksView } from "./TasksView";
@@ -86,7 +83,7 @@ import {
   sessionMode,
   type HoldKeys,
 } from "./modes";
-import type { ModeActions, ModesOutcome } from "./ModesSection";
+import type { ModeActions } from "./ModesSection";
 import {
   addRequest,
   disclosuresByReply,
@@ -1427,44 +1424,17 @@ export function App() {
     }
   }
 
+  const call = useCallback(outcomeOf(() => setBackend({ kind: "unreachable" })), []);
+
   /** A write of the settings page, its failure in words. Unreachable marks the backend so for the whole client. */
-  async function harnessCall(
-    work: () => Promise<HarnessView>,
-  ): Promise<Outcome<HarnessView>> {
-    try {
-      return { ok: true, value: await work() };
-    } catch (error) {
-      if (error instanceof Unreachable) {
-        setBackend({ kind: "unreachable" });
-        return {
-          ok: false,
-          problem: "Backend unreachable. Nothing was saved.",
-        };
-      }
-      if (error instanceof BackendRejected)
-        return { ok: false, problem: error.message };
-      throw error;
-    }
+  async function harnessCall(work: () => Promise<HarnessView>): Promise<Outcome<HarnessView>> {
+    return call(work, "Backend unreachable. Nothing was saved.");
   }
 
   const syncCall = useCallback(
-    async (work: () => Promise<SyncView>): Promise<SyncOutcome> => {
-      try {
-        return { ok: true, value: await work() };
-      } catch (error) {
-        if (error instanceof Unreachable) {
-          setBackend({ kind: "unreachable" });
-          return {
-            ok: false,
-            problem: "Backend unreachable. Nothing was saved.",
-          };
-        }
-        if (error instanceof BackendRejected)
-          return { ok: false, problem: error.message, code: error.code };
-        throw error;
-      }
-    },
-    [],
+    (work: () => Promise<SyncView>): Promise<Outcome<SyncView>> =>
+      call(work, "Backend unreachable. Nothing was saved."),
+    [call],
   );
   /** A call of the Features page (ADR 0069), its failure in words; a question the user must answer comes back as one. */
   const featureCall = useCallback(
@@ -1570,27 +1540,16 @@ export function App() {
     }, SCHEDULED_READ_MS);
     return () => clearInterval(handle);
   }, [scheduledOpen, featureActions]);
-  const listSyncs = useCallback(async (): Promise<SyncListOutcome> => {
-    try {
-      return { ok: true, value: await transportRef.current.listSyncs() };
-    } catch (error) {
-      if (error instanceof Unreachable) {
-        setBackend({ kind: "unreachable" });
-        return {
-          ok: false,
-          problem: "Backend unreachable. Nothing was saved.",
-        };
-      }
-      if (error instanceof BackendRejected)
-        return { ok: false, problem: error.message };
-      throw error;
-    }
-  }, []);
+  const listSyncs = useCallback(
+    (): Promise<Outcome<SyncView[]>> =>
+      call(() => transportRef.current.listSyncs(), "Backend unreachable. Nothing was saved."),
+    [call],
+  );
   /**
    * The task Extensions the Settings page still shows: only those that are not a Feature, such as one the build no
    * longer ships but that stored rows still name (ADR 0046). The others are on the Features page.
    */
-  const listOrphanSyncs = useCallback(async (): Promise<SyncListOutcome> => {
+  const listOrphanSyncs = useCallback(async (): Promise<Outcome<SyncView[]>> => {
     const all = await listSyncs();
     if (!all.ok) return all;
     const features = await transportRef.current
@@ -1604,23 +1563,9 @@ export function App() {
     };
   }, [listSyncs]);
   const modeCall = useCallback(
-    async (work: () => Promise<ModeCatalog>): Promise<ModesOutcome> => {
-      try {
-        return { ok: true, value: await work() };
-      } catch (error) {
-        if (error instanceof Unreachable) {
-          setBackend({ kind: "unreachable" });
-          return {
-            ok: false,
-            problem: "Backend unreachable. Nothing was saved.",
-          };
-        }
-        if (error instanceof BackendRejected)
-          return { ok: false, problem: error.message, code: error.code };
-        throw error;
-      }
-    },
-    [],
+    (work: () => Promise<ModeCatalog>): Promise<Outcome<ModeCatalog>> =>
+      call(work, "Backend unreachable. Nothing was saved."),
+    [call],
   );
   const modeActions = useMemo<ModeActions>(
     () => ({
@@ -1941,97 +1886,43 @@ export function App() {
   }
 
   async function findFacts(request: string): Promise<Outcome<ErasableFact[]>> {
-    try {
-      return { ok: true, value: await transportRef.current.findFacts(request) };
-    } catch (error) {
-      if (error instanceof Unreachable) {
-        setBackend({ kind: "unreachable" });
-        return {
-          ok: false,
-          problem: "Backend unreachable. Nothing was searched.",
-        };
-      }
-      if (error instanceof BackendRejected)
-        return {
-          ok: false,
-          problem: `The backend did not search: ${error.message}`,
-        };
-      throw error;
-    }
+    return call(
+      () => transportRef.current.findFacts(request),
+      "Backend unreachable. Nothing was searched.",
+      (e) => `The backend did not search: ${e.message}`,
+    );
   }
 
   async function eraseFacts(factIds: string[]): Promise<Outcome<string[]>> {
-    try {
-      const erased = await transportRef.current.eraseFacts(factIds);
-      // The Session on screen may show an erased Fact among those its replies recalled.
-      void pollOnce();
-      return { ok: true, value: erased };
-    } catch (error) {
-      if (error instanceof Unreachable) {
-        setBackend({ kind: "unreachable" });
-        return {
-          ok: false,
-          problem: "Backend unreachable. Find again to see what is left.",
-        };
-      }
-      if (error instanceof BackendRejected)
-        return {
-          ok: false,
-          problem: `The backend did not erase: ${error.message}`,
-        };
-      throw error;
-    }
+    const outcome = await call(
+      () => transportRef.current.eraseFacts(factIds),
+      "Backend unreachable. Find again to see what is left.",
+      (e) => `The backend did not erase: ${e.message}`,
+    );
+    // The Session on screen may show an erased Fact among those its replies recalled.
+    if (outcome.ok) void pollOnce();
+    return outcome;
   }
 
   /** A call of the People view, its failure in words. Unreachable marks the backend so for the whole client. */
-  async function relationCall<T>(
-    work: () => Promise<T>,
-    refreshSession = false,
-  ): Promise<Outcome<T>> {
-    try {
-      const value = await work();
-      // An erased Fact may be among those the replies of the Session on screen recalled.
-      if (refreshSession) void pollOnce();
-      return { ok: true, value };
-    } catch (error) {
-      if (error instanceof Unreachable) {
-        setBackend({ kind: "unreachable" });
-        return {
-          ok: false,
-          problem:
-            "Backend unreachable. Nothing was changed that the list does not show.",
-        };
-      }
-      if (error instanceof BackendRejected)
-        return {
-          ok: false,
-          problem: relationProblem(error.code, error.message),
-        };
-      throw error;
-    }
+  async function relationCall<T>(work: () => Promise<T>, refreshSession = false): Promise<Outcome<T>> {
+    const outcome = await call(
+      work,
+      "Backend unreachable. Nothing was changed that the list does not show.",
+      (e) => relationProblem(e.code, e.message),
+    );
+    // An erased Fact may be among those the replies of the Session on screen recalled.
+    if (outcome.ok && refreshSession) void pollOnce();
+    return outcome;
   }
 
   /** A call of the Tasks view, its failure in words. Unreachable marks the backend so for the whole client. */
   async function taskCall<T>(work: () => Promise<T>): Promise<Outcome<T>> {
-    try {
-      return { ok: true, value: await work() };
-    } catch (error) {
-      if (error instanceof Unreachable) {
-        setBackend({ kind: "unreachable" });
-        return {
-          ok: false,
-          problem:
-            "Backend unreachable. Nothing was changed that the list does not show.",
-        };
-      }
-      if (error instanceof BackendRejected) {
-        return {
-          ok: false,
-          problem: taskProblem(error.code, error.message, extensionNames),
-        };
-      }
-      throw error;
-    }
+    return call(
+      work,
+      "Backend unreachable. Nothing was changed that the list does not show.",
+      (e) => taskProblem(e.code, e.message, extensionNames),
+    );
   }
 
   /**
@@ -2131,18 +2022,13 @@ export function App() {
 
   /** A change in the Calendar tab (ADR 0076). The Agenda and the list of Calendars are read again after it. */
   async function calendarCall<T>(work: () => Promise<T>): Promise<Outcome<T>> {
-    try {
-      const value = await work();
-      refreshCalendar().catch(() => undefined);
-      return { ok: true, value };
-    } catch (error) {
-      if (error instanceof Unreachable) {
-        setBackend({ kind: "unreachable" });
-        return { ok: false, problem: "Backend unreachable. Nothing was changed." };
-      }
-      if (error instanceof BackendRejected) return { ok: false, problem: calendarProblem(error.code, error.message) };
-      throw error;
-    }
+    const outcome = await call(
+      work,
+      "Backend unreachable. Nothing was changed.",
+      (e) => calendarProblem(e.code, e.message),
+    );
+    if (outcome.ok) refreshCalendar().catch(() => undefined);
+    return outcome;
   }
 
   async function refreshModes() {
