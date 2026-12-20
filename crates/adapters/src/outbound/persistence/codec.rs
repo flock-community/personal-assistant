@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use pa_domain::model::{FactId, MessageId, ProjectId, RelationId, SubtaskId, TaskId, ThreadId};
 use rusqlite::ToSql;
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSqlOutput, ValueRef};
+use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef};
 use uuid::Uuid;
 
 /// Instants are stored as epoch microseconds in an INTEGER column.
@@ -26,8 +26,8 @@ pub(super) fn decode_embedding(bytes: &[u8]) -> Vec<f32> {
 pub(super) struct Id(pub Uuid);
 
 impl ToSql for Id {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.0.to_string()))
+    fn to_sql(&self, a: Assign<'_>) -> rusqlite::Result<()> {
+        a.assign_transient_text(self.0.to_string())
     }
 }
 
