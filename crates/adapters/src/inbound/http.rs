@@ -1556,11 +1556,12 @@ fn vault_act_outcome(outcome: MailActOutcome) -> JsonResponse {
 }
 
 fn mail_act_outcome(outcome: MailActOutcome) -> JsonResponse {
+    use pa_contract::model::mail_act_status::MailActStatus;
     match outcome {
-        MailActOutcome::Done(request) => ok(dto::mail_act("DONE", &request)),
-        MailActOutcome::ApprovalNeeded(request) => ok(dto::mail_act("APPROVAL_NEEDED", &request)),
-        MailActOutcome::Denied(request) => ok(dto::mail_act("DENIED", &request)),
-        MailActOutcome::TextStays(request) => ok(dto::mail_act("STAYS", &request)),
+        MailActOutcome::Done(request) => ok(dto::mail_act(MailActStatus::DONE, &request)),
+        MailActOutcome::ApprovalNeeded(request) => ok(dto::mail_act(MailActStatus::APPROVALNEEDED, &request)),
+        MailActOutcome::Denied(request) => ok(dto::mail_act(MailActStatus::DENIED, &request)),
+        MailActOutcome::TextStays(request) => ok(dto::mail_act(MailActStatus::STAYS, &request)),
         MailActOutcome::NotOffered => problem(
             StatusCode::BAD_REQUEST,
             "approval-choice-not-offered",
