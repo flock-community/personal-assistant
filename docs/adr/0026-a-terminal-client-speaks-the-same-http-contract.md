@@ -74,3 +74,23 @@ null as left out in a batch and a harness save, so the terminal client sends the
 The contract now declares `type Message = AssistantMessage | UserMessage`. A user Message lacks the fields a reply
 requires, so serde reads each Message as its own variant, and the terminal client reads `Message` through the
 generated type. Its `Session` stays hand-written, as it also reads a `SessionSummary`.
+
+## Amendment: the routes and the terminal client go through the generated endpoints (2026-12-21)
+
+Since Wirespec 0.24.3 the generated endpoint functions (`to_raw_request`, `from_raw_request`, `to_raw_response`,
+`from_raw_response`) encode path segments, leave an absent query parameter out, read and write headers of a refined
+type and keep the body of a status the contract does not declare. Both Rust sides now go through them, with one
+`Serialization`, `pa_contract::Wire`:
+
+- Every backend route but the ReplyStream reads its request as the endpoint's generated `Request` and answers its
+  generated `Response` (`crates/adapters/src/inbound/http/wire.rs`). The contract declares every status the backend
+  answers; a Problem at a status it does not declare is still answered, and logged as an error.
+- The terminal client builds each request with `to_raw_request` and reads the answer with `from_raw_response`. It no
+  longer writes a wire type of its own.
+- A Bytes body declares its `Content-Type` as a header, as the content type is up to the transport: Wirespec
+  describes the shape and the status. `Wire` passes a Bytes body through as it is and reads every other body as JSON.
+- The web client uploads attachments and speech with the generated client.
+
+The generated `Handler` and `Call` traits are not used, as their futures are not Send, and the ReplyStream stays a
+hand-written WebSocket, as a channel has no path. `docs/research/wirespec-rust-mismatches-2026-11.md` lists what stays
+hand-written and why.

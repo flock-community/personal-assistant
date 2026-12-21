@@ -8,7 +8,8 @@ at the end of each section points into this repository and is not part of the is
 Wirespec version: 0.23.12, Rust emitter with serde (`compile -l Rust -e RustSerde --shared`). The TypeScript emitter of
 the same version was used for comparison. 0.24.0, which this repository uses since, generates the same Rust and
 TypeScript for this contract, so every issue below stands upstream. Issue 1 is worked around here by variant order;
-its reproduction needs the original `UserMessage | AssistantMessage` order.
+its reproduction needs the original `UserMessage | AssistantMessage` order. 0.24.3, which this repository uses since
+2026-12, fixes issues 6, 7, 12 and 13 in the Rust emitter; their tests now pin the fix. The other issues stand.
 
 How we tested: we captured the real HTTP traffic of a backend whose wire the contract describes, 441 request and
 response exchanges from its test suite, covering 84 of its 86 endpoints (the other two, a bytes upload and download,
@@ -245,7 +246,7 @@ Option<Vec<u8>> }`, or keep the `RawResponse` inside the error.
 Reproducing test: pass a `RawResponse` with status 403 and a JSON body to `GetNote::from_raw_response`; the result is
 `Err(UnexpectedStatus(403))`.
 
-Our references: `issue_6_a_status_the_contract_does_not_declare_loses_its_body` in
+Our references: `issue_6_a_status_the_contract_does_not_declare_keeps_its_body` in
 `crates/contract/tests/wirespec_endpoints.rs`.
 
 ## 7. Header and query parameters cannot be written or read for refined and enum types
@@ -280,7 +281,7 @@ parameters. For array parameters, emit the split and join in the endpoint code.
 Reproducing test: a serializer that can only downcast to `String` is the most a generic implementation can do; build
 the raw request for `PostNote` with it, and the `Note-Id` header has no value.
 
-Our references: `issue_7_a_header_of_a_refined_type_cannot_be_written_generically` in
+Our references: `issue_7_a_header_of_a_refined_type_is_written_and_read` in
 `crates/contract/tests/wirespec_endpoints.rs`.
 
 ## 8. The async traits return futures that are not Send
@@ -394,7 +395,7 @@ with a `Bytes` body a content type (a field on the request, or a `Content-Type` 
 Reproducing test: build the raw request for `UploadFile` with a serde_json `BodySerializer`; its body is
 `[137,80,78,71]` and its only header is `File-Name`.
 
-Our references: `issue_11_a_bytes_body_is_serialized_as_json_and_goes_out_without_a_content_type` in
+Our references: `issue_11_a_bytes_body_goes_through_the_body_serializer_with_the_content_type_its_header_declares` in
 `crates/contract/tests/wirespec_endpoints.rs`.
 
 ## 12. Path segments are not percent-encoded
@@ -426,7 +427,7 @@ that `RawRequest.path` holds decoded segments that the transport must encode.
 
 Reproducing test: build the raw request for `GetMail` with id `a/b c?d`; the second segment is `a/b c?d`.
 
-Our references: `issue_12_a_path_segment_is_not_percent_encoded` in `crates/contract/tests/wirespec_endpoints.rs`.
+Our references: `issue_12_a_path_segment_is_percent_encoded` in `crates/contract/tests/wirespec_endpoints.rs`.
 
 ## 13. An absent optional query parameter is sent as a key with an empty list
 
@@ -458,7 +459,7 @@ Suggested emitter fix: insert a query key only when the parameter has a value.
 
 Reproducing test: build the raw request for `GetCalendar` with `None, None`; `queries` has two keys with empty lists.
 
-Our references: `issue_13_an_absent_query_parameter_is_a_key_with_an_empty_list` in
+Our references: `issue_13_an_absent_query_parameter_is_left_out` in
 `crates/contract/tests/wirespec_endpoints.rs`.
 
 ---
@@ -479,10 +480,28 @@ Fixed in PR #252:
 
 ## Not for upstream: left on purpose
 
-- `TranscriptionView.install` leaves an absent field out, where every other view sends null. It is valid against the
-  contract and both clients read either.
-- The `GetAttachment` response headers (`Content-Type`, `Content-Disposition`, `Content-Range`) and the 403 that
-  `TrustedOrigins` answers on every route are not in the contract.
+Since 0.24.3, issues 6, 7, 12 and 13 are fixed in the Rust emitter, and the backend and the terminal client go through
+the generated endpoint functions (ADR 0026, amendment of 2026-12-21). The TypeScript emitter is unchanged: it still
+does not percent-encode a path segment (issue 12), so the web client encodes each one itself.
+
+- Every route but the ReplyStream reads the generated `Request` of its endpoint and answers its generated `Response`,
+  through `crates/adapters/src/inbound/http/wire.rs`. The contract now declares the 409 of SummarizeMail, CheckMail
+  and ReviseMailDraft and the 400 of CloseMailRunRow, SwitchFeature and RemoveFeatureSecret, which the backend
+  answered. A Problem at a status the contract does not declare is still answered, and logged as an error.
+- The Bytes endpoints declare `Content-Type` as a header: the request header of UploadAttachment, PostVoiceNote and
+  PostTranscription, and the response header of GetAttachment and GetFeatureMedia, with `Content-Disposition` and
+  `Content-Range` on GetAttachment. The content type is up to the transport, so it is a header, not part of the body
+  type. The security and caching headers of those responses, and the 403 that `TrustedOrigins` answers on every
+  route, are the transport's and are not in the contract.
+- `pa_contract::Wire` is the one Serialization of both Rust sides. It tells a Bytes body from JSON by its TypeId
+  (issue 11) and answers a JSON body that is not its type with the path of the value, which the backend answers as
+  an invalid-fields Problem.
+- The wire changed in four places, each pinned by the tests:
+  - `TranscriptionView.install` sends an absent field as null, as every other view does (issue 2).
+  - A 416 from GetAttachment carries `Content-Range` alone, no `Content-Type` or `Content-Disposition`.
+  - An upload without `Attachment-Name` is answered 400 invalid-fields `Attachment-Name`, where it was stored with an
+    empty name.
+  - GetCalendar reads the first of a repeated query parameter, where it answered 400.
 - The backend reads its JSON request bodies through the generated types: names, done and archived flags, a Task's
   Project, base, draft and change, a Project draft, a Vault choice, a mail draft and its revision, the erase requests,
   a Feature's action, switch, settings and secret, the Mode catalog, the Harness Settings, the Sync settings and
@@ -512,10 +531,15 @@ Fixed in PR #252:
   out an approval it cannot read, as it shows no Approval card.
 - These stay hand-written:
   - the WebSocket of the ReplyStream on both sides, as a channel has no path (issue 9);
-  - the query parameters of GetCalendar and ListMail, which are not models (issues 7 and 13);
+  - the bridge from the router to the generated endpoint functions on the backend, and the HTTP transport of both
+    clients, as the generated `Handler` and `Call` traits return futures that are not Send (issue 8);
+  - the web client's percent-encoding of path segments (issue 12, TypeScript), and
+    `client/scripts/patch-generated.mjs`, as the TypeScript output still imports types as values and does not pass
+    a strict tsconfig;
+  - the Attachment-Name header and the filename of `Content-Disposition`, which are percent-encoded text;
+  - the control routes of the desktop app (`/desktop/*`), which are not the assistant's API;
   - the outbound adapters' types, which are the wire of other services (Whisper, the model server, Gmail, the
     Extensions), and the stored rows in `persistence`.
-- Adopting the generated endpoints and clients waits on issues 6, 7, 8, 9, 11, 12 and 13.
 
 Refreshing the captured samples: `make wire-samples` runs the `http_api` suite with `PA_WIRE_CAPTURE` set and
 rewrites `crates/adapters/tests/fixtures/wire/samples.json` with `scripts/wire-samples.py`. A run changes only the
