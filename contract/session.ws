@@ -1,4 +1,7 @@
 /* Foundation: the session contract between client and backend (ADR 0009, ADR 0011).
+   Transport: every route can answer 403 to a request from a page of another origin (TrustedOrigins). It belongs to the
+   transport, so no endpoint declares it; a generated client keeps the body of a status its endpoint does not declare
+   (Wirespec 0.24.3).
    RFC 3339 with offset. A UserMessage.authoredAt is capture time on the device (ADR 0011), not arrival time; the assistant writes against it. */
 type Instant = String
 

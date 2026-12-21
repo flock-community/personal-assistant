@@ -499,8 +499,10 @@ does not percent-encode a path segment (issue 12), so the web client encodes eac
 - The Bytes endpoints declare `Content-Type` as a header: the request header of UploadAttachment, PostVoiceNote and
   PostTranscription, and the response header of GetAttachment and GetFeatureMedia, with `Content-Disposition` and
   `Content-Range` on GetAttachment. The content type is up to the transport, so it is a header, not part of the body
-  type. The security and caching headers of those responses, and the 403 that `TrustedOrigins` answers on every
-  route, are the transport's and are not in the contract.
+  type. The security and caching headers of those responses are the transport's and are not in the contract.
+- The 403 that `TrustedOrigins` answers on every route, to a request from a page of another origin, is transport-level
+  and is not declared per endpoint; the header comment of `contract/session.ws` says so. Since 0.24.3 a generated
+  client keeps the body of a status its endpoint does not declare (issue 6), so it still reads that Problem.
 - `pa_contract::Wire` is the one Serialization of both Rust sides. It tells a Bytes body from JSON by its TypeId
   (issue 11) and answers a JSON body that is not its type with the path of the value, which the backend answers as
   an invalid-fields Problem.
