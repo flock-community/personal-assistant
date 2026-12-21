@@ -1443,6 +1443,9 @@ type SyncView {
   projects: SyncProject[]
 }
 
+/* 1 to 1440 minutes between Syncs; the backend enforces both bounds. */
+type SyncInterval = Integer(1, 1440)
+
 /* keepAll true keeps every project and ignores projectIds. keepAll false with no projectIds, or with them left out,
    keeps none. intervalMinutes is 1 to 1440. unkept answers what happens to the Tasks of a project that has a local
    Project and is no longer kept: keep leaves them as Tasks that are not linked, remove deletes them with the local
@@ -1450,7 +1453,7 @@ type SyncView {
 type SyncSettings {
   keepAll: Boolean,
   projectIds: String[]?,
-  intervalMinutes: Integer,
+  intervalMinutes: SyncInterval,
   unkept: String?
 }
 
@@ -2301,10 +2304,13 @@ type TaskProject {
   projectId: String?
 }
 
+/* 0-based index; a value past the end moves the item last. The backend enforces the lower bound. */
+type Ordinal = Integer(0, _)
+
 /* The place to move to in the order, 0 first. A position past the end moves it last. A negative one is 400 with code
    invalid-fields and description position. */
 type Position {
-  position: Integer
+  position: Ordinal
 }
 
 endpoint ListProjects GET /projects -> {

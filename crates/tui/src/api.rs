@@ -29,6 +29,8 @@ use pa_contract::wirespec::{RawRequest, RawResponse, WirespecError};
 
 use pa_contract::model::approval_request::ApprovalRequest;
 use pa_contract::model::assistant_name::AssistantName;
+#[cfg(test)]
+pub use pa_contract::model::assistant_role::AssistantRole;
 pub use pa_contract::model::audit_page::AuditPage;
 pub use pa_contract::model::calendar::Calendar;
 pub use pa_contract::model::calendar_event::CalendarEvent;
@@ -49,10 +51,6 @@ use pa_contract::model::problem::Problem;
 pub use pa_contract::model::reply_event::ReplyEvent;
 pub use pa_contract::model::reply_event_kind::ReplyEventKind;
 pub use pa_contract::model::reply_stats::ReplyStats;
-#[cfg(test)]
-pub use pa_contract::model::assistant_role::AssistantRole;
-#[cfg(test)]
-pub use pa_contract::model::user_role::UserRole;
 pub use pa_contract::model::send_messages::SendMessages;
 pub use pa_contract::model::send_messages_receipt::SendMessagesReceipt as Receipt;
 pub use pa_contract::model::session::Session;
@@ -60,6 +58,8 @@ pub use pa_contract::model::session_summary::SessionSummary;
 #[cfg(test)]
 pub use pa_contract::model::user_message::UserMessage;
 pub use pa_contract::model::user_message_input::UserMessageInput;
+#[cfg(test)]
+pub use pa_contract::model::user_role::UserRole;
 #[cfg(test)]
 pub use pa_contract::model::{
     assistant_message::AssistantMessage, instant::Instant, recalled_fact::RecalledFact,
