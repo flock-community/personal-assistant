@@ -118,7 +118,7 @@ pub mod ListModels {
                 return Ok(Response::Response503(Response503::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             _ => {
-                return Err(WirespecError::UnexpectedStatus(response.status_code));
+                return Err(WirespecError::UnexpectedStatus(response));
             }
         }
     }

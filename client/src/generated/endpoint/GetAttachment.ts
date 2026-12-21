@@ -32,28 +32,35 @@ export namespace GetAttachment {
   export type ResponseBytes = Response200 | Response206
   export type ResponseProblem = Response404
   export type ResponseUnit = Response416
-  export type Response200Headers = {}
+  export type Response200Headers = {
+    "contentType": string,
+    "contentDisposition": string,
+  }
   export type Response200 = {
     "status": 200,
     "headers": Response200Headers,
     "body": Uint8Array,
   }
-  export type Response200Params = {"body": Uint8Array}
+  export type Response200Params = {"contentType": string, "contentDisposition": string, "body": Uint8Array}
   export const response200 = (params: Response200Params): Response200 => ({
     status: 200,
-    headers: {},
+    headers: {"contentType": params["contentType"], "contentDisposition": params["contentDisposition"]},
     body: params.body,
   })
-  export type Response206Headers = {}
+  export type Response206Headers = {
+    "contentType": string,
+    "contentDisposition": string,
+    "contentRange": string,
+  }
   export type Response206 = {
     "status": 206,
     "headers": Response206Headers,
     "body": Uint8Array,
   }
-  export type Response206Params = {"body": Uint8Array}
+  export type Response206Params = {"contentType": string, "contentDisposition": string, "contentRange": string, "body": Uint8Array}
   export const response206 = (params: Response206Params): Response206 => ({
     status: 206,
-    headers: {},
+    headers: {"contentType": params["contentType"], "contentDisposition": params["contentDisposition"], "contentRange": params["contentRange"]},
     body: params.body,
   })
   export type Response404Headers = {}
@@ -68,16 +75,18 @@ export namespace GetAttachment {
     headers: {},
     body: params.body,
   })
-  export type Response416Headers = {}
+  export type Response416Headers = {
+    "contentRange": string,
+  }
   export type Response416 = {
     "status": 416,
     "headers": Response416Headers,
     "body": void,
   }
-  export type Response416Params = {}
-  export const response416 = (): Response416 => ({
+  export type Response416Params = {"contentRange": string}
+  export const response416 = (params: Response416Params): Response416 => ({
     status: 416,
-    headers: {},
+    headers: {"contentRange": params["contentRange"]},
     body: undefined,
   })
   export interface Handler extends Wirespec.Handler {
@@ -96,11 +105,11 @@ export namespace GetAttachment {
     switch (response.status) {
       case 200: {
         const r = response as Response200;
-        return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "Uint8Array") };
+        return { statusCode: r.status, headers: { 'Content-Type': serialization.serializeParam(r.headers.contentType, "string"), 'Content-Disposition': serialization.serializeParam(r.headers.contentDisposition, "string") }, body: serialization.serializeBody(r.body, "Uint8Array") };
       }
       case 206: {
         const r = response as Response206;
-        return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "Uint8Array") };
+        return { statusCode: r.status, headers: { 'Content-Type': serialization.serializeParam(r.headers.contentType, "string"), 'Content-Disposition': serialization.serializeParam(r.headers.contentDisposition, "string"), 'Content-Range': serialization.serializeParam(r.headers.contentRange, "string") }, body: serialization.serializeBody(r.body, "Uint8Array") };
       }
       case 404: {
         const r = response as Response404;
@@ -108,7 +117,7 @@ export namespace GetAttachment {
       }
       case 416: {
         const r = response as Response416;
-        return { statusCode: r.status, headers: {}, body: undefined };
+        return { statusCode: r.status, headers: { 'Content-Range': serialization.serializeParam(r.headers.contentRange, "string") }, body: undefined };
       }
       default: {
         throw new Error('Cannot match response with status:');
@@ -118,16 +127,16 @@ export namespace GetAttachment {
   export function fromRawResponse(serialization: Wirespec.Deserializer, response: Wirespec.RawResponse): Response<unknown> {
     switch (response.statusCode) {
       case 200:
-        return response200({"body": response.body != null ? serialization.deserializeBody(response.body, "Uint8Array") : (() => { throw new Error('body is null') })()});
+        return response200({"contentType": Object.entries(response.headers).find(([k]) => k.toLowerCase() === 'Content-Type'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(response.headers).find(([k]) => k.toLowerCase() === 'Content-Type'.toLowerCase())?.[1]!, "string") : (() => { throw new Error('Param Content-Type cannot be null') })(), "contentDisposition": Object.entries(response.headers).find(([k]) => k.toLowerCase() === 'Content-Disposition'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(response.headers).find(([k]) => k.toLowerCase() === 'Content-Disposition'.toLowerCase())?.[1]!, "string") : (() => { throw new Error('Param Content-Disposition cannot be null') })(), "body": response.body != null ? serialization.deserializeBody(response.body, "Uint8Array") : (() => { throw new Error('body is null') })()});
         break;
       case 206:
-        return response206({"body": response.body != null ? serialization.deserializeBody(response.body, "Uint8Array") : (() => { throw new Error('body is null') })()});
+        return response206({"contentType": Object.entries(response.headers).find(([k]) => k.toLowerCase() === 'Content-Type'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(response.headers).find(([k]) => k.toLowerCase() === 'Content-Type'.toLowerCase())?.[1]!, "string") : (() => { throw new Error('Param Content-Type cannot be null') })(), "contentDisposition": Object.entries(response.headers).find(([k]) => k.toLowerCase() === 'Content-Disposition'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(response.headers).find(([k]) => k.toLowerCase() === 'Content-Disposition'.toLowerCase())?.[1]!, "string") : (() => { throw new Error('Param Content-Disposition cannot be null') })(), "contentRange": Object.entries(response.headers).find(([k]) => k.toLowerCase() === 'Content-Range'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(response.headers).find(([k]) => k.toLowerCase() === 'Content-Range'.toLowerCase())?.[1]!, "string") : (() => { throw new Error('Param Content-Range cannot be null') })(), "body": response.body != null ? serialization.deserializeBody(response.body, "Uint8Array") : (() => { throw new Error('body is null') })()});
         break;
       case 404:
         return response404({"body": response.body != null ? serialization.deserializeBody(response.body, "Problem") : (() => { throw new Error('body is null') })()});
         break;
       case 416:
-        return response416();
+        return response416({"contentRange": Object.entries(response.headers).find(([k]) => k.toLowerCase() === 'Content-Range'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(response.headers).find(([k]) => k.toLowerCase() === 'Content-Range'.toLowerCase())?.[1]!, "string") : (() => { throw new Error('Param Content-Range cannot be null') })()});
         break;
       default:
         throw new Error('Cannot match response with status:');

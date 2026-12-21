@@ -27,10 +27,10 @@ export namespace ReviseMailDraft {
   })
   export type Response<T = unknown> = Response2XX | Response4XX | Response5XX | ResponseDraftRevision | ResponseProblem
   export type Response2XX<T = unknown> = Response200
-  export type Response4XX<T = unknown> = Response400 | Response404 | Response422 | Response424
+  export type Response4XX<T = unknown> = Response400 | Response404 | Response409 | Response422 | Response424
   export type Response5XX<T = unknown> = Response503
   export type ResponseDraftRevision = Response200
-  export type ResponseProblem = Response400 | Response404 | Response422 | Response424 | Response503
+  export type ResponseProblem = Response400 | Response404 | Response409 | Response422 | Response424 | Response503
   export type Response200Headers = {}
   export type Response200 = {
     "status": 200,
@@ -64,6 +64,18 @@ export namespace ReviseMailDraft {
   export type Response404Params = {"body": Problem}
   export const response404 = (params: Response404Params): Response404 => ({
     status: 404,
+    headers: {},
+    body: params.body,
+  })
+  export type Response409Headers = {}
+  export type Response409 = {
+    "status": 409,
+    "headers": Response409Headers,
+    "body": Problem,
+  }
+  export type Response409Params = {"body": Problem}
+  export const response409 = (params: Response409Params): Response409 => ({
+    status: 409,
     headers: {},
     body: params.body,
   })
@@ -129,6 +141,10 @@ export namespace ReviseMailDraft {
         const r = response as Response404;
         return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "Problem") };
       }
+      case 409: {
+        const r = response as Response409;
+        return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "Problem") };
+      }
       case 422: {
         const r = response as Response422;
         return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "Problem") };
@@ -156,6 +172,9 @@ export namespace ReviseMailDraft {
         break;
       case 404:
         return response404({"body": response.body != null ? serialization.deserializeBody(response.body, "Problem") : (() => { throw new Error('body is null') })()});
+        break;
+      case 409:
+        return response409({"body": response.body != null ? serialization.deserializeBody(response.body, "Problem") : (() => { throw new Error('body is null') })()});
         break;
       case 422:
         return response422({"body": response.body != null ? serialization.deserializeBody(response.body, "Problem") : (() => { throw new Error('body is null') })()});

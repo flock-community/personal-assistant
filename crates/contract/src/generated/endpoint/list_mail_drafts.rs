@@ -68,10 +68,10 @@ pub mod ListMailDrafts {
         async fn list_mail_drafts(&self, after: Option<String>) -> std::result::Result<Response, WirespecError>;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
-        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("mail"), String::from("drafts")], queries: std::collections::HashMap::from([(String::from("after"), request.queries.after.as_ref().map(|it| serialization.serialize_param(it, std::any::TypeId::of::<String>())).unwrap_or(Vec::<String>::new()))]), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };
+        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("mail"), String::from("drafts")], queries: parameters(std::collections::HashMap::from([(String::from("after"), request.queries.after.as_ref().map(|it| write_param(it, serialization)))])), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };
     }
     pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> std::result::Result<Request, WirespecError> {
-        return Ok(Request::new(request.queries.get("after").as_ref().map(|it| serialization.deserialize_param(it, std::any::TypeId::of::<String>())).transpose()?));
+        return Ok(Request::new(present(request.queries.get("after")).as_ref().map(|it| read_param(it, serialization, String::from("after"))).transpose()?));
     }
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {
@@ -86,7 +86,7 @@ pub mod ListMailDrafts {
                 return Ok(Response::Response200(Response200::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<MailList>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             _ => {
-                return Err(WirespecError::UnexpectedStatus(response.status_code));
+                return Err(WirespecError::UnexpectedStatus(response));
             }
         }
     }
