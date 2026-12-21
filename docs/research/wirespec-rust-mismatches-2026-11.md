@@ -560,5 +560,6 @@ does not percent-encode a path segment (issue 12), so the web client encodes eac
     Extensions), and the stored rows in `persistence`.
 
 Refreshing the captured samples: `make wire-samples` runs the `http_api` suite with `PA_WIRE_CAPTURE` set and
-rewrites `crates/adapters/tests/fixtures/wire/samples.json` with `scripts/wire-samples.py`. A run changes only the
-generated ids and times in the samples.
+rewrites `crates/adapters/tests/fixtures/wire/samples.json` with `scripts/wire-samples.py`. The script picks among
+equal samples with their UUIDs, short ids and times masked, and numbers the UUIDs and short ids it writes, so a run
+writes the same file as the one before unless the wire changed.

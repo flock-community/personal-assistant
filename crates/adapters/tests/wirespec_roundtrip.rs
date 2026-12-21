@@ -225,8 +225,8 @@ fn every_captured_request_reads_into_the_generated_type_and_writes_back_without_
         ("MailRunApplyRequest", clean),
         ("MailRunCloseRequest", clean),
         ("MailRunInformRequest", clean),
-        // The suite sends the catalog back as it read it; SaveModes does not read builtIn.
-        ("ModeCatalogInput", &["Lost .modes[].builtIn"]),
+        // The suite sends the catalog back as it read it; SaveModes does not read builtIn or promptLimit.
+        ("ModeCatalogInput", &["Lost .modes[].builtIn", "Lost .promptLimit"]),
         ("ModelChoice", clean),
         ("OpenSessionRequest", clean),
         ("Position", clean),
