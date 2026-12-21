@@ -8,8 +8,8 @@ use pa_adapters::outbound::model::{Engine, ModelServer};
 use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
 use pa_application::settings::{
-    AttachmentSettings, ContextParts, MailAssistSettings, MailInboxRunSettings, RecallSettings,
-    RoundSettings, Settings, check_hours,
+    ApprovalSettings, AttachmentSettings, ContextParts, MailAssistSettings, MailInboxRunSettings,
+    RecallSettings, RoundSettings, Settings, check_hours,
 };
 use pa_application::transcription::TranscriptionSettings;
 use pa_domain::context::{Budget, OnboardingLength, Place, assistant_name};
@@ -35,6 +35,7 @@ pub struct Config {
     pub connectors: ConnectorsConfig,
     pub vault: VaultConfig,
     pub attachments: AttachmentSettings,
+    pub approvals: ApprovalSettings,
     pub demo: DemoConfig,
 }
 
@@ -647,6 +648,7 @@ impl Config {
                     idle_minutes: t.idle_minutes,
                 }
             },
+            approvals: self.approvals,
         })
     }
 
@@ -711,6 +713,7 @@ impl Config {
         config.transcription.enabled = s.transcription.enabled;
         config.transcription.model = s.transcription.model.clone();
         config.transcription.idle_minutes = s.transcription.idle_minutes;
+        config.approvals = s.approvals;
         config.inference.enable_thinking = harness.enable_thinking;
         config.connectors.gmail.enabled = harness.connectors.gmail;
         config.connectors.web_search.enabled = harness.connectors.web_search;

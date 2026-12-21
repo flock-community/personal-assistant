@@ -767,7 +767,10 @@ impl Core {
                         ToolExchange::told(call, CALL_LIMIT)
                     } else if call.name == RENAME_TOOL {
                         self.assistant.answer(call, tainted)?
-                    } else if tainted && TaskService::writes(&call.name) {
+                    } else if tainted
+                        && TaskService::writes(&call.name)
+                        && !(self.settings().approvals.auto_mode && TaskService::creates(&call.name))
+                    {
                         match self.tasks.approval(&in_turn, &call, waiting.first().map(|a| a.id)) {
                             Ok(approval) => {
                                 holding.store(true, Ordering::Relaxed);

@@ -11,6 +11,7 @@ import type {MailInboxRunSettings} from './MailInboxRunSettings';
 import type {RoundSettings} from './RoundSettings';
 import type {AttachmentSettings} from './AttachmentSettings';
 import type {TranscriptionSettings} from './TranscriptionSettings';
+import type {ApprovalSettings} from './ApprovalSettings';
 import type {ConnectorSettings} from './ConnectorSettings';
 import {validateInferenceSettings} from './InferenceSettings'
 import {validatePlaceSettings} from './PlaceSettings'
@@ -23,6 +24,7 @@ import {validateMailInboxRunSettings} from './MailInboxRunSettings'
 import {validateRoundSettings} from './RoundSettings'
 import {validateAttachmentSettings} from './AttachmentSettings'
 import {validateTranscriptionSettings} from './TranscriptionSettings'
+import {validateApprovalSettings} from './ApprovalSettings'
 import {validateConnectorSettings} from './ConnectorSettings'
 
 export type HarnessSettings = {
@@ -37,8 +39,9 @@ export type HarnessSettings = {
   "rounds": RoundSettings | undefined,
   "attachments": AttachmentSettings | undefined,
   "transcription": TranscriptionSettings | undefined,
+  "approvals": ApprovalSettings | undefined,
   "connectors": ConnectorSettings | undefined,
 }
 export function validateHarnessSettings(obj: HarnessSettings): string[] {
-  return [...obj.inference != null ? validateInferenceSettings(obj.inference).map(e => `inference.${e}`) : [] as string[], ...obj.place != null ? validatePlaceSettings(obj.place).map(e => `place.${e}`) : [] as string[], ...obj.onboarding != null ? validateOnboardingSettings(obj.onboarding).map(e => `onboarding.${e}`) : [] as string[], ...obj.context != null ? validateContextSettings(obj.context).map(e => `context.${e}`) : [] as string[], ...obj.calendar != null ? validateCalendarSettings(obj.calendar).map(e => `calendar.${e}`) : [] as string[], ...obj.vault != null ? validateVaultSwitch(obj.vault).map(e => `vault.${e}`) : [] as string[], ...obj.mailAssist != null ? validateMailAssistSettings(obj.mailAssist).map(e => `mailAssist.${e}`) : [] as string[], ...obj.mailInboxRun != null ? validateMailInboxRunSettings(obj.mailInboxRun).map(e => `mailInboxRun.${e}`) : [] as string[], ...obj.rounds != null ? validateRoundSettings(obj.rounds).map(e => `rounds.${e}`) : [] as string[], ...obj.attachments != null ? validateAttachmentSettings(obj.attachments).map(e => `attachments.${e}`) : [] as string[], ...obj.transcription != null ? validateTranscriptionSettings(obj.transcription).map(e => `transcription.${e}`) : [] as string[], ...obj.connectors != null ? validateConnectorSettings(obj.connectors).map(e => `connectors.${e}`) : [] as string[]];
+  return [...obj.inference != null ? validateInferenceSettings(obj.inference).map(e => `inference.${e}`) : [] as string[], ...obj.place != null ? validatePlaceSettings(obj.place).map(e => `place.${e}`) : [] as string[], ...obj.onboarding != null ? validateOnboardingSettings(obj.onboarding).map(e => `onboarding.${e}`) : [] as string[], ...obj.context != null ? validateContextSettings(obj.context).map(e => `context.${e}`) : [] as string[], ...obj.calendar != null ? validateCalendarSettings(obj.calendar).map(e => `calendar.${e}`) : [] as string[], ...obj.vault != null ? validateVaultSwitch(obj.vault).map(e => `vault.${e}`) : [] as string[], ...obj.mailAssist != null ? validateMailAssistSettings(obj.mailAssist).map(e => `mailAssist.${e}`) : [] as string[], ...obj.mailInboxRun != null ? validateMailInboxRunSettings(obj.mailInboxRun).map(e => `mailInboxRun.${e}`) : [] as string[], ...obj.rounds != null ? validateRoundSettings(obj.rounds).map(e => `rounds.${e}`) : [] as string[], ...obj.attachments != null ? validateAttachmentSettings(obj.attachments).map(e => `attachments.${e}`) : [] as string[], ...obj.transcription != null ? validateTranscriptionSettings(obj.transcription).map(e => `transcription.${e}`) : [] as string[], ...obj.approvals != null ? validateApprovalSettings(obj.approvals).map(e => `approvals.${e}`) : [] as string[], ...obj.connectors != null ? validateConnectorSettings(obj.connectors).map(e => `connectors.${e}`) : [] as string[]];
 }

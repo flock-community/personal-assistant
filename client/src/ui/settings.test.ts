@@ -62,6 +62,7 @@ describe("settings", () => {
 
     expect(essentials).toEqual([
       "inference.enable_thinking",
+      "approvals.auto_mode",
       "place.location",
       "place.zone",
       "attachments.vision",

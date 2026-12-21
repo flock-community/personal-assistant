@@ -2,6 +2,7 @@
 
 Amends ADR 0065 and ADR 0020.
 Amended by ADR 0085: a new Message leaves the group open.
+Amended by ADR 0086: in auto mode, `create_project` and `create_task` ask no Approval.
 
 ## Context
 

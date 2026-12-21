@@ -180,6 +180,13 @@ impl Default for RoundSettings {
     }
 }
 
+/// Auto mode (ADR 0086): a Project or Task the model creates in a turn with Connector content asks no Approval.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ApprovalSettings {
+    pub auto_mode: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub budget: Budget,
@@ -203,6 +210,7 @@ pub struct Settings {
     pub attachments: AttachmentSettings,
     /// Whether and how the backend transcribes a voice note (ADR 0068).
     pub transcription: TranscriptionSettings,
+    pub approvals: ApprovalSettings,
 }
 
 impl Default for Settings {
@@ -273,6 +281,7 @@ impl Default for Settings {
                 document_tokens: 4_000,
             },
             transcription: TranscriptionSettings::default(),
+            approvals: ApprovalSettings::default(),
         }
     }
 }

@@ -5,7 +5,7 @@
 mod support;
 
 use pa_application::port::inbound::{Approvals, TaskCreation, Tasks};
-use pa_application::settings::Settings;
+use pa_application::settings::{ApprovalSettings, Settings};
 use pa_application::testing::{Fakes, StreamEvent, StubConnector};
 use pa_domain::connector::{ApprovalChoice, PendingApproval, ToolKind};
 use pa_domain::vault::VaultChoice;
@@ -280,4 +280,49 @@ async fn a_new_message_leaves_the_group_open_and_its_writes_are_made_once_answer
     app.replies.all_idle().await;
     assert_eq!(app.tasks.projects().await.unwrap()[0].title, "House");
     assert_eq!(app.session(&id).await.session.messages.last().unwrap().text(), "Made all three.");
+}
+
+#[tokio::test]
+async fn in_auto_mode_a_project_and_a_task_from_a_note_are_created_at_once_and_other_writes_still_ask() {
+    let fakes = Fakes::new().with_connector(StubConnector::new());
+    fakes.vault.folder(VAULT);
+    fakes.vault.put("Projects/House.md", "Paint the hall before the move.", "2026-09-23T09:00:00Z");
+    let app = App::on(
+        fakes,
+        Settings {
+            vault: Some(VaultChoice::new(VAULT, None)),
+            approvals: ApprovalSettings { auto_mode: true },
+            ..settings()
+        },
+    );
+    let TaskCreation::Created(_) = app.tasks.create_task(None, "Rent", "", None).await.unwrap() else {
+        panic!("not created")
+    };
+    app.fakes.model.call("vault_read", r#"{"path":"Projects/House.md"}"#);
+    app.fakes.model.call("create_project", r#"{"title":"House"}"#);
+    app.fakes.model.call("create_task", r#"{"title":"Paint the hall","project":"House"}"#);
+    app.fakes.model.call("delete_task", r#"{"task":"Rent"}"#);
+    app.fakes.model.reply(Ok("I asked you."));
+    app.fakes.model.reply(Ok("Done."));
+
+    let id = app.send(None, "make tasks from my House note and clean up").await;
+
+    assert_eq!(app.titles().await, ["Rent", "Paint the hall"]);
+    assert_eq!(
+        app.tasks.projects().await.unwrap().iter().map(|p| p.title.as_str()).collect::<Vec<_>>(),
+        ["House"]
+    );
+    let request = app.pending().await.pop().expect("the delete still asks");
+    assert_eq!(request.tool, "delete_task");
+
+    app.answer_pending(ApprovalChoice::Once, None).await;
+
+    assert_eq!(app.titles().await, ["Paint the hall"]);
+    let view = app.session(&id).await;
+    let last = view.session.messages.last().unwrap();
+    assert_eq!(last.text(), "Done.");
+    assert_eq!(
+        view.links[&last.id()].iter().map(|l| l.title.as_str()).collect::<Vec<_>>(),
+        ["Paint the hall"]
+    );
 }

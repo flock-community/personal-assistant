@@ -78,6 +78,7 @@ pub mod attachment_settings_generator;
 pub mod transcription_settings_generator;
 pub mod connector_switch_generator;
 pub mod connector_settings_generator;
+pub mod approval_settings_generator;
 pub mod harness_settings_generator;
 pub mod fixed_setting_generator;
 pub mod secret_status_generator;

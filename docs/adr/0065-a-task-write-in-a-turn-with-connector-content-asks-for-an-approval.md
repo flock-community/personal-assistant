@@ -3,6 +3,7 @@
 Amends ADR 0020. Supersedes the refusal of task writes in ADR 0020 (amendment) and in ADR 0048.
 Amended by ADR 0070: the task writes of one turn ask as one group, and they do not count toward the 4 calls of a turn.
 Amended by ADR 0085: a new Message leaves a request open.
+Amended by ADR 0086: in auto mode, `create_project` and `create_task` ask no Approval.
 
 ## Context
 

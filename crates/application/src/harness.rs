@@ -70,7 +70,7 @@ const fn tokens(key: &'static str, min: f64) -> Spec {
 }
 
 /// In the order of `config.example.toml`.
-pub const SPECS: [Spec; 71] = [
+pub const SPECS: [Spec; 72] = [
     switch("inference.enable_thinking", Applies::Live),
     spec("place.location", Kind::Text, 1.0, 100.0, Applies::Live),
     spec("place.zone", Kind::Zone, 0.0, 0.0, Applies::AtRestart),
@@ -140,6 +140,7 @@ pub const SPECS: [Spec; 71] = [
     switch("transcription.enabled", Applies::Live),
     spec("transcription.model", Kind::Choice, 0.0, 0.0, Applies::Live),
     spec("transcription.idle_minutes", Kind::Count, 0.0, 1_440.0, Applies::Live),
+    switch("approvals.auto_mode", Applies::Live),
     switch("connectors.gmail.enabled", Applies::AtRestart),
     switch("connectors.web_search.enabled", Applies::AtRestart),
 ];
@@ -260,6 +261,7 @@ impl Harness {
             "transcription.enabled" => Slot::Switch(&mut s.transcription.enabled),
             "transcription.model" => Slot::SpeechModel(&mut s.transcription.model),
             "transcription.idle_minutes" => Slot::Small(&mut s.transcription.idle_minutes),
+            "approvals.auto_mode" => Slot::Switch(&mut s.approvals.auto_mode),
             "connectors.gmail.enabled" => Slot::Switch(&mut self.connectors.gmail),
             "connectors.web_search.enabled" => Slot::Switch(&mut self.connectors.web_search),
             _ => return None,

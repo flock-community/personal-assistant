@@ -228,6 +228,7 @@ fn every_captured_request_reads_into_the_generated_type_and_writes_back_with_nul
         (
             "HarnessSettings",
             &[
+                "NullForAbsent .approvals",
                 "NullForAbsent .attachments",
                 "NullForAbsent .calendar",
                 "NullForAbsent .connectors",
