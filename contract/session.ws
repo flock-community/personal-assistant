@@ -74,7 +74,7 @@ type AssistantMessage {
   links: Link[]
 }
 
-/* No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011). AssistantMessage comes first: it has more required fields, and the Rust union is untagged, so it reads the first variant that fits (wirespec#803). */
+/* No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011). AssistantMessage comes first: it has more required fields, and the Rust union is untagged, so it reads the first variant that fits (wirespec#803). In any union, the variant with more required fields comes first; crates/contract/tests/message_union.rs pins this order. */
 type Message = AssistantMessage | UserMessage
 
 /* An upload a UserMessageInput names, by its id. */
