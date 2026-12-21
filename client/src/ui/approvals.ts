@@ -146,7 +146,7 @@ export function decisionSentence(decision: ApprovalDecision): string {
     case "DENIED":
       return decision.reason ? `Denied. Reason: ${decision.reason}` : "Denied.";
     case "WITHDRAWN":
-      return "Withdrawn. A new Message from you ended the request before it was answered.";
+      return "Withdrawn before it was answered.";
     case "PENDING":
       return "Waiting for an answer.";
   }
