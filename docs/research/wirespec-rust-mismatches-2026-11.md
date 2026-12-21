@@ -7,9 +7,9 @@ at the end of each section points into this repository and is not part of the is
 
 Wirespec version: 0.23.12, Rust emitter with serde (`compile -l Rust -e RustSerde --shared`). The TypeScript emitter of
 the same version was used for comparison. 0.24.0, which this repository uses since, generates the same Rust and
-TypeScript for this contract, so every issue below stands upstream. Issue 1 is worked around here by variant order;
-its reproduction needs the original `UserMessage | AssistantMessage` order. 0.24.3, which this repository uses since
-2026-12, fixes issues 6, 7, 12 and 13 in the Rust emitter; their tests now pin the fix. The other issues stand.
+TypeScript for this contract, so every issue below stands upstream. 0.24.3, which this repository uses since
+2026-12, fixes issues 6, 7, 12 and 13 in the Rust emitter; their tests now pin the fix. Issues 1 and 3 are
+handled in the contract as of 2026-12-21. The other issues stand.
 
 How we tested: we captured the real HTTP traffic of a backend whose wire the contract describes, 441 request and
 response exchanges from its test suite, covering 84 of its 86 endpoints (the other two, a bytes upload and download,
@@ -79,10 +79,13 @@ Our references: `issue_1_the_union_reads_each_message_as_its_own_variant_with_th
 of the response sweep, both in `crates/adapters/tests/wirespec_roundtrip.rs`, and
 `a_session_reads_its_reply_through_the_generated_message_union` in `crates/adapters/tests/http_api.rs`.
 
-Our stance: upstream (wirespec#803) keeps the untagged default, so we resolved it on our side by variant order: the
-contract declares `type Message = AssistantMessage | UserMessage`. A user Message lacks the `answers`, `recalled` and
-`links` a reply requires, so it falls through to `UserMessage`, and both variants read as themselves. Rust code,
-the terminal client included, reads through the generated `Message`. The tests above guard the order.
+Our stance: upstream (wirespec#803) keeps the untagged default, so we resolved it in the contract (2026-12-21) by
+giving each variant a singleton role enum. `UserMessage` has `role: UserRole` (`enum UserRole { USER }`) and
+`AssistantMessage` has `role: AssistantRole` (`enum AssistantRole { ASSISTANT }`). A payload with `"role":"ASSISTANT"`
+fails to deserialize as `UserMessage` because only `"USER"` is a valid `UserRole`, so serde falls through to
+`AssistantMessage`. Order no longer matters; `a_reply_does_not_fit_user_message_because_role_is_discriminated` in
+`crates/contract/tests/message_union.rs` pins this. Rust code, the terminal client included, reads through the
+generated `Message`.
 
 ## 2. An absent optional field is written as null, not left out
 
@@ -155,9 +158,9 @@ emitter option for unsigned integers.
 Reproducing test: read `{"name":"a","size":-1}` into `Upload`; it reads with `size == -1`.
 
 Our references: `issue_3_integer_is_a_signed_i64_so_a_negative_size_reads` in
-`crates/adapters/tests/wirespec_roundtrip.rs`. Handled here, in the mapping of `crates/adapters/src/inbound/http/dto.rs`
-and the routes: an unsigned count or size is cast to the generated i64 when it is written, and a position or interval
-that is read is converted with `try_from`, so a negative one is refused with the Problem it had before.
+`crates/adapters/tests/wirespec_roundtrip.rs`. Handled in the contract (2026-12-21): `Position.position` is declared
+as `Ordinal = Integer(0, _)` and `SyncSettings.intervalMinutes` as `SyncInterval = Integer(1, 1440)`. The backend
+calls the generated `validate()` on each and rejects an out-of-range value with the same Problem as before.
 
 ## 4. A refined type does not check its pattern when it is read
 
@@ -522,8 +525,9 @@ does not percent-encode a path segment (issue 12), so the web client encodes eac
   a Feature's action, switch, settings and secret, the Mode catalog, the Harness Settings, the Sync settings and
   token, a position, a batch of messages and the answers to an Approval and to a mail act. The contract makes
   optional what the backend reads as empty or false when it is left out, and SaveModes takes `ModeCatalogInput`, so
-  the `ModeCatalog` the clients read stays as strict as it was. The generated Integer is an i64 (issue 3): the backend refuses a negative position, and
-  an interval a u32 cannot hold, with the Problem it answered when it read them unsigned. Four of them read what the
+  the `ModeCatalog` the clients read stays as strict as it was. `Position.position` and `SyncSettings.intervalMinutes`
+  are bounded integer types in the contract (`Ordinal`, `SyncInterval`); the backend calls `validate()` on each
+  (issue 3). Four read what the
   backend read before in a way of their own:
   - SendMessages takes `UserMessageInput`, which names an upload by its `attachmentId` alone and has no role or
     interrupted. A client that sends the whole `UserMessage`, as older clients do, is read the same: serde ignores the
