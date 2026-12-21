@@ -821,6 +821,25 @@ async fn with_latest_developments_off_no_round_runs_and_the_users_own_task_still
 }
 
 #[tokio::test]
+async fn with_latest_developments_off_a_task_on_new_latest_developments_still_gets_them() {
+    let mut settings = on();
+    settings.rounds.developments = false;
+    let round = Round::with(fakes(), settings);
+    let task = round.add(new_task(Trigger::Developments, None, false)).await;
+    round.fakes.model.round_reply(brief("The offer on the flat is due."));
+    round.fakes.model.round_reply(brief("Call the notary."));
+
+    round.wake().await;
+    assert_eq!(round.rounds().len(), 1, "the task waits for a Round");
+    round.wake().await;
+    assert_eq!(round.runs().len(), 1, "the task ran on the new brief");
+    assert!(round.services.rounds.status().await.unwrap().enabled);
+
+    round.change(task.id, TaskChange { enabled: Some(false), ..change() }).await;
+    assert!(!round.services.rounds.status().await.unwrap().enabled, "switched off, no Round runs for it");
+}
+
+#[tokio::test]
 async fn the_built_in_task_is_off_until_switched_on_and_runs_now_when_asked() {
     let round = tasks_only();
     round.fakes.model.round_reply(brief("I drafted the agenda for Thursday."));

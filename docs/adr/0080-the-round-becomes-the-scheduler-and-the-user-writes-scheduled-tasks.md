@@ -131,5 +131,6 @@ row for it, and its address says it is off and offers to turn it on.
   "Scheduled tasks". The code and these ADRs keep the word.
 - Latest developments has its own switch, `rounds.developments`, on by default, apart from the Feature's switch, which
   still starts and stops every scheduled run. With it off and "One thing off the list" off, no task is active while the
-  Feature stays on for the user's own tasks. "Run now" still runs it.
+  Feature stays on for the user's own tasks. "Run now" still runs it. While a task on new Latest developments is switched on, Rounds run
+  regardless, since only a Round gives it new Latest developments.
 - Open this decision again when a run should use tools, propose an Outward Act, or reach the phone.
