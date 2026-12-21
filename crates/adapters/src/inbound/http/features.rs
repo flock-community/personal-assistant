@@ -15,11 +15,11 @@ use pa_contract::model::feature_stage::FeatureStage;
 use topcoat::Result;
 use topcoat::context::Cx;
 use topcoat::router::response::{IntoResponse, Response};
-use topcoat::router::{Body, StatusCode, route};
+use topcoat::router::{HeaderValue, StatusCode, route};
 
 use super::dto::instant;
+use super::inbound;
 use super::wire::{Answer, In, Out, problem};
-use super::{inbound, params};
 
 fn not_found<A: Answer>() -> Result<A> {
     problem(StatusCode::NOT_FOUND, "feature-not-found", None)
@@ -127,20 +127,26 @@ pub(super) async fn run_feature_action(
     )
 }
 
-/// The icon or a screenshot the build carries for a Feature.
+/// The icon or a screenshot the build carries for a Feature, with its type. It is cached for an hour and never sniffed.
 #[route(GET "/features/{id}/media/{name}")]
-pub(super) async fn get_feature_media(cx: &Cx) -> Result<Response> {
-    let name = params::name(cx).to_string();
-    let Some(media) = inbound(cx).features.media(params::id(cx), &name) else {
-        return Out(problem::<api::get_feature_media::Response>(StatusCode::NOT_FOUND, "not-found", None)?)
-            .into_response(cx);
+pub(super) async fn get_feature_media(
+    cx: &Cx,
+    In(request): In<api::get_feature_media::Request>,
+) -> Result<Response> {
+    let answer = match inbound(cx).features.media(&request.path.id, &request.path.name) {
+        Some(media) => {
+            api::get_feature_media::Response200::new(media.content_type.to_string(), media.bytes.to_vec())
+                .into()
+        }
+        None => problem(StatusCode::NOT_FOUND, "not-found", None)?,
     };
-    Ok(Response::builder()
-        .status(StatusCode::OK)
-        .header("Content-Type", media.content_type)
-        .header("Cache-Control", "max-age=3600")
-        .header("X-Content-Type-Options", "nosniff")
-        .body(Body::from(media.bytes.to_vec()))?)
+    let mut response = Out::<api::get_feature_media::Response>(answer).into_response(cx)?;
+    if response.status() == StatusCode::OK {
+        for (name, value) in [("Cache-Control", "max-age=3600"), ("X-Content-Type-Options", "nosniff")] {
+            response.headers_mut().insert(name, HeaderValue::from_static(value));
+        }
+    }
+    Ok(response)
 }
 
 /// A change's answer: the view, 404 for an unknown Feature, 409 with the FeatureProblem of a refusal, or the Problem of

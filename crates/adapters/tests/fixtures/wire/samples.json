@@ -2378,6 +2378,9 @@
      "connectors.web_search.enabled"
     ],
     "defaults": {
+     "approvals": {
+      "autoMode": false
+     },
      "attachments": {
       "documentTokens": 4000,
       "maxFileMb": 25,
@@ -2466,6 +2469,7 @@
       "zone": "Europe/Athens"
      },
      "rounds": {
+      "developments": true,
       "enabled": false,
       "idleMinutes": 5,
       "intervalMinutes": 60,
@@ -2494,6 +2498,9 @@
     "restartPending": [],
     "secrets": [],
     "settings": {
+     "approvals": {
+      "autoMode": false
+     },
      "attachments": {
       "documentTokens": 4000,
       "maxFileMb": 25,
@@ -2582,6 +2589,7 @@
       "zone": "Europe/Athens"
      },
      "rounds": {
+      "developments": true,
       "enabled": false,
       "idleMinutes": 5,
       "intervalMinutes": 60,
@@ -5256,6 +5264,9 @@
      "connectors.web_search.enabled"
     ],
     "defaults": {
+     "approvals": {
+      "autoMode": false
+     },
      "attachments": {
       "documentTokens": 4000,
       "maxFileMb": 25,
@@ -5344,6 +5355,7 @@
       "zone": "Europe/Athens"
      },
      "rounds": {
+      "developments": true,
       "enabled": false,
       "idleMinutes": 5,
       "intervalMinutes": 60,
@@ -5372,6 +5384,9 @@
     "restartPending": [],
     "secrets": [],
     "settings": {
+     "approvals": {
+      "autoMode": false
+     },
      "attachments": {
       "documentTokens": 4000,
       "maxFileMb": 25,
@@ -5460,6 +5475,7 @@
       "zone": "Europe/Athens"
      },
      "rounds": {
+      "developments": true,
       "enabled": false,
       "idleMinutes": 5,
       "intervalMinutes": 60,
@@ -5660,6 +5676,9 @@
      "connectors.web_search.enabled"
     ],
     "defaults": {
+     "approvals": {
+      "autoMode": false
+     },
      "attachments": {
       "documentTokens": 4000,
       "maxFileMb": 25,
@@ -5748,6 +5767,7 @@
       "zone": "Europe/Athens"
      },
      "rounds": {
+      "developments": true,
       "enabled": false,
       "idleMinutes": 5,
       "intervalMinutes": 60,
@@ -5779,6 +5799,9 @@
     "restartPending": [],
     "secrets": [],
     "settings": {
+     "approvals": {
+      "autoMode": false
+     },
      "attachments": {
       "documentTokens": 4000,
       "maxFileMb": 25,
@@ -5867,6 +5890,7 @@
       "zone": "Europe/Athens"
      },
      "rounds": {
+      "developments": true,
       "enabled": false,
       "idleMinutes": 5,
       "intervalMinutes": 60,

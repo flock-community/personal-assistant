@@ -16,7 +16,7 @@ Streaming shows the first words as soon as the model writes them. The reply is n
 - **Markdown while it streams.** Markup the model has opened but not closed renders as what it will be. `**bold wo` shows bold while the word is still arriving. An open code fence shows as code, and a link whose address is still arriving shows as its text. An opener with nothing after it yet (`**` at the very end) is not drawn. The stored reply renders as written.
 - **The meters**, as maat shows them, above the composer:
   - `context 34% ▰▰▰▱▱▱▱▱`: the share of the context window the reply's prompt took, in eight cells. Calm below 50%, a warning from 50%, full from 80%. The number is shown next to the colour, so the colour is never the only signal.
-  - `23 tok/s`: how fast the model writes, counted from the first token, so loading a cold model does not count against the speed.
+  - `23 tok/s`: how fast the model writes, its decode speed. Loading a cold model, processing the prompt and running a call do not count against it.
   - Both update live while a reply streams, and keep the last reply's values until the Session changes.
 
 Time to first token is logged on the server (`firstTokenMs`), not shown.
@@ -33,7 +33,7 @@ In `session.ws`: `ReplyEvent`, `ReplyEventKind`, `ReplyStats` and `channel Reply
 | `FAILED` | Empty | The reply failed before it was stored. What was streamed is void |
 | `APPROVAL_NEEDED` | Empty, with `approval` set | The model asked for a call that leaves the machine, and the turn ended without a reply (ADR 0020). What was streamed is void. The user answers with `AnswerApproval`; the reply then streams as usual |
 
-`answers` names the user Messages the reply answers, as on `AssistantMessage`. `stats` carries `promptTokens`, `completionTokens`, `window` and `tokensPerSecond`. Until `DONE`, `promptTokens` is the backend's estimate and each piece counts as one token. At `DONE` the model's own `usage` counts replace them when it reports them.
+`answers` names the user Messages the reply answers, as on `AssistantMessage`. `stats` carries `promptTokens`, `completionTokens`, `window` and `tokensPerSecond`. Until `DONE`, `promptTokens` is the backend's estimate, each piece counts as one token, and `tokensPerSecond` is the pieces over the time since the first. At `DONE` the model's own `usage` counts replace them when it reports them, and `tokensPerSecond` becomes the decode speed of the model turn that wrote the reply, thinking and calls included: llama-server's `timings` (`predicted_n` over `predicted_ms`), or else the generated tokens after the first over the time from the first generated event (text, thinking or a piece of a call) to the last, as the backend clocks them.
 
 **Transport.** A Wirespec channel names no transport and no path, so the handshake is the endpoint `OpenReplyStream` next to the channel: `GET /sessions/{id}/stream`, answered with the upgrade (101), or 404 with a Problem when the Session does not exist. Both sides take the path from the generated endpoint code, and the backend answers its 404 through it; the terminal client stops following a Session the backend refused that way. A browser's WebSocket cannot read a refused handshake, so the web client sees the 404 only as a close and reconnects with its backoff. The socket itself is transport, written on each side around the generated types: the `reply_stream` route on the server, `reply-stream.ts` in the client (a `ReplyStream.Listener` over the socket), and the terminal client's follower. The Vite proxy forwards it (`ws: true`).
 

@@ -56,6 +56,7 @@ export type {AttachmentSettings} from './AttachmentSettings';
 export type {TranscriptionSettings} from './TranscriptionSettings';
 export type {ConnectorSwitch} from './ConnectorSwitch';
 export type {ConnectorSettings} from './ConnectorSettings';
+export type {ApprovalSettings} from './ApprovalSettings';
 export type {HarnessSettings} from './HarnessSettings';
 export type {FixedSetting} from './FixedSetting';
 export type {SecretStatus} from './SecretStatus';

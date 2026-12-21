@@ -153,6 +153,19 @@ fn a_retired_mode_frees_its_command_and_cannot_be_a_default() {
 }
 
 #[test]
+fn every_built_in_may_leave_the_menu_while_one_mode_stays_in_it() {
+    let previous = ModeCatalog::default();
+    let mut catalog = previous.clone();
+    catalog.modes.iter_mut().for_each(|mode| mode.retired = mode.id != Mode::Answer.id());
+    catalog.session_default = Mode::Answer.id();
+    catalog.voice_note_default = Mode::Answer.id();
+    assert_eq!(catalog.validate(&previous), Ok(()));
+
+    catalog.modes.iter_mut().for_each(|mode| mode.retired = true);
+    assert_eq!(refused(&catalog, &previous), "sessionDefault");
+}
+
+#[test]
 fn a_stored_catalog_gains_a_built_in_it_lacks() {
     let mut stored = all_on();
     stored.modes.retain(|mode| mode.id != Mode::Reflect.id());

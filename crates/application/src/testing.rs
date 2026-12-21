@@ -86,7 +86,6 @@ struct State {
     pending_consolidations: Vec<ThreadId>,
     exchanges: Vec<(SessionId, MessageId, ConnectorExchange)>,
     approvals: Vec<PendingApproval>,
-    told: HashSet<ApprovalId>,
     standing: Vec<StandingApproval>,
     disclosures: Vec<Disclosure>,
     blocked: Vec<BlockedCall>,
@@ -1972,22 +1971,6 @@ impl ApprovalStore for InMemoryStore {
         }))
     }
 
-    fn withdraw_pending(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError> {
-        Ok(self.with(|s| {
-            let mut withdrawn = Vec::new();
-            for approval in &mut s.approvals {
-                if &approval.session_id == session_id && approval.status == ApprovalStatus::Pending {
-                    withdrawn.push(approval.clone());
-                    approval.status = ApprovalStatus::Withdrawn;
-                    approval.exchanges.clear();
-                    approval.progress = None;
-                    approval.result = None;
-                }
-            }
-            withdrawn
-        }))
-    }
-
     fn of_group(&self, group: ApprovalId) -> Result<Vec<PendingApproval>, StoreError> {
         Ok(self.with(|s| s.approvals.iter().filter(|a| a.group == group).cloned().collect()))
     }
@@ -1998,20 +1981,6 @@ impl ApprovalStore for InMemoryStore {
                 .iter()
                 .filter(|a| {
                     matches!(a.status, ApprovalStatus::Allowed | ApprovalStatus::Denied) && !a.resumed
-                })
-                .cloned()
-                .collect()
-        }))
-    }
-
-    fn withdrawn_not_told(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError> {
-        Ok(self.with(|s| {
-            s.approvals
-                .iter()
-                .filter(|a| {
-                    &a.session_id == session_id
-                        && a.status == ApprovalStatus::Withdrawn
-                        && !s.told.contains(&a.id)
                 })
                 .cloned()
                 .collect()
@@ -2073,16 +2042,6 @@ impl ApprovalStore for InMemoryStore {
                 a.exchanges.clear();
                 a.progress = None;
             })
-        });
-        Ok(())
-    }
-
-    fn mark_told(&self, ids: &[ApprovalId]) -> Result<(), StoreError> {
-        self.with(|s| {
-            for id in ids {
-                s.told.insert(*id);
-                s.approvals.iter_mut().filter(|a| a.id == *id).for_each(|a| a.exchanges.clear());
-            }
         });
         Ok(())
     }
@@ -4009,7 +3968,12 @@ impl ModelGateway for ScriptedModel {
                 for piece in text.split_inclusive(' ') {
                     on_delta(piece);
                 }
-                ModelTurn::Reply(StreamedReply { text, prompt_tokens: None, completion_tokens: None })
+                ModelTurn::Reply(StreamedReply {
+                    text,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    decode_rate: None,
+                })
             }
             Answer::Call(name, arguments) => {
                 ModelTurn::ToolRequest { call: call(name, arguments), ignored_calls: 0 }

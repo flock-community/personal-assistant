@@ -138,6 +138,28 @@ async fn a_reply_sends_the_conversation_to_llama_server_with_thinking_off_and_st
 }
 
 #[tokio::test]
+async fn the_decode_rate_is_llama_servers_own_count_of_generated_tokens_over_the_time_it_spent_generating_them()
+ {
+    let (mock, gateway) = llama().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(&[
+            r#"{"choices":[{"delta":{"reasoning_content":"Hmm"}}]}"#,
+            r#"{"choices":[{"delta":{"content":"Hi"}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+            r#"{"choices":[],"usage":{"prompt_tokens":42,"completion_tokens":120},"timings":{"prompt_n":40,"prompt_ms":900.0,"predicted_n":120,"predicted_ms":4000.0}}"#,
+            "[DONE]",
+        ]))
+        .mount(&mock)
+        .await;
+
+    let (result, pieces) = stream(&gateway).await;
+
+    assert_eq!(pieces, ["Hi"]);
+    assert_eq!(result.unwrap().decode_rate, Some(30.0));
+}
+
+#[tokio::test]
 async fn a_server_that_ignores_stream_and_answers_with_one_body_gives_one_piece() {
     let (mock, gateway) = llama().await;
     Mock::given(path("/v1/chat/completions")).respond_with(whole("stub reply")).mount(&mock).await;

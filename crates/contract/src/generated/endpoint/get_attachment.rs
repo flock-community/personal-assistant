@@ -67,7 +67,10 @@ pub enum ResponseUnit {
     Response416(Response416),
 }
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Response200Headers;
+pub struct Response200Headers {
+    pub content_type: String,
+    pub content_disposition: String,
+}
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Response200 {
     pub status: i32,
@@ -75,16 +78,20 @@ pub struct Response200 {
     pub body: Vec<u8>,
 }
 impl Response200 {
-    pub fn new(body: Vec<u8>) -> Self {
+    pub fn new(content_type: String, content_disposition: String, body: Vec<u8>) -> Self {
         Response200 {
             status: 200_i32,
-            headers: Response200Headers {},
+            headers: Response200Headers { content_type: content_type, content_disposition: content_disposition },
             body: body
         }
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Response206Headers;
+pub struct Response206Headers {
+    pub content_type: String,
+    pub content_disposition: String,
+    pub content_range: String,
+}
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Response206 {
     pub status: i32,
@@ -92,10 +99,10 @@ pub struct Response206 {
     pub body: Vec<u8>,
 }
 impl Response206 {
-    pub fn new(body: Vec<u8>) -> Self {
+    pub fn new(content_type: String, content_disposition: String, content_range: String, body: Vec<u8>) -> Self {
         Response206 {
             status: 206_i32,
-            headers: Response206Headers {},
+            headers: Response206Headers { content_type: content_type, content_disposition: content_disposition, content_range: content_range },
             body: body
         }
     }
@@ -118,7 +125,9 @@ impl Response404 {
     }
 }
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Response416Headers;
+pub struct Response416Headers {
+    pub content_range: String,
+}
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Response416 {
     pub status: i32,
@@ -126,10 +135,10 @@ pub struct Response416 {
     pub body: (),
 }
 impl Response416 {
-    pub fn new() -> Self {
+    pub fn new(content_range: String) -> Self {
         Response416 {
             status: 416_i32,
-            headers: Response416Headers {},
+            headers: Response416Headers { content_range: content_range },
             body: ()
         }
     }
@@ -151,32 +160,32 @@ pub mod GetAttachment {
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {
             Response::Response200(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Vec<u8>>())) };
+                return RawResponse { status_code: r.status, headers: parameters(std::collections::HashMap::from([(String::from("Content-Type"), Some(write_param(&r.headers.content_type, serialization))), (String::from("Content-Disposition"), Some(write_param(&r.headers.content_disposition, serialization)))])), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Vec<u8>>())) };
             }
             Response::Response206(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Vec<u8>>())) };
+                return RawResponse { status_code: r.status, headers: parameters(std::collections::HashMap::from([(String::from("Content-Type"), Some(write_param(&r.headers.content_type, serialization))), (String::from("Content-Disposition"), Some(write_param(&r.headers.content_disposition, serialization))), (String::from("Content-Range"), Some(write_param(&r.headers.content_range, serialization)))])), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Vec<u8>>())) };
             }
             Response::Response404(r) => {
                 return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
             }
             Response::Response416(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };
+                return RawResponse { status_code: r.status, headers: parameters(std::collections::HashMap::from([(String::from("Content-Range"), Some(write_param(&r.headers.content_range, serialization)))])), body: None };
             }
         }
     }
     pub fn from_raw_response(serialization: &impl Deserializer, response: RawResponse) -> std::result::Result<Response, WirespecError> {
         match response.status_code {
             200_i32 => {
-                return Ok(Response::Response200(Response200::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
+                return Ok(Response::Response200(Response200::new(present(response.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Content-Type")).map(|(_, v)| v.clone())).as_ref().map(|it| read_param(it, serialization, String::from("Content-Type"))).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Content-Type")))?, present(response.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Content-Disposition")).map(|(_, v)| v.clone())).as_ref().map(|it| read_param(it, serialization, String::from("Content-Disposition"))).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Content-Disposition")))?, response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             206_i32 => {
-                return Ok(Response::Response206(Response206::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
+                return Ok(Response::Response206(Response206::new(present(response.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Content-Type")).map(|(_, v)| v.clone())).as_ref().map(|it| read_param(it, serialization, String::from("Content-Type"))).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Content-Type")))?, present(response.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Content-Disposition")).map(|(_, v)| v.clone())).as_ref().map(|it| read_param(it, serialization, String::from("Content-Disposition"))).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Content-Disposition")))?, present(response.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Content-Range")).map(|(_, v)| v.clone())).as_ref().map(|it| read_param(it, serialization, String::from("Content-Range"))).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Content-Range")))?, response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             404_i32 => {
                 return Ok(Response::Response404(Response404::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             416_i32 => {
-                return Ok(Response::Response416(Response416::new()));
+                return Ok(Response::Response416(Response416::new(present(response.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Content-Range")).map(|(_, v)| v.clone())).as_ref().map(|it| read_param(it, serialization, String::from("Content-Range"))).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Content-Range")))?)));
             }
             _ => {
                 return Err(WirespecError::UnexpectedStatus(response));

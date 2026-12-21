@@ -29,16 +29,18 @@ export namespace GetFeatureMedia {
   export type Response4XX<T = unknown> = Response404
   export type ResponseBytes = Response200
   export type ResponseProblem = Response404
-  export type Response200Headers = {}
+  export type Response200Headers = {
+    "contentType": string,
+  }
   export type Response200 = {
     "status": 200,
     "headers": Response200Headers,
     "body": Uint8Array,
   }
-  export type Response200Params = {"body": Uint8Array}
+  export type Response200Params = {"contentType": string, "body": Uint8Array}
   export const response200 = (params: Response200Params): Response200 => ({
     status: 200,
-    headers: {},
+    headers: {"contentType": params["contentType"]},
     body: params.body,
   })
   export type Response404Headers = {}
@@ -69,7 +71,7 @@ export namespace GetFeatureMedia {
     switch (response.status) {
       case 200: {
         const r = response as Response200;
-        return { statusCode: r.status, headers: {}, body: serialization.serializeBody(r.body, "Uint8Array") };
+        return { statusCode: r.status, headers: { 'Content-Type': serialization.serializeParam(r.headers.contentType, "string") }, body: serialization.serializeBody(r.body, "Uint8Array") };
       }
       case 404: {
         const r = response as Response404;
@@ -83,7 +85,7 @@ export namespace GetFeatureMedia {
   export function fromRawResponse(serialization: Wirespec.Deserializer, response: Wirespec.RawResponse): Response<unknown> {
     switch (response.statusCode) {
       case 200:
-        return response200({"body": response.body != null ? serialization.deserializeBody(response.body, "Uint8Array") : (() => { throw new Error('body is null') })()});
+        return response200({"contentType": Object.entries(response.headers).find(([k]) => k.toLowerCase() === 'Content-Type'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(response.headers).find(([k]) => k.toLowerCase() === 'Content-Type'.toLowerCase())?.[1]!, "string") : (() => { throw new Error('Param Content-Type cannot be null') })(), "body": response.body != null ? serialization.deserializeBody(response.body, "Uint8Array") : (() => { throw new Error('body is null') })()});
         break;
       case 404:
         return response404({"body": response.body != null ? serialization.deserializeBody(response.body, "Problem") : (() => { throw new Error('body is null') })()});

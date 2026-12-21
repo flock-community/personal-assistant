@@ -467,9 +467,9 @@ impl<S: Serialization, T: Transportation> post_messages::PostMessages::Call for 
     }
 }
 impl<S: Serialization, T: Transportation> upload_attachment::UploadAttachment::Call for Client<S, T> {
-    async fn upload_attachment(&self, id: AttachmentId, attachment_name: String, body: Vec<u8>) -> Result<upload_attachment::Response, WirespecError> {
+    async fn upload_attachment(&self, id: AttachmentId, attachment_name: String, content_type: Option<String>, body: Vec<u8>) -> Result<upload_attachment::Response, WirespecError> {
         UploadAttachmentClient { serialization: &self.serialization, transportation: &self.transportation }
-            .upload_attachment(id, attachment_name, body).await
+            .upload_attachment(id, attachment_name, content_type, body).await
     }
 }
 impl<S: Serialization, T: Transportation> get_attachment::GetAttachment::Call for Client<S, T> {
@@ -479,15 +479,15 @@ impl<S: Serialization, T: Transportation> get_attachment::GetAttachment::Call fo
     }
 }
 impl<S: Serialization, T: Transportation> post_voice_note::PostVoiceNote::Call for Client<S, T> {
-    async fn post_voice_note(&self, voice_note_id: MessageId, voice_note_authored_at: Instant, body: Vec<u8>) -> Result<post_voice_note::Response, WirespecError> {
+    async fn post_voice_note(&self, voice_note_id: MessageId, voice_note_authored_at: Instant, content_type: Option<String>, body: Vec<u8>) -> Result<post_voice_note::Response, WirespecError> {
         PostVoiceNoteClient { serialization: &self.serialization, transportation: &self.transportation }
-            .post_voice_note(voice_note_id, voice_note_authored_at, body).await
+            .post_voice_note(voice_note_id, voice_note_authored_at, content_type, body).await
     }
 }
 impl<S: Serialization, T: Transportation> post_transcription::PostTranscription::Call for Client<S, T> {
-    async fn post_transcription(&self, body: Vec<u8>) -> Result<post_transcription::Response, WirespecError> {
+    async fn post_transcription(&self, content_type: Option<String>, body: Vec<u8>) -> Result<post_transcription::Response, WirespecError> {
         PostTranscriptionClient { serialization: &self.serialization, transportation: &self.transportation }
-            .post_transcription(body).await
+            .post_transcription(content_type, body).await
     }
 }
 impl<S: Serialization, T: Transportation> open_session::OpenSession::Call for Client<S, T> {

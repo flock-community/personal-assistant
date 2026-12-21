@@ -208,18 +208,17 @@ test("a withdrawn request says so", async ({ page }) => {
 
   await card.getByRole("button", { name: "Allow once" }).click();
 
-  await expect(card.getByText(/Withdrawn\. A new Message from you ended the request/)).toBeVisible();
+  await expect(card.getByText("Withdrawn before it was answered.")).toBeVisible();
 });
 
-test("a new Message withdraws the waiting request and removes its buttons", async ({ page }) => {
+test("a new Message leaves the waiting request open with its buttons", async ({ page }) => {
   await page.goto("/");
   const card = await askForApproval(page);
 
   await send(page, "Never mind");
 
-  await expect(card.getByText(/Withdrawn\. A new Message from you ended the request/)).toBeVisible();
-  await expect(card.getByRole("button")).toHaveCount(0);
-  await expect(card.getByText("Approval answered")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Allow once" })).toBeVisible();
+  await expect(card.getByText(/Withdrawn/)).toHaveCount(0);
 });
 
 test("a card that left the pending list says it is no longer waiting", async ({ page }) => {

@@ -42,7 +42,6 @@ import {
   type MailVerdict,
   ServerFailed,
   Unreachable,
-  attachmentUrl,
   type AnswerResult,
   type AttachmentInfo,
   type PendingAttachment,
@@ -311,53 +310,31 @@ function toUserMessage(message: Batch["messages"][number]): UserMessageInput {
   };
 }
 
-/** The generated client sends a body as text, so the upload is a plain fetch with the file as its body. */
 async function upload(attachment: PendingAttachment): Promise<AttachmentInfo> {
-  let response: Response;
-  try {
-    response = await fetch(attachmentUrl(attachment.attachmentId), {
-      method: "PUT",
-      headers: {
-        "Content-Type": attachment.mediaType || "application/octet-stream",
-        "Attachment-Name": encodeURIComponent(attachment.name),
-      },
-      body: attachment.blob,
-    });
-  } catch {
-    throw new Unreachable();
-  }
-  if (response.status >= 500) throw new Unreachable();
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    throw response.ok ? new Unreachable() : new BackendRejected(`http-${response.status}`);
-  }
-  if (response.ok) return toAttachmentInfo(body as WireAttachment);
-  const problem = body as { code?: string; description?: string | null };
-  throw new BackendRejected(problem.code ?? `http-${response.status}`, problem.description ?? undefined);
+  const body = new Uint8Array(await attachment.blob.arrayBuffer());
+  return toAttachmentInfo(
+    await ok(() =>
+      api.uploadAttachment({
+        id: attachment.attachmentId,
+        attachmentName: encodeURIComponent(attachment.name),
+        contentType: attachment.mediaType || "application/octet-stream",
+        body,
+      }),
+    ),
+  );
 }
 
-/**
- * Speech recorded in a conversation, transcribed by Whisper on the laptop (ADR 0061). A plain fetch, as for an upload.
- * A 503 is a Problem the user reads (switched off, or the server did not answer), not an unreachable backend.
- */
+/** Speech recorded in a conversation, transcribed by Whisper on the laptop (ADR 0061). */
 async function transcribeSpeech(wav: Blob): Promise<string> {
-  let response: Response;
-  try {
-    response = await fetch("/transcriptions", { method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav });
-  } catch {
-    throw new Unreachable();
-  }
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    throw response.ok || response.status >= 502 ? new Unreachable() : new BackendRejected(`http-${response.status}`);
-  }
-  if (response.ok) return (body as { text: string }).text;
-  const problem = body as { code?: string; description?: string | null };
-  throw new BackendRejected(problem.code ?? `http-${response.status}`, problem.description ?? undefined);
+  const body = new Uint8Array(await wav.arrayBuffer());
+  return (await ok(() => api.postTranscription({ contentType: "audio/wav", body }))).text;
+}
+
+const BACKEND_UNAVAILABLE = new Set<unknown>(["model-unavailable", "transcription-off", "transcription-unavailable"]);
+
+/** A body with a declared Content-Type is bytes (an upload, speech); any other body is JSON, sent as text. */
+function hasContentType(request: Wirespec.RawRequest): boolean {
+  return Object.entries(request.headers).some(([name, values]) => name.toLowerCase() === "content-type" && values.length > 0);
 }
 
 function problemCode(body: string): unknown {
@@ -377,8 +354,13 @@ async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse>
   try {
     response = await fetch(url, {
       method: request.method,
-      headers: Object.fromEntries(Object.entries(request.headers).map(([name, values]) => [name, values.join(", ")])),
-      body: request.body && decoder.decode(request.body),
+      // The generated client writes an absent optional header as an empty list.
+      headers: Object.fromEntries(
+        Object.entries(request.headers)
+          .filter(([, values]) => values.length > 0)
+          .map(([name, values]) => [name, values.join(", ")]),
+      ),
+      body: request.body && (hasContentType(request) ? (request.body as Uint8Array<ArrayBuffer>) : decoder.decode(request.body)),
     });
   } catch {
     // A dead socket, DNS failure, CORS rejection or a client-side abort all
@@ -398,9 +380,8 @@ async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse>
   }
   if (response.status === 500 && body !== "") throw new ServerFailed();
   if (response.status >= 500 && response.status !== 503) throw new Unreachable();
-  // The one 5xx the contract declares: the mail assist endpoints' 503 model-unavailable, which the backend itself
-  // answers. Any other 503 is still Unreachable.
-  if (response.status === 503 && problemCode(body) !== "model-unavailable") throw new Unreachable();
+  // The 503s the backend itself answers, with a Problem the user reads. Any other 503 is still Unreachable.
+  if (response.status === 503 && !BACKEND_UNAVAILABLE.has(problemCode(body))) throw new Unreachable();
   return { statusCode: response.status, headers: {}, body: encoder.encode(body) };
 }
 
