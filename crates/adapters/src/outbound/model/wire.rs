@@ -353,6 +353,17 @@ pub(super) struct Timings {
     pub prompt_n: Option<usize>,
     pub cache_n: Option<usize>,
     pub prompt_ms: Option<f64>,
+    pub predicted_n: Option<usize>,
+    pub predicted_ms: Option<f64>,
+}
+
+impl Timings {
+    /// llama-server's own decode speed: the tokens it generated over the time it spent generating them.
+    pub fn decode_rate(&self) -> Option<f64> {
+        let tokens = self.predicted_n? as f64;
+        let ms = self.predicted_ms.filter(|ms| *ms > 0.0)?;
+        (tokens > 0.0).then_some(tokens * 1000.0 / ms)
+    }
 }
 
 /// One server-sent event of a streamed completion. The last events carry the usage and, from llama-server, timings.
@@ -374,7 +385,17 @@ pub(super) struct ChunkChoice {
 #[derive(Deserialize)]
 pub(super) struct Delta {
     pub content: Option<String>,
+    pub reasoning_content: Option<String>,
+    pub reasoning: Option<String>,
     pub tool_calls: Option<Vec<ToolCallDelta>>,
+}
+
+impl Delta {
+    /// Whether the model generated anything in this event: text, thinking or a piece of a call.
+    pub fn generated(&self) -> bool {
+        [&self.content, &self.reasoning_content, &self.reasoning].into_iter().flatten().any(|t| !t.is_empty())
+            || self.tool_calls.as_ref().is_some_and(|c| !c.is_empty())
+    }
 }
 
 /// A fragment of a call the model writes: the calls of a reply are told apart by `index`, and the arguments arrive
@@ -663,6 +684,12 @@ mod tests {
 
     fn position(order: &[String], name: &str) -> usize {
         order.iter().position(|p| p == name).unwrap()
+    }
+
+    #[test]
+    fn a_thinking_delta_under_both_the_old_and_the_new_key_reads_as_generated() {
+        let delta: Delta = serde_json::from_str(r#"{"reasoning":"Hm","reasoning_content":"Hm"}"#).unwrap();
+        assert!(delta.generated());
     }
 
     #[test]

@@ -4009,7 +4009,12 @@ impl ModelGateway for ScriptedModel {
                 for piece in text.split_inclusive(' ') {
                     on_delta(piece);
                 }
-                ModelTurn::Reply(StreamedReply { text, prompt_tokens: None, completion_tokens: None })
+                ModelTurn::Reply(StreamedReply {
+                    text,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    decode_rate: None,
+                })
             }
             Answer::Call(name, arguments) => {
                 ModelTurn::ToolRequest { call: call(name, arguments), ignored_calls: 0 }
