@@ -57,7 +57,7 @@ use topcoat::context::{Cx, context};
 use topcoat::router::content::Json;
 use topcoat::router::content::websocket::{Message as Frame, WebSocketUpgrade};
 use topcoat::router::error::{BadRequestError, ContentTooLargeError};
-use topcoat::router::request::{Bytes, headers};
+use topcoat::router::request::{Bytes, FromRequest, headers};
 use topcoat::router::response::{IntoResponse, Response};
 use topcoat::router::{Body, BodyLimit, Layer, LayerFuture, Next, Path, RouterBuilder, StatusCode, route};
 use wire::{Answer, In, Out, Raw, problem};
@@ -1121,12 +1121,18 @@ async fn delete_subtask(
     })
 }
 
-/// The ReplyStream channel. A client that connects mid-reply gets a SNAPSHOT first; one that falls behind is closed
-/// and reconnects. The router's origin policy refuses a handshake from a page of another origin. The contract's
-/// channel has no path (wirespec#803, issue 9), so the route is written here.
+/// The ReplyStream channel, over the socket that OpenReplyStream opens. A client that connects mid-reply gets a
+/// SNAPSHOT first; one that falls behind is closed and reconnects. The router's origin policy refuses a handshake from
+/// a page of another origin. The upgrade takes the body, so the request is read without one.
 #[route(GET "/sessions/{id}/stream")]
 async fn reply_stream(cx: &Cx, upgrade: WebSocketUpgrade) -> Result<Response> {
-    let mut subscription = inbound(cx).streams.subscribe(&SessionId(params::id(cx).to_string()));
+    let Raw(raw) = Raw::from_request(cx, Body::empty()).await?;
+    let request: api::open_reply_stream::Request = wire::read(raw)?;
+    let id = SessionId(request.path.id.value);
+    if inbound(cx).sessions.get(&id).await?.is_none() {
+        return Out(session_not_found::<api::open_reply_stream::Response>()?).into_response(cx);
+    }
+    let mut subscription = inbound(cx).streams.subscribe(&id);
     upgrade.on_upgrade(move |mut socket| async move {
         if let Some(snapshot) = subscription.snapshot.take()
             && socket.send(frame(&snapshot)).await.is_err()

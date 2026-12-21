@@ -1871,11 +1871,19 @@ type ReplyEvent {
   shortfall: MemoryShortfall?
 }
 
-/* Pushed over a WebSocket at /sessions/{id}/stream. Channels carry no path in Wirespec, so the socket is hand-rolled on
-   both sides; the message type is this one, and an absent approval, failure or shortfall is null. The stream is a view:
-   the stored reply stays the one GetSession returns, so a client that skips an event it cannot read, such as one of a
-   kind it does not know, still gets the reply from GetSession. */
+/* Pushed over the WebSocket that OpenReplyStream opens, one ReplyEvent per text frame; an absent approval, failure or
+   shortfall is null. The stream is a view: the stored reply stays the one GetSession returns, so a client that skips an
+   event it cannot read, such as one of a kind it does not know, still gets the reply from GetSession. */
 channel ReplyStream -> ReplyEvent
+
+/* The WebSocket handshake of the ReplyStream. A channel carries no path in Wirespec (wirespec#803, issue 9), so the
+   path, its parameter and the refusal are this endpoint; the socket itself is transport. 101 is the upgrade, written by
+   the transport, not by the generated code. 404: no such Session. A browser never sees the 404, as a WebSocket that
+   fails its handshake only closes. */
+endpoint OpenReplyStream GET /sessions/{id: SessionId}/stream -> {
+  101 -> Unit
+  404 -> Problem
+}
 
 /* The user's answer to an ApprovalRequest. reason is only kept with DENY and goes to the model with the refusal. */
 type ApprovalAnswer {

@@ -1,5 +1,6 @@
 //! The HTTP contract of `contract/session.ws`, through the types Wirespec generates in `pa-contract`.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
@@ -7,7 +8,10 @@ use reqwest::{Client, Response, Url};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio_tungstenite::tungstenite::handshake::client::Response as HandshakeResponse;
 
+use pa_contract::Wire;
+use pa_contract::endpoint::open_reply_stream::{self, OpenReplyStream};
 use pa_contract::model::approval_request::ApprovalRequest;
 use pa_contract::model::assistant_name::AssistantName;
 pub use pa_contract::model::audit_export::AuditExport;
@@ -37,6 +41,7 @@ pub use pa_contract::model::role::Role as Sender;
 pub use pa_contract::model::send_messages::SendMessages;
 pub use pa_contract::model::send_messages_receipt::SendMessagesReceipt as Receipt;
 pub use pa_contract::model::session::Session;
+use pa_contract::model::session_id::SessionId as WireSessionId;
 pub use pa_contract::model::session_summary::SessionSummary;
 #[cfg(test)]
 pub use pa_contract::model::user_message::UserMessage;
@@ -46,6 +51,7 @@ pub use pa_contract::model::{
     assistant_message::AssistantMessage, instant::Instant, message_id::MessageId,
     recalled_fact::RecalledFact, session_id::SessionId,
 };
+use pa_contract::wirespec::RawResponse;
 
 /// What the Session list shows of a Session, whole or as `ListSessions` sums it up.
 pub trait Heading {
@@ -111,9 +117,12 @@ pub fn clock_of(at: &str) -> String {
         .unwrap_or_else(|_| at.to_string())
 }
 
-/// The socket a Session's replies stream on: the backend's URL with `ws` for `http`.
+/// The socket a Session's replies stream on: OpenReplyStream's path under the backend's URL, with `ws` for `http`.
 pub fn stream_url(base: &str, session_id: &str) -> Option<Url> {
-    let mut url = endpoint(base, &["sessions", session_id, "stream"])?;
+    let request = open_reply_stream::Request::new(WireSessionId { value: session_id.to_string() });
+    let path = OpenReplyStream::to_raw_request(&Wire, request).path;
+    let mut url = Url::parse(base).ok()?;
+    url.set_path(&format!("{}/{}", url.path().trim_end_matches('/'), path.join("/")));
     let scheme = match url.scheme() {
         "http" => "ws",
         "https" => "wss",
@@ -121,6 +130,17 @@ pub fn stream_url(base: &str, session_id: &str) -> Option<Url> {
     };
     url.set_scheme(scheme).ok()?;
     Some(url)
+}
+
+/// The backend refused the handshake as OpenReplyStream says it does when the Session is gone, so reconnecting is
+/// pointless.
+pub fn stream_refused(response: &HandshakeResponse) -> bool {
+    let raw = RawResponse {
+        status_code: response.status().as_u16().into(),
+        headers: HashMap::new(),
+        body: response.body().clone(),
+    };
+    matches!(OpenReplyStream::from_raw_response(&Wire, raw), Ok(open_reply_stream::Response::Response404(_)))
 }
 
 fn endpoint(base: &str, segments: &[&str]) -> Option<Url> {
@@ -289,6 +309,8 @@ fn problem(body: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use tokio_tungstenite::tungstenite::http;
+
     use super::*;
 
     #[test]
@@ -466,6 +488,18 @@ mod tests {
             "wss://box.tail.ts.net/sessions/s/stream"
         );
         assert!(stream_url("not a url", "s").is_none());
+    }
+
+    #[test]
+    fn only_the_refusal_the_contract_declares_stops_the_stream() {
+        let refusal = |status: u16, body: &str| {
+            let response =
+                http::Response::builder().status(status).body(Some(body.as_bytes().to_vec())).unwrap();
+            stream_refused(&response)
+        };
+        assert!(refusal(404, r#"{"code":"session-not-found","description":null}"#));
+        assert!(!refusal(404, "Not Found"));
+        assert!(!refusal(502, ""));
     }
 
     #[test]

@@ -80,6 +80,7 @@ pub mod run_feature_action;
 pub mod get_feature_media;
 pub mod get_rounds;
 pub mod run_round;
+pub mod open_reply_stream;
 pub mod answer_approval;
 pub mod list_pending_approvals;
 pub mod list_standing_approvals;

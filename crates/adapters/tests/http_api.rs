@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::DateTime;
@@ -8,6 +9,9 @@ use pa_application::port::outbound::{MailAssistStore as _, ReplyStreams, Transcr
 use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
 use pa_application::testing::{Answer, FakeSpeechServer, Fakes, ScriptedTranscriber};
+use pa_contract::Wire;
+use pa_contract::endpoint::open_reply_stream::{self, OpenReplyStream};
+use pa_contract::wirespec::RawResponse;
 use pa_domain::mail::{MailAssistEntry, MailAssistKind};
 use pa_domain::model::{MessageId, SessionId};
 use pa_domain::round::BriefReply;
@@ -247,12 +251,14 @@ async fn serve(api: &Api) -> std::net::SocketAddr {
 async fn a_client_that_connects_mid_reply_gets_the_reply_so_far_then_the_rest_over_the_websocket() {
     let api = api();
     let address = serve(&api).await;
-    let session = SessionId("s1".into());
+    let (_, opened) = api.call("POST", "/sessions", Some(json!({ "onboarding": false }))).await;
+    let id = opened["sessionId"].as_str().unwrap();
+    let session = SessionId(id.into());
     let answers = [MessageId::mint()];
     api.streams.delta(&session, &answers, "Hel", Default::default());
 
     let (mut socket, _) =
-        tokio_tungstenite::connect_async(format!("ws://{address}/sessions/s1/stream")).await.unwrap();
+        tokio_tungstenite::connect_async(format!("ws://{address}/sessions/{id}/stream")).await.unwrap();
     api.streams.delta(&session, &answers, "lo", Default::default());
 
     let next = |message: tokio_tungstenite::tungstenite::Message| -> Value {
@@ -263,6 +269,29 @@ async fn a_client_that_connects_mid_reply_gets_the_reply_so_far_then_the_rest_ov
     let delta = next(socket.next().await.unwrap().unwrap());
     assert_eq!((delta["kind"].as_str(), delta["text"].as_str()), (Some("DELTA"), Some("lo")));
     socket.close(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_stream_of_a_session_that_does_not_exist_is_refused_as_the_contract_says() {
+    let api = api();
+    let address = serve(&api).await;
+
+    let refused = tokio_tungstenite::connect_async(format!("ws://{address}/sessions/nope/stream")).await;
+
+    let Err(tokio_tungstenite::tungstenite::Error::Http(response)) = refused else {
+        panic!("the handshake was accepted")
+    };
+    let raw = RawResponse {
+        status_code: response.status().as_u16().into(),
+        headers: HashMap::new(),
+        body: response.body().clone(),
+    };
+    let Ok(open_reply_stream::Response::Response404(not_found)) =
+        OpenReplyStream::from_raw_response(&Wire, raw)
+    else {
+        panic!("not the contract's 404")
+    };
+    assert_eq!(not_found.body.code, "session-not-found");
 }
 
 #[tokio::test]
@@ -363,8 +392,10 @@ async fn the_own_origin_a_safe_method_and_a_client_without_browser_headers_pass_
 async fn a_page_of_a_trusted_pattern_opens_the_stream_and_another_is_refused() {
     let api = trusting(&["https://*.ts.net"]);
     let address = serve(&api).await;
+    let (_, opened) = api.call("POST", "/sessions", Some(json!({ "onboarding": false }))).await;
+    let id = opened["sessionId"].as_str().unwrap();
     let handshake = |origin: &str| {
-        let mut request = format!("ws://{address}/sessions/s1/stream").into_client_request().unwrap();
+        let mut request = format!("ws://{address}/sessions/{id}/stream").into_client_request().unwrap();
         request.headers_mut().insert("origin", origin.parse().unwrap());
         tokio_tungstenite::connect_async(request)
     };
