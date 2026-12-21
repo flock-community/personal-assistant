@@ -53,6 +53,19 @@ export const SECTIONS: Section[] = [
     ],
   },
   {
+    id: "approvals",
+    title: "Approvals",
+    fields: [
+      {
+        key: "approvals.auto_mode",
+        label: "Auto mode",
+        kind: "switch",
+        hint: "The assistant creates projects and tasks without asking, also from a mail or a note. Every other change still asks.",
+        info: "The reply links the tasks it created. Sending mail, changing or deleting tasks, and changes to your notes still ask for your approval.",
+      },
+    ],
+  },
+  {
     id: "place",
     title: "Place",
     fields: [

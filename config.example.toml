@@ -5,7 +5,7 @@
 # Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (the
 # calendar's secret address), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail Connector.
 # The client's settings page (the gear) stores values of [inference] enable_thinking, [place], [onboarding], [context],
-# [calendar], [mail_assist], [rounds] and the Connectors' enabled over this file, in the database (ADR 0036).
+# [calendar], [mail_assist], [rounds], [approvals] and the Connectors' enabled over this file, in the database (ADR 0036).
 
 [server]
 # No authentication, so loopback only. The phone reaches the server through a proxy on this machine.
@@ -155,8 +155,11 @@ use_notes = false
 # Rounds and idle_minutes after your last Message, skips the quiet hours from quiet_start up to quiet_end (in
 # place.zone; they may cross midnight), and stops when you start a turn or after max_round_seconds. Off until you switch
 # it on. The mail source sends a fixed inbox query to Gmail in the background, so it is off until you switch it on too.
+# enabled starts and stops every Scheduled Task (ADR 0080); developments switches the built-in Latest developments
+# alone, so your own tasks can run without it.
 [rounds]
 enabled = false
+developments = true
 interval_minutes = 60
 idle_minutes = 5
 quiet_start = 22
@@ -176,6 +179,11 @@ max_per_message = 10
 max_file_mb = 25
 max_video_mb = 200
 document_tokens = 4000
+
+# Auto mode (ADR 0086): true lets the model create Projects and Tasks without an Approval, also in a turn that holds
+# Connector content. Every other change and every call that leaves the machine still asks.
+[approvals]
+auto_mode = false
 
 # The Gmail Connector (ADR 0021, ADR 0022), off by default. The backend runs the Connector program with the
 # credentials in its environment. Unset, command is the connector-gmail that cargo build puts next to the

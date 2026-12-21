@@ -12,6 +12,7 @@ import {
   refusedField,
   RESERVED_COMMANDS,
   resetMode,
+  switchMode,
 } from "./modes";
 
 export interface ModeActions {
@@ -24,6 +25,8 @@ export interface ModeActions {
 type Field = "name" | "symbol" | "description" | "command" | "prompt";
 
 const FIELDS: readonly Field[] = ["name", "symbol", "description", "command", "prompt"];
+
+const LAST_MODE = "One Mode stays in the menu: tick another first.";
 
 const LIMITS = { name: 24, symbol: 2, description: 80, command: 20 } as const;
 
@@ -172,7 +175,8 @@ export function ModesSection({ onLoad, onSave, onSaved }: ModeActions) {
       <p className="m-0 mb-3 text-sm text-muted">
         How the assistant answers. A Mode&apos;s prompt is how it behaves while a Session is in that Mode, in place
         of the Sparring one. Changes apply from the next reply. Tick a Mode to put it in the menu. A Mode is never
-        deleted, because messages name it: untick it to take it out of the menu.
+        deleted, because messages name it: untick it to take it out of the menu. At least one stays ticked, and a
+        default you untick passes to the first ticked Mode.
       </p>
       <div className="settings-row">
         <div className="settings-label">
@@ -241,13 +245,14 @@ export function ModesSection({ onLoad, onSave, onSaved }: ModeActions) {
             count={draft.modes.length}
             promptLimit={promptLimit(draft)}
             open={open === mode.id}
-            isDefault={mode.id === draft.sessionDefault || mode.id === draft.voiceNoteDefault}
+            last={!mode.retired && usable.length === 1}
             problem={(field) =>
               localProblem(draft, index, field) ?? (refused?.index === index && refused.field === field ? refused.text : undefined)
             }
             refusedHere={refused?.index === index && refused.field === "id" ? refused.text : undefined}
             onToggle={() => setOpen((current) => (current === mode.id ? undefined : mode.id))}
             onEdit={(patch) => edit(index, patch)}
+            onSwitch={(on) => change(switchMode(draft, index, on))}
             onMove={(step) => change(moveMode(draft, index, step))}
             onReset={() => edit(index, resetMode(mode))}
           />
@@ -297,11 +302,12 @@ function ModeRow({
   count,
   promptLimit,
   open,
-  isDefault,
+  last,
   problem,
   refusedHere,
   onToggle,
   onEdit,
+  onSwitch,
   onMove,
   onReset,
 }: {
@@ -310,11 +316,12 @@ function ModeRow({
   count: number;
   promptLimit: number;
   open: boolean;
-  isDefault: boolean;
+  last: boolean;
   problem: (field: Field) => string | undefined;
   refusedHere?: string;
   onToggle: () => void;
   onEdit: (patch: Partial<ModeInfo>) => void;
+  onSwitch: (on: boolean) => void;
   onMove: (step: number) => void;
   onReset: () => void;
 }) {
@@ -328,10 +335,10 @@ function ModeRow({
         <input
           type="checkbox"
           aria-label={`${name} in the menu`}
-          title={!mode.retired && isDefault ? "A default Mode stays in the menu: pick another default first." : undefined}
+          title={last ? LAST_MODE : undefined}
           checked={!mode.retired}
-          disabled={!mode.retired && isDefault}
-          onChange={(event) => onEdit({ retired: !event.target.checked })}
+          disabled={last}
+          onChange={(event) => onSwitch(event.target.checked)}
           className="mode-row-switch"
         />
         <button type="button" aria-expanded={open} aria-controls={bodyId} onClick={onToggle} className="mode-row-toggle">
@@ -394,9 +401,7 @@ function ModeRow({
                 Reset to default
               </button>
             )}
-            {!mode.retired && isDefault && (
-              <span className="text-xs text-muted">A default Mode stays in the menu: pick another default first.</span>
-            )}
+            {last && <span className="text-xs text-muted">{LAST_MODE}</span>}
             {refusedHere && (
               <span role="alert" className="text-xs text-danger">
                 {refusedHere}

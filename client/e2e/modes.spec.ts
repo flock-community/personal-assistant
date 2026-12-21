@@ -179,9 +179,12 @@ test("a fresh assistant offers Sparring and Braindump, and ticking a built-in mo
   await expect(menu.getByRole("menuitemradio", { name: /Plan/ })).toBeVisible();
 });
 
-test("an unticked mode leaves the menu, a default cannot be unticked, and new sessions start in the chosen default", async ({ page }) => {
+test("an unticked mode leaves the menu, an unticked default passes to a ticked mode, and new sessions start in the chosen default", async ({ page }) => {
   const modes = await openModeSettings(page);
-  await expect(modes.getByRole("checkbox", { name: "Sparring in the menu" })).toBeDisabled();
+  const sparring = modes.getByRole("checkbox", { name: "Sparring in the menu" });
+  await sparring.uncheck();
+  await expect(modes.getByLabel("New sessions start in")).not.toHaveValue("SPARRING");
+  await sparring.check();
 
   await modes.getByLabel("New sessions start in").selectOption("ANSWER");
   await modes.getByRole("checkbox", { name: "Plan in the menu" }).uncheck();

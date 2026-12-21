@@ -444,17 +444,20 @@ pub fn in_transaction<T>(
     Ok(value.expect("a committed transaction ran its work"))
 }
 
-/// A streamed reply, with the token counts the model reported, when it reported them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A streamed reply, with the token counts the model reported, when it reported them. `decode_rate` is how fast the
+/// model generated this reply's tokens, thinking and calls included, from its first generated token to its last: the
+/// model server's own timing when it sends one, else the gateway's.
+#[derive(Clone, Debug, PartialEq)]
 pub struct StreamedReply {
     pub text: String,
     pub prompt_tokens: Option<usize>,
     pub completion_tokens: Option<usize>,
+    pub decode_rate: Option<f64>,
 }
 
 /// One turn of the model with tools on offer: the reply, or the call it asks for instead. When it asked for several,
 /// the call is the first and `ignored_calls` counts the others.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ModelTurn {
     Reply(StreamedReply),
     ToolRequest { call: ToolCall, ignored_calls: usize },
@@ -547,8 +550,8 @@ pub trait ModelGateway: Send + Sync {
     async fn embed_query(&self, query: &str) -> Result<Vec<f32>, ModelError>;
 }
 
-/// The meters: how full the context window is and how fast the model writes. `tokens_per_second` counts from the
-/// first token, so a cold model loading before it does not count against the speed.
+/// The meters: how full the context window is and how fast the model writes. `tokens_per_second` is the decode speed:
+/// prompt processing, a cold model loading and the time a call runs do not count against it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ReplyStats {
     pub prompt_tokens: usize,
@@ -592,17 +595,11 @@ pub trait ApprovalStore: Send + Sync {
         at: DateTime<Utc>,
     ) -> Result<bool, StoreError>;
 
-    /// Withdraws the pending requests of the Session and returns them. What they hold of earlier calls goes.
-    fn withdraw_pending(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError>;
-
     /// The requests of the group (ADR 0070) in the order the turn stored them, the one that names it first.
     fn of_group(&self, group: ApprovalId) -> Result<Vec<PendingApproval>, StoreError>;
 
     /// The requests the user answered whose turn did not continue yet, oldest first.
     fn answered_not_resumed(&self) -> Result<Vec<PendingApproval>, StoreError>;
-
-    /// The requests of the Session a new Message withdrew, which the model was not told about yet.
-    fn withdrawn_not_told(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError>;
 
     /// Keeps what the Connector returned, so a restart does not call it again.
     fn record_result(&self, id: ApprovalId, result: &str) -> Result<(), StoreError>;
@@ -625,8 +622,6 @@ pub trait ApprovalStore: Send + Sync {
 
     /// The turn that followed the answer is over: what it held of the Connector's content is dropped.
     fn mark_resumed(&self, id: ApprovalId) -> Result<(), StoreError>;
-
-    fn mark_told(&self, ids: &[ApprovalId]) -> Result<(), StoreError>;
 
     /// Stores the standing Approval unless one with the same scope exists. Returns the one that holds.
     fn grant(&self, approval: &StandingApproval) -> Result<StandingApproval, StoreError>;

@@ -22,6 +22,7 @@ import {
   saveCachedCatalog,
   saveHeldModes,
   sessionMode,
+  switchMode,
 } from "./modes";
 
 const coach: ModeInfo = {
@@ -130,6 +131,19 @@ describe("the catalog", () => {
   it("moves a mode within bounds", () => {
     expect(moveMode(BUILT_IN_CATALOG, 0, 1).modes.map((m) => m.id).slice(0, 2)).toEqual(["BRAINDUMP", "SPARRING"]);
     expect(moveMode(BUILT_IN_CATALOG, 0, -1)).toBe(BUILT_IN_CATALOG);
+  });
+
+  it("lets any Mode leave the menu but the last, and passes a default that leaves to the first Mode still in it", () => {
+    const answer = switchMode(BUILT_IN_CATALOG, 2, true);
+    const noSparring = switchMode(answer, 0, false);
+    expect(menuModes(noSparring).map((mode) => mode.id)).toEqual(["BRAINDUMP", "ANSWER"]);
+    expect(noSparring.sessionDefault).toBe("BRAINDUMP");
+    expect(noSparring.voiceNoteDefault).toBe("BRAINDUMP");
+
+    const onlyAnswer = switchMode(noSparring, 1, false);
+    expect(menuModes(onlyAnswer).map((mode) => mode.id)).toEqual(["ANSWER"]);
+    expect([onlyAnswer.sessionDefault, onlyAnswer.voiceNoteDefault]).toEqual(["ANSWER", "ANSWER"]);
+    expect(switchMode(onlyAnswer, 2, false)).toBe(onlyAnswer);
   });
 
   it("offers only Sparring and Braindump until the user switches another built-in Mode on", () => {

@@ -103,6 +103,7 @@ impl RoundsFeature {
         let settings = HarnessFeature::new(description, harness, "rounds.enabled")
             .setting(Setting::new("rounds.quiet_start", "Quiet from").unit("h"))
             .setting(Setting::new("rounds.quiet_end", "Quiet until").unit("h"))
+            .setting(Setting::new("rounds.developments", "On"))
             .setting(Setting::new("rounds.sources.vault", "Read changed notes"))
             .setting(Setting::new("rounds.sources.note_tasks", "Read open checkboxes in notes"))
             .setting(Setting::new("rounds.sources.calendar", "Read the calendar"))

@@ -134,6 +134,19 @@ describe("the tasks of Scheduled tasks", () => {
     expect(html).not.toContain("task-result ");
   });
 
+  it("give Latest developments its own switch, so every task can be off while the Feature stays on", () => {
+    const view = rounds();
+    const off = { ...view, fields: view.fields.map((each) => (each.key === "rounds.developments" ? { ...each, value: "false" } : each)) };
+    const model = scheduledTasks(off);
+    expect(model.round.switchKey).toBe("rounds.developments");
+    expect(model.round.on).toBe(false);
+    expect(scheduledTasks(view).round.on).toBe(true);
+
+    const html = renderToStaticMarkup(<ScheduledTasks view={off} disabled={false} onSave={never} onAction={never} />);
+    expect(html).toMatch(/class="task-switch-word">Off<\/span><input type="checkbox" role="switch" aria-label="Latest developments"/);
+    expect(html).toMatch(/task-state-line">.*Off<\/span><span class="task-meta-text task-meta-line">/);
+  });
+
   it("invite the first task when the user has none", () => {
     const view = rounds();
     const html = renderToStaticMarkup(

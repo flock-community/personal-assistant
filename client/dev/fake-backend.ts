@@ -270,6 +270,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
   },
   rounds: {
     enabled: false,
+    developments: true,
     intervalMinutes: 60,
     idleMinutes: 5,
     quietStart: 22,
@@ -287,6 +288,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     documentTokens: 4000,
   },
   transcription: { enabled: true, model: "large-v3-turbo", idleMinutes: 0 },
+  approvals: { autoMode: false },
   connectors: { gmail: { enabled: false }, webSearch: { enabled: false } },
 };
 

@@ -525,9 +525,12 @@ type RoundSources {
   mail: Boolean?
 }
 
-/* Rounds (ADR 0040), off by default. The quiet hours run from quietStart up to quietEnd, hours in place.zone. */
+/* Rounds (ADR 0040), off by default. enabled starts and stops every Scheduled Task (ADR 0080); developments is the
+   switch of the built-in Latest developments alone, on by default. The quiet hours run from quietStart up to quietEnd,
+   hours in place.zone. */
 type RoundSettings {
   enabled: Boolean?,
+  developments: Boolean?,
   intervalMinutes: Integer?,
   idleMinutes: Integer?,
   quietStart: Integer?,
@@ -566,6 +569,12 @@ type ConnectorSettings {
   webSearch: ConnectorSwitch?
 }
 
+/* autoMode (ADR 0086): on, the model creates Projects and Tasks without an Approval, also in a turn that holds Connector
+   content. Every other task write and every Outward Act still asks. */
+type ApprovalSettings {
+  autoMode: Boolean?
+}
+
 type HarnessSettings {
   inference: InferenceSettings?,
   place: PlaceSettings?,
@@ -578,6 +587,7 @@ type HarnessSettings {
   rounds: RoundSettings?,
   attachments: AttachmentSettings?,
   transcription: TranscriptionSettings?,
+  approvals: ApprovalSettings?,
   connectors: ConnectorSettings?
 }
 

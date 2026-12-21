@@ -113,6 +113,8 @@ pub struct RoundSources {
 #[serde(default, deny_unknown_fields)]
 pub struct RoundSettings {
     pub enabled: bool,
+    /// The switch of the built-in task Latest developments, apart from `enabled`, which starts and stops every task.
+    pub developments: bool,
     pub interval_minutes: u32,
     pub idle_minutes: u32,
     pub quiet_start: u32,
@@ -178,6 +180,13 @@ impl Default for RoundSettings {
     }
 }
 
+/// Auto mode (ADR 0086): a Project or Task the model creates in a turn with Connector content asks no Approval.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ApprovalSettings {
+    pub auto_mode: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub budget: Budget,
@@ -201,6 +210,7 @@ pub struct Settings {
     pub attachments: AttachmentSettings,
     /// Whether and how the backend transcribes a voice note (ADR 0068).
     pub transcription: TranscriptionSettings,
+    pub approvals: ApprovalSettings,
 }
 
 impl Default for Settings {
@@ -250,6 +260,7 @@ impl Default for Settings {
             },
             rounds: RoundSettings {
                 enabled: false,
+                developments: true,
                 interval_minutes: 60,
                 idle_minutes: 5,
                 quiet_start: 22,
@@ -270,6 +281,7 @@ impl Default for Settings {
                 document_tokens: 4_000,
             },
             transcription: TranscriptionSettings::default(),
+            approvals: ApprovalSettings::default(),
         }
     }
 }
