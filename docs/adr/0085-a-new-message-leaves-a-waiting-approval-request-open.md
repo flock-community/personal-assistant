@@ -30,6 +30,8 @@ ADR 0070), and its reply answers the Messages of that turn.
 ## Consequences
 
 - No new request gets the status `WITHDRAWN`. The status stays for the requests withdrawn before this change.
-- The turn of the new Message tells the model about each request that waits: the call, and that it waits for the
-  user's answer and must not be asked for again. Each note counts toward the calls of that turn.
+- Each turn, of a new Message or resumed, tells the model about each other request of the Session that waits: the
+  call, and that it waits for the user's answer and must not be asked for again. The notes go to that turn only: they
+  are not stored with its reply, and they do not count toward its calls (`MAX_CALLS_PER_TURN`), so requests that wait
+  never block later calls.
 - A resumed turn can come after later Messages and their replies. Its reply is stored last in the Session.

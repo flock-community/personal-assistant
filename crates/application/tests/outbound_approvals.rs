@@ -592,6 +592,49 @@ async fn a_new_message_leaves_a_pending_request_open_and_its_answer_still_contin
 }
 
 #[tokio::test]
+async fn requests_that_still_wait_are_not_calls_of_a_new_turn() {
+    let app = app();
+    let id = app.open().await;
+    for query in ["visa", "lease", "tax", "loan"] {
+        app.fakes.model.call("stub_search", &format!(r#"{{"query":"{query}"}}"#));
+        app.send(Some(&id), &format!("find my {query} mail")).await;
+    }
+    assert_eq!(app.pending().await.len(), 4);
+
+    app.fakes.model.call("stub_search", r#"{"query":"bank"}"#);
+    app.send(Some(&id), "find my bank mail").await;
+
+    assert_eq!(app.fakes.model.last_turn().exchanges.len(), 4);
+    assert_eq!(app.pending().await.len(), 5);
+}
+
+#[tokio::test]
+async fn the_still_waiting_note_reaches_only_the_turn_that_runs_and_is_never_stored() {
+    let app = app();
+    let id = app.open().await;
+    app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
+    app.send(Some(&id), "find my visa mail").await;
+    let approval = app.the_pending().await.id;
+    let notes = |turn: &pa_application::testing::TurnRequest| {
+        format!("{:?}", turn.context.messages).matches("still waits").count()
+            + turn.exchanges.iter().filter(|e| e.result.contains("still waits")).count()
+    };
+
+    for text in ["hi", "how are you"] {
+        app.fakes.model.reply(Ok("Hello."));
+        app.send(Some(&id), text).await;
+        assert_eq!(notes(&app.fakes.model.last_turn()), 1);
+    }
+    app.fakes.model.reply(Ok("Found it."));
+    assert!(matches!(app.answer(approval, ApprovalChoice::Once, None).await, AnswerOutcome::Recorded(_)));
+    assert_eq!(notes(&app.fakes.model.last_turn()), 0);
+    app.fakes.model.reply(Ok("Bye."));
+    app.send(Some(&id), "thanks").await;
+
+    assert_eq!(notes(&app.fakes.model.last_turn()), 0);
+}
+
+#[tokio::test]
 async fn only_the_first_answer_counts_and_a_choice_the_tool_does_not_offer_is_refused() {
     let app = app();
     let id = app.open().await;

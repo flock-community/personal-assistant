@@ -54,10 +54,10 @@ const MAX_CALLS_PAST_LIMIT: usize = 2;
 const MAX_TASK_WRITES_PER_TURN: usize = 20;
 /// What the model is told of a task write that waits for the user's answer with the others of its turn (ADR 0070).
 const WAITS_WITH_THE_OTHERS: &str = "Not made yet: this change waits for the user's approval, together with the other task changes you ask for in this turn. Ask for those now. Once the user has answered, you are told what came of each.";
-/// Ends a user Message in the history whose reply the user stopped (PER-192), so the model does not answer it as if
-/// nothing happened.
 /// What the model is told in a later turn of a request that still waits for the user's answer (ADR 0085).
 const STILL_WAITS: &str = "Not made yet: you asked for this earlier, and it still waits for the user's approval. Do not ask for it again. The user answers it on its card.";
+/// Ends a user Message in the history whose reply the user stopped (PER-192), so the model does not answer it as if
+/// nothing happened.
 const INTERRUPTED_NOTE: &str = "[The user stopped your reply to this message before it finished.]";
 const CALL_LIMIT: &str = "That is more calls than one turn allows. Nothing was run. Reply now with what you have, without calling a tool.";
 
@@ -453,15 +453,7 @@ impl Core {
         if batch.is_empty() {
             return Ok(());
         }
-        let waiting = self
-            .ports
-            .approvals
-            .pending()?
-            .into_iter()
-            .filter(|a| &a.session_id == session_id)
-            .map(|a| ToolExchange::told(a.call, STILL_WAITS))
-            .collect();
-        self.run_turn(session_id, &batch, MessageId::mint(), waiting, None, watch).await
+        self.run_turn(session_id, &batch, MessageId::mint(), Vec::new(), None, watch).await
     }
 
     async fn resume(&self, approval: ApprovalId) -> Result<(), Failure> {
@@ -497,7 +489,8 @@ impl Core {
     /// One turn: the Recall, then the model, which may ask for Connector calls before it replies. A call that needs
     /// an Approval ends the turn (ADR 0020): the request is stored and no reply or Extraction follows. `resuming` is
     /// the answered request the turn continues, or its group (ADR 0070); the `carried` exchanges come before the
-    /// model's own.
+    /// model's own. A note on each request of the Session that still waits comes before both, for this turn only: it
+    /// is not a call and is not stored (ADR 0085).
     async fn run_turn(
         &self,
         session_id: &SessionId,
@@ -509,6 +502,13 @@ impl Core {
     ) -> Result<(), Failure> {
         let ports = &self.ports;
         let Some(session) = ports.sessions.find(session_id)? else { return Ok(()) };
+        let still_waiting: Vec<ToolExchange> = ports
+            .approvals
+            .pending()?
+            .into_iter()
+            .filter(|a| &a.session_id == session_id)
+            .map(|a| ToolExchange::told(a.call, STILL_WAITS))
+            .collect();
         let in_batch: HashSet<MessageId> = batch.iter().map(|m| m.id).collect();
         let history: Vec<Message> =
             with_connector_exchanges(&session.messages, &ports.sessions.exchanges(session_id)?)
@@ -597,7 +597,14 @@ impl Core {
                 },
                 _ => carried,
             };
-            let turn = TurnState { session_id, answers: &answers, reply_id, tainted, resuming: lead };
+            let turn = TurnState {
+                session_id,
+                answers: &answers,
+                reply_id,
+                tainted,
+                resuming: lead,
+                still_waiting: &still_waiting,
+            };
             let conversation = self.converse(&turn, &context, exchanges, &on_delta).await?;
             let finish = || {
                 for approval in resuming.unwrap_or_default() {
@@ -726,7 +733,8 @@ impl Core {
             }
         };
         loop {
-            let asked = self.ports.model.stream_turn(context, &tools, &exchanges, &streamed).await?;
+            let told = [turn.still_waiting, &exchanges].concat();
+            let asked = self.ports.model.stream_turn(context, &tools, &told, &streamed).await?;
             let next_waits =
                 matches!(&asked, ModelTurn::ToolRequest { call, .. } if TaskService::writes(&call.name));
             if !waiting.is_empty() && !next_waits {
@@ -1426,6 +1434,7 @@ struct TurnState<'a> {
     reply_id: MessageId,
     tainted: bool,
     resuming: Option<&'a PendingApproval>,
+    still_waiting: &'a [ToolExchange],
 }
 
 struct DurableParts {
