@@ -204,18 +204,18 @@ fn array(items: Value) -> Value {
 }
 
 /// The reason comes before the two answers it supports: field order is generation order.
+pub fn verdict_schema() -> Value {
+    object(&[
+        ("reason", json!({ "type": "string" })),
+        ("spamOrPhishing", json!({ "type": "boolean" })),
+        ("assistantInstructions", json!({ "type": "boolean" })),
+    ])
+}
+
 pub(super) fn verdict_format() -> Value {
     json!({
         "type": "json_schema",
-        "json_schema": {
-            "name": "verdict",
-            "strict": true,
-            "schema": object(&[
-                ("reason", json!({ "type": "string" })),
-                ("spamOrPhishing", json!({ "type": "boolean" })),
-                ("assistantInstructions", json!({ "type": "boolean" })),
-            ]),
-        },
+        "json_schema": { "name": "verdict", "strict": true, "schema": verdict_schema() },
     })
 }
 

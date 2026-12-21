@@ -3,6 +3,7 @@
 //! on a low score, except `mail-verdict` and `mail-run-summary`, which have a pass bar. Each suite appends its rows to
 //! its file in `results/`.
 
+pub mod aigentic;
 pub mod backstory_cost;
 pub mod commit;
 pub mod extraction;

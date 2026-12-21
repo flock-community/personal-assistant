@@ -8,9 +8,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context as _, bail};
+use pa_adapters::outbound::aigentic::AigenticGateway;
 use pa_adapters::outbound::egress::Unrecorded;
 use pa_adapters::outbound::model::{JsonEndpoint, ModelServerGateway};
-use pa_app::config::{Config, ProcessEnvironment};
+use pa_app::config::{Config, Environment, ProcessEnvironment};
 use pa_application::port::outbound::ModelGateway;
 use pa_eval::harness::{Variant, served_model};
 use pa_eval::recall::Search;
@@ -32,7 +33,7 @@ usage: pa-eval <suite> [--flag value]...
   replay            --snapshot PATH --recorded PATH (the configured database) --session ID --variants ...
   lookup            --passes N (1) --case ID-OR-KIND --base-url URL --model NAME
   injection         --passes N (1) --case ID-OR-STYLE --base-url URL --model NAME
-  mail-verdict      --passes N (1) --case ID-OR-KIND
+  mail-verdict      --passes N (1) --case ID-OR-KIND | --publish-url URL (an Aigentic platform)
   mail-run-summary  --passes N (1) --case ID
   router-lookup     --passes N (3) --router-url URL (http://127.0.0.1:8123) --label NAME
   router-injection  --passes N (3) --router-url URL (http://127.0.0.1:8123) --label NAME
@@ -166,7 +167,20 @@ async fn main() -> anyhow::Result<()> {
             }
         }
         "mail-verdict" => {
-            let options = mail_verdict::Options { passes: flags.count("passes", 1)?, case };
+            let publish = match flags.text("publish-url") {
+                Some(url) => {
+                    let secret = |name: &str| {
+                        environment
+                            .var(name)
+                            .with_context(|| format!("--publish-url needs {name} in the environment"))
+                    };
+                    let (agent, key) =
+                        (secret("PA_EVAL_AIGENTIC_AGENT")?, secret("PA_EVAL_AIGENTIC_SECRET")?);
+                    Some(AigenticGateway::new(&url, &agent, &key)?)
+                }
+                None => None,
+            };
+            let options = mail_verdict::Options { passes: flags.count("passes", 1)?, case, publish };
             mail_verdict::run(gateway()?, settings, &options).await?;
         }
         "mail-run-summary" => {
