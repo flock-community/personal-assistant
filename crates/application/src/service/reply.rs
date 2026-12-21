@@ -811,7 +811,13 @@ impl Core {
                             Assessment::Refused => ToolExchange::told(call, NOT_ON_OFFER),
                         }
                     };
-                    exchanges.push(ToolExchange { result: exchange.result + &note, ..exchange });
+                    let exchange = ToolExchange { result: exchange.result + &note, ..exchange };
+                    // A write auto mode made while the group waits ran already: the resume starts from the first
+                    // request's exchanges, so it must find it there (ADR 0086).
+                    if let Some(first) = waiting.first_mut() {
+                        first.exchanges.push(exchange.clone());
+                    }
+                    exchanges.push(exchange);
                     if let Some(approval) = turn.resuming {
                         self.ports.approvals.record_progress(approval.id, &exchanges)?;
                     }
