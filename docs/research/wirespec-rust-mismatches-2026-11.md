@@ -155,7 +155,9 @@ emitter option for unsigned integers.
 Reproducing test: read `{"name":"a","size":-1}` into `Upload`; it reads with `size == -1`.
 
 Our references: `issue_3_integer_is_a_signed_i64_so_a_negative_size_reads` in
-`crates/adapters/tests/wirespec_roundtrip.rs`.
+`crates/adapters/tests/wirespec_roundtrip.rs`. Handled here, in the mapping of `crates/adapters/src/inbound/http/dto.rs`
+and the routes: an unsigned count or size is cast to the generated i64 when it is written, and a position or interval
+that is read is converted with `try_from`, so a negative one is refused with the Problem it had before.
 
 ## 4. A refined type does not check its pattern when it is read
 
@@ -367,7 +369,8 @@ Suggested emitter fix: import `regex` only where a pattern is used, and name mod
 
 Reproducing test: remove the allows and build.
 
-Our references: `crates/contract/src/lib.rs`.
+Our references: `crates/contract/src/lib.rs`. Kept here: the generated module is wrapped in
+`#[allow(clippy::all, non_snake_case)]` and `#[rustfmt::skip]`, so the workspace builds clean with `-D warnings`.
 
 ## 11. A bytes body has no Content-Type and shares the JSON body serializer
 
@@ -543,21 +546,26 @@ does not percent-encode a path segment (issue 12), so the web client encodes eac
   stored arrives with the next poll. It skips a CANCELLED reply too, as it did before it knew the reason, and leaves
   out an approval it cannot read, as it shows no Approval card.
 - These stay hand-written:
-  - the WebSocket of the ReplyStream on both sides, around the path and the 404 that `OpenReplyStream` gives, as a
-    channel has no path (issue 9);
-  - the bridge from the router to the generated endpoint functions on the backend, and the HTTP transport of both
-    clients, as the generated `Handler` and `Call` traits return futures that are not Send (issue 8);
-  - the web client's percent-encoding of path segments (issue 12, TypeScript), and
-    `client/scripts/patch-generated.mjs`, as the TypeScript output still imports types as values and does not pass
-    a strict tsconfig;
-  - the Attachment-Name header and the filename of `Content-Disposition`, which are percent-encoded text;
-  - the control routes of the desktop app (`/desktop/*`): another process serves them, the stack runner of the
-    desktop app and of `pa-stack` (`crates/stack/src/control.rs`, a plain listener on loopback port 14174 that
-    `vite preview` proxies), not the backend, which they restart and update. Only the web
-    client's `DesktopUpdate.tsx` calls them, with its own `DesktopState` and check outcome types. Declaring them in
-    the assistant's contract would describe a backend route that does not exist;
-  - the outbound adapters' types, which are the wire of other services (Whisper, the model server, Gmail, the
-    Extensions), and the stored rows in `persistence`.
+  - transports:
+    - the WebSocket of the ReplyStream on both sides, around the path and the 404 that `OpenReplyStream` gives, as a
+      channel has no path (issue 9);
+    - the bridge from the router to the generated endpoint functions on the backend, and the HTTP transport of both
+      clients, as the generated `Handler` and `Call` traits return futures that are not Send (issue 8);
+  - the mapping between the domain types and the generated wire types, in `crates/adapters/src/inbound/http/dto.rs`
+    and the clients: the contract describes the wire, not the domain;
+  - what the TypeScript emitter has to change first: the web client's percent-encoding of path segments (issue 12),
+    and `client/scripts/patch-generated.mjs`, as the TypeScript output still imports types as values and does not
+    pass a strict tsconfig;
+  - the Attachment-Name header and the filename of `Content-Disposition`: they are percent-encoded UTF-8, which the
+    contract cannot express, so the side that writes one encodes it and the side that reads it decodes it;
+  - out of scope:
+    - the control routes of the desktop app (`/desktop/*`): another process serves them, the stack runner of the
+      desktop app and of `pa-stack` (`crates/stack/src/control.rs`, a plain listener on loopback port 14174 that
+      `vite preview` proxies), not the backend, which they restart and update. Only the web client's
+      `DesktopUpdate.tsx` calls them, with its own `DesktopState` and check outcome types. Declaring them in the
+      assistant's contract would describe a backend route that does not exist;
+    - the outbound adapters' types, which are the wire of other services (Whisper, the model server, Gmail, the
+      Extensions), and the stored rows in `persistence`.
 
 Refreshing the captured samples: `make wire-samples` runs the `http_api` suite with `PA_WIRE_CAPTURE` set and
 rewrites `crates/adapters/tests/fixtures/wire/samples.json` with `scripts/wire-samples.py`. The script picks among
