@@ -1031,10 +1031,12 @@ endpoint GetMailAssist GET /mail/{id: String}/assist -> {
 
 /* The stored summary, or one the model writes now and that is stored. 404 mail-not-found. 424 mail-unavailable: the
    mailbox did not answer. 503 model-unavailable: the model did not answer with a usable result. 422 mail-too-long: the
-   model window cannot hold the mail, so no call is made; asking again gives the same answer. */
+   model window cannot hold the mail, so no call is made; asking again gives the same answer. 409 mail-assist-off: Mail
+   assist is switched off and nothing is stored. */
 endpoint SummarizeMail POST /mail/{id: String}/summary -> {
   200 -> MailSummaryText
   404 -> Problem
+  409 -> Problem
   422 -> Problem
   424 -> Problem
   503 -> Problem
@@ -1044,6 +1046,7 @@ endpoint SummarizeMail POST /mail/{id: String}/summary -> {
 endpoint CheckMail POST /mail/{id: String}/verdict -> {
   200 -> MailVerdictView
   404 -> Problem
+  409 -> Problem
   422 -> Problem
   424 -> Problem
   503 -> Problem
@@ -1055,6 +1058,7 @@ endpoint ReviseMailDraft POST DraftRevisionRequest /mail/{id: String}/draft/revi
   200 -> DraftRevision
   400 -> Problem
   404 -> Problem
+  409 -> Problem
   422 -> Problem
   424 -> Problem
   503 -> Problem
@@ -1261,6 +1265,7 @@ endpoint GetMailRun GET /mail/runs/latest -> {
    the mail is in no run. */
 endpoint CloseMailRunRow POST MailRunCloseRequest /mail/runs/mails/{id: String}/close -> {
   200 -> MailRunReport
+  400 -> Problem
   404 -> Problem
 }
 
@@ -1674,6 +1679,7 @@ endpoint GetFeature GET /features/{id: String} -> {
    false), or a code of the Feature's own. Switching on what is on records the confirmation again. */
 endpoint SwitchFeature POST FeatureSwitch /features/{id: String}/switch -> {
   200 -> FeatureView
+  400 -> Problem
   404 -> Problem
   409 -> FeatureProblem
 }
@@ -1698,6 +1704,7 @@ endpoint SetFeatureSecret PUT FeatureSecret /features/{id: String}/secrets/{key:
 
 endpoint RemoveFeatureSecret DELETE /features/{id: String}/secrets/{key: String} -> {
   200 -> FeatureView
+  400 -> Problem
   404 -> Problem
   409 -> FeatureProblem
 }

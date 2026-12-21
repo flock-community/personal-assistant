@@ -36,6 +36,7 @@ pub enum Response {
     Response200(Response200),
     Response400(Response400),
     Response404(Response404),
+    Response409(Response409),
     Response422(Response422),
     Response424(Response424),
     Response503(Response503),
@@ -43,6 +44,7 @@ pub enum Response {
 impl From<Response200> for Response { fn from(value: Response200) -> Self { Response::Response200(value) } }
 impl From<Response400> for Response { fn from(value: Response400) -> Self { Response::Response400(value) } }
 impl From<Response404> for Response { fn from(value: Response404) -> Self { Response::Response404(value) } }
+impl From<Response409> for Response { fn from(value: Response409) -> Self { Response::Response409(value) } }
 impl From<Response422> for Response { fn from(value: Response422) -> Self { Response::Response422(value) } }
 impl From<Response424> for Response { fn from(value: Response424) -> Self { Response::Response424(value) } }
 impl From<Response503> for Response { fn from(value: Response503) -> Self { Response::Response503(value) } }
@@ -54,6 +56,7 @@ pub enum Response2XX {
 pub enum Response4XX {
     Response400(Response400),
     Response404(Response404),
+    Response409(Response409),
     Response422(Response422),
     Response424(Response424),
 }
@@ -69,6 +72,7 @@ pub enum ResponseDraftRevision {
 pub enum ResponseProblem {
     Response400(Response400),
     Response404(Response404),
+    Response409(Response409),
     Response422(Response422),
     Response424(Response424),
     Response503(Response503),
@@ -120,6 +124,23 @@ impl Response404 {
         Response404 {
             status: 404_i32,
             headers: Response404Headers {},
+            body: body
+        }
+    }
+}
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response409Headers;
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response409 {
+    pub status: i32,
+    pub headers: Response409Headers,
+    pub body: Problem,
+}
+impl Response409 {
+    pub fn new(body: Problem) -> Self {
+        Response409 {
+            status: 409_i32,
+            headers: Response409Headers {},
             body: body
         }
     }
@@ -200,6 +221,9 @@ pub mod ReviseMailDraft {
             Response::Response404(r) => {
                 return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
             }
+            Response::Response409(r) => {
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
+            }
             Response::Response422(r) => {
                 return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
             }
@@ -221,6 +245,9 @@ pub mod ReviseMailDraft {
             }
             404_i32 => {
                 return Ok(Response::Response404(Response404::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
+            }
+            409_i32 => {
+                return Ok(Response::Response409(Response409::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             422_i32 => {
                 return Ok(Response::Response422(Response422::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));

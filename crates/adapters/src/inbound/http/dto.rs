@@ -36,7 +36,7 @@ use pa_domain::model::{
 use pa_domain::round::{Round, RoundOutcome};
 use pa_domain::tasks::{Kept, Project, Subtask, Task, Unkept};
 use regex::Regex;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 static MESSAGE_ID: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").expect("valid pattern")
@@ -102,9 +102,9 @@ pub(super) fn fact_ids(request: &EraseFactsRequest) -> Result<Vec<FactId>, Strin
 }
 
 /// A Fact as the erase confirmation shows it. `validTo` is set on a superseded Fact.
-pub(super) fn erasable_fact(fact: &Fact) -> Value {
+pub(super) fn erasable_fact(fact: &Fact) -> wire::erasable_fact::ErasableFact {
     use wire::provenance::Provenance as WireProvenance;
-    to_wire(wire::erasable_fact::ErasableFact {
+    wire::erasable_fact::ErasableFact {
         fact_id: fact.id.to_string(),
         statement: fact.statement.clone(),
         provenance: match fact.provenance {
@@ -114,25 +114,28 @@ pub(super) fn erasable_fact(fact: &Fact) -> Value {
         },
         valid_from: wire_instant(fact.valid_from),
         valid_to: fact.valid_to.map(wire_instant),
-    })
+    }
 }
 
-pub(super) fn relation(relation: &Relation) -> Value {
-    json!({ "relationId": relation.id.to_string(), "name": relation.name })
+pub(super) fn relation(relation: &Relation) -> wire::renamed_relation::RenamedRelation {
+    wire::renamed_relation::RenamedRelation {
+        relation_id: relation.id.to_string(),
+        name: relation.name.clone(),
+    }
 }
 
-pub(super) fn project(project: &Project) -> Value {
-    to_wire(wire::project::Project {
+pub(super) fn project(project: &Project) -> wire::project::Project {
+    wire::project::Project {
         project_id: project.id.to_string(),
         title: project.title.clone(),
         description: project.description.clone(),
         archived: project.archived,
         linked: project.link.as_ref().map(|l| l.connector.clone()),
-    })
+    }
 }
 
-pub(super) fn task(task: &Task) -> Value {
-    to_wire(wire::task::Task {
+pub(super) fn task(task: &Task) -> wire::task::Task {
+    wire::task::Task {
         task_id: task.id.to_string(),
         project_id: task.project.map(|id| id.to_string()),
         title: task.title.clone(),
@@ -145,11 +148,11 @@ pub(super) fn task(task: &Task) -> Value {
         notice: wire_notice(task.link.as_ref()),
         repeats: task.repeats.clone(),
         replaced: wire_replaced(task.link.as_ref()),
-    })
+    }
 }
 
-pub(super) fn subtask(subtask: &Subtask) -> Value {
-    to_wire(wire::subtask::Subtask {
+pub(super) fn subtask(subtask: &Subtask) -> wire::subtask::Subtask {
+    wire::subtask::Subtask {
         subtask_id: subtask.id.to_string(),
         task_id: subtask.task.to_string(),
         title: subtask.title.clone(),
@@ -163,7 +166,7 @@ pub(super) fn subtask(subtask: &Subtask) -> Value {
         repeats: subtask.repeats.clone(),
         replaced: wire_replaced(subtask.link.as_ref()),
         below: subtask.below.iter().map(ToString::to_string).collect(),
-    })
+    }
 }
 
 fn wire_notice(link: Option<&pa_domain::tasks::Link>) -> Option<String> {
@@ -184,8 +187,8 @@ fn wire_replaced(link: Option<&pa_domain::tasks::Link>) -> Option<wire::replaced
 }
 
 /// A Relation as the client lists it (ADR 0033). `facts` counts the Facts about it that are not links.
-pub(super) fn relation_listing(listing: &RelationListing) -> Value {
-    to_wire(wire::relation_summary::RelationSummary {
+pub(super) fn relation_listing(listing: &RelationListing) -> wire::relation_summary::RelationSummary {
+    wire::relation_summary::RelationSummary {
         relation_id: listing.relation.id.to_string(),
         name: listing.relation.name.clone(),
         facts: listing.facts as i64,
@@ -201,11 +204,11 @@ pub(super) fn relation_listing(listing: &RelationListing) -> Value {
             .collect(),
         addresses: listing.addresses.clone(),
         mail_query: listing.mail_query.clone(),
-    })
+    }
 }
 
-pub(super) fn notebook(reading: &NotebookReading) -> Value {
-    to_wire(wire::notebook::Notebook {
+pub(super) fn notebook(reading: &NotebookReading) -> wire::notebook::Notebook {
+    wire::notebook::Notebook {
         markdown: reading.markdown.clone(),
         pages: reading
             .pages
@@ -217,12 +220,12 @@ pub(super) fn notebook(reading: &NotebookReading) -> Value {
                 mail_query: page.mail_query.clone(),
             })
             .collect(),
-    })
+    }
 }
 
-pub(super) fn related_pages(related: &RelatedPages) -> Value {
+pub(super) fn related_pages(related: &RelatedPages) -> wire::related_pages::RelatedPages {
     use wire::related_reason::RelatedReason as WireReason;
-    to_wire(wire::related_pages::RelatedPages {
+    wire::related_pages::RelatedPages {
         pages: related
             .pages
             .iter()
@@ -241,7 +244,7 @@ pub(super) fn related_pages(related: &RelatedPages) -> Value {
             name: related.sender.relation.as_ref().map(|r| r.name.clone()),
             unconfirmed: related.sender.unconfirmed,
         },
-    })
+    }
 }
 
 /// The command of a batch, or the code and description of the Problem that refuses it. `messageId` is minted by the
@@ -310,9 +313,9 @@ pub(crate) fn instant(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::AutoSi, true)
 }
 
-pub(super) fn session(view: &SessionView) -> Value {
+pub(super) fn session(view: &SessionView) -> wire::session::Session {
     let session = &view.session;
-    to_wire(wire::session::Session {
+    wire::session::Session {
         session_id: wire::session_id::SessionId { value: session.id.0.clone() },
         opened_at: wire_instant(session.opened_at),
         closed_at: session.closed_at.map(wire_instant),
@@ -323,11 +326,7 @@ pub(super) fn session(view: &SessionView) -> Value {
             .mail
             .as_ref()
             .map(|mail| wire::session_mail::SessionMail { mail_id: mail.mail_id.clone() }),
-    })
-}
-
-fn to_wire(value: impl serde::Serialize) -> Value {
-    serde_json::to_value(value).expect("a wire type has string keys")
+    }
 }
 
 fn wire_instant(at: DateTime<Utc>) -> wire::instant::Instant {
@@ -347,7 +346,7 @@ fn message(message: &Message, view: &SessionView) -> Option<wire::message::Messa
             authored_at: wire_instant(m.authored_at),
             text: m.text.clone(),
             mode: Some(m.mode.0.clone()),
-            attachments: Some(m.attachments.iter().map(wire_attachment).collect()),
+            attachments: Some(m.attachments.iter().map(attachment).collect()),
             interrupted: Some(view.session.interrupted.contains(&m.id)),
         }),
         Message::Exchange(_) => return None,
@@ -387,11 +386,7 @@ fn message(message: &Message, view: &SessionView) -> Option<wire::message::Messa
 }
 
 /// An Attachment as the client lists it (ADR 0059); its bytes are at `GET /attachments/{id}`.
-pub(super) fn attachment(a: &Attachment) -> Value {
-    to_wire(wire_attachment(a))
-}
-
-fn wire_attachment(a: &Attachment) -> wire::attachment::Attachment {
+pub(super) fn attachment(a: &Attachment) -> wire::attachment::Attachment {
     use wire::attachment_kind::AttachmentKind as Kind;
     wire::attachment::Attachment {
         attachment_id: wire::attachment_id::AttachmentId { value: a.id.to_string() },
@@ -407,15 +402,15 @@ fn wire_attachment(a: &Attachment) -> wire::attachment::Attachment {
     }
 }
 
-pub(super) fn session_summary(listed: &SessionListItem) -> Value {
-    to_wire(wire::session_summary::SessionSummary {
+pub(super) fn session_summary(listed: &SessionListItem) -> wire::session_summary::SessionSummary {
+    wire::session_summary::SessionSummary {
         session_id: wire::session_id::SessionId { value: listed.id.0.clone() },
         opened_at: wire_instant(listed.opened_at),
         closed_at: listed.closed_at.map(wire_instant),
         thread: listed.thread.clone(),
         title: listed.title.clone(),
         last_activity_at: wire_instant(listed.last_activity_at),
-    })
+    }
 }
 
 pub(super) fn approval_choice(choice: wire::approval_choice::ApprovalChoice) -> ApprovalChoice {
@@ -460,10 +455,10 @@ pub(crate) fn approval_request(approval: &PendingApproval) -> wire::approval_req
 }
 
 /// The recorded answer. `choice` is absent for a withdrawn request.
-pub(super) fn approval_decision(approval: &PendingApproval) -> Value {
+pub(super) fn approval_decision(approval: &PendingApproval) -> wire::approval_decision::ApprovalDecision {
     use wire::approval_choice::ApprovalChoice as WireChoice;
     use wire::approval_status::ApprovalStatus as WireStatus;
-    to_wire(wire::approval_decision::ApprovalDecision {
+    wire::approval_decision::ApprovalDecision {
         approval_id: wire::approval_id::ApprovalId { value: approval.id.to_string() },
         status: match approval.status {
             ApprovalStatus::Pending => WireStatus::PENDING,
@@ -478,12 +473,12 @@ pub(super) fn approval_decision(approval: &PendingApproval) -> Value {
             ApprovalChoice::Deny => WireChoice::DENY,
         }),
         reason: approval.reason.clone(),
-    })
+    }
 }
 
-pub(super) fn standing_approval(standing: &StandingApproval) -> Value {
+pub(super) fn standing_approval(standing: &StandingApproval) -> wire::standing_approval::StandingApproval {
     use wire::approval_origin::ApprovalOrigin as WireOrigin;
-    to_wire(wire::standing_approval::StandingApproval {
+    wire::standing_approval::StandingApproval {
         standing_id: wire::approval_id::ApprovalId { value: standing.id.to_string() },
         connector: standing.connector.clone(),
         tool: standing.tool.clone(),
@@ -492,12 +487,12 @@ pub(super) fn standing_approval(standing: &StandingApproval) -> Value {
             ApprovalOrigin::Button => WireOrigin::BUTTON,
         },
         granted_at: wire_instant(standing.granted_at),
-    })
+    }
 }
 
-pub(crate) fn disclosure(disclosure: &Disclosure) -> Value {
+pub(crate) fn disclosure(disclosure: &Disclosure) -> wire::disclosure::Disclosure {
     use wire::approval_choice::ApprovalChoice as WireChoice;
-    to_wire(wire::disclosure::Disclosure {
+    wire::disclosure::Disclosure {
         disclosure_id: disclosure.id.to_string(),
         session_id: disclosure
             .session_id
@@ -516,12 +511,12 @@ pub(crate) fn disclosure(disclosure: &Disclosure) -> Value {
             ApprovalChoice::Deny => WireChoice::DENY,
         },
         disclosed_at: wire_instant(disclosure.disclosed_at),
-    })
+    }
 }
 
-pub(super) fn blocked_call(call: &BlockedCall) -> Value {
+pub(super) fn blocked_call(call: &BlockedCall) -> wire::blocked_call::BlockedCall {
     use wire::blocked_kind::BlockedKind as WireKind;
-    to_wire(wire::blocked_call::BlockedCall {
+    wire::blocked_call::BlockedCall {
         kind: match call.kind {
             BlockedKind::Tool => WireKind::TOOL,
             BlockedKind::Host => WireKind::HOST,
@@ -530,14 +525,11 @@ pub(super) fn blocked_call(call: &BlockedCall) -> Value {
         arguments: call.arguments.clone(),
         session_id: call.session_id.as_ref().map(|s| wire::session_id::SessionId { value: s.0.clone() }),
         blocked_at: wire_instant(call.blocked_at),
-    })
+    }
 }
 
-pub(super) fn model_list(models: &ServedModels) -> Value {
-    to_wire(wire::model_list::ModelList {
-        current: models.current.clone(),
-        available: models.available.clone(),
-    })
+pub(super) fn model_list(models: &ServedModels) -> wire::model_list::ModelList {
+    wire::model_list::ModelList { current: models.current.clone(), available: models.available.clone() }
 }
 
 /// A refusal for memory as the contract's MemoryShortfall (ADR 0052).
@@ -552,11 +544,11 @@ pub(crate) fn memory_shortfall(shortfall: &MemoryShortfall) -> wire::memory_shor
     }
 }
 
-pub(super) fn model_health(health: &ModelHealth) -> Value {
-    to_wire(wire::model_health::ModelHealth {
+pub(super) fn model_health(health: &ModelHealth) -> wire::model_health::ModelHealth {
+    wire::model_health::ModelHealth {
         shortfall: health.shortfall.as_ref().map(memory_shortfall),
         waiting: health.waiting as i64,
-    })
+    }
 }
 
 /// The Events of the Calendars (ADR 0076), in `zone`. `configured` stays for the clients of ADR 0023: the Local
@@ -564,21 +556,14 @@ pub(super) fn model_health(health: &ModelHealth) -> Value {
 pub(super) fn listed_calendar(
     events: &[pa_application::port::outbound::ListedEvent],
     zone: chrono_tz::Tz,
-) -> Value {
-    to_wire(wire::calendar::Calendar {
+) -> wire::calendar::Calendar {
+    wire::calendar::Calendar {
         configured: true,
-        events: Some(events.iter().map(|e| wire_calendar_event(e, zone)).collect()),
-    })
+        events: Some(events.iter().map(|e| calendar_event(e, zone)).collect()),
+    }
 }
 
 pub(super) fn calendar_event(
-    listed: &pa_application::port::outbound::ListedEvent,
-    zone: chrono_tz::Tz,
-) -> Value {
-    to_wire(wire_calendar_event(listed, zone))
-}
-
-fn wire_calendar_event(
     listed: &pa_application::port::outbound::ListedEvent,
     zone: chrono_tz::Tz,
 ) -> wire::calendar_event::CalendarEvent {
@@ -601,19 +586,21 @@ fn wire_calendar_event(
     }
 }
 
-pub(super) fn calendar_info(calendar: &pa_application::port::outbound::StoredCalendar) -> Value {
-    to_wire(wire::calendar_info::CalendarInfo {
+pub(super) fn calendar_info(
+    calendar: &pa_application::port::outbound::StoredCalendar,
+) -> wire::calendar_info::CalendarInfo {
+    wire::calendar_info::CalendarInfo {
         id: calendar.id.clone(),
         name: calendar.name.clone(),
         colour: calendar.colour.clone(),
         assistant_reads: calendar.assistant_reads,
         extension: calendar.link.as_ref().map(|(extension, _)| extension.clone()),
         writable: calendar.writable && calendar.link.is_none(),
-    })
+    }
 }
 
-pub(super) fn mail_labels(configured: bool, labels: &[MailLabel]) -> Value {
-    to_wire(wire::mail_labels::MailLabels {
+pub(super) fn mail_labels(configured: bool, labels: &[MailLabel]) -> wire::mail_labels::MailLabels {
+    wire::mail_labels::MailLabels {
         configured,
         labels: labels
             .iter()
@@ -623,11 +610,11 @@ pub(super) fn mail_labels(configured: bool, labels: &[MailLabel]) -> Value {
                 kind: l.kind.clone(),
             })
             .collect(),
-    })
+    }
 }
 
-pub(super) fn mail_list(configured: bool, found: &MailSearch) -> Value {
-    to_wire(wire::mail_list::MailList {
+pub(super) fn mail_list(configured: bool, found: &MailSearch) -> wire::mail_list::MailList {
+    wire::mail_list::MailList {
         configured,
         messages: found
             .messages
@@ -642,11 +629,11 @@ pub(super) fn mail_list(configured: bool, found: &MailSearch) -> Value {
             .collect(),
         next: found.next.clone(),
         capped: found.capped,
-    })
+    }
 }
 
-pub(super) fn mail_message(m: &MailMessage) -> Value {
-    to_wire(wire::mail_message::MailMessage {
+pub(super) fn mail_message(m: &MailMessage) -> wire::mail_message::MailMessage {
+    wire::mail_message::MailMessage {
         id: m.id.clone(),
         from: m.from.clone(),
         to: m.to.clone(),
@@ -657,32 +644,28 @@ pub(super) fn mail_message(m: &MailMessage) -> Value {
         in_inbox: m.in_inbox,
         archived: m.archived,
         in_spam: m.in_spam,
-    })
+    }
 }
 
-pub(super) fn mail_verdict(v: &MailVerdict) -> Value {
-    to_wire(wire::mail_verdict_view::MailVerdictView {
+pub(super) fn mail_verdict(v: &MailVerdict) -> wire::mail_verdict_view::MailVerdictView {
+    wire::mail_verdict_view::MailVerdictView {
         spam_or_phishing: v.spam_or_phishing,
         assistant_instructions: v.assistant_instructions,
         auth: v.auth.name().to_string(),
         auth_domain: v.auth_domain.clone(),
         reason: v.reason.clone(),
-    })
+    }
 }
 
-pub(super) fn mail_draft(d: &MailDraft) -> Value {
-    to_wire(wire::mail_draft::MailDraft { body: d.body.clone(), kept_until: wire_instant(d.kept_until) })
-}
-
-pub(super) fn mail_assist(s: &StoredAssist) -> Value {
-    to_wire(wire::mail_assist::MailAssist {
+pub(super) fn mail_assist(s: &StoredAssist) -> wire::mail_assist::MailAssist {
+    wire::mail_assist::MailAssist {
         summary: s.summary.clone(),
         verdict: s.verdict.as_ref().map(wire_mail_verdict),
-        draft: s.draft.as_ref().map(wire_mail_draft),
-        proposal: s.proposal.as_ref().map(wire_mail_proposal),
+        draft: s.draft.as_ref().map(mail_draft),
+        proposal: s.proposal.as_ref().map(mail_proposal),
         summary_failure: s.summary_failure.as_ref().map(wire_mail_assist_failure),
         verdict_failure: s.verdict_failure.as_ref().map(wire_mail_assist_failure),
-    })
+    }
 }
 
 fn wire_mail_verdict(v: &MailVerdict) -> wire::mail_verdict_view::MailVerdictView {
@@ -695,7 +678,7 @@ fn wire_mail_verdict(v: &MailVerdict) -> wire::mail_verdict_view::MailVerdictVie
     }
 }
 
-fn wire_mail_draft(d: &MailDraft) -> wire::mail_draft::MailDraft {
+pub(super) fn mail_draft(d: &MailDraft) -> wire::mail_draft::MailDraft {
     wire::mail_draft::MailDraft { body: d.body.clone(), kept_until: wire_instant(d.kept_until) }
 }
 
@@ -712,7 +695,7 @@ fn wire_mail_assist_failure(f: &MailAssistFailure) -> wire::mail_assist_failure:
     }
 }
 
-fn wire_mail_proposal(p: &MailProposal) -> wire::mail_proposal::MailProposal {
+pub(super) fn mail_proposal(p: &MailProposal) -> wire::mail_proposal::MailProposal {
     use wire::mail_proposal_act::MailProposalAct as WireAct;
     wire::mail_proposal::MailProposal {
         act: match p.act {
@@ -734,13 +717,13 @@ fn wire_mail_proposal(p: &MailProposal) -> wire::mail_proposal::MailProposal {
     }
 }
 
-pub(super) fn mail_run_report(r: &InboxReport) -> Value {
+pub(super) fn mail_run_report(r: &InboxReport) -> wire::mail_run_report::MailRunReport {
     use wire::mail_assist_failure_cause::MailAssistFailureCause as WireCause;
     use wire::mail_proposal_act::MailProposalAct as WireAct;
     use wire::mail_run_outcome::MailRunOutcome as WireOutcome;
     use wire::mail_run_row_closed::MailRunRowClosed as WireClosed;
     use wire::mail_run_row_state::MailRunRowState as WireState;
-    to_wire(wire::mail_run_report::MailRunReport {
+    wire::mail_run_report::MailRunReport {
         id: r.run.id,
         started_at: wire_instant(r.run.started_at),
         ended_at: r.run.ended_at.map(wire_instant),
@@ -771,7 +754,7 @@ pub(super) fn mail_run_report(r: &InboxReport) -> Value {
                     InboxRowState::NoVerdict => WireState::NOVERDICT,
                     InboxRowState::NoProposal => WireState::NOPROPOSAL,
                 },
-                proposals: row.proposals.iter().map(wire_mail_proposal).collect(),
+                proposals: row.proposals.iter().map(mail_proposal).collect(),
                 applied: row
                     .applied
                     .iter()
@@ -802,18 +785,17 @@ pub(super) fn mail_run_report(r: &InboxReport) -> Value {
                 inform_note: row.inform_note.clone(),
             })
             .collect(),
-    })
-}
-
-pub(super) fn mail_proposal(p: &MailProposal) -> Value {
-    to_wire(wire_mail_proposal(p))
+    }
 }
 
 /// A button act and its state: what is sent, and the choices offered for it (ADR 0066).
-pub(super) fn mail_act(status: wire::mail_act_status::MailActStatus, r: &MailActRequest) -> Value {
+pub(super) fn mail_act(
+    status: wire::mail_act_status::MailActStatus,
+    r: &MailActRequest,
+) -> wire::mail_act_outcome::MailActOutcome {
     use wire::always_withheld::AlwaysWithheld as WireWithheld;
     use wire::approval_choice::ApprovalChoice as WireChoice;
-    to_wire(wire::mail_act_outcome::MailActOutcome {
+    wire::mail_act_outcome::MailActOutcome {
         status,
         connector: r.connector.clone(),
         tool: r.tool.clone(),
@@ -833,7 +815,7 @@ pub(super) fn mail_act(status: wire::mail_act_status::MailActStatus, r: &MailAct
             AlwaysWithheld::Unchecked => WireWithheld::UNCHECKED,
             AlwaysWithheld::Never => WireWithheld::NEVER,
         }),
-    })
+    }
 }
 
 fn camel(snake: &str) -> String {
@@ -859,8 +841,9 @@ fn snake(camel: &str) -> String {
         .collect()
 }
 
-/// The contract's HarnessSettings: the keys of `config.toml` nested as there, in camelCase, each value typed.
-fn harness_settings(harness: &Harness) -> Value {
+/// The contract's HarnessSettings: the keys of `config.toml` nested as there, in camelCase, each value typed. Built as
+/// JSON by key, as the keys come from the specs of the harness, and read into the generated type.
+fn harness_settings(harness: &Harness) -> HarnessSettings {
     let mut root = Map::new();
     for (key, text) in harness.values() {
         let value = match spec_of(key).map(|spec| spec.kind) {
@@ -881,24 +864,39 @@ fn harness_settings(harness: &Harness) -> Value {
         }
         node.insert(last.clone(), value);
     }
-    Value::Object(root)
+    serde_json::from_value(Value::Object(root)).expect("every harness key is a field of HarnessSettings")
 }
 
-pub(super) fn harness_view(view: &HarnessView) -> Value {
-    json!({
-        "settings": harness_settings(&view.saved),
-        "defaults": harness_settings(&view.defaults),
-        "overridden": view.overridden,
-        "restartPending": view.restart_pending,
-        "atRestart": SPECS
+pub(super) fn harness_view(view: &HarnessView) -> wire::harness_view::HarnessView {
+    wire::harness_view::HarnessView {
+        settings: harness_settings(&view.saved),
+        defaults: harness_settings(&view.defaults),
+        overridden: view.overridden.iter().map(ToString::to_string).collect(),
+        restart_pending: view.restart_pending.iter().map(ToString::to_string).collect(),
+        at_restart: SPECS
             .iter()
             .filter(|spec| spec.applies == Applies::AtRestart)
-            .map(|spec| spec.key)
-            .collect::<Vec<_>>(),
-        "fixed": view.fixed.iter().map(|(key, value)| json!({ "key": key, "value": value })).collect::<Vec<_>>(),
-        "secrets": view.secrets.iter().map(|secret| json!({ "name": secret.name, "source": secret.source, "set": secret.set })).collect::<Vec<_>>(),
-        "unreachable": view.unreachable,
-    })
+            .map(|spec| spec.key.to_string())
+            .collect(),
+        fixed: view
+            .fixed
+            .iter()
+            .map(|(key, value)| wire::fixed_setting::FixedSetting {
+                key: key.to_string(),
+                value: value.clone(),
+            })
+            .collect(),
+        secrets: view
+            .secrets
+            .iter()
+            .map(|secret| wire::secret_status::SecretStatus {
+                name: secret.name.clone(),
+                source: secret.source.clone(),
+                set: secret.set,
+            })
+            .collect(),
+        unreachable: view.unreachable.clone(),
+    }
 }
 
 /// The values of a HarnessSettings body, by their key in `config.toml`. What is left out or null is not among them.
@@ -919,12 +917,12 @@ pub(super) fn harness_values(body: &HarnessSettings) -> Vec<(String, String)> {
         }
     }
     let mut out = Vec::new();
-    walk("", &to_wire(body), &mut out);
+    walk("", &serde_json::to_value(body).expect("a wire type has string keys"), &mut out);
     out
 }
 
 /// The contract's TranscriptionView (ADR 0068).
-pub(super) fn transcription(view: &TranscriptionView) -> Value {
+pub(super) fn transcription(view: &TranscriptionView) -> wire::transcription_view::TranscriptionView {
     let status = &view.status;
     let (server, server_model) = match &status.server {
         _ if !status.configured => ("unconfigured", None),
@@ -933,31 +931,45 @@ pub(super) fn transcription(view: &TranscriptionView) -> Value {
         SpeechServerState::Running { model } => ("running", Some(model.clone())),
         SpeechServerState::Elsewhere => ("elsewhere", None),
     };
-    let install = match &status.install {
-        InstallState::Idle => json!({ "state": "idle" }),
-        InstallState::Program => json!({ "state": "program" }),
-        InstallState::Model { model, done, total } => {
-            json!({ "state": "model", "model": model, "doneBytes": done, "totalBytes": total })
-        }
-        InstallState::Failed(problem) => json!({ "state": "failed", "problem": problem }),
+    let install = |state: &str| wire::speech_install::SpeechInstall {
+        state: state.to_string(),
+        model: None,
+        done_bytes: None,
+        total_bytes: None,
+        problem: None,
     };
-    json!({
-        "enabled": view.settings.enabled,
-        "model": view.settings.model,
-        "idleMinutes": view.settings.idle_minutes,
-        "program": status.program,
-        "installer": status.installer,
-        "models": SPEECH_MODELS.iter().map(|model| json!({
-            "name": model.name,
-            "label": model.label,
-            "bytes": model.bytes,
-            "note": model.note,
-            "installed": status.installed.iter().any(|name| name == model.name),
-        })).collect::<Vec<_>>(),
-        "server": server,
-        "serverModel": server_model,
-        "install": install,
-    })
+    wire::transcription_view::TranscriptionView {
+        enabled: view.settings.enabled,
+        model: view.settings.model.clone(),
+        idle_minutes: view.settings.idle_minutes.into(),
+        program: status.program.clone(),
+        installer: status.installer.clone(),
+        models: SPEECH_MODELS
+            .iter()
+            .map(|model| wire::speech_model_view::SpeechModelView {
+                name: model.name.to_string(),
+                label: model.label.to_string(),
+                bytes: model.bytes as i64,
+                note: model.note.to_string(),
+                installed: status.installed.iter().any(|name| name == model.name),
+            })
+            .collect(),
+        server: server.to_string(),
+        server_model,
+        install: match &status.install {
+            InstallState::Idle => install("idle"),
+            InstallState::Program => install("program"),
+            InstallState::Model { model, done, total } => wire::speech_install::SpeechInstall {
+                model: Some(model.clone()),
+                done_bytes: Some(*done as i64),
+                total_bytes: Some(*total as i64),
+                ..install("model")
+            },
+            InstallState::Failed(problem) => {
+                wire::speech_install::SpeechInstall { problem: Some(problem.clone()), ..install("failed") }
+            }
+        },
+    }
 }
 
 /// The answer for the Tasks of a project no longer kept: Ok(None) when absent, Err for a word that is neither.
@@ -974,8 +986,8 @@ pub(super) fn kept(settings: SyncSettings) -> Kept {
     if settings.keep_all { Kept::All } else { Kept::Some(settings.project_ids.unwrap_or_default()) }
 }
 
-pub(super) fn sync(view: &SyncView) -> Value {
-    to_wire(wire::sync_view::SyncView {
+pub(super) fn sync(view: &SyncView) -> wire::sync_view::SyncView {
+    wire::sync_view::SyncView {
         id: view.extension.id.clone(),
         name: view.extension.name.clone(),
         token_set: view.token_set,
@@ -1000,12 +1012,12 @@ pub(super) fn sync(view: &SyncView) -> Value {
                 chosen: view.settings.kept.holds(&p.id),
             })
             .collect(),
-    })
+    }
 }
 
-pub(super) fn vault(view: &VaultView) -> Value {
+pub(super) fn vault(view: &VaultView) -> wire::vault_setting::VaultSetting {
     use wire::vault_source::VaultSource as WireSource;
-    to_wire(wire::vault_setting::VaultSetting {
+    wire::vault_setting::VaultSetting {
         path: view.path.clone(),
         writable_folder: view.writable_folder.clone(),
         source: match view.source {
@@ -1014,7 +1026,7 @@ pub(super) fn vault(view: &VaultView) -> Value {
             VaultSource::None => WireSource::NONE,
         },
         available: view.available,
-    })
+    }
 }
 
 fn wire_round(r: &Round) -> wire::round::Round {
@@ -1039,8 +1051,8 @@ fn wire_round(r: &Round) -> wire::round::Round {
     }
 }
 
-pub(super) fn round_status(status: &RoundStatus) -> Value {
-    to_wire(wire::round_status::RoundStatus {
+pub(super) fn round_status(status: &RoundStatus) -> wire::round_status::RoundStatus {
+    wire::round_status::RoundStatus {
         enabled: status.enabled,
         last: status.last.as_ref().map(wire_round),
         next_due_at: status.next_due_at.map(wire_instant),
@@ -1051,21 +1063,19 @@ pub(super) fn round_status(status: &RoundStatus) -> Value {
             from_mail: b.from_mail,
             current: status.brief_current,
         }),
-    })
+    }
 }
 
-pub(super) fn round_run(run: &RoundRun) -> Value {
+pub(super) fn round_run(run: &RoundRun) -> wire::round_run_result::RoundRunResult {
     match run {
-        RoundRun::Ran(r) => to_wire(wire::round_run_result::RoundRunResult {
-            ran: true,
-            round: Some(wire_round(r)),
-            skipped: None,
-        }),
-        RoundRun::Skipped(skip) => to_wire(wire::round_run_result::RoundRunResult {
+        RoundRun::Ran(r) => {
+            wire::round_run_result::RoundRunResult { ran: true, round: Some(wire_round(r)), skipped: None }
+        }
+        RoundRun::Skipped(skip) => wire::round_run_result::RoundRunResult {
             ran: false,
             round: None,
             skipped: Some(skip.name().to_string()),
-        }),
+        },
     }
 }
 
@@ -1091,37 +1101,36 @@ pub(super) fn into_mode_catalog(input: ModeCatalogInput) -> pa_domain::modes::Mo
 }
 
 /// The catalog with, for a built-in Mode, what it comes with, so the client can reset it.
-pub(super) fn mode_catalog(catalog: &pa_domain::modes::ModeCatalog, prompt_limit: usize) -> Value {
-    let modes: Vec<Value> = catalog
-        .modes
-        .iter()
-        .map(|mode| {
-            let defaults = mode.built_in().map(|built_in| {
-                let d = built_in.definition();
-                json!({
-                    "name": d.name,
-                    "symbol": d.symbol,
-                    "description": d.description,
-                    "command": d.command,
-                    "prompt": d.prompt,
-                })
-            });
-            json!({
-                "id": mode.id.0,
-                "name": mode.name,
-                "symbol": mode.symbol,
-                "description": mode.description,
-                "command": mode.command,
-                "prompt": mode.prompt,
-                "retired": mode.retired,
-                "builtIn": defaults,
+pub(super) fn mode_catalog(
+    catalog: &pa_domain::modes::ModeCatalog,
+    prompt_limit: usize,
+) -> wire::mode_catalog::ModeCatalog {
+    wire::mode_catalog::ModeCatalog {
+        modes: catalog
+            .modes
+            .iter()
+            .map(|mode| wire::mode_definition::ModeDefinition {
+                id: mode.id.0.clone(),
+                name: mode.name.clone(),
+                symbol: mode.symbol.clone(),
+                description: mode.description.clone(),
+                command: mode.command.clone(),
+                prompt: mode.prompt.clone(),
+                retired: mode.retired,
+                built_in: mode.built_in().map(|built_in| {
+                    let d = built_in.definition();
+                    wire::built_in_mode::BuiltInMode {
+                        name: d.name,
+                        symbol: d.symbol,
+                        description: d.description,
+                        command: d.command,
+                        prompt: d.prompt,
+                    }
+                }),
             })
-        })
-        .collect();
-    json!({
-        "modes": modes,
-        "sessionDefault": catalog.session_default.0,
-        "voiceNoteDefault": catalog.voice_note_default.0,
-        "promptLimit": prompt_limit,
-    })
+            .collect(),
+        session_default: catalog.session_default.0.clone(),
+        voice_note_default: catalog.voice_note_default.0.clone(),
+        prompt_limit: prompt_limit as i64,
+    }
 }

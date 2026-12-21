@@ -1,52 +1,73 @@
-//! The routes of the Features page (ADR 0069) and their JSON, as `session.ws` declares them.
+//! The routes of the Features page (ADR 0069) and their wire, as `session.ws` declares them.
 
 use pa_application::feature::{
     Action, ActionPlace, Applies, FeatureChange, FeatureGroup, FeatureView, Field, FieldInput, FieldKind,
     FieldOption, Question, Refusal, SecretSource, Stage,
 };
-use pa_contract::model::feature_action_request::FeatureActionRequest;
+use pa_contract::endpoint as api;
+use pa_contract::model as wire;
+use pa_contract::model::feature_action_place::FeatureActionPlace;
+use pa_contract::model::feature_field_kind::FeatureFieldKind;
+use pa_contract::model::feature_group::FeatureGroup as WireGroup;
+use pa_contract::model::feature_problem::FeatureProblem;
 use pa_contract::model::feature_secret::FeatureSecret;
-use pa_contract::model::feature_settings::FeatureSettings;
-use pa_contract::model::feature_switch::FeatureSwitch;
-use serde_json::{Value, json};
+use pa_contract::model::feature_stage::FeatureStage;
 use topcoat::Result;
 use topcoat::context::Cx;
-use topcoat::router::response::Response;
+use topcoat::router::response::{IntoResponse, Response};
 use topcoat::router::{Body, StatusCode, route};
 
 use super::dto::instant;
-use super::{JsonBody, JsonResponse, inbound, ok, params, problem};
+use super::wire::{Answer, In, Out, problem};
+use super::{inbound, params};
 
-fn id(cx: &Cx) -> String {
-    params::id(cx).to_string()
-}
-
-fn not_found() -> JsonResponse {
+fn not_found<A: Answer>() -> Result<A> {
     problem(StatusCode::NOT_FOUND, "feature-not-found", None)
 }
 
 /// Every Feature of the build, in the order it lists them.
 #[route(GET "/features")]
-pub(super) async fn get_features(cx: &Cx) -> Result<JsonResponse> {
-    Ok(ok(Value::Array(inbound(cx).features.list().await?.iter().map(view).collect())))
+pub(super) async fn get_features(
+    cx: &Cx,
+    _: In<api::get_features::Request>,
+) -> Result<Out<api::get_features::Response>> {
+    let listed = inbound(cx).features.list().await?;
+    Ok(Out(api::get_features::Response200::new(listed.iter().map(view).collect()).into()))
 }
 
 #[route(GET "/features/{id}")]
-pub(super) async fn get_feature(cx: &Cx) -> Result<JsonResponse> {
-    Ok(inbound(cx).features.get(&id(cx)).await?.map_or_else(not_found, |found| ok(view(&found))))
+pub(super) async fn get_feature(
+    cx: &Cx,
+    In(request): In<api::get_feature::Request>,
+) -> Result<Out<api::get_feature::Response>> {
+    Ok(Out(match inbound(cx).features.get(&request.path.id).await? {
+        Some(found) => api::get_feature::Response200::new(view(&found)).into(),
+        None => not_found()?,
+    }))
 }
 
 #[route(POST "/features/{id}/switch")]
-pub(super) async fn switch_feature(cx: &Cx, JsonBody(body): JsonBody<FeatureSwitch>) -> Result<JsonResponse> {
-    Ok(changed(inbound(cx).features.switch(&id(cx), body.on, body.confirmed.unwrap_or_default()).await?))
+pub(super) async fn switch_feature(
+    cx: &Cx,
+    In(request): In<api::switch_feature::Request>,
+) -> Result<Out<api::switch_feature::Response>> {
+    let body = request.body;
+    let switched =
+        inbound(cx).features.switch(&request.path.id, body.on, body.confirmed.unwrap_or_default()).await?;
+    changed(
+        switched,
+        |found| api::switch_feature::Response200::new(found).into(),
+        |refused| api::switch_feature::Response409::new(refused).into(),
+    )
 }
 
 #[route(PUT "/features/{id}/settings")]
 pub(super) async fn save_feature_settings(
     cx: &Cx,
-    JsonBody(body): JsonBody<FeatureSettings>,
-) -> Result<JsonResponse> {
-    let inputs: Vec<FieldInput> = body
+    In(request): In<api::save_feature_settings::Request>,
+) -> Result<Out<api::save_feature_settings::Response>> {
+    let inputs: Vec<FieldInput> = request
+        .body
         .values
         .into_iter()
         .map(|input| FieldInput {
@@ -55,44 +76,64 @@ pub(super) async fn save_feature_settings(
             values: Some(input.values.unwrap_or_default()),
         })
         .collect();
-    Ok(changed(inbound(cx).features.save(&id(cx), &inputs).await?))
+    let saved = inbound(cx).features.save(&request.path.id, &inputs).await?;
+    changed(
+        saved,
+        |found| api::save_feature_settings::Response200::new(found).into(),
+        |refused| api::save_feature_settings::Response409::new(refused).into(),
+    )
 }
 
 /// The generated body derives Debug, so it is taken apart where it is read and never held whole.
 #[route(PUT "/features/{id}/secrets/{key}")]
 pub(super) async fn set_feature_secret(
     cx: &Cx,
-    JsonBody(FeatureSecret { value }): JsonBody<FeatureSecret>,
-) -> Result<JsonResponse> {
-    let key = params::key(cx).to_string();
-    Ok(changed(inbound(cx).features.set_secret(&id(cx), &key, &value).await?))
+    In(api::set_feature_secret::Request { path, body: FeatureSecret { value }, .. }): In<
+        api::set_feature_secret::Request,
+    >,
+) -> Result<Out<api::set_feature_secret::Response>> {
+    let set = inbound(cx).features.set_secret(&path.id, &path.key, &value).await?;
+    changed(
+        set,
+        |found| api::set_feature_secret::Response200::new(found).into(),
+        |refused| api::set_feature_secret::Response409::new(refused).into(),
+    )
 }
 
 #[route(DELETE "/features/{id}/secrets/{key}")]
-pub(super) async fn remove_feature_secret(cx: &Cx) -> Result<JsonResponse> {
-    let key = params::key(cx).to_string();
-    Ok(changed(inbound(cx).features.remove_secret(&id(cx), &key).await?))
+pub(super) async fn remove_feature_secret(
+    cx: &Cx,
+    In(request): In<api::remove_feature_secret::Request>,
+) -> Result<Out<api::remove_feature_secret::Response>> {
+    let removed = inbound(cx).features.remove_secret(&request.path.id, &request.path.key).await?;
+    changed(
+        removed,
+        |found| api::remove_feature_secret::Response200::new(found).into(),
+        |refused| api::remove_feature_secret::Response409::new(refused).into(),
+    )
 }
 
 #[route(POST "/features/{id}/actions/{action}")]
 pub(super) async fn run_feature_action(
     cx: &Cx,
-    JsonBody(body): JsonBody<FeatureActionRequest>,
-) -> Result<JsonResponse> {
-    let action = params::action(cx).to_string();
-    Ok(changed(inbound(cx).features.act(&id(cx), &action, body.argument.as_deref()).await?))
+    In(request): In<api::run_feature_action::Request>,
+) -> Result<Out<api::run_feature_action::Response>> {
+    let path = request.path;
+    let acted = inbound(cx).features.act(&path.id, &path.action, request.body.argument.as_deref()).await?;
+    changed(
+        acted,
+        |found| api::run_feature_action::Response200::new(found).into(),
+        |refused| api::run_feature_action::Response409::new(refused).into(),
+    )
 }
 
 /// The icon or a screenshot the build carries for a Feature.
 #[route(GET "/features/{id}/media/{name}")]
 pub(super) async fn get_feature_media(cx: &Cx) -> Result<Response> {
     let name = params::name(cx).to_string();
-    let Some(media) = inbound(cx).features.media(&id(cx), &name) else {
-        let (status, json) = problem(StatusCode::NOT_FOUND, "not-found", None);
-        return Ok(Response::builder()
-            .status(status)
-            .header("Content-Type", "application/json")
-            .body(Body::from(json.0.to_string()))?);
+    let Some(media) = inbound(cx).features.media(params::id(cx), &name) else {
+        return Out(problem::<api::get_feature_media::Response>(StatusCode::NOT_FOUND, "not-found", None)?)
+            .into_response(cx);
     };
     Ok(Response::builder()
         .status(StatusCode::OK)
@@ -102,152 +143,165 @@ pub(super) async fn get_feature_media(cx: &Cx) -> Result<Response> {
         .body(Body::from(media.bytes.to_vec()))?)
 }
 
-fn changed(change: FeatureChange) -> JsonResponse {
-    match change {
-        FeatureChange::Changed(found) => ok(view(&found)),
-        FeatureChange::Unknown => not_found(),
-        FeatureChange::Refused(refusal) => refused(refusal),
+/// A change's answer: the view, 404 for an unknown Feature, 409 with the FeatureProblem of a refusal, or the Problem of
+/// a value the Feature refuses.
+fn changed<A: Answer>(
+    change: FeatureChange,
+    changed: impl FnOnce(wire::feature_view::FeatureView) -> A,
+    conflict: impl FnOnce(FeatureProblem) -> A,
+) -> Result<Out<A>> {
+    let refused = |code: &str, description: Option<String>, question: Option<&Question>| {
+        conflict(FeatureProblem {
+            code: code.to_string(),
+            description,
+            question: question.map(|question| wire::feature_question::FeatureQuestion {
+                key: question.key.clone(),
+                text: question.text.clone(),
+                options: question.options.iter().map(option).collect(),
+            }),
+        })
+    };
+    Ok(Out(match change {
+        FeatureChange::Changed(found) => changed(view(&found)),
+        FeatureChange::Unknown => not_found()?,
+        FeatureChange::Refused(refusal) => match refusal {
+            Refusal::NotReady(why) => refused("not-ready", Some(why), None),
+            Refusal::ConfirmNeeded => refused("confirm-needed", None, None),
+            Refusal::Requires(names) => refused("requires", Some(names.join(", ")), None),
+            Refusal::Conflict { code, reason } => refused(&code, Some(reason), None),
+            Refusal::Question(question) => refused("question", Some(question.text.clone()), Some(&question)),
+            Refusal::Invalid { key, reason } => {
+                problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(format!("{key}: {reason}")))?
+            }
+            Refusal::UnknownField(key) => {
+                problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(format!("{key}: unknown")))?
+            }
+            Refusal::UnknownAction => problem(StatusCode::NOT_FOUND, "unknown-action", None)?,
+        },
+    }))
+}
+
+fn option(option: &FieldOption) -> wire::feature_field_option::FeatureFieldOption {
+    wire::feature_field_option::FeatureFieldOption {
+        value: option.value.clone(),
+        label: option.label.clone(),
+        meta: option.meta.clone(),
+        note: option.note.clone(),
     }
 }
 
-fn conflict(code: &str, description: Option<String>, question: Option<&Question>) -> JsonResponse {
-    (
-        StatusCode::CONFLICT,
-        topcoat::router::content::Json(json!({
-            "code": code,
-            "description": description,
-            "question": question.map(|question| json!({
-                "key": question.key,
-                "text": question.text,
-                "options": question.options.iter().map(option).collect::<Vec<_>>(),
-            })),
-        })),
-    )
-}
-
-fn refused(refusal: Refusal) -> JsonResponse {
-    match refusal {
-        Refusal::NotReady(why) => conflict("not-ready", Some(why), None),
-        Refusal::ConfirmNeeded => conflict("confirm-needed", None, None),
-        Refusal::Requires(names) => conflict("requires", Some(names.join(", ")), None),
-        Refusal::Conflict { code, reason } => conflict(&code, Some(reason), None),
-        Refusal::Question(question) => conflict("question", Some(question.text.clone()), Some(&question)),
-        Refusal::Invalid { key, reason } => {
-            problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(format!("{key}: {reason}")))
-        }
-        Refusal::UnknownField(key) => {
-            problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(format!("{key}: unknown")))
-        }
-        Refusal::UnknownAction => problem(StatusCode::NOT_FOUND, "unknown-action", None),
-    }
-}
-
-fn option(option: &FieldOption) -> Value {
-    json!({ "value": option.value, "label": option.label, "meta": option.meta, "note": option.note })
-}
-
-fn field(field: &Field) -> Value {
+fn field(field: &Field) -> wire::feature_field::FeatureField {
     let (kind, min, max, unit, secret) = match &field.kind {
-        FieldKind::Switch => ("SWITCH", None, None, None, None),
-        FieldKind::Number { min, max, unit } => ("NUMBER", Some(*min), Some(*max), unit.clone(), None),
-        FieldKind::Choice => ("CHOICE", None, None, None, None),
-        FieldKind::Multi => ("MULTI", None, None, None, None),
-        FieldKind::Text => ("TEXT", None, None, None, None),
-        FieldKind::LongText => ("LONG_TEXT", None, None, None, None),
-        FieldKind::Path => ("PATH", None, None, None, None),
+        FieldKind::Switch => (FeatureFieldKind::SWITCH, None, None, None, None),
+        FieldKind::Number { min, max, unit } => {
+            (FeatureFieldKind::NUMBER, Some(*min), Some(*max), unit.clone(), None)
+        }
+        FieldKind::Choice => (FeatureFieldKind::CHOICE, None, None, None, None),
+        FieldKind::Multi => (FeatureFieldKind::MULTI, None, None, None, None),
+        FieldKind::Text => (FeatureFieldKind::TEXT, None, None, None, None),
+        FieldKind::LongText => (FeatureFieldKind::LONGTEXT, None, None, None, None),
+        FieldKind::Path => (FeatureFieldKind::PATH, None, None, None, None),
         FieldKind::Secret(source) => (
-            "SECRET",
+            FeatureFieldKind::SECRET,
             None,
             None,
             None,
             source.map(|source| match source {
-                SecretSource::Stored => "STORED",
-                SecretSource::Environment => "ENVIRONMENT",
+                SecretSource::Stored => "STORED".to_string(),
+                SecretSource::Environment => "ENVIRONMENT".to_string(),
             }),
         ),
-        FieldKind::Fixed => ("FIXED", None, None, None, None),
-        FieldKind::Prose => ("PROSE", None, None, None, None),
+        FieldKind::Fixed => (FeatureFieldKind::FIXED, None, None, None, None),
+        FieldKind::Prose => (FeatureFieldKind::PROSE, None, None, None, None),
     };
     // A secret's value never leaves the backend, whatever a Feature put in its field.
     let value = if matches!(field.kind, FieldKind::Secret(_)) { None } else { field.value.clone() };
-    json!({
-        "key": field.key,
-        "label": field.label,
-        "kind": kind,
-        "value": value,
-        "values": field.values,
-        "options": field.options.iter().map(option).collect::<Vec<_>>(),
-        "min": min,
-        "max": max,
-        "unit": unit,
-        "secretSource": secret,
-        "note": field.note,
-        "locked": field.locked,
-        "section": field.section,
-        "shownWhen": field.shown_when.as_ref().map(|(key, values)| json!({ "key": key, "values": values })),
-    })
+    wire::feature_field::FeatureField {
+        key: field.key.clone(),
+        label: field.label.clone(),
+        kind,
+        value,
+        values: field.values.clone(),
+        options: field.options.iter().map(option).collect(),
+        min,
+        max,
+        unit,
+        secret_source: secret,
+        note: field.note.clone(),
+        locked: field.locked.clone(),
+        section: field.section.clone(),
+        shown_when: field.shown_when.as_ref().map(|(key, values)| {
+            wire::feature_field_condition::FeatureFieldCondition { key: key.clone(), values: values.clone() }
+        }),
+    }
 }
 
-fn action(action: &Action) -> Value {
-    json!({
-        "id": action.id,
-        "argument": action.argument,
-        "label": action.label,
-        "note": action.note,
-        "place": match action.place {
-            ActionPlace::Settings => "SETTINGS",
-            ActionPlace::Remove => "REMOVE",
+fn action(action: &Action) -> wire::feature_action::FeatureAction {
+    wire::feature_action::FeatureAction {
+        id: action.id.clone(),
+        argument: action.argument.clone(),
+        label: action.label.clone(),
+        note: action.note.clone(),
+        place: match action.place {
+            ActionPlace::Settings => FeatureActionPlace::SETTINGS,
+            ActionPlace::Remove => FeatureActionPlace::REMOVE,
         },
-        "primary": action.primary,
-        "enabled": action.enabled,
-        "confirm": action.confirm,
-        "section": action.section,
-    })
+        primary: action.primary,
+        enabled: action.enabled,
+        confirm: action.confirm.clone(),
+        section: action.section.clone(),
+    }
 }
 
-pub(super) fn view(view: &FeatureView) -> Value {
+pub(super) fn view(view: &FeatureView) -> wire::feature_view::FeatureView {
     let description = &view.description;
     let state = &view.detail.state;
-    json!({
-        "id": description.id,
-        "name": description.name,
-        "summary": description.summary,
-        "group": match description.group {
-            FeatureGroup::Connectors => "CONNECTORS",
-            FeatureGroup::Voice => "VOICE",
-            FeatureGroup::Local => "LOCAL",
+    wire::feature_view::FeatureView {
+        id: description.id.clone(),
+        name: description.name.clone(),
+        summary: description.summary.clone(),
+        group: match description.group {
+            FeatureGroup::Connectors => WireGroup::CONNECTORS,
+            FeatureGroup::Voice => WireGroup::VOICE,
+            FeatureGroup::Local => WireGroup::LOCAL,
         },
-        "overview": description.overview,
-        "icon": description.icon.map(|icon| icon.name),
-        "screenshots": description
+        overview: description.overview.clone(),
+        icon: description.icon.as_ref().map(|icon| icon.name.to_string()),
+        screenshots: description
             .screenshots
             .iter()
-            .map(|shot| json!({ "name": shot.name, "caption": shot.caption }))
-            .collect::<Vec<_>>(),
-        "surfaces": description.surfaces,
-        "requires": description.requires,
-        "waitingFor": view.waiting_for,
-        "reach": description
+            .map(|shot| wire::feature_media::FeatureMedia {
+                name: shot.name.to_string(),
+                caption: shot.caption.to_string(),
+            })
+            .collect(),
+        surfaces: description.surfaces.clone(),
+        requires: description.requires.clone(),
+        waiting_for: view.waiting_for.clone(),
+        reach: description
             .reach
             .iter()
-            .map(|reach| json!({ "kind": reach.kind, "text": reach.text }))
-            .collect::<Vec<_>>(),
-        "crosses": description.crosses,
-        "appliesAtRestart": description.applies == Applies::AtRestart,
-        "stage": match state.stage {
-            Stage::NotInstalled => "NOT_INSTALLED",
-            Stage::Installing => "INSTALLING",
-            Stage::NotSetUp => "NOT_SET_UP",
-            Stage::Ready => "READY",
+            .map(|reach| wire::feature_reach::FeatureReach {
+                kind: reach.kind.to_string(),
+                text: reach.text.to_string(),
+            })
+            .collect(),
+        crosses: description.crosses,
+        applies_at_restart: description.applies == Applies::AtRestart,
+        stage: match state.stage {
+            Stage::NotInstalled => FeatureStage::NOTINSTALLED,
+            Stage::Installing => FeatureStage::INSTALLING,
+            Stage::NotSetUp => FeatureStage::NOTSETUP,
+            Stage::Ready => FeatureStage::READY,
         },
-        "on": state.on,
-        "confirmed": state.confirmed,
-        "waitsForRestart": state.waits_for_restart,
-        "busy": state.busy,
-        "status": state.status,
-        "statusAt": state.status_at.map(instant),
-        "problem": state.problem,
-        "fields": view.detail.fields.iter().map(field).collect::<Vec<_>>(),
-        "actions": view.detail.actions.iter().map(action).collect::<Vec<_>>(),
-    })
+        on: state.on,
+        confirmed: state.confirmed,
+        waits_for_restart: state.waits_for_restart,
+        busy: state.busy,
+        status: state.status.clone(),
+        status_at: state.status_at.map(|at| wire::instant::Instant { value: instant(at) }),
+        problem: state.problem.clone(),
+        fields: view.detail.fields.iter().map(field).collect(),
+        actions: view.detail.actions.iter().map(action).collect(),
+    }
 }

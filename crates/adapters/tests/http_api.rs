@@ -2708,7 +2708,8 @@ async fn the_transcription_view_lists_the_models_and_the_install_and_removal_fol
         (json!(true), json!("small"), json!(10))
     );
     assert_eq!(view["server"], "stopped");
-    assert_eq!(view["install"], json!({ "state": "idle" }));
+    assert_eq!(view["install"]["state"], "idle");
+    assert_eq!(view["install"]["model"], Value::Null);
     let small = view["models"].as_array().unwrap().iter().find(|m| m["name"] == "small").unwrap().clone();
     assert_eq!((small["bytes"].clone(), small["installed"].clone()), (json!(487_601_967u64), json!(false)));
 

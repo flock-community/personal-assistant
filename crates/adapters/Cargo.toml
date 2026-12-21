@@ -13,6 +13,7 @@ pa-contract.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
+form_urlencoded.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 regex.workspace = true
