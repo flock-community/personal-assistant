@@ -56,6 +56,8 @@ const MAX_TASK_WRITES_PER_TURN: usize = 20;
 const WAITS_WITH_THE_OTHERS: &str = "Not made yet: this change waits for the user's approval, together with the other task changes you ask for in this turn. Ask for those now. Once the user has answered, you are told what came of each.";
 /// Ends a user Message in the history whose reply the user stopped (PER-192), so the model does not answer it as if
 /// nothing happened.
+/// What the model is told in a later turn of a request that still waits for the user's answer (ADR 0085).
+const STILL_WAITS: &str = "Not made yet: you asked for this earlier, and it still waits for the user's approval. Do not ask for it again. The user answers it on its card.";
 const INTERRUPTED_NOTE: &str = "[The user stopped your reply to this message before it finished.]";
 const CALL_LIMIT: &str = "That is more calls than one turn allows. Nothing was run. Reply now with what you have, without calling a tool.";
 
@@ -451,7 +453,15 @@ impl Core {
         if batch.is_empty() {
             return Ok(());
         }
-        self.run_turn(session_id, &batch, MessageId::mint(), Vec::new(), None, watch).await
+        let waiting = self
+            .ports
+            .approvals
+            .pending()?
+            .into_iter()
+            .filter(|a| &a.session_id == session_id)
+            .map(|a| ToolExchange::told(a.call, STILL_WAITS))
+            .collect();
+        self.run_turn(session_id, &batch, MessageId::mint(), waiting, None, watch).await
     }
 
     async fn resume(&self, approval: ApprovalId) -> Result<(), Failure> {

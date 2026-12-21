@@ -30,6 +30,6 @@ ADR 0070), and its reply answers the Messages of that turn.
 ## Consequences
 
 - No new request gets the status `WITHDRAWN`. The status stays for the requests withdrawn before this change.
-- The model of the new turn is not told about the waiting request. It can ask for the same call again, and the user
-  then sees a second card.
+- The turn of the new Message tells the model about each request that waits: the call, and that it waits for the
+  user's answer and must not be asked for again. Each note counts toward the calls of that turn.
 - A resumed turn can come after later Messages and their replies. Its reply is stored last in the Session.

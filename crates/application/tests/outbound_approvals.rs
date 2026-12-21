@@ -576,6 +576,10 @@ async fn a_new_message_leaves_a_pending_request_open_and_its_answer_still_contin
     let Some(Message::Assistant(reply)) = app.messages(&id).await.pop() else { panic!("a reply") };
     assert_eq!(reply.answers, vec![second.id]);
     assert_eq!(app.the_pending().await.id, approval);
+    let told = app.fakes.model.last_turn().exchanges;
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].call.name, "stub_search");
+    assert!(told[0].result.contains("Do not ask for it again"));
     assert!(app.calls().is_empty());
 
     app.fakes.model.reply(Ok("Found it."));
@@ -1020,11 +1024,16 @@ mod after_a_listing_of_linked_tasks {
         assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 1);
 
         // The next turn still holds the search result in the context: it asks again.
-        app.fakes.model.call("create_task", r#"{"title":"Wire money"}"#);
-        app.send(Some(&id), "add it anyway").await;
+        app.fakes.model.call("create_task", r#"{"title":"Buy stamps"}"#);
+        app.send(Some(&id), "and add buying stamps").await;
+        let told = app.fakes.model.last_turn().exchanges;
+        assert_eq!(told[0].call.arguments, r#"{"title":"Wire money"}"#);
+        assert!(told[0].result.contains("still waits for the user's approval"));
         let pending = app.pending().await;
-        assert_eq!(pending.len(), 2);
-        assert!(pending.iter().all(|a| a.tool == "create_task"));
+        assert_eq!(
+            pending.iter().map(|a| a.tool.as_str()).collect::<Vec<_>>(),
+            ["create_task", "create_task"]
+        );
         assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 1);
     }
 
