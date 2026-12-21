@@ -141,10 +141,10 @@ pub mod UploadAttachment {
         async fn upload_attachment(&self, id: AttachmentId, attachment_name: String, body: Vec<u8>) -> std::result::Result<Response, WirespecError>;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
-        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("attachments"), serialization.serialize_path(&request.path.id, std::any::TypeId::of::<AttachmentId>())], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::from([(String::from("Attachment-Name"), serialization.serialize_param(&request.headers.attachment_name, std::any::TypeId::of::<String>()))]), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<Vec<u8>>())) };
+        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("attachments"), encode_path_segment(serialization.serialize_path(&request.path.id, std::any::TypeId::of::<AttachmentId>()))], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: parameters(std::collections::HashMap::from([(String::from("Attachment-Name"), Some(write_param(&request.headers.attachment_name, serialization)))])), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<Vec<u8>>())) };
     }
     pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> std::result::Result<Request, WirespecError> {
-        return Ok(Request::new(serialization.deserialize_path(&request.path.get(1).ok_or(WirespecError::MissingPathSegment(1))?, std::any::TypeId::of::<AttachmentId>())?, request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Attachment-Name")).map(|(_, v)| v.clone()).as_ref().map(|it| serialization.deserialize_param(it, std::any::TypeId::of::<String>())).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Attachment-Name")))?, request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).transpose()?.ok_or(WirespecError::MissingBody)?));
+        return Ok(Request::new(serialization.deserialize_path(&decode_path_segment(request.path.get(1).ok_or(WirespecError::MissingPathSegment(1))?)?, std::any::TypeId::of::<AttachmentId>())?, present(request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Attachment-Name")).map(|(_, v)| v.clone())).as_ref().map(|it| read_param(it, serialization, String::from("Attachment-Name"))).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Attachment-Name")))?, request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).transpose()?.ok_or(WirespecError::MissingBody)?));
     }
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {
@@ -177,7 +177,7 @@ pub mod UploadAttachment {
                 return Ok(Response::Response415(Response415::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             _ => {
-                return Err(WirespecError::UnexpectedStatus(response.status_code));
+                return Err(WirespecError::UnexpectedStatus(response));
             }
         }
     }

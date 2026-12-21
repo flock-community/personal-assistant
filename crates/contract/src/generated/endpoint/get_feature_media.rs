@@ -96,10 +96,10 @@ pub mod GetFeatureMedia {
         async fn get_feature_media(&self, id: String, name: String) -> std::result::Result<Response, WirespecError>;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
-        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("features"), serialization.serialize_path(&request.path.id, std::any::TypeId::of::<String>()), String::from("media"), serialization.serialize_path(&request.path.name, std::any::TypeId::of::<String>())], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };
+        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("features"), encode_path_segment(serialization.serialize_path(&request.path.id, std::any::TypeId::of::<String>())), String::from("media"), encode_path_segment(serialization.serialize_path(&request.path.name, std::any::TypeId::of::<String>()))], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };
     }
     pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> std::result::Result<Request, WirespecError> {
-        return Ok(Request::new(serialization.deserialize_path(&request.path.get(1).ok_or(WirespecError::MissingPathSegment(1))?, std::any::TypeId::of::<String>())?, serialization.deserialize_path(&request.path.get(3).ok_or(WirespecError::MissingPathSegment(3))?, std::any::TypeId::of::<String>())?));
+        return Ok(Request::new(serialization.deserialize_path(&decode_path_segment(request.path.get(1).ok_or(WirespecError::MissingPathSegment(1))?)?, std::any::TypeId::of::<String>())?, serialization.deserialize_path(&decode_path_segment(request.path.get(3).ok_or(WirespecError::MissingPathSegment(3))?)?, std::any::TypeId::of::<String>())?));
     }
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {
@@ -120,7 +120,7 @@ pub mod GetFeatureMedia {
                 return Ok(Response::Response404(Response404::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             _ => {
-                return Err(WirespecError::UnexpectedStatus(response.status_code));
+                return Err(WirespecError::UnexpectedStatus(response));
             }
         }
     }

@@ -97,10 +97,10 @@ pub mod GetCalendar {
         async fn get_calendar(&self, from: Option<String>, to: Option<String>) -> std::result::Result<Response, WirespecError>;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
-        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("calendar")], queries: std::collections::HashMap::from([(String::from("from"), request.queries.from.as_ref().map(|it| serialization.serialize_param(it, std::any::TypeId::of::<String>())).unwrap_or(Vec::<String>::new())), (String::from("to"), request.queries.to.as_ref().map(|it| serialization.serialize_param(it, std::any::TypeId::of::<String>())).unwrap_or(Vec::<String>::new()))]), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };
+        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("calendar")], queries: parameters(std::collections::HashMap::from([(String::from("from"), request.queries.from.as_ref().map(|it| write_param(it, serialization))), (String::from("to"), request.queries.to.as_ref().map(|it| write_param(it, serialization)))])), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };
     }
     pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> std::result::Result<Request, WirespecError> {
-        return Ok(Request::new(request.queries.get("from").as_ref().map(|it| serialization.deserialize_param(it, std::any::TypeId::of::<String>())).transpose()?, request.queries.get("to").as_ref().map(|it| serialization.deserialize_param(it, std::any::TypeId::of::<String>())).transpose()?));
+        return Ok(Request::new(present(request.queries.get("from")).as_ref().map(|it| read_param(it, serialization, String::from("from"))).transpose()?, present(request.queries.get("to")).as_ref().map(|it| read_param(it, serialization, String::from("to"))).transpose()?));
     }
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {
@@ -121,7 +121,7 @@ pub mod GetCalendar {
                 return Ok(Response::Response400(Response400::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             _ => {
-                return Err(WirespecError::UnexpectedStatus(response.status_code));
+                return Err(WirespecError::UnexpectedStatus(response));
             }
         }
     }
