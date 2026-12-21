@@ -48,8 +48,7 @@ export interface ScheduledTasksModel {
   round: {
     title: string;
     fields: FeatureField[];
-    /** Absent from a backend without its own switch: it then runs while the Feature is on. */
-    switchKey?: string;
+    switchKey: string;
     on: boolean;
     brief?: FeatureField;
     run?: FeatureAction;
@@ -138,7 +137,6 @@ export function scheduledTasks(view: FeatureView): ScheduledTasksModel {
     field.key !== "brief";
   const run = view.actions.find((action) => action.id === "run");
   const quiet = view.fields.filter((field) => QUIET.includes(field.key));
-  const developments = view.fields.find((field) => field.key === DEVELOPMENTS);
   return {
     tasks: view.fields
       .filter((field) => field.key.startsWith(SWITCH))
@@ -146,8 +144,8 @@ export function scheduledTasks(view: FeatureView): ScheduledTasksModel {
     round: {
       title: headingOf(run?.section) ?? "Latest developments",
       fields: view.fields.filter(own),
-      switchKey: developments?.key,
-      on: developments ? developments.value === "true" : true,
+      switchKey: DEVELOPMENTS,
+      on: value(DEVELOPMENTS) === "true",
       brief: view.fields.find((field) => field.key === "brief"),
       run,
       every: value("rounds.interval_minutes"),

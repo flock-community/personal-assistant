@@ -821,7 +821,7 @@ async fn with_latest_developments_off_no_round_runs_and_the_users_own_task_still
 }
 
 #[tokio::test]
-async fn with_latest_developments_off_a_task_on_new_latest_developments_still_gets_them() {
+async fn with_latest_developments_off_a_task_on_new_latest_developments_still_gets_them_and_chats_do_not() {
     let mut settings = on();
     settings.rounds.developments = false;
     let round = Round::with(fakes(), settings);
@@ -834,6 +834,10 @@ async fn with_latest_developments_off_a_task_on_new_latest_developments_still_ge
     round.wake().await;
     assert_eq!(round.runs().len(), 1, "the task ran on the new brief");
     assert!(round.services.rounds.status().await.unwrap().enabled);
+    assert!(
+        !round.chat("What is going on?").await.contains(DEVELOPMENTS),
+        "switched off, chats do not read it"
+    );
 
     round.change(task.id, TaskChange { enabled: Some(false), ..change() }).await;
     assert!(!round.services.rounds.status().await.unwrap().enabled, "switched off, no Round runs for it");
