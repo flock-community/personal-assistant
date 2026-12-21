@@ -1,6 +1,6 @@
-//! Issue 1 of docs/research/wirespec-rust-mismatches-2026-11.md: the Rust `Message` union is untagged, so serde reads
-//! it as the first variant that fits. A reply fits `UserMessage` too, whose fields beyond the shared ones are all
-//! optional, so `AssistantMessage` has to come first in `type Message`. These tests fail if the order is turned around.
+//! Issue 1 of docs/research/wirespec-rust-mismatches-2026-11.md, addressed in the contract: UserMessage.role is
+//! UserRole (accepts only "USER") and AssistantMessage.role is AssistantRole (accepts only "ASSISTANT"), so the serde
+//! untagged union resolves each variant from the role value alone, with no dependency on variant order.
 
 use pa_contract::model::message::Message;
 use pa_contract::model::user_message::UserMessage;
@@ -38,6 +38,6 @@ fn a_user_message_reads_as_a_user_message() {
 }
 
 #[test]
-fn a_reply_also_fits_a_user_message_which_is_why_the_order_matters() {
-    assert!(serde_json::from_value::<UserMessage>(reply()).is_ok());
+fn a_reply_does_not_fit_user_message_because_role_is_discriminated() {
+    assert!(serde_json::from_value::<UserMessage>(reply()).is_err());
 }

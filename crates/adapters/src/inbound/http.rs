@@ -868,10 +868,8 @@ fn invalid_due<A: Answer>() -> Result<A> {
     problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("due".into()))
 }
 
-/// The generated type reads an i64 (wirespec#803, issue 3): a negative position is refused as when the route read a
-/// usize.
 fn position(body: &Position) -> Option<usize> {
-    usize::try_from(body.position).ok()
+    body.position.validate().then_some(body.position.value as usize)
 }
 
 fn invalid_position<A: Answer>() -> Result<A> {
@@ -2035,9 +2033,10 @@ async fn save_sync_settings(
     In(request): In<api::save_sync_settings::Request>,
 ) -> Result<Out<api::save_sync_settings::Response>> {
     let body = request.body;
-    let Ok(interval_minutes) = u32::try_from(body.interval_minutes) else {
+    if !body.interval_minutes.validate() {
         return Ok(Out(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("intervalMinutes".into()))?));
-    };
+    }
+    let interval_minutes = body.interval_minutes.value as u32;
     let Ok(unkept) = dto::unkept(&body) else {
         return Ok(Out(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("unkept".into()))?));
     };

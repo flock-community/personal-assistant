@@ -94,3 +94,15 @@ type and keep the body of a status the contract does not declare. Both Rust side
 The generated `Handler` and `Call` traits are not used, as their futures are not Send, and the ReplyStream stays a
 hand-written WebSocket, as a channel has no path. `docs/research/wirespec-rust-mismatches-2026-11.md` lists what stays
 hand-written and why.
+
+## Amendment: Message union discriminated by singleton role enums; bounded integer types (2026-12-21)
+
+Two upstream issues handled in the contract:
+
+- **Issue 1 (untagged union):** `UserMessage` now carries `role: UserRole` (`enum UserRole { USER }`) and
+  `AssistantMessage` carries `role: AssistantRole` (`enum AssistantRole { ASSISTANT }`). A reply payload cannot
+  deserialize as `UserMessage` because `"ASSISTANT"` is not a valid `UserRole`; serde falls through to
+  `AssistantMessage`. Variant order no longer matters.
+- **Issue 3 (Integer always i64):** `Position.position` is `Ordinal = Integer(0, _)` and
+  `SyncSettings.intervalMinutes` is `SyncInterval = Integer(1, 1440)`. The backend calls the generated `validate()`
+  instead of `usize::try_from` / `u32::try_from`, keeping the same Problem responses.

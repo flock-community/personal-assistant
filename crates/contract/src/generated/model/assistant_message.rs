@@ -1,6 +1,6 @@
 use super::super::wirespec::*;
 use regex;
-use super::role::Role;
+use super::assistant_role::AssistantRole;
 use super::message_id::MessageId;
 use super::instant::Instant;
 use super::recalled_fact::RecalledFact;
@@ -10,7 +10,7 @@ use super::link::Link;
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct AssistantMessage {
     #[serde(rename = "role")]
-    pub role: Role,
+    pub role: AssistantRole,
     #[serde(rename = "messageId")]
     pub message_id: MessageId,
     #[serde(rename = "authoredAt")]

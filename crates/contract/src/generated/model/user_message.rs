@@ -1,6 +1,6 @@
 use super::super::wirespec::*;
 use regex;
-use super::role::Role;
+use super::user_role::UserRole;
 use super::message_id::MessageId;
 use super::instant::Instant;
 use super::attachment::Attachment;
@@ -9,7 +9,7 @@ use super::attachment::Attachment;
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct UserMessage {
     #[serde(rename = "role")]
-    pub role: Role,
+    pub role: UserRole,
     #[serde(rename = "messageId")]
     pub message_id: MessageId,
     #[serde(rename = "authoredAt")]

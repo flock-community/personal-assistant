@@ -1,4 +1,5 @@
-pub mod role_generator;
+pub mod user_role_generator;
+pub mod assistant_role_generator;
 pub mod attachment_kind_generator;
 pub mod link_kind_generator;
 pub mod related_reason_generator;
@@ -29,7 +30,9 @@ pub mod message_id_generator;
 pub mod session_id_generator;
 pub mod client_group_ref_generator;
 pub mod attachment_id_generator;
+pub mod sync_interval_generator;
 pub mod approval_id_generator;
+pub mod ordinal_generator;
 pub mod attachment_generator;
 pub mod user_message_generator;
 pub mod recalled_fact_generator;

@@ -3391,6 +3391,7 @@ mod request_bodies {
 /// What the types Wirespec 0.24.0 generates for Rust make of this backend's wire (PER-178).
 /// Each test pins today's answer; one that flips means the emitter changed.
 mod wirespec_wire {
+    use pa_contract::model::assistant_role::AssistantRole;
     use pa_contract::model::context_settings::ContextSettings;
     use pa_contract::model::harness_settings::HarnessSettings;
     use pa_contract::model::harness_view::HarnessView;
@@ -3399,12 +3400,12 @@ mod wirespec_wire {
     use pa_contract::model::message_id::MessageId as WireMessageId;
     use pa_contract::model::model_health::ModelHealth;
     use pa_contract::model::model_list::ModelList;
-    use pa_contract::model::role::Role;
     use pa_contract::model::send_messages::SendMessages;
     use pa_contract::model::send_messages_receipt::SendMessagesReceipt;
     use pa_contract::model::session::Session;
     use pa_contract::model::session_summary::SessionSummary;
     use pa_contract::model::user_message_input::UserMessageInput;
+    use pa_contract::model::user_role::UserRole;
 
     use super::*;
 
@@ -3433,9 +3434,9 @@ mod wirespec_wire {
 
         let read = serde_json::from_value::<Session>(session.clone()).unwrap();
 
-        assert!(matches!(&read.messages[0], Message::UserMessage(m) if m.role == Role::USER), "{read:?}");
+        assert!(matches!(&read.messages[0], Message::UserMessage(m) if m.role == UserRole::USER), "{read:?}");
         let Message::AssistantMessage(reply) = &read.messages[1] else { panic!("{read:?}") };
-        assert_eq!(reply.role, Role::ASSISTANT);
+        assert_eq!(reply.role, AssistantRole::ASSISTANT);
         assert_eq!(reply.answers[0].value, session["messages"][0]["messageId"].as_str().unwrap());
         let (_, list) = api.call("GET", "/sessions", None).await;
         assert_eq!(serde_json::from_value::<Vec<SessionSummary>>(list).unwrap()[0].session_id.value, id);
