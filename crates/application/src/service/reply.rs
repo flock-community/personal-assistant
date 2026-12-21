@@ -23,7 +23,7 @@ use pa_domain::vault::{RECENT_IN_CONTEXT, vault_block};
 use tokio::sync::{mpsc, oneshot};
 
 use super::assistant::RENAME_TOOL;
-use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress, WITHDRAWN_NOTE};
+use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress};
 use super::tasks::TASKS_APPROVAL;
 use super::{
     AssistantService, ConsolidationService, MemoryWatch, ModeService, Ports, TaskService, VaultService, kind,
@@ -420,9 +420,7 @@ impl Core {
         Ok(media)
     }
 
-    /// ADR 0020: a new Message instead of an answer withdraws the requests waiting in the Session, and the model is
-    /// told the user went on. Done here, in the Session's order, so a turn still running when the Message arrived
-    /// has stored its request by now.
+    /// A new Message leaves the requests waiting in the Session as they are: the user can still answer them (ADR 0085).
     async fn reply(
         &self,
         session_id: &SessionId,
@@ -453,22 +451,7 @@ impl Core {
         if batch.is_empty() {
             return Ok(());
         }
-        let batch = batch.as_slice();
-        let approvals = &self.ports.approvals;
-        approvals.withdraw_pending(session_id)?;
-        let mut withdrawn = approvals.withdrawn_not_told(session_id)?;
-        // A request of a group the user answered before going on was not made either: its turn ends here (ADR 0070).
-        let groups: HashSet<ApprovalId> = withdrawn.iter().map(|a| a.group).collect();
-        for group in groups {
-            for left in approvals.of_group(group)? {
-                if matches!(left.status, ApprovalStatus::Allowed | ApprovalStatus::Denied) && !left.resumed {
-                    approvals.mark_resumed(left.id)?;
-                    withdrawn.push(left);
-                }
-            }
-        }
-        let notes = withdrawn.iter().map(|a| ToolExchange::told(a.call.clone(), WITHDRAWN_NOTE)).collect();
-        self.run_turn(session_id, batch, MessageId::mint(), notes, None, &withdrawn, watch).await
+        self.run_turn(session_id, &batch, MessageId::mint(), Vec::new(), None, watch).await
     }
 
     async fn resume(&self, approval: ApprovalId) -> Result<(), Failure> {
@@ -496,7 +479,6 @@ impl Core {
             approval.reply_id,
             group[0].exchanges.clone(),
             Some(&group),
-            &[],
             self.cancels(&approval.session_id),
         )
         .await
@@ -505,9 +487,7 @@ impl Core {
     /// One turn: the Recall, then the model, which may ask for Connector calls before it replies. A call that needs
     /// an Approval ends the turn (ADR 0020): the request is stored and no reply or Extraction follows. `resuming` is
     /// the answered request the turn continues, or its group (ADR 0070); the `carried` exchanges come before the
-    /// model's own, and `withdrawn` are the withdrawn requests the notes among them tell the model about. The reply also answers their Messages,
-    /// which are in the history already, as no reply of their own will.
-    #[allow(clippy::too_many_arguments)]
+    /// model's own.
     async fn run_turn(
         &self,
         session_id: &SessionId,
@@ -515,7 +495,6 @@ impl Core {
         reply_id: MessageId,
         carried: Vec<ToolExchange>,
         resuming: Option<&[PendingApproval]>,
-        withdrawn: &[PendingApproval],
         mut cancels: tokio::sync::watch::Receiver<u64>,
     ) -> Result<(), Failure> {
         let ports = &self.ports;
@@ -569,13 +548,7 @@ impl Core {
             "contacting model"
         );
 
-        let mut answers: Vec<MessageId> = batch.iter().map(|m| m.id).collect();
-        for id in withdrawn.iter().flat_map(|a| &a.answers) {
-            if !answers.contains(id) {
-                answers.push(*id);
-            }
-        }
-        let told: Vec<ApprovalId> = withdrawn.iter().map(|a| a.id).collect();
+        let answers: Vec<MessageId> = batch.iter().map(|m| m.id).collect();
         let estimated_prompt = self.tokens.count(&context.system)
             + context.messages.iter().map(|m| self.tokens.count(m.text())).sum::<usize>();
         let meter = Mutex::new(ReplyMeter::new(estimated_prompt, self.settings().budget.window));
@@ -620,7 +593,7 @@ impl Core {
                 for approval in resuming.unwrap_or_default() {
                     ports.approvals.mark_resumed(approval.id)?;
                 }
-                ports.approvals.mark_told(&told)
+                Ok(())
             };
             match conversation {
                 Conversation::NeedsApproval(group) => {

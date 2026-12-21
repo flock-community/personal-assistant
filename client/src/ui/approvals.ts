@@ -51,19 +51,6 @@ export function withOutcome(cards: ApprovalCardState[], id: ApprovalId, outcome:
   return cards.map((card) => (card.request.approvalId === id ? { ...card, outcome, repliesAtOutcome: replies, error: undefined } : card));
 }
 
-/** A new Message from the user withdraws every request of the Session still waiting (ADR 0020). */
-export function withdrawSession(cards: ApprovalCardState[], sessionId: SessionId, replies: number): ApprovalCardState[] {
-  return cards.map((card) =>
-    card.request.sessionId === sessionId && !card.outcome
-      ? {
-          ...card,
-          outcome: { kind: "decided", decision: { approvalId: card.request.approvalId, status: "WITHDRAWN" }, alreadyRecorded: false },
-          repliesAtOutcome: replies,
-        }
-      : card,
-  );
-}
-
 /** Drops the cards of the Session whose outcome came before the latest stored reply. */
 export function dropAfterReply(cards: ApprovalCardState[], sessionId: SessionId, replies: number): ApprovalCardState[] {
   const kept = cards.filter(

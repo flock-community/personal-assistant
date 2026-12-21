@@ -261,18 +261,23 @@ async fn a_call_other_than_a_task_write_ends_the_turn_with_the_group_and_is_not_
 }
 
 #[tokio::test]
-async fn a_new_message_withdraws_the_group_and_a_write_the_user_allowed_in_it_is_not_made() {
+async fn a_new_message_leaves_the_group_open_and_its_writes_are_made_once_answered() {
     let app = app();
     let id = app.note_read_and(&PLAN).await;
     let pending = app.pending().await;
     app.approvals.answer(pending[0].id, ApprovalChoice::Once, None).await.unwrap();
     app.replies.all_idle().await;
-
     app.fakes.model.reply(Ok("Fine."));
-    app.send(Some(&id), "never mind").await;
+
+    app.send(Some(&id), "and remind me to call Anouk").await;
 
     assert!(app.tasks.projects().await.unwrap().is_empty());
-    assert!(app.pending().await.is_empty());
-    let told = app.fakes.model.last_turn().exchanges;
-    assert_eq!(told.len(), 3, "a note for each request of the group: {told:?}");
+    assert_eq!(app.pending().await.len(), 2);
+    app.fakes.model.reply(Ok("Made all three."));
+    for approval in &pending[1..] {
+        app.approvals.answer(approval.id, ApprovalChoice::Once, None).await.unwrap();
+    }
+    app.replies.all_idle().await;
+    assert_eq!(app.tasks.projects().await.unwrap()[0].title, "House");
+    assert_eq!(app.session(&id).await.session.messages.last().unwrap().text(), "Made all three.");
 }

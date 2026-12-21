@@ -1,6 +1,7 @@
 # The task writes of one turn ask for their Approvals as one group
 
 Amends ADR 0065 and ADR 0020.
+Amended by ADR 0085: a new Message leaves the group open.
 
 ## Context
 
@@ -24,8 +25,7 @@ answer. The client shows a group as one card, with "Allow all", "Deny all" and a
 once the user answered every request of the group. The writes the user allowed then run in the order asked, and the
 model is told the result of each, or that the user declined it.
 
-A new Message withdraws the requests of the group that wait (ADR 0020). A request of that group the user answered
-already is not made either, and the model is told about it as about a withdrawn request.
+A new Message leaves the requests of the group open (ADR 0085).
 
 Task writes do not count toward the 4 calls of a turn. One turn runs or asks for at most 20 task writes.
 
