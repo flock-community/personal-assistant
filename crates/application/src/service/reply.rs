@@ -654,10 +654,7 @@ impl Core {
                         ports.sessions.append_reply(session_id, &reply, &stored)?;
                         finish()
                     })?;
-                    let stats = meter
-                        .lock()
-                        .expect("meter lock")
-                        .done(streamed.prompt_tokens, streamed.completion_tokens);
+                    let stats = meter.lock().expect("meter lock").done(&streamed);
                     Ok(Ending::Reply(reply, stats))
                 }
             }
@@ -1458,7 +1455,9 @@ struct ExtractionRun<'a> {
 }
 
 /// Counts one streamed reply for the meters. Until the model reports its own counts, the prompt is the estimate
-/// Context Assembly works with and each streamed piece counts as one token.
+/// Context Assembly works with, each streamed piece counts as one token, and the rate is the pieces over the time
+/// since the first. At the end the gateway's decode rate replaces it: the pieces leave out thinking and calls, and
+/// their clock runs on through every call of a turn.
 struct ReplyMeter {
     estimated_prompt: usize,
     window: usize,
@@ -1475,21 +1474,24 @@ impl ReplyMeter {
         let now = Instant::now();
         self.first_token.get_or_insert(now);
         self.pieces += 1;
-        self.stats(self.estimated_prompt, self.pieces, now)
+        self.stats(self.estimated_prompt, self.pieces, self.piece_rate(now))
     }
 
-    fn done(&self, prompt_tokens: Option<usize>, completion_tokens: Option<usize>) -> ReplyStats {
+    fn done(&self, streamed: &StreamedReply) -> ReplyStats {
         self.stats(
-            prompt_tokens.unwrap_or(self.estimated_prompt),
-            completion_tokens.unwrap_or(self.pieces),
-            Instant::now(),
+            streamed.prompt_tokens.unwrap_or(self.estimated_prompt),
+            streamed.completion_tokens.unwrap_or(self.pieces),
+            streamed.decode_rate.unwrap_or_else(|| self.piece_rate(Instant::now())),
         )
     }
 
-    // One token has no rate yet: the time between tokens is what the rate measures.
-    fn stats(&self, prompt: usize, completion: usize, now: Instant) -> ReplyStats {
+    // One piece has no rate yet: the time between pieces is what the rate measures.
+    fn piece_rate(&self, now: Instant) -> f64 {
         let seconds = self.first_token.map_or(0.0, |first| now.duration_since(first).as_secs_f64());
-        let rate = if completion > 1 && seconds > 0.0 { (completion - 1) as f64 / seconds } else { 0.0 };
+        if self.pieces > 1 && seconds > 0.0 { (self.pieces - 1) as f64 / seconds } else { 0.0 }
+    }
+
+    fn stats(&self, prompt: usize, completion: usize, rate: f64) -> ReplyStats {
         ReplyStats {
             prompt_tokens: prompt,
             completion_tokens: completion,
@@ -1505,4 +1507,32 @@ impl ReplyMeter {
 enum Reader<'a> {
     Model { developments: Option<&'a str> },
     Extraction,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::{ReplyMeter, StreamedReply};
+
+    fn meter_of(pieces: usize, over: Duration) -> ReplyMeter {
+        ReplyMeter { estimated_prompt: 100, window: 1000, first_token: Some(Instant::now() - over), pieces }
+    }
+
+    fn streamed(completion_tokens: Option<usize>, decode_rate: Option<f64>) -> StreamedReply {
+        StreamedReply { text: String::new(), prompt_tokens: Some(80), completion_tokens, decode_rate }
+    }
+
+    #[test]
+    fn a_finished_reply_shows_the_decode_rate_the_gateway_measured() {
+        let stats = meter_of(11, Duration::from_secs(60)).done(&streamed(Some(500), Some(42.0)));
+        assert_eq!((stats.prompt_tokens, stats.completion_tokens, stats.tokens_per_second), (80, 500, 42.0));
+    }
+
+    #[test]
+    fn without_a_measured_rate_the_count_of_thinking_tokens_does_not_raise_the_rate_of_the_pieces() {
+        let stats = meter_of(11, Duration::from_secs(1)).done(&streamed(Some(500), None));
+        assert_eq!(stats.completion_tokens, 500);
+        assert!((9.0..=10.0).contains(&stats.tokens_per_second), "{}", stats.tokens_per_second);
+    }
 }
