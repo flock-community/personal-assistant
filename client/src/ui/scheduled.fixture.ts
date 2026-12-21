@@ -43,6 +43,7 @@ export function rounds(patch: Partial<FeatureView> = {}): FeatureView {
     fields: [
       field("rounds.quiet_start", "Quiet from", "NUMBER", { value: "22", unit: "h" }),
       field("rounds.quiet_end", "Quiet until", "NUMBER", { value: "8", unit: "h" }),
+      field("rounds.developments", "On", "SWITCH", { value: "true" }),
       field("rounds.sources.vault", "Read changed notes", "SWITCH", { value: "true" }),
       field("rounds.interval_minutes", "Every", "NUMBER", { value: "60", unit: "minutes" }),
       field("rounds.idle_minutes", "After you are idle for", "NUMBER", { value: "5", unit: "minutes" }),

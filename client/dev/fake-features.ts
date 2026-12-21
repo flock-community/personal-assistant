@@ -494,6 +494,7 @@ const HARNESS_BACKED: HarnessBacked[] = [
         max: 23,
         unit: "h",
       },
+      { key: "rounds.developments", label: "On" },
       { key: "rounds.sources.vault", label: "Read changed notes" },
       { key: "rounds.sources.calendar", label: "Read the calendar" },
       {

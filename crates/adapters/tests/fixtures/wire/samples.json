@@ -2466,6 +2466,7 @@
       "zone": "Europe/Athens"
      },
      "rounds": {
+      "developments": true,
       "enabled": false,
       "idleMinutes": 5,
       "intervalMinutes": 60,
@@ -2582,6 +2583,7 @@
       "zone": "Europe/Athens"
      },
      "rounds": {
+      "developments": true,
       "enabled": false,
       "idleMinutes": 5,
       "intervalMinutes": 60,
@@ -5344,6 +5346,7 @@
       "zone": "Europe/Athens"
      },
      "rounds": {
+      "developments": true,
       "enabled": false,
       "idleMinutes": 5,
       "intervalMinutes": 60,
@@ -5460,6 +5463,7 @@
       "zone": "Europe/Athens"
      },
      "rounds": {
+      "developments": true,
       "enabled": false,
       "idleMinutes": 5,
       "intervalMinutes": 60,
@@ -5748,6 +5752,7 @@
       "zone": "Europe/Athens"
      },
      "rounds": {
+      "developments": true,
       "enabled": false,
       "idleMinutes": 5,
       "intervalMinutes": 60,
@@ -5867,6 +5872,7 @@
       "zone": "Europe/Athens"
      },
      "rounds": {
+      "developments": true,
       "enabled": false,
       "idleMinutes": 5,
       "intervalMinutes": 60,

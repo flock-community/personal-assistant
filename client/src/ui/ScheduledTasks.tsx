@@ -625,12 +625,24 @@ function RoundCard({
 }) {
   const [editing, setEditing] = useState(false);
   const [running, setRunning] = useState(false);
+  const [switching, setSwitching] = useState<boolean | undefined>(undefined);
   const [result, setResult] = useFadingResult();
   const edit = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const editorId = useId();
   const title = model.title;
   const status: Result | undefined = running ? { tone: "quiet", text: "Running…" } : result;
+  const own = switching ?? model.on;
+  const on = view.on && own;
+
+  async function toggle(next: boolean) {
+    if (!model.switchKey) return;
+    setSwitching(next);
+    setResult(undefined);
+    const outcome = await onSave([{ key: model.switchKey, value: String(next) }]);
+    setSwitching(undefined);
+    if (!outcome.ok) setResult({ tone: "danger", text: outcome.problem });
+  }
 
   async function run() {
     if (!model.run) return;
@@ -657,7 +669,7 @@ function RoundCard({
 
   return (
     <li className="task-item">
-      <article aria-labelledby={titleId} className="hud-frame task-card" data-on={view.on || undefined} data-open={editing || undefined}>
+      <article aria-labelledby={titleId} className="hud-frame task-card" data-on={on || undefined} data-open={editing || undefined}>
         <div className="task-card-head">
           <span className="task-glyph" aria-hidden="true">
             <Icon name="reactor" />
@@ -671,8 +683,8 @@ function RoundCard({
               {!status && (
                 <>
                   <span className="task-meta-text task-state-line">
-                    <span aria-hidden="true" className="task-state-dot" data-on={view.on || undefined} />
-                    {view.on ? `Runs while ${view.name} is on` : `Off: runs once ${view.name} is on`}
+                    <span aria-hidden="true" className="task-state-dot" data-on={on || undefined} />
+                    {!own ? "Off" : view.on ? `Runs while ${view.name} is on` : `Off: runs once ${view.name} is on`}
                   </span>
                   <span className="task-meta-text task-meta-line">
                     A brief of what changed{every.length > 0 ? `, ${every.join(" ")}` : ""}
@@ -682,6 +694,9 @@ function RoundCard({
               <RunStatus result={status} />
             </p>
           </div>
+          {model.switchKey && (
+            <TaskSwitch title={title} on={own} disabled={disabled || switching !== undefined} onChange={(next) => void toggle(next)} />
+          )}
         </div>
         <div className="task-foot">
           {model.run && (

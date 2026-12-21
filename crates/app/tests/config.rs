@@ -62,6 +62,7 @@ fn the_mail_inbox_run_hours_are_one_to_twenty_four_different_hours_of_the_day() 
 fn rounds_are_off_by_default_with_the_defaults_of_the_decision() {
     let r = Config::parse(EXAMPLE).unwrap().settings().unwrap().rounds;
     assert!(!r.enabled);
+    assert!(r.developments);
     assert_eq!(
         (
             r.interval_minutes,

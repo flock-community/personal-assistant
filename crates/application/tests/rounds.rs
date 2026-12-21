@@ -801,6 +801,26 @@ async fn a_task_a_turn_interrupts_stays_due_and_fails_after_ten_tries() {
 }
 
 #[tokio::test]
+async fn with_latest_developments_off_no_round_runs_and_the_users_own_task_still_does() {
+    let mut settings = on();
+    settings.rounds.developments = false;
+    let round = Round::with(fakes(), settings);
+    round.add(new_task(Trigger::Once, Some("2026-11-15 12:00"), true)).await;
+    round.fakes.model.round_reply(brief("Call the garage today."));
+
+    round.clock.advance(60);
+    round.wake().await;
+
+    assert!(round.rounds().is_empty(), "Latest developments is off");
+    assert_eq!(round.runs().len(), 1, "the task ran");
+    assert_eq!(round.services.rounds.status().await.unwrap().next_due_at, None);
+    assert!(Settings::default().rounds.developments);
+
+    round.fakes.model.round_reply(brief("The offer on the flat is due."));
+    assert!(matches!(round.services.rounds.run().await.unwrap(), RoundRun::Ran(_)), "Run now still runs it");
+}
+
+#[tokio::test]
 async fn the_built_in_task_is_off_until_switched_on_and_runs_now_when_asked() {
     let round = tasks_only();
     round.fakes.model.round_reply(brief("I drafted the agenda for Thursday."));

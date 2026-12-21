@@ -270,6 +270,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
   },
   rounds: {
     enabled: false,
+    developments: true,
     intervalMinutes: 60,
     idleMinutes: 5,
     quietStart: 22,

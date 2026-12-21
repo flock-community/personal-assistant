@@ -212,7 +212,7 @@ impl RoundService {
         let last = self.rounds.last_counted()?;
         let checked = Gate {
             manual,
-            enabled: settings.enabled,
+            enabled: settings.enabled && settings.developments,
             quiet: self.is_quiet(&settings, now),
             turns: *self.turns.borrow(),
             idle: self.is_idle(&settings, now)?,
@@ -642,10 +642,11 @@ impl Rounds for RoundService {
         let settings = self.settings.get().rounds;
         let now = self.clock.now();
         let brief = self.briefs.latest_brief()?;
+        let enabled = settings.enabled && settings.developments;
         Ok(RoundStatus {
-            enabled: settings.enabled,
+            enabled,
             last: self.rounds.latest(1)?.into_iter().next(),
-            next_due_at: if settings.enabled { self.next_due(&settings)?.or(Some(now)) } else { None },
+            next_due_at: if enabled { self.next_due(&settings)?.or(Some(now)) } else { None },
             quiet: self.is_quiet(&settings, now),
             brief_current: brief.as_ref().is_some_and(|b| b.is_current(now, &self.settings.get().place)),
             brief,
