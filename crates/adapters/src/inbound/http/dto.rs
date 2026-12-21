@@ -13,6 +13,7 @@ use pa_application::port::inbound::{
 };
 use pa_application::port::outbound::{InstallState, MemoryShortfall, ServedModels, SpeechServerState};
 use pa_application::transcription::SPEECH_MODELS;
+use pa_contract::Wire;
 use pa_contract::model as wire;
 use pa_contract::model::erase_facts_request::EraseFactsRequest;
 use pa_contract::model::harness_settings::HarnessSettings;
@@ -917,7 +918,7 @@ pub(super) fn harness_values(body: &HarnessSettings) -> Vec<(String, String)> {
         }
     }
     let mut out = Vec::new();
-    walk("", &serde_json::to_value(body).expect("a wire type has string keys"), &mut out);
+    walk("", &Wire::value(body), &mut out);
     out
 }
 

@@ -2039,6 +2039,7 @@ dependencies = [
  "futures-util",
  "pa-adapters",
  "pa-application",
+ "pa-contract",
  "pa-domain",
  "serde",
  "serde_json",

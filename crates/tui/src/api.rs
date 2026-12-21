@@ -470,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_sends_the_absent_group_mode_and_attachments_as_null() {
+    fn a_batch_leaves_out_the_absent_group_mode_and_attachments() {
         let batch = SendMessages {
             session_id: Some(SessionId { value: "s-1".into() }),
             client_group_ref: None,
@@ -483,9 +483,9 @@ mod tests {
             }],
         };
         assert_eq!(
-            serde_json::to_value(&batch).unwrap(),
-            serde_json::json!({"sessionId": "s-1", "clientGroupRef": null, "messages": [
-                {"messageId": "m", "authoredAt": "t", "text": "hi", "mode": null, "attachments": null}
+            Wire::value(&batch),
+            serde_json::json!({"sessionId": "s-1", "messages": [
+                {"messageId": "m", "authoredAt": "t", "text": "hi"}
             ]})
         );
     }

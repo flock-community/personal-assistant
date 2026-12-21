@@ -226,9 +226,6 @@ async fn the_session_list_the_notebook_and_the_audit_export_answer_with_their_wi
         json!([{
             "sessionId": id,
             "openedAt": "2026-09-24T08:00:00Z",
-            "closedAt": null,
-            "thread": null,
-            "title": null,
             "lastActivityAt": "2026-09-24T10:00:03Z"
         }])
     );
@@ -832,13 +829,8 @@ mod tasks {
                 "title": "Report",
                 "description": "",
                 "done": false,
-                "due": null,
-                "linked": null,
                 "pending": false,
                 "deleting": false,
-                "notice": null,
-                "repeats": null,
-                "replaced": null,
             })
         );
         let (_, listed) = api.call("GET", "/projects", None).await;
@@ -918,10 +910,7 @@ mod tasks {
             .await;
         assert_eq!(
             (status, edited),
-            (
-                200,
-                json!({ "projectId": work, "title": "Job", "description": "pays", "archived": false, "linked": null })
-            )
+            (200, json!({ "projectId": work, "title": "Job", "description": "pays", "archived": false }))
         );
         let (status, edited) = api
             .call(
@@ -950,17 +939,11 @@ mod tasks {
             listed,
             json!([{
                 "taskId": report,
-                "projectId": null,
                 "title": "Q3 report",
                 "description": "",
                 "done": false,
-                "due": null,
-                "linked": null,
                 "pending": false,
                 "deleting": false,
-                "notice": null,
-                "repeats": null,
-                "replaced": null,
             }])
         );
     }
@@ -1191,7 +1174,7 @@ mod tasks {
             .await;
         assert_eq!(
             edited,
-            json!({ "subtaskId": call, "taskId": rent, "title": "Phone", "description": "now", "done": false, "due": "2026-12-01", "linked": null, "pending": false, "deleting": false, "notice": null, "repeats": null, "replaced": null, "below": [] })
+            json!({ "subtaskId": call, "taskId": rent, "title": "Phone", "description": "now", "done": false, "due": "2026-12-01", "pending": false, "deleting": false, "below": [] })
         );
         assert_eq!(status, 200);
         let (status, done) =
@@ -1572,7 +1555,7 @@ mod tasks {
         let replaced = Replaced { title: Some("Mine".into()), ..Replaced::default() };
         api.fakes.store.save_agreed("acme", "t1", &agreed, &replaced).unwrap();
         let (_, tasks) = api.call("GET", "/tasks", None).await;
-        assert_eq!(tasks[0]["replaced"], json!({ "title": "Mine", "description": null, "due": null }));
+        assert_eq!(tasks[0]["replaced"], json!({ "title": "Mine" }));
 
         let (status, dismissed) = api.call("DELETE", &format!("/tasks/{task}/replaced"), None).await;
         assert_eq!((status, dismissed["replaced"].clone()), (200, json!(null)));
@@ -1821,10 +1804,7 @@ async fn the_calendar_routes_list_create_change_and_delete_calendars_and_events(
 #[tokio::test]
 async fn the_mail_routes_say_when_gmail_is_off_and_otherwise_list_labels_search_and_read() {
     let (status, off) = api().call("GET", "/mail", None).await;
-    assert_eq!(
-        (status, off),
-        (200, json!({ "configured": false, "messages": [], "next": null, "capped": false }))
-    );
+    assert_eq!((status, off), (200, json!({ "configured": false, "messages": [], "capped": false })));
     let (status, off) = api().call("GET", "/mail/labels", None).await;
     assert_eq!((status, off), (200, json!({ "configured": false, "labels": [] })));
     assert_eq!(api().call("GET", "/mail/m1", None).await.0, 404);
@@ -1870,7 +1850,7 @@ async fn the_related_pages_of_a_mail_name_its_sender_and_answer_each_failure_wit
             200,
             json!({
                 "pages": [],
-                "sender": { "address": "anna@example.com", "relationId": null, "name": null, "unconfirmed": false }
+                "sender": { "address": "anna@example.com", "unconfirmed": false }
             })
         )
     );
@@ -1884,16 +1864,7 @@ async fn the_related_pages_of_a_mail_name_its_sender_and_answer_each_failure_wit
 async fn the_mail_assist_routes_compute_store_and_read_back_the_summary_verdict_and_draft() {
     let api = api_on(Fakes::new().with_gmail());
     let (status, empty) = api.call("GET", "/mail/m1/assist", None).await;
-    assert_eq!(
-        (status, empty),
-        (
-            200,
-            json!({
-                "summary": null, "verdict": null, "draft": null, "proposal": null,
-                "summaryFailure": null, "verdictFailure": null
-            })
-        )
-    );
+    assert_eq!((status, empty), (200, json!({})));
 
     let (status, summary) = api.call("POST", "/mail/m1/summary", None).await;
     assert_eq!((status, summary), (200, json!({ "summary": "Mail summary." })));
@@ -1954,10 +1925,7 @@ async fn the_mails_with_a_saved_draft_are_listed_a_page_at_a_time() {
     assert_eq!((second["messages"][0]["id"].clone(), second["next"].clone()), (json!("m1"), Value::Null));
 
     let (status, off) = self::api().call("GET", "/mail/drafts", None).await;
-    assert_eq!(
-        (status, off),
-        (200, json!({ "configured": false, "messages": [], "next": null, "capped": false }))
-    );
+    assert_eq!((status, off), (200, json!({ "configured": false, "messages": [], "capped": false })));
 }
 
 #[tokio::test]
@@ -1992,8 +1960,8 @@ async fn the_mail_inbox_run_is_run_read_as_a_report_and_closed_row_by_row() {
         json!({
             "mailId": "m2", "runId": 1, "from": "Anna <anna@example.com>", "subject": "Viewing",
             "date": "Tue, 22 Sep 2026 09:00:00 +0200", "found": true, "state": "PROPOSED",
-            "proposals": [{ "act": "KEEP", "reason": "ok", "title": null, "due": null, "link": null, "draft": null, "note": null, "text": null }], "applied": [],
-            "spam": false, "failure": null, "closed": null, "informNote": null
+            "proposals": [{ "act": "KEEP", "reason": "ok" }], "applied": [],
+            "spam": false
         })
     );
     let (status, again) = api.call("GET", "/mail/runs/latest", None).await;
@@ -2193,7 +2161,6 @@ async fn archive_asks_then_always_is_kept_for_the_button_and_the_second_archive_
             "tool": "archive_message",
             "arguments": "{\"message_id\":\"m1\"}",
             "offered": ["ONCE", "ALWAYS", "DENY"],
-            "alwaysWithheld": null
         })
     );
     assert_eq!(api.call("GET", "/disclosures", None).await.1, json!([]));
@@ -2337,13 +2304,7 @@ async fn the_proposal_route_asks_once_and_the_stored_proposal_comes_with_the_ass
 
     let (status, proposal) = api.call("POST", "/mail/m1/proposal", None).await;
 
-    assert_eq!(
-        (status, proposal.clone()),
-        (
-            200,
-            json!({ "act": "KEEP", "reason": "ok", "title": null, "due": null, "link": null, "draft": null, "note": null, "text": null })
-        )
-    );
+    assert_eq!((status, proposal.clone()), (200, json!({ "act": "KEEP", "reason": "ok" })));
     assert_eq!(api.call("GET", "/mail/m1/assist", None).await.1["proposal"], proposal);
     let (status, problem) = api_on(Fakes::new()).call("POST", "/mail/m1/proposal", None).await;
     assert_eq!((status, problem["code"].clone()), (404, json!("mail-not-found")));
@@ -2372,7 +2333,7 @@ async fn discuss_opens_a_session_with_the_mail_and_removing_the_mail_keeps_the_s
     assert_eq!(session["messages"][0]["role"], "ASSISTANT");
     let id = session["sessionId"].as_str().unwrap();
     let (status, removed) = api.call("DELETE", &format!("/sessions/{id}/mail"), None).await;
-    assert_eq!((status, removed["mail"].clone()), (200, json!({ "mailId": null })));
+    assert_eq!((status, removed["mail"].clone()), (200, json!({})));
     let (_, plain) = api.call("POST", "/sessions", Some(json!({ "onboarding": false }))).await;
     assert_eq!(plain["mail"], Value::Null);
     let plain_id = plain["sessionId"].as_str().unwrap();
@@ -2430,10 +2391,7 @@ mod approvals {
         assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
         let (status, decision) = api.call("POST", &path, Some(json!({ "choice": "ALWAYS" }))).await;
         assert_eq!(status, 200);
-        assert_eq!(
-            decision,
-            json!({ "approvalId": approval, "status": "ALLOWED", "choice": "ALWAYS", "reason": null })
-        );
+        assert_eq!(decision, json!({ "approvalId": approval, "status": "ALLOWED", "choice": "ALWAYS" }));
         api.services.replies.idle(&SessionId(id.clone())).await;
 
         let (status, again) =
@@ -2505,7 +2463,7 @@ mod approvals {
         assert_eq!(frame["answers"].as_array().unwrap().len(), 1);
         assert_eq!(
             frame.as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(),
-            ["answers", "approval", "failure", "kind", "sessionId", "shortfall", "stats", "text"]
+            ["answers", "approval", "kind", "sessionId", "stats", "text"]
         );
         assert_eq!((&frame["failure"], &frame["shortfall"]), (&Value::Null, &Value::Null));
         assert_eq!(
@@ -2514,7 +2472,6 @@ mod approvals {
                 "approvalId",
                 "arguments",
                 "connector",
-                "diff",
                 "group",
                 "kind",
                 "offered",
@@ -2739,8 +2696,7 @@ async fn the_transcription_view_lists_the_models_and_the_install_and_removal_fol
         (json!(true), json!("small"), json!(10))
     );
     assert_eq!(view["server"], "stopped");
-    assert_eq!(view["install"]["state"], "idle");
-    assert_eq!(view["install"]["model"], Value::Null);
+    assert_eq!(view["install"], json!({ "state": "idle" }));
     let small = view["models"].as_array().unwrap().iter().find(|m| m["name"] == "small").unwrap().clone();
     assert_eq!((small["bytes"].clone(), small["installed"].clone()), (json!(487_601_967u64), json!(false)));
 
@@ -2904,10 +2860,7 @@ async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
 
     let (status, none) = api.call("GET", "/vault", None).await;
     assert_eq!(status, 200);
-    assert_eq!(
-        none,
-        json!({ "path": null, "writableFolder": "Assistant", "source": "NONE", "available": false })
-    );
+    assert_eq!(none, json!({ "writableFolder": "Assistant", "source": "NONE", "available": false }));
 
     let (status, saved) = api
         .call("PUT", "/vault", Some(json!({ "path": "/home/me/vault", "writableFolder": "Claude/" })))
@@ -2928,10 +2881,7 @@ async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
 
     let (status, off) = api.call("PUT", "/vault", Some(json!({ "path": "" }))).await;
     assert_eq!(status, 200);
-    assert_eq!(
-        off,
-        json!({ "path": null, "writableFolder": "Assistant", "source": "SAVED", "available": false })
-    );
+    assert_eq!(off, json!({ "writableFolder": "Assistant", "source": "SAVED", "available": false }));
 
     let (status, forgotten) = api.call("DELETE", "/vault", None).await;
     assert_eq!(status, 200);
@@ -2949,10 +2899,7 @@ async fn a_round_run_from_the_client_writes_the_latest_developments_that_the_sta
     let api = api_on(fakes);
     api.call("PUT", "/vault", Some(json!({ "path": "/home/me/vault" }))).await;
     let (_, before) = api.call("GET", "/rounds", None).await;
-    assert_eq!(
-        before,
-        json!({ "enabled": false, "last": null, "nextDueAt": null, "quiet": false, "brief": null })
-    );
+    assert_eq!(before, json!({ "enabled": false, "quiet": false }));
 
     let (status, run) = api.call("POST", "/rounds/run", None).await;
 

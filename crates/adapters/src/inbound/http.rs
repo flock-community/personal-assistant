@@ -16,6 +16,7 @@ use pa_application::port::inbound::{
     Upload, UploadOutcome, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::{InstallRefusal, ModelSwitch, TranscriptionError};
+use pa_contract::Wire;
 use pa_contract::endpoint as api;
 use pa_contract::model::approval_answer::ApprovalAnswer;
 use pa_contract::model::assistant_name::AssistantName;
@@ -51,6 +52,7 @@ use pa_domain::model::{
     ApprovalId, AttachmentId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, SubtaskId, TaskId,
 };
 use pa_domain::tasks::Fields;
+use serde_json::Value;
 use tokio::sync::broadcast::error::RecvError;
 use topcoat::Result;
 use topcoat::context::{Cx, context};
@@ -228,15 +230,15 @@ impl Layer for Problems {
             }
             if let Some(wire::Undeclared(status, problem)) = error.downcast_ref::<wire::Undeclared>() {
                 tracing::error!(%status, code = %problem.code, "a route answered a status its endpoint does not declare");
-                return (*status, Json(problem.clone())).into_response(cx);
+                return (*status, Json(Wire::value(problem))).into_response(cx);
             }
             Err(error)
         })
     }
 }
 
-fn json_problem(status: StatusCode, code: &str, description: Option<String>) -> (StatusCode, Json<Problem>) {
-    (status, Json(Problem { code: code.to_string(), description }))
+fn json_problem(status: StatusCode, code: &str, description: Option<String>) -> (StatusCode, Json<Value>) {
+    (status, Json(Wire::value(&Problem { code: code.to_string(), description })))
 }
 
 fn inbound(cx: &Cx) -> &Inbound {
@@ -1168,7 +1170,7 @@ async fn reply_stream(cx: &Cx, upgrade: WebSocketUpgrade) -> Result<Response> {
 }
 
 fn frame(event: &super::stream::ReplyEvent) -> Frame {
-    Frame::text(serde_json::to_string(event).expect("a reply event serialises"))
+    Frame::text(Wire::text(event))
 }
 
 fn models_unavailable<A: Answer>() -> Result<A> {

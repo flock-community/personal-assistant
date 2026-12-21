@@ -10,6 +10,7 @@ use futures_util::Stream;
 use pa_adapters::inbound::Inbound;
 use pa_application::port::inbound::{SendMessages, SendOutcome, SessionView};
 use pa_application::port::outbound::ModelSwitch;
+use pa_contract::Wire;
 use pa_domain::connector::{ApprovalChoice, Disclosure, PendingApproval, ToolKind};
 use pa_domain::model::{ApprovalId, DisclosureId, Message, MessageId, Mode, ModeId, SessionId, UserMessage};
 use pa_domain::modes::ModeCatalog;
@@ -488,7 +489,7 @@ fn event(reply: &pa_adapters::inbound::stream::ReplyEvent) -> Event {
         .ok()
         .and_then(|v| v.as_str().map(str::to_lowercase))
         .unwrap_or_default();
-    Event::new().event(name).data(serde_json::to_string(reply).unwrap_or_default())
+    Event::new().event(name).data(Wire::text(reply))
 }
 
 #[derive(Deserialize)]

@@ -1,5 +1,5 @@
 //! The wire JSON this backend really sends and accepts, read into the types Wirespec 0.24.0 generates for Rust and
-//! written back (docs/research/wirespec-rust-mismatches-2026-11.md). The samples in `fixtures/wire/samples.json` were
+//! written back through `Wire`, as both Rust sides write them (docs/research/wirespec-rust-mismatches-2026-11.md). The samples in `fixtures/wire/samples.json` were
 //! captured from the `http_api` harness with `PA_WIRE_CAPTURE`. Each table pins what a generated type does to the
 //! wire today: a table that stops matching means the emitter, the contract or the backend changed.
 
@@ -12,6 +12,7 @@ use pa_application::port::outbound::{MemoryShortfall, ReplyFailure, ReplyStats, 
 use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
 use pa_application::testing::Fakes;
+use pa_contract::Wire;
 use pa_contract::model::*;
 use pa_domain::model::{AssistantMessage as Reply, AttachmentId, MessageId, SessionId};
 use serde::Serialize;
@@ -21,7 +22,7 @@ use topcoat::router::{Body, Router};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
-    /// The wire leaves the field out; the generated type writes it back as null.
+    /// The wire leaves the field out; `Wire` writes it back as null.
     NullForAbsent,
     /// The wire has the field; the generated type drops it.
     Lost,
@@ -39,6 +40,8 @@ fn compare(path: &str, wire: &Value, back: &Value, out: &mut BTreeSet<(Kind, Str
             for (key, value) in a {
                 match b.get(key) {
                     Some(other) => compare(&format!("{path}.{key}"), value, other, out),
+                    // Wirespec has no null apart from an absent `T?`, which `Wire` leaves out.
+                    None if value.is_null() => {}
                     None => {
                         out.insert((Kind::Lost, format!("{path}.{key}")));
                     }
@@ -66,7 +69,7 @@ fn compare(path: &str, wire: &Value, back: &Value, out: &mut BTreeSet<(Kind, Str
 fn roundtrip<T: DeserializeOwned + Serialize>(wire: &Value) -> Findings {
     let mut out = BTreeSet::new();
     match serde_json::from_value::<T>(wire.clone()) {
-        Ok(read) => compare("", wire, &serde_json::to_value(read).unwrap(), &mut out),
+        Ok(read) => compare("", wire, &Wire::value(&read), &mut out),
         Err(error) => {
             out.insert((Kind::Refused, error.to_string()));
         }
@@ -194,76 +197,29 @@ fn every_captured_response_reads_and_writes_back_as_the_backend_sent_it_but_for_
         ("Task", clean),
         ("Task[]", clean),
         ("Transcript", clean),
-        // Issue 2: the backend leaves the fields of another install state out.
-        (
-            "TranscriptionView",
-            &[
-                "NullForAbsent .install.doneBytes",
-                "NullForAbsent .install.model",
-                "NullForAbsent .install.problem",
-                "NullForAbsent .install.totalBytes",
-            ],
-        ),
+        ("TranscriptionView", clean),
         ("VaultSetting", clean),
         ("VoiceNoteReceipt", clean),
     ];
     assert_eq!(sweep("responses"), expected(table));
 }
 
-/// Every request body the `http_api` suite sent and the backend took, per contract type. The suite writes them as the
-/// TypeScript client does: an absent optional field is left out.
+/// Every request body the `http_api` suite sent and the backend took, per contract type. The suite mostly writes them
+/// as the TypeScript client does, an absent optional field left out, and sometimes as null.
 #[test]
-fn every_captured_request_reads_into_the_generated_type_and_writes_back_with_null_for_what_it_left_out() {
+fn every_captured_request_reads_into_the_generated_type_and_writes_back_without_null() {
     let clean: &[&str] = &[];
     let table: &[(&str, &[&str])] = &[
-        ("ApprovalAnswer", &["NullForAbsent .reason"]),
+        ("ApprovalAnswer", clean),
         ("AssistantName", clean),
-        ("CalendarDraft", &["NullForAbsent .assistantReads", "NullForAbsent .colour"]),
+        ("CalendarDraft", clean),
         ("DraftRevisionRequest", clean),
-        ("EventDraft", &["NullForAbsent .location", "NullForAbsent .notes"]),
+        ("EventDraft", clean),
         ("IcsCalendarDraft", clean),
         ("EraseEverythingRequest", clean),
         ("EraseFactsRequest", clean),
         ("FindFactsRequest", clean),
-        (
-            "HarnessSettings",
-            &[
-                "NullForAbsent .approvals",
-                "NullForAbsent .attachments",
-                "NullForAbsent .calendar",
-                "NullForAbsent .connectors",
-                "NullForAbsent .context",
-                "NullForAbsent .context.backstory",
-                "NullForAbsent .context.calendar",
-                "NullForAbsent .context.chunk",
-                "NullForAbsent .context.connectorResult",
-                "NullForAbsent .context.dropBlock",
-                "NullForAbsent .context.framing",
-                "NullForAbsent .context.minTurns",
-                "NullForAbsent .context.parts.recalled",
-                "NullForAbsent .context.parts.sessionState",
-                "NullForAbsent .context.parts.threadSummaries",
-                "NullForAbsent .context.preferences",
-                "NullForAbsent .context.recall",
-                "NullForAbsent .context.recalled",
-                "NullForAbsent .context.reply",
-                "NullForAbsent .context.sessionState",
-                "NullForAbsent .context.thread",
-                "NullForAbsent .context.vault",
-                "NullForAbsent .context.window",
-                "NullForAbsent .inference",
-                "NullForAbsent .mailAssist",
-                "NullForAbsent .mailInboxRun",
-                "NullForAbsent .onboarding",
-                "NullForAbsent .place",
-                "NullForAbsent .rounds",
-                "NullForAbsent .transcription",
-                "NullForAbsent .transcription.enabled",
-                "NullForAbsent .transcription.idleMinutes",
-                "NullForAbsent .transcription.model",
-                "NullForAbsent .vault",
-            ],
-        ),
+        ("HarnessSettings", clean),
         ("MailActAnswer", clean),
         ("MailDraftBody", clean),
         ("MailRunApplyRequest", clean),
@@ -286,28 +242,15 @@ fn every_captured_request_reads_into_the_generated_type_and_writes_back_with_nul
                 "Lost .messages[].attachments[].mediaType",
                 "Lost .messages[].attachments[].name",
                 "Lost .messages[].attachments[].size",
-                "Lost .messages[].interrupted",
                 "Lost .messages[].role",
-                "NullForAbsent .clientGroupRef",
-                "NullForAbsent .messages[].attachments",
-                "NullForAbsent .messages[].mode",
-                "NullForAbsent .sessionId",
             ],
         ),
-        ("SyncSettings", &["NullForAbsent .projectIds", "NullForAbsent .unkept"]),
+        ("SyncSettings", clean),
         // The suite sends a field the backend ignores.
         ("SyncToken", &["Lost .extra"]),
-        (
-            "TaskChange",
-            &[
-                "NullForAbsent .base",
-                "NullForAbsent .base.due",
-                "NullForAbsent .description",
-                "NullForAbsent .due",
-            ],
-        ),
+        ("TaskChange", clean),
         ("TaskDone", clean),
-        ("TaskDraft", &["NullForAbsent .description", "NullForAbsent .due", "NullForAbsent .projectId"]),
+        ("TaskDraft", clean),
         ("TaskProject", clean),
         ("VaultChoice", clean),
     ];

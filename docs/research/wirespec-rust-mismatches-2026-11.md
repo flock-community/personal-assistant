@@ -119,8 +119,13 @@ both emitters put the same JSON on the wire. If writing null must stay possible,
 
 Reproducing test: read `{"current":"draft me"}` into `DraftRequest` and write it back.
 
-Our references: `issue_2_an_absent_optional_field_is_written_as_null_not_left_out` and the request sweep, in
-`crates/adapters/tests/wirespec_roundtrip.rs`.
+Our references: `issue_2_an_absent_optional_field_is_written_as_null_not_left_out` in
+`crates/adapters/tests/wirespec_roundtrip.rs`; its sweeps write back through `Wire` and pin that no null is left.
+Handled here since 2026-12-21: `pa_contract::Wire` leaves every null
+member out of what it writes, at every depth, and keeps array items and the order of the members, so both Rust sides
+put the bytes on the wire that the TypeScript client does. The contract has no `T?` as an item of an array or a value
+of a dict, so a null member is always an absent `T?`. With that, wirespec PR #812 (`skip_serializing_if` on every
+`Option`) is not needed here and can be closed.
 
 ## 3. Integer is always a signed i64
 
@@ -498,7 +503,9 @@ does not percent-encode a path segment (issue 12), so the web client encodes eac
   (issue 11) and answers a JSON body that is not its type with the path of the value, which the backend answers as
   an invalid-fields Problem.
 - The wire changed in four places, each pinned by the tests:
-  - `TranscriptionView.install` sends an absent field as null, as every other view does (issue 2).
+  - Every JSON body and ReplyStream frame leaves out an absent `T?`, where the generated serde wrote it as null
+    (issue 2). `pa_contract::Wire` drops the null members of what it writes; a body that sends null is still read as
+    left out. `TranscriptionView.install` is `{"state":"idle"}` again.
   - A 416 from GetAttachment carries `Content-Range` alone, no `Content-Type` or `Content-Disposition`.
   - An upload without `Attachment-Name` is answered 400 invalid-fields `Attachment-Name`, where it was stored with an
     empty name.
@@ -525,8 +532,9 @@ does not percent-encode a path segment (issue 12), so the web client encodes eac
     does not have is ignored, where it was refused as not a setting. A value out of range, or one the backend refuses
     otherwise, is still invalid-setting with its key, which the settings screen highlights. Every field of the type
     is a setting, so "not a setting" is no longer answered over HTTP.
-- The ReplyStream event goes through the generated `ReplyEvent` on both Rust sides. The backend (`stream.rs`) writes
-  an absent approval, failure and shortfall as null (issue 2); the web client reads null as left out. The terminal
+- The ReplyStream event goes through the generated `ReplyEvent` on both Rust sides. The backend writes its frames,
+  and the server-rendered page its events, through `Wire::text`, so an absent approval, failure and shortfall is left
+  out (issue 2). The terminal
   client reads strictly (issue 5): an event of a kind or failure reason it does not know is skipped, and what is
   stored arrives with the next poll. It skips a CANCELLED reply too, as it did before it knew the reason, and leaves
   out an approval it cannot read, as it shows no Approval card.
