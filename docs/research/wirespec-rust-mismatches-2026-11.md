@@ -551,7 +551,11 @@ does not percent-encode a path segment (issue 12), so the web client encodes eac
     `client/scripts/patch-generated.mjs`, as the TypeScript output still imports types as values and does not pass
     a strict tsconfig;
   - the Attachment-Name header and the filename of `Content-Disposition`, which are percent-encoded text;
-  - the control routes of the desktop app (`/desktop/*`), which are not the assistant's API;
+  - the control routes of the desktop app (`/desktop/*`): another process serves them, the stack runner of the
+    desktop app and of `pa-stack` (`crates/stack/src/control.rs`, a plain listener on loopback port 14174 that
+    `vite preview` proxies), not the backend, which they restart and update. Only the web
+    client's `DesktopUpdate.tsx` calls them, with its own `DesktopState` and check outcome types. Declaring them in
+    the assistant's contract would describe a backend route that does not exist;
   - the outbound adapters' types, which are the wire of other services (Whisper, the model server, Gmail, the
     Extensions), and the stored rows in `persistence`.
 
