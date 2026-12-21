@@ -869,7 +869,7 @@ fn invalid_due<A: Answer>() -> Result<A> {
 }
 
 fn position(body: &Position) -> Option<usize> {
-    body.position.validate().then(|| body.position.value as usize)
+    body.position.validate().then_some(body.position.value as usize)
 }
 
 fn invalid_position<A: Answer>() -> Result<A> {
