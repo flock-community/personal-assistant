@@ -289,7 +289,7 @@ async fn post_messages(
 const UPLOAD_LIMIT: usize = MAX_UPLOAD_MB as usize * 1024 * 1024;
 
 fn attachment_id(id: &WireAttachmentId) -> Option<AttachmentId> {
-    dto::is_message_id(&id.value).then(|| id.value.parse().ok().map(AttachmentId)).flatten()
+    id.validate().then(|| id.value.parse().ok().map(AttachmentId)).flatten()
 }
 
 /// A file the user sends with a Message, uploaded before the Message (ADR 0059). The client mints the id; the body is
@@ -401,8 +401,8 @@ async fn post_voice_note(
 ) -> Result<Out<api::post_voice_note::Response>> {
     let invalid = |field: &str| problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field.to_string()));
     let headers = request.headers;
-    let id = headers.voice_note_id.value;
-    let Some(message_id) = dto::is_message_id(&id).then(|| id.parse().ok()).flatten() else {
+    let id = headers.voice_note_id;
+    let Some(message_id) = id.validate().then(|| id.value.parse().ok()).flatten() else {
         return Ok(Out(invalid("Voice-Note-Id")?));
     };
     let Ok(authored_at) = chrono::DateTime::parse_from_rfc3339(&headers.voice_note_authored_at.value) else {

@@ -191,7 +191,9 @@ in a `std::sync::LazyLock<Regex>`.
 Reproducing test: read `"not-a-uuid"` into `MessageId`; it reads, and `validate()` is false.
 
 Our references: `issue_4_a_refined_type_reads_a_value_its_pattern_refuses` in
-`crates/adapters/tests/wirespec_roundtrip.rs`.
+`crates/adapters/tests/wirespec_roundtrip.rs`. Handled here: the backend calls the generated `validate()` of every
+refined id it reads before it uses it, the `messageId` and `attachmentId` of a batch, the attachment id of the path
+and the `Voice-Note-Id` header, with the Problems it answered before. It keeps no copy of the pattern.
 
 ## 5. An enum value the reader does not know fails the whole body
 
