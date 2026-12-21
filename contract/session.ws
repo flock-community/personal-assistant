@@ -567,6 +567,12 @@ type ConnectorSettings {
   webSearch: ConnectorSwitch?
 }
 
+/* autoMode (ADR 0086): on, the model creates Projects and Tasks without an Approval, also in a turn that holds Connector
+   content. Every other task write and every Outward Act still asks. */
+type ApprovalSettings {
+  autoMode: Boolean?
+}
+
 type HarnessSettings {
   inference: InferenceSettings?,
   place: PlaceSettings?,
@@ -579,6 +585,7 @@ type HarnessSettings {
   rounds: RoundSettings?,
   attachments: AttachmentSettings?,
   transcription: TranscriptionSettings?,
+  approvals: ApprovalSettings?,
   connectors: ConnectorSettings?
 }
 

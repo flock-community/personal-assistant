@@ -595,17 +595,11 @@ pub trait ApprovalStore: Send + Sync {
         at: DateTime<Utc>,
     ) -> Result<bool, StoreError>;
 
-    /// Withdraws the pending requests of the Session and returns them. What they hold of earlier calls goes.
-    fn withdraw_pending(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError>;
-
     /// The requests of the group (ADR 0070) in the order the turn stored them, the one that names it first.
     fn of_group(&self, group: ApprovalId) -> Result<Vec<PendingApproval>, StoreError>;
 
     /// The requests the user answered whose turn did not continue yet, oldest first.
     fn answered_not_resumed(&self) -> Result<Vec<PendingApproval>, StoreError>;
-
-    /// The requests of the Session a new Message withdrew, which the model was not told about yet.
-    fn withdrawn_not_told(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError>;
 
     /// Keeps what the Connector returned, so a restart does not call it again.
     fn record_result(&self, id: ApprovalId, result: &str) -> Result<(), StoreError>;
@@ -628,8 +622,6 @@ pub trait ApprovalStore: Send + Sync {
 
     /// The turn that followed the answer is over: what it held of the Connector's content is dropped.
     fn mark_resumed(&self, id: ApprovalId) -> Result<(), StoreError>;
-
-    fn mark_told(&self, ids: &[ApprovalId]) -> Result<(), StoreError>;
 
     /// Stores the standing Approval unless one with the same scope exists. Returns the one that holds.
     fn grant(&self, approval: &StandingApproval) -> Result<StandingApproval, StoreError>;

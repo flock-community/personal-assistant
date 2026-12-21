@@ -15,7 +15,6 @@ use crate::port::outbound::{
 };
 
 pub const MAY_HAVE_BEEN_MADE: &str = "The call may have been made; check before asking again.";
-pub const WITHDRAWN_NOTE: &str = "The user went on without approving this request, so it was not made.";
 pub const NOT_ON_OFFER: &str =
     "That is not a tool on offer, or its arguments are not a JSON object. Nothing was sent.";
 

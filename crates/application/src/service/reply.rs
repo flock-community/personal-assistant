@@ -23,7 +23,7 @@ use pa_domain::vault::{RECENT_IN_CONTEXT, vault_block};
 use tokio::sync::{mpsc, oneshot};
 
 use super::assistant::RENAME_TOOL;
-use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress, WITHDRAWN_NOTE};
+use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress};
 use super::tasks::TASKS_APPROVAL;
 use super::{
     AssistantService, ConsolidationService, MemoryWatch, ModeService, Ports, TaskService, VaultService, kind,
@@ -54,6 +54,8 @@ const MAX_CALLS_PAST_LIMIT: usize = 2;
 const MAX_TASK_WRITES_PER_TURN: usize = 20;
 /// What the model is told of a task write that waits for the user's answer with the others of its turn (ADR 0070).
 const WAITS_WITH_THE_OTHERS: &str = "Not made yet: this change waits for the user's approval, together with the other task changes you ask for in this turn. Ask for those now. Once the user has answered, you are told what came of each.";
+/// What the model is told in a later turn of a request that still waits for the user's answer (ADR 0085).
+const STILL_WAITS: &str = "Not made yet: you asked for this earlier, and it still waits for the user's approval. Do not ask for it again. The user answers it on its card.";
 /// Ends a user Message in the history whose reply the user stopped (PER-192), so the model does not answer it as if
 /// nothing happened.
 const INTERRUPTED_NOTE: &str = "[The user stopped your reply to this message before it finished.]";
@@ -420,9 +422,7 @@ impl Core {
         Ok(media)
     }
 
-    /// ADR 0020: a new Message instead of an answer withdraws the requests waiting in the Session, and the model is
-    /// told the user went on. Done here, in the Session's order, so a turn still running when the Message arrived
-    /// has stored its request by now.
+    /// A new Message leaves the requests waiting in the Session as they are: the user can still answer them (ADR 0085).
     async fn reply(
         &self,
         session_id: &SessionId,
@@ -453,22 +453,7 @@ impl Core {
         if batch.is_empty() {
             return Ok(());
         }
-        let batch = batch.as_slice();
-        let approvals = &self.ports.approvals;
-        approvals.withdraw_pending(session_id)?;
-        let mut withdrawn = approvals.withdrawn_not_told(session_id)?;
-        // A request of a group the user answered before going on was not made either: its turn ends here (ADR 0070).
-        let groups: HashSet<ApprovalId> = withdrawn.iter().map(|a| a.group).collect();
-        for group in groups {
-            for left in approvals.of_group(group)? {
-                if matches!(left.status, ApprovalStatus::Allowed | ApprovalStatus::Denied) && !left.resumed {
-                    approvals.mark_resumed(left.id)?;
-                    withdrawn.push(left);
-                }
-            }
-        }
-        let notes = withdrawn.iter().map(|a| ToolExchange::told(a.call.clone(), WITHDRAWN_NOTE)).collect();
-        self.run_turn(session_id, batch, MessageId::mint(), notes, None, &withdrawn, watch).await
+        self.run_turn(session_id, &batch, MessageId::mint(), Vec::new(), None, watch).await
     }
 
     async fn resume(&self, approval: ApprovalId) -> Result<(), Failure> {
@@ -496,7 +481,6 @@ impl Core {
             approval.reply_id,
             group[0].exchanges.clone(),
             Some(&group),
-            &[],
             self.cancels(&approval.session_id),
         )
         .await
@@ -505,9 +489,8 @@ impl Core {
     /// One turn: the Recall, then the model, which may ask for Connector calls before it replies. A call that needs
     /// an Approval ends the turn (ADR 0020): the request is stored and no reply or Extraction follows. `resuming` is
     /// the answered request the turn continues, or its group (ADR 0070); the `carried` exchanges come before the
-    /// model's own, and `withdrawn` are the withdrawn requests the notes among them tell the model about. The reply also answers their Messages,
-    /// which are in the history already, as no reply of their own will.
-    #[allow(clippy::too_many_arguments)]
+    /// model's own. A note on each request of the Session that still waits comes before both, for this turn only: it
+    /// is not a call and is not stored (ADR 0085).
     async fn run_turn(
         &self,
         session_id: &SessionId,
@@ -515,11 +498,17 @@ impl Core {
         reply_id: MessageId,
         carried: Vec<ToolExchange>,
         resuming: Option<&[PendingApproval]>,
-        withdrawn: &[PendingApproval],
         mut cancels: tokio::sync::watch::Receiver<u64>,
     ) -> Result<(), Failure> {
         let ports = &self.ports;
         let Some(session) = ports.sessions.find(session_id)? else { return Ok(()) };
+        let still_waiting: Vec<ToolExchange> = ports
+            .approvals
+            .pending()?
+            .into_iter()
+            .filter(|a| &a.session_id == session_id)
+            .map(|a| ToolExchange::told(a.call, STILL_WAITS))
+            .collect();
         let in_batch: HashSet<MessageId> = batch.iter().map(|m| m.id).collect();
         let history: Vec<Message> =
             with_connector_exchanges(&session.messages, &ports.sessions.exchanges(session_id)?)
@@ -569,13 +558,7 @@ impl Core {
             "contacting model"
         );
 
-        let mut answers: Vec<MessageId> = batch.iter().map(|m| m.id).collect();
-        for id in withdrawn.iter().flat_map(|a| &a.answers) {
-            if !answers.contains(id) {
-                answers.push(*id);
-            }
-        }
-        let told: Vec<ApprovalId> = withdrawn.iter().map(|a| a.id).collect();
+        let answers: Vec<MessageId> = batch.iter().map(|m| m.id).collect();
         let estimated_prompt = self.tokens.count(&context.system)
             + context.messages.iter().map(|m| self.tokens.count(m.text())).sum::<usize>();
         let meter = Mutex::new(ReplyMeter::new(estimated_prompt, self.settings().budget.window));
@@ -614,13 +597,20 @@ impl Core {
                 },
                 _ => carried,
             };
-            let turn = TurnState { session_id, answers: &answers, reply_id, tainted, resuming: lead };
+            let turn = TurnState {
+                session_id,
+                answers: &answers,
+                reply_id,
+                tainted,
+                resuming: lead,
+                still_waiting: &still_waiting,
+            };
             let conversation = self.converse(&turn, &context, exchanges, &on_delta).await?;
             let finish = || {
                 for approval in resuming.unwrap_or_default() {
                     ports.approvals.mark_resumed(approval.id)?;
                 }
-                ports.approvals.mark_told(&told)
+                Ok(())
             };
             match conversation {
                 Conversation::NeedsApproval(group) => {
@@ -743,7 +733,8 @@ impl Core {
             }
         };
         loop {
-            let asked = self.ports.model.stream_turn(context, &tools, &exchanges, &streamed).await?;
+            let told = [turn.still_waiting, &exchanges].concat();
+            let asked = self.ports.model.stream_turn(context, &tools, &told, &streamed).await?;
             let next_waits =
                 matches!(&asked, ModelTurn::ToolRequest { call, .. } if TaskService::writes(&call.name));
             if !waiting.is_empty() && !next_waits {
@@ -784,7 +775,10 @@ impl Core {
                         ToolExchange::told(call, CALL_LIMIT)
                     } else if call.name == RENAME_TOOL {
                         self.assistant.answer(call, tainted)?
-                    } else if tainted && TaskService::writes(&call.name) {
+                    } else if tainted
+                        && TaskService::writes(&call.name)
+                        && !(self.settings().approvals.auto_mode && TaskService::creates(&call.name))
+                    {
                         match self.tasks.approval(&in_turn, &call, waiting.first().map(|a| a.id)) {
                             Ok(approval) => {
                                 holding.store(true, Ordering::Relaxed);
@@ -825,7 +819,13 @@ impl Core {
                             Assessment::Refused => ToolExchange::told(call, NOT_ON_OFFER),
                         }
                     };
-                    exchanges.push(ToolExchange { result: exchange.result + &note, ..exchange });
+                    let exchange = ToolExchange { result: exchange.result + &note, ..exchange };
+                    // A write auto mode made while the group waits ran already: the resume starts from the first
+                    // request's exchanges, so it must find it there (ADR 0086).
+                    if let Some(first) = waiting.first_mut() {
+                        first.exchanges.push(exchange.clone());
+                    }
+                    exchanges.push(exchange);
                     if let Some(approval) = turn.resuming {
                         self.ports.approvals.record_progress(approval.id, &exchanges)?;
                     }
@@ -1434,6 +1434,7 @@ struct TurnState<'a> {
     reply_id: MessageId,
     tainted: bool,
     resuming: Option<&'a PendingApproval>,
+    still_waiting: &'a [ToolExchange],
 }
 
 struct DurableParts {

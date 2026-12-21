@@ -103,23 +103,6 @@ fn a_request_round_trips_and_only_the_first_answer_counts() {
 }
 
 #[test]
-fn a_withdrawn_request_keeps_nothing_of_its_turn_and_is_told_once() {
-    let db = db();
-    let id = session(&db);
-    let pending = request(&id, "search", "{}");
-    ApprovalStore::save(&db.store, &pending).unwrap();
-    db.store.record_progress(pending.id, &[exchange("stub_search", "{}", "x")]).unwrap();
-
-    assert_eq!(db.store.withdraw_pending(&id).unwrap().len(), 1);
-    let withdrawn = db.store.withdrawn_not_told(&id).unwrap();
-    assert_eq!(withdrawn.len(), 1);
-    assert_eq!(withdrawn[0].status, ApprovalStatus::Withdrawn);
-    assert!(withdrawn[0].exchanges.is_empty() && withdrawn[0].progress.is_none());
-    db.store.mark_told(&[pending.id]).unwrap();
-    assert!(db.store.withdrawn_not_told(&id).unwrap().is_empty());
-}
-
-#[test]
 fn erase_content_blanks_the_call_wherever_a_request_of_the_session_holds_it() {
     let db = db();
     let id = session(&db);

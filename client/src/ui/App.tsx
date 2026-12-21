@@ -87,7 +87,6 @@ import {
   dropAfterReply,
   mergePending,
   waitingElsewhere,
-  withdrawSession,
   withError,
   withOutcome,
   groupCards,
@@ -1108,15 +1107,6 @@ export function App() {
     // The Message carries the Mode now; the Session takes it from there.
     const sentFrom = currentHoldKeys();
     updateHeldModes((held) => release(held, sentFrom));
-    // A new Message from the user withdraws what the Session was waiting on.
-    const withdrawnIn = sessionIdRef.current;
-    if (withdrawnIn) {
-      const replies = messages.filter(
-        (message) => message.role === "assistant",
-      ).length;
-      setApprovals((current) => withdrawSession(current, withdrawnIn, replies));
-    }
-
     // Sending brings the transcript back to the bottom, even from far up,
     // so the new utterance and the reply indicator under it are in view.
     // The pin itself is the layout effect on `messages`, which now follows.

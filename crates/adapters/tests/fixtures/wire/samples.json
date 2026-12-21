@@ -2378,6 +2378,9 @@
      "connectors.web_search.enabled"
     ],
     "defaults": {
+     "approvals": {
+      "autoMode": false
+     },
      "attachments": {
       "documentTokens": 4000,
       "maxFileMb": 25,
@@ -2495,6 +2498,9 @@
     "restartPending": [],
     "secrets": [],
     "settings": {
+     "approvals": {
+      "autoMode": false
+     },
      "attachments": {
       "documentTokens": 4000,
       "maxFileMb": 25,
@@ -5258,6 +5264,9 @@
      "connectors.web_search.enabled"
     ],
     "defaults": {
+     "approvals": {
+      "autoMode": false
+     },
      "attachments": {
       "documentTokens": 4000,
       "maxFileMb": 25,
@@ -5375,6 +5384,9 @@
     "restartPending": [],
     "secrets": [],
     "settings": {
+     "approvals": {
+      "autoMode": false
+     },
      "attachments": {
       "documentTokens": 4000,
       "maxFileMb": 25,
@@ -5664,6 +5676,9 @@
      "connectors.web_search.enabled"
     ],
     "defaults": {
+     "approvals": {
+      "autoMode": false
+     },
      "attachments": {
       "documentTokens": 4000,
       "maxFileMb": 25,
@@ -5784,6 +5799,9 @@
     "restartPending": [],
     "secrets": [],
     "settings": {
+     "approvals": {
+      "autoMode": false
+     },
      "attachments": {
       "documentTokens": 4000,
       "maxFileMb": 25,
