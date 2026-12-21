@@ -1,17 +1,20 @@
 /**
- * The ReplyStream channel over a WebSocket at /sessions/{id}/stream (docs/spec/streaming.md). Wirespec generates the
- * event type and the Listener; the socket and its reconnect are hand-rolled here, because a Wirespec channel names no
- * transport. Maps the wire event to the port's ReplyUpdate at this boundary, like http-transport.ts.
+ * The ReplyStream channel over the WebSocket that OpenReplyStream opens (docs/spec/streaming.md). Wirespec generates
+ * the handshake's path, the event type and the Listener; the socket and its reconnect are transport, written here.
+ * Maps the wire event to the port's ReplyUpdate at this boundary, like http-transport.ts.
  *
  * The stream is a view. The stored reply still arrives through GetSession, so a socket that never opens (an older
  * backend, a proxy without WebSocket support) costs the live text and the meters, nothing else.
  */
 
 import type { ReplyStream } from "../generated/channel/ReplyStream";
+import { OpenReplyStream } from "../generated/endpoint/OpenReplyStream";
 import type { MemoryShortfall as WireShortfall, ReplyEvent } from "../generated/model/index";
+import { serialization } from "./http-transport";
 import type { MemoryShortfall, ReplyUpdate, SessionId } from "./port";
 
 const RETRY_MS = [1_000, 2_000, 5_000, 15_000];
+const encoder = new TextEncoder();
 
 // The backend sends an absent optional field as null or leaves it out, where the wire types say undefined.
 export function toShortfall(shortfall: WireShortfall): MemoryShortfall {
@@ -42,15 +45,18 @@ function listener(socket: WebSocket): ReplyStream.Listener {
   return {
     replyStream(handler: (event: ReplyEvent) => void) {
       socket.addEventListener("message", (message) => {
-        if (typeof message.data === "string") handler(JSON.parse(message.data) as ReplyEvent);
+        if (typeof message.data !== "string") return;
+        handler(serialization.deserializeBody<ReplyEvent>(encoder.encode(message.data), "ReplyEvent"));
       });
     },
   };
 }
 
+/** A browser's WebSocket does not show a refused handshake, so OpenReplyStream's 404 is only a close here. */
 export function streamUrl(sessionId: SessionId, location: Pick<Location, "protocol" | "host">): string {
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  return `${scheme}//${location.host}/sessions/${encodeURIComponent(sessionId)}/stream`;
+  const { path } = OpenReplyStream.toRawRequest(serialization, OpenReplyStream.request({ id: sessionId }));
+  return `${scheme}//${location.host}/${path.map(encodeURIComponent).join("/")}`;
 }
 
 /**

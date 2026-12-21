@@ -110,7 +110,7 @@ const fromText = (raw: string): never => {
   }
 };
 
-const serialization: Wirespec.Serialization = {
+export const serialization: Wirespec.Serialization = {
   serializeBody: (value, type) => (type === "Uint8Array" ? (value as Uint8Array) : encoder.encode(JSON.stringify(value))),
   // A 204 has an empty body.
   deserializeBody: (raw) => (raw.length === 0 ? undefined : JSON.parse(decoder.decode(raw))) as never,

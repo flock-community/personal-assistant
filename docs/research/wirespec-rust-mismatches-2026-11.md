@@ -119,8 +119,13 @@ both emitters put the same JSON on the wire. If writing null must stay possible,
 
 Reproducing test: read `{"current":"draft me"}` into `DraftRequest` and write it back.
 
-Our references: `issue_2_an_absent_optional_field_is_written_as_null_not_left_out` and the request sweep, in
-`crates/adapters/tests/wirespec_roundtrip.rs`.
+Our references: `issue_2_an_absent_optional_field_is_written_as_null_not_left_out` in
+`crates/adapters/tests/wirespec_roundtrip.rs`; its sweeps write back through `Wire` and pin that no null is left.
+Handled here since 2026-12-21: `pa_contract::Wire` leaves every null
+member out of what it writes, at every depth, and keeps array items and the order of the members, so both Rust sides
+put the bytes on the wire that the TypeScript client does. The contract has no `T?` as an item of an array or a value
+of a dict, so a null member is always an absent `T?`. With that, wirespec PR #812 (`skip_serializing_if` on every
+`Option`) is not needed here and can be closed.
 
 ## 3. Integer is always a signed i64
 
@@ -150,7 +155,9 @@ emitter option for unsigned integers.
 Reproducing test: read `{"name":"a","size":-1}` into `Upload`; it reads with `size == -1`.
 
 Our references: `issue_3_integer_is_a_signed_i64_so_a_negative_size_reads` in
-`crates/adapters/tests/wirespec_roundtrip.rs`.
+`crates/adapters/tests/wirespec_roundtrip.rs`. Handled here, in the mapping of `crates/adapters/src/inbound/http/dto.rs`
+and the routes: an unsigned count or size is cast to the generated i64 when it is written, and a position or interval
+that is read is converted with `try_from`, so a negative one is refused with the Problem it had before.
 
 ## 4. A refined type does not check its pattern when it is read
 
@@ -186,7 +193,9 @@ in a `std::sync::LazyLock<Regex>`.
 Reproducing test: read `"not-a-uuid"` into `MessageId`; it reads, and `validate()` is false.
 
 Our references: `issue_4_a_refined_type_reads_a_value_its_pattern_refuses` in
-`crates/adapters/tests/wirespec_roundtrip.rs`.
+`crates/adapters/tests/wirespec_roundtrip.rs`. Handled here: the backend calls the generated `validate()` of every
+refined id it reads before it uses it, the `messageId` and `attachmentId` of a batch, the attachment id of the path
+and the `Voice-Note-Id` header, with the Problems it answered before. It keeps no copy of the pattern.
 
 ## 5. An enum value the reader does not know fails the whole body
 
@@ -360,7 +369,8 @@ Suggested emitter fix: import `regex` only where a pattern is used, and name mod
 
 Reproducing test: remove the allows and build.
 
-Our references: `crates/contract/src/lib.rs`.
+Our references: `crates/contract/src/lib.rs`. Kept here: the generated module is wrapped in
+`#[allow(clippy::all, non_snake_case)]` and `#[rustfmt::skip]`, so the workspace builds clean with `-D warnings`.
 
 ## 11. A bytes body has no Content-Type and shares the JSON body serializer
 
@@ -484,20 +494,25 @@ Since 0.24.3, issues 6, 7, 12 and 13 are fixed in the Rust emitter, and the back
 the generated endpoint functions (ADR 0026, amendment of 2026-12-21). The TypeScript emitter is unchanged: it still
 does not percent-encode a path segment (issue 12), so the web client encodes each one itself.
 
-- Every route but the ReplyStream reads the generated `Request` of its endpoint and answers its generated `Response`,
-  through `crates/adapters/src/inbound/http/wire.rs`. The contract now declares the 409 of SummarizeMail, CheckMail
+- Every route reads the generated `Request` of its endpoint and answers its generated `Response`, through
+  `crates/adapters/src/inbound/http/wire.rs`. The ReplyStream's handshake is the endpoint `OpenReplyStream` next to
+  the channel (issue 9): its route answers 404 through it when the Session does not exist, and upgrades otherwise. The contract now declares the 409 of SummarizeMail, CheckMail
   and ReviseMailDraft and the 400 of CloseMailRunRow, SwitchFeature and RemoveFeatureSecret, which the backend
   answered. A Problem at a status the contract does not declare is still answered, and logged as an error.
 - The Bytes endpoints declare `Content-Type` as a header: the request header of UploadAttachment, PostVoiceNote and
   PostTranscription, and the response header of GetAttachment and GetFeatureMedia, with `Content-Disposition` and
   `Content-Range` on GetAttachment. The content type is up to the transport, so it is a header, not part of the body
-  type. The security and caching headers of those responses, and the 403 that `TrustedOrigins` answers on every
-  route, are the transport's and are not in the contract.
+  type. The security and caching headers of those responses are the transport's and are not in the contract.
+- The 403 that `TrustedOrigins` answers on every route, to a request from a page of another origin, is transport-level
+  and is not declared per endpoint; the header comment of `contract/session.ws` says so. Since 0.24.3 a generated
+  client keeps the body of a status its endpoint does not declare (issue 6), so it still reads that Problem.
 - `pa_contract::Wire` is the one Serialization of both Rust sides. It tells a Bytes body from JSON by its TypeId
   (issue 11) and answers a JSON body that is not its type with the path of the value, which the backend answers as
   an invalid-fields Problem.
 - The wire changed in four places, each pinned by the tests:
-  - `TranscriptionView.install` sends an absent field as null, as every other view does (issue 2).
+  - Every JSON body and ReplyStream frame leaves out an absent `T?`, where the generated serde wrote it as null
+    (issue 2). `pa_contract::Wire` drops the null members of what it writes; a body that sends null is still read as
+    left out. `TranscriptionView.install` is `{"state":"idle"}` again.
   - A 416 from GetAttachment carries `Content-Range` alone, no `Content-Type` or `Content-Disposition`.
   - An upload without `Attachment-Name` is answered 400 invalid-fields `Attachment-Name`, where it was stored with an
     empty name.
@@ -524,23 +539,35 @@ does not percent-encode a path segment (issue 12), so the web client encodes eac
     does not have is ignored, where it was refused as not a setting. A value out of range, or one the backend refuses
     otherwise, is still invalid-setting with its key, which the settings screen highlights. Every field of the type
     is a setting, so "not a setting" is no longer answered over HTTP.
-- The ReplyStream event goes through the generated `ReplyEvent` on both Rust sides. The backend (`stream.rs`) writes
-  an absent approval, failure and shortfall as null (issue 2); the web client reads null as left out. The terminal
+- The ReplyStream event goes through the generated `ReplyEvent` on both Rust sides. The backend writes its frames,
+  and the server-rendered page its events, through `Wire::text`, so an absent approval, failure and shortfall is left
+  out (issue 2). The terminal
   client reads strictly (issue 5): an event of a kind or failure reason it does not know is skipped, and what is
   stored arrives with the next poll. It skips a CANCELLED reply too, as it did before it knew the reason, and leaves
   out an approval it cannot read, as it shows no Approval card.
 - These stay hand-written:
-  - the WebSocket of the ReplyStream on both sides, as a channel has no path (issue 9);
-  - the bridge from the router to the generated endpoint functions on the backend, and the HTTP transport of both
-    clients, as the generated `Handler` and `Call` traits return futures that are not Send (issue 8);
-  - the web client's percent-encoding of path segments (issue 12, TypeScript), and
-    `client/scripts/patch-generated.mjs`, as the TypeScript output still imports types as values and does not pass
-    a strict tsconfig;
-  - the Attachment-Name header and the filename of `Content-Disposition`, which are percent-encoded text;
-  - the control routes of the desktop app (`/desktop/*`), which are not the assistant's API;
-  - the outbound adapters' types, which are the wire of other services (Whisper, the model server, Gmail, the
-    Extensions), and the stored rows in `persistence`.
+  - transports:
+    - the WebSocket of the ReplyStream on both sides, around the path and the 404 that `OpenReplyStream` gives, as a
+      channel has no path (issue 9);
+    - the bridge from the router to the generated endpoint functions on the backend, and the HTTP transport of both
+      clients, as the generated `Handler` and `Call` traits return futures that are not Send (issue 8);
+  - the mapping between the domain types and the generated wire types, in `crates/adapters/src/inbound/http/dto.rs`
+    and the clients: the contract describes the wire, not the domain;
+  - what the TypeScript emitter has to change first: the web client's percent-encoding of path segments (issue 12),
+    and `client/scripts/patch-generated.mjs`, as the TypeScript output still imports types as values and does not
+    pass a strict tsconfig;
+  - the Attachment-Name header and the filename of `Content-Disposition`: they are percent-encoded UTF-8, which the
+    contract cannot express, so the side that writes one encodes it and the side that reads it decodes it;
+  - out of scope:
+    - the control routes of the desktop app (`/desktop/*`): another process serves them, the stack runner of the
+      desktop app and of `pa-stack` (`crates/stack/src/control.rs`, a plain listener on loopback port 14174 that
+      `vite preview` proxies), not the backend, which they restart and update. Only the web client's
+      `DesktopUpdate.tsx` calls them, with its own `DesktopState` and check outcome types. Declaring them in the
+      assistant's contract would describe a backend route that does not exist;
+    - the outbound adapters' types, which are the wire of other services (Whisper, the model server, Gmail, the
+      Extensions), and the stored rows in `persistence`.
 
 Refreshing the captured samples: `make wire-samples` runs the `http_api` suite with `PA_WIRE_CAPTURE` set and
-rewrites `crates/adapters/tests/fixtures/wire/samples.json` with `scripts/wire-samples.py`. A run changes only the
-generated ids and times in the samples.
+rewrites `crates/adapters/tests/fixtures/wire/samples.json` with `scripts/wire-samples.py`. The script picks among
+equal samples with their UUIDs, short ids and times masked, and numbers the UUIDs and short ids it writes, so a run
+writes the same file as the one before unless the wire changed.

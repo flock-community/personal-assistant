@@ -1,4 +1,7 @@
 /* Foundation: the session contract between client and backend (ADR 0009, ADR 0011).
+   Transport: every route can answer 403 to a request from a page of another origin (TrustedOrigins). It belongs to the
+   transport, so no endpoint declares it; a generated client keeps the body of a status its endpoint does not declare
+   (Wirespec 0.24.3).
    RFC 3339 with offset. A UserMessage.authoredAt is capture time on the device (ADR 0011), not arrival time; the assistant writes against it. */
 type Instant = String
 
@@ -74,7 +77,7 @@ type AssistantMessage {
   links: Link[]
 }
 
-/* No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011). AssistantMessage comes first: it has more required fields, and the Rust union is untagged, so it reads the first variant that fits (wirespec#803). */
+/* No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011). AssistantMessage comes first: it has more required fields, and the Rust union is untagged, so it reads the first variant that fits (wirespec#803). In any union, the variant with more required fields comes first; crates/contract/tests/message_union.rs pins this order. */
 type Message = AssistantMessage | UserMessage
 
 /* An upload a UserMessageInput names, by its id. */
@@ -1883,11 +1886,19 @@ type ReplyEvent {
   shortfall: MemoryShortfall?
 }
 
-/* Pushed over a WebSocket at /sessions/{id}/stream. Channels carry no path in Wirespec, so the socket is hand-rolled on
-   both sides; the message type is this one, and an absent approval, failure or shortfall is null. The stream is a view:
-   the stored reply stays the one GetSession returns, so a client that skips an event it cannot read, such as one of a
-   kind it does not know, still gets the reply from GetSession. */
+/* Pushed over the WebSocket that OpenReplyStream opens, one ReplyEvent per text frame; an absent approval, failure or
+   shortfall is null. The stream is a view: the stored reply stays the one GetSession returns, so a client that skips an
+   event it cannot read, such as one of a kind it does not know, still gets the reply from GetSession. */
 channel ReplyStream -> ReplyEvent
+
+/* The WebSocket handshake of the ReplyStream. A channel carries no path in Wirespec (wirespec#803, issue 9), so the
+   path, its parameter and the refusal are this endpoint; the socket itself is transport. 101 is the upgrade, written by
+   the transport, not by the generated code. 404: no such Session. A browser never sees the 404, as a WebSocket that
+   fails its handshake only closes. */
+endpoint OpenReplyStream GET /sessions/{id: SessionId}/stream -> {
+  101 -> Unit
+  404 -> Problem
+}
 
 /* The user's answer to an ApprovalRequest. reason is only kept with DENY and goes to the model with the refusal. */
 type ApprovalAnswer {

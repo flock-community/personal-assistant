@@ -82,6 +82,7 @@ import {runFeatureActionClient} from './client/RunFeatureActionClient'
 import {getFeatureMediaClient} from './client/GetFeatureMediaClient'
 import {getRoundsClient} from './client/GetRoundsClient'
 import {runRoundClient} from './client/RunRoundClient'
+import {openReplyStreamClient} from './client/OpenReplyStreamClient'
 import {answerApprovalClient} from './client/AnswerApprovalClient'
 import {listPendingApprovalsClient} from './client/ListPendingApprovalsClient'
 import {listStandingApprovalsClient} from './client/ListStandingApprovalsClient'
@@ -205,6 +206,7 @@ export const client = (serialization: Wirespec.Serialization, transportation: Wi
   ...getFeatureMediaClient(serialization, transportation),
   ...getRoundsClient(serialization, transportation),
   ...runRoundClient(serialization, transportation),
+  ...openReplyStreamClient(serialization, transportation),
   ...answerApprovalClient(serialization, transportation),
   ...listPendingApprovalsClient(serialization, transportation),
   ...listStandingApprovalsClient(serialization, transportation),

@@ -10,6 +10,7 @@ publish.workspace = true
 pa-domain.workspace = true
 pa-application.workspace = true
 pa-adapters.workspace = true
+pa-contract.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 serde.workspace = true

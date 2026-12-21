@@ -16,6 +16,7 @@ use pa_application::port::inbound::{
     Upload, UploadOutcome, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::{InstallRefusal, ModelSwitch, TranscriptionError};
+use pa_contract::Wire;
 use pa_contract::endpoint as api;
 use pa_contract::model::approval_answer::ApprovalAnswer;
 use pa_contract::model::assistant_name::AssistantName;
@@ -51,6 +52,7 @@ use pa_domain::model::{
     ApprovalId, AttachmentId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, SubtaskId, TaskId,
 };
 use pa_domain::tasks::Fields;
+use serde_json::Value;
 use tokio::sync::broadcast::error::RecvError;
 use topcoat::Result;
 use topcoat::context::{Cx, context};
@@ -58,6 +60,7 @@ use topcoat::router::HeaderValue;
 use topcoat::router::content::Json;
 use topcoat::router::content::websocket::{Message as Frame, WebSocketUpgrade};
 use topcoat::router::error::{BadRequestError, ContentTooLargeError};
+use topcoat::router::request::FromRequest;
 use topcoat::router::response::{IntoResponse, Response};
 use topcoat::router::{Body, BodyLimit, Layer, LayerFuture, Next, Path, RouterBuilder, StatusCode, route};
 use wire::{Answer, In, Out, Raw, problem};
@@ -227,15 +230,15 @@ impl Layer for Problems {
             }
             if let Some(wire::Undeclared(status, problem)) = error.downcast_ref::<wire::Undeclared>() {
                 tracing::error!(%status, code = %problem.code, "a route answered a status its endpoint does not declare");
-                return (*status, Json(problem.clone())).into_response(cx);
+                return (*status, Json(Wire::value(problem))).into_response(cx);
             }
             Err(error)
         })
     }
 }
 
-fn json_problem(status: StatusCode, code: &str, description: Option<String>) -> (StatusCode, Json<Problem>) {
-    (status, Json(Problem { code: code.to_string(), description }))
+fn json_problem(status: StatusCode, code: &str, description: Option<String>) -> (StatusCode, Json<Value>) {
+    (status, Json(Wire::value(&Problem { code: code.to_string(), description })))
 }
 
 fn inbound(cx: &Cx) -> &Inbound {
@@ -286,7 +289,7 @@ async fn post_messages(
 const UPLOAD_LIMIT: usize = MAX_UPLOAD_MB as usize * 1024 * 1024;
 
 fn attachment_id(id: &WireAttachmentId) -> Option<AttachmentId> {
-    dto::is_message_id(&id.value).then(|| id.value.parse().ok().map(AttachmentId)).flatten()
+    id.validate().then(|| id.value.parse().ok().map(AttachmentId)).flatten()
 }
 
 /// A file the user sends with a Message, uploaded before the Message (ADR 0059). The client mints the id; the body is
@@ -398,8 +401,8 @@ async fn post_voice_note(
 ) -> Result<Out<api::post_voice_note::Response>> {
     let invalid = |field: &str| problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field.to_string()));
     let headers = request.headers;
-    let id = headers.voice_note_id.value;
-    let Some(message_id) = dto::is_message_id(&id).then(|| id.parse().ok()).flatten() else {
+    let id = headers.voice_note_id;
+    let Some(message_id) = id.validate().then(|| id.value.parse().ok()).flatten() else {
         return Ok(Out(invalid("Voice-Note-Id")?));
     };
     let Ok(authored_at) = chrono::DateTime::parse_from_rfc3339(&headers.voice_note_authored_at.value) else {
@@ -1126,12 +1129,18 @@ async fn delete_subtask(
     })
 }
 
-/// The ReplyStream channel. A client that connects mid-reply gets a SNAPSHOT first; one that falls behind is closed
-/// and reconnects. The router's origin policy refuses a handshake from a page of another origin. The contract's
-/// channel has no path (wirespec#803, issue 9), so the route is written here.
+/// The ReplyStream channel, over the socket that OpenReplyStream opens. A client that connects mid-reply gets a
+/// SNAPSHOT first; one that falls behind is closed and reconnects. The router's origin policy refuses a handshake from
+/// a page of another origin. The upgrade takes the body, so the request is read without one.
 #[route(GET "/sessions/{id}/stream")]
 async fn reply_stream(cx: &Cx, upgrade: WebSocketUpgrade) -> Result<Response> {
-    let mut subscription = inbound(cx).streams.subscribe(&SessionId(params::id(cx).to_string()));
+    let Raw(raw) = Raw::from_request(cx, Body::empty()).await?;
+    let request: api::open_reply_stream::Request = wire::read(raw)?;
+    let id = SessionId(request.path.id.value);
+    if inbound(cx).sessions.get(&id).await?.is_none() {
+        return Out(session_not_found::<api::open_reply_stream::Response>()?).into_response(cx);
+    }
+    let mut subscription = inbound(cx).streams.subscribe(&id);
     upgrade.on_upgrade(move |mut socket| async move {
         if let Some(snapshot) = subscription.snapshot.take()
             && socket.send(frame(&snapshot)).await.is_err()
@@ -1161,7 +1170,7 @@ async fn reply_stream(cx: &Cx, upgrade: WebSocketUpgrade) -> Result<Response> {
 }
 
 fn frame(event: &super::stream::ReplyEvent) -> Frame {
-    Frame::text(serde_json::to_string(event).expect("a reply event serialises"))
+    Frame::text(Wire::text(event))
 }
 
 fn models_unavailable<A: Answer>() -> Result<A> {

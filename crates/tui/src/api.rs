@@ -7,6 +7,7 @@ use chrono::{DateTime, Local};
 use reqwest::{Client, Method, Url};
 use serde::Deserialize;
 use serde_json::Value;
+use tokio_tungstenite::tungstenite::handshake::client::Response as HandshakeResponse;
 
 use pa_contract::Wire;
 use pa_contract::endpoint::{
@@ -16,9 +17,10 @@ use pa_contract::endpoint::{
     get_mail_assist::GetMailAssist, get_model_health, get_model_health::GetModelHealth, get_notebook,
     get_notebook::GetNotebook, get_session, get_session::GetSession, list_mail, list_mail::ListMail,
     list_mail_labels, list_mail_labels::ListMailLabels, list_models, list_models::ListModels, list_sessions,
-    list_sessions::ListSessions, open_session, open_session::OpenSession, post_messages,
-    post_messages::PostMessages, rename_assistant, rename_assistant::RenameAssistant, retry_reply,
-    retry_reply::RetryReply, switch_model, switch_model::SwitchModel,
+    list_sessions::ListSessions, open_reply_stream, open_reply_stream::OpenReplyStream, open_session,
+    open_session::OpenSession, post_messages, post_messages::PostMessages, rename_assistant,
+    rename_assistant::RenameAssistant, retry_reply, retry_reply::RetryReply, switch_model,
+    switch_model::SwitchModel,
 };
 use pa_contract::model::model_choice::ModelChoice;
 use pa_contract::model::open_session_request::OpenSessionRequest;
@@ -126,9 +128,12 @@ pub fn clock_of(at: &str) -> String {
         .unwrap_or_else(|_| at.to_string())
 }
 
-/// The socket a Session's replies stream on: the backend's URL with `ws` for `http`.
+/// The socket a Session's replies stream on: OpenReplyStream's path under the backend's URL, with `ws` for `http`.
 pub fn stream_url(base: &str, session_id: &str) -> Option<Url> {
-    let mut url = endpoint(base, &["sessions", session_id, "stream"])?;
+    let request = open_reply_stream::Request::new(SessionId { value: session_id.to_string() });
+    let path = OpenReplyStream::to_raw_request(&Wire, request).path;
+    let mut url = Url::parse(base).ok()?;
+    url.set_path(&format!("{}/{}", url.path().trim_end_matches('/'), path.join("/")));
     let scheme = match url.scheme() {
         "http" => "ws",
         "https" => "wss",
@@ -138,10 +143,15 @@ pub fn stream_url(base: &str, session_id: &str) -> Option<Url> {
     Some(url)
 }
 
-fn endpoint(base: &str, segments: &[&str]) -> Option<Url> {
-    let mut url = Url::parse(base).ok()?;
-    url.path_segments_mut().ok()?.pop_if_empty().extend(segments);
-    Some(url)
+/// The backend refused the handshake as OpenReplyStream says it does when the Session is gone, so reconnecting is
+/// pointless.
+pub fn stream_refused(response: &HandshakeResponse) -> bool {
+    let raw = RawResponse {
+        status_code: response.status().as_u16().into(),
+        headers: HashMap::new(),
+        body: response.body().clone(),
+    };
+    matches!(OpenReplyStream::from_raw_response(&Wire, raw), Ok(open_reply_stream::Response::Response404(_)))
 }
 
 #[derive(Clone)]
@@ -413,6 +423,8 @@ fn refusal(p: Problem) -> String {
 
 #[cfg(test)]
 mod tests {
+    use tokio_tungstenite::tungstenite::http;
+
     use super::*;
 
     #[test]
@@ -458,7 +470,7 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_sends_the_absent_group_mode_and_attachments_as_null() {
+    fn a_batch_leaves_out_the_absent_group_mode_and_attachments() {
         let batch = SendMessages {
             session_id: Some(SessionId { value: "s-1".into() }),
             client_group_ref: None,
@@ -471,9 +483,9 @@ mod tests {
             }],
         };
         assert_eq!(
-            serde_json::to_value(&batch).unwrap(),
-            serde_json::json!({"sessionId": "s-1", "clientGroupRef": null, "messages": [
-                {"messageId": "m", "authoredAt": "t", "text": "hi", "mode": null, "attachments": null}
+            Wire::value(&batch),
+            serde_json::json!({"sessionId": "s-1", "messages": [
+                {"messageId": "m", "authoredAt": "t", "text": "hi"}
             ]})
         );
     }
@@ -590,6 +602,18 @@ mod tests {
             "wss://box.tail.ts.net/sessions/s/stream"
         );
         assert!(stream_url("not a url", "s").is_none());
+    }
+
+    #[test]
+    fn only_the_refusal_the_contract_declares_stops_the_stream() {
+        let refusal = |status: u16, body: &str| {
+            let response =
+                http::Response::builder().status(status).body(Some(body.as_bytes().to_vec())).unwrap();
+            stream_refused(&response)
+        };
+        assert!(refusal(404, r#"{"code":"session-not-found","description":null}"#));
+        assert!(!refusal(404, "Not Found"));
+        assert!(!refusal(502, ""));
     }
 
     #[test]

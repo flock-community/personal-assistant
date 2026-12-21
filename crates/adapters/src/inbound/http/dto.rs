@@ -1,7 +1,6 @@
 //! The wire types of `session.ws`.
 
 use std::collections::HashMap;
-use std::sync::LazyLock;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, Kind, SPECS, spec_of};
@@ -13,6 +12,7 @@ use pa_application::port::inbound::{
 };
 use pa_application::port::outbound::{InstallState, MemoryShortfall, ServedModels, SpeechServerState};
 use pa_application::transcription::SPEECH_MODELS;
+use pa_contract::Wire;
 use pa_contract::model as wire;
 use pa_contract::model::erase_facts_request::EraseFactsRequest;
 use pa_contract::model::harness_settings::HarnessSettings;
@@ -35,16 +35,7 @@ use pa_domain::model::{
 };
 use pa_domain::round::{Round, RoundOutcome};
 use pa_domain::tasks::{Kept, Project, Subtask, Task, Unkept};
-use regex::Regex;
 use serde_json::{Map, Value};
-
-static MESSAGE_ID: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$").expect("valid pattern")
-});
-
-pub(super) fn is_message_id(id: &str) -> bool {
-    MESSAGE_ID.is_match(id)
-}
 
 /// Percent-encoded UTF-8 as the client sends a file name in a header; a malformed escape stays as it is.
 pub(super) fn percent_decoded(text: &str) -> String {
@@ -257,14 +248,13 @@ pub(super) fn send_messages(
         .iter()
         .enumerate()
         .flat_map(|(i, m)| {
-            let message =
-                (!MESSAGE_ID.is_match(&m.message_id.value)).then(|| format!("messages[{i}].messageId"));
+            let message = (!m.message_id.validate()).then(|| format!("messages[{i}].messageId"));
             let attachments = m
                 .attachments
                 .iter()
                 .flatten()
                 .enumerate()
-                .filter(|(_, a)| !MESSAGE_ID.is_match(&a.attachment_id.value))
+                .filter(|(_, a)| !a.attachment_id.validate())
                 .map(move |(j, _)| format!("messages[{i}].attachments[{j}].attachmentId"));
             message.into_iter().chain(attachments)
         })
@@ -917,7 +907,7 @@ pub(super) fn harness_values(body: &HarnessSettings) -> Vec<(String, String)> {
         }
     }
     let mut out = Vec::new();
-    walk("", &serde_json::to_value(body).expect("a wire type has string keys"), &mut out);
+    walk("", &Wire::value(body), &mut out);
     out
 }
 
