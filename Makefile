@@ -690,7 +690,10 @@ stack: ## Run the stack as the desktop app does, without a window; the client's 
 tauri-cli:
 	@cargo tauri --version >/dev/null 2>&1 || cargo install tauri-cli --version '^2' --locked
 
-client/node_modules: client/package-lock.json
+# npm writes node_modules/.package-lock.json only once an install completes, so an interrupted npm ci runs again.
+client/node_modules: client/node_modules/.package-lock.json
+
+client/node_modules/.package-lock.json: client/package-lock.json
 	cd client && npm ci
 	@touch $@
 
