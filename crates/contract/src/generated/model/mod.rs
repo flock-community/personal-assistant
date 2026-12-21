@@ -1,4 +1,5 @@
-pub mod role;
+pub mod user_role;
+pub mod assistant_role;
 pub mod attachment_kind;
 pub mod link_kind;
 pub mod related_reason;

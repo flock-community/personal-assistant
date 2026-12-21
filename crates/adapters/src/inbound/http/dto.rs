@@ -331,7 +331,7 @@ fn wire_message_id(id: &MessageId) -> wire::message_id::MessageId {
 fn message(message: &Message, view: &SessionView) -> Option<wire::message::Message> {
     Some(match message {
         Message::User(m) => wire::message::Message::UserMessage(wire::user_message::UserMessage {
-            role: wire::role::Role::USER,
+            role: wire::user_role::UserRole::USER,
             message_id: wire_message_id(&m.id),
             authored_at: wire_instant(m.authored_at),
             text: m.text.clone(),
@@ -342,7 +342,7 @@ fn message(message: &Message, view: &SessionView) -> Option<wire::message::Messa
         Message::Exchange(_) => return None,
         Message::Assistant(m) => {
             wire::message::Message::AssistantMessage(wire::assistant_message::AssistantMessage {
-                role: wire::role::Role::ASSISTANT,
+                role: wire::assistant_role::AssistantRole::ASSISTANT,
                 message_id: wire_message_id(&m.id),
                 authored_at: wire_instant(m.authored_at),
                 text: m.text.clone(),

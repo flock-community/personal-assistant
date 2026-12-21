@@ -2,43 +2,40 @@ use super::super::wirespec::*;
 use regex;
 
 #[derive(Debug, Clone, Default, PartialEq)]
-pub enum Role {
+pub enum AssistantRole {
     #[default]
-    USER,
     ASSISTANT,
 }
-impl Enum for Role {
+impl Enum for AssistantRole {
     fn label(&self) -> &str {
         match self {
-            Role::USER => "USER",
-            Role::ASSISTANT => "ASSISTANT",
+            AssistantRole::ASSISTANT => "ASSISTANT",
         }
     }
     fn from_label(s: &str) -> Option<Self> {
         match s {
-            "USER" => Some(Role::USER),
-            "ASSISTANT" => Some(Role::ASSISTANT),
+            "ASSISTANT" => Some(AssistantRole::ASSISTANT),
             _ => None,
         }
     }
 }
-impl std::fmt::Display for Role {
+impl std::fmt::Display for AssistantRole {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(f, "{}", self.label())
     }
 }
-impl std::str::FromStr for Role {
+impl std::str::FromStr for AssistantRole {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::from_label(s).ok_or_else(|| format!("Unknown Role: {}", s))
+        Self::from_label(s).ok_or_else(|| format!("Unknown AssistantRole: {}", s))
     }
 }
-impl serde::Serialize for Role {
+impl serde::Serialize for AssistantRole {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.label())
     }
 }
-impl<'de> serde::Deserialize<'de> for Role {
+impl<'de> serde::Deserialize<'de> for AssistantRole {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         <String as serde::Deserialize>::deserialize(deserializer)?.parse().map_err(serde::de::Error::custom)
     }

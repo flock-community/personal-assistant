@@ -1,4 +1,5 @@
-pub mod role_generator;
+pub mod user_role_generator;
+pub mod assistant_role_generator;
 pub mod attachment_kind_generator;
 pub mod link_kind_generator;
 pub mod related_reason_generator;

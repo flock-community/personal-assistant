@@ -9,9 +9,14 @@ type MessageId = String(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 type SessionId = String
 type ClientGroupRef = String
 
-/* The Wirespec TypeScript emitter does not discriminate the Message union (no shared tag; TS narrows only on the presence of answers), so role carries the split per §2's stated fallback. Not the forbidden role-of-the-user field: this discriminates the message type, not the user's assertion. */
-enum Role {
-  USER,
+/* The role field discriminates the Message union. Each variant carries a singleton enum so the Rust untagged union and
+   the TypeScript structural union both resolve the variant from the role value alone, with no dependency on field order
+   or presence. Not the forbidden role-of-the-user field: this discriminates the message type, not the user's assertion. */
+enum UserRole {
+  USER
+}
+
+enum AssistantRole {
   ASSISTANT
 }
 
@@ -39,7 +44,7 @@ type Attachment {
 
 /* messageId is minted by the client (the capture id of ADR 0010) and is the idempotency key; a repeated messageId is acknowledged again and stored once. mode: the id of the mode the user sent this message in (ADR 0042, ADR 0043): a built-in code such as PLAN, or the id of a mode the user added. Absent, or a mode the catalog does not know, means the default for a new session; never refused. The backend always returns it. interrupted: the user stopped the reply to this message with CancelReply before it was stored; the message stays unanswered and the model is told on the next turn. Only the backend sets it. */
 type UserMessage {
-  role: Role,
+  role: UserRole,
   messageId: MessageId,
   authoredAt: Instant,
   text: String,
@@ -68,7 +73,7 @@ type Link {
 
 /* One AssistantMessage per session per batch; answers lists the user messages it answers, in order. recalled lists the earlier Facts the reply was given, so the user can see what was used. links lists what the reply's calls touched or listed, each once, for the client to link under the reply. */
 type AssistantMessage {
-  role: Role,
+  role: AssistantRole,
   messageId: MessageId,
   authoredAt: Instant,
   text: String,
@@ -77,7 +82,10 @@ type AssistantMessage {
   links: Link[]
 }
 
-/* No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011). AssistantMessage comes first: it has more required fields, and the Rust union is untagged, so it reads the first variant that fits (wirespec#803). In any union, the variant with more required fields comes first; crates/contract/tests/message_union.rs pins this order. */
+/* No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011). The
+   role field discriminates the union: AssistantRole accepts only "ASSISTANT" and UserRole only "USER", so the Rust
+   untagged serde union and the TypeScript structural union both resolve the variant from the role value alone, with no
+   dependency on field order or presence (wirespec#803 issue 1 addressed in the contract). */
 type Message = AssistantMessage | UserMessage
 
 /* An upload a UserMessageInput names, by its id. */

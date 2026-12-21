@@ -50,7 +50,9 @@ pub use pa_contract::model::reply_event::ReplyEvent;
 pub use pa_contract::model::reply_event_kind::ReplyEventKind;
 pub use pa_contract::model::reply_stats::ReplyStats;
 #[cfg(test)]
-pub use pa_contract::model::role::Role as Sender;
+pub use pa_contract::model::assistant_role::AssistantRole;
+#[cfg(test)]
+pub use pa_contract::model::user_role::UserRole;
 pub use pa_contract::model::send_messages::SendMessages;
 pub use pa_contract::model::send_messages_receipt::SendMessagesReceipt as Receipt;
 pub use pa_contract::model::session::Session;
