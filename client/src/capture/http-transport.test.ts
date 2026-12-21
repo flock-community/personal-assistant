@@ -657,7 +657,7 @@ describe("httpTransport", () => {
       expect(url).toBe("/attachments/a-1");
       expect(init.method).toBe("PUT");
       expect(init.headers).toEqual({ "Content-Type": "image/png", "Attachment-Name": "Caf%C3%A9.png" });
-      expect(init.body).toBe(attachment.blob);
+      expect(init.body).toEqual(new Uint8Array(await attachment.blob.arrayBuffer()));
     });
 
     it("rejects with the backend's code when it refuses the file, and Unreachable when it is not there", async () => {
@@ -669,6 +669,30 @@ describe("httpTransport", () => {
 
       vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
       await expect(httpTransport().uploadAttachment(attachment)).rejects.toBeInstanceOf(Unreachable);
+    });
+  });
+
+  describe("transcribe", () => {
+    it("posts the WAV as bytes with its type, and reads a 503 transcription-off as a refusal the user reads", async () => {
+      const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ text: "hello" }), { status: 200 }));
+      vi.stubGlobal("fetch", fetch);
+      const wav = new Blob(["RIFF"]);
+
+      expect(await httpTransport().transcribe(wav)).toBe("hello");
+      const [url, init] = fetch.mock.calls[0]!;
+      expect(url).toBe("/transcriptions");
+      expect(init.method).toBe("POST");
+      expect(init.headers).toEqual({ "Content-Type": "audio/wav" });
+      expect(init.body).toEqual(new Uint8Array(await wav.arrayBuffer()));
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: "transcription-off", description: "Off" }), { status: 503 })),
+      );
+      await expect(httpTransport().transcribe(wav)).rejects.toMatchObject({ code: "transcription-off" });
+
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("Bad Gateway", { status: 502 })));
+      await expect(httpTransport().transcribe(wav)).rejects.toBeInstanceOf(Unreachable);
     });
   });
 });

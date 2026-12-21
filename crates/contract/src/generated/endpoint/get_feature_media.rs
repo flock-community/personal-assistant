@@ -54,7 +54,9 @@ pub enum ResponseProblem {
     Response404(Response404),
 }
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Response200Headers;
+pub struct Response200Headers {
+    pub content_type: String,
+}
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Response200 {
     pub status: i32,
@@ -62,10 +64,10 @@ pub struct Response200 {
     pub body: Vec<u8>,
 }
 impl Response200 {
-    pub fn new(body: Vec<u8>) -> Self {
+    pub fn new(content_type: String, body: Vec<u8>) -> Self {
         Response200 {
             status: 200_i32,
-            headers: Response200Headers {},
+            headers: Response200Headers { content_type: content_type },
             body: body
         }
     }
@@ -104,7 +106,7 @@ pub mod GetFeatureMedia {
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {
             Response::Response200(r) => {
-                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Vec<u8>>())) };
+                return RawResponse { status_code: r.status, headers: parameters(std::collections::HashMap::from([(String::from("Content-Type"), Some(write_param(&r.headers.content_type, serialization)))])), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Vec<u8>>())) };
             }
             Response::Response404(r) => {
                 return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
@@ -114,7 +116,7 @@ pub mod GetFeatureMedia {
     pub fn from_raw_response(serialization: &impl Deserializer, response: RawResponse) -> std::result::Result<Response, WirespecError> {
         match response.status_code {
             200_i32 => {
-                return Ok(Response::Response200(Response200::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
+                return Ok(Response::Response200(Response200::new(present(response.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Content-Type")).map(|(_, v)| v.clone())).as_ref().map(|it| read_param(it, serialization, String::from("Content-Type"))).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Content-Type")))?, response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             404_i32 => {
                 return Ok(Response::Response404(Response404::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));

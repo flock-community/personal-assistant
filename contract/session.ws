@@ -175,11 +175,11 @@ endpoint PostMessages POST SendMessages /messages -> {
 
 /* A file the user sends with a message, uploaded before the message (ADR 0059). The client mints the id; an upload
    sent again under the same id is stored once and answered with what was stored. Content-Type is the type the client
-   declares, Attachment-Name the file name, percent-encoded UTF-8. 400 invalid-fields: a bad id or an empty body.
+   declares (none is the empty type), Attachment-Name the file name, percent-encoded UTF-8. 400 invalid-fields: a bad id or an empty body.
    413 attachment-too-large: over attachments.maxFileMb, or attachments.maxVideoMb for a video. 415
    unsupported-media-type: declared an image or a video and the bytes are not one the assistant sends. An upload no
    message names is erased after 7 days. */
-endpoint UploadAttachment PUT Bytes /attachments/{id: AttachmentId} # {`Attachment-Name`: String} -> {
+endpoint UploadAttachment PUT Bytes /attachments/{id: AttachmentId} # {`Attachment-Name`: String, `Content-Type`: String?} -> {
   200 -> Attachment
   400 -> Problem
   413 -> Problem
@@ -188,12 +188,14 @@ endpoint UploadAttachment PUT Bytes /attachments/{id: AttachmentId} # {`Attachme
 
 /* The bytes of an Attachment. An image or a video comes inline with its type; any other file as a download of type
    application/octet-stream, so it never runs as a page of the client's origin. Range asks for one span, bytes=start-end,
-   as WebKit does before it plays a video: 206 with that span, or 416 when the span is not in the file. */
+   as WebKit does before it plays a video: 206 with that span, or 416 when the span is not in the file. Content-Type is
+   the type of the bytes, Content-Disposition inline or attachment with the file name (RFC 6266, filename*), and
+   Content-Range the span sent (bytes start-end/total) or, on a 416, the size of the file. */
 endpoint GetAttachment GET /attachments/{id: AttachmentId} # {`Range`: String?} -> {
-  200 -> Bytes
-  206 -> Bytes
+  200 -> Bytes # {`Content-Type`: String, `Content-Disposition`: String}
+  206 -> Bytes # {`Content-Type`: String, `Content-Disposition`: String, `Content-Range`: String}
   404 -> Problem
-  416 -> Unit
+  416 -> Unit # {`Content-Range`: String}
 }
 
 /* A voice note the Android app recorded (ADR 0056). sessionId is the Session minted for its transcript; absent when nothing was said in the audio, so nothing was stored. Either way the phone deletes the voice note. */
@@ -203,7 +205,7 @@ type VoiceNoteReceipt {
 }
 
 /* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. With Content-Type text/plain the body is instead the UTF-8 transcript the phone made itself (ADR 0057); the backend stores it without transcribing, and everything else below holds for it. The headers carry the capture id, which is the idempotency key (ADR 0010), and the capture time on the device (ADR 0011). The ack follows the transcription and the durable write of the transcript as a UserMessage with mode BRAINDUMP, so its session starts in BRAINDUMP; the backend does not store the audio. 422 voice-note-unreadable: the phone keeps the voice note for the user to decide on. 503 transcription-unavailable: the phone sends it again later. 503 transcription-off: transcription is switched off or not installed on the laptop (ADR 0068), and the description says which; the phone also sends it again later. */
-endpoint PostVoiceNote POST Bytes /voice-notes # {`Voice-Note-Id`: MessageId, `Voice-Note-Authored-At`: Instant} -> {
+endpoint PostVoiceNote POST Bytes /voice-notes # {`Voice-Note-Id`: MessageId, `Voice-Note-Authored-At`: Instant, `Content-Type`: String?} -> {
   200 -> VoiceNoteReceipt
   400 -> Problem
   413 -> Problem
@@ -216,10 +218,10 @@ type Transcript {
   text: String
 }
 
-/* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. The backend transcribes it with Whisper on the
-   laptop and stores neither the audio nor the text. 400 invalid-fields: an empty body. 422 transcription-unreadable.
+/* The body is a WAV file (Content-Type audio/wav): 16 kHz, mono, 16-bit PCM, at most 64 MiB. The backend transcribes
+   it with Whisper on the laptop and stores neither the audio nor the text. 400 invalid-fields: an empty body. 422 transcription-unreadable.
    503 transcription-off (switched off or not installed; the description says which) or transcription-unavailable. */
-endpoint PostTranscription POST Bytes /transcriptions -> {
+endpoint PostTranscription POST Bytes /transcriptions # {`Content-Type`: String?} -> {
   200 -> Transcript
   400 -> Problem
   413 -> Problem
@@ -1720,7 +1722,7 @@ endpoint RunFeatureAction POST FeatureActionRequest /features/{id: String}/actio
 
 /* The icon or a screenshot of a Feature, with its type. */
 endpoint GetFeatureMedia GET /features/{id: String}/media/{name: String} -> {
-  200 -> Bytes
+  200 -> Bytes # {`Content-Type`: String}
   404 -> Problem
 }
 

@@ -23,16 +23,17 @@ fn issue_6_a_status_the_contract_does_not_declare_keeps_its_body() {
 }
 
 /// Issue 11, open. A Bytes body goes through the same `serialize_body` as JSON, told apart only by its TypeId: [`Wire`]
-/// passes it through by that TypeId. The raw request carries no Content-Type for it.
+/// passes it through by that TypeId. Its Content-Type is up to the transport, so the contract declares it as a header.
 #[test]
-fn issue_11_a_bytes_body_goes_through_the_body_serializer_and_out_without_a_content_type() {
+fn issue_11_a_bytes_body_goes_through_the_body_serializer_with_the_content_type_its_header_declares() {
     let id = AttachmentId { value: "00000000-0000-4000-8000-000000000000".into() };
-    let request = upload_attachment::Request::new(id, "cat.png".into(), b"\x89PNG".to_vec());
+    let request =
+        upload_attachment::Request::new(id, "cat.png".into(), Some("image/png".into()), b"\x89PNG".to_vec());
 
     let raw = upload_attachment::UploadAttachment::to_raw_request(&Wire, request);
 
     assert_eq!(raw.body.as_deref(), Some(&b"\x89PNG"[..]));
-    assert_eq!(raw.headers.keys().collect::<Vec<_>>(), vec!["Attachment-Name"]);
+    assert_eq!(raw.headers.get("Content-Type"), Some(&vec!["image/png".to_string()]));
 }
 
 /// Issue 12, fixed in 0.24.3. A path parameter is percent-encoded into one segment, and decoded when it is read.
@@ -61,7 +62,7 @@ fn issue_7_a_header_of_a_refined_type_is_written_and_read() {
 
     let raw = post_voice_note::PostVoiceNote::to_raw_request(
         &Wire,
-        post_voice_note::Request::new(id.clone(), at, vec![1]),
+        post_voice_note::Request::new(id.clone(), at, None, vec![1]),
     );
 
     assert_eq!(raw.headers.get("Voice-Note-Id"), Some(&vec![id.value.clone()]));

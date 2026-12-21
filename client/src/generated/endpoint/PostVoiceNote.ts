@@ -11,6 +11,7 @@ export namespace PostVoiceNote {
   export type RequestHeaders = {
     "voiceNoteId": MessageId,
     "voiceNoteAuthoredAt": Instant,
+    "contentType": string | undefined,
   }
   export type Request = {
     "path": Path,
@@ -19,12 +20,12 @@ export namespace PostVoiceNote {
     "headers": RequestHeaders,
     "body": Uint8Array,
   }
-  export type RequestParams = {"voiceNoteId": MessageId, "voiceNoteAuthoredAt": Instant, "body": Uint8Array}
+  export type RequestParams = {"voiceNoteId": MessageId, "voiceNoteAuthoredAt": Instant, "contentType"?: string, "body": Uint8Array}
   export const request = (params: RequestParams): Request => ({
     path: {},
     method: "POST",
     queries: {},
-    headers: {"voiceNoteId": params["voiceNoteId"], "voiceNoteAuthoredAt": params["voiceNoteAuthoredAt"]},
+    headers: {"voiceNoteId": params["voiceNoteId"], "voiceNoteAuthoredAt": params["voiceNoteAuthoredAt"], "contentType": params["contentType"]},
     body: params.body,
   })
   export type Response<T = unknown> = Response2XX | Response4XX | Response5XX | ResponseVoiceNoteReceipt | ResponseProblem
@@ -100,10 +101,10 @@ export namespace PostVoiceNote {
     postVoiceNote(params: RequestParams): Promise<Response<unknown>>;
   }
   export function toRawRequest(serialization: Wirespec.Serializer, _request: Request): Wirespec.RawRequest {
-    return { method: _request.method, path: ['voice-notes'], queries: {}, headers: { 'Voice-Note-Id': serialization.serializeParam(_request.headers.voiceNoteId, "MessageId"), 'Voice-Note-Authored-At': serialization.serializeParam(_request.headers.voiceNoteAuthoredAt, "Instant") }, body: serialization.serializeBody(_request.body, "Uint8Array") };
+    return { method: _request.method, path: ['voice-notes'], queries: {}, headers: { 'Voice-Note-Id': serialization.serializeParam(_request.headers.voiceNoteId, "MessageId"), 'Voice-Note-Authored-At': serialization.serializeParam(_request.headers.voiceNoteAuthoredAt, "Instant"), 'Content-Type': _request.headers.contentType != null ? serialization.serializeParam(_request.headers.contentType, "string") : [] as string[] }, body: serialization.serializeBody(_request.body, "Uint8Array") };
   }
   export function fromRawRequest(serialization: Wirespec.Deserializer, _request: Wirespec.RawRequest): Request {
-    return request({"voiceNoteId": Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Voice-Note-Id'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Voice-Note-Id'.toLowerCase())?.[1]!, "MessageId") : (() => { throw new Error('Param Voice-Note-Id cannot be null') })(), "voiceNoteAuthoredAt": Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Voice-Note-Authored-At'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Voice-Note-Authored-At'.toLowerCase())?.[1]!, "Instant") : (() => { throw new Error('Param Voice-Note-Authored-At cannot be null') })(), "body": _request.body != null ? serialization.deserializeBody(_request.body, "Uint8Array") : (() => { throw new Error('body is null') })()});
+    return request({"voiceNoteId": Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Voice-Note-Id'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Voice-Note-Id'.toLowerCase())?.[1]!, "MessageId") : (() => { throw new Error('Param Voice-Note-Id cannot be null') })(), "voiceNoteAuthoredAt": Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Voice-Note-Authored-At'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Voice-Note-Authored-At'.toLowerCase())?.[1]!, "Instant") : (() => { throw new Error('Param Voice-Note-Authored-At cannot be null') })(), "contentType": Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Content-Type'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Content-Type'.toLowerCase())?.[1]!, "string") : undefined, "body": _request.body != null ? serialization.deserializeBody(_request.body, "Uint8Array") : (() => { throw new Error('body is null') })()});
   }
   export function toRawResponse(serialization: Wirespec.Serializer, response: Response<unknown>): Wirespec.RawResponse {
     switch (response.status) {

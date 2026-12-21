@@ -11,6 +11,7 @@ export namespace UploadAttachment {
   export type Queries = {}
   export type RequestHeaders = {
     "attachmentName": string,
+    "contentType": string | undefined,
   }
   export type Request = {
     "path": Path,
@@ -19,12 +20,12 @@ export namespace UploadAttachment {
     "headers": RequestHeaders,
     "body": Uint8Array,
   }
-  export type RequestParams = {"id": AttachmentId, "attachmentName": string, "body": Uint8Array}
+  export type RequestParams = {"id": AttachmentId, "attachmentName": string, "contentType"?: string, "body": Uint8Array}
   export const request = (params: RequestParams): Request => ({
     path: {"id": params["id"]},
     method: "PUT",
     queries: {},
-    headers: {"attachmentName": params["attachmentName"]},
+    headers: {"attachmentName": params["attachmentName"], "contentType": params["contentType"]},
     body: params.body,
   })
   export type Response<T = unknown> = Response2XX | Response4XX | ResponseAttachment | ResponseProblem
@@ -87,10 +88,10 @@ export namespace UploadAttachment {
     uploadAttachment(params: RequestParams): Promise<Response<unknown>>;
   }
   export function toRawRequest(serialization: Wirespec.Serializer, _request: Request): Wirespec.RawRequest {
-    return { method: _request.method, path: ['attachments', serialization.serializePath(_request.path.id, "AttachmentId")], queries: {}, headers: { 'Attachment-Name': serialization.serializeParam(_request.headers.attachmentName, "string") }, body: serialization.serializeBody(_request.body, "Uint8Array") };
+    return { method: _request.method, path: ['attachments', serialization.serializePath(_request.path.id, "AttachmentId")], queries: {}, headers: { 'Attachment-Name': serialization.serializeParam(_request.headers.attachmentName, "string"), 'Content-Type': _request.headers.contentType != null ? serialization.serializeParam(_request.headers.contentType, "string") : [] as string[] }, body: serialization.serializeBody(_request.body, "Uint8Array") };
   }
   export function fromRawRequest(serialization: Wirespec.Deserializer, _request: Wirespec.RawRequest): Request {
-    return request({"id": serialization.deserializePath(_request.path[1], "AttachmentId"), "attachmentName": Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Attachment-Name'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Attachment-Name'.toLowerCase())?.[1]!, "string") : (() => { throw new Error('Param Attachment-Name cannot be null') })(), "body": _request.body != null ? serialization.deserializeBody(_request.body, "Uint8Array") : (() => { throw new Error('body is null') })()});
+    return request({"id": serialization.deserializePath(_request.path[1], "AttachmentId"), "attachmentName": Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Attachment-Name'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Attachment-Name'.toLowerCase())?.[1]!, "string") : (() => { throw new Error('Param Attachment-Name cannot be null') })(), "contentType": Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Content-Type'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Content-Type'.toLowerCase())?.[1]!, "string") : undefined, "body": _request.body != null ? serialization.deserializeBody(_request.body, "Uint8Array") : (() => { throw new Error('body is null') })()});
   }
   export function toRawResponse(serialization: Wirespec.Serializer, response: Response<unknown>): Wirespec.RawResponse {
     switch (response.status) {

@@ -19,6 +19,7 @@ use pa_application::port::outbound::{InstallRefusal, ModelSwitch, TranscriptionE
 use pa_contract::endpoint as api;
 use pa_contract::model::approval_answer::ApprovalAnswer;
 use pa_contract::model::assistant_name::AssistantName;
+use pa_contract::model::attachment_id::AttachmentId as WireAttachmentId;
 use pa_contract::model::audit_export::AuditExport;
 use pa_contract::model::audit_page::AuditPage;
 use pa_contract::model::draft_revision::DraftRevision;
@@ -50,14 +51,13 @@ use pa_domain::model::{
     ApprovalId, AttachmentId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, SubtaskId, TaskId,
 };
 use pa_domain::tasks::Fields;
-use serde_json::Value;
 use tokio::sync::broadcast::error::RecvError;
 use topcoat::Result;
 use topcoat::context::{Cx, context};
+use topcoat::router::HeaderValue;
 use topcoat::router::content::Json;
 use topcoat::router::content::websocket::{Message as Frame, WebSocketUpgrade};
 use topcoat::router::error::{BadRequestError, ContentTooLargeError};
-use topcoat::router::request::{Bytes, headers};
 use topcoat::router::response::{IntoResponse, Response};
 use topcoat::router::{Body, BodyLimit, Layer, LayerFuture, Next, Path, RouterBuilder, StatusCode, route};
 use wire::{Answer, In, Out, Raw, problem};
@@ -285,83 +285,90 @@ async fn post_messages(
 /// The largest upload the router buffers; the Harness Settings set the limit of each kind under it (ADR 0059).
 const UPLOAD_LIMIT: usize = MAX_UPLOAD_MB as usize * 1024 * 1024;
 
-fn attachment_id(cx: &Cx) -> Option<AttachmentId> {
-    let id = params::id(cx).to_string();
-    dto::is_message_id(&id).then(|| id.parse().ok().map(AttachmentId)).flatten()
+fn attachment_id(id: &WireAttachmentId) -> Option<AttachmentId> {
+    dto::is_message_id(&id.value).then(|| id.value.parse().ok().map(AttachmentId)).flatten()
 }
 
 /// A file the user sends with a Message, uploaded before the Message (ADR 0059). The client mints the id; the body is
 /// the file, `Content-Type` the type it declares and `Attachment-Name` the file name, percent-encoded UTF-8.
 #[route(PUT "/attachments/{id}", with(BodyLimit::max(UPLOAD_LIMIT)))]
-async fn upload_attachment(cx: &Cx, body: Bytes) -> Result<(StatusCode, Json<Value>)> {
-    let invalid = |field: &str| {
-        json_value(json_problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field.to_string())))
+async fn upload_attachment(
+    cx: &Cx,
+    In(request): In<api::upload_attachment::Request>,
+) -> Result<Out<api::upload_attachment::Response>> {
+    let invalid = |field: &str| problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field.to_string()));
+    let Some(id) = attachment_id(&request.path.id) else { return Ok(Out(invalid("id")?)) };
+    let headers = request.headers;
+    let upload = Upload {
+        id,
+        name: dto::percent_decoded(&headers.attachment_name),
+        media_type: headers.content_type.unwrap_or_default(),
+        bytes: request.body,
     };
-    let Some(id) = attachment_id(cx) else { return Ok(invalid("id")) };
-    let header = |name: &str| headers(cx).get(name).and_then(|value| value.to_str().ok()).map(str::trim);
-    let name = dto::percent_decoded(header("attachment-name").unwrap_or_default());
-    let media_type = header("content-type").unwrap_or_default().to_string();
-    let upload = Upload { id, name, media_type, bytes: body.to_vec() };
-    Ok(match inbound(cx).attachments.upload(upload).await? {
-        UploadOutcome::Stored(attachment) => json_value((StatusCode::OK, Json(dto::attachment(&attachment)))),
-        UploadOutcome::Empty => invalid("body"),
-        UploadOutcome::TooLarge { limit } => json_value(json_problem(
+    Ok(Out(match inbound(cx).attachments.upload(upload).await? {
+        UploadOutcome::Stored(attachment) => {
+            api::upload_attachment::Response200::new(dto::attachment(&attachment)).into()
+        }
+        UploadOutcome::Empty => invalid("body")?,
+        UploadOutcome::TooLarge { limit } => problem(
             StatusCode::PAYLOAD_TOO_LARGE,
             "attachment-too-large",
             Some(format!("Files of this kind may be at most {} MiB", limit / (1024 * 1024))),
-        )),
-        UploadOutcome::NotTheDeclaredType => json_value(json_problem(
+        )?,
+        UploadOutcome::NotTheDeclaredType => problem(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             "unsupported-media-type",
             Some("The file is not an image or a video of a type the assistant sends".into()),
-        )),
-    })
+        )?,
+    }))
 }
 
-fn json_value<T: serde::Serialize>((status, Json(body)): (StatusCode, Json<T>)) -> (StatusCode, Json<Value>) {
-    (status, Json(serde_json::to_value(body).expect("a wire type has string keys")))
-}
-
+/// The bytes with their type, name and span as the contract declares them. The other headers keep the bytes from
+/// running as a page of the client's origin, whatever they are, and out of any cache.
 #[route(GET "/attachments/{id}")]
-async fn get_attachment(cx: &Cx) -> Result<Response> {
-    let found = match attachment_id(cx) {
+async fn get_attachment(cx: &Cx, In(request): In<api::get_attachment::Request>) -> Result<Response> {
+    let found = match attachment_id(&request.path.id) {
         Some(id) => inbound(cx).attachments.download(id)?,
         None => None,
     };
     let Some((attachment, bytes)) = found else {
-        return json_problem(StatusCode::NOT_FOUND, "not-found", None).into_response(cx);
+        return Out(problem::<api::get_attachment::Response>(StatusCode::NOT_FOUND, "not-found", None)?)
+            .into_response(cx);
     };
     // Anything but an image or a video the assistant sends downloads, so a file the user attached never runs as a page
     // of the client's origin.
     let inline = SENT_TYPES.contains(&attachment.media_type.as_str());
-    let disposition = if inline { "inline" } else { "attachment" };
-    let media_type = if inline { attachment.media_type.as_str() } else { "application/octet-stream" };
+    let media_type =
+        if inline { attachment.media_type.clone() } else { "application/octet-stream".to_string() };
+    let disposition = format!(
+        "{}; filename*=UTF-8''{}",
+        if inline { "inline" } else { "attachment" },
+        dto::percent_encoded(&attachment.name)
+    );
     let total = bytes.len();
-    let requested = headers(cx).get("range").and_then(|value| value.to_str().ok());
     // WebKit plays a video only from ranges, and asks for one before it plays.
-    let (status, bytes, range) = match requested.map(|value| byte_range(value, total)) {
-        None => (StatusCode::OK, bytes, None),
-        Some(Some((start, end))) => (
-            StatusCode::PARTIAL_CONTENT,
-            bytes[start..=end].to_vec(),
-            Some(format!("bytes {start}-{end}/{total}")),
-        ),
-        Some(None) => (StatusCode::RANGE_NOT_SATISFIABLE, Vec::new(), Some(format!("bytes */{total}"))),
-    };
-    let mut response = Response::builder().status(status).header("Accept-Ranges", "bytes");
-    if let Some(range) = range {
-        response = response.header("Content-Range", range);
+    let answer: api::get_attachment::Response =
+        match request.headers.range.map(|value| byte_range(&value, total)) {
+            None => api::get_attachment::Response200::new(media_type, disposition, bytes).into(),
+            Some(Some((start, end))) => api::get_attachment::Response206::new(
+                media_type,
+                disposition,
+                format!("bytes {start}-{end}/{total}"),
+                bytes[start..=end].to_vec(),
+            )
+            .into(),
+            Some(None) => api::get_attachment::Response416::new(format!("bytes */{total}")).into(),
+        };
+    let mut response = Out(answer).into_response(cx)?;
+    for (name, value) in [
+        ("Accept-Ranges", "bytes"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Content-Security-Policy", "sandbox"),
+        ("Cache-Control", "no-store"),
+    ] {
+        response.headers_mut().insert(name, HeaderValue::from_static(value));
     }
-    Ok(response
-        .header("Content-Type", media_type)
-        .header(
-            "Content-Disposition",
-            format!("{disposition}; filename*=UTF-8''{}", dto::percent_encoded(&attachment.name)),
-        )
-        .header("X-Content-Type-Options", "nosniff")
-        .header("Content-Security-Policy", "sandbox")
-        .header("Cache-Control", "no-store")
-        .body(Body::from(bytes))?)
+    Ok(response)
 }
 
 /// The first and last byte of a single `bytes=` range within `total` bytes, or None when it cannot be served.
@@ -385,66 +392,64 @@ const VOICE_NOTE_LIMIT: usize = 64 * 1024 * 1024;
 /// stored. A `text/plain` body is the transcript the phone made itself (ADR 0057), stored the same way. Anything but
 /// a 200 tells the phone to keep the voice note.
 #[route(POST "/voice-notes", with(BodyLimit::max(VOICE_NOTE_LIMIT)))]
-async fn post_voice_note(cx: &Cx, body: Bytes) -> Result<(StatusCode, Json<Value>)> {
-    let header = |name: &str| headers(cx).get(name).and_then(|value| value.to_str().ok()).map(str::trim);
-    let invalid = |field: &str| {
-        json_value(json_problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field.to_string())))
+async fn post_voice_note(
+    cx: &Cx,
+    In(request): In<api::post_voice_note::Request>,
+) -> Result<Out<api::post_voice_note::Response>> {
+    let invalid = |field: &str| problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field.to_string()));
+    let headers = request.headers;
+    let id = headers.voice_note_id.value;
+    let Some(message_id) = dto::is_message_id(&id).then(|| id.parse().ok()).flatten() else {
+        return Ok(Out(invalid("Voice-Note-Id")?));
     };
-    let Some(message_id) =
-        header("voice-note-id").filter(|id| dto::is_message_id(id)).and_then(|id| id.parse().ok())
-    else {
-        return Ok(invalid("Voice-Note-Id"));
+    let Ok(authored_at) = chrono::DateTime::parse_from_rfc3339(&headers.voice_note_authored_at.value) else {
+        return Ok(Out(invalid("Voice-Note-Authored-At")?));
     };
-    let Some(authored_at) =
-        header("voice-note-authored-at").and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-    else {
-        return Ok(invalid("Voice-Note-Authored-At"));
-    };
-    if body.is_empty() {
-        return Ok(invalid("body"));
+    if request.body.is_empty() {
+        return Ok(Out(invalid("body")?));
     }
-    let transcript = header("content-type")
+    let transcript = headers
+        .content_type
+        .as_deref()
         .and_then(|value| value.split(';').next())
         .is_some_and(|media| media.trim().eq_ignore_ascii_case("text/plain"));
     let content = if transcript {
-        match String::from_utf8(body.to_vec()) {
+        match String::from_utf8(request.body) {
             Ok(text) => VoiceNoteContent::Transcript(text),
-            Err(_) => return Ok(invalid("body")),
+            Err(_) => return Ok(Out(invalid("body")?)),
         }
     } else {
-        VoiceNoteContent::Audio(body.to_vec())
+        VoiceNoteContent::Audio(request.body)
     };
     let note = VoiceNote {
         message_id: MessageId(message_id),
         authored_at: authored_at.with_timezone(&chrono::Utc),
         content,
     };
-    let receipt = |session: Option<&SessionId>| {
-        json_value((
-            StatusCode::OK,
-            Json(VoiceNoteReceipt {
-                message_id: pa_contract::model::message_id::MessageId { value: message_id.to_string() },
-                session_id: session.map(|id| WireSessionId { value: id.0.clone() }),
-            }),
-        ))
+    let receipt = |session: Option<&SessionId>| -> api::post_voice_note::Response {
+        api::post_voice_note::Response200::new(VoiceNoteReceipt {
+            message_id: pa_contract::model::message_id::MessageId { value: message_id.to_string() },
+            session_id: session.map(|id| WireSessionId { value: id.0.clone() }),
+        })
+        .into()
     };
-    Ok(match inbound(cx).voice_notes.receive(note).await? {
+    Ok(Out(match inbound(cx).voice_notes.receive(note).await? {
         VoiceNoteOutcome::Stored { session_id } => receipt(Some(&session_id)),
         VoiceNoteOutcome::Silent => receipt(None),
-        VoiceNoteOutcome::Unavailable => json_value(json_problem(
+        VoiceNoteOutcome::Unavailable => problem(
             StatusCode::SERVICE_UNAVAILABLE,
             "transcription-unavailable",
             Some("The transcription server did not answer. Send the voice note again later".into()),
-        )),
+        )?,
         VoiceNoteOutcome::Off(why) => {
-            json_value(json_problem(StatusCode::SERVICE_UNAVAILABLE, "transcription-off", Some(why)))
+            problem(StatusCode::SERVICE_UNAVAILABLE, "transcription-off", Some(why))?
         }
-        VoiceNoteOutcome::Unreadable => json_value(json_problem(
+        VoiceNoteOutcome::Unreadable => problem(
             StatusCode::UNPROCESSABLE_ENTITY,
             "voice-note-unreadable",
             Some("The transcription server could not read the audio".into()),
-        )),
-    })
+        )?,
+    }))
 }
 
 /// The user opens a Session (ADR 0011); `onboarding` asks for the Onboarding Session.
@@ -1325,26 +1330,29 @@ async fn remove_speech_model(
 /// answer is the transcript for the composer; neither the audio nor the text is stored. 503 transcription-off or
 /// transcription-unavailable as for a voice note; 422 transcription-unreadable when the server cannot read the audio.
 #[route(POST "/transcriptions", with(BodyLimit::max(VOICE_NOTE_LIMIT)))]
-async fn post_transcription(cx: &Cx, body: Bytes) -> Result<(StatusCode, Json<Value>)> {
-    if body.is_empty() {
-        return Ok(json_value(json_problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("body".into()))));
+async fn post_transcription(
+    cx: &Cx,
+    In(request): In<api::post_transcription::Request>,
+) -> Result<Out<api::post_transcription::Response>> {
+    if request.body.is_empty() {
+        return Ok(Out(problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("body".into()))?));
     }
-    Ok(match inbound(cx).transcription.transcribe(body.to_vec()).await {
-        Ok(text) => json_value((StatusCode::OK, Json(Transcript { text }))),
+    Ok(Out(match inbound(cx).transcription.transcribe(request.body).await {
+        Ok(text) => api::post_transcription::Response200::new(Transcript { text }).into(),
         Err(TranscriptionError::Off(why)) => {
-            json_value(json_problem(StatusCode::SERVICE_UNAVAILABLE, "transcription-off", Some(why)))
+            problem(StatusCode::SERVICE_UNAVAILABLE, "transcription-off", Some(why))?
         }
-        Err(TranscriptionError::Unavailable(_)) => json_value(json_problem(
+        Err(TranscriptionError::Unavailable(_)) => problem(
             StatusCode::SERVICE_UNAVAILABLE,
             "transcription-unavailable",
             Some("The transcription server did not answer. Try again".into()),
-        )),
-        Err(TranscriptionError::Failed(_)) => json_value(json_problem(
+        )?,
+        Err(TranscriptionError::Failed(_)) => problem(
             StatusCode::UNPROCESSABLE_ENTITY,
             "transcription-unreadable",
             Some("The transcription server could not read the audio".into()),
-        )),
-    })
+        )?,
+    }))
 }
 
 fn invalid_setting<A: Answer>(invalid: &InvalidSetting) -> Result<A> {
