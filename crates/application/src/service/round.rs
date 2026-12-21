@@ -205,6 +205,18 @@ impl RoundService {
         settings.sources.mail && self.mail.configured()
     }
 
+    /// Rounds run while Latest developments is on, and also while it is off for a task the user switched on that waits
+    /// for new Latest developments: only a Round gives it any.
+    fn rounds_run(&self, settings: &RoundSettings) -> Result<bool, StoreError> {
+        Ok(settings.enabled
+            && (settings.developments
+                || self
+                    .rounds
+                    .scheduled_tasks()?
+                    .iter()
+                    .any(|task| task.enabled && task.trigger == Trigger::Developments)))
+    }
+
     async fn round(&self, manual: bool) -> Result<RoundRun, StoreError> {
         let Ok(_running) = self.running.try_lock() else { return Ok(RoundRun::Skipped(Skip::Running)) };
         let settings = self.settings.get().rounds;
@@ -212,7 +224,7 @@ impl RoundService {
         let last = self.rounds.last_counted()?;
         let checked = Gate {
             manual,
-            enabled: settings.enabled,
+            enabled: self.rounds_run(&settings)?,
             quiet: self.is_quiet(&settings, now),
             turns: *self.turns.borrow(),
             idle: self.is_idle(&settings, now)?,
@@ -642,10 +654,11 @@ impl Rounds for RoundService {
         let settings = self.settings.get().rounds;
         let now = self.clock.now();
         let brief = self.briefs.latest_brief()?;
+        let enabled = self.rounds_run(&settings)?;
         Ok(RoundStatus {
-            enabled: settings.enabled,
+            enabled,
             last: self.rounds.latest(1)?.into_iter().next(),
-            next_due_at: if settings.enabled { self.next_due(&settings)?.or(Some(now)) } else { None },
+            next_due_at: if enabled { self.next_due(&settings)?.or(Some(now)) } else { None },
             quiet: self.is_quiet(&settings, now),
             brief_current: brief.as_ref().is_some_and(|b| b.is_current(now, &self.settings.get().place)),
             brief,

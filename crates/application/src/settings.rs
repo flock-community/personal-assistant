@@ -113,6 +113,8 @@ pub struct RoundSources {
 #[serde(default, deny_unknown_fields)]
 pub struct RoundSettings {
     pub enabled: bool,
+    /// The switch of the built-in task Latest developments, apart from `enabled`, which starts and stops every task.
+    pub developments: bool,
     pub interval_minutes: u32,
     pub idle_minutes: u32,
     pub quiet_start: u32,
@@ -250,6 +252,7 @@ impl Default for Settings {
             },
             rounds: RoundSettings {
                 enabled: false,
+                developments: true,
                 interval_minutes: 60,
                 idle_minutes: 5,
                 quiet_start: 22,

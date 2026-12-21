@@ -13,6 +13,8 @@ const SWITCH = "task-on:";
 /** Every key of a task, of the form for a new one or of one that exists, starts so. */
 const TASK = "task";
 const QUIET = ["rounds.quiet_start", "rounds.quiet_end"];
+/** The switch of Latest developments alone; the Feature's switch starts and stops every task. */
+const DEVELOPMENTS = "rounds.developments";
 
 /** One task as its card shows it, read from the fields and actions the backend gives for it. */
 export interface ScheduledTask {
@@ -46,6 +48,8 @@ export interface ScheduledTasksModel {
   round: {
     title: string;
     fields: FeatureField[];
+    switchKey: string;
+    on: boolean;
     brief?: FeatureField;
     run?: FeatureAction;
     every?: string;
@@ -129,6 +133,7 @@ export function scheduledTasks(view: FeatureView): ScheduledTasksModel {
   const own = (field: FeatureField) =>
     !field.key.startsWith(TASK) &&
     !QUIET.includes(field.key) &&
+    field.key !== DEVELOPMENTS &&
     field.key !== "brief";
   const run = view.actions.find((action) => action.id === "run");
   const quiet = view.fields.filter((field) => QUIET.includes(field.key));
@@ -139,6 +144,8 @@ export function scheduledTasks(view: FeatureView): ScheduledTasksModel {
     round: {
       title: headingOf(run?.section) ?? "Latest developments",
       fields: view.fields.filter(own),
+      switchKey: DEVELOPMENTS,
+      on: value(DEVELOPMENTS) === "true",
       brief: view.fields.find((field) => field.key === "brief"),
       run,
       every: value("rounds.interval_minutes"),

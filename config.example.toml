@@ -155,8 +155,11 @@ use_notes = false
 # Rounds and idle_minutes after your last Message, skips the quiet hours from quiet_start up to quiet_end (in
 # place.zone; they may cross midnight), and stops when you start a turn or after max_round_seconds. Off until you switch
 # it on. The mail source sends a fixed inbox query to Gmail in the background, so it is off until you switch it on too.
+# enabled starts and stops every Scheduled Task (ADR 0080); developments switches the built-in Latest developments
+# alone, so your own tasks can run without it.
 [rounds]
 enabled = false
+developments = true
 interval_minutes = 60
 idle_minutes = 5
 quiet_start = 22

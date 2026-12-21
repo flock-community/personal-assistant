@@ -7,6 +7,8 @@ use super::round_sources::RoundSources;
 pub struct RoundSettings {
     #[serde(rename = "enabled")]
     pub enabled: Option<bool>,
+    #[serde(rename = "developments")]
+    pub developments: Option<bool>,
     #[serde(rename = "intervalMinutes")]
     pub interval_minutes: Option<i64>,
     #[serde(rename = "idleMinutes")]

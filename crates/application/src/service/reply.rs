@@ -301,9 +301,10 @@ impl Core {
         budget
     }
 
-    /// The Latest developments a Round wrote (ADR 0040), while they are current, outside Onboarding.
+    /// The Latest developments a Round wrote (ADR 0040), while they are current and switched on, outside Onboarding.
+    /// Switched off, Rounds may still run for the user's task on new Latest developments, which reads the brief itself.
     fn developments(&self, session: &Session, now: DateTime<Utc>) -> Result<Option<RoundBrief>, StoreError> {
-        if session.is_onboarding() {
+        if session.is_onboarding() || !self.settings().rounds.developments {
             return Ok(None);
         }
         Ok(self.ports.briefs.latest_brief()?.filter(|brief| brief.is_current(now, &self.settings().place)))

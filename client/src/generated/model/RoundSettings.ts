@@ -5,6 +5,7 @@ import {validateRoundSources} from './RoundSources'
 
 export type RoundSettings = {
   "enabled": boolean | undefined,
+  "developments": boolean | undefined,
   "intervalMinutes": number | undefined,
   "idleMinutes": number | undefined,
   "quietStart": number | undefined,
