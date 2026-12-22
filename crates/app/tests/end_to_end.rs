@@ -620,6 +620,10 @@ async fn the_user_connects_gmail_on_the_features_page_and_connects_again_without
     call(&app.router, "PUT", "/features/gmail/secrets/client", secret(client.clone())).await;
     let connected = connect_gmail(&app).await;
     assert_eq!((&connected["stage"], &connected["problem"]), (&json!("READY"), &Value::Null));
+    assert!(
+        !call(&app.router, "GET", "/sync", None).await.to_string().contains("gmail"),
+        "gmail listed in /sync"
+    );
     for value in ["the-client", "the-secret", "refresh-token-1"] {
         assert!(!connected.to_string().contains(value), "the page holds a credential");
     }

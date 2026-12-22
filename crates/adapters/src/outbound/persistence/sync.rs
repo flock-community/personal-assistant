@@ -1,5 +1,7 @@
 use chrono::NaiveDate;
-use pa_application::port::outbound::{LinkedItem, LinkedProject, StoreError, SyncStore, UnsentItem};
+use pa_application::port::outbound::{
+    LinkedItem, LinkedProject, StoreError, SyncStore, TOKEN_KEY, UnsentItem,
+};
 use pa_domain::model::{ApprovalId, ProjectId, SubtaskId, TaskId};
 use pa_domain::tasks::{
     Author, Change, Consent, ExtensionSettings, Fields, Kept, Notice, PendingChange, RemoteProject,
@@ -224,10 +226,10 @@ impl SyncStore for SqliteStore {
                  UNION SELECT connector FROM subtasks WHERE connector IS NOT NULL
                  UNION SELECT connector FROM pending_changes
                  UNION SELECT connector FROM extension_settings WHERE connected_at IS NOT NULL
-                 UNION SELECT extension FROM extension_storage
+                 UNION SELECT extension FROM extension_storage WHERE key = ?1
                  ORDER BY 1",
             )?
-            .query_map([], |r| r.get(0))?
+            .query_map([TOKEN_KEY], |r| r.get(0))?
             .collect()
         })
     }

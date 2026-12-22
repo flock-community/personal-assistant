@@ -1143,7 +1143,12 @@ impl SyncStore for InMemoryStore {
                 .chain(s.tasks.iter().filter_map(|t| named(&t.link)))
                 .chain(s.subtasks.iter().filter_map(|t| named(&t.link)))
                 .chain(s.changes.iter().map(|c| c.connector.clone()))
-                .chain(s.extension_storage.keys().map(|(extension, _)| extension.clone()))
+                .chain(
+                    s.extension_storage
+                        .keys()
+                        .filter(|(_, key)| key == TOKEN_KEY)
+                        .map(|(extension, _)| extension.clone()),
+                )
                 .chain(
                     s.extension_settings
                         .iter()

@@ -2940,6 +2940,7 @@ async fn a_page_from_another_origin_cannot_start_a_round() {
 
 mod sync {
     use super::*;
+    use pa_application::port::outbound::{ExtensionStore, TOKEN_KEY};
     use pa_domain::tasks::{RemoteProject, RemoteTask, TaskChanges};
 
     fn everything() -> TaskChanges {
@@ -3023,6 +3024,10 @@ mod sync {
             })
             .collect();
         assert_eq!(shown, [("acme", "Acme", true), ("bolt", "Bolt Tasks", true)]);
+
+        api.fakes.store.set("ghost", TOKEN_KEY, "t").unwrap();
+        let (_, with_ghost) = api.call("GET", "/sync", None).await;
+        assert!(with_ghost.as_array().unwrap().iter().any(|v| v["id"] == "ghost"));
 
         let (status, connected) = api.call("POST", "/sync/bolt/connect", None).await;
         assert_eq!(
