@@ -527,3 +527,117 @@ async fn a_merge_of_a_conflict_copy_is_asked_with_its_diff_and_changes_and_trash
     assert_eq!(disclosures.as_array().unwrap().len(), 1);
     assert_eq!(disclosures[0]["destination"], ".trash/2026-11-20.sync-conflict-20261121-080000-ABCDEFG.md");
 }
+
+struct GoogleAt(String);
+
+impl Environment for GoogleAt {
+    fn var(&self, name: &str) -> Option<String> {
+        ["GMAIL_API_BASE_URL", "GMAIL_OAUTH_BASE_URL"].contains(&name).then(|| self.0.clone())
+    }
+}
+
+/// Google's token endpoint, which takes only the refresh token of the second sign-in, and an empty inbox.
+async fn fake_google() -> MockServer {
+    let google = MockServer::start().await;
+    let sign_ins = std::sync::atomic::AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(move |request: &wiremock::Request| {
+            let form = String::from_utf8_lossy(&request.body).to_string();
+            if form.contains("grant_type=authorization_code") {
+                let count = sign_ins.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "refresh_token": format!("refresh-token-{count}") }))
+            } else if form.contains("refresh_token=refresh-token-2") {
+                ResponseTemplate::new(200).set_body_json(json!({ "access_token": "access" }))
+            } else {
+                ResponseTemplate::new(400).set_body_json(json!({ "error": "invalid_grant" }))
+            }
+        })
+        .mount(&google)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/gmail/v1/users/me/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "messages": [] })))
+        .mount(&google)
+        .await;
+    google
+}
+
+/// Presses Connect, gives access as the browser would after Google's page, and waits for the end of the sign-in.
+async fn connect_gmail(app: &pa_app::App) -> Value {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let waiting = call(&app.router, "POST", "/features/gmail/actions/connect", Some(json!({}))).await;
+    assert_eq!(waiting["busy"], true, "{waiting}");
+    let link = waiting["fields"].as_array().unwrap().iter().find(|field| field["kind"] == "LINK").unwrap();
+    let link = link["value"].as_str().unwrap();
+    assert!(link.starts_with("https://accounts.google.com/"));
+    let parameter = |name: &str| {
+        link.split(['?', '&']).find_map(|pair| pair.strip_prefix(&format!("{name}="))).unwrap().to_string()
+    };
+    let port = parameter("redirect_uri").rsplit("%3A").next().unwrap().parse::<u16>().unwrap();
+    let mut browser = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+    let redirect = format!("GET /?code=c&state={} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", parameter("state"));
+    browser.write_all(redirect.as_bytes()).await.unwrap();
+    browser.read_to_string(&mut String::new()).await.unwrap();
+    for _ in 0..200 {
+        let view = call(&app.router, "GET", "/features/gmail", None).await;
+        if view["busy"] == false {
+            return view;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("the sign-in did not end");
+}
+
+/// ADR 0088.
+#[tokio::test]
+async fn the_user_connects_gmail_on_the_features_page_and_connects_again_without_a_restart_when_google_refuses()
+ {
+    let google = fake_google().await;
+    let environment = GoogleAt(google.uri());
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("dev.db");
+    config.notebook.path = String::new();
+    config.connectors.gmail.command = std::env::current_exe()
+        .unwrap()
+        .ancestors()
+        .map(|dir| dir.join("connector-gmail"))
+        .find(|program| program.is_file());
+    assert!(config.connectors.gmail.command.is_some(), "build it first: cargo build --bin connector-gmail");
+    let app = pa_app::compose(&config, &environment).unwrap();
+
+    assert_eq!(call(&app.router, "GET", "/features/gmail", None).await["stage"], "NOT_SET_UP");
+    let secret = |value: Value| Some(json!({ "value": value.to_string() }));
+    let client = json!({ "installed": { "client_id": "the-client", "client_secret": "the-secret" } });
+    let web = secret(json!({ "web": { "client_id": "the-client", "client_secret": "the-secret" } }));
+    let refused = call(&app.router, "PUT", "/features/gmail/secrets/client", web).await;
+    assert!(refused["description"].as_str().unwrap().contains("Desktop app"));
+    call(&app.router, "PUT", "/features/gmail/secrets/client", secret(client.clone())).await;
+    let connected = connect_gmail(&app).await;
+    assert_eq!((&connected["stage"], &connected["problem"]), (&json!("READY"), &Value::Null));
+    for value in ["the-client", "the-secret", "refresh-token-1"] {
+        assert!(!connected.to_string().contains(value), "the page holds a credential");
+    }
+    let on = Some(json!({ "on": true, "confirmed": true }));
+    assert_eq!(call(&app.router, "POST", "/features/gmail/switch", on).await["waitsForRestart"], true);
+    drop(app);
+
+    let app = pa_app::compose(&config, &environment).unwrap();
+    call(&app.router, "GET", "/mail", None).await;
+    let refused = call(&app.router, "GET", "/features/gmail", None).await;
+    assert!(refused["problem"].as_str().unwrap().contains("no longer accepts"), "{refused}");
+    let in_use = call(&app.router, "PUT", "/features/gmail/secrets/client", secret(client)).await;
+    assert_eq!(in_use["code"], "client-in-use");
+
+    assert_eq!(connect_gmail(&app).await["problem"], Value::Null);
+    let mail = call(&app.router, "GET", "/mail", None).await;
+    assert_eq!(mail["messages"], json!([]), "{mail}");
+
+    let forgotten = call(&app.router, "POST", "/features/gmail/actions/forget", Some(json!({}))).await;
+    assert_eq!((&forgotten["stage"], &forgotten["on"]), (&json!("NOT_SET_UP"), &json!(false)));
+    let after = call(&app.router, "GET", "/mail", None).await;
+    assert!(after["messages"].is_null(), "the running Connector has no credentials left: {after}");
+}

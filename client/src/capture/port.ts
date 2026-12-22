@@ -838,7 +838,8 @@ export type FeatureFieldKind =
   | "PATH"
   | "SECRET"
   | "FIXED"
-  | "PROSE";
+  | "PROSE"
+  | "LINK";
 
 export interface FeatureFieldOption {
   value: string;

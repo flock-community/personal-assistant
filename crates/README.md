@@ -32,7 +32,8 @@ Configuration is `config.toml` in the working directory (the repository root und
 `PA_HOST`, `PA_PORT`, `PA_DB_PATH`, `PA_ENGINE` (`llama-cpp` or `omlx`), `PA_MODEL_URL`, `PA_EMBEDDING_URL`,
 `PA_MODEL`, `PA_EMBEDDING_MODEL` (the model names oMLX needs), `NOTEBOOK_PATH`, `PA_GMAIL_ENABLED`, `PA_VAULT_PATH`. Secrets come from
 the environment only, never from a file: `LLAMA_API_KEY` or `OMLX_API_KEY`, `CALENDAR_ICS_URL` (the calendar's secret
-address), and `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` for the Gmail Connector. `RUST_LOG` sets
+address), and `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` for the Gmail Connector, which the user can
+also enter on the Features page. `RUST_LOG` sets
 the log filter; log lines carry ids, counts and timings only.
 
 - **Notebook** (ADR 0025): set `notebook.path` (or `NOTEBOOK_PATH`, `~` expanded) to a folder such as an Obsidian
@@ -50,7 +51,8 @@ the log filter; log lines carry ids, counts and timings only.
   `calendar.days` days lead the first current Message, between `<calendar>` markers.
 - **Gmail** (ADR 0021, 0022): off by default. The Connector is the `connector-gmail` binary of this workspace
   (`crates/connector-gmail`); `make build` (or `cargo build --bin connector-gmail`) puts it next to `personal-assistant`, where the
-  backend looks for it unless `connectors.gmail.command` names another program. To set it up:
+  backend looks for it unless `connectors.gmail.command` names another program. To set it up, open Features > Gmail in
+  the client (ADR 0088). Or, with the credentials in the environment, which win over the stored ones:
 
   ```sh
   # 1. In Google Cloud, create an OAuth client of type "Desktop app" for the Gmail API and put its

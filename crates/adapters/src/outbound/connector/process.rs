@@ -29,7 +29,7 @@ pub struct ToolResult {
 /// reaches it by inheritance. Logs name the outcome and the duration, never arguments or content.
 pub struct ConnectorProcess {
     command: Vec<String>,
-    environment: HashMap<String, String>,
+    environment: std::sync::Mutex<HashMap<String, String>>,
     call_timeout: Duration,
     running: Mutex<Option<Running>>,
 }
@@ -40,7 +40,12 @@ fn failed(text: &str) -> ConnectorError {
 
 impl ConnectorProcess {
     pub fn new(command: Vec<String>, environment: HashMap<String, String>, call_timeout: Duration) -> Self {
-        Self { command, environment, call_timeout, running: Mutex::new(None) }
+        Self {
+            command,
+            environment: std::sync::Mutex::new(environment),
+            call_timeout,
+            running: Mutex::new(None),
+        }
     }
 
     /// Calls the tool with the JSON object `arguments`.
@@ -87,6 +92,15 @@ impl ConnectorProcess {
         }
     }
 
+    /// Stops the process; the next call starts it with `environment`.
+    pub async fn restart_with(&self, environment: HashMap<String, String>) {
+        let mut running = self.running.lock().await;
+        *self.environment.lock().expect("the lock is not poisoned") = environment;
+        if let Some(mut current) = running.take() {
+            let _ = current.child.kill().await;
+        }
+    }
+
     /// Stops the process.
     pub async fn stop(&self) {
         if let Some(mut current) = self.running.lock().await.take() {
@@ -97,16 +111,8 @@ impl ConnectorProcess {
     async fn start(&self) -> Result<Running, ConnectorError> {
         let (program, args) =
             self.command.split_first().ok_or_else(|| failed("No Connector command is set"))?;
-        let mut child = Command::new(program)
-            .args(args)
-            .env_clear()
-            .envs(&self.environment)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|_| failed("The Connector process did not start"))?;
+        let environment = self.environment.lock().expect("the lock is not poisoned").clone();
+        let mut child = spawn(program, args, &environment)?;
         let stdin = child.stdin.take().ok_or_else(|| failed("The Connector process has no input"))?;
         let stdout = child.stdout.take().ok_or_else(|| failed("The Connector process has no output"))?;
         let mut running = Running { child, stdin, stdout: BufReader::new(stdout).lines(), next_id: 1 };
@@ -127,6 +133,24 @@ impl ConnectorProcess {
             }
         }
     }
+}
+
+/// Starts a Connector program with only `environment`. It is killed when the handle is dropped.
+pub(super) fn spawn(
+    program: &str,
+    args: &[String],
+    environment: &HashMap<String, String>,
+) -> Result<Child, ConnectorError> {
+    Command::new(program)
+        .args(args)
+        .env_clear()
+        .envs(environment)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| failed("The Connector process did not start"))
 }
 
 async fn send(running: &mut Running, message: &Value) -> Result<(), ConnectorError> {

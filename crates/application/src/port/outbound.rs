@@ -35,6 +35,7 @@ use pa_domain::tasks::{
 use pa_domain::vault::{ConflictedNote, Vault, VaultChoice, VaultNote};
 
 use super::inbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
+use crate::feature::SecretSource;
 use crate::transcription::SpeechModel;
 
 /// A store failed. The text names the operation and the cause, never stored Personal Data.
@@ -978,6 +979,37 @@ pub trait Connector: Send + Sync {
     async fn act(&self, _tool: &str, _arguments: &str) -> Option<Result<Acted, ConnectorError>> {
         None
     }
+}
+
+/// How far the user's sign-in to a Connector is (ADR 0088). It holds no credential.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignInState {
+    /// Where the OAuth client comes from; None when it is not entered.
+    pub client: Option<SecretSource>,
+    /// Where the token the sign-in gives comes from; None before the first one.
+    pub token: Option<SecretSource>,
+    /// The page of the service the user opens to give access, while a sign-in waits for them.
+    pub waiting: Option<String>,
+    /// Why the last sign-in gave no token.
+    pub problem: Option<String>,
+    /// The service no longer takes the token: the user must sign in again.
+    pub refused: bool,
+}
+
+/// The user's sign-in to a Connector, started from the Features page (ADR 0088).
+#[async_trait]
+pub trait ConnectorSignIn: Send + Sync {
+    fn state(&self) -> Result<SignInState, StoreError>;
+
+    /// Keeps the OAuth client of the file the service gave the user, and forgets the token of the one before. The inner
+    /// error says why the file cannot be used, never what is in it.
+    async fn set_client(&self, file: &str) -> Result<Result<(), String>, StoreError>;
+
+    /// Starts a sign-in in the place of one that still waits. It goes on in the background; `state` tells how it ends.
+    async fn start(&self) -> Result<(), ConnectorError>;
+
+    /// Removes the stored client and token, and stops the Connector from using them.
+    async fn forget(&self) -> Result<(), StoreError>;
 }
 
 /// What an Outward Act answered, and where it put a note: the path of a written note, or the path in `.trash/`.

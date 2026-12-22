@@ -20,6 +20,8 @@ pub enum Failure {
     Gmail(u16),
     Unreachable,
     Unusable,
+    /// Google no longer takes the refresh token: the user must connect again (ADR 0088).
+    SignInRefused,
 }
 
 impl fmt::Display for Failure {
@@ -31,6 +33,7 @@ impl fmt::Display for Failure {
             Failure::Unusable => {
                 f.write_str("Gmail or the token endpoint sent something this connector could not use")
             }
+            Failure::SignInRefused => f.write_str("Google refused the refresh token"),
         }
     }
 }

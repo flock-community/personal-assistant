@@ -7,6 +7,7 @@ use anyhow::{Context as _, bail};
 use pa_adapters::outbound::model::{Engine, ModelServer};
 use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
+use pa_application::port::outbound::ExtensionStorage;
 use pa_application::settings::{
     ApprovalSettings, AttachmentSettings, ContextParts, MailAssistSettings, MailInboxRunSettings,
     RecallSettings, RoundSettings, Settings, check_hours,
@@ -397,6 +398,24 @@ pub trait Environment {
     fn var(&self, name: &str) -> Option<String>;
 }
 
+/// `environment`, with the Gmail credentials the user stored on the Features page where it holds none (ADR 0088).
+pub struct WithStoredGmail<'a> {
+    pub environment: &'a dyn Environment,
+    pub storage: &'a ExtensionStorage,
+}
+
+impl Environment for WithStoredGmail<'_> {
+    fn var(&self, name: &str) -> Option<String> {
+        self.environment.var(name).or_else(|| {
+            let stored = GMAIL_CREDENTIALS.contains(&name).then(|| self.storage.get(name));
+            stored?.unwrap_or_else(|e| {
+                tracing::warn!(error = %e, name, "a stored Gmail credential could not be read");
+                None
+            })
+        })
+    }
+}
+
 pub struct ProcessEnvironment;
 
 impl Environment for ProcessEnvironment {
@@ -564,13 +583,22 @@ impl Config {
         if !blank.is_empty() {
             bail!("connectors.gmail.enabled is true, but {} is not set", blank.join(", "));
         }
+        Ok(Some(self.gmail_sign_in_environment(environment)))
+    }
+
+    /// What the sign-in to Gmail runs with (ADR 0088): the credentials and base URLs of the environment, and a minimal
+    /// PATH.
+    pub fn gmail_sign_in_environment(
+        &self,
+        environment: &dyn Environment,
+    ) -> std::collections::HashMap<String, String> {
         let mut variables: std::collections::HashMap<String, String> = GMAIL_CREDENTIALS
             .into_iter()
             .chain(GMAIL_URLS)
             .filter_map(|name| environment.var(name).map(|value| (name.to_string(), value)))
             .collect();
         variables.insert("PATH".into(), "/usr/bin:/bin".into());
-        Ok(Some(variables))
+        variables
     }
 
     /// The SearXNG address of the web search Connector when it is enabled.

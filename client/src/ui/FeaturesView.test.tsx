@@ -283,6 +283,18 @@ describe("the Features page", () => {
     expect(html).toContain("Confirm what Acme Tasks reaches");
   });
 
+  it("never edits or saves a link", () => {
+    const link: FeatureField = {
+      key: "consent",
+      label: "Give access",
+      kind: "LINK",
+      value: "https://accounts.example/auth",
+      values: [],
+      options: [],
+    };
+    expect(inputs([link], { consent: "https://evil.example" })).toEqual([]);
+  });
+
   it("says a Feature waits for the one it requires", () => {
     const html = renderToStaticMarkup(
       <FeaturesView

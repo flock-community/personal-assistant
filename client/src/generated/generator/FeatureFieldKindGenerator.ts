@@ -4,6 +4,6 @@ import type {FeatureFieldKind} from '../model/FeatureFieldKind';
 
 export namespace FeatureFieldKindGenerator {
   export function generate(generator: Wirespec.Generator, path: string[]): FeatureFieldKind {
-    return generator.generate([...path, ...['value']], { kind: 'enum', values: ['SWITCH', 'NUMBER', 'CHOICE', 'MULTI', 'TEXT', 'LONG_TEXT', 'PATH', 'SECRET', 'FIXED', 'PROSE'], annotations: [] as Record<string, any>[], type: "FeatureFieldKind" });
+    return generator.generate([...path, ...['value']], { kind: 'enum', values: ['SWITCH', 'NUMBER', 'CHOICE', 'MULTI', 'TEXT', 'LONG_TEXT', 'PATH', 'SECRET', 'FIXED', 'PROSE', 'LINK'], annotations: [] as Record<string, any>[], type: "FeatureFieldKind" });
   }
 }

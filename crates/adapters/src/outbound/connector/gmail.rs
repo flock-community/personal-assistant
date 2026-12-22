@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -10,17 +12,32 @@ use super::ConnectorProcess;
 const LOOKUP: [ApprovalChoice; 3] = [ApprovalChoice::Once, ApprovalChoice::Session, ApprovalChoice::Always];
 const OUTWARD_ACT: [ApprovalChoice; 2] = [ApprovalChoice::Once, ApprovalChoice::Session];
 
+/// The Connector's error text when Google no longer takes the refresh token. No request reached Gmail.
+const SIGN_IN_REFUSED: &str = "Google refused the refresh token";
+
 /// Gmail (ADR 0022). The tool list is fixed here and not read from the process: the process cannot offer the model a
 /// tool this adapter does not name. Three tools are Lookups. Applying and removing labels, archive and its undo, and
 /// the label "Assistant" are the Outward Acts, and the model is never offered Always for them (ADR 0020, ADR 0066,
 /// ADR 0075).
 pub struct GmailConnector {
     process: ConnectorProcess,
+    /// Google refused the refresh token at the last call that reached it (ADR 0088).
+    sign_in_refused: AtomicBool,
 }
 
 impl GmailConnector {
     pub fn new(process: ConnectorProcess) -> Self {
-        Self { process }
+        Self { process, sign_in_refused: AtomicBool::new(false) }
+    }
+
+    /// Goes on with other credentials, from the next call on.
+    pub(super) async fn restart_with(&self, environment: HashMap<String, String>) {
+        self.process.restart_with(environment).await;
+        self.sign_in_refused.store(false, Ordering::Relaxed);
+    }
+
+    pub(super) fn sign_in_refused(&self) -> bool {
+        self.sign_in_refused.load(Ordering::Relaxed)
     }
 
     pub async fn stop(&self) {
@@ -140,6 +157,7 @@ impl Connector for GmailConnector {
             "connector call"
         );
         let result = result?;
+        self.sign_in_refused.store(result.is_error && result.text == SIGN_IN_REFUSED, Ordering::Relaxed);
         if result.is_error {
             let text =
                 if refused(&result.text) { CONNECTOR_REFUSED } else { "The Connector reported an error" };
@@ -155,7 +173,8 @@ fn refused(text: &str) -> bool {
     match text.strip_prefix("Gmail answered HTTP ") {
         Some(status) => status.starts_with('4'),
         None => {
-            text == "message_id is not a Gmail message id"
+            text == SIGN_IN_REFUSED
+                || text == "message_id is not a Gmail message id"
                 || text == "the mail is in Trash, Spam or Drafts, not archived"
                 || text == "the mail is not in Spam"
                 || (text.starts_with("Tool ") && text.ends_with(" not found"))

@@ -219,6 +219,7 @@ fn field(field: &Field) -> wire::feature_field::FeatureField {
         ),
         FieldKind::Fixed => (FeatureFieldKind::FIXED, None, None, None, None),
         FieldKind::Prose => (FeatureFieldKind::PROSE, None, None, None, None),
+        FieldKind::Link => (FeatureFieldKind::LINK, None, None, None, None),
     };
     // A secret's value never leaves the backend, whatever a Feature put in its field.
     let value = if matches!(field.kind, FieldKind::Secret(_)) { None } else { field.value.clone() };
