@@ -23,7 +23,7 @@ const MAX_DEPTH: usize = 32;
 
 /// How much of one mail is read. Its text comes before its attachments in nearly every mail.
 /// shortcut: text after 2 MB of attachments is not found. Upgrade by reading BODYSTRUCTURE and fetching the text part.
-const MESSAGE_BYTES: usize = 2 * 1024 * 1024;
+pub const MESSAGE_BYTES: usize = 2 * 1024 * 1024;
 /// How much of each hit of a search is read, for its headers and its snippet.
 const SUMMARY_BYTES: usize = 32 * 1024;
 

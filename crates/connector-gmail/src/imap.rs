@@ -38,9 +38,11 @@ const INBOX_FOLDER: &str = "INBOX";
 static MESSAGE_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^[0-9a-f]{1,16}$").expect("a valid pattern"));
 
-/// A search that names Spam or Trash, which All Mail does not hold.
+/// A search in Spam or Trash, which All Mail does not hold. The whole value must be the word: `label:"Trash day"` is a
+/// label of the user.
 static ELSEWHERE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)(?:^|[\s({])(?:in|is|label):"?(spam|trash)\b"#).expect("a valid pattern")
+    Regex::new(r#"(?i)(?:^|[\s({])(?:in|is|label):(?:"(spam|trash)"|(spam|trash)(?:[\s)}]|$))"#)
+        .expect("a valid pattern")
 });
 
 /// The folders that hold every mail, each mail in one of them.
@@ -194,10 +196,7 @@ impl Session {
 
     async fn labels_of(&mut self, uid: u32) -> Result<Vec<String>, Failure> {
         let lines = self.run(Command::Labels(uid)).await?;
-        fetched(&lines)
-            .find(|mail| mail.uid() == Some(uid))
-            .map(|mail| mail.labels())
-            .ok_or(Failure::Gmail(404))
+        Ok(answered(&lines, uid, LABELS)?.labels())
     }
 
     async fn store_labels(&mut self, uid: u32, add: bool, labels: &[String]) -> Result<(), Failure> {
@@ -237,6 +236,16 @@ fn fetched(lines: &[Vec<Value>]) -> impl Iterator<Item = Fetched<'_>> {
         .filter_map(|line| Some(Fetched(line.get(2)?.list())))
 }
 
+const LABELS: &str = "X-GM-LABELS";
+const BODY: &str = "BODY[";
+
+/// The line about the mail that holds `item`. The server may also send a line of its own, such as one about a flag that
+/// just changed.
+fn answered<'a>(lines: &'a [Vec<Value>], uid: u32, item: &str) -> Result<Fetched<'a>, Failure> {
+    let mut mails = fetched(lines);
+    mails.find(|mail| mail.uid() == Some(uid) && mail.get(item).is_some()).ok_or(Failure::Gmail(404))
+}
+
 impl<'a> Fetched<'a> {
     fn get(&self, name: &str) -> Option<&'a Value> {
         self.0
@@ -257,12 +266,12 @@ impl<'a> Fetched<'a> {
     }
 
     fn labels(&self) -> Vec<String> {
-        let labels = self.get("X-GM-LABELS").map(Value::list).unwrap_or_default();
+        let labels = self.get(LABELS).map(Value::list).unwrap_or_default();
         labels.iter().filter_map(Value::text).map(str::to_string).collect()
     }
 
     fn mail(&self) -> RawMessage {
-        RawMessage::read(self.get("BODY[").and_then(Value::bytes).unwrap_or_default())
+        RawMessage::read(self.get(BODY).and_then(Value::bytes).unwrap_or_default())
     }
 }
 
@@ -296,7 +305,7 @@ impl Mailbox for ImapMailbox {
         };
         let place = match ELSEWHERE.captures(query) {
             None => Place::AllMail,
-            Some(named) if named[1].eq_ignore_ascii_case("trash") => Place::Bin,
+            Some(named) if named[0].to_ascii_lowercase().contains("trash") => Place::Bin,
             Some(_) => Place::Junk,
         };
         let query: String = query.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
@@ -337,7 +346,7 @@ impl Mailbox for ImapMailbox {
         self.with_session(async |session| {
             let (place, uid) = session.find(id, false).await?;
             let lines = session.run(Command::Message(uid)).await?;
-            let found = fetched(&lines).find(|mail| mail.uid() == Some(uid)).ok_or(Failure::Gmail(404))?;
+            let found = answered(&lines, uid, BODY)?;
             let (mail, labels) = (found.mail(), found.labels());
             let body = mail.body();
             let kept = take(&body, MAX_BODY_CHARS);
@@ -351,7 +360,7 @@ impl Mailbox for ImapMailbox {
                 date: mail.text("Date"),
                 authentication_results: mail.raw_values("Authentication-Results"),
                 unsubscribe_link: mail.unsubscribe_link(),
-                truncated: kept.len() < body.len(),
+                truncated: kept.len() < body.len() || mail.misses_text(),
                 body: kept.to_string(),
                 in_inbox,
                 archived: place == Place::AllMail && !in_inbox && !has(&labels, &DRAFT_LABELS),
@@ -528,7 +537,15 @@ mod tests {
         for query in ["in:spam", "x label:Spam", "(in:\"trash\" y)", "IS:Spam"] {
             assert!(ELSEWHERE.is_match(query), "{query}");
         }
-        for query in ["-in:spam", "in:spammers", "spam", "subject:in:spam"] {
+        for query in [
+            "-in:spam",
+            "in:spammers",
+            "spam",
+            "subject:in:spam",
+            "label:\"Spam filter\"",
+            "label:trash-day",
+            "label:spam/old",
+        ] {
             assert!(!ELSEWHERE.is_match(query), "{query}");
         }
     }

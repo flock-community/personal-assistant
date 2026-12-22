@@ -199,6 +199,8 @@ fn answer(state: &mut State, open: &mut String, command: &str) -> String {
         ("UID", "FETCH") => {
             let uids: Vec<u32> = words[2].split(',').map(|uid| uid.parse().unwrap()).collect();
             for mail in state.mails.iter().filter(|m| m.folder == open && uids.contains(&m.uid)) {
+                // Gmail may tell of a change of flags in between.
+                data.push_str(&format!("* {} FETCH (UID {} FLAGS (\\Flagged))\r\n", mail.uid, mail.uid));
                 let labels: Vec<String> =
                     mail.labels.iter().map(|l| format!("\"{}\"", l.replace('\\', "\\\\"))).collect();
                 data.push_str(&format!(

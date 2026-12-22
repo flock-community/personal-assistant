@@ -246,6 +246,8 @@ impl ConnectorSignIn for GmailSignIn {
             ));
         };
         let mut attempt = self.attempt.lock().await;
+        // Before the address is read: a Google sign-in that ends now would remove it.
+        self.end(&mut attempt).await;
         let Some(address) = self.storage.get(ADDRESS)? else {
             return Ok(Err("enter your Gmail address first".into()));
         };
@@ -256,7 +258,6 @@ impl ConnectorSignIn for GmailSignIn {
         if let Err(why) = self.try_login(&self.environment_with(&tried)).await {
             return Ok(Err(why));
         }
-        self.end(&mut attempt).await;
         for name in [CLIENT_ID, CLIENT_SECRET, REFRESH_TOKEN] {
             self.storage.remove(name)?;
         }
