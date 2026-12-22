@@ -152,8 +152,18 @@ impl Default for CalendarConfig {
 
 /// The credentials of the Gmail Connector, passed to its process and nothing else.
 pub const GMAIL_CREDENTIALS: [&str; 3] = ["GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN"];
+/// The other way in (ADR 0089). They come from the storage of the Feature only, never from the environment.
+pub const GMAIL_APP_PASSWORD: [&str; 2] = ["GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"];
 /// For tests and the demo: unset, the Connector talks to Google.
-pub const GMAIL_URLS: [&str; 2] = ["GMAIL_API_BASE_URL", "GMAIL_OAUTH_BASE_URL"];
+pub const GMAIL_URLS: [&str; 3] = ["GMAIL_API_BASE_URL", "GMAIL_OAUTH_BASE_URL", "GMAIL_IMAP_URL"];
+
+/// The credentials Gmail lacks to run. None with an app password.
+pub fn missing_gmail_credentials(environment: &dyn Environment) -> Vec<&'static str> {
+    if GMAIL_APP_PASSWORD.iter().all(|name| environment.var(name).is_some()) {
+        return Vec::new();
+    }
+    GMAIL_CREDENTIALS.into_iter().filter(|name| environment.var(name).is_none()).collect()
+}
 
 /// The backend has no authentication, so it listens on loopback only by default. The phone reaches it through a
 /// proxy on this machine (threat model: a network attacker).
@@ -406,7 +416,7 @@ pub struct WithGmail<'a> {
 
 impl Environment for WithGmail<'_> {
     fn var(&self, name: &str) -> Option<String> {
-        if GMAIL_CREDENTIALS.contains(&name) {
+        if GMAIL_CREDENTIALS.contains(&name) || GMAIL_APP_PASSWORD.contains(&name) {
             return self.credentials.get(name).cloned();
         }
         self.environment.var(name)
@@ -575,8 +585,7 @@ impl Config {
                 program.display()
             );
         }
-        let blank: Vec<&str> =
-            GMAIL_CREDENTIALS.into_iter().filter(|name| environment.var(name).is_none()).collect();
+        let blank = missing_gmail_credentials(environment);
         if !blank.is_empty() {
             bail!("connectors.gmail.enabled is true, but {} is not set", blank.join(", "));
         }
@@ -591,6 +600,7 @@ impl Config {
     ) -> std::collections::HashMap<String, String> {
         let mut variables: std::collections::HashMap<String, String> = GMAIL_CREDENTIALS
             .into_iter()
+            .chain(GMAIL_APP_PASSWORD)
             .chain(GMAIL_URLS)
             .filter_map(|name| environment.var(name).map(|value| (name.to_string(), value)))
             .collect();
@@ -803,6 +813,11 @@ impl Config {
                 set: demo || set(name),
             }
         }));
+        secrets.push(SecretStatus {
+            name: "Gmail app password".into(),
+            source: if demo { demo_source("mail.json") } else { "the Features page".into() },
+            set: demo || set(GMAIL_APP_PASSWORD[1]),
+        });
         let (source, encrypted) = match self.database.encryption {
             Encryption::Off => ("none: database.encryption is off", false),
             Encryption::KeyFile => ("the file PA_DB_KEY_FILE (database.key_file) names", true),

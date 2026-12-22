@@ -1,6 +1,7 @@
 # The user connects Gmail on the Features page and the backend stores the credentials
 
 Amends ADR 0022, ADR 0051 and ADR 0069.
+Amended by ADR 0089: an app password over IMAP is a second way to connect.
 
 ## Context
 
@@ -48,7 +49,7 @@ A field of a Feature can be a link: an https address the client opens.
 - **Our own verified Google client.** Rejected. More than 100 users need Google's review and a paid security assessment
   each year.
 - **A hosted service that holds the sign-in.** Rejected. Mail and tokens pass through a third party.
-- **IMAP with an app password.** Not part of this decision. ADR 0022 rejects it, because the password cannot be limited.
+- **IMAP with an app password.** Not part of this decision; see ADR 0089.
 - **The backend runs the consent flow itself.** Rejected. The backend would reach Google's token endpoint, and the
   Egress Allowlist (ADR 0031) would need it.
 - **Start and stop Gmail live with its switch.** Rejected for now. The services take their Connectors at start. The first

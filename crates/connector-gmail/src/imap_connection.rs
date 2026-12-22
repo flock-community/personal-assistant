@@ -1,0 +1,425 @@
+//! The one connection the app password way opens (ADR 0089): IMAP to `imap.gmail.com` over TLS with the certificate
+//! checked, or a fake server on this machine in tests. [`Command`] is every command it can send. No command deletes,
+//! purges, stores a mail or sends one. A move goes to the folder it is given, and `imap.rs` gives only Spam and the
+//! inbox.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use rustls::ClientConfig;
+use rustls_platform_verifier::BuilderVerifierExt as _;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
+
+use crate::Failure;
+use crate::config::{IMAP_HOST, IMAP_PORT, ImapConfig};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// The most the server may answer to one command. The largest answers are one mail and the hits of a wide search.
+const MAX_ANSWER_BYTES: usize = 32 * 1024 * 1024;
+const MAX_DEPTH: usize = 32;
+
+/// How much of one mail is read. Its text comes before its attachments in nearly every mail.
+/// shortcut: text after 2 MB of attachments is not found. Upgrade by reading BODYSTRUCTURE and fetching the text part.
+const MESSAGE_BYTES: usize = 2 * 1024 * 1024;
+/// How much of each hit of a search is read, for its headers and its snippet.
+const SUMMARY_BYTES: usize = 32 * 1024;
+
+#[derive(Clone, Copy)]
+pub enum Flag {
+    Flagged,
+    Seen,
+}
+
+/// Every command the Connector can send after its login. Folder and label names are the wire names of the server.
+pub enum Command<'a> {
+    Noop,
+    List,
+    Open {
+        folder: &'a str,
+        write: bool,
+    },
+    /// The UIDs in the open folder that match a Gmail search.
+    Search(&'a str),
+    /// The UID in the open folder of the mail with this Gmail id.
+    Find(u64),
+    Summaries(&'a [u32]),
+    Message(u32),
+    Labels(u32),
+    StoreLabels {
+        uid: u32,
+        add: bool,
+        labels: &'a [String],
+    },
+    StoreFlag {
+        uid: u32,
+        add: bool,
+        flag: Flag,
+    },
+    MoveTo {
+        uid: u32,
+        folder: &'a str,
+    },
+    CreateLabel(&'a str),
+}
+
+impl Command<'_> {
+    /// The command line without its tag, and the literal that ends it. The search is the one free text: it goes as a
+    /// literal, whose length is announced, so nothing in it is read as a command.
+    fn line(&self) -> Result<(String, Option<&[u8]>), Failure> {
+        let sign = |add: &bool| if *add { '+' } else { '-' };
+        Ok((
+            match self {
+                Self::Noop => "NOOP".into(),
+                Self::List => r#"LIST "" "*""#.into(),
+                Self::Open { folder, write: true } => format!("SELECT {}", quoted(folder)?),
+                Self::Open { folder, write: false } => format!("EXAMINE {}", quoted(folder)?),
+                Self::Search(query) => {
+                    return Ok(("UID SEARCH CHARSET UTF-8 X-GM-RAW".into(), Some(query.as_bytes())));
+                }
+                Self::Find(id) => format!("UID SEARCH X-GM-MSGID {id}"),
+                Self::Summaries(uids) => {
+                    let uids: Vec<String> = uids.iter().map(u32::to_string).collect();
+                    format!(
+                        "UID FETCH {} (UID X-GM-MSGID X-GM-THRID BODY.PEEK[]<0.{SUMMARY_BYTES}>)",
+                        uids.join(",")
+                    )
+                }
+                Self::Message(uid) => {
+                    format!("UID FETCH {uid} (UID X-GM-THRID X-GM-LABELS BODY.PEEK[]<0.{MESSAGE_BYTES}>)")
+                }
+                Self::Labels(uid) => format!("UID FETCH {uid} (UID X-GM-LABELS)"),
+                Self::StoreLabels { uid, add, labels } => {
+                    let labels = labels.iter().map(|l| quoted(l)).collect::<Result<Vec<_>, _>>()?;
+                    format!("UID STORE {uid} {}X-GM-LABELS.SILENT ({})", sign(add), labels.join(" "))
+                }
+                Self::StoreFlag { uid, add, flag } => {
+                    let flag = match flag {
+                        Flag::Flagged => r"\Flagged",
+                        Flag::Seen => r"\Seen",
+                    };
+                    format!("UID STORE {uid} {}FLAGS.SILENT ({flag})", sign(add))
+                }
+                Self::MoveTo { uid, folder } => format!("UID MOVE {uid} {}", quoted(folder)?),
+                Self::CreateLabel(name) => format!("CREATE {}", quoted(name)?),
+            },
+            None,
+        ))
+    }
+}
+
+/// A quoted string. A wire name holds printable ASCII only; anything else, such as a line break, is refused.
+fn quoted(name: &str) -> Result<String, Failure> {
+    if name.is_empty() || !name.chars().all(|c| matches!(c, ' '..='~')) {
+        return Err(Failure::Unusable);
+    }
+    Ok(format!("\"{}\"", name.replace('\\', r"\\").replace('"', "\\\"")))
+}
+
+/// A part of an answer: an atom, string or literal, or a list.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Text(Vec<u8>),
+    List(Vec<Value>),
+}
+
+impl Value {
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(bytes) => std::str::from_utf8(bytes).ok(),
+            Self::List(_) => None,
+        }
+    }
+
+    pub fn bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Text(bytes) => Some(bytes),
+            Self::List(_) => None,
+        }
+    }
+
+    pub fn list(&self) -> &[Value] {
+        match self {
+            Self::List(items) => items,
+            Self::Text(_) => &[],
+        }
+    }
+}
+
+/// What the server answered: the data lines, and the reason when it said no.
+pub struct Answer {
+    pub lines: Vec<Vec<Value>>,
+    pub refused: Option<String>,
+}
+
+trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
+
+pub struct Connection {
+    stream: BufReader<Box<dyn Stream>>,
+    commands: u32,
+}
+
+/// One line of the server, with its literals apart: a literal is never read as syntax.
+type Line = Vec<Piece>;
+
+enum Piece {
+    Plain(Vec<u8>),
+    Literal(Vec<u8>),
+}
+
+impl Connection {
+    /// Connects and logs in.
+    pub async fn open(config: &ImapConfig) -> Result<Self, Failure> {
+        let connect = async {
+            Ok::<Box<dyn Stream>, std::io::Error>(match config.loopback_port {
+                Some(port) => Box::new(TcpStream::connect(("127.0.0.1", port)).await?),
+                None => {
+                    let tcp = TcpStream::connect((IMAP_HOST, IMAP_PORT)).await?;
+                    let name = IMAP_HOST.try_into().map_err(std::io::Error::other)?;
+                    let tls = tls_config().map_err(std::io::Error::other)?;
+                    Box::new(tokio_rustls::TlsConnector::from(Arc::new(tls)).connect(name, tcp).await?)
+                }
+            })
+        };
+        let stream = tokio::time::timeout(CONNECT_TIMEOUT, connect)
+            .await
+            .map_err(|_| Failure::Unreachable)?
+            .map_err(|_| Failure::Unreachable)?;
+        let mut connection = Self { stream: BufReader::new(stream), commands: 0 };
+        if !starts_with(&connection.line(&mut 0).await?, b"* OK") {
+            return Err(Failure::Unreachable);
+        }
+        connection.login(&config.address, &config.password).await?;
+        Ok(connection)
+    }
+
+    /// The address and the password go base64 encoded, so nothing in them is read as a command.
+    async fn login(&mut self, address: &str, password: &str) -> Result<(), Failure> {
+        let identity = STANDARD.encode(format!("\0{address}\0{password}"));
+        let answer = self.exchange(&format!("AUTHENTICATE PLAIN {identity}"), None).await?;
+        match answer.refused {
+            None => Ok(()),
+            // Google has no fixed list. These say "later"; every other refusal is about the account or the password.
+            Some(why)
+                if ["UNAVAILABLE", "LIMIT", "INUSE", "Too many"].iter().any(|later| why.contains(later)) =>
+            {
+                Err(Failure::Unreachable)
+            }
+            Some(_) => Err(Failure::SignInRefused),
+        }
+    }
+
+    pub async fn send(&mut self, command: &Command<'_>) -> Result<Answer, Failure> {
+        let (line, literal) = command.line()?;
+        self.exchange(&line, literal).await
+    }
+
+    async fn exchange(&mut self, line: &str, literal: Option<&[u8]>) -> Result<Answer, Failure> {
+        self.commands += 1;
+        let tag = format!("a{}", self.commands);
+        let first = match literal {
+            Some(literal) => format!("{tag} {line} {{{}}}\r\n", literal.len()),
+            None => format!("{tag} {line}\r\n"),
+        };
+        self.write(first.as_bytes()).await?;
+        let mut literal = literal;
+        let mut size = 0;
+        let mut lines = Vec::new();
+        loop {
+            let line = self.line(&mut size).await?;
+            if starts_with(&line, b"+") {
+                // The server waits for the literal, or, after a refused login, for an empty line.
+                self.write(literal.take().unwrap_or_default()).await?;
+                self.write(b"\r\n").await?;
+            } else if starts_with(&line, b"* BYE") {
+                return Err(Failure::Unreachable);
+            } else if starts_with(&line, b"*") {
+                if let Some(data) = data(line)? {
+                    lines.push(data);
+                }
+            } else {
+                let text: Vec<u8> =
+                    line.into_iter().flat_map(|(Piece::Plain(b) | Piece::Literal(b))| b).collect();
+                let text = String::from_utf8_lossy(&text).to_string();
+                let status = text.strip_prefix(&format!("{tag} ")).ok_or(Failure::Unusable)?;
+                return match status.split_once(' ').unwrap_or((status, "")) {
+                    ("OK", _) => Ok(Answer { lines, refused: None }),
+                    ("NO", why) => Ok(Answer { lines, refused: Some(why.to_string()) }),
+                    _ => Err(Failure::Unusable),
+                };
+            }
+        }
+    }
+
+    async fn write(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        self.stream.write_all(bytes).await.map_err(|_| Failure::Unreachable)?;
+        self.stream.flush().await.map_err(|_| Failure::Unreachable)
+    }
+
+    /// Reads one line with its literals. `size` counts the bytes of the whole answer.
+    async fn line(&mut self, size: &mut usize) -> Result<Line, Failure> {
+        let mut pieces = Vec::new();
+        loop {
+            let mut plain = Vec::new();
+            let left = MAX_ANSWER_BYTES - *size;
+            (&mut self.stream)
+                .take(left as u64)
+                .read_until(b'\n', &mut plain)
+                .await
+                .map_err(|_| Failure::Unreachable)?;
+            *size += plain.len();
+            if !plain.ends_with(b"\n") {
+                return Err(if *size >= MAX_ANSWER_BYTES { Failure::Unusable } else { Failure::Unreachable });
+            }
+            plain.pop();
+            if plain.ends_with(b"\r") {
+                plain.pop();
+            }
+            let Some(length) = announced_literal(&plain) else {
+                pieces.push(Piece::Plain(plain));
+                return Ok(pieces);
+            };
+            if length > MAX_ANSWER_BYTES - *size {
+                return Err(Failure::Unusable);
+            }
+            plain.truncate(plain.iter().rposition(|b| *b == b'{').unwrap_or_default());
+            pieces.push(Piece::Plain(plain));
+            let mut literal = vec![0; length];
+            self.stream.read_exact(&mut literal).await.map_err(|_| Failure::Unreachable)?;
+            *size += length;
+            pieces.push(Piece::Literal(literal));
+        }
+    }
+}
+
+fn tls_config() -> Result<ClientConfig, rustls::Error> {
+    Ok(ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()?
+        .with_platform_verifier()?
+        .with_no_client_auth())
+}
+
+fn starts_with(line: &Line, prefix: &[u8]) -> bool {
+    matches!(line.first(), Some(Piece::Plain(bytes)) if bytes.starts_with(prefix))
+}
+
+/// The length of the literal a line that ends with `{n}` announces.
+fn announced_literal(line: &[u8]) -> Option<usize> {
+    let open = line.iter().rposition(|b| *b == b'{')?;
+    std::str::from_utf8(line[open + 1..].strip_suffix(b"}")?).ok()?.parse().ok()
+}
+
+/// The values of a FETCH, LIST or SEARCH line, without its `*`. None for every other line, which nothing reads.
+fn data(line: Line) -> Result<Option<Vec<Value>>, Failure> {
+    let Some(Piece::Plain(first)) = line.first() else { return Ok(None) };
+    let start = String::from_utf8_lossy(&first[..first.len().min(40)]).to_string();
+    let mut words = start.split(' ').skip(1);
+    let (first, second) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
+    if first != "LIST" && first != "SEARCH" && second != "FETCH" {
+        return Ok(None);
+    }
+    let mut open: Vec<Vec<Value>> = vec![Vec::new()];
+    for piece in line {
+        match piece {
+            Piece::Literal(bytes) => open.last_mut().ok_or(Failure::Unusable)?.push(Value::Text(bytes)),
+            Piece::Plain(bytes) => read_plain(&bytes, &mut open)?,
+        }
+    }
+    let values = open.pop().filter(|_| open.is_empty()).ok_or(Failure::Unusable)?;
+    Ok(Some(values.into_iter().skip(1).collect()))
+}
+
+fn read_plain(bytes: &[u8], open: &mut Vec<Vec<Value>>) -> Result<(), Failure> {
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b' ' => at += 1,
+            b'(' if open.len() < MAX_DEPTH => {
+                open.push(Vec::new());
+                at += 1;
+            }
+            b')' if open.len() > 1 => {
+                let list = open.pop().ok_or(Failure::Unusable)?;
+                open.last_mut().ok_or(Failure::Unusable)?.push(Value::List(list));
+                at += 1;
+            }
+            b'(' | b')' => return Err(Failure::Unusable),
+            b'"' => {
+                let mut text = Vec::new();
+                at += 1;
+                loop {
+                    match bytes.get(at) {
+                        Some(b'"') => break,
+                        Some(b'\\') => {
+                            at += 1;
+                            text.push(*bytes.get(at).ok_or(Failure::Unusable)?);
+                        }
+                        Some(byte) => text.push(*byte),
+                        None => return Err(Failure::Unusable),
+                    }
+                    at += 1;
+                }
+                at += 1;
+                open.last_mut().ok_or(Failure::Unusable)?.push(Value::Text(text));
+            }
+            _ => {
+                let length =
+                    bytes[at..].iter().position(|b| b" ()\"".contains(b)).unwrap_or(bytes.len() - at);
+                open.last_mut().ok_or(Failure::Unusable)?.push(Value::Text(bytes[at..at + length].to_vec()));
+                at += length;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(command: &Command<'_>) -> String {
+        command.line().unwrap().0
+    }
+
+    #[test]
+    fn a_name_cannot_end_its_string_or_its_line_and_a_search_is_a_literal() {
+        let folder = "a\" b\\";
+        assert_eq!(line(&Command::Open { folder, write: false }), r#"EXAMINE "a\" b\\""#);
+        for folder in ["a\r\na2 LOGOUT", "caf\u{e9}", "\0", ""] {
+            assert!(Command::Open { folder, write: true }.line().is_err());
+            assert!(Command::CreateLabel(folder).line().is_err());
+            assert!(Command::MoveTo { uid: 1, folder }.line().is_err());
+            let labels = [folder.to_string()];
+            assert!(Command::StoreLabels { uid: 1, add: true, labels: &labels }.line().is_err());
+        }
+        let search = Command::Search("x\r\na2 LOGOUT");
+        assert_eq!(search.line().unwrap().1, Some(&b"x\r\na2 LOGOUT"[..]));
+        assert!(!line(&search).contains("LOGOUT"));
+    }
+
+    #[test]
+    fn an_answer_is_read_into_values_and_a_literal_is_never_syntax() {
+        let read = |pieces| data(pieces).unwrap().unwrap();
+        let text = |text: &str| Value::Text(text.as_bytes().to_vec());
+        let fetch = read(vec![
+            Piece::Plain(br#"* 7 FETCH (UID 9 X-GM-LABELS (\Inbox "\\Sent" "a \"b\"") BODY[]<0> "#.to_vec()),
+            Piece::Literal(b") * BYE (".to_vec()),
+            Piece::Plain(b")".to_vec()),
+        ]);
+        assert_eq!(fetch[2].list()[1], text("9"));
+        assert_eq!(fetch[2].list()[3], Value::List(vec![text(r"\Inbox"), text(r"\Sent"), text("a \"b\"")]));
+        assert_eq!(fetch[2].list()[5], text(") * BYE ("));
+        assert!(data(vec![Piece::Plain(b"* OK [X (] \"odd".to_vec())]).unwrap().is_none());
+        for broken in ["* LIST (", "* LIST )", "* LIST \"x", &format!("* LIST {}", "(".repeat(100))] {
+            assert!(data(vec![Piece::Plain(broken.as_bytes().to_vec())]).is_err(), "{broken}");
+        }
+    }
+
+    #[test]
+    fn the_tls_configuration_checks_certificates_with_the_platforms_verifier() {
+        assert!(tls_config().is_ok());
+    }
+}

@@ -1,6 +1,6 @@
 //! Gmail as a Feature (ADR 0022, ADR 0069): the read-only mail Connector. Its switch is a Harness Setting that applies
-//! at the next start. The user pastes their Google client and signs in on the page (ADR 0088); credentials in the
-//! environment win.
+//! at the next start. The user pastes their Google client and signs in on the page (ADR 0088), or enters an app password
+//! (ADR 0089); a client in the environment wins.
 
 use std::sync::Arc;
 
@@ -15,11 +15,19 @@ use pa_application::port::outbound::{ConnectorSignIn, SignInState, StoreError};
 pub const ID: &str = "gmail";
 
 const CLIENT: &str = "client";
+const ADDRESS: &str = "address";
+const APP_PASSWORD: &str = "app_password";
 
-/// Without a `sign_in`, as in demo mode, the page only shows whether each credential is set.
+/// The two ways in, each a part of the settings. The user uses one of them.
+const GOOGLE_SIGN_IN: &str = "Google sign-in";
+const WITH_APP_PASSWORD: &str = "App password";
+
+/// Without a `sign_in`, as in demo mode, the page only shows whether each credential is set. `encrypted`: the database
+/// that keeps the credentials is.
 pub fn feature(
     harness: Arc<dyn HarnessSettings>,
     sign_in: Option<Arc<dyn ConnectorSignIn>>,
+    encrypted: bool,
 ) -> Arc<dyn Feature> {
     let description = FeatureDescription {
         id: ID.into(),
@@ -41,6 +49,11 @@ pub fn feature(
                 "Changes",
                 "Labels, archive and spam of a mail, each with your Approval. It cannot send or delete a mail.",
             ),
+            Reach::new(
+                "Access",
+                "Google gives more than the assistant uses. The sign-in also allows sending. An app password allows \
+                 everything, also sending and deleting for good. The assistant has no tool for either.",
+            ),
         ],
         crosses: true,
         applies: Applies::AtRestart,
@@ -54,7 +67,7 @@ pub fn feature(
     };
     let switch = HarnessFeature::new(description, harness, "connectors.gmail.enabled");
     match sign_in {
-        Some(sign_in) => Arc::new(GmailFeature { switch, sign_in }),
+        Some(sign_in) => Arc::new(GmailFeature { switch, sign_in, encrypted }),
         None => Arc::new(
             switch
                 .secret("client_id", "Client id", "Gmail client id")
@@ -67,6 +80,7 @@ pub fn feature(
 struct GmailFeature {
     switch: HarnessFeature,
     sign_in: Arc<dyn ConnectorSignIn>,
+    encrypted: bool,
 }
 
 impl GmailFeature {
@@ -74,31 +88,43 @@ impl GmailFeature {
         self.switch.state(&self.switch.view().await).on
     }
 
-    /// Why the client cannot be replaced or removed now.
-    async fn client_refusal(&self) -> Result<Option<Refusal>, StoreError> {
-        let locked = client_locked(&self.sign_in.state()?, self.on().await);
-        Ok(locked.map(|reason| Refusal::Conflict { code: "client-in-use".into(), reason }))
+    /// Why the credential cannot be replaced, or removed, now.
+    async fn refusal(&self, key: &str, remove: bool) -> Result<Option<Refusal>, StoreError> {
+        let (sign_in, on) = (self.sign_in.state()?, self.on().await);
+        let mut why = locked(key, &sign_in, on);
+        if remove && key == APP_PASSWORD && on && sign_in.app_password {
+            why = Some("Switch Gmail off to remove its app password.".into());
+        }
+        Ok(why.map(|reason| Refusal::Conflict { code: "client-in-use".into(), reason }))
     }
 }
 
-fn client_locked(sign_in: &SignInState, on: bool) -> Option<String> {
-    match sign_in.client {
-        Some(SecretSource::Environment) => Some(
-            "Comes from GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET in the environment of the backend.".into(),
-        ),
-        Some(SecretSource::Stored) if on && sign_in.token.is_some() => {
-            Some("Switch Gmail off to use another client.".into())
-        }
-        _ => None,
+fn connected(sign_in: &SignInState) -> bool {
+    sign_in.token.is_some() || sign_in.app_password
+}
+
+/// Why the credential cannot be entered now. The app password in use can: a new one repairs a refused one.
+fn locked(key: &str, sign_in: &SignInState, on: bool) -> Option<String> {
+    if sign_in.client == Some(SecretSource::Environment) {
+        return Some(
+            "Gmail uses GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET in the environment of the backend. Remove them there to \
+             use this."
+                .into(),
+        );
     }
+    let in_use = on && connected(sign_in) && !(key == APP_PASSWORD && sign_in.app_password);
+    in_use.then(|| "Switch Gmail off to change this.".into())
 }
 
 fn state(mut state: FeatureState, sign_in: &SignInState) -> FeatureState {
-    if sign_in.client.is_none() || sign_in.token.is_none() {
+    if !connected(sign_in) {
         state.stage = Stage::NotSetUp;
-        state.status = Some(match sign_in.client {
-            None => "Needs your Google client. The Overview says how to get one.".into(),
-            Some(_) => "Needs your permission: connect Gmail.".into(),
+        state.status = Some(match (sign_in.client, sign_in.address) {
+            (Some(_), _) => "Needs your permission: connect Gmail.".into(),
+            (None, true) => "Needs the app password for your address.".into(),
+            (None, false) => {
+                "Needs a Google client or an app password. The Overview says how to get one.".into()
+            }
         });
     }
     if sign_in.waiting.is_some() {
@@ -110,6 +136,8 @@ fn state(mut state: FeatureState, sign_in: &SignInState) -> FeatureState {
             "Google no longer accepts the refresh token. It comes from GMAIL_REFRESH_TOKEN in the environment of the \
              backend: remove it there, start the backend again, and connect Gmail here."
                 .into()
+        } else if sign_in.app_password {
+            "Google no longer accepts the app password. Make a new one and enter it under Settings.".into()
         } else {
             "Google no longer accepts the sign-in. Connect Gmail again.".into()
         });
@@ -125,17 +153,38 @@ fn state(mut state: FeatureState, sign_in: &SignInState) -> FeatureState {
     state
 }
 
-fn fields(sign_in: &SignInState, on: bool) -> Vec<Field> {
-    let mut fields = vec![
-        Field::new(CLIENT, "Google client", FieldKind::Secret(sign_in.client))
-            .note("Paste the content of the JSON file Google gives you for a \"Desktop app\" client.")
-            .locked(client_locked(sign_in, on)),
-    ];
+fn fields(sign_in: &SignInState, on: bool, encrypted: bool) -> Vec<Field> {
+    let stored = |set: bool| FieldKind::Secret(set.then_some(SecretSource::Stored));
+    let kept = |note: &str| match encrypted {
+        true => note.to_string(),
+        false => format!("{note} The database is not encrypted, so it is kept there as plain text."),
+    };
+    let field = |key: &str, label: &str, kind: FieldKind, section: &str| {
+        Field::new(key, label, kind).locked(locked(key, sign_in, on)).section(section)
+    };
+    let mut fields =
+        vec![field(CLIENT, "Google client", FieldKind::Secret(sign_in.client), GOOGLE_SIGN_IN).note(kept(
+            "Paste the content of the JSON file Google gives you for a \"Desktop app\" client. It takes the place of an \
+             app password.",
+        ))];
     if let Some(url) = &sign_in.waiting {
-        fields.push(Field::new("consent", "Give access at Google", FieldKind::Link).value(url.clone()).note(
-            "Open it in a browser on the computer that runs the backend. The link works for 5 minutes.",
-        ));
+        fields.push(
+            Field::new("consent", "Give access at Google", FieldKind::Link)
+                .value(url.clone())
+                .note(
+                    "Open it in a browser on the computer that runs the backend. The link works for 5 minutes.",
+                )
+                .section(GOOGLE_SIGN_IN),
+        );
     }
+    fields.push(
+        field(ADDRESS, "Gmail address", stored(sign_in.address), WITH_APP_PASSWORD)
+            .note("Enter it first. A new address needs its own app password."),
+    );
+    fields.push(field(APP_PASSWORD, "App password", stored(sign_in.app_password), WITH_APP_PASSWORD).note(kept(
+        "It is tried with Google before it is kept, and takes the place of a Google client. Whoever has it can read, \
+         send and delete all your mail; it cannot be limited. The assistant has no tool to send or delete.",
+    )));
     fields
 }
 
@@ -147,17 +196,18 @@ fn actions(sign_in: &SignInState) -> Vec<Action> {
             (None, Some(_)) => "Connect again",
             (None, None) => "Connect Gmail",
         };
-        let connect = Action::new("connect", label, ActionPlace::Settings);
+        let connect = Action::new("connect", label, ActionPlace::Settings).section(GOOGLE_SIGN_IN);
         let next_step = sign_in.waiting.is_none() && (sign_in.token.is_none() || sign_in.refused);
         actions.push(if next_step { connect.primary() } else { connect });
     }
-    if [sign_in.client, sign_in.token].contains(&Some(SecretSource::Stored)) {
+    if sign_in.address || [sign_in.client, sign_in.token].contains(&Some(SecretSource::Stored)) {
         actions.push(
             Action::new("forget", "Forget setup", ActionPlace::Remove)
-                .note("Switches it off and removes the Google client and the sign-in from this machine.")
+                .note("Switches it off and removes the credentials from this machine.")
                 .confirm(
-                    "Forget the setup of Gmail? It is switched off, and the Google client and the sign-in are removed \
-                     from this machine. To withdraw the access at Google too, go to myaccount.google.com/permissions.",
+                    "Forget the setup of Gmail? It is switched off, and its credentials are removed from this machine. To \
+                     withdraw the access at Google too, go to myaccount.google.com/permissions, or to \
+                     myaccount.google.com/apppasswords for an app password.",
                 ),
         );
     }
@@ -176,7 +226,7 @@ impl Feature for GmailFeature {
         let on = switch.on;
         Ok(FeatureDetail {
             state: state(switch, &sign_in),
-            fields: fields(&sign_in, on),
+            fields: fields(&sign_in, on, self.encrypted),
             actions: actions(&sign_in),
         })
     }
@@ -190,24 +240,31 @@ impl Feature for GmailFeature {
     }
 
     async fn set_secret(&self, key: &str, value: &str) -> Result<Outcome, StoreError> {
-        if key != CLIENT {
+        if ![CLIENT, ADDRESS, APP_PASSWORD].contains(&key) {
             return Ok(Err(Refusal::UnknownField(key.into())));
         }
-        if let Some(refusal) = self.client_refusal().await? {
+        if let Some(refusal) = self.refusal(key, false).await? {
             return Ok(Err(refusal));
         }
-        let set = self.sign_in.set_client(value).await?;
+        let set = match key {
+            CLIENT => self.sign_in.set_client(value).await?,
+            ADDRESS => self.sign_in.set_address(value).await?,
+            _ => self.sign_in.set_app_password(value).await?,
+        };
         Ok(set.map_err(|reason| Refusal::Invalid { key: key.into(), reason }))
     }
 
     async fn remove_secret(&self, key: &str) -> Result<Outcome, StoreError> {
-        if key != CLIENT {
+        if ![CLIENT, ADDRESS, APP_PASSWORD].contains(&key) {
             return Ok(Err(Refusal::UnknownField(key.into())));
         }
-        if let Some(refusal) = self.client_refusal().await? {
+        if let Some(refusal) = self.refusal(key, true).await? {
             return Ok(Err(refusal));
         }
-        self.sign_in.forget().await?;
+        match key {
+            CLIENT => self.sign_in.forget().await?,
+            _ => self.sign_in.remove_app_password(key == ADDRESS).await?,
+        }
         Ok(Ok(()))
     }
 

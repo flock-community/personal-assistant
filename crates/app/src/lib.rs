@@ -35,7 +35,7 @@ use pa_application::port::outbound::{ExtensionStore, HarnessStore};
 use pa_application::service::{CalendarSync, HarnessStart, Ports, Services, StoredCalendars};
 use topcoat::router::Router;
 
-use config::{Config, Encryption, Environment, GMAIL_CREDENTIALS, WithGmail};
+use config::{Config, Encryption, Environment, WithGmail, missing_gmail_credentials};
 
 pub struct App {
     pub router: Router,
@@ -228,8 +228,7 @@ fn search_path(environment: &dyn Environment) -> Vec<std::path::PathBuf> {
 /// it on, because the user enters them on the Features page (ADR 0088).
 fn startable(config: &Config, environment: &dyn Environment, defaults: &Harness, saved: &Harness) -> Harness {
     let mut running = saved.clone();
-    let no_credentials =
-        !config.demo.enabled && GMAIL_CREDENTIALS.iter().any(|name| environment.var(name).is_none());
+    let no_credentials = !config.demo.enabled && !missing_gmail_credentials(environment).is_empty();
     if saved.connectors.gmail && no_credentials {
         tracing::warn!("Gmail is switched on and not connected, so it stays off");
         running.connectors.gmail = false;

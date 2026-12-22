@@ -52,7 +52,7 @@ the log filter; log lines carry ids, counts and timings only.
 - **Gmail** (ADR 0021, 0022): off by default. The Connector is the `connector-gmail` binary of this workspace
   (`crates/connector-gmail`); `make build` (or `cargo build --bin connector-gmail`) puts it next to `personal-assistant`, where the
   backend looks for it unless `connectors.gmail.command` names another program. To set it up, open Features > Gmail in
-  the client (ADR 0088). Or, with the credentials in the environment, which win over the stored ones:
+  the client: a Google sign-in (ADR 0088) or an app password (ADR 0089). Or, with the credentials in the environment, which win over the stored ones:
 
   ```sh
   # 1. In Google Cloud, create an OAuth client of type "Desktop app" for the Gmail API and put its
@@ -69,7 +69,8 @@ the log filter; log lines carry ids, counts and timings only.
   and a minimal `PATH` in its environment. Enabled without a credential, it stays off (ADR 0088); the start fails when the
   configuration enables it and the program is missing. The Connector serves four tools, `search_messages`, `get_message` (headers, plain-text body, thread id, every `Authentication-Results` header and `unsubscribe_link`, the https link of the `List-Unsubscribe` header or null, ADR 0082; a chat lookup has the link removed before the model or the Session sees it), `list_labels` and `modify_labels`;
   the last applies or removes existing user labels and STARRED, IMPORTANT and UNREAD only, so it cannot archive,
-  delete or send. It reaches only `gmail.googleapis.com` and `oauth2.googleapis.com`, and logs tool names, outcomes
+  delete or send. It reaches only `gmail.googleapis.com` and `oauth2.googleapis.com`, or with an app password only
+  `imap.gmail.com` (`GMAIL_IMAP_URL` names a fake server on 127.0.0.1 for tests), and logs tool names, outcomes
   and durations to stderr, never arguments or mail.
 
 The server has no authentication, so it listens on `127.0.0.1` by default. A state-changing request or a WebSocket
@@ -107,7 +108,7 @@ Dependencies point inward only.
 | `crates/web` (`pa-web`) | The topcoat pages: session list, conversation with the reply streamed over server-sent events, the Approval prompt with the arguments in full, Disclosures under each reply, the Braindump switch, the Notebook, the Audit Export, and settings (model switcher, Always Approvals, every Disclosure). No client build step: one small script and one stylesheet. |
 | `crates/extension-todoist` (`pa-extension-todoist`) | The Todoist Extension (ADR 0046, 0049, 0050): `TodoistExtension` implements `TaskExtension` over the Todoist API, `description()` is what it tells the core about itself, and `TodoistConfig` is its configuration section. It builds its client over `Egress` and holds the only Todoist code in the workspace. |
 | `crates/app` (`pa-app`) | The `personal-assistant` binary: configuration, wiring, start-up work, serving. `src/extensions.rs` lists the task Extensions the backend ships. |
-| `crates/connector-gmail` (`pa-connector-gmail`) | A program of its own, depending on no other crate here: the `connector-gmail` MCP server over stdio (the tool allow-list, the Gmail REST calls, the access token kept in memory, HTML stripping) and the `gmail-consent` binary for the one-time OAuth consent, both in `src/bin/` over the library. `http.rs` is its only module that opens a connection. |
+| `crates/connector-gmail` (`pa-connector-gmail`) | A program of its own, depending on no other crate here: the `connector-gmail` MCP server over stdio (the tool allow-list, the Gmail REST calls, the access token kept in memory, HTML stripping) and the `gmail-consent` binary for the one-time OAuth consent, both in `src/bin/` over the library. `http.rs` and, for an app password, `imap_connection.rs` are its only modules that open a connection. |
 | `crates/eval` (`pa-eval`) | The `pa-eval` binary: the evaluation harness (see Evaluations). |
 | `crates/tui` (`pa-tui`) | The `pa-tui` binary: the terminal client of ADR 0026 on ratatui. It depends on no other crate here and writes the wire types of `contract/session.ws` out by hand in `src/api.rs`. The egress test leaves it out: it is a client of the backend, not part of it. |
 | `crates/stack` (`pa-stack`) | The stack runner of the desktop app without Tauri (ADR 0029, 0035, 0060): `Stack` starts the model server, the backend and `vite preview`, checks for and runs updates; `control` serves Update and Restart on `127.0.0.1:14174`. The `pa-stack` binary (`make stack`) runs both with no window. It depends on no other crate here and, like the terminal client, sits outside the backend. |

@@ -1,11 +1,15 @@
-//! The Gmail Connector (ADR 0022): an MCP server over stdio that the backend starts. Its seven tools are an allow-list
-//! in code; it reaches only Gmail's REST API and Google's OAuth token endpoint.
+//! The Gmail Connector (ADR 0022): an MCP server over stdio that the backend starts. Its nine tools are an allow-list
+//! in code; it reaches only Gmail's REST API and Google's OAuth token endpoint, or, with an app password, Gmail's IMAP
+//! server (ADR 0089).
 
 pub mod config;
 pub mod consent;
 pub mod gmail;
 pub mod http;
+pub mod imap;
+mod imap_connection;
 pub mod message_text;
+mod raw_message;
 pub mod server;
 pub mod token;
 
@@ -20,7 +24,7 @@ pub enum Failure {
     Gmail(u16),
     Unreachable,
     Unusable,
-    /// Google no longer takes the refresh token: the user must connect again (ADR 0088).
+    /// Google does not take the refresh token or the app password: the user must connect again (ADR 0088).
     SignInRefused,
 }
 
@@ -33,7 +37,7 @@ impl fmt::Display for Failure {
             Failure::Unusable => {
                 f.write_str("Gmail or the token endpoint sent something this connector could not use")
             }
-            Failure::SignInRefused => f.write_str("Google refused the refresh token"),
+            Failure::SignInRefused => f.write_str("Google refused the sign-in"),
         }
     }
 }

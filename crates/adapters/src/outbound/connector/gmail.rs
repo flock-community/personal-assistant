@@ -12,8 +12,8 @@ use super::ConnectorProcess;
 const LOOKUP: [ApprovalChoice; 3] = [ApprovalChoice::Once, ApprovalChoice::Session, ApprovalChoice::Always];
 const OUTWARD_ACT: [ApprovalChoice; 2] = [ApprovalChoice::Once, ApprovalChoice::Session];
 
-/// The Connector's error text when Google no longer takes the refresh token. No request reached Gmail.
-const SIGN_IN_REFUSED: &str = "Google refused the refresh token";
+/// The Connector's error text when Google does not take the refresh token or the app password. Nothing was changed.
+const SIGN_IN_REFUSED: &str = "Google refused the sign-in";
 
 /// Gmail (ADR 0022). The tool list is fixed here and not read from the process: the process cannot offer the model a
 /// tool this adapter does not name. Three tools are Lookups. Applying and removing labels, archive and its undo, and

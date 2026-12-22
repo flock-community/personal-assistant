@@ -12,6 +12,11 @@ use topcoat::router::{Body, Router};
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+/// The fake `imap.gmail.com` of the Connector's own tests.
+#[allow(dead_code)]
+#[path = "../../connector-gmail/tests/support/imap.rs"]
+mod fake_imap;
+
 struct NoVars;
 
 impl Environment for NoVars {
@@ -603,12 +608,7 @@ async fn the_user_connects_gmail_on_the_features_page_and_connects_again_without
     config.notebook.path = String::new();
     // Turned on in the configuration without credentials: the page must still open.
     config.connectors.gmail.enabled = true;
-    config.connectors.gmail.command = std::env::current_exe()
-        .unwrap()
-        .ancestors()
-        .map(|dir| dir.join("connector-gmail"))
-        .find(|program| program.is_file());
-    assert!(config.connectors.gmail.command.is_some(), "build it first: cargo build --bin connector-gmail");
+    config.connectors.gmail.command = Some(connector_gmail());
     let app = pa_app::compose(&config, &environment).unwrap();
 
     assert_eq!(call(&app.router, "GET", "/features/gmail", None).await["stage"], "NOT_SET_UP");
@@ -639,6 +639,96 @@ async fn the_user_connects_gmail_on_the_features_page_and_connects_again_without
 
     let forgotten = call(&app.router, "POST", "/features/gmail/actions/forget", Some(json!({}))).await;
     assert_eq!((&forgotten["stage"], &forgotten["on"]), (&json!("NOT_SET_UP"), &json!(false)));
+    let after = call(&app.router, "GET", "/mail", None).await;
+    assert!(after["messages"].is_null(), "the running Connector has no credentials left: {after}");
+}
+
+fn connector_gmail() -> std::path::PathBuf {
+    let here = std::env::current_exe().unwrap();
+    let mut programs = here.ancestors().map(|dir| dir.join("connector-gmail"));
+    programs.find(|program| program.is_file()).expect("build it first: cargo build --bin connector-gmail")
+}
+
+struct ImapAt(String);
+
+impl Environment for ImapAt {
+    fn var(&self, name: &str) -> Option<String> {
+        match name {
+            "GMAIL_IMAP_URL" => Some(self.0.clone()),
+            // An app password is only taken from the page, and a token without its client is not used.
+            "GMAIL_APP_PASSWORD" | "GMAIL_REFRESH_TOKEN" => Some("from-the-environment".into()),
+            _ => None,
+        }
+    }
+}
+
+/// ADR 0089.
+#[tokio::test]
+async fn the_user_connects_gmail_with_an_app_password_that_is_tried_first_and_never_shown() {
+    let imap = fake_imap::FakeImap::start().await;
+    let environment = ImapAt(imap.url());
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("dev.db");
+    config.notebook.path = String::new();
+    config.connectors.gmail.command = Some(connector_gmail());
+    let app = pa_app::compose(&config, &environment).unwrap();
+    let store = async |app: &pa_app::App, key: &str, value: &str| {
+        let uri = format!("/features/gmail/secrets/{key}");
+        call(&app.router, "PUT", &uri, Some(json!({ "value": value }))).await
+    };
+
+    let page = call(&app.router, "GET", "/features/gmail", None).await;
+    assert_eq!(page["stage"], "NOT_SET_UP");
+    let password_field =
+        page["fields"].as_array().unwrap().iter().find(|f| f["key"] == "app_password").unwrap();
+    assert!(password_field["note"].as_str().unwrap().contains("not encrypted"));
+    let without_address = store(&app, "app_password", fake_imap::APP_PASSWORD).await;
+    assert!(without_address["description"].as_str().unwrap().contains("address first"));
+    store(&app, "address", fake_imap::ADDRESS).await;
+    let own_password = store(&app, "app_password", "correct horse battery").await;
+    assert!(own_password["description"].as_str().unwrap().contains("16 letters"));
+    assert_eq!(imap.state().logins, 0);
+    let wrong = store(&app, "app_password", "zzzz zzzz zzzz zzzz").await;
+    assert_eq!(wrong["description"], "app_password: Google refused the sign-in");
+    assert_eq!(call(&app.router, "GET", "/features/gmail", None).await["stage"], "NOT_SET_UP");
+
+    let connected = store(&app, "app_password", "abcd efgh ijkl mnop").await;
+    assert_eq!(connected["stage"], "READY");
+    for uri in ["/features/gmail", "/features", "/harness"] {
+        let view = call(&app.router, "GET", uri, None).await.to_string();
+        assert!(!view.contains(fake_imap::APP_PASSWORD) && !view.contains(fake_imap::ADDRESS), "{uri}");
+    }
+    let on = Some(json!({ "on": true, "confirmed": true }));
+    call(&app.router, "POST", "/features/gmail/switch", on).await;
+    drop(app);
+
+    let app = pa_app::compose(&config, &environment).unwrap();
+    let mail = call(&app.router, "GET", "/mail", None).await;
+    let ids: Vec<&str> =
+        mail["messages"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["1c", "1a"]);
+
+    // Google ends the password: the page says so, and a new one works without a restart.
+    let new_login = "AHRlc3QucGVyc29uQGdtYWlsLmNvbQBxcnN0dXZ3eHl6YWJjZGVm";
+    imap.state().login = new_login.into();
+    imap.state().hang_up = true;
+    call(&app.router, "GET", "/mail", None).await;
+    let refused = call(&app.router, "GET", "/features/gmail", None).await;
+    assert!(refused["problem"].as_str().unwrap().contains("no longer accepts the app password"), "{refused}");
+    assert_eq!(store(&app, "address", "other@gmail.com").await["code"], "client-in-use");
+    let removed = call(&app.router, "DELETE", "/features/gmail/secrets/app_password", None).await;
+    assert_eq!(removed["code"], "client-in-use");
+    assert_eq!(store(&app, "app_password", "qrst uvwx yzab cdef").await["problem"], Value::Null);
+    let mail = call(&app.router, "GET", "/mail", None).await;
+    assert_eq!(mail["messages"].as_array().unwrap().len(), 2, "{mail}");
+
+    call(&app.router, "POST", "/features/gmail/switch", Some(json!({ "on": false }))).await;
+    let client = json!({ "installed": { "client_id": "the-client", "client_secret": "the-secret" } });
+    let other_way = store(&app, "client", &client.to_string()).await;
+    assert_eq!(other_way["stage"], "NOT_SET_UP", "a Google client takes the place of the app password");
+    let sync = call(&app.router, "GET", "/sync", None).await.to_string();
+    assert!(!sync.contains("gmail"), "the stored credentials do not make Gmail a task Extension: {sync}");
     let after = call(&app.router, "GET", "/mail", None).await;
     assert!(after["messages"].is_null(), "the running Connector has no credentials left: {after}");
 }
