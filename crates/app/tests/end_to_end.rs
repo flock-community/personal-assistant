@@ -601,6 +601,8 @@ async fn the_user_connects_gmail_on_the_features_page_and_connects_again_without
     let mut config = Config::default();
     config.database.path = dir.path().join("dev.db");
     config.notebook.path = String::new();
+    // Turned on in the configuration without credentials: the page must still open.
+    config.connectors.gmail.enabled = true;
     config.connectors.gmail.command = std::env::current_exe()
         .unwrap()
         .ancestors()
@@ -621,8 +623,7 @@ async fn the_user_connects_gmail_on_the_features_page_and_connects_again_without
     for value in ["the-client", "the-secret", "refresh-token-1"] {
         assert!(!connected.to_string().contains(value), "the page holds a credential");
     }
-    let on = Some(json!({ "on": true, "confirmed": true }));
-    assert_eq!(call(&app.router, "POST", "/features/gmail/switch", on).await["waitsForRestart"], true);
+    assert_eq!((&connected["on"], &connected["waitsForRestart"]), (&json!(true), &json!(true)));
     drop(app);
 
     let app = pa_app::compose(&config, &environment).unwrap();

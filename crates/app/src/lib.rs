@@ -12,7 +12,9 @@ use anyhow::Context as _;
 use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
 use pa_adapters::outbound::calendar::{self as ics, GuardedGet, IcsExtension};
-use pa_adapters::outbound::connector::{ConnectorProcess, GmailConnector, GmailSignIn, WebSearchConnector};
+use pa_adapters::outbound::connector::{
+    ConnectorProcess, GmailConnector, GmailCredentials, GmailSignIn, WebSearchConnector,
+};
 use pa_adapters::outbound::demo::{self, Demo};
 use pa_adapters::outbound::documents::DocumentText;
 use pa_adapters::outbound::model::{EstimatedTokenCounter, ModelServerGateway};
@@ -33,7 +35,7 @@ use pa_application::port::outbound::{ExtensionStore, HarnessStore};
 use pa_application::service::{CalendarSync, HarnessStart, Ports, Services, StoredCalendars};
 use topcoat::router::Router;
 
-use config::{Config, Encryption, Environment, WithStoredGmail};
+use config::{Config, Encryption, Environment, GMAIL_CREDENTIALS, WithGmail};
 
 pub struct App {
     pub router: Router,
@@ -54,7 +56,8 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     let store = open_store(configured, environment)
         .with_context(|| format!("opening the database at {}", configured.database.path.display()))?;
     let gmail_storage = ExtensionStorage::new(Arc::new(store.clone()), features::GMAIL);
-    let with_stored = WithStoredGmail { environment, storage: &gmail_storage };
+    let credentials = GmailCredentials::resolve(|name| environment.var(name), &gmail_storage)?.variables();
+    let with_stored = WithGmail { environment, credentials };
     let defaults = configured.harness()?;
     let saved = Harness::with_overrides(&defaults, &store.overrides()?);
     let running = startable(configured, &with_stored, &defaults, &saved);
@@ -121,9 +124,10 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         connectors.push(running.clone());
         gmail = Some(running);
     }
+    let program = config.connectors.gmail.program();
     let gmail_sign_in = (!config.demo.enabled).then(|| {
         Arc::new(GmailSignIn::new(
-            config.connectors.gmail.program().to_string_lossy().to_string(),
+            program.canonicalize().unwrap_or(program).to_string_lossy().to_string(),
             config.gmail_sign_in_environment(environment),
             gmail_storage.clone(),
             gmail,
@@ -219,11 +223,17 @@ fn search_path(environment: &dyn Environment) -> Vec<std::path::PathBuf> {
     dirs
 }
 
-/// `saved`, less a Connector the user switched on in the client that cannot start: without its credentials or program a
-/// Connector turned on in the configuration stops the start, but one switched on in the client must not (ADR 0036).
+/// `saved`, less a Connector that cannot start. Without its program a Connector turned on in the configuration stops the
+/// start, but one switched on in the client must not (ADR 0036). Without its credentials Gmail stays off whoever turned
+/// it on, because the user enters them on the Features page (ADR 0088).
 fn startable(config: &Config, environment: &dyn Environment, defaults: &Harness, saved: &Harness) -> Harness {
     let mut running = saved.clone();
-    if saved.connectors.gmail && !defaults.connectors.gmail {
+    let no_credentials =
+        !config.demo.enabled && GMAIL_CREDENTIALS.iter().any(|name| environment.var(name).is_none());
+    if saved.connectors.gmail && no_credentials {
+        tracing::warn!("Gmail is switched on and not connected, so it stays off");
+        running.connectors.gmail = false;
+    } else if saved.connectors.gmail && !defaults.connectors.gmail {
         let wanted = config.with_harness(saved);
         if let Err(e) = wanted.gmail_environment(environment) {
             tracing::warn!(error = %e, "the Gmail Connector switched on in the client stays off");

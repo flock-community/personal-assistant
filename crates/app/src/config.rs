@@ -7,7 +7,6 @@ use anyhow::{Context as _, bail};
 use pa_adapters::outbound::model::{Engine, ModelServer};
 use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
-use pa_application::port::outbound::ExtensionStorage;
 use pa_application::settings::{
     ApprovalSettings, AttachmentSettings, ContextParts, MailAssistSettings, MailInboxRunSettings,
     RecallSettings, RoundSettings, Settings, check_hours,
@@ -398,21 +397,19 @@ pub trait Environment {
     fn var(&self, name: &str) -> Option<String>;
 }
 
-/// `environment`, with the Gmail credentials the user stored on the Features page where it holds none (ADR 0088).
-pub struct WithStoredGmail<'a> {
+/// `environment`, with the Gmail credentials Gmail runs with in the place of its own: the user can store them on the
+/// Features page (ADR 0088).
+pub struct WithGmail<'a> {
     pub environment: &'a dyn Environment,
-    pub storage: &'a ExtensionStorage,
+    pub credentials: std::collections::HashMap<String, String>,
 }
 
-impl Environment for WithStoredGmail<'_> {
+impl Environment for WithGmail<'_> {
     fn var(&self, name: &str) -> Option<String> {
-        self.environment.var(name).or_else(|| {
-            let stored = GMAIL_CREDENTIALS.contains(&name).then(|| self.storage.get(name));
-            stored?.unwrap_or_else(|e| {
-                tracing::warn!(error = %e, name, "a stored Gmail credential could not be read");
-                None
-            })
-        })
+        if GMAIL_CREDENTIALS.contains(&name) {
+            return self.credentials.get(name).cloned();
+        }
+        self.environment.var(name)
     }
 }
 

@@ -8,6 +8,6 @@ mod web_search;
 
 pub use gmail::GmailConnector;
 pub(crate) use gmail::tools as gmail_tools;
-pub use gmail_sign_in::GmailSignIn;
+pub use gmail_sign_in::{GmailCredentials, GmailSignIn};
 pub use process::ConnectorProcess;
 pub use web_search::WebSearchConnector;

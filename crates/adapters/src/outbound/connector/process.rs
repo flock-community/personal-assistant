@@ -15,6 +15,7 @@ struct Running {
     stdin: ChildStdin,
     stdout: Lines<BufReader<ChildStdout>>,
     next_id: u64,
+    environment: u64,
 }
 
 /// What a Connector answered to one tool call: its text content, and whether it reported an error.
@@ -29,7 +30,8 @@ pub struct ToolResult {
 /// reaches it by inheritance. Logs name the outcome and the duration, never arguments or content.
 pub struct ConnectorProcess {
     command: Vec<String>,
-    environment: std::sync::Mutex<HashMap<String, String>>,
+    /// Numbered, so a process that started with an earlier one is replaced by the next call.
+    environment: std::sync::Mutex<(u64, HashMap<String, String>)>,
     call_timeout: Duration,
     running: Mutex<Option<Running>>,
 }
@@ -42,7 +44,7 @@ impl ConnectorProcess {
     pub fn new(command: Vec<String>, environment: HashMap<String, String>, call_timeout: Duration) -> Self {
         Self {
             command,
-            environment: std::sync::Mutex::new(environment),
+            environment: std::sync::Mutex::new((0, environment)),
             call_timeout,
             running: Mutex::new(None),
         }
@@ -52,7 +54,10 @@ impl ConnectorProcess {
     pub async fn call_tool(&self, tool: &str, arguments: Value) -> Result<ToolResult, ConnectorError> {
         let mut running = self.running.lock().await;
         let alive = match running.as_mut() {
-            Some(current) => matches!(current.child.try_wait(), Ok(None)),
+            Some(current) => {
+                current.environment == self.environment.lock().expect("the lock is not poisoned").0
+                    && matches!(current.child.try_wait(), Ok(None))
+            }
             None => false,
         };
         if !alive {
@@ -92,12 +97,17 @@ impl ConnectorProcess {
         }
     }
 
-    /// Stops the process; the next call starts it with `environment`.
-    pub async fn restart_with(&self, environment: HashMap<String, String>) {
-        let mut running = self.running.lock().await;
-        *self.environment.lock().expect("the lock is not poisoned") = environment;
-        if let Some(mut current) = running.take() {
-            let _ = current.child.kill().await;
+    /// Uses `environment` from the next call on. A call under way ends with the one it started with. It does not wait,
+    /// so nothing can come between the change and its caller.
+    pub fn use_environment(&self, environment: HashMap<String, String>) {
+        {
+            let mut current = self.environment.lock().expect("the lock is not poisoned");
+            *current = (current.0 + 1, environment);
+        }
+        if let Ok(mut running) = self.running.try_lock()
+            && let Some(mut idle) = running.take()
+        {
+            let _ = idle.child.start_kill();
         }
     }
 
@@ -111,11 +121,12 @@ impl ConnectorProcess {
     async fn start(&self) -> Result<Running, ConnectorError> {
         let (program, args) =
             self.command.split_first().ok_or_else(|| failed("No Connector command is set"))?;
-        let environment = self.environment.lock().expect("the lock is not poisoned").clone();
+        let (number, environment) = self.environment.lock().expect("the lock is not poisoned").clone();
         let mut child = spawn(program, args, &environment)?;
         let stdin = child.stdin.take().ok_or_else(|| failed("The Connector process has no input"))?;
         let stdout = child.stdout.take().ok_or_else(|| failed("The Connector process has no output"))?;
-        let mut running = Running { child, stdin, stdout: BufReader::new(stdout).lines(), next_id: 1 };
+        let mut running =
+            Running { child, stdin, stdout: BufReader::new(stdout).lines(), next_id: 1, environment: number };
         let handshake = async {
             let params = json!({
                 "protocolVersion": PROTOCOL_VERSION,
@@ -134,6 +145,9 @@ impl ConnectorProcess {
         }
     }
 }
+
+/// The lines a Connector program writes to its stdout.
+pub(super) type Output = Lines<BufReader<ChildStdout>>;
 
 /// Starts a Connector program with only `environment`. It is killed when the handle is dropped.
 pub(super) fn spawn(

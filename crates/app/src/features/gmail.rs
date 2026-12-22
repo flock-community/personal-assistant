@@ -86,7 +86,9 @@ fn client_locked(sign_in: &SignInState, on: bool) -> Option<String> {
         Some(SecretSource::Environment) => Some(
             "Comes from GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET in the environment of the backend.".into(),
         ),
-        Some(SecretSource::Stored) if on => Some("Switch Gmail off to use another client.".into()),
+        Some(SecretSource::Stored) if on && sign_in.token.is_some() => {
+            Some("Switch Gmail off to use another client.".into())
+        }
         _ => None,
     }
 }
@@ -103,16 +105,23 @@ fn state(mut state: FeatureState, sign_in: &SignInState) -> FeatureState {
         state.busy = true;
         state.status = Some("Waits for you to give access at Google. The link is under Settings.".into());
     }
-    state.problem = match (&sign_in.problem, sign_in.refused) {
-        (Some(why), _) => Some(format!("Gmail was not connected: {why}.")),
-        (None, true) if sign_in.token == Some(SecretSource::Environment) => Some(
+    if sign_in.refused {
+        state.problem = Some(if sign_in.token == Some(SecretSource::Environment) {
             "Google no longer accepts the refresh token. It comes from GMAIL_REFRESH_TOKEN in the environment of the \
              backend: remove it there, start the backend again, and connect Gmail here."
-                .into(),
-        ),
-        (None, true) => Some("Google no longer accepts the sign-in. Connect Gmail again.".into()),
-        (None, false) => None,
-    };
+                .into()
+        } else {
+            "Google no longer accepts the sign-in. Connect Gmail again.".into()
+        });
+    }
+    if let Some(why) = &sign_in.problem {
+        if sign_in.token.is_some() && !sign_in.refused {
+            state.status =
+                Some(format!("The last try to connect again stopped: {why}. The earlier sign-in stays."));
+        } else {
+            state.problem = Some(format!("Gmail was not connected: {why}."));
+        }
+    }
     state
 }
 
@@ -133,9 +142,14 @@ fn fields(sign_in: &SignInState, on: bool) -> Vec<Field> {
 fn actions(sign_in: &SignInState) -> Vec<Action> {
     let mut actions = Vec::new();
     if sign_in.client.is_some() && sign_in.token != Some(SecretSource::Environment) {
-        let label = if sign_in.token.is_some() { "Connect again" } else { "Connect Gmail" };
+        let label = match (&sign_in.waiting, sign_in.token) {
+            (Some(_), _) => "Get a new link",
+            (None, Some(_)) => "Connect again",
+            (None, None) => "Connect Gmail",
+        };
         let connect = Action::new("connect", label, ActionPlace::Settings);
-        actions.push(if sign_in.token.is_none() || sign_in.refused { connect.primary() } else { connect });
+        let next_step = sign_in.waiting.is_none() && (sign_in.token.is_none() || sign_in.refused);
+        actions.push(if next_step { connect.primary() } else { connect });
     }
     if [sign_in.client, sign_in.token].contains(&Some(SecretSource::Stored)) {
         actions.push(

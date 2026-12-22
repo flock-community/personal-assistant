@@ -66,8 +66,8 @@ the log filter; log lines carry ids, counts and timings only.
 
   The backend starts the Connector and speaks MCP to it over stdio, with only the three credentials, the optional
   `GMAIL_API_BASE_URL`/`GMAIL_OAUTH_BASE_URL` (https, or http for 127.0.0.1 or localhost only; for tests and demos)
-  and a minimal `PATH` in its environment. The start fails when it is enabled but missing a credential or the
-  program. The Connector serves four tools, `search_messages`, `get_message` (headers, plain-text body, thread id, every `Authentication-Results` header and `unsubscribe_link`, the https link of the `List-Unsubscribe` header or null, ADR 0082; a chat lookup has the link removed before the model or the Session sees it), `list_labels` and `modify_labels`;
+  and a minimal `PATH` in its environment. Enabled without a credential, it stays off (ADR 0088); the start fails when the
+  configuration enables it and the program is missing. The Connector serves four tools, `search_messages`, `get_message` (headers, plain-text body, thread id, every `Authentication-Results` header and `unsubscribe_link`, the https link of the `List-Unsubscribe` header or null, ADR 0082; a chat lookup has the link removed before the model or the Session sees it), `list_labels` and `modify_labels`;
   the last applies or removes existing user labels and STARRED, IMPORTANT and UNREAD only, so it cannot archive,
   delete or send. It reaches only `gmail.googleapis.com` and `oauth2.googleapis.com`, and logs tool names, outcomes
   and durations to stderr, never arguments or mail.

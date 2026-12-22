@@ -197,7 +197,7 @@ mod tests {
         use pa_application::feature::{FeatureChange, FeatureRegistry, Features as _};
         let (feature, services) = feature();
         let registry = FeatureRegistry::new(vec![
-            Arc::new(crate::features::gmail::feature(services.harness.clone())),
+            crate::features::gmail::feature(services.harness.clone(), None),
             Arc::new(crate::features::mail_assist::feature(services.harness.clone())),
             Arc::new(feature),
         ]);

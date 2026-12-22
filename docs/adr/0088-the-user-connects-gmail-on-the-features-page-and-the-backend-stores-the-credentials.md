@@ -20,14 +20,18 @@ backend starts the `connector-gmail` program with the argument `consent`. The pr
 The page shows the address as a link. The backend keeps the client id, the client secret and the refresh token in the
 storage of the Feature.
 
-A value in the environment wins over a stored one, for each value apart. When the refresh token comes from the
-environment, the page offers no sign-in.
+A client id and secret in the environment win over the stored ones. A refresh token goes only with the client it was
+given for: one in the environment without a client there is not used. When the refresh token comes from the environment,
+the page offers no sign-in.
+
+When Gmail is on and a credential is missing, the backend starts with Gmail off, also when the configuration turned it on.
+The user can then connect it on the page.
 
 When Google answers `invalid_grant`, the Connector reports it with a fixed text. The Features page then says that Google
 no longer accepts the sign-in. A new sign-in gives the token to the running Connector at its next call, with no restart
 of the backend. The switch of Gmail still applies at the next start.
 
-The client cannot be replaced or removed while Gmail is on. A new client removes the stored token. Forget setup switches
+The client cannot be replaced or removed while Gmail is on and connected. A new client removes the stored token. Forget setup switches
 Gmail off, removes the three values and takes them from the running Connector.
 
 A field of a Feature can be a link: an https address the client opens.
