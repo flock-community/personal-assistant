@@ -1290,6 +1290,9 @@ pub enum UndoOutcome {
     ProjectArchived,
     /// A Task could not be removed. Those removed stay removed; the others stay recorded for another try.
     Failed,
+    /// A Task is a Linked Task or its create waits for a Connector: it was left as it is, so no delete reaches the
+    /// Connector. The others were removed and the row stays applied; the user deletes the Task in Tasks and tries again.
+    Linked,
 }
 
 /// Apply and Undo all of the Mail Inbox Run Report (ADR 0076): the Tasks of the Proposals the user ticked. Archive is

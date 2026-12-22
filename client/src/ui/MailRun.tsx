@@ -93,9 +93,14 @@ export function applyRefusal(error: unknown): string {
 
 /** Why Undo all removed no more Tasks, in words. */
 export function undoRefusal(error: unknown): string {
-  return error instanceof BackendRejected && error.code === "mail-run-undo-archived"
-    ? "A Task is in an archived Project. Bring the Project back, then Undo all."
-    : "The Tasks were not removed. Try again.";
+  switch (error instanceof BackendRejected ? error.code : undefined) {
+    case "mail-run-undo-archived":
+      return "A Task is in an archived Project. Bring the Project back, then Undo all.";
+    case "mail-run-undo-linked":
+      return "A Task is also in your task manager, so it was not removed. Delete it in Tasks, then Undo all.";
+    default:
+      return "The Tasks were not removed. Try again.";
+  }
 }
 
 /** Why Inform wrote nothing, or took nothing out, in words. */

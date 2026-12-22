@@ -1323,7 +1323,9 @@ endpoint ApplyMailRunRow POST MailRunApplyRequest /mail/runs/mails/{id: String}/
 /* Removes every Task Apply made for the mail, also one the user changed since, and opens an APPLIED row again. A row
    closed as ARCHIVED stays so: the client sends UnarchiveMail first. Answers the report. 404 mail-run-not-found. 500
    mail-run-undo-failed: a Task could not be removed; the others stay recorded. 409 mail-run-undo-archived: a Task is in
-   an archived Project; the user brings the Project back first, and the others stay recorded. */
+   an archived Project; the user brings the Project back first, and the others stay recorded. 409 mail-run-undo-linked:
+   a Task is also at a Connector (or its create waits to be sent); it is left as it is, the others are removed, the row
+   stays applied, and the user deletes the Task in Tasks first. */
 endpoint UndoMailRunRow POST /mail/runs/mails/{id: String}/undo -> {
   200 -> MailRunReport
   404 -> Problem
