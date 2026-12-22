@@ -23,7 +23,7 @@ pub(super) trait Contracted: Sized {
 
 /// The Response of one endpoint, written to a `RawResponse` by the endpoint's generated code.
 pub(super) trait Answer: Sized {
-    fn to_raw(self) -> RawResponse;
+    fn to_raw(self, wire: Wire) -> RawResponse;
     fn from_raw(raw: RawResponse) -> Result<Self, WirespecError>;
 }
 
@@ -31,17 +31,17 @@ macro_rules! endpoints {
     ($($module:ident::$endpoint:ident),* $(,)?) => {$(
         impl Contracted for $module::Request {
             fn from_raw(raw: RawRequest) -> Result<Self, WirespecError> {
-                $module::$endpoint::from_raw_request(&Wire, raw)
+                $module::$endpoint::from_raw_request(&Wire::by_content_type(&raw.headers), raw)
             }
         }
 
         impl Answer for $module::Response {
-            fn to_raw(self) -> RawResponse {
-                $module::$endpoint::to_raw_response(&Wire, self)
+            fn to_raw(self, wire: Wire) -> RawResponse {
+                $module::$endpoint::to_raw_response(&wire, self)
             }
 
             fn from_raw(raw: RawResponse) -> Result<Self, WirespecError> {
-                $module::$endpoint::from_raw_response(&Wire, raw)
+                $module::$endpoint::from_raw_response(&Wire::by_content_type(&raw.headers), raw)
             }
         }
     )*};
@@ -146,12 +146,15 @@ pub(super) fn read<R: Contracted>(raw: RawRequest) -> Result<R> {
     })
 }
 
-/// The endpoint's typed Response, as the router answers it. A body without a `Content-Type` of its own is JSON.
+/// The endpoint's typed Response, as the router answers it, in the content type the request accepts. A Bytes body
+/// declares a `Content-Type` of its own, which stays.
 pub(super) struct Out<A>(pub A);
 
 impl<A: Answer> IntoResponse for Out<A> {
-    fn into_response(self, _: &Cx) -> Result<Response> {
-        let raw = self.0.to_raw();
+    fn into_response(self, cx: &Cx) -> Result<Response> {
+        let accept = headers(cx).get_all("accept").iter().filter_map(|value| value.to_str().ok());
+        let wire = Wire::resolve(accept);
+        let raw = self.0.to_raw(wire);
         let mut response = Response::builder().status(u16::try_from(raw.status_code)?);
         let typed = raw.headers.keys().any(|name| name.eq_ignore_ascii_case("content-type"));
         for (name, values) in raw.headers {
@@ -160,7 +163,7 @@ impl<A: Answer> IntoResponse for Out<A> {
             }
         }
         if raw.body.is_some() && !typed {
-            response = response.header("Content-Type", "application/json");
+            response = response.header("Content-Type", wire.content_type());
         }
         Ok(response.body(raw.body.map_or_else(Body::empty, Body::from))?)
     }
@@ -173,7 +176,7 @@ pub(super) fn problem<A: Answer>(status: StatusCode, code: &str, description: Op
     let raw = RawResponse {
         status_code: status.as_u16().into(),
         headers: HashMap::new(),
-        body: Some(Wire.serialize_body(&body, TypeId::of::<Problem>())),
+        body: Some(Wire::Json.serialize_body(&body, TypeId::of::<Problem>())),
     };
     A::from_raw(raw).map_err(|_| Undeclared(status, body).into())
 }

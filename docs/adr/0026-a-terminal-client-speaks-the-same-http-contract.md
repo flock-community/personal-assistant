@@ -106,3 +106,16 @@ Two upstream issues handled in the contract:
 - **Issue 3 (Integer always i64):** `Position.position` is `Ordinal = Integer(0, _)` and
   `SyncSettings.intervalMinutes` is `SyncInterval = Integer(1, 1440)`. The backend calls the generated `validate()`
   instead of `usize::try_from` / `u32::try_from`, keeping the same Problem responses.
+
+## Amendment: a serialization per content type (2026-12-22)
+
+`pa_contract::Wire` is now an enum with a variant per content type, resolved from the headers as wirespec#818 does. The
+backend reads a request by its `Content-Type` and writes the response by the request's `Accept`; the terminal client
+writes JSON and reads a response by its `Content-Type`. JSON is the only variant, so the wire does not change.
+
+- **The contract type goes before the header.** A `Bytes` body passes through in every variant: an uploaded `.json` file
+  is `application/json` too, and must be stored as it is.
+- **An unknown or absent type is JSON,** as the web client sends JSON as `text/plain`.
+- **`Accept` does not choose between bytes and JSON.** `GetAttachment` answers bytes at 200 and a Problem at 404, which
+  the request does not know. The status decides, through the type of its body.
+- A second variant needs the quality values and ranges of `Accept`, which `Wire::resolve` leaves out.

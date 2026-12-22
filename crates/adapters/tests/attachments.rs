@@ -272,6 +272,48 @@ async fn an_image_downloads_inline_and_any_other_file_as_a_download() {
 }
 
 #[tokio::test]
+async fn a_json_file_is_stored_byte_for_byte() {
+    let api = api();
+    let id = AttachmentId::mint().to_string();
+    let file = b"{ \"b\": null,\n  \"a\": 1.0 }\n";
+
+    let (status, _) = api.upload(&id, "notes.json", "application/json", file).await;
+    let (_, _, stored) = api.get(&format!("/attachments/{id}")).await;
+
+    assert_eq!((status, stored.as_slice()), (200, &file[..]));
+}
+
+#[tokio::test]
+async fn an_answer_is_bytes_or_a_json_problem_by_its_status_whatever_the_request_accepts() {
+    let api = api();
+    let image = AttachmentId::mint().to_string();
+    api.upload(&image, "cat.png", "image/png", PNG).await;
+
+    for accept in [None, Some("*/*"), Some("image/png"), Some("application/json")] {
+        let get = async |id: &str, range: Option<&str>| {
+            let mut request = topcoat::router::request::Request::builder().uri(format!("/attachments/{id}"));
+            for (name, value) in [("accept", accept), ("range", range)] {
+                if let Some(value) = value {
+                    request = request.header(name, value);
+                }
+            }
+            let (status, headers, body) = api.raw(request.body(Body::empty()).unwrap()).await;
+            (status, header(&headers, "content-type").to_string(), body)
+        };
+
+        assert_eq!(get(&image, None).await, (200, "image/png".into(), PNG.to_vec()), "{accept:?}");
+        assert_eq!(
+            get(&image, Some("bytes=0-1")).await,
+            (206, "image/png".into(), PNG[..2].to_vec()),
+            "{accept:?}"
+        );
+        let (status, media_type, body) = get(&AttachmentId::mint().to_string(), None).await;
+        assert_eq!((status, media_type.as_str()), (404, "application/json"), "{accept:?}");
+        assert!(serde_json::from_slice::<Value>(&body).unwrap()["code"].is_string(), "{accept:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_message_names_its_uploads_and_the_session_lists_them() {
     let api = api();
     let id = AttachmentId::mint().to_string();

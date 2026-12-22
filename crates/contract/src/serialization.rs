@@ -1,4 +1,5 @@
 use std::any::{Any, TypeId};
+use std::collections::HashMap;
 use std::fmt::{self, Debug, Display};
 use std::str::FromStr;
 
@@ -11,9 +12,13 @@ use crate::wirespec::{
     PathSerializer, Serialization, Serializer, WirespecError,
 };
 
-/// JSON bodies with serde, and paths, headers and query parameters by `Display` and `FromStr`. A `Bytes` body is the
-/// bytes as they are: the generated endpoints hand it to the same body serializer as JSON (wirespec#803, issue 11),
-/// so it is told apart by its type. What the bytes are is the `Content-Type` header the contract declares next to it.
+/// The serialization of a message, a variant per content type, resolved from its headers as wirespec#818 does. It is an
+/// enum because the serialization traits are not object safe. Paths, headers and query parameters are text in every
+/// content type, by `Display` and `FromStr`.
+///
+/// A `Bytes` body is the bytes as they are in every variant, whatever the headers say: an uploaded `.json` file is
+/// `application/json` too. The generated endpoints hand it to the same body serializer (wirespec#803, issue 11), so it is
+/// told apart by its type. What the bytes are is the `Content-Type` header the contract declares next to it.
 ///
 /// A body that is not the JSON of its type fails with the path of the value that refused it, such as
 /// `messages[0].authoredAt`, or `.` for the body as a whole: the backend answers that path as the field of its
@@ -21,9 +26,39 @@ use crate::wirespec::{
 ///
 /// An absent `T?` is left out, not written as `null`, as the TypeScript client writes it (wirespec#803, issue 2).
 #[derive(Debug, Clone, Copy, Default)]
-pub struct Wire;
+pub enum Wire {
+    #[default]
+    Json,
+}
 
 impl Wire {
+    const ALL: [Wire; 1] = [Wire::Json];
+
+    pub fn content_type(self) -> &'static str {
+        match self {
+            Wire::Json => "application/json",
+        }
+    }
+
+    /// Reads a message by its `Content-Type`. The web client sends JSON as `text/plain`, so an unknown type is JSON.
+    pub fn by_content_type(headers: &HashMap<String, Vec<String>>) -> Self {
+        let named = headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+        Self::resolve(named.flat_map(|(_, values)| values).map(String::as_str))
+    }
+
+    /// The first content type the values of a `Content-Type` or `Accept` header name that has a variant, or else JSON.
+    // ponytail: no q-values or ranges, which cannot change the outcome with one variant; a second one needs them.
+    pub fn resolve<'a>(values: impl IntoIterator<Item = &'a str>) -> Self {
+        values
+            .into_iter()
+            .flat_map(|value| value.split(','))
+            .map(|value| value.split(';').next().unwrap_or_default().trim())
+            .find_map(|name| {
+                Self::ALL.into_iter().find(|wire| wire.content_type().eq_ignore_ascii_case(name))
+            })
+            .unwrap_or_default()
+    }
+
     /// The JSON of a contract value, without its `null` members, in the order the type declares them. Wirespec has no
     /// null apart from an absent `T?`, so nothing is lost. Array items stay: the contract has no `T?` as an item of an
     /// array or a value of a dict.
@@ -136,7 +171,9 @@ impl BodySerializer for Wire {
     fn serialize_body<T: Serialize + 'static>(&self, t: &T, _: TypeId) -> Vec<u8> {
         match (t as &dyn Any).downcast_ref::<Vec<u8>>() {
             Some(bytes) => bytes.clone(),
-            None => Self::json(t),
+            None => match self {
+                Wire::Json => Self::json(t),
+            },
         }
     }
 }
@@ -151,12 +188,17 @@ impl BodyDeserializer for Wire {
             let bytes: Box<dyn Any> = Box::new(raw.to_vec());
             return Ok(*bytes.downcast::<T>().expect("T is Vec<u8>"));
         }
-        let mut json = serde_json::Deserializer::from_slice(raw);
-        let value = serde_path_to_error::deserialize(&mut json)
-            .map_err(|error| WirespecError::Deserialization(error.path().to_string()))?;
-        json.end()
-            .map_err(|error| WirespecError::Deserialization(format!("invalid JSON syntax: {error}")))?;
-        Ok(value)
+        match self {
+            Wire::Json => {
+                let mut json = serde_json::Deserializer::from_slice(raw);
+                let value = serde_path_to_error::deserialize(&mut json)
+                    .map_err(|error| WirespecError::Deserialization(error.path().to_string()))?;
+                json.end().map_err(|error| {
+                    WirespecError::Deserialization(format!("invalid JSON syntax: {error}"))
+                })?;
+                Ok(value)
+            }
+        }
     }
 }
 
@@ -249,7 +291,7 @@ mod tests {
     fn a_body_leaves_an_absent_optional_out_and_bytes_pass_as_they_are() {
         let problem = crate::model::problem::Problem { code: "x".into(), description: None };
 
-        assert_eq!(Wire.serialize_body(&problem, TypeId::of::<()>()), br#"{"code":"x"}"#);
-        assert_eq!(Wire.serialize_body(&vec![0u8, 1], TypeId::of::<()>()), vec![0, 1]);
+        assert_eq!(Wire::Json.serialize_body(&problem, TypeId::of::<()>()), br#"{"code":"x"}"#);
+        assert_eq!(Wire::Json.serialize_body(&vec![0u8, 1], TypeId::of::<()>()), vec![0, 1]);
     }
 }

@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio_tungstenite::tungstenite::handshake::client::Response as HandshakeResponse;
 
-use pa_contract::Wire;
+use pa_contract::Wire::{self, Json};
 use pa_contract::endpoint::{
     cancel_reply, cancel_reply::CancelReply, close_session, close_session::CloseSession, discuss_mail,
     discuss_mail::DiscussMail, get_assistant, get_assistant::GetAssistant, get_audit, get_audit::GetAudit,
@@ -133,7 +133,7 @@ pub fn clock_of(at: &str) -> String {
 /// The socket a Session's replies stream on: OpenReplyStream's path under the backend's URL, with `ws` for `http`.
 pub fn stream_url(base: &str, session_id: &str) -> Option<Url> {
     let request = open_reply_stream::Request::new(SessionId { value: session_id.to_string() });
-    let path = OpenReplyStream::to_raw_request(&Wire, request).path;
+    let path = OpenReplyStream::to_raw_request(&Json, request).path;
     let mut url = Url::parse(base).ok()?;
     url.set_path(&format!("{}/{}", url.path().trim_end_matches('/'), path.join("/")));
     let scheme = match url.scheme() {
@@ -153,7 +153,7 @@ pub fn stream_refused(response: &HandshakeResponse) -> bool {
         headers: HashMap::new(),
         body: response.body().clone(),
     };
-    matches!(OpenReplyStream::from_raw_response(&Wire, raw), Ok(open_reply_stream::Response::Response404(_)))
+    matches!(OpenReplyStream::from_raw_response(&Json, raw), Ok(open_reply_stream::Response::Response404(_)))
 }
 
 #[derive(Clone)]
@@ -172,7 +172,7 @@ impl Backend {
 
     pub async fn open_session(&self, onboarding: bool) -> Result<Session, String> {
         let request = open_session::Request::new(OpenSessionRequest { onboarding });
-        match self.call(OpenSession::to_raw_request(&Wire, request), OpenSession::from_raw_response).await? {
+        match self.call(OpenSession::to_raw_request(&Json, request), OpenSession::from_raw_response).await? {
             open_session::Response::Response200(ok) => Ok(ok.body),
             open_session::Response::Response400(refused) => Err(refusal(refused.body)),
         }
@@ -180,7 +180,7 @@ impl Backend {
 
     pub async fn sessions(&self) -> Result<Vec<SessionSummary>, String> {
         let request = list_sessions::Request::new();
-        match self.call(ListSessions::to_raw_request(&Wire, request), ListSessions::from_raw_response).await?
+        match self.call(ListSessions::to_raw_request(&Json, request), ListSessions::from_raw_response).await?
         {
             list_sessions::Response::Response200(ok) => Ok(ok.body),
         }
@@ -188,7 +188,7 @@ impl Backend {
 
     pub async fn session(&self, id: &str) -> Result<Session, String> {
         let request = get_session::Request::new(SessionId { value: id.into() });
-        match self.call(GetSession::to_raw_request(&Wire, request), GetSession::from_raw_response).await? {
+        match self.call(GetSession::to_raw_request(&Json, request), GetSession::from_raw_response).await? {
             get_session::Response::Response200(ok) => Ok(ok.body),
             get_session::Response::Response404(refused) => Err(refusal(refused.body)),
         }
@@ -196,7 +196,7 @@ impl Backend {
 
     pub async fn close_session(&self, id: &str) -> Result<Session, String> {
         let request = close_session::Request::new(SessionId { value: id.into() });
-        match self.call(CloseSession::to_raw_request(&Wire, request), CloseSession::from_raw_response).await?
+        match self.call(CloseSession::to_raw_request(&Json, request), CloseSession::from_raw_response).await?
         {
             close_session::Response::Response200(ok) => Ok(ok.body),
             close_session::Response::Response404(refused) => Err(refusal(refused.body)),
@@ -205,7 +205,7 @@ impl Backend {
 
     pub async fn send(&self, batch: &SendMessages) -> Result<Receipt, String> {
         let request = post_messages::Request::new(batch.clone());
-        match self.call(PostMessages::to_raw_request(&Wire, request), PostMessages::from_raw_response).await?
+        match self.call(PostMessages::to_raw_request(&Json, request), PostMessages::from_raw_response).await?
         {
             post_messages::Response::Response200(ok) => Ok(ok.body),
             post_messages::Response::Response400(refused) => Err(refusal(refused.body)),
@@ -215,7 +215,7 @@ impl Backend {
     pub async fn notebook(&self) -> Result<String, String> {
         let request = get_notebook::Request::new();
         let notebook = match self
-            .call(GetNotebook::to_raw_request(&Wire, request), GetNotebook::from_raw_response)
+            .call(GetNotebook::to_raw_request(&Json, request), GetNotebook::from_raw_response)
             .await?
         {
             get_notebook::Response::Response200(ok) => ok.body,
@@ -225,14 +225,14 @@ impl Backend {
 
     pub async fn audit(&self) -> Result<Vec<AuditPage>, String> {
         let request = get_audit::Request::new();
-        match self.call(GetAudit::to_raw_request(&Wire, request), GetAudit::from_raw_response).await? {
+        match self.call(GetAudit::to_raw_request(&Json, request), GetAudit::from_raw_response).await? {
             get_audit::Response::Response200(ok) => Ok(ok.body.pages),
         }
     }
 
     pub async fn assistant_name(&self) -> Result<String, String> {
         let request = get_assistant::Request::new();
-        match self.call(GetAssistant::to_raw_request(&Wire, request), GetAssistant::from_raw_response).await?
+        match self.call(GetAssistant::to_raw_request(&Json, request), GetAssistant::from_raw_response).await?
         {
             get_assistant::Response::Response200(ok) => Ok(ok.body.name),
         }
@@ -240,7 +240,7 @@ impl Backend {
 
     pub async fn rename_assistant(&self, name: &str) -> Result<String, String> {
         let request = rename_assistant::Request::new(AssistantName { name: name.into() });
-        let raw = RenameAssistant::to_raw_request(&Wire, request);
+        let raw = RenameAssistant::to_raw_request(&Json, request);
         match self.call(raw, RenameAssistant::from_raw_response).await? {
             rename_assistant::Response::Response200(ok) => Ok(ok.body.name),
             rename_assistant::Response::Response400(refused) => Err(refusal(refused.body)),
@@ -249,7 +249,7 @@ impl Backend {
 
     pub async fn models(&self) -> Result<ModelList, String> {
         let request = list_models::Request::new();
-        match self.call(ListModels::to_raw_request(&Wire, request), ListModels::from_raw_response).await? {
+        match self.call(ListModels::to_raw_request(&Json, request), ListModels::from_raw_response).await? {
             list_models::Response::Response200(ok) => Ok(ok.body),
             list_models::Response::Response503(refused) => Err(refusal(refused.body)),
         }
@@ -257,7 +257,7 @@ impl Backend {
 
     pub async fn switch_model(&self, name: &str) -> Result<ModelList, String> {
         let request = switch_model::Request::new(ModelChoice { name: name.into() });
-        match self.call(SwitchModel::to_raw_request(&Wire, request), SwitchModel::from_raw_response).await? {
+        match self.call(SwitchModel::to_raw_request(&Json, request), SwitchModel::from_raw_response).await? {
             switch_model::Response::Response200(ok) => Ok(ok.body),
             switch_model::Response::Response400(refused) => Err(refusal(refused.body)),
             switch_model::Response::Response409(refused) => Err(refusal(refused.body)),
@@ -267,7 +267,7 @@ impl Backend {
 
     pub async fn model_health(&self) -> Result<ModelHealth, String> {
         let request = get_model_health::Request::new();
-        let raw = GetModelHealth::to_raw_request(&Wire, request);
+        let raw = GetModelHealth::to_raw_request(&Json, request);
         match self.call(raw, GetModelHealth::from_raw_response).await? {
             get_model_health::Response::Response200(ok) => Ok(ok.body),
         }
@@ -278,7 +278,7 @@ impl Backend {
         let answers = answers.iter().map(|id| MessageId { value: id.clone() }).collect();
         let request =
             retry_reply::Request::new(SessionId { value: session_id.into() }, RetryRequest { answers });
-        match self.call(RetryReply::to_raw_request(&Wire, request), RetryReply::from_raw_response).await? {
+        match self.call(RetryReply::to_raw_request(&Json, request), RetryReply::from_raw_response).await? {
             retry_reply::Response::Response200(ok) => Ok(Some(ok.body)),
             retry_reply::Response::Response409(refused) if refused.body.code == "nothing-to-retry" => {
                 Ok(None)
@@ -292,14 +292,14 @@ impl Backend {
     /// Stops the reply being written in the Session; nothing running is fine.
     pub async fn cancel_reply(&self, session_id: &str) -> Result<(), String> {
         let request = cancel_reply::Request::new(SessionId { value: session_id.into() });
-        match self.call(CancelReply::to_raw_request(&Wire, request), CancelReply::from_raw_response).await? {
+        match self.call(CancelReply::to_raw_request(&Json, request), CancelReply::from_raw_response).await? {
             cancel_reply::Response::Response204(_) => Ok(()),
         }
     }
 
     pub async fn calendar(&self) -> Result<Calendar, String> {
         let request = get_calendar::Request::new(None, None);
-        match self.call(GetCalendar::to_raw_request(&Wire, request), GetCalendar::from_raw_response).await? {
+        match self.call(GetCalendar::to_raw_request(&Json, request), GetCalendar::from_raw_response).await? {
             get_calendar::Response::Response200(ok) => Ok(ok.body),
             get_calendar::Response::Response400(refused) => Err(refusal(refused.body)),
         }
@@ -309,7 +309,7 @@ impl Backend {
     pub async fn mail(&self, query: &str, after: Option<&str>) -> Result<MailListing, String> {
         let query = Some(query.trim()).filter(|query| !query.is_empty()).map(str::to_string);
         let request = list_mail::Request::new(query, after.map(str::to_string));
-        match self.call(ListMail::to_raw_request(&Wire, request), ListMail::from_raw_response).await? {
+        match self.call(ListMail::to_raw_request(&Json, request), ListMail::from_raw_response).await? {
             list_mail::Response::Response200(ok) => Ok(ok.body),
             list_mail::Response::Response424(refused) => Err(refusal(refused.body)),
         }
@@ -318,7 +318,7 @@ impl Backend {
     #[allow(dead_code)]
     pub async fn mail_labels(&self) -> Result<MailLabels, String> {
         let request = list_mail_labels::Request::new();
-        let raw = ListMailLabels::to_raw_request(&Wire, request);
+        let raw = ListMailLabels::to_raw_request(&Json, request);
         match self.call(raw, ListMailLabels::from_raw_response).await? {
             list_mail_labels::Response::Response200(ok) => Ok(ok.body),
             list_mail_labels::Response::Response424(refused) => Err(refusal(refused.body)),
@@ -327,7 +327,7 @@ impl Backend {
 
     pub async fn mail_message(&self, id: &str) -> Result<MailMessage, String> {
         let request = get_mail::Request::new(id.into());
-        match self.call(GetMail::to_raw_request(&Wire, request), GetMail::from_raw_response).await? {
+        match self.call(GetMail::to_raw_request(&Json, request), GetMail::from_raw_response).await? {
             get_mail::Response::Response200(ok) => Ok(ok.body),
             get_mail::Response::Response404(refused) => Err(refusal(refused.body)),
             get_mail::Response::Response424(refused) => Err(refusal(refused.body)),
@@ -337,7 +337,7 @@ impl Backend {
     /// What is stored for the mail; no model call.
     pub async fn mail_assist(&self, id: &str) -> Result<MailAssist, String> {
         let request = get_mail_assist::Request::new(id.into());
-        let raw = GetMailAssist::to_raw_request(&Wire, request);
+        let raw = GetMailAssist::to_raw_request(&Json, request);
         match self.call(raw, GetMailAssist::from_raw_response).await? {
             get_mail_assist::Response::Response200(ok) => Ok(ok.body),
         }
@@ -346,7 +346,7 @@ impl Backend {
     /// Opens a new Session with the mail attached (ADR 0058).
     pub async fn discuss_mail(&self, id: &str) -> Result<Session, String> {
         let request = discuss_mail::Request::new(id.into());
-        match self.call(DiscussMail::to_raw_request(&Wire, request), DiscussMail::from_raw_response).await? {
+        match self.call(DiscussMail::to_raw_request(&Json, request), DiscussMail::from_raw_response).await? {
             discuss_mail::Response::Response200(ok) => Ok(ok.body),
             discuss_mail::Response::Response404(refused) => Err(refusal(refused.body)),
             discuss_mail::Response::Response424(refused) => Err(refusal(refused.body)),
@@ -362,7 +362,7 @@ impl Backend {
     ) -> Result<R, String> {
         let response = self.transport(raw).await?;
         let status = response.status_code;
-        read(&Wire, response).map_err(|error| match error {
+        read(&Wire::by_content_type(&response.headers), response).map_err(|error| match error {
             _ if status >= 500 => format!("the backend failed the request (HTTP {status})"),
             WirespecError::UnexpectedStatus(response) => {
                 let body = response.body.as_deref().and_then(|body| serde_json::from_slice(body).ok());
@@ -398,7 +398,7 @@ impl Backend {
         }
         if let Some(body) = raw.body {
             if !typed {
-                request = request.header("Content-Type", "application/json");
+                request = request.header("Content-Type", Json.content_type());
             }
             request = request.body(body);
         }

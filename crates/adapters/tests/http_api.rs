@@ -177,18 +177,24 @@ async fn an_onboarding_session_opens_with_the_opening_message_and_a_closed_sessi
 }
 
 #[tokio::test]
-async fn a_body_posted_as_text_plain_is_read_as_json_like_the_react_client_sends_it() {
+async fn a_json_body_is_read_as_json_whatever_its_content_type_and_answered_as_json() {
     let api = api();
-    let request = topcoat::router::request::Request::builder()
-        .method("POST")
-        .uri("/sessions")
-        .header("content-type", "text/plain;charset=UTF-8")
-        .body(Body::from(json!({ "onboarding": false }).to_string()))
-        .unwrap();
+    for content_type in [None, Some("text/plain;charset=UTF-8"), Some("application/x-unknown")] {
+        for accept in [None, Some("*/*"), Some("text/html, */*;q=0.8")] {
+            let mut request = topcoat::router::request::Request::builder().method("POST").uri("/sessions");
+            for (name, value) in [("content-type", content_type), ("accept", accept)] {
+                if let Some(value) = value {
+                    request = request.header(name, value);
+                }
+            }
+            let body = Body::from(json!({ "onboarding": false }).to_string());
 
-    let response = api.router.handle(request).await;
+            let response = api.router.handle(request.body(body).unwrap()).await;
 
-    assert_eq!(response.status().as_u16(), 200);
+            assert_eq!(response.status().as_u16(), 200, "{content_type:?} {accept:?}");
+            assert_eq!(response.headers()["content-type"], "application/json", "{content_type:?} {accept:?}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -284,7 +290,7 @@ async fn the_stream_of_a_session_that_does_not_exist_is_refused_as_the_contract_
         body: response.body().clone(),
     };
     let Ok(open_reply_stream::Response::Response404(not_found)) =
-        OpenReplyStream::from_raw_response(&Wire, raw)
+        OpenReplyStream::from_raw_response(&Wire::Json, raw)
     else {
         panic!("not the contract's 404")
     };
