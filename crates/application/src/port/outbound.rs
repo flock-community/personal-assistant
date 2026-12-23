@@ -2076,7 +2076,11 @@ pub trait AttachmentStore: Send + Sync {
     fn erase_unsent(&self, before: DateTime<Utc>) -> Result<usize, StoreError>;
 }
 
-/// Reads the text of a PDF or a Word document (ADR 0059). None when the file holds no text it can read.
+/// Reads the text of a PDF or a Word document, None when the file holds no text it can read, and draws the pages
+/// of a PDF that hold pictures (ADR 0059).
 pub trait DocumentReader: Send + Sync {
     fn text(&self, format: DocumentFormat, bytes: &[u8]) -> Option<String>;
+
+    /// The first `limit` pages of a PDF that hold a picture, each as a PNG file.
+    fn page_images(&self, pdf: &[u8], limit: usize) -> Vec<Vec<u8>>;
 }

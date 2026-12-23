@@ -171,7 +171,8 @@ sources = { vault = true, note_tasks = true, calendar = true, mail = false }
 # Attachments (ADR 0059): images, videos, documents and other files you send with a Message. vision says the chat model
 # takes images, video that it takes videos; the model server does not tell, so set them for the model you serve. A
 # model without them is told the file's name, type and size instead. The text of a PDF, a Word document or a text file
-# reaches the model up to document_tokens per document. Sizes are in MiB, at most 512.
+# reaches the model up to document_tokens per document, and with vision the first 4 pages with pictures of a PDF. Sizes
+# are in MiB, at most 512.
 [attachments]
 vision = true
 video = false

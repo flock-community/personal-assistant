@@ -499,6 +499,12 @@ impl DocumentReader for FakeDocumentReader {
         let body = text.strip_prefix("%PDF-").or_else(|| text.strip_prefix("PK\u{3}\u{4}"))?;
         Some(body.to_string())
     }
+
+    /// One page for each `<image>` in the text.
+    fn page_images(&self, bytes: &[u8], limit: usize) -> Vec<Vec<u8>> {
+        let count = String::from_utf8_lossy(bytes).matches("<image>").count();
+        (1..=count.min(limit)).map(|n| format!("page {n}").into_bytes()).collect()
+    }
 }
 
 impl SessionRepository for InMemoryStore {

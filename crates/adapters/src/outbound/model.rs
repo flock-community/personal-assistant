@@ -321,9 +321,9 @@ fn conversation(context: &Context) -> Vec<ChatMessage<'_>> {
                 let media = m
                     .attachments
                     .iter()
-                    .filter_map(|a| {
-                        let bytes = context.media.get(&a.id)?;
-                        wire::Part::media(a.kind, &a.media_type, bytes)
+                    .filter_map(|a| Some((a, context.media.get(&a.id)?)))
+                    .flat_map(|(a, files)| {
+                        files.iter().filter_map(|bytes| wire::Part::media(a.kind, &a.media_type, bytes))
                     })
                     .collect();
                 messages.push(ChatMessage::with_media(&m.text, media));

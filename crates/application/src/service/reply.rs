@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use chrono::{DateTime, Utc};
-use pa_domain::attachment::{Media, noted, shown};
+use pa_domain::attachment::{AttachmentKind, Media, PDF, noted, shown};
 use pa_domain::calendar::calendar_block;
 use pa_domain::connector::{ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content};
 use pa_domain::context::{
@@ -14,8 +14,8 @@ use pa_domain::context::{
 };
 use pa_domain::extraction::{ChunkPosition, ExtractionInput, ExtractionPlan, extraction_prompt};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, Fact, FactId, Message, MessageId, ModelPart, Provenance, RelationId,
-    Session, SessionId, Subject, Thread, ThreadId, UserMessage, linked_relations,
+    ApprovalId, AssistantMessage, AttachmentId, Fact, FactId, Message, MessageId, ModelPart, Provenance,
+    RelationId, Session, SessionId, Subject, Thread, ThreadId, UserMessage, linked_relations,
 };
 use pa_domain::recall::{fuse, recall_queries};
 use pa_domain::round::RoundBrief;
@@ -24,6 +24,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::assistant::RENAME_TOOL;
 use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress};
+use super::page_images::{PDFS_KEPT, PageImages, Pages};
 use super::tasks::TASKS_APPROVAL;
 use super::{
     AssistantService, ConsolidationService, MemoryWatch, ModeService, Ports, TaskService, VaultService, kind,
@@ -82,6 +83,7 @@ struct Core {
     tasks: Arc<TaskService>,
     vault: Arc<VaultService>,
     modes: Arc<ModeService>,
+    pages: PageImages,
     facts_changed: OnceLock<Hook>,
     /// How many turns run now: replies, resumed turns and left-over Extractions (ADR 0038 lets background work yield).
     turns: tokio::sync::watch::Sender<usize>,
@@ -145,6 +147,7 @@ impl ReplyService {
     ) -> Self {
         Self {
             core: Arc::new(Core {
+                pages: PageImages::new(ports.attachments.clone(), ports.documents.clone()),
                 ports,
                 settings,
                 tokens,
@@ -167,6 +170,11 @@ impl ReplyService {
     /// The number of turns running now, as a value that changes when one starts or ends.
     pub fn turns(&self) -> tokio::sync::watch::Receiver<usize> {
         self.core.turns.subscribe()
+    }
+
+    /// Drops the drawn pages of the user's PDFs. The caller holds the replies, so no turn draws them again meanwhile.
+    pub fn forget_pages(&self) {
+        self.core.pages.forget();
     }
 
     /// Called after each Extraction that ran, so the Notebook follows the Facts.
@@ -344,19 +352,49 @@ impl Core {
 
     /// The Message as the model reads it, with the text of its Documents and the images and videos the model takes
     /// (ADR 0059).
-    fn shown(&self, message: &UserMessage) -> UserMessage {
+    fn shown(&self, message: &UserMessage, pages: &HashMap<AttachmentId, Pages>) -> UserMessage {
+        let mut message = message.clone();
+        for attachment in &mut message.attachments {
+            attachment.page_images = pages.get(&attachment.id).map_or(0, |pages| pages.len());
+        }
         let attachments = self.settings().attachments;
-        shown(message, attachments.support(), attachments.document_tokens, self.tokens.as_ref())
+        let room = self.budget().part7_limit().max(0) as usize;
+        shown(&message, attachments.support(), attachments.document_tokens, room, self.tokens.as_ref())
+    }
+
+    /// The pages with pictures of the last [`PDFS_KEPT`] PDFs of the Session. The window seldom holds more, and drawing
+    /// them all would hold up the first reply after a restart.
+    async fn pages_of(
+        &self,
+        history: &[Message],
+        batch: &[UserMessage],
+    ) -> Result<HashMap<AttachmentId, Pages>, StoreError> {
+        let messages = history.iter().filter_map(Message::as_user).chain(batch);
+        let pdfs: Vec<AttachmentId> = messages
+            .flat_map(|message| &message.attachments)
+            .filter(|attachment| attachment.media_type == PDF)
+            .map(|attachment| attachment.id)
+            .collect();
+        let mut pages = HashMap::new();
+        for id in &pdfs[pdfs.len().saturating_sub(PDFS_KEPT)..] {
+            pages.insert(*id, self.pages.of(*id).await?);
+        }
+        Ok(pages)
     }
 
     /// The history as the model reads it: each user Message shown, and one whose reply the user stopped ends with
     /// [`INTERRUPTED_NOTE`].
-    fn shown_history(&self, history: &[Message], interrupted: &[MessageId]) -> Vec<Message> {
+    fn shown_history(
+        &self,
+        history: &[Message],
+        interrupted: &[MessageId],
+        pages: &HashMap<AttachmentId, Pages>,
+    ) -> Vec<Message> {
         history
             .iter()
             .map(|message| match message {
                 Message::User(user) if interrupted.contains(&user.id) => {
-                    let shown = self.shown(user);
+                    let shown = self.shown(user, pages);
                     let text = if shown.text.is_empty() {
                         INTERRUPTED_NOTE.to_owned()
                     } else {
@@ -364,7 +402,7 @@ impl Core {
                     };
                     Message::User(UserMessage { text, ..shown })
                 }
-                Message::User(user) => Message::User(self.shown(user)),
+                Message::User(user) => Message::User(self.shown(user, pages)),
                 other => other.clone(),
             })
             .collect()
@@ -412,12 +450,16 @@ impl Core {
 
     /// The bytes of the images and videos the Context's Messages carry. One that cannot be read leaves the model with
     /// the line that names it.
-    fn media_of(&self, context: &Context) -> Result<Media, StoreError> {
+    fn media_of(&self, context: &Context, pages: &HashMap<AttachmentId, Pages>) -> Result<Media, StoreError> {
         let mut media = Media::new();
         for attachment in context.messages.iter().filter_map(Message::as_user).flat_map(|m| &m.attachments) {
-            if let Some(bytes) = self.ports.attachments.bytes(attachment.id)? {
-                media.insert(attachment.id, Arc::new(bytes));
-            }
+            let files = if attachment.kind == AttachmentKind::Document {
+                let Some(pages) = pages.get(&attachment.id) else { continue };
+                pages.iter().take(attachment.page_images).cloned().collect()
+            } else {
+                Vec::from_iter(self.ports.attachments.bytes(attachment.id)?)
+            };
+            media.insert(attachment.id, Arc::new(files));
         }
         Ok(media)
     }
@@ -518,8 +560,9 @@ impl Core {
         let state = self.session_state(session_id)?;
         let read_back = self.read_back(&session, &history)?;
         let stored_history = history;
-        let history = self.shown_history(&stored_history, &session.interrupted);
-        let shown_batch: Vec<UserMessage> = batch.iter().map(|m| self.shown(m)).collect();
+        let pages = self.pages_of(&stored_history, batch).await?;
+        let history = self.shown_history(&stored_history, &session.interrupted, &pages);
+        let shown_batch: Vec<UserMessage> = batch.iter().map(|m| self.shown(m, &pages)).collect();
         let noted_batch: Vec<UserMessage> = batch.iter().map(noted).collect();
         let verbatim_turns =
             self.assembler().verbatim_turns(&history, state.as_ref(), &shown_batch, &read_back);
@@ -547,7 +590,7 @@ impl Core {
             vault.as_deref(),
             Reader::Model { developments: developments.as_ref().map(|brief| brief.text.as_str()) },
         )?;
-        context.media = self.media_of(&context)?;
+        context.media = self.media_of(&context, &pages)?;
         tracing::debug!(
             session = %session_id,
             turns = context.messages.len(),
