@@ -8,7 +8,7 @@ pub struct CreateTaskClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> create_task::CreateTask::Call for CreateTaskClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> create_task::CreateTask::Call for CreateTaskClient<'a, S, T> {
     async fn create_task(&self, body: TaskDraft) -> Result<create_task::Response, WirespecError> {
         let request = create_task::Request::new(body);
         let raw_request = create_task::CreateTask::to_raw_request(self.serialization, request);

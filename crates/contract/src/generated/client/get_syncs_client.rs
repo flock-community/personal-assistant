@@ -6,7 +6,7 @@ pub struct GetSyncsClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> get_syncs::GetSyncs::Call for GetSyncsClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> get_syncs::GetSyncs::Call for GetSyncsClient<'a, S, T> {
     async fn get_syncs(&self) -> Result<get_syncs::Response, WirespecError> {
         let request = get_syncs::Request::new();
         let raw_request = get_syncs::GetSyncs::to_raw_request(self.serialization, request);

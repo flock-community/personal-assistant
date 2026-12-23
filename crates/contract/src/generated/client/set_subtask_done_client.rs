@@ -8,7 +8,7 @@ pub struct SetSubtaskDoneClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> set_subtask_done::SetSubtaskDone::Call for SetSubtaskDoneClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> set_subtask_done::SetSubtaskDone::Call for SetSubtaskDoneClient<'a, S, T> {
     async fn set_subtask_done(&self, id: String, body: TaskDone) -> Result<set_subtask_done::Response, WirespecError> {
         let request = set_subtask_done::Request::new(id, body);
         let raw_request = set_subtask_done::SetSubtaskDone::to_raw_request(self.serialization, request);

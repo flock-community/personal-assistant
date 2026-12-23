@@ -9,7 +9,7 @@ pub struct SaveFeatureSettingsClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> save_feature_settings::SaveFeatureSettings::Call for SaveFeatureSettingsClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> save_feature_settings::SaveFeatureSettings::Call for SaveFeatureSettingsClient<'a, S, T> {
     async fn save_feature_settings(&self, id: String, body: FeatureSettings) -> Result<save_feature_settings::Response, WirespecError> {
         let request = save_feature_settings::Request::new(id, body);
         let raw_request = save_feature_settings::SaveFeatureSettings::to_raw_request(self.serialization, request);

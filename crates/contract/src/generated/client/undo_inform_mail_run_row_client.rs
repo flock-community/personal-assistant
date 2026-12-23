@@ -8,7 +8,7 @@ pub struct UndoInformMailRunRowClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> undo_inform_mail_run_row::UndoInformMailRunRow::Call for UndoInformMailRunRowClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> undo_inform_mail_run_row::UndoInformMailRunRow::Call for UndoInformMailRunRowClient<'a, S, T> {
     async fn undo_inform_mail_run_row(&self, id: String, body: MailActAnswer) -> Result<undo_inform_mail_run_row::Response, WirespecError> {
         let request = undo_inform_mail_run_row::Request::new(id, body);
         let raw_request = undo_inform_mail_run_row::UndoInformMailRunRow::to_raw_request(self.serialization, request);

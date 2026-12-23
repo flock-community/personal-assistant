@@ -7,7 +7,7 @@ pub struct DeleteProjectClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> delete_project::DeleteProject::Call for DeleteProjectClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> delete_project::DeleteProject::Call for DeleteProjectClient<'a, S, T> {
     async fn delete_project(&self, id: String) -> Result<delete_project::Response, WirespecError> {
         let request = delete_project::Request::new(id);
         let raw_request = delete_project::DeleteProject::to_raw_request(self.serialization, request);

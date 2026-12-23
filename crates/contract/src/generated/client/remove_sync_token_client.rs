@@ -7,7 +7,7 @@ pub struct RemoveSyncTokenClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> remove_sync_token::RemoveSyncToken::Call for RemoveSyncTokenClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> remove_sync_token::RemoveSyncToken::Call for RemoveSyncTokenClient<'a, S, T> {
     async fn remove_sync_token(&self, extension: String) -> Result<remove_sync_token::Response, WirespecError> {
         let request = remove_sync_token::Request::new(extension);
         let raw_request = remove_sync_token::RemoveSyncToken::to_raw_request(self.serialization, request);

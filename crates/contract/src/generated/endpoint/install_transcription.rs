@@ -88,10 +88,10 @@ impl Response409 {
 pub mod InstallTranscription {
     use super::*;
     pub trait Handler {
-        async fn install_transcription(&self, request: Request) -> Response;
+        fn install_transcription(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn install_transcription(&self) -> std::result::Result<Response, WirespecError>;
+        fn install_transcription(&self) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("transcription"), String::from("install")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };

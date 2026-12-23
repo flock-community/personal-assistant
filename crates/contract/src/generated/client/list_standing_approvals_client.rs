@@ -6,7 +6,7 @@ pub struct ListStandingApprovalsClient<'a, S: Serialization, T: Transportation> 
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> list_standing_approvals::ListStandingApprovals::Call for ListStandingApprovalsClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> list_standing_approvals::ListStandingApprovals::Call for ListStandingApprovalsClient<'a, S, T> {
     async fn list_standing_approvals(&self) -> Result<list_standing_approvals::Response, WirespecError> {
         let request = list_standing_approvals::Request::new();
         let raw_request = list_standing_approvals::ListStandingApprovals::to_raw_request(self.serialization, request);

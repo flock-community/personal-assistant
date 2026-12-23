@@ -90,10 +90,10 @@ impl Response404 {
 pub mod DisconnectSync {
     use super::*;
     pub trait Handler {
-        async fn disconnect_sync(&self, request: Request) -> Response;
+        fn disconnect_sync(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn disconnect_sync(&self, extension: String) -> std::result::Result<Response, WirespecError>;
+        fn disconnect_sync(&self, extension: String) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("sync"), encode_path_segment(serialization.serialize_path(&request.path.extension, std::any::TypeId::of::<String>())), String::from("disconnect")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };

@@ -7,7 +7,7 @@ pub struct RunSyncClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> run_sync::RunSync::Call for RunSyncClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> run_sync::RunSync::Call for RunSyncClient<'a, S, T> {
     async fn run_sync(&self, extension: String) -> Result<run_sync::Response, WirespecError> {
         let request = run_sync::Request::new(extension);
         let raw_request = run_sync::RunSync::to_raw_request(self.serialization, request);

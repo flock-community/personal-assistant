@@ -7,7 +7,7 @@ pub struct DismissReplacedSubtaskClient<'a, S: Serialization, T: Transportation>
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> dismiss_replaced_subtask::DismissReplacedSubtask::Call for DismissReplacedSubtaskClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> dismiss_replaced_subtask::DismissReplacedSubtask::Call for DismissReplacedSubtaskClient<'a, S, T> {
     async fn dismiss_replaced_subtask(&self, id: String) -> Result<dismiss_replaced_subtask::Response, WirespecError> {
         let request = dismiss_replaced_subtask::Request::new(id);
         let raw_request = dismiss_replaced_subtask::DismissReplacedSubtask::to_raw_request(self.serialization, request);

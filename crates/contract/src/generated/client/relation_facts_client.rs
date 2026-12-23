@@ -7,7 +7,7 @@ pub struct RelationFactsClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> relation_facts::RelationFacts::Call for RelationFactsClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> relation_facts::RelationFacts::Call for RelationFactsClient<'a, S, T> {
     async fn relation_facts(&self, id: String) -> Result<relation_facts::Response, WirespecError> {
         let request = relation_facts::Request::new(id);
         let raw_request = relation_facts::RelationFacts::to_raw_request(self.serialization, request);

@@ -9,7 +9,7 @@ pub struct PostVoiceNoteClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> post_voice_note::PostVoiceNote::Call for PostVoiceNoteClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> post_voice_note::PostVoiceNote::Call for PostVoiceNoteClient<'a, S, T> {
     async fn post_voice_note(&self, voice_note_id: MessageId, voice_note_authored_at: Instant, content_type: Option<String>, body: Vec<u8>) -> Result<post_voice_note::Response, WirespecError> {
         let request = post_voice_note::Request::new(voice_note_id, voice_note_authored_at, content_type, body);
         let raw_request = post_voice_note::PostVoiceNote::to_raw_request(self.serialization, request);

@@ -89,10 +89,10 @@ impl Response400 {
 pub mod OpenSession {
     use super::*;
     pub trait Handler {
-        async fn open_session(&self, request: Request) -> Response;
+        fn open_session(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn open_session(&self, body: OpenSessionRequest) -> std::result::Result<Response, WirespecError>;
+        fn open_session(&self, body: OpenSessionRequest) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("sessions")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<OpenSessionRequest>())) };

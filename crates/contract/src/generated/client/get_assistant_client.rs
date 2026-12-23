@@ -6,7 +6,7 @@ pub struct GetAssistantClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> get_assistant::GetAssistant::Call for GetAssistantClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> get_assistant::GetAssistant::Call for GetAssistantClient<'a, S, T> {
     async fn get_assistant(&self) -> Result<get_assistant::Response, WirespecError> {
         let request = get_assistant::Request::new();
         let raw_request = get_assistant::GetAssistant::to_raw_request(self.serialization, request);

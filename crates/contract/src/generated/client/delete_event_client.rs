@@ -7,7 +7,7 @@ pub struct DeleteEventClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> delete_event::DeleteEvent::Call for DeleteEventClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> delete_event::DeleteEvent::Call for DeleteEventClient<'a, S, T> {
     async fn delete_event(&self, id: String) -> Result<delete_event::Response, WirespecError> {
         let request = delete_event::Request::new(id);
         let raw_request = delete_event::DeleteEvent::to_raw_request(self.serialization, request);

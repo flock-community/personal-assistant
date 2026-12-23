@@ -8,7 +8,7 @@ pub struct EditTaskClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> edit_task::EditTask::Call for EditTaskClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> edit_task::EditTask::Call for EditTaskClient<'a, S, T> {
     async fn edit_task(&self, id: String, body: TaskChange) -> Result<edit_task::Response, WirespecError> {
         let request = edit_task::Request::new(id, body);
         let raw_request = edit_task::EditTask::to_raw_request(self.serialization, request);

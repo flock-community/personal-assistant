@@ -138,10 +138,10 @@ impl Response409 {
 pub mod SetFeatureSecret {
     use super::*;
     pub trait Handler {
-        async fn set_feature_secret(&self, request: Request) -> Response;
+        fn set_feature_secret(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn set_feature_secret(&self, id: String, key: String, body: FeatureSecret) -> std::result::Result<Response, WirespecError>;
+        fn set_feature_secret(&self, id: String, key: String, body: FeatureSecret) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("features"), encode_path_segment(serialization.serialize_path(&request.path.id, std::any::TypeId::of::<String>())), String::from("secrets"), encode_path_segment(serialization.serialize_path(&request.path.key, std::any::TypeId::of::<String>()))], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<FeatureSecret>())) };

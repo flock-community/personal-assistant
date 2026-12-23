@@ -8,7 +8,7 @@ pub struct RenameRelationClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> rename_relation::RenameRelation::Call for RenameRelationClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> rename_relation::RenameRelation::Call for RenameRelationClient<'a, S, T> {
     async fn rename_relation(&self, id: String, body: RelationName) -> Result<rename_relation::Response, WirespecError> {
         let request = rename_relation::Request::new(id, body);
         let raw_request = rename_relation::RenameRelation::to_raw_request(self.serialization, request);

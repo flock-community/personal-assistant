@@ -6,7 +6,7 @@ pub struct ListRelationsClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> list_relations::ListRelations::Call for ListRelationsClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> list_relations::ListRelations::Call for ListRelationsClient<'a, S, T> {
     async fn list_relations(&self) -> Result<list_relations::Response, WirespecError> {
         let request = list_relations::Request::new();
         let raw_request = list_relations::ListRelations::to_raw_request(self.serialization, request);

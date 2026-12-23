@@ -8,7 +8,7 @@ pub struct SetSyncTokenClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> set_sync_token::SetSyncToken::Call for SetSyncTokenClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> set_sync_token::SetSyncToken::Call for SetSyncTokenClient<'a, S, T> {
     async fn set_sync_token(&self, extension: String, body: SyncToken) -> Result<set_sync_token::Response, WirespecError> {
         let request = set_sync_token::Request::new(extension, body);
         let raw_request = set_sync_token::SetSyncToken::to_raw_request(self.serialization, request);

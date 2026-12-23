@@ -8,7 +8,7 @@ pub struct CreateCalendarClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> create_calendar::CreateCalendar::Call for CreateCalendarClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> create_calendar::CreateCalendar::Call for CreateCalendarClient<'a, S, T> {
     async fn create_calendar(&self, body: CalendarDraft) -> Result<create_calendar::Response, WirespecError> {
         let request = create_calendar::Request::new(body);
         let raw_request = create_calendar::CreateCalendar::to_raw_request(self.serialization, request);

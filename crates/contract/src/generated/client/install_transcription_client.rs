@@ -7,7 +7,7 @@ pub struct InstallTranscriptionClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> install_transcription::InstallTranscription::Call for InstallTranscriptionClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> install_transcription::InstallTranscription::Call for InstallTranscriptionClient<'a, S, T> {
     async fn install_transcription(&self) -> Result<install_transcription::Response, WirespecError> {
         let request = install_transcription::Request::new();
         let raw_request = install_transcription::InstallTranscription::to_raw_request(self.serialization, request);

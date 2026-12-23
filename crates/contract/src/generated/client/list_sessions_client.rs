@@ -6,7 +6,7 @@ pub struct ListSessionsClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> list_sessions::ListSessions::Call for ListSessionsClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> list_sessions::ListSessions::Call for ListSessionsClient<'a, S, T> {
     async fn list_sessions(&self) -> Result<list_sessions::Response, WirespecError> {
         let request = list_sessions::Request::new();
         let raw_request = list_sessions::ListSessions::to_raw_request(self.serialization, request);

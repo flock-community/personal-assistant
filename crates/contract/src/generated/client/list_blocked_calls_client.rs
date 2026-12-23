@@ -6,7 +6,7 @@ pub struct ListBlockedCallsClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> list_blocked_calls::ListBlockedCalls::Call for ListBlockedCallsClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> list_blocked_calls::ListBlockedCalls::Call for ListBlockedCallsClient<'a, S, T> {
     async fn list_blocked_calls(&self) -> Result<list_blocked_calls::Response, WirespecError> {
         let request = list_blocked_calls::Request::new();
         let raw_request = list_blocked_calls::ListBlockedCalls::to_raw_request(self.serialization, request);

@@ -8,7 +8,7 @@ pub struct ArchiveMailClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> archive_mail::ArchiveMail::Call for ArchiveMailClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> archive_mail::ArchiveMail::Call for ArchiveMailClient<'a, S, T> {
     async fn archive_mail(&self, id: String, body: MailActAnswer) -> Result<archive_mail::Response, WirespecError> {
         let request = archive_mail::Request::new(id, body);
         let raw_request = archive_mail::ArchiveMail::to_raw_request(self.serialization, request);

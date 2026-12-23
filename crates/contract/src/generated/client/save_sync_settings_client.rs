@@ -8,7 +8,7 @@ pub struct SaveSyncSettingsClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> save_sync_settings::SaveSyncSettings::Call for SaveSyncSettingsClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> save_sync_settings::SaveSyncSettings::Call for SaveSyncSettingsClient<'a, S, T> {
     async fn save_sync_settings(&self, extension: String, body: SyncSettings) -> Result<save_sync_settings::Response, WirespecError> {
         let request = save_sync_settings::Request::new(extension, body);
         let raw_request = save_sync_settings::SaveSyncSettings::to_raw_request(self.serialization, request);

@@ -8,7 +8,7 @@ pub struct ReportSpamClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> report_spam::ReportSpam::Call for ReportSpamClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> report_spam::ReportSpam::Call for ReportSpamClient<'a, S, T> {
     async fn report_spam(&self, id: String, body: MailActAnswer) -> Result<report_spam::Response, WirespecError> {
         let request = report_spam::Request::new(id, body);
         let raw_request = report_spam::ReportSpam::to_raw_request(self.serialization, request);

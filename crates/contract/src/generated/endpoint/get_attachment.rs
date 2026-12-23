@@ -146,10 +146,10 @@ impl Response416 {
 pub mod GetAttachment {
     use super::*;
     pub trait Handler {
-        async fn get_attachment(&self, request: Request) -> Response;
+        fn get_attachment(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn get_attachment(&self, id: AttachmentId, range: Option<String>) -> std::result::Result<Response, WirespecError>;
+        fn get_attachment(&self, id: AttachmentId, range: Option<String>) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("attachments"), encode_path_segment(serialization.serialize_path(&request.path.id, std::any::TypeId::of::<AttachmentId>()))], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: parameters(std::collections::HashMap::from([(String::from("Range"), request.headers.range.as_ref().map(|it| write_param(it, serialization)))])), body: None };

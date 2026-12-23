@@ -6,7 +6,7 @@ pub struct GetNotebookClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> get_notebook::GetNotebook::Call for GetNotebookClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> get_notebook::GetNotebook::Call for GetNotebookClient<'a, S, T> {
     async fn get_notebook(&self) -> Result<get_notebook::Response, WirespecError> {
         let request = get_notebook::Request::new();
         let raw_request = get_notebook::GetNotebook::to_raw_request(self.serialization, request);

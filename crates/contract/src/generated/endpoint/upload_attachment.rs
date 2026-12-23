@@ -136,10 +136,10 @@ impl Response415 {
 pub mod UploadAttachment {
     use super::*;
     pub trait Handler {
-        async fn upload_attachment(&self, request: Request) -> Response;
+        fn upload_attachment(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn upload_attachment(&self, id: AttachmentId, attachment_name: String, content_type: Option<String>, body: Vec<u8>) -> std::result::Result<Response, WirespecError>;
+        fn upload_attachment(&self, id: AttachmentId, attachment_name: String, content_type: Option<String>, body: Vec<u8>) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("attachments"), encode_path_segment(serialization.serialize_path(&request.path.id, std::any::TypeId::of::<AttachmentId>()))], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: parameters(std::collections::HashMap::from([(String::from("Attachment-Name"), Some(write_param(&request.headers.attachment_name, serialization))), (String::from("Content-Type"), request.headers.content_type.as_ref().map(|it| write_param(it, serialization)))])), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<Vec<u8>>())) };

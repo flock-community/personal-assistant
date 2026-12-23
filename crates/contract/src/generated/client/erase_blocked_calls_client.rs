@@ -6,7 +6,7 @@ pub struct EraseBlockedCallsClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> erase_blocked_calls::EraseBlockedCalls::Call for EraseBlockedCallsClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> erase_blocked_calls::EraseBlockedCalls::Call for EraseBlockedCallsClient<'a, S, T> {
     async fn erase_blocked_calls(&self) -> Result<erase_blocked_calls::Response, WirespecError> {
         let request = erase_blocked_calls::Request::new();
         let raw_request = erase_blocked_calls::EraseBlockedCalls::to_raw_request(self.serialization, request);

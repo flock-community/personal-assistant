@@ -6,7 +6,7 @@ pub struct ListMailDraftsClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> list_mail_drafts::ListMailDrafts::Call for ListMailDraftsClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> list_mail_drafts::ListMailDrafts::Call for ListMailDraftsClient<'a, S, T> {
     async fn list_mail_drafts(&self, after: Option<String>) -> Result<list_mail_drafts::Response, WirespecError> {
         let request = list_mail_drafts::Request::new(after);
         let raw_request = list_mail_drafts::ListMailDrafts::to_raw_request(self.serialization, request);

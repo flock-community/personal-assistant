@@ -8,7 +8,7 @@ pub struct CreateSubtaskClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> create_subtask::CreateSubtask::Call for CreateSubtaskClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> create_subtask::CreateSubtask::Call for CreateSubtaskClient<'a, S, T> {
     async fn create_subtask(&self, id: String, body: TaskChange) -> Result<create_subtask::Response, WirespecError> {
         let request = create_subtask::Request::new(id, body);
         let raw_request = create_subtask::CreateSubtask::to_raw_request(self.serialization, request);

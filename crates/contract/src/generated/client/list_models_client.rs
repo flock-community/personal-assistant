@@ -7,7 +7,7 @@ pub struct ListModelsClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> list_models::ListModels::Call for ListModelsClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> list_models::ListModels::Call for ListModelsClient<'a, S, T> {
     async fn list_models(&self) -> Result<list_models::Response, WirespecError> {
         let request = list_models::Request::new();
         let raw_request = list_models::ListModels::to_raw_request(self.serialization, request);

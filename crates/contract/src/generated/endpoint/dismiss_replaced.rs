@@ -90,10 +90,10 @@ impl Response404 {
 pub mod DismissReplaced {
     use super::*;
     pub trait Handler {
-        async fn dismiss_replaced(&self, request: Request) -> Response;
+        fn dismiss_replaced(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn dismiss_replaced(&self, id: String) -> std::result::Result<Response, WirespecError>;
+        fn dismiss_replaced(&self, id: String) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("tasks"), encode_path_segment(serialization.serialize_path(&request.path.id, std::any::TypeId::of::<String>())), String::from("replaced")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };

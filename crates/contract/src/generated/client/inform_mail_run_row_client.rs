@@ -8,7 +8,7 @@ pub struct InformMailRunRowClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> inform_mail_run_row::InformMailRunRow::Call for InformMailRunRowClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> inform_mail_run_row::InformMailRunRow::Call for InformMailRunRowClient<'a, S, T> {
     async fn inform_mail_run_row(&self, id: String, body: MailRunInformRequest) -> Result<inform_mail_run_row::Response, WirespecError> {
         let request = inform_mail_run_row::Request::new(id, body);
         let raw_request = inform_mail_run_row::InformMailRunRow::to_raw_request(self.serialization, request);

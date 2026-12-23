@@ -8,7 +8,7 @@ pub struct GetSessionClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> get_session::GetSession::Call for GetSessionClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> get_session::GetSession::Call for GetSessionClient<'a, S, T> {
     async fn get_session(&self, id: SessionId) -> Result<get_session::Response, WirespecError> {
         let request = get_session::Request::new(id);
         let raw_request = get_session::GetSession::to_raw_request(self.serialization, request);

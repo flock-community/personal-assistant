@@ -8,7 +8,7 @@ pub struct SaveModesClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> save_modes::SaveModes::Call for SaveModesClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> save_modes::SaveModes::Call for SaveModesClient<'a, S, T> {
     async fn save_modes(&self, body: ModeCatalogInput) -> Result<save_modes::Response, WirespecError> {
         let request = save_modes::Request::new(body);
         let raw_request = save_modes::SaveModes::to_raw_request(self.serialization, request);

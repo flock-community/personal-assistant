@@ -91,10 +91,10 @@ impl Response404 {
 pub mod RemoveSessionMail {
     use super::*;
     pub trait Handler {
-        async fn remove_session_mail(&self, request: Request) -> Response;
+        fn remove_session_mail(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn remove_session_mail(&self, id: SessionId) -> std::result::Result<Response, WirespecError>;
+        fn remove_session_mail(&self, id: SessionId) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("sessions"), encode_path_segment(serialization.serialize_path(&request.path.id, std::any::TypeId::of::<SessionId>())), String::from("mail")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };

@@ -60,10 +60,10 @@ impl Response200 {
 pub mod ListPendingApprovals {
     use super::*;
     pub trait Handler {
-        async fn list_pending_approvals(&self, request: Request) -> Response;
+        fn list_pending_approvals(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn list_pending_approvals(&self) -> std::result::Result<Response, WirespecError>;
+        fn list_pending_approvals(&self) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("approvals"), String::from("pending")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };

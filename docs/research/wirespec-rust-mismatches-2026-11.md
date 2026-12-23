@@ -11,6 +11,11 @@ TypeScript for this contract, so every issue below stands upstream. 0.24.3, whic
 2026-12, fixes issues 6, 7, 12 and 13 in the Rust emitter; their tests now pin the fix. Issues 1 and 3 are
 handled in the contract as of 2026-12-21. The other issues stand.
 
+Rust is generated with 0.26.0 since 2026-12-23, with the shared types and the serialization traits from its
+`wirespec-serde` crate (ADR 0026). That fixes issue 8: the futures are Send. Issues 2 and 11 stand: the crate writes an
+absent field as null, and a Bytes body as base64 unless its content type is `application/octet-stream`.
+`pa_contract::Wire` still handles both.
+
 How we tested: we captured the real HTTP traffic of a backend whose wire the contract describes, 441 request and
 response exchanges from its test suite, covering 84 of its 86 endpoints (the other two, a bytes upload and download,
 by a separate live test). We kept the distinct JSON shapes per endpoint and status (227 response bodies, 42 request

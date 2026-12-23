@@ -60,10 +60,10 @@ impl Response200 {
 pub mod ForgetVault {
     use super::*;
     pub trait Handler {
-        async fn forget_vault(&self, request: Request) -> Response;
+        fn forget_vault(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn forget_vault(&self) -> std::result::Result<Response, WirespecError>;
+        fn forget_vault(&self) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("vault")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };

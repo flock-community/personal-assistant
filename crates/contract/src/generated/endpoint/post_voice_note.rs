@@ -160,10 +160,10 @@ impl Response503 {
 pub mod PostVoiceNote {
     use super::*;
     pub trait Handler {
-        async fn post_voice_note(&self, request: Request) -> Response;
+        fn post_voice_note(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn post_voice_note(&self, voice_note_id: MessageId, voice_note_authored_at: Instant, content_type: Option<String>, body: Vec<u8>) -> std::result::Result<Response, WirespecError>;
+        fn post_voice_note(&self, voice_note_id: MessageId, voice_note_authored_at: Instant, content_type: Option<String>, body: Vec<u8>) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("voice-notes")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: parameters(std::collections::HashMap::from([(String::from("Voice-Note-Id"), Some(write_param(&request.headers.voice_note_id, serialization))), (String::from("Voice-Note-Authored-At"), Some(write_param(&request.headers.voice_note_authored_at, serialization))), (String::from("Content-Type"), request.headers.content_type.as_ref().map(|it| write_param(it, serialization)))])), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<Vec<u8>>())) };

@@ -6,7 +6,7 @@ pub struct ListCalendarsClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> list_calendars::ListCalendars::Call for ListCalendarsClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> list_calendars::ListCalendars::Call for ListCalendarsClient<'a, S, T> {
     async fn list_calendars(&self) -> Result<list_calendars::Response, WirespecError> {
         let request = list_calendars::Request::new();
         let raw_request = list_calendars::ListCalendars::to_raw_request(self.serialization, request);

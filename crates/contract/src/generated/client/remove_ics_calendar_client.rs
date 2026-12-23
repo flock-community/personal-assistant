@@ -7,7 +7,7 @@ pub struct RemoveIcsCalendarClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> remove_ics_calendar::RemoveIcsCalendar::Call for RemoveIcsCalendarClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> remove_ics_calendar::RemoveIcsCalendar::Call for RemoveIcsCalendarClient<'a, S, T> {
     async fn remove_ics_calendar(&self, id: String) -> Result<remove_ics_calendar::Response, WirespecError> {
         let request = remove_ics_calendar::Request::new(id);
         let raw_request = remove_ics_calendar::RemoveIcsCalendar::to_raw_request(self.serialization, request);

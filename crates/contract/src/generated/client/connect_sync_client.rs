@@ -7,7 +7,7 @@ pub struct ConnectSyncClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> connect_sync::ConnectSync::Call for ConnectSyncClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> connect_sync::ConnectSync::Call for ConnectSyncClient<'a, S, T> {
     async fn connect_sync(&self, extension: String) -> Result<connect_sync::Response, WirespecError> {
         let request = connect_sync::Request::new(extension);
         let raw_request = connect_sync::ConnectSync::to_raw_request(self.serialization, request);

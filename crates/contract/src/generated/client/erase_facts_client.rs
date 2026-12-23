@@ -8,7 +8,7 @@ pub struct EraseFactsClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> erase_facts::EraseFacts::Call for EraseFactsClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> erase_facts::EraseFacts::Call for EraseFactsClient<'a, S, T> {
     async fn erase_facts(&self, body: EraseFactsRequest) -> Result<erase_facts::Response, WirespecError> {
         let request = erase_facts::Request::new(body);
         let raw_request = erase_facts::EraseFacts::to_raw_request(self.serialization, request);

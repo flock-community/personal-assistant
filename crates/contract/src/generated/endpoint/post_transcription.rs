@@ -156,10 +156,10 @@ impl Response503 {
 pub mod PostTranscription {
     use super::*;
     pub trait Handler {
-        async fn post_transcription(&self, request: Request) -> Response;
+        fn post_transcription(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn post_transcription(&self, content_type: Option<String>, body: Vec<u8>) -> std::result::Result<Response, WirespecError>;
+        fn post_transcription(&self, content_type: Option<String>, body: Vec<u8>) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("transcriptions")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: parameters(std::collections::HashMap::from([(String::from("Content-Type"), request.headers.content_type.as_ref().map(|it| write_param(it, serialization)))])), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<Vec<u8>>())) };

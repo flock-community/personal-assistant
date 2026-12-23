@@ -9,7 +9,7 @@ pub struct RunFeatureActionClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> run_feature_action::RunFeatureAction::Call for RunFeatureActionClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> run_feature_action::RunFeatureAction::Call for RunFeatureActionClient<'a, S, T> {
     async fn run_feature_action(&self, id: String, action: String, body: FeatureActionRequest) -> Result<run_feature_action::Response, WirespecError> {
         let request = run_feature_action::Request::new(id, action, body);
         let raw_request = run_feature_action::RunFeatureAction::to_raw_request(self.serialization, request);

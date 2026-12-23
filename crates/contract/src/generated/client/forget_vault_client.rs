@@ -6,7 +6,7 @@ pub struct ForgetVaultClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> forget_vault::ForgetVault::Call for ForgetVaultClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> forget_vault::ForgetVault::Call for ForgetVaultClient<'a, S, T> {
     async fn forget_vault(&self) -> Result<forget_vault::Response, WirespecError> {
         let request = forget_vault::Request::new();
         let raw_request = forget_vault::ForgetVault::to_raw_request(self.serialization, request);

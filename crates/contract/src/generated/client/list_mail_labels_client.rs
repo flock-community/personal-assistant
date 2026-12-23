@@ -7,7 +7,7 @@ pub struct ListMailLabelsClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> list_mail_labels::ListMailLabels::Call for ListMailLabelsClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> list_mail_labels::ListMailLabels::Call for ListMailLabelsClient<'a, S, T> {
     async fn list_mail_labels(&self) -> Result<list_mail_labels::Response, WirespecError> {
         let request = list_mail_labels::Request::new();
         let raw_request = list_mail_labels::ListMailLabels::to_raw_request(self.serialization, request);

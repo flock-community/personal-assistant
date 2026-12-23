@@ -8,7 +8,7 @@ pub struct ApplyMailRunRowClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> apply_mail_run_row::ApplyMailRunRow::Call for ApplyMailRunRowClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> apply_mail_run_row::ApplyMailRunRow::Call for ApplyMailRunRowClient<'a, S, T> {
     async fn apply_mail_run_row(&self, id: String, body: MailRunApplyRequest) -> Result<apply_mail_run_row::Response, WirespecError> {
         let request = apply_mail_run_row::Request::new(id, body);
         let raw_request = apply_mail_run_row::ApplyMailRunRow::to_raw_request(self.serialization, request);

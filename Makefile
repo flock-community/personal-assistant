@@ -594,17 +594,20 @@ release: ## Build the workspace with optimisations
 test: ## Run the workspace's tests
 	cargo test --workspace
 
-# The Rust types of contract/session.ws (crates/contract). Checked in, as client/src/generated is, so a build needs no
-# Node.
-WIRESPEC_RUST := 0.24.3
 wire-samples: ## Capture the http_api wire again into crates/adapters/tests/fixtures/wire/samples.json
 	capture=$$(mktemp) && trap 'rm -f "$$capture"' EXIT && \
 	PA_WIRE_CAPTURE="$$capture" cargo test -q -p pa-adapters --test http_api && \
 	python3 scripts/wire-samples.py "$$capture" crates/adapters/tests/fixtures/wire/samples.json
 
+# The Rust types of contract/session.ws (crates/contract). Checked in, as client/src/generated is, so a build needs no
+# Node. The same version as wirespec-serde in Cargo.toml, which holds the shared types the generated code refers to.
+WIRESPEC_RUST := 0.26.0
+# crates/contract/src/lib.rs declares the modules and takes the shared types from wirespec-serde, so the generated
+# mod.rs and wirespec.rs go.
 generate-rust: ## Regenerate crates/contract from contract/session.ws
 	rm -rf crates/contract/src/generated
 	npx -y @flock/wirespec@$(WIRESPEC_RUST) compile -i contract -o crates/contract/src -l Rust --shared -e RustSerde -p generated
+	rm crates/contract/src/generated/mod.rs crates/contract/src/generated/wirespec.rs
 
 lint: ## Run clippy with warnings as errors
 	cargo clippy --workspace --all-targets --all-features -- -D warnings

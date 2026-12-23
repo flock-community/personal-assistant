@@ -8,7 +8,7 @@ pub struct EditCalendarClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> edit_calendar::EditCalendar::Call for EditCalendarClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> edit_calendar::EditCalendar::Call for EditCalendarClient<'a, S, T> {
     async fn edit_calendar(&self, id: String, body: CalendarDraft) -> Result<edit_calendar::Response, WirespecError> {
         let request = edit_calendar::Request::new(id, body);
         let raw_request = edit_calendar::EditCalendar::to_raw_request(self.serialization, request);

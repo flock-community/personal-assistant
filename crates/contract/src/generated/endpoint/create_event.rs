@@ -131,10 +131,10 @@ impl Response409 {
 pub mod CreateEvent {
     use super::*;
     pub trait Handler {
-        async fn create_event(&self, request: Request) -> Response;
+        fn create_event(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn create_event(&self, body: EventDraft) -> std::result::Result<Response, WirespecError>;
+        fn create_event(&self, body: EventDraft) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("calendar"), String::from("events")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<EventDraft>())) };

@@ -91,10 +91,10 @@ impl Response404 {
 pub mod RemoveRelationAddress {
     use super::*;
     pub trait Handler {
-        async fn remove_relation_address(&self, request: Request) -> Response;
+        fn remove_relation_address(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn remove_relation_address(&self, id: String, address: String) -> std::result::Result<Response, WirespecError>;
+        fn remove_relation_address(&self, id: String, address: String) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("relations"), encode_path_segment(serialization.serialize_path(&request.path.id, std::any::TypeId::of::<String>())), String::from("addresses"), encode_path_segment(serialization.serialize_path(&request.path.address, std::any::TypeId::of::<String>()))], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };

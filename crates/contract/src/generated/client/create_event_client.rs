@@ -8,7 +8,7 @@ pub struct CreateEventClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> create_event::CreateEvent::Call for CreateEventClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> create_event::CreateEvent::Call for CreateEventClient<'a, S, T> {
     async fn create_event(&self, body: EventDraft) -> Result<create_event::Response, WirespecError> {
         let request = create_event::Request::new(body);
         let raw_request = create_event::CreateEvent::to_raw_request(self.serialization, request);

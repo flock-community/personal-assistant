@@ -8,7 +8,7 @@ pub struct ReviseMailDraftClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> revise_mail_draft::ReviseMailDraft::Call for ReviseMailDraftClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> revise_mail_draft::ReviseMailDraft::Call for ReviseMailDraftClient<'a, S, T> {
     async fn revise_mail_draft(&self, id: String, body: DraftRevisionRequest) -> Result<revise_mail_draft::Response, WirespecError> {
         let request = revise_mail_draft::Request::new(id, body);
         let raw_request = revise_mail_draft::ReviseMailDraft::to_raw_request(self.serialization, request);

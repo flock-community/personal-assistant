@@ -9,7 +9,7 @@ pub struct AnswerApprovalClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> answer_approval::AnswerApproval::Call for AnswerApprovalClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> answer_approval::AnswerApproval::Call for AnswerApprovalClient<'a, S, T> {
     async fn answer_approval(&self, id: ApprovalId, body: ApprovalAnswer) -> Result<answer_approval::Response, WirespecError> {
         let request = answer_approval::Request::new(id, body);
         let raw_request = answer_approval::AnswerApproval::to_raw_request(self.serialization, request);

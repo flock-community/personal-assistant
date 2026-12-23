@@ -7,7 +7,7 @@ pub struct DiscussMailClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> discuss_mail::DiscussMail::Call for DiscussMailClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> discuss_mail::DiscussMail::Call for DiscussMailClient<'a, S, T> {
     async fn discuss_mail(&self, id: String) -> Result<discuss_mail::Response, WirespecError> {
         let request = discuss_mail::Request::new(id);
         let raw_request = discuss_mail::DiscussMail::to_raw_request(self.serialization, request);

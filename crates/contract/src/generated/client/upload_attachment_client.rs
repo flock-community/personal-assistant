@@ -8,7 +8,7 @@ pub struct UploadAttachmentClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> upload_attachment::UploadAttachment::Call for UploadAttachmentClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> upload_attachment::UploadAttachment::Call for UploadAttachmentClient<'a, S, T> {
     async fn upload_attachment(&self, id: AttachmentId, attachment_name: String, content_type: Option<String>, body: Vec<u8>) -> Result<upload_attachment::Response, WirespecError> {
         let request = upload_attachment::Request::new(id, attachment_name, content_type, body);
         let raw_request = upload_attachment::UploadAttachment::to_raw_request(self.serialization, request);

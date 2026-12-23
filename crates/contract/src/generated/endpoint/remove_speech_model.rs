@@ -90,10 +90,10 @@ impl Response404 {
 pub mod RemoveSpeechModel {
     use super::*;
     pub trait Handler {
-        async fn remove_speech_model(&self, request: Request) -> Response;
+        fn remove_speech_model(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn remove_speech_model(&self, name: String) -> std::result::Result<Response, WirespecError>;
+        fn remove_speech_model(&self, name: String) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("transcription"), String::from("models"), encode_path_segment(serialization.serialize_path(&request.path.name, std::any::TypeId::of::<String>()))], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };

@@ -8,7 +8,7 @@ pub struct EditProjectClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> edit_project::EditProject::Call for EditProjectClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> edit_project::EditProject::Call for EditProjectClient<'a, S, T> {
     async fn edit_project(&self, id: String, body: ProjectDraft) -> Result<edit_project::Response, WirespecError> {
         let request = edit_project::Request::new(id, body);
         let raw_request = edit_project::EditProject::to_raw_request(self.serialization, request);

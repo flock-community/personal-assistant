@@ -7,7 +7,7 @@ pub struct DismissReplacedClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> dismiss_replaced::DismissReplaced::Call for DismissReplacedClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> dismiss_replaced::DismissReplaced::Call for DismissReplacedClient<'a, S, T> {
     async fn dismiss_replaced(&self, id: String) -> Result<dismiss_replaced::Response, WirespecError> {
         let request = dismiss_replaced::Request::new(id);
         let raw_request = dismiss_replaced::DismissReplaced::to_raw_request(self.serialization, request);

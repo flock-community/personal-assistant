@@ -7,7 +7,7 @@ pub struct RunMailInboxClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> run_mail_inbox::RunMailInbox::Call for RunMailInboxClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> run_mail_inbox::RunMailInbox::Call for RunMailInboxClient<'a, S, T> {
     async fn run_mail_inbox(&self) -> Result<run_mail_inbox::Response, WirespecError> {
         let request = run_mail_inbox::Request::new();
         let raw_request = run_mail_inbox::RunMailInbox::to_raw_request(self.serialization, request);

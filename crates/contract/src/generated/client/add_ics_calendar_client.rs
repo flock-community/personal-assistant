@@ -8,7 +8,7 @@ pub struct AddIcsCalendarClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> add_ics_calendar::AddIcsCalendar::Call for AddIcsCalendarClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> add_ics_calendar::AddIcsCalendar::Call for AddIcsCalendarClient<'a, S, T> {
     async fn add_ics_calendar(&self, body: IcsCalendarDraft) -> Result<add_ics_calendar::Response, WirespecError> {
         let request = add_ics_calendar::Request::new(body);
         let raw_request = add_ics_calendar::AddIcsCalendar::to_raw_request(self.serialization, request);

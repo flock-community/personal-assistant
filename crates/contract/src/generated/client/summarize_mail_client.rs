@@ -7,7 +7,7 @@ pub struct SummarizeMailClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> summarize_mail::SummarizeMail::Call for SummarizeMailClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> summarize_mail::SummarizeMail::Call for SummarizeMailClient<'a, S, T> {
     async fn summarize_mail(&self, id: String) -> Result<summarize_mail::Response, WirespecError> {
         let request = summarize_mail::Request::new(id);
         let raw_request = summarize_mail::SummarizeMail::to_raw_request(self.serialization, request);

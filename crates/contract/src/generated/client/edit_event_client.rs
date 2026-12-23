@@ -8,7 +8,7 @@ pub struct EditEventClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> edit_event::EditEvent::Call for EditEventClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> edit_event::EditEvent::Call for EditEventClient<'a, S, T> {
     async fn edit_event(&self, id: String, body: EventDraft) -> Result<edit_event::Response, WirespecError> {
         let request = edit_event::Request::new(id, body);
         let raw_request = edit_event::EditEvent::to_raw_request(self.serialization, request);

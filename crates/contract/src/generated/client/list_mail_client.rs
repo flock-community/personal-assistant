@@ -7,7 +7,7 @@ pub struct ListMailClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> list_mail::ListMail::Call for ListMailClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> list_mail::ListMail::Call for ListMailClient<'a, S, T> {
     async fn list_mail(&self, q: Option<String>, after: Option<String>) -> Result<list_mail::Response, WirespecError> {
         let request = list_mail::Request::new(q, after);
         let raw_request = list_mail::ListMail::to_raw_request(self.serialization, request);

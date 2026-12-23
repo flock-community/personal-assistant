@@ -7,7 +7,7 @@ pub struct CheckMailClient<'a, S: Serialization, T: Transportation> {
     pub serialization: &'a S,
     pub transportation: &'a T,
 }
-impl<'a, S: Serialization, T: Transportation> check_mail::CheckMail::Call for CheckMailClient<'a, S, T> {
+impl<'a, S: Serialization + Sync, T: Transportation + Sync> check_mail::CheckMail::Call for CheckMailClient<'a, S, T> {
     async fn check_mail(&self, id: String) -> Result<check_mail::Response, WirespecError> {
         let request = check_mail::Request::new(id);
         let raw_request = check_mail::CheckMail::to_raw_request(self.serialization, request);

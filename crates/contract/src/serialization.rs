@@ -1,27 +1,28 @@
-use std::any::{Any, TypeId};
-use std::fmt::{self, Debug, Display};
-use std::str::FromStr;
+use std::fmt;
 
 use serde::de::{self, DeserializeOwned, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value};
+use wirespec_serde::{ContentSerialization, Format, OctetStream};
 
-use crate::wirespec::{
-    BodyDeserializer, BodySerializer, Deserializer, ParamDeserializer, ParamSerializer, PathDeserializer,
-    PathSerializer, Serialization, Serializer, WirespecError,
-};
+use crate::wirespec::WirespecError;
 
-/// JSON bodies with serde, and paths, headers and query parameters by `Display` and `FromStr`. A `Bytes` body is the
-/// bytes as they are: the generated endpoints hand it to the same body serializer as JSON (wirespec#803, issue 11),
-/// so it is told apart by its type. What the bytes are is the `Content-Type` header the contract declares next to it.
+/// The JSON of this contract, as a [`Format`] of `wirespec-serde`: the library makes it the `Serialization` the
+/// generated endpoints take, with paths, headers and query parameters as text. It is not the library's own `Json`,
+/// which differs in three ways the clients would notice (wirespec#803):
 ///
-/// A body that is not the JSON of its type fails with the path of the value that refused it, such as
-/// `messages[0].authoredAt`, or `.` for the body as a whole: the backend answers that path as the field of its
-/// invalid-fields Problem.
-///
-/// An absent `T?` is left out, not written as `null`, as the TypeScript client writes it (wirespec#803, issue 2).
+/// - An absent `T?` is left out, not written as `null`, as the TypeScript client writes it (issue 2).
+/// - A `Bytes` body is the bytes as they are, not a base64 string. What they are is the `Content-Type` header the
+///   contract declares next to it, such as `image/png`, so the library cannot choose by content type (issue 11).
+/// - A body that is not the JSON of its type fails with only the path of the value that refused it, such as
+///   `messages[0].authoredAt`, or `.` for the body as a whole: the backend answers that path as the field of its
+///   invalid-fields Problem. The library's error has the path and the reason in one text.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Wire;
+
+/// [`Wire`] with its content type, which it gives to a message whose contract declares no `Content-Type`.
+pub const JSON: ContentSerialization<'static, Wire> =
+    ContentSerialization { content_type: "application/json", serialization: &Wire };
 
 impl Wire {
     /// The JSON of a contract value, without its `null` members, in the order the type declares them. Wirespec has no
@@ -132,25 +133,12 @@ impl<'de> Visitor<'de> for JsonVisitor {
     }
 }
 
-impl BodySerializer for Wire {
-    fn serialize_body<T: Serialize + 'static>(&self, t: &T, _: TypeId) -> Vec<u8> {
-        match (t as &dyn Any).downcast_ref::<Vec<u8>>() {
-            Some(bytes) => bytes.clone(),
-            None => Self::json(t),
-        }
+impl Format for Wire {
+    fn write<T: Serialize>(&self, body: &T) -> Vec<u8> {
+        Self::json(body)
     }
-}
 
-impl BodyDeserializer for Wire {
-    fn deserialize_body<T: DeserializeOwned + 'static>(
-        &self,
-        raw: &[u8],
-        _: TypeId,
-    ) -> Result<T, WirespecError> {
-        if TypeId::of::<T>() == TypeId::of::<Vec<u8>>() {
-            let bytes: Box<dyn Any> = Box::new(raw.to_vec());
-            return Ok(*bytes.downcast::<T>().expect("T is Vec<u8>"));
-        }
+    fn read<T: DeserializeOwned>(&self, raw: &[u8]) -> Result<T, WirespecError> {
         let mut json = serde_json::Deserializer::from_slice(raw);
         let value = serde_path_to_error::deserialize(&mut json)
             .map_err(|error| WirespecError::Deserialization(error.path().to_string()))?;
@@ -158,54 +146,24 @@ impl BodyDeserializer for Wire {
             .map_err(|error| WirespecError::Deserialization(format!("invalid JSON syntax: {error}")))?;
         Ok(value)
     }
-}
 
-impl PathSerializer for Wire {
-    fn serialize_path<T: Display>(&self, t: &T, _: TypeId) -> String {
-        t.to_string()
+    fn write_bytes(&self, bytes: &[u8]) -> Vec<u8> {
+        OctetStream.write_bytes(bytes)
+    }
+
+    fn read_bytes(&self, raw: &[u8]) -> Result<Vec<u8>, WirespecError> {
+        OctetStream.read_bytes(raw)
     }
 }
-
-impl PathDeserializer for Wire {
-    fn deserialize_path<T: FromStr>(&self, raw: &str, _: TypeId) -> Result<T, WirespecError>
-    where
-        T::Err: Debug,
-    {
-        parse(raw)
-    }
-}
-
-impl ParamSerializer for Wire {
-    fn serialize_param<T: Display>(&self, value: &T, _: TypeId) -> String {
-        value.to_string()
-    }
-}
-
-impl ParamDeserializer for Wire {
-    fn deserialize_param<T: FromStr>(&self, value: &str, _: TypeId) -> Result<T, WirespecError>
-    where
-        T::Err: Debug,
-    {
-        parse(value)
-    }
-}
-
-fn parse<T: FromStr>(text: &str) -> Result<T, WirespecError>
-where
-    T::Err: Debug,
-{
-    text.parse().map_err(|error| WirespecError::Deserialization(format!("{error:?}")))
-}
-
-impl Serializer for Wire {}
-impl Deserializer for Wire {}
-impl Serialization for Wire {}
 
 #[cfg(test)]
 mod tests {
+    use std::any::TypeId;
+
     use serde_json::json;
 
     use super::*;
+    use crate::wirespec::BodySerializer;
 
     #[test]
     fn null_members_are_left_out_at_every_depth_and_array_items_stay() {

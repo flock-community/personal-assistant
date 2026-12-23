@@ -89,10 +89,10 @@ impl Response400 {
 pub mod EraseFacts {
     use super::*;
     pub trait Handler {
-        async fn erase_facts(&self, request: Request) -> Response;
+        fn erase_facts(&self, request: Request) -> impl std::future::Future<Output = Response> + Send;
     }
     pub trait Call {
-        async fn erase_facts(&self, body: EraseFactsRequest) -> std::result::Result<Response, WirespecError>;
+        fn erase_facts(&self, body: EraseFactsRequest) -> impl std::future::Future<Output = std::result::Result<Response, WirespecError>> + Send;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
         return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("facts"), String::from("erase")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<EraseFactsRequest>())) };
