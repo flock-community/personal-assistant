@@ -375,22 +375,22 @@ export interface Project {
   description: string;
   /** An archived Project and its Tasks are kept but hidden and unchangeable until it is brought back. */
   archived: boolean;
-  /** The Connector this Project is the local copy of, such as the id of a task Extension; absent (or null on the wire) for none. */
+  /** The Connector this Project is the local copy of, such as the id of a task Extension; absent for none. */
   linked?: string | null;
 }
 
 /** A Task, in at most one Project, ranked among every Task. */
 export interface Task {
   taskId: string;
-  /** Absent (or null on the wire) when the Task is in no Project. */
+  /** Absent when the Task is in no Project. */
   projectId?: string | null;
   title: string;
   description: string;
   /** A done Task keeps its place in the global rank. */
   done: boolean;
-  /** The day it is due as YYYY-MM-DD, no time; absent (or null on the wire) for none. */
+  /** The day it is due as YYYY-MM-DD, no time; absent for none. */
   due?: string | null;
-  /** The Connector this Linked Task comes from; absent (or null on the wire) for a Task that stays on this machine. */
+  /** The Connector this Linked Task comes from; absent for a Task that stays on this machine. */
   linked?: string | null;
   /** The user completed, reopened or edited it here and the Sync has not sent that to the Connector yet; for a Task that is
    * not linked, its create waits: it has no counterpart yet. */
@@ -406,7 +406,7 @@ export interface Task {
   replaced?: ReplacedFields | null;
 }
 
-/** The fields a Sync replaced; a field that was not replaced is absent (or null on the wire). `due` is the empty string
+/** The fields a Sync replaced; a field that was not replaced is absent. `due` is the empty string
  * for a due day the user had cleared. */
 export interface ReplacedFields {
   title?: string | null;
@@ -429,7 +429,7 @@ export interface Subtask {
   title: string;
   description: string;
   done: boolean;
-  /** The day it is due as YYYY-MM-DD, no time; absent (or null on the wire) for none. */
+  /** The day it is due as YYYY-MM-DD, no time; absent for none. */
   due?: string | null;
   linked?: string | null;
   /** As for a Task: the change waits to be sent. */
