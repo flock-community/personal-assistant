@@ -28,6 +28,7 @@ use reqwest::{Response, StatusCode};
 use super::egress::{Blocked, Egress, GuardedClient};
 
 pub use endpoint::JsonEndpoint;
+pub use wire::verdict_schema;
 use wire::{
     ChatCompletionChunk, ChatCompletionResponse, ChatMessage, EmbeddingResponse, ModelListResponse, Timings,
     ToolCallFragments, Usage,

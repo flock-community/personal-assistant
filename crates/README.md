@@ -216,6 +216,25 @@ The model server, API key and Recall settings come from `config.toml` and `PA_*`
 process of its own (the egress test covers it too). The calls outside the gateway (`lookup`, `injection` and the
 router suites) go through `JsonEndpoint` in the model adapter.
 
+### Compare models and prompts on an Aigentic platform
+
+`mail-verdict` can also publish its verdicts to an [Aigentic platform](https://github.com/flock-community/aigentic-platform)
+(ADR 0087). Each combination of model, verdict prompt and reply schema becomes a config version there, scored per flag
+on the same mails, with every wrong answer and its reason. Create an agent on the platform, put its name and secret in
+`.env`, and name the platform's API address on each run that should publish:
+
+```bash
+PA_EVAL_AIGENTIC_AGENT=pa-mail-verdict   # in .env
+PA_EVAL_AIGENTIC_SECRET=agt_...          # in .env
+make eval-mail-verdict ARGS="--publish-url https://<platform API>"
+```
+
+Without `--publish-url` nothing is sent, and a `--case` run cannot publish. The verdicts are in the evaluation
+`mail-verdict-cases`. The pass bar and the results file do not depend on the platform, and its accuracy leaves out
+failed replies, which the bar counts as errors. It scores the latest answer to each mail, so with more passes every
+verdict is listed but the score is not a sum over passes, as it is in the results file. Set both fields of the
+evaluation to categorical there to see misses and false alarms apart.
+
 ## Not ported
 
 - The Spring wiring tests that one gateway bean exists per engine: here `ModelServerGateway` serves both engines, and
