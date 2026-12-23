@@ -71,6 +71,9 @@ configured path with `sqlcipher_export`, checks the copy, and replaces the plain
   restore to a new account needs the saved copy of the key.
 - The backend binary is rebuilt by `make assistant` and `make desktop-update`. Its code signature changes with each
   build, so macOS asks once after each build whether the new binary may read the key. The user answers "Always Allow".
+  The status view of the desktop app says what the password unlocks while the backend starts. A new Keychain item has a
+  label that says the same, which macOS shows in its question. An item from an earlier version keeps its old label: a
+  change to it can cause a second question.
 - A coding agent can still run a program that the user lets read the key, or call the API on 8080. The encryption
   removes the plain file from its path. It does not make the agent an outsider. The threat model keeps that adversary
   as mitigated.
