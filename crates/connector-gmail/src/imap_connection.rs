@@ -204,7 +204,9 @@ impl Connection {
             None => Ok(()),
             // Google has no fixed list. These say "later"; every other refusal is about the account or the password.
             Some(why)
-                if ["UNAVAILABLE", "LIMIT", "INUSE", "Too many"].iter().any(|later| why.contains(later)) =>
+                if ["UNAVAILABLE", "LIMIT", "INUSE", "Too many", "OVERQUOTA", "exceeded"]
+                    .iter()
+                    .any(|later| why.contains(later)) =>
             {
                 Err(Failure::Unreachable)
             }

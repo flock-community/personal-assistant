@@ -209,9 +209,15 @@ async fn a_refused_password_is_told_apart_from_a_server_that_asks_to_come_back_l
 
     let refused = connector.call("search_messages", json!({ "query": "x" })).await;
     assert_eq!(refused.text, "Google refused the sign-in");
-    imap.state().refusal = "[ALERT] Too many simultaneous connections. (Failure)".into();
-    let later = connector.call("search_messages", json!({ "query": "x" })).await;
-    assert_eq!(later.text, "could not reach Gmail or the token endpoint");
+    for busy in [
+        "[ALERT] Too many simultaneous connections. (Failure)",
+        "[ALERT] Account exceeded command or bandwidth limits. (Failure)",
+        "[OVERQUOTA] Account exceeded command or bandwidth limits. (Failure)",
+    ] {
+        imap.state().refusal = busy.into();
+        let later = connector.call("search_messages", json!({ "query": "x" })).await;
+        assert_eq!(later.text, "could not reach Gmail or the token endpoint", "{busy}");
+    }
     connector.close().await;
 }
 

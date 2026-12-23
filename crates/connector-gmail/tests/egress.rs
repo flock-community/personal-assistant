@@ -179,6 +179,7 @@ fn the_imap_commands_cannot_delete_purge_store_or_send_a_mail() {
         "FETCH",
         "INUSE",
         "LIMIT",
+        "OVERQUOTA",
         "SEARCH",
         "UNAVAILABLE",
     ];
