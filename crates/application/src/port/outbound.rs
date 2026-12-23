@@ -34,7 +34,6 @@ use pa_domain::tasks::{
 };
 use pa_domain::vault::{ConflictedNote, Vault, VaultChoice, VaultNote};
 
-use super::inbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
 use crate::transcription::SpeechModel;
 
 /// A store failed. The text names the operation and the cause, never stored Personal Data.
@@ -319,6 +318,13 @@ pub enum RelationRename {
     Unknown,
     /// Another Relation has the name, ignoring case.
     Taken(Relation),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskAssignment {
+    Assigned(Task),
+    UnknownTask,
+    UnknownProject,
 }
 
 /// The user's Projects in their order of priority, and every Task in one global rank across Projects. A move rewrites the
@@ -679,6 +685,44 @@ pub trait BlockedCallLog: Send + Sync {
 
     /// Erases every Blocked Call and returns how many there were.
     fn erase_all(&self) -> Result<usize, StoreError>;
+}
+
+/// One mail, read in full for the user. `truncated` is true when the Connector cut the body. `in_inbox` is true when
+/// the mail has the INBOX label. `archived` is true when it is out of the inbox and in none of Trash, Spam, Sent and
+/// Drafts: Move to inbox applies to it only (ADR 0066).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailMessage {
+    pub id: String,
+    pub thread_id: String,
+    pub from: String,
+    pub to: String,
+    pub subject: String,
+    pub date: String,
+    pub body: String,
+    /// Every `Authentication-Results` header of the mail, topmost first.
+    pub authentication_results: Vec<String>,
+    /// The https link of the `List-Unsubscribe` header, as the Connector checked it (ADR 0082).
+    pub unsubscribe_link: Option<String>,
+    pub truncated: bool,
+    pub in_inbox: bool,
+    pub archived: bool,
+    /// The mail has the SPAM label: Not spam applies to it (ADR 0078).
+    pub in_spam: bool,
+}
+
+/// A mail-assist task could not run (ADR 0038). The texts are fixed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum MailAssistUnavailable {
+    #[error("the mailbox did not answer")]
+    Mailbox,
+    #[error("the model did not answer with a usable result")]
+    Model,
+    /// The room in the model window cannot hold even the headers of the mail, so no call is made.
+    #[error("the mail is too long for the model")]
+    NoRoom,
+    /// The user switched Mail assist off on the Features page (ADR 0069).
+    #[error("mail assist is switched off")]
+    Off,
 }
 
 /// Says whether a mail is spam, phishing, or text that instructs the assistant (ADR 0038).
