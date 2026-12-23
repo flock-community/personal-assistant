@@ -1899,9 +1899,10 @@ type ReplyEvent {
   shortfall: MemoryShortfall?
 }
 
-/* Pushed over the WebSocket that OpenReplyStream opens, one ReplyEvent per text frame; an absent approval, failure or
-   shortfall is null. The stream is a view: the stored reply stays the one GetSession returns, so a client that skips an
-   event it cannot read, such as one of a kind it does not know, still gets the reply from GetSession. */
+/* Pushed over the WebSocket that OpenReplyStream opens, one ReplyEvent per text frame; approval, failure and
+   shortfall are absent when there is none. The stream is a view: the stored reply stays the one GetSession returns, so
+   a client that skips an event it cannot read, such as one of a kind it does not know, still gets the reply from
+   GetSession. */
 channel ReplyStream -> ReplyEvent
 
 /* The WebSocket handshake of the ReplyStream. A channel carries no path in Wirespec (wirespec#803, issue 9), so the
@@ -2198,11 +2199,11 @@ endpoint RemoveRelationAddress DELETE /relations/{id: String}/addresses/{address
 }
 
 /* Projects in the order of priority the user gives them, and every Task in one global rank across Projects, first
-   priority first. A Task is in at most one Project: projectId null is none. linked names the Connector a Project,
-   Task or Subtask is the local copy of, such as the id of a task Extension; null for one that stays on this machine. repeats is that
+   priority first. A Task is in at most one Project: projectId absent is none. linked names the Connector a Project,
+   Task or Subtask is the local copy of, such as the id of a task Extension; absent for one that stays on this machine. repeats is that
    Connector's rule for a Linked Task that repeats, as text. pending: the user completed, reopened or edited the Linked
-   Task or linked Subtask here and the Sync has not sent it to the Connector yet; for a Task or Subtask with linked null
-   it says that its create waits, so it has no counterpart yet (a Task in a linked Project with linked null and pending
+   Task or linked Subtask here and the Sync has not sent it to the Connector yet; for a Task or Subtask without linked
+   it says that its create waits, so it has no counterpart yet (a Task in a linked Project without linked and with pending
    false stays on this machine only). deleting: the user deleted the Linked Task or linked Subtask here and the
    Connector has not answered: it is in no list, and is true only in the answer to the delete. notice: what the Sync
    tells about a delete the user made, until the user dismisses it or changes the item: "delete-failed" (the Connector
@@ -2233,7 +2234,7 @@ type Task {
   replaced: ReplacedFields?
 }
 
-/* The user's values that were replaced. A field that was not replaced is null; due is the day, or the empty string for a
+/* The user's values that were replaced. A field that was not replaced is left out; due is the day, or the empty string for a
    due day the user had cleared. */
 type ReplacedFields {
   title: String?,
@@ -2375,7 +2376,7 @@ endpoint ListArchivedTasks GET /archived-tasks -> {
 
 /* A new Task, last in the global rank, in the Project or in none. 400 with code invalid-fields: the title is blank.
    404: the Project is unknown. In a linked Project of a connected Connector the Task is added at the Connector by the
-   next Sync, so the answer has pending true and linked null until then (ADR 0049). */
+   next Sync, so the answer has pending true and no linked until then (ADR 0049). */
 endpoint CreateTask POST TaskDraft /tasks -> {
   200 -> Task
   400 -> Problem
@@ -2445,7 +2446,7 @@ endpoint ListSubtasks GET /subtasks -> {
 
 /* A new Subtask, last among the Subtasks of the Task, not done. 400 with code invalid-fields: the title is blank or
    the due day malformed. 404: the Task is unknown. Under a Linked Task, or a Task whose create waits, the Subtask is
-   added at the Connector by the Sync after its Task, so the answer has pending true and linked null until then. */
+   added at the Connector by the Sync after its Task, so the answer has pending true and no linked until then. */
 endpoint CreateSubtask POST TaskChange /tasks/{id: String}/subtasks -> {
   200 -> Subtask
   400 -> Problem
