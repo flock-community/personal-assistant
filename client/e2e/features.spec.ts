@@ -482,7 +482,7 @@ test("Mail while it is off sends the user to Gmail on the Features page, where i
 
   await mail.getByRole("button", { name: "Open Gmail in Features" }).click();
   const gmail = page.getByRole("article", { name: "Features" }).getByRole("region", { name: "Gmail" });
-  await expect(gmail).toContainText("make gmail-consent");
+  await expect(gmail).toContainText("press Connect Gmail");
 });
 
 test.describe("on a phone", () => {

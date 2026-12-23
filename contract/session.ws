@@ -1549,7 +1549,8 @@ enum FeatureFieldKind {
   PATH,
   SECRET,
   FIXED,
-  PROSE
+  PROSE,
+  LINK
 }
 
 /* SETTINGS: offered with the settings. REMOVE: offered under Remove, on the Privacy tab. */
@@ -1585,7 +1586,8 @@ type FeatureFieldCondition {
 
 /* One setting. value: of every kind but MULTI, which has values ("true" or "false" for a SWITCH). min, max and unit:
    of a NUMBER. secretSource: of a SECRET that is set, STORED or ENVIRONMENT; absent when none is set. A secret's value
-   is never sent. locked: why it cannot be changed now. FIXED and PROSE are shown, not changed. section: the heading of
+   is never sent. locked: why it cannot be changed now. FIXED, PROSE and LINK are shown, not changed; the value of a LINK is
+   the https address it opens. section: the heading of
    the part of the settings it is in, saved on its own; absent for the one part without a heading. */
 type FeatureField {
   key: String,

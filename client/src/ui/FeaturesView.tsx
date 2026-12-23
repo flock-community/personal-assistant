@@ -1125,7 +1125,7 @@ export function FieldRow({
 
   const group = field.kind === "CHOICE" || field.kind === "MULTI";
   const label =
-    group || field.kind === "PROSE" ? (
+    group || field.kind === "PROSE" || field.kind === "LINK" ? (
       <span className="text-ink">{field.label}</span>
     ) : (
       <label htmlFor={id} className="text-ink">
@@ -1204,6 +1204,20 @@ export function FieldRow({
         <p className="m-0 text-sm leading-relaxed break-words whitespace-pre-line">
           {field.value}
         </p>
+      );
+      break;
+    case "LINK":
+      control = (
+        <a
+          id={id}
+          href={field.value}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-describedby={described}
+          className="hud-button hud-button-primary"
+        >
+          {field.label}
+        </a>
       );
       break;
     case "FIXED":

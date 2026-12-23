@@ -224,7 +224,7 @@ impl SyncStore for SqliteStore {
                  UNION SELECT connector FROM subtasks WHERE connector IS NOT NULL
                  UNION SELECT connector FROM pending_changes
                  UNION SELECT connector FROM extension_settings WHERE connected_at IS NOT NULL
-                 UNION SELECT extension FROM extension_storage
+                 UNION SELECT extension FROM extension_storage WHERE key = 'token'
                  ORDER BY 1",
             )?
             .query_map([], |r| r.get(0))?

@@ -3,6 +3,9 @@
 Amends ADR 0046.
 Amended by ADR 0069: the storage is for each Feature; a task Extension's token is entered on the Features page.
 
+Amended by ADR 0089: the storage of Gmail can hold an address and an app password.
+Amended by ADR 0088: the storage of Gmail also holds a client id and a client secret.
+
 ## Context
 
 - The Todoist Extension (ADR 0046) takes its token from the environment variable `TODOIST_API_TOKEN`, read once at

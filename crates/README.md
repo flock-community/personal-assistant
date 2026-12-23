@@ -32,7 +32,8 @@ Configuration is `config.toml` in the working directory (the repository root und
 `PA_HOST`, `PA_PORT`, `PA_DB_PATH`, `PA_ENGINE` (`llama-cpp` or `omlx`), `PA_MODEL_URL`, `PA_EMBEDDING_URL`,
 `PA_MODEL`, `PA_EMBEDDING_MODEL` (the model names oMLX needs), `NOTEBOOK_PATH`, `PA_GMAIL_ENABLED`, `PA_VAULT_PATH`. Secrets come from
 the environment only, never from a file: `LLAMA_API_KEY` or `OMLX_API_KEY`, `CALENDAR_ICS_URL` (the calendar's secret
-address), and `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` for the Gmail Connector. `RUST_LOG` sets
+address), and `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` for the Gmail Connector, which the user can
+also enter on the Features page. `RUST_LOG` sets
 the log filter; log lines carry ids, counts and timings only.
 
 - **Notebook** (ADR 0025): set `notebook.path` (or `NOTEBOOK_PATH`, `~` expanded) to a folder such as an Obsidian
@@ -50,7 +51,8 @@ the log filter; log lines carry ids, counts and timings only.
   `calendar.days` days lead the first current Message, between `<calendar>` markers.
 - **Gmail** (ADR 0021, 0022): off by default. The Connector is the `connector-gmail` binary of this workspace
   (`crates/connector-gmail`); `make build` (or `cargo build --bin connector-gmail`) puts it next to `personal-assistant`, where the
-  backend looks for it unless `connectors.gmail.command` names another program. To set it up:
+  backend looks for it unless `connectors.gmail.command` names another program. To set it up, open Features > Gmail in
+  the client: a Google sign-in (ADR 0088) or an app password (ADR 0089). Or, with the credentials in the environment, which win over the stored ones:
 
   ```sh
   # 1. In Google Cloud, create an OAuth client of type "Desktop app" for the Gmail API and put its
@@ -64,10 +66,11 @@ the log filter; log lines carry ids, counts and timings only.
 
   The backend starts the Connector and speaks MCP to it over stdio, with only the three credentials, the optional
   `GMAIL_API_BASE_URL`/`GMAIL_OAUTH_BASE_URL` (https, or http for 127.0.0.1 or localhost only; for tests and demos)
-  and a minimal `PATH` in its environment. The start fails when it is enabled but missing a credential or the
-  program. The Connector serves four tools, `search_messages`, `get_message` (headers, plain-text body, thread id, every `Authentication-Results` header and `unsubscribe_link`, the https link of the `List-Unsubscribe` header or null, ADR 0082; a chat lookup has the link removed before the model or the Session sees it), `list_labels` and `modify_labels`;
+  and a minimal `PATH` in its environment. Enabled without a credential, it stays off (ADR 0088); the start fails when the
+  configuration enables it and the program is missing. The Connector serves four tools, `search_messages`, `get_message` (headers, plain-text body, thread id, every `Authentication-Results` header and `unsubscribe_link`, the https link of the `List-Unsubscribe` header or null, ADR 0082; a chat lookup has the link removed before the model or the Session sees it), `list_labels` and `modify_labels`;
   the last applies or removes existing user labels and STARRED, IMPORTANT and UNREAD only, so it cannot archive,
-  delete or send. It reaches only `gmail.googleapis.com` and `oauth2.googleapis.com`, and logs tool names, outcomes
+  delete or send. It reaches only `gmail.googleapis.com` and `oauth2.googleapis.com`, or with an app password only
+  `imap.gmail.com` (`GMAIL_IMAP_URL` names a fake server on 127.0.0.1 for tests), and logs tool names, outcomes
   and durations to stderr, never arguments or mail.
 
 The server has no authentication, so it listens on `127.0.0.1` by default. A state-changing request or a WebSocket
@@ -105,7 +108,7 @@ Dependencies point inward only.
 | `crates/web` (`pa-web`) | The topcoat pages: session list, conversation with the reply streamed over server-sent events, the Approval prompt with the arguments in full, Disclosures under each reply, the Braindump switch, the Notebook, the Audit Export, and settings (model switcher, Always Approvals, every Disclosure). No client build step: one small script and one stylesheet. |
 | `crates/extension-todoist` (`pa-extension-todoist`) | The Todoist Extension (ADR 0046, 0049, 0050): `TodoistExtension` implements `TaskExtension` over the Todoist API, `description()` is what it tells the core about itself, and `TodoistConfig` is its configuration section. It builds its client over `Egress` and holds the only Todoist code in the workspace. |
 | `crates/app` (`pa-app`) | The `personal-assistant` binary: configuration, wiring, start-up work, serving. `src/extensions.rs` lists the task Extensions the backend ships. |
-| `crates/connector-gmail` (`pa-connector-gmail`) | A program of its own, depending on no other crate here: the `connector-gmail` MCP server over stdio (the tool allow-list, the Gmail REST calls, the access token kept in memory, HTML stripping) and the `gmail-consent` binary for the one-time OAuth consent, both in `src/bin/` over the library. `http.rs` is its only module that opens a connection. |
+| `crates/connector-gmail` (`pa-connector-gmail`) | A program of its own, depending on no other crate here: the `connector-gmail` MCP server over stdio (the tool allow-list, the Gmail REST calls, the access token kept in memory, HTML stripping) and the `gmail-consent` binary for the one-time OAuth consent, both in `src/bin/` over the library. `http.rs` and, for an app password, `imap_connection.rs` are its only modules that open a connection. |
 | `crates/eval` (`pa-eval`) | The `pa-eval` binary: the evaluation harness (see Evaluations). |
 | `crates/tui` (`pa-tui`) | The `pa-tui` binary: the terminal client of ADR 0026 on ratatui. Of the crates here it depends only on `pa-contract`, and speaks the API through the endpoints and types generated there (`src/api.rs`). The egress test leaves it out: it is a client of the backend, not part of it. |
 | `crates/stack` (`pa-stack`) | The stack runner of the desktop app without Tauri (ADR 0029, 0035, 0060): `Stack` starts the model server, the backend and `vite preview`, checks for and runs updates; `control` serves Update and Restart on `127.0.0.1:14174`. The `pa-stack` binary (`make stack`) runs both with no window. It depends on no other crate here and, like the terminal client, sits outside the backend. |

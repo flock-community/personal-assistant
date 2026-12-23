@@ -34,6 +34,7 @@ use pa_domain::tasks::{
 };
 use pa_domain::vault::{ConflictedNote, Vault, VaultChoice, VaultNote};
 
+use crate::feature::SecretSource;
 use crate::transcription::SpeechModel;
 
 /// A store failed. The text names the operation and the cause, never stored Personal Data.
@@ -1022,6 +1023,52 @@ pub trait Connector: Send + Sync {
     async fn act(&self, _tool: &str, _arguments: &str) -> Option<Result<Acted, ConnectorError>> {
         None
     }
+}
+
+/// How far the user's sign-in to a Connector is (ADR 0088, ADR 0089). It holds no credential. There are two ways in: an
+/// OAuth client with a token, or an address with an app password. The credentials of one way never go with the other.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignInState {
+    /// Where the OAuth client comes from; None when it is not entered.
+    pub client: Option<SecretSource>,
+    /// Where the token the sign-in gives comes from; None before the first one.
+    pub token: Option<SecretSource>,
+    /// The account address is stored.
+    pub address: bool,
+    /// An app password for the address is stored, and the service took it. It is then the way in.
+    pub app_password: bool,
+    /// The page of the service the user opens to give access, while a sign-in waits for them.
+    pub waiting: Option<String>,
+    /// Why the last sign-in gave no token.
+    pub problem: Option<String>,
+    /// The service no longer takes the token or the app password: the user must sign in again.
+    pub refused: bool,
+}
+
+/// The user's sign-in to a Connector, started from the Features page (ADR 0088).
+#[async_trait]
+pub trait ConnectorSignIn: Send + Sync {
+    fn state(&self) -> Result<SignInState, StoreError>;
+
+    /// Keeps the OAuth client of the file the service gave the user, and forgets the token of the one before. The inner
+    /// error says why the file cannot be used, never what is in it.
+    async fn set_client(&self, file: &str) -> Result<Result<(), String>, StoreError>;
+
+    /// Keeps the account address, and forgets the app password of the one before.
+    async fn set_address(&self, address: &str) -> Result<Result<(), String>, StoreError>;
+
+    /// Tries the app password with the stored address, and keeps it when the service takes it. It then takes the place
+    /// of the OAuth client and its token, which are forgotten. The inner error says why it was not kept.
+    async fn set_app_password(&self, password: &str) -> Result<Result<(), String>, StoreError>;
+
+    /// Removes the app password, and the address when `address` is set.
+    async fn remove_app_password(&self, address: bool) -> Result<(), StoreError>;
+
+    /// Starts a sign-in in the place of one that still waits. It goes on in the background; `state` tells how it ends.
+    async fn start(&self) -> Result<(), ConnectorError>;
+
+    /// Removes every stored credential, and stops the Connector from using them.
+    async fn forget(&self) -> Result<(), StoreError>;
 }
 
 /// What an Outward Act answered, and where it put a note: the path of a written note, or the path in `.trash/`.

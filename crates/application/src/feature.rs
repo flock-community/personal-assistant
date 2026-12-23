@@ -163,6 +163,8 @@ pub enum FieldKind {
     Fixed,
     /// Shown as prose under its label, not changed here.
     Prose,
+    /// An https address the user opens, under its label.
+    Link,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
