@@ -45,9 +45,9 @@ fn a_session_lists_each_message_with_its_attachments_in_order() {
     let store = SqliteStore::open(&dir.path().join("a.db")).unwrap();
     let (session, message) = session_with_message(&store);
     let first = document("one");
-    let second = Attachment { page_images: 3, ..document("two") };
-    store.save(&first, b"one", &[]).unwrap();
-    store.save(&second, b"two", &[b"p1".to_vec(), b"p2".to_vec(), b"p3".to_vec()]).unwrap();
+    let second = document("two");
+    store.save(&first, b"one").unwrap();
+    store.save(&second, b"two").unwrap();
 
     store.attach(message, &[second.id, first.id]).unwrap();
 
@@ -55,7 +55,6 @@ fn a_session_lists_each_message_with_its_attachments_in_order() {
     let user = found.user_messages().next().unwrap();
     assert_eq!(user.attachments, vec![second.clone(), first.clone()]);
     assert_eq!(store.message_of(first.id).unwrap(), Some(message));
-    assert_eq!(store.page_images(second.id).unwrap(), [b"p1", b"p2", b"p3"]);
     assert_eq!(store.bytes(second.id).unwrap().as_deref(), Some(&b"two"[..]));
 }
 
@@ -65,9 +64,9 @@ fn an_upload_saved_again_keeps_what_it_holds_and_joins_one_message_only() {
     let (_, message) = session_with_message(&store);
     let (_, other) = session_with_message(&store);
     let attachment = document("first");
-    store.save(&attachment, b"first", &[]).unwrap();
+    store.save(&attachment, b"first").unwrap();
 
-    store.save(&Attachment { text: Some("second".into()), ..attachment.clone() }, b"second", &[]).unwrap();
+    store.save(&Attachment { text: Some("second".into()), ..attachment.clone() }, b"second").unwrap();
     store.attach(message, &[attachment.id]).unwrap();
     store.attach(other, &[attachment.id]).unwrap();
 
@@ -81,8 +80,8 @@ fn only_unsent_uploads_older_than_the_cut_are_erased() {
     let (_, message) = session_with_message(&store);
     let sent = document("sent");
     let unsent = document("unsent");
-    store.save(&sent, b"sent", &[]).unwrap();
-    store.save(&unsent, b"unsent", &[]).unwrap();
+    store.save(&sent, b"sent").unwrap();
+    store.save(&unsent, b"unsent").unwrap();
     store.attach(message, &[sent.id]).unwrap();
 
     assert_eq!(store.erase_unsent(Utc::now() - Duration::days(1)).unwrap(), 0);
@@ -99,7 +98,7 @@ fn an_encrypted_database_holds_no_attachment_in_plain_bytes() {
     let keys = KeyFile::new(dir.path().join("database.key"));
     let store = SqliteStore::open_encrypted(&path, &keys).unwrap();
     let attachment = document(SECRET);
-    store.save(&attachment, SECRET.as_bytes(), &[]).unwrap();
+    store.save(&attachment, SECRET.as_bytes()).unwrap();
     drop(store);
 
     let file = std::fs::read(&path).unwrap();
@@ -204,7 +203,7 @@ fn the_pages_of_a_pdf_that_hold_a_picture_are_drawn_and_stop_at_the_limit() {
     let icon = "/Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceGray /BitsPerComponent 8";
     let file = pdf_with_images(&[(icon, &[0; 256]), (PICTURE, &red), (PICTURE, &red)]);
 
-    let pages = DocumentText.page_images(DocumentFormat::Pdf, &file, 9);
+    let pages = DocumentText.page_images(&file, 9);
 
     assert_eq!(pages.len(), 2);
     let mut reader = png::Decoder::new(std::io::Cursor::new(&pages[0])).read_info().unwrap();
@@ -213,7 +212,7 @@ fn the_pages_of_a_pdf_that_hold_a_picture_are_drawn_and_stop_at_the_limit() {
     assert_eq!((info.width, info.height), (989, 1280));
     let middle = (1280 / 2 * 989 + 989 / 2) * info.color_type.samples();
     assert_eq!(pixels[middle..middle + 3], [255, 0, 0]);
-    assert_eq!(DocumentText.page_images(DocumentFormat::Pdf, &file, 1).len(), 1);
+    assert_eq!(DocumentText.page_images(&file, 1).len(), 1);
 }
 
 #[test]
@@ -221,9 +220,9 @@ fn a_pdf_without_pictures_or_broken_or_crafted_has_no_pages_to_send() {
     let circular = pdf_with_images(&[(&PICTURE.replace("/DeviceRGB", "6 0 R"), &[1; 64 * 64])]);
 
     for file in [pdf("Invoice 42 is due"), b"%PDF-1.4 broken".to_vec()] {
-        assert!(DocumentText.page_images(DocumentFormat::Pdf, &file, 9).is_empty());
+        assert!(DocumentText.page_images(&file, 9).is_empty());
     }
-    DocumentText.page_images(DocumentFormat::Pdf, &circular, 9);
+    DocumentText.page_images(&circular, 9);
 }
 
 struct Api {

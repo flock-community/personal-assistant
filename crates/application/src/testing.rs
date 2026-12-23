@@ -119,7 +119,6 @@ struct State {
 struct StoredAttachment {
     attachment: Attachment,
     bytes: Vec<u8>,
-    page_images: Vec<Vec<u8>>,
     message_id: Option<MessageId>,
     stored_at: DateTime<Utc>,
 }
@@ -446,13 +445,12 @@ impl PersonalDataStore for InMemoryStore {
 
 /// Stored uploads keep the time of the fake clock's start: the fake has no clock of its own.
 impl AttachmentStore for InMemoryStore {
-    fn save(&self, attachment: &Attachment, bytes: &[u8], page_images: &[Vec<u8>]) -> Result<(), StoreError> {
+    fn save(&self, attachment: &Attachment, bytes: &[u8]) -> Result<(), StoreError> {
         self.with(|s| {
             if !s.attachments.iter().any(|a| a.attachment.id == attachment.id) {
                 s.attachments.push(StoredAttachment {
                     attachment: attachment.clone(),
                     bytes: bytes.to_vec(),
-                    page_images: page_images.to_vec(),
                     message_id: None,
                     stored_at: "2026-09-24T10:00:00Z".parse().expect("valid instant"),
                 });
@@ -471,13 +469,6 @@ impl AttachmentStore for InMemoryStore {
 
     fn bytes(&self, id: AttachmentId) -> Result<Option<Vec<u8>>, StoreError> {
         Ok(self.with(|s| s.attachments.iter().find(|a| a.attachment.id == id).map(|a| a.bytes.clone())))
-    }
-
-    fn page_images(&self, id: AttachmentId) -> Result<Vec<Vec<u8>>, StoreError> {
-        let of = |s: &mut State| {
-            s.attachments.iter().find(|a| a.attachment.id == id).map(|a| a.page_images.clone())
-        };
-        Ok(self.with(of).unwrap_or_default())
     }
 
     fn attach(&self, message_id: MessageId, ids: &[AttachmentId]) -> Result<(), StoreError> {
@@ -510,7 +501,7 @@ impl DocumentReader for FakeDocumentReader {
     }
 
     /// One page for each `<image>` in the text.
-    fn page_images(&self, _format: DocumentFormat, bytes: &[u8], limit: usize) -> Vec<Vec<u8>> {
+    fn page_images(&self, bytes: &[u8], limit: usize) -> Vec<Vec<u8>> {
         let count = String::from_utf8_lossy(bytes).matches("<image>").count();
         (1..=count.min(limit)).map(|n| format!("page {n}").into_bytes()).collect()
     }

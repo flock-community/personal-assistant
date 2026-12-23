@@ -19,7 +19,6 @@ const ERASED: &[&str] = &[
     "DELETE FROM standing_approvals WHERE session_id IS NOT NULL",
     "DELETE FROM session_states",
     "DELETE FROM pending_extractions",
-    "DELETE FROM attachment_page_images",
     "DELETE FROM attachments",
     "DELETE FROM messages",
     "DELETE FROM facts_fts",

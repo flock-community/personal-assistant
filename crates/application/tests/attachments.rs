@@ -185,6 +185,20 @@ async fn the_pages_of_a_pdf_with_pictures_follow_the_text_up_to_four() {
 }
 
 #[tokio::test]
+async fn a_later_reply_and_one_after_a_restart_still_send_the_pages_of_a_pdf() {
+    let app = App::new();
+    let report = app.stored(upload("report.pdf", "application/pdf", b"%PDF-Sales rose <image>")).await;
+    let (session, _) = app.send_with("Look", &[&report]).await;
+
+    app.send(Some(&session), "And the axis?").await;
+    assert_eq!(*app.fakes.model.last_context().media[&report.id], [b"page 1".to_vec()]);
+
+    let again = app.restarted();
+    again.send(Some(&session), "And the legend?").await;
+    assert_eq!(*again.fakes.model.last_context().media[&report.id], [b"page 1".to_vec()]);
+}
+
+#[tokio::test]
 async fn without_vision_the_model_is_told_that_a_pdf_holds_pictures_it_cannot_see() {
     let app = with(|s| s.attachments.vision = false);
     let report = app.stored(upload("report.pdf", "application/pdf", b"%PDF-Sales rose <image>")).await;

@@ -32,9 +32,9 @@ Context Assembly puts after the text of the Message one block for each Attachmen
 `<attachment>` markers, cut to `attachments.document_tokens` with a note. An Image or a Video gives a line that names
 it. The model gateway sends each Image as an `image_url` part and each Video as a `video_url` part, as data URLs, after
 the text. It sends them only while `attachments.vision` (on by default) or `attachments.video` (off by default) is on;
-otherwise the line tells the model that it cannot see the file. A PDF also gives its pages that hold a picture: at
-upload the backend draws the first four of them as PNG images of 1,280 pixels on the longer side and stores them in the
-table `attachment_page_images`. While `attachments.vision` is on, the gateway sends them as `image_url` parts, as many as
+otherwise the line tells the model that it cannot see the file. A PDF also gives its pages that hold a picture:
+when a turn first needs them, the backend draws the first four from the stored PDF as PNG images of 1,280 pixels on the
+longer side. It keeps the pages of the last eight PDFs in memory and stores none. While `attachments.vision` is on, the gateway sends them as `image_url` parts, as many as
 fit part 7 beside the text of the Message, and a line says which follow. A File gives a line with its name, type and size.
 Context Assembly counts each Image, Video or page of a PDF it sends as 1,024 tokens.
 
@@ -58,6 +58,8 @@ Extraction reads one line per Attachment that names it, and never its content or
 
 - **The bytes in the Message, as base64 in the JSON body.** Rejected. A video passes the body limit, and a lost answer
   sends all of it again.
+- **The drawn pages in a table.** Rejected. They are a second copy of Personal Data that the stored PDF can give again,
+  and a merged migration stays (ADR 0016).
 - **Files in a folder next to the database.** Rejected. They need encryption of their own, and Erase Everything must
   reach a second place.
 - **Frames of a video, taken with `ffmpeg`, sent as images.** Rejected. It starts a process outside the Connector
@@ -78,7 +80,9 @@ Extraction reads one line per Attachment that names it, and never its content or
 - The pages of a scanned PDF are pictures, so the model reads the first four of them. It is not told what the later
   pages hold.
 - A chart drawn with lines and text is no picture, so a page with only such a chart is not sent as an image. The first
-  200 pages are searched. A PDF sent before this was added sends no pages.
+  200 pages are searched.
+- After a restart, the first reply in a Session with a PDF in it draws the pages again. Erase Everything drops the pages
+  in memory too. Of a Session with more than eight PDFs, the last eight send pages.
 - An upload that no Message names is erased after seven days.
 - `GET /attachments/{id}` serves an Image or a Video inline and any other file as a download, so a file never runs as a
   page of the client's origin. It answers `Cache-Control: no-store`, so no browser keeps a file past Erase Everything, and serves a

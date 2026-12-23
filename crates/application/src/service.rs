@@ -20,6 +20,7 @@ mod models;
 mod modes;
 mod notebook;
 pub mod outbound;
+mod page_images;
 mod relations;
 mod reply;
 mod round;

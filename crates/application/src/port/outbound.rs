@@ -2059,8 +2059,8 @@ impl Clock for SystemClock {
 /// the Messages.
 pub trait AttachmentStore: Send + Sync {
     /// Stores an upload under its id. An id already stored keeps what it holds: the client sends an upload again
-    /// after a lost answer. `page_images` are the pages of a PDF the model is sent.
-    fn save(&self, attachment: &Attachment, bytes: &[u8], page_images: &[Vec<u8>]) -> Result<(), StoreError>;
+    /// after a lost answer.
+    fn save(&self, attachment: &Attachment, bytes: &[u8]) -> Result<(), StoreError>;
 
     fn find(&self, id: AttachmentId) -> Result<Option<Attachment>, StoreError>;
 
@@ -2068,8 +2068,6 @@ pub trait AttachmentStore: Send + Sync {
     fn message_of(&self, id: AttachmentId) -> Result<Option<MessageId>, StoreError>;
 
     fn bytes(&self, id: AttachmentId) -> Result<Option<Vec<u8>>, StoreError>;
-
-    fn page_images(&self, id: AttachmentId) -> Result<Vec<Vec<u8>>, StoreError>;
 
     /// Joins the uploads to the Message they were sent with, in this order.
     fn attach(&self, message_id: MessageId, ids: &[AttachmentId]) -> Result<(), StoreError>;
@@ -2083,6 +2081,6 @@ pub trait AttachmentStore: Send + Sync {
 pub trait DocumentReader: Send + Sync {
     fn text(&self, format: DocumentFormat, bytes: &[u8]) -> Option<String>;
 
-    /// The first `limit` pages of a PDF that hold a picture, each as a PNG file. None of a Word document.
-    fn page_images(&self, format: DocumentFormat, bytes: &[u8], limit: usize) -> Vec<Vec<u8>>;
+    /// The first `limit` pages of a PDF that hold a picture, each as a PNG file.
+    fn page_images(&self, pdf: &[u8], limit: usize) -> Vec<Vec<u8>>;
 }

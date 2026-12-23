@@ -48,6 +48,7 @@ pub struct Attachment {
     pub kind: AttachmentKind,
     pub text: Option<String>,
     /// How many pages of a PDF that hold pictures the model can be sent as images, at most [`MAX_PAGE_IMAGES`].
+    /// Not stored: 0 until the turn that sends the PDF has drawn them.
     pub page_images: usize,
 }
 

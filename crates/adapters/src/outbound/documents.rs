@@ -43,14 +43,11 @@ impl DocumentReader for DocumentText {
         (!text.is_empty()).then(|| text.to_string())
     }
 
-    fn page_images(&self, format: DocumentFormat, bytes: &[u8], limit: usize) -> Vec<Vec<u8>> {
-        catch_unwind(AssertUnwindSafe(|| match format {
-            DocumentFormat::Pdf => pdf_pages_with_pictures(bytes, limit),
-            DocumentFormat::Docx => None,
-        }))
-        .ok()
-        .flatten()
-        .unwrap_or_default()
+    fn page_images(&self, pdf: &[u8], limit: usize) -> Vec<Vec<u8>> {
+        catch_unwind(AssertUnwindSafe(|| pdf_pages_with_pictures(pdf, limit)))
+            .ok()
+            .flatten()
+            .unwrap_or_default()
     }
 }
 
