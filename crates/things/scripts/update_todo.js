@@ -8,7 +8,7 @@ function run(argv) {
         if (args.deadline) {
             t.dueDate = new Date(args.deadline + "T00:00:00");
         } else {
-            app.delete(t.dueDate());
+            app.delete(t.dueDate);
         }
     }
     if (args.tags !== undefined) {
