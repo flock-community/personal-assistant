@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use chrono::{DateTime, Utc};
-use pa_domain::attachment::{Media, noted, shown};
+use pa_domain::attachment::{AttachmentKind, Media, noted, shown};
 use pa_domain::calendar::calendar_block;
 use pa_domain::connector::{ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content};
 use pa_domain::context::{
@@ -346,7 +346,8 @@ impl Core {
     /// (ADR 0059).
     fn shown(&self, message: &UserMessage) -> UserMessage {
         let attachments = self.settings().attachments;
-        shown(message, attachments.support(), attachments.document_tokens, self.tokens.as_ref())
+        let room = self.budget().part7_limit().max(0) as usize;
+        shown(message, attachments.support(), attachments.document_tokens, room, self.tokens.as_ref())
     }
 
     /// The history as the model reads it: each user Message shown, and one whose reply the user stopped ends with
@@ -415,9 +416,15 @@ impl Core {
     fn media_of(&self, context: &Context) -> Result<Media, StoreError> {
         let mut media = Media::new();
         for attachment in context.messages.iter().filter_map(Message::as_user).flat_map(|m| &m.attachments) {
-            if let Some(bytes) = self.ports.attachments.bytes(attachment.id)? {
-                media.insert(attachment.id, Arc::new(bytes));
-            }
+            let store = &self.ports.attachments;
+            let files = if attachment.kind == AttachmentKind::Document {
+                let mut pages = store.page_images(attachment.id)?;
+                pages.truncate(attachment.page_images);
+                pages
+            } else {
+                Vec::from_iter(store.bytes(attachment.id)?)
+            };
+            media.insert(attachment.id, Arc::new(files));
         }
         Ok(media)
     }

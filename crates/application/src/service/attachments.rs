@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::Duration;
 use pa_domain::attachment::{
-    Attachment, AttachmentKind, DocumentFormat, Unrecognised, clean_name, recognise,
+    Attachment, AttachmentKind, DocumentFormat, MAX_PAGE_IMAGES, Unrecognised, clean_name, recognise,
 };
 use pa_domain::model::AttachmentId;
 use tokio::task::spawn_blocking;
@@ -39,17 +39,23 @@ impl AttachmentService {
         Self { store, documents, clock, settings }
     }
 
-    async fn read_text(&self, format: Option<DocumentFormat>, bytes: &[u8]) -> Option<String> {
-        let text = match format {
-            None => String::from_utf8(bytes.to_vec()).ok(),
+    /// The text of a Document, and the pages of a PDF that hold pictures.
+    async fn read(&self, format: Option<DocumentFormat>, bytes: &[u8]) -> (Option<String>, Vec<Vec<u8>>) {
+        let (text, pages) = match format {
+            None => (String::from_utf8(bytes.to_vec()).ok(), Vec::new()),
             Some(format) => {
                 let documents = self.documents.clone();
                 let bytes = bytes.to_vec();
-                spawn_blocking(move || documents.text(format, &bytes)).await.ok().flatten()
+                spawn_blocking(move || {
+                    let pages = documents.page_images(format, &bytes, MAX_PAGE_IMAGES);
+                    (documents.text(format, &bytes), pages)
+                })
+                .await
+                .unwrap_or_default()
             }
-        }?;
-        let text = text.trim();
-        (!text.is_empty()).then(|| text.chars().take(MAX_STORED_TEXT).collect())
+        };
+        let text = text.as_deref().map(str::trim).filter(|text| !text.is_empty());
+        (text.map(|text| text.chars().take(MAX_STORED_TEXT).collect()), pages)
     }
 }
 
@@ -72,10 +78,10 @@ impl Attachments for AttachmentService {
         if upload.bytes.len() as u64 > limit {
             return Ok(UploadOutcome::TooLarge { limit });
         }
-        let text = if recognised.kind == AttachmentKind::Document {
-            self.read_text(recognised.format, &upload.bytes).await
+        let (text, pages) = if recognised.kind == AttachmentKind::Document {
+            self.read(recognised.format, &upload.bytes).await
         } else {
-            None
+            (None, Vec::new())
         };
         let attachment = Attachment {
             id: upload.id,
@@ -84,14 +90,16 @@ impl Attachments for AttachmentService {
             size: upload.bytes.len() as u64,
             kind: recognised.kind,
             text,
+            page_images: pages.len(),
         };
-        self.store.save(&attachment, &upload.bytes)?;
+        self.store.save(&attachment, &upload.bytes, &pages)?;
         let erased = self.store.erase_unsent(self.clock.now() - UNSENT_KEPT_FOR)?;
         tracing::debug!(
             attachment = %attachment.id,
             kind = attachment.kind.code(),
             bytes = attachment.size,
             text = attachment.text.is_some(),
+            page_images = attachment.page_images,
             erased_unsent = erased,
             "stored an upload"
         );

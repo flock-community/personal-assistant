@@ -5,7 +5,7 @@ use std::iter;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use pa_application::port::outbound::ModelError;
-use pa_domain::attachment::AttachmentKind;
+use pa_domain::attachment::{AttachmentKind, image_type};
 use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
 use pa_domain::mail::{MailProposal, ProposedAct, VerdictReply, task_title};
@@ -38,11 +38,13 @@ pub(super) struct DataUrl {
 
 impl Part<'_> {
     pub fn media(kind: AttachmentKind, media_type: &str, bytes: &[u8]) -> Option<Self> {
-        let url = DataUrl { url: format!("data:{media_type};base64,{}", STANDARD.encode(bytes)) };
+        let url =
+            |media_type| DataUrl { url: format!("data:{media_type};base64,{}", STANDARD.encode(bytes)) };
         match kind {
-            AttachmentKind::Image => Some(Part::ImageUrl { image_url: url }),
-            AttachmentKind::Video => Some(Part::VideoUrl { video_url: url }),
-            AttachmentKind::Document | AttachmentKind::File => None,
+            AttachmentKind::Image => Some(Part::ImageUrl { image_url: url(media_type) }),
+            AttachmentKind::Video => Some(Part::VideoUrl { video_url: url(media_type) }),
+            AttachmentKind::Document => Some(Part::ImageUrl { image_url: url(image_type(bytes)?) }),
+            AttachmentKind::File => None,
         }
     }
 }

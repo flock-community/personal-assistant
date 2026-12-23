@@ -98,8 +98,15 @@ fn fill(store: &SqliteStore) -> SessionId {
         size: 12,
         kind: AttachmentKind::Document,
         text: Some(TOKEN.into()),
+        page_images: 1,
     };
-    AttachmentStore::save(store, &attachment, format!("bytes {TOKEN}").as_bytes()).unwrap();
+    AttachmentStore::save(
+        store,
+        &attachment,
+        format!("bytes {TOKEN}").as_bytes(),
+        &[format!("page {TOKEN}").into_bytes()],
+    )
+    .unwrap();
     store.attach(question.id, &[attachment.id]).unwrap();
     let reply = AssistantMessage {
         id: MessageId::mint(),

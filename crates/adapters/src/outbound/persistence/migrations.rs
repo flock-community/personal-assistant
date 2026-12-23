@@ -5,7 +5,7 @@ use super::failed;
 
 /// The versioned migrations, applied in order and never edited once merged (ADR 0016). They are the Flyway
 /// migrations the Kotlin backend applied, so a database it wrote opens here (see `adopt_flyway_history`).
-const MIGRATIONS: [(i64, &str, &str); 47] = [
+const MIGRATIONS: [(i64, &str, &str); 48] = [
     (1, "initial schema", include_str!("../../../migrations/V1__initial_schema.sql")),
     (2, "thread summaries", include_str!("../../../migrations/V2__thread_summaries.sql")),
     (
@@ -65,6 +65,7 @@ const MIGRATIONS: [(i64, &str, &str); 47] = [
     (45, "mail inbox run drafts", include_str!("../../../migrations/V45__mail_inbox_run_drafts.sql")),
     (46, "mail inbox run informs", include_str!("../../../migrations/V46__mail_inbox_run_informs.sql")),
     (47, "built in modes off", include_str!("../../../migrations/V47__built_in_modes_off.sql")),
+    (48, "attachment page images", include_str!("../../../migrations/V48__attachment_page_images.sql")),
 ];
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {

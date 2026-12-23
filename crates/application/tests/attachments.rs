@@ -143,7 +143,10 @@ async fn the_model_is_sent_an_image_after_the_text_that_names_it() {
         "What breed is this?\n\n[Image attached: cat.png (image/png, 16 B). It follows this message.]"
     ));
     assert_eq!(sent.attachments, vec![image.clone()]);
-    assert_eq!(app.fakes.model.last_context().media.get(&image.id).map(|b| b.as_slice()), Some(PNG));
+    assert_eq!(
+        app.fakes.model.last_context().media.get(&image.id).map(|files| files[0].as_slice()),
+        Some(PNG)
+    );
 }
 
 #[tokio::test]
@@ -156,6 +159,38 @@ async fn without_vision_the_model_is_told_it_cannot_see_the_image() {
     let sent = app.last_user_message();
     assert!(sent.text.contains("You cannot see images with the model in use"));
     assert!(sent.attachments.is_empty());
+    assert!(app.fakes.model.last_context().media.is_empty());
+}
+
+#[tokio::test]
+async fn the_pages_of_a_pdf_with_pictures_follow_the_text_up_to_four() {
+    let app = App::new();
+    let report = app.stored(upload("report.pdf", "application/pdf", b"%PDF-Sales rose <image>")).await;
+    let deck = app
+        .stored(upload("deck.pdf", "application/pdf", format!("%PDF-{}", "<image>".repeat(9)).as_bytes()))
+        .await;
+
+    app.send_with("What does the chart show?", &[&report, &deck]).await;
+
+    let text = app.last_user_message().text;
+    assert!(
+        text.contains("Sales rose <image>\n</attachment>\n[The first page of report.pdf with a picture follows this message as an image.]")
+    );
+    assert!(text.ends_with("[The first 4 pages of deck.pdf with pictures follow this message as images.]"));
+    let media = app.fakes.model.last_context().media;
+    assert_eq!(*media[&report.id], [b"page 1".to_vec()]);
+    assert_eq!(media[&deck.id].len(), 4);
+    assert!(app.fakes.model.last_extraction_prompt().conversation.media.is_empty());
+}
+
+#[tokio::test]
+async fn without_vision_the_model_is_told_that_a_pdf_holds_pictures_it_cannot_see() {
+    let app = with(|s| s.attachments.vision = false);
+    let report = app.stored(upload("report.pdf", "application/pdf", b"%PDF-Sales rose <image>")).await;
+
+    app.send_with("Look", &[&report]).await;
+
+    assert!(app.last_user_message().text.contains("[report.pdf holds pictures. You cannot see images"));
     assert!(app.fakes.model.last_context().media.is_empty());
 }
 

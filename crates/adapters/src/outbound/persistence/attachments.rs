@@ -7,7 +7,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use super::SqliteStore;
 use super::codec::{Id, encode_instant, message_id};
 
-const COLUMNS: &str = "id, name, media_type, size, kind, text";
+const COLUMNS: &str = "id, name, media_type, size, kind, text,
+    (SELECT count(*) FROM attachment_page_images WHERE attachment_id = attachments.id)";
 
 fn to_attachment(row: &Row<'_>) -> rusqlite::Result<Attachment> {
     let kind: String = row.get(4)?;
@@ -20,6 +21,7 @@ fn to_attachment(row: &Row<'_>) -> rusqlite::Result<Attachment> {
             rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, "unknown kind".into())
         })?,
         text: row.get(5)?,
+        page_images: row.get::<_, i64>(6)? as usize,
     })
 }
 
@@ -31,9 +33,9 @@ pub(super) fn attachments_of(c: &Connection, message: MessageId) -> rusqlite::Re
 }
 
 impl AttachmentStore for SqliteStore {
-    fn save(&self, attachment: &Attachment, bytes: &[u8]) -> Result<(), StoreError> {
+    fn save(&self, attachment: &Attachment, bytes: &[u8], page_images: &[Vec<u8>]) -> Result<(), StoreError> {
         self.atomic(|c| {
-            c.execute(
+            let stored = c.execute(
                 "INSERT INTO attachments (id, name, media_type, size, kind, text, bytes, stored_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT (id) DO NOTHING",
                 params![
@@ -46,8 +48,17 @@ impl AttachmentStore for SqliteStore {
                     bytes,
                     encode_instant(Utc::now())
                 ],
-            )
-            .map(|_| ())
+            )?;
+            if stored == 0 {
+                return Ok(());
+            }
+            for (position, image) in page_images.iter().enumerate() {
+                c.execute(
+                    "INSERT INTO attachment_page_images (attachment_id, position, bytes) VALUES (?1, ?2, ?3)",
+                    params![Id(attachment.id.0), position as i64, image],
+                )?;
+            }
+            Ok(())
         })
     }
 
@@ -75,6 +86,16 @@ impl AttachmentStore for SqliteStore {
     fn bytes(&self, id: AttachmentId) -> Result<Option<Vec<u8>>, StoreError> {
         self.with(|c| {
             c.query_row("SELECT bytes FROM attachments WHERE id = ?1", [Id(id.0)], |r| r.get(0)).optional()
+        })
+    }
+
+    fn page_images(&self, id: AttachmentId) -> Result<Vec<Vec<u8>>, StoreError> {
+        self.with(|c| {
+            c.prepare_cached(
+                "SELECT bytes FROM attachment_page_images WHERE attachment_id = ?1 ORDER BY position",
+            )?
+            .query_map([Id(id.0)], |r| r.get(0))?
+            .collect()
         })
     }
 

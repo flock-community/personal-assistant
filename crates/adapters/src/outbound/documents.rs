@@ -1,14 +1,32 @@
 //! Reads the text of the documents the user attaches (ADR 0059): a PDF with pdf-extract, a Word document from the
-//! XML of its body. Both run on the bytes in memory; nothing leaves the process.
+//! XML of its body, and the pages of a PDF that hold pictures, drawn with hayro. All run on the bytes in memory; nothing leaves the process.
 
 use std::io::{Cursor, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use hayro::hayro_interpret::font::GlyphRun;
+use hayro::hayro_interpret::util::TransformExt;
+use hayro::hayro_interpret::{
+    BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps, InterpreterCache,
+    InterpreterSettings, SoftMask, interpret_page,
+};
+use hayro::hayro_syntax::Pdf;
+use hayro::kurbo::{BezPath, Rect};
+use hayro::vello_cpu::color::palette::css::WHITE;
+use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use pa_application::port::outbound::DocumentReader;
 use pa_domain::attachment::DocumentFormat;
 
 /// The most bytes of a Word document's body that are read: a small file can unpack to far more.
 const MAX_DOCX_XML: u64 = 64 * 1024 * 1024;
+
+/// An image with a shorter side is an icon or a rule of the layout.
+const MIN_PICTURE_SIDE: u32 = 64;
+/// The longer side of a page as the model sees it, in pixels: the text on an A4 page reads, and the page takes about
+/// the tokens `MEDIA_TOKENS` counts for it.
+const PAGE_IMAGE_SIDE: f32 = 1_280.0;
+/// The pages searched for pictures, so a long book does not hold up its upload.
+const MAX_PAGES_SEARCHED: usize = 200;
 
 pub struct DocumentText;
 
@@ -24,6 +42,62 @@ impl DocumentReader for DocumentText {
         let text = text.trim();
         (!text.is_empty()).then(|| text.to_string())
     }
+
+    fn page_images(&self, format: DocumentFormat, bytes: &[u8], limit: usize) -> Vec<Vec<u8>> {
+        catch_unwind(AssertUnwindSafe(|| match format {
+            DocumentFormat::Pdf => pdf_pages_with_pictures(bytes, limit),
+            DocumentFormat::Docx => None,
+        }))
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+    }
+}
+
+/// Notes whether a page draws a picture: an image that is no icon or rule of the layout.
+struct PictureFinder {
+    found: bool,
+}
+
+impl Device<'_> for PictureFinder {
+    fn draw_image(&mut self, image: Image<'_, '_>, _: ImageDrawProps<'_>) {
+        self.found |= image.width().min(image.height()) >= MIN_PICTURE_SIDE;
+    }
+    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'_>, _: &DrawMode) {}
+    fn draw_glyph_run(&mut self, _: &GlyphRun<'_, '_>, _: DrawProps<'_>, _: &DrawMode) {}
+    fn push_clip_path(&mut self, _: &ClipPath) {}
+    fn pop_clip(&mut self) {}
+    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'_>>, _: BlendMode, _: bool, _: bool) {}
+    fn pop_transparency_group(&mut self) {}
+}
+
+fn pdf_pages_with_pictures(bytes: &[u8], limit: usize) -> Option<Vec<Vec<u8>>> {
+    let pdf = Pdf::new(bytes.to_vec()).ok()?;
+    let cache = RenderCache::new();
+    let settings = InterpreterSettings::default();
+    let pages = pdf
+        .pages()
+        .iter()
+        .take(MAX_PAGES_SEARCHED)
+        .filter(|page| {
+            let (width, height) = page.render_dimensions();
+            let area = Rect::new(0.0, 0.0, width.into(), height.into());
+            let transform = page.initial_transform(true).to_kurbo();
+            let cache = InterpreterCache::new();
+            let mut context = Context::new(transform, area, &cache, page.xref(), settings.clone());
+            let mut finder = PictureFinder { found: false };
+            interpret_page(page, &mut context, &mut finder);
+            finder.found
+        })
+        .take(limit)
+        .filter_map(|page| {
+            let (width, height) = page.render_dimensions();
+            let scale = PAGE_IMAGE_SIDE / width.max(height);
+            let target = PixmapSettings { x_scale: scale, y_scale: scale, bg_color: WHITE };
+            render(page, &cache, &settings, &RenderSettings::default(), &target).into_png().ok()
+        })
+        .collect();
+    Some(pages)
 }
 
 fn docx_text(bytes: &[u8]) -> Option<String> {

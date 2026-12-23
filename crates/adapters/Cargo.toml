@@ -32,6 +32,7 @@ uuid.workspace = true
 rrule.workspace = true
 base64.workspace = true
 pdf-extract.workspace = true
+hayro.workspace = true
 zip.workspace = true
 rust-stemmers.workspace = true
 
@@ -39,6 +40,7 @@ rust-stemmers.workspace = true
 security-framework.workspace = true
 
 [dev-dependencies]
+png = "0.18"
 pa-application = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 tokio-tungstenite.workspace = true

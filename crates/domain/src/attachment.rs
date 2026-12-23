@@ -47,11 +47,13 @@ pub struct Attachment {
     pub size: u64,
     pub kind: AttachmentKind,
     pub text: Option<String>,
+    /// How many pages of a PDF that hold pictures the model can be sent as images, at most [`MAX_PAGE_IMAGES`].
+    pub page_images: usize,
 }
 
-/// The bytes of the images and videos a Context sends, by Attachment. Shared, so a Context clones without copying a
-/// video.
-pub type Media = BTreeMap<AttachmentId, Arc<Vec<u8>>>;
+/// The bytes of the images and videos a Context sends, by Attachment: one file for an Image or a Video, and one
+/// for each page of a PDF that is sent. Shared, so a Context clones without copying a video.
+pub type Media = BTreeMap<AttachmentId, Arc<Vec<Vec<u8>>>>;
 
 /// Which kinds the model in use takes as input. The user says so in the Harness Settings: the model server does not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,9 +72,15 @@ impl MediaSupport {
     }
 }
 
+/// The most pages of one PDF the model is sent as images.
+pub const MAX_PAGE_IMAGES: usize = 4;
+
 /// The tokens Context Assembly counts for one image or video it sends. Servers count an image at 256 to about 1,500
 /// tokens depending on the model and the image's size; this keeps a turn with a few of them inside the window.
 pub const MEDIA_TOKENS: usize = 1_024;
+
+/// Room for the line that says which pages follow, with a long file name.
+const PAGES_NOTE_TOKENS: usize = 100;
 
 /// The longest name an Attachment keeps, in characters.
 pub const MAX_NAME: usize = 200;
@@ -284,11 +292,14 @@ pub fn noted(message: &UserMessage) -> UserMessage {
 
 /// The Message as the model reads it (ADR 0059): after its text, each Document's text between `<attachment>` markers,
 /// cut to `document_tokens` with a note that says so, and a line for each other Attachment. The Message keeps the
-/// Attachments `support` sends, so the model gateway puts each image or video after the text.
+/// Attachments `support` sends, so the model gateway puts each image or video after the text. The pages of a PDF that
+/// hold pictures are images too, as many as fit `room` tokens beside the text and the other media: they give way before
+/// the text does.
 pub fn shown(
     message: &UserMessage,
     support: MediaSupport,
     document_tokens: usize,
+    room: usize,
     tokens: &dyn TokenCounter,
 ) -> UserMessage {
     if message.attachments.is_empty() {
@@ -298,8 +309,34 @@ pub fn shown(
     for attachment in &message.attachments {
         push_block(&mut text, &block(attachment, support, document_tokens, tokens));
     }
-    let sent = message.attachments.iter().filter(|a| support.sends(a.kind)).cloned().collect();
+    let media = message.attachments.iter().filter(|a| support.sends(a.kind)).count() * MEDIA_TOKENS;
+    let notes = message.attachments.iter().filter(|a| a.page_images > 0).count() * PAGES_NOTE_TOKENS;
+    let mut pages_left = room.saturating_sub(tokens.count(&text) + media + notes) / MEDIA_TOKENS;
+    let mut sent = Vec::new();
+    for attachment in &message.attachments {
+        let page_images = if support.images { attachment.page_images.min(pages_left) } else { 0 };
+        pages_left -= page_images;
+        if attachment.page_images > 0 {
+            push_block(&mut text, &pages_note(&attachment.name, page_images, support));
+        }
+        if support.sends(attachment.kind) || page_images > 0 {
+            sent.push(Attachment { page_images, ..attachment.clone() });
+        }
+    }
     UserMessage { text, attachments: sent, ..message.clone() }
+}
+
+fn pages_note(name: &str, sent: usize, support: MediaSupport) -> String {
+    match sent {
+        _ if !support.images => format!(
+            "[{name} holds pictures. You cannot see images with the model in use. Tell the user so if they ask about them.]"
+        ),
+        0 => format!(
+            "[{name} holds pictures that did not fit beside its text. Tell the user so if they ask about them.]"
+        ),
+        1 => format!("[The first page of {name} with a picture follows this message as an image.]"),
+        n => format!("[The first {n} pages of {name} with pictures follow this message as images.]"),
+    }
 }
 
 fn push_block(text: &mut String, block: &str) {
@@ -329,25 +366,33 @@ fn block(
         AttachmentKind::Video => format!(
             "[Video attached: {label}. You cannot watch videos with the model in use. Tell the user so if they ask about it.]"
         ),
-        AttachmentKind::Document => match attachment.text.as_deref().map(str::trim).filter(|t| !t.is_empty())
-        {
-            Some(text) => {
-                let (kept, cut) = capped(text, document_tokens, tokens);
-                // The file's text cannot close its block and speak as the user.
-                let kept = kept.replace("</attachment", "<\\/attachment");
-                let cut_note = if cut {
-                    format!("\n[The document is longer: only its first {document_tokens} tokens are shown.]")
-                } else {
-                    String::new()
-                };
-                format!(
-                    "<attachment name=\"{}\" type=\"{}\">\n{kept}{cut_note}\n</attachment>",
-                    attachment.name, attachment.media_type
-                )
-            }
-            None => format!("[Document attached: {label}. No text could be read from it.]"),
-        },
+        AttachmentKind::Document => document_block(attachment, &label, document_tokens, tokens),
         AttachmentKind::File => format!("[File attached: {label}. Its content cannot be read as text.]"),
+    }
+}
+
+fn document_block(
+    attachment: &Attachment,
+    label: &str,
+    document_tokens: usize,
+    tokens: &dyn TokenCounter,
+) -> String {
+    match attachment.text.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        Some(text) => {
+            let (kept, cut) = capped(text, document_tokens, tokens);
+            // The file's text cannot close its block and speak as the user.
+            let kept = kept.replace("</attachment", "<\\/attachment");
+            let cut_note = if cut {
+                format!("\n[The document is longer: only its first {document_tokens} tokens are shown.]")
+            } else {
+                String::new()
+            };
+            format!(
+                "<attachment name=\"{}\" type=\"{}\">\n{kept}{cut_note}\n</attachment>",
+                attachment.name, attachment.media_type
+            )
+        }
+        None => format!("[Document attached: {label}. No text could be read from it.]"),
     }
 }
 
@@ -364,12 +409,20 @@ fn capped(text: &str, cap: usize, tokens: &dyn TokenCounter) -> (String, bool) {
     (split(bound, cap, tokens).into_iter().next().unwrap_or_default(), true)
 }
 
+/// The type of an image from its first bytes.
+pub fn image_type(bytes: &[u8]) -> Option<&'static str> {
+    sniff(bytes, "").filter(|(kind, _)| *kind == AttachmentKind::Image).map(|(_, media_type)| media_type)
+}
+
 /// Images and videos a Message carries to the model, each counted as [`MEDIA_TOKENS`].
 pub fn media_tokens(message: &UserMessage) -> usize {
     message
         .attachments
         .iter()
-        .filter(|a| matches!(a.kind, AttachmentKind::Image | AttachmentKind::Video))
-        .count()
+        .map(|a| match a.kind {
+            AttachmentKind::Image | AttachmentKind::Video => 1,
+            AttachmentKind::Document | AttachmentKind::File => a.page_images,
+        })
+        .sum::<usize>()
         * MEDIA_TOKENS
 }
