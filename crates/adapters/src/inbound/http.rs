@@ -1954,6 +1954,7 @@ async fn undo_mail_run_row(
         }
         UndoOutcome::NotInRun => mail_run_not_found()?,
         UndoOutcome::ProjectArchived => problem(StatusCode::CONFLICT, "mail-run-undo-archived", None)?,
+        UndoOutcome::Linked => problem(StatusCode::CONFLICT, "mail-run-undo-linked", None)?,
         UndoOutcome::Failed => problem(StatusCode::INTERNAL_SERVER_ERROR, "mail-run-undo-failed", None)?,
     }))
 }

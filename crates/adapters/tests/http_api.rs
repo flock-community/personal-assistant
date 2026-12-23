@@ -5,7 +5,9 @@ use chrono::DateTime;
 use futures_util::StreamExt;
 use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
-use pa_application::port::outbound::{MailAssistStore as _, ReplyStreams, TranscriptionError};
+use pa_application::port::outbound::{
+    MailAssistStore as _, ReplyStreams, SyncStore as _, TranscriptionError,
+};
 use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
 use pa_application::testing::{Answer, FakeSpeechServer, Fakes, ScriptedTranscriber};
@@ -13,8 +15,9 @@ use pa_contract::Wire;
 use pa_contract::endpoint::open_reply_stream::{self, OpenReplyStream};
 use pa_contract::wirespec::RawResponse;
 use pa_domain::mail::{MailAssistEntry, MailAssistKind};
-use pa_domain::model::{MessageId, SessionId};
+use pa_domain::model::{ApprovalId, MessageId, SessionId};
 use pa_domain::round::BriefReply;
+use pa_domain::tasks::{CONSENT_VERSION, Consent, ExtensionSettings, Kept, RemoteTask};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use topcoat::router::{Body, Router};
@@ -2052,6 +2055,46 @@ async fn apply_makes_the_tasks_of_a_row_and_undo_removes_them() {
     api.call("PUT", &format!("/projects/{project_id}/archived"), Some(json!({ "archived": true }))).await;
     let (status, refused) = api.call("POST", "/mail/runs/mails/m1/undo", None).await;
     assert_eq!((status, refused["code"].clone()), (409, json!("mail-run-undo-archived")));
+    let (_, latest) = api.call("GET", "/mail/runs/latest", None).await;
+    assert_eq!(latest["rows"][0]["applied"], json!(["TASK"]));
+}
+
+#[tokio::test]
+async fn undo_of_a_row_with_a_linked_task_answers_409_and_the_row_stays_applied() {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    let fakes = Fakes::new().with_gmail_mails(1).with_task_extension();
+    let connected = ExtensionSettings {
+        connected_at: Some("2026-09-24T08:00:00Z".parse().unwrap()),
+        consent: Some(Consent { id: ApprovalId::mint(), version: CONSENT_VERSION }),
+        kept: Kept::All,
+        interval_minutes: 5,
+    };
+    fakes.store.save_extension_settings("acme", &connected).unwrap();
+    let api = api_with(fakes.clone(), settings);
+    let (_, mut report) = api.call("POST", "/mail/runs", None).await;
+    while report["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        report = api.call("GET", "/mail/runs/latest", None).await.1;
+    }
+    let apply = json!({ "tasks": [{ "act": "TASK", "title": "Pay", "due": null }] });
+    api.call("POST", "/mail/runs/mails/m1/apply", Some(apply)).await;
+    let (_, tasks) = api.call("GET", "/tasks", None).await;
+    let remote = RemoteTask {
+        id: "r1".into(),
+        project_id: "p1".into(),
+        parent: None,
+        title: "Pay".into(),
+        description: String::new(),
+        done: false,
+        due: None,
+        repeats: None,
+    };
+    fakes.store.link_created("acme", tasks[0]["taskId"].as_str().unwrap(), &remote).unwrap();
+
+    let (status, refused) = api.call("POST", "/mail/runs/mails/m1/undo", None).await;
+
+    assert_eq!((status, refused["code"].clone()), (409, json!("mail-run-undo-linked")));
     let (_, latest) = api.call("GET", "/mail/runs/latest", None).await;
     assert_eq!(latest["rows"][0]["applied"], json!(["TASK"]));
 }

@@ -2075,10 +2075,11 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+/** Leaves null members out, as the backend does: the wire has no null (`pa_contract::Wire`). */
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify(body));
+  res.end(JSON.stringify(body, (_, value: unknown) => value ?? undefined));
 }
 
 export function fakeBackend(): Plugin {
