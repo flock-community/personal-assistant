@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use pa_domain::context::{ONBOARDING_STANCE, TokenCounter, system_framing};
+use pa_domain::context::{ONBOARDING_STANCE, TokenCounter, stance_reminder, system_framing};
 use pa_domain::model::{Session, SessionId};
 use pa_domain::modes::{InvalidMode, MAX_PROMPT_CHARS, ModeCatalog, ModeDefinition};
 
@@ -41,6 +41,17 @@ impl ModeService {
         } else {
             ONBOARDING_STANCE.to_string()
         })
+    }
+
+    /// The Stance of `mode` once more, for the end of the last current Message, when the user wrote it (ADR 0090). The
+    /// Stances the assistant comes with stay in the framing only, as their evaluation ran. None in Onboarding.
+    pub fn reminder(&self, session: &Session, mode: &ModeDefinition) -> Result<Option<String>, StoreError> {
+        let as_shipped =
+            mode.built_in().is_some_and(|built_in| built_in.default_prompt().trim() == mode.prompt.trim());
+        if session.is_onboarding() || as_shipped || !self.fits(session, &mode.prompt)? {
+            return Ok(None);
+        }
+        Ok(Some(stance_reminder(&mode.prompt, &self.assistant.current()?, &self.settings.get().place)))
     }
 
     pub fn save_catalog(&self, catalog: ModeCatalog) -> Result<Result<ModeCatalog, InvalidMode>, StoreError> {

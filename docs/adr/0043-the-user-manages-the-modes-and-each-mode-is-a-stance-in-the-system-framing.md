@@ -19,7 +19,8 @@ Amends ADR 0042.
 ## Decision
 
 **A Mode is a Stance.** The System Framing holds the Stance of the Mode the batch was sent in, in place of the Sparring
-one: `**Stance.** {prompt}`. A current Message carries no Mode line. The Sparring Stance adds one sentence so the model
+one: `**Stance.** {prompt}`. A current Message carries no Mode line. ADR 0090 repeats a Stance the user wrote after the
+last current Message. The Sparring Stance adds one sentence so the model
 still lists loose thoughts back when the user sends them in Sparring. The Onboarding Session always holds the short
 Sparring Stance: its instructions leave no room under the framing cap for a longer one.
 

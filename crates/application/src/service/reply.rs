@@ -17,6 +17,7 @@ use pa_domain::model::{
     ApprovalId, AssistantMessage, Fact, FactId, Message, MessageId, ModelPart, Provenance, RelationId,
     Session, SessionId, Subject, Thread, ThreadId, UserMessage, linked_relations,
 };
+use pa_domain::modes::{ModeCatalog, ModeDefinition};
 use pa_domain::recall::{fuse, recall_queries};
 use pa_domain::round::RoundBrief;
 use pa_domain::vault::{RECENT_IN_CONTEXT, vault_block};
@@ -342,6 +343,22 @@ impl Core {
         ContextAssembler::new(self.budget(), self.tokens.as_ref())
     }
 
+    /// The assembler of a turn whose Context leaves room for `reminder`, taken from part 5.
+    fn assembler_beside(&self, reminder: Option<&str>) -> ContextAssembler<'_> {
+        let mut budget = self.budget();
+        budget.window -= reminder.map_or(0, |text| self.tokens.count(text));
+        ContextAssembler::new(budget, self.tokens.as_ref())
+    }
+
+    /// The Stance to repeat after `batch` (ADR 0090). None when a chunk would no longer fit part 7 beside it.
+    fn reminder(&self, session: &Session, batch: &[UserMessage]) -> Result<Option<String>, StoreError> {
+        let budget = self.budget();
+        let spare = budget.part7_limit() - budget.chunk as i64;
+        let catalog = self.modes.current()?;
+        let reminder = self.modes.reminder(session, mode_of(&catalog, session, batch))?;
+        Ok(reminder.filter(|text| self.tokens.count(text) as i64 <= spare))
+    }
+
     /// The Message as the model reads it, with the text of its Documents and the images and videos the model takes
     /// (ADR 0059).
     fn shown(&self, message: &UserMessage) -> UserMessage {
@@ -393,7 +410,9 @@ impl Core {
                 other => other.clone(),
             })
             .collect();
-        let verbatim_turns = self.assembler().verbatim_turns(&history, state, batch, read_back);
+        let reminder = self.reminder(session, batch)?;
+        let verbatim_turns =
+            self.assembler_beside(reminder.as_deref()).verbatim_turns(&history, state, batch, read_back);
         let context = self.assemble(
             session,
             &history,
@@ -521,8 +540,13 @@ impl Core {
         let history = self.shown_history(&stored_history, &session.interrupted);
         let shown_batch: Vec<UserMessage> = batch.iter().map(|m| self.shown(m)).collect();
         let noted_batch: Vec<UserMessage> = batch.iter().map(noted).collect();
-        let verbatim_turns =
-            self.assembler().verbatim_turns(&history, state.as_ref(), &shown_batch, &read_back);
+        let reminder = self.reminder(&session, batch)?;
+        let verbatim_turns = self.assembler_beside(reminder.as_deref()).verbatim_turns(
+            &history,
+            state.as_ref(),
+            &shown_batch,
+            &read_back,
+        );
         let dropped_turns = history.len().saturating_sub(verbatim_turns.len());
         let known = self.durable_parts(session.thread_id)?;
         let recalled = if self.settings().parts.recalled {
@@ -963,8 +987,7 @@ impl Core {
         let threads = self.matching_threads(session.thread_id, &known.lexicon, recalled)?;
         // The Stance is the one of the Mode the batch was sent in (ADR 0043): that of its last Message.
         let catalog = self.modes.current()?;
-        let mode =
-            batch.last().map_or_else(|| catalog.of_session(session), |message| catalog.in_use(&message.mode));
+        let mode = mode_of(&catalog, session, batch);
         let framing = system_framing(
             session,
             &self.assistant.current()?,
@@ -995,7 +1018,9 @@ impl Core {
             vault,
             read_back,
         };
-        let assembler = self.assembler();
+        // Extraction leaves the same room and not the text, so both start part 5 at the same turn (ADR 0018).
+        let reminder = self.reminder(session, batch)?;
+        let assembler = self.assembler_beside(reminder.as_deref());
         let cuts = assembler.cap_cuts(&turn);
         if cuts.any() && matches!(reader, Reader::Model { .. }) {
             // A count and a part name only, never the Fact or line a cap drops.
@@ -1009,7 +1034,14 @@ impl Core {
                 "context cap cut"
             );
         }
-        assembler.assemble(&turn).map_err(|_| Failure::Invariant("System Framing is over its cap"))
+        let mut context =
+            assembler.assemble(&turn).map_err(|_| Failure::Invariant("System Framing is over its cap"))?;
+        if let (Reader::Model { .. }, Some(reminder), Some(Message::User(last))) =
+            (reader, reminder, context.messages.last_mut())
+        {
+            last.text = format!("{}\n\n{reminder}", last.text);
+        }
+        Ok(context)
     }
 
     /// The Extraction turns after the reply (ADR 0015): one for the batch, or one for each chunk of a long input, in
@@ -1501,6 +1533,11 @@ impl ReplyMeter {
             tokens_per_second: rate,
         }
     }
+}
+
+/// The Mode a batch is answered in: that of its last Message.
+fn mode_of<'c>(catalog: &'c ModeCatalog, session: &Session, batch: &[UserMessage]) -> &'c ModeDefinition {
+    batch.last().map_or_else(|| catalog.of_session(session), |message| catalog.in_use(&message.mode))
 }
 
 /// Who reads an assembled Context: the model, with the Latest developments if any, or Extraction, which writes no

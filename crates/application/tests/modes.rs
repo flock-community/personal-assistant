@@ -74,6 +74,31 @@ async fn a_mode_the_user_adds_answers_in_its_own_stance() {
 }
 
 #[tokio::test]
+async fn a_stance_the_user_wrote_is_repeated_after_the_last_message_and_in_no_other_place() {
+    let app = App::new();
+    let mut catalog = app.modes.catalog().await.unwrap();
+    catalog.modes.push(ModeDefinition { prompt: "Only answer in one haiku.".into(), ..coach() });
+    save(&app, catalog).await.unwrap();
+    let haiku = |text: &str| UserMessage { mode: coach().id, ..app.message(text) };
+
+    let id = app.send_messages(None, vec![haiku("Tea or coffee?")]).await;
+    app.send_messages(Some(&id), vec![haiku("And at night?"), haiku("Or water?")]).await;
+
+    let context = app.fakes.model.last_context();
+    let repeats: Vec<bool> =
+        context.messages.iter().map(|m| m.text().contains("Only answer in one haiku.")).collect();
+    assert_eq!(repeats, [false, false, false, true]);
+    assert!(context.messages.last().unwrap().text().ends_with("\nOnly answer in one haiku."));
+    let extraction = app.fakes.model.last_extraction_prompt().conversation;
+    assert!(extraction.messages.iter().all(|m| !m.text().contains("haiku")));
+    let session = app.session(&id).await.session;
+    assert!(session.user_messages().all(|m| !m.text.contains("haiku")));
+
+    app.send(Some(&id), "Back to sparring").await;
+    assert!(app.fakes.model.last_context().messages.last().unwrap().text().ends_with("Back to sparring"));
+}
+
+#[tokio::test]
 async fn a_session_in_a_retired_mode_continues_in_the_default_and_keeps_the_mode_on_its_messages() {
     let app = App::new();
     let id = app

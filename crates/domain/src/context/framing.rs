@@ -24,6 +24,7 @@ const OPENING_MESSAGE: &str = include_str!("../../framing/opening-message.md");
 const FOCUS_INSTRUCTIONS: &str = include_str!("../../framing/focus-instructions.md");
 /// The Stance of the Onboarding Session, whatever its Mode.
 pub const ONBOARDING_STANCE: &str = "You spar: you ask questions, push back, and keep hold of the thread while the user thinks. Help the user reach their own conclusion rather than supplying one.";
+const STANCE_REMINDER: &str = "The user set these instructions for how you reply. Your whole reply follows them, whatever the message above is about:";
 const CHECK_IN_MESSAGE: &str = include_str!("../../framing/check-in-message.md");
 
 /// The soft length of an Onboarding Session: after either, the assistant opens no new topics.
@@ -74,6 +75,13 @@ pub fn system_framing(
         .replace("{user messages}", &length.user_messages.to_string())
         .replace("{minutes}", &length.minutes.to_string());
     format!("{framing}\n{instructions}")
+}
+
+/// The Stance of a Mode the user wrote, repeated after the last current Message (ADR 0090): a small local model drifts
+/// from a Stance that only the System Framing holds. A name or place in it is filled in as [`system_framing`] does.
+pub fn stance_reminder(stance: &str, name: &str, place: &Place) -> String {
+    let stance = stance.trim().replace("{assistant name}", name).replace("{location}", &place.location);
+    format!("{STANCE_REMINDER}\n{stance}")
 }
 
 /// The line with the current time at the start of the first current Message (ADR 0018).
