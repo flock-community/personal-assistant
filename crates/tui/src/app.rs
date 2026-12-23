@@ -1335,8 +1335,8 @@ pub fn role_color(role: Role) -> Option<Color> {
 mod tests {
     use super::*;
     use crate::api::{
-        AssistantMessage, Instant as Stamp, MessageId, RecalledFact, Sender, SessionId, UserMessage,
-        parse_reply_event,
+        AssistantMessage, AssistantRole, Instant as Stamp, MessageId, RecalledFact, SessionId, UserMessage,
+        UserRole, parse_reply_event,
     };
 
     pub(crate) fn app() -> App {
@@ -1368,7 +1368,7 @@ mod tests {
 
     fn user(id: &str, text: &str) -> Message {
         Message::UserMessage(UserMessage {
-            role: Sender::USER,
+            role: UserRole::USER,
             message_id: MessageId { value: id.into() },
             authored_at: Stamp { value: "2026-10-25T09:00:00Z".into() },
             text: text.into(),
@@ -1380,7 +1380,7 @@ mod tests {
 
     fn assistant(id: &str, text: &str, answers: &[&str], recalled: Vec<RecalledFact>) -> Message {
         Message::AssistantMessage(AssistantMessage {
-            role: Sender::ASSISTANT,
+            role: AssistantRole::ASSISTANT,
             message_id: MessageId { value: id.into() },
             authored_at: Stamp { value: "2026-10-25T09:00:00Z".into() },
             text: text.into(),

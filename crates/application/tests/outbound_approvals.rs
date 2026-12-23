@@ -561,57 +561,77 @@ async fn a_refusal_with_a_reason_tells_the_model_calls_nothing_and_writes_no_dis
 }
 
 #[tokio::test]
-async fn a_new_message_withdraws_a_pending_request_and_the_model_is_told_the_user_went_on() {
+async fn a_new_message_leaves_a_pending_request_open_and_its_answer_still_continues_the_turn() {
+    let app = app();
+    let id = app.open().await;
+    app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
+    let first = app.message("find my visa mail");
+    app.send_messages(Some(&id), vec![first.clone()]).await;
+    let approval = app.the_pending().await.id;
+    app.fakes.model.reply(Ok("Athens."));
+    let second = app.message("what is the capital of Greece");
+
+    app.send_messages(Some(&id), vec![second.clone()]).await;
+
+    let Some(Message::Assistant(reply)) = app.messages(&id).await.pop() else { panic!("a reply") };
+    assert_eq!(reply.answers, vec![second.id]);
+    assert_eq!(app.the_pending().await.id, approval);
+    let told = app.fakes.model.last_turn().exchanges;
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].call.name, "stub_search");
+    assert!(told[0].result.contains("Do not ask for it again"));
+    assert!(app.calls().is_empty());
+
+    app.fakes.model.reply(Ok("Found it."));
+    assert!(matches!(app.answer(approval, ApprovalChoice::Once, None).await, AnswerOutcome::Recorded(_)));
+
+    let Some(Message::Assistant(reply)) = app.messages(&id).await.pop() else { panic!("a reply") };
+    assert_eq!(reply.answers, vec![first.id]);
+    assert_eq!(app.messages(&id).await.last().unwrap().text(), "Found it.");
+    assert_eq!(app.calls().len(), 1);
+}
+
+#[tokio::test]
+async fn requests_that_still_wait_are_not_calls_of_a_new_turn() {
+    let app = app();
+    let id = app.open().await;
+    for query in ["visa", "lease", "tax", "loan"] {
+        app.fakes.model.call("stub_search", &format!(r#"{{"query":"{query}"}}"#));
+        app.send(Some(&id), &format!("find my {query} mail")).await;
+    }
+    assert_eq!(app.pending().await.len(), 4);
+
+    app.fakes.model.call("stub_search", r#"{"query":"bank"}"#);
+    app.send(Some(&id), "find my bank mail").await;
+
+    assert_eq!(app.fakes.model.last_turn().exchanges.len(), 4);
+    assert_eq!(app.pending().await.len(), 5);
+}
+
+#[tokio::test]
+async fn the_still_waiting_note_reaches_only_the_turn_that_runs_and_is_never_stored() {
     let app = app();
     let id = app.open().await;
     app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
     app.send(Some(&id), "find my visa mail").await;
     let approval = app.the_pending().await.id;
-    app.fakes.model.reply(Ok("Sure, something else then."));
-
-    app.send(Some(&id), "never mind, what is the capital of Greece").await;
-
-    assert_eq!(app.messages(&id).await.len(), 3);
-    assert!(app.pending().await.is_empty());
-    assert!(app.fakes.model.last_told().contains("went on without approving"));
-    let AnswerOutcome::Conflict(late) = app.answer(approval, ApprovalChoice::Once, None).await else {
-        panic!("a conflict")
+    let notes = |turn: &pa_application::testing::TurnRequest| {
+        format!("{:?}", turn.context.messages).matches("still waits").count()
+            + turn.exchanges.iter().filter(|e| e.result.contains("still waits")).count()
     };
-    assert_eq!(late.status, ApprovalStatus::Withdrawn);
-    assert!(app.calls().is_empty());
-}
 
-#[tokio::test]
-async fn the_reply_after_a_withdrawal_also_answers_the_message_of_the_withdrawn_request() {
-    let app = app();
-    let id = app.open().await;
-    app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
-    let first = app.message("find my visa mail");
-    app.send_messages(Some(&id), vec![first.clone()]).await;
-    app.fakes.model.reply(Ok("Sure, something else then."));
-    let second = app.message("never mind, what is the capital of Greece");
+    for text in ["hi", "how are you"] {
+        app.fakes.model.reply(Ok("Hello."));
+        app.send(Some(&id), text).await;
+        assert_eq!(notes(&app.fakes.model.last_turn()), 1);
+    }
+    app.fakes.model.reply(Ok("Found it."));
+    assert!(matches!(app.answer(approval, ApprovalChoice::Once, None).await, AnswerOutcome::Recorded(_)));
+    assert_eq!(notes(&app.fakes.model.last_turn()), 0);
+    app.fakes.model.reply(Ok("Bye."));
+    app.send(Some(&id), "thanks").await;
 
-    app.send_messages(Some(&id), vec![second.clone()]).await;
-
-    let Some(Message::Assistant(reply)) = app.messages(&id).await.pop() else { panic!("a reply") };
-    assert_eq!(reply.answers, vec![second.id, first.id]);
-}
-
-#[tokio::test]
-async fn a_failed_turn_after_a_withdrawal_tells_the_stream_about_the_message_of_the_withdrawn_request() {
-    let app = app();
-    let id = app.open().await;
-    app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
-    let first = app.message("find my visa mail");
-    app.send_messages(Some(&id), vec![first.clone()]).await;
-    app.fakes.model.reply(Err(ModelError::Failed("cut off".into())));
-    let second = app.message("never mind, what is the capital of Greece");
-
-    app.send_messages(Some(&id), vec![second.clone()]).await;
-
-    let events = app.fakes.streams.events.lock().unwrap().clone();
-    let Some(StreamEvent::Failed { answers, .. }) = events.last() else { panic!("a failure") };
-    assert_eq!(answers, &vec![second.id, first.id]);
+    assert_eq!(notes(&app.fakes.model.last_turn()), 0);
 }
 
 #[tokio::test]
@@ -693,12 +713,12 @@ async fn an_answer_given_before_a_restart_continues_its_turn_when_the_backend_st
 }
 
 #[tokio::test]
-async fn a_message_sent_while_a_turn_is_still_being_asked_for_withdraws_the_request_that_turn_then_stores() {
+async fn a_message_sent_while_a_turn_is_asked_for_leaves_the_request_it_then_stores_open() {
     let app = app();
     let id = app.open().await;
     app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
-    app.fakes.model.reply(Ok("Sure, something else then."));
-    for text in ["find my visa mail", "never mind, what is the capital of Greece"] {
+    app.fakes.model.reply(Ok("Athens."));
+    for text in ["find my visa mail", "and what is the capital of Greece"] {
         let message = app.message(text);
         app.sessions
             .send(SendMessages {
@@ -713,14 +733,9 @@ async fn a_message_sent_while_a_turn_is_still_being_asked_for_withdraws_the_requ
     app.replies.idle(&id).await;
 
     assert_eq!(app.messages(&id).await.len(), 3);
-    assert!(app.pending().await.is_empty());
-    let request = app.fakes.store.approvals().remove(0);
-    let AnswerOutcome::Conflict(late) = app.answer(request.id, ApprovalChoice::Once, None).await else {
-        panic!("a conflict")
-    };
-    assert_eq!(late.status, ApprovalStatus::Withdrawn);
-    assert!(app.fakes.model.last_told().contains("went on without approving"));
-    assert!(app.calls().is_empty());
+    let request = app.the_pending().await.id;
+    assert!(matches!(app.answer(request, ApprovalChoice::Once, None).await, AnswerOutcome::Recorded(_)));
+    assert_eq!(app.calls().len(), 1);
 }
 
 #[tokio::test]
@@ -874,26 +889,6 @@ async fn erasing_the_disclosure_of_a_lookup_also_blanks_its_result_where_another
 }
 
 #[tokio::test]
-async fn a_withdrawn_request_keeps_nothing_of_the_earlier_calls_of_its_turn() {
-    let app = app();
-    let id = app.open().await;
-    app.fakes.model.call("stub_search", r#"{"query":"one"}"#);
-    app.send(Some(&id), "first").await;
-    app.answer_pending(ApprovalChoice::Always).await;
-    app.fakes.model.call("stub_search", r#"{"query":"two"}"#);
-    app.fakes.model.call("stub_label", r#"{"mail":"9"}"#);
-    app.send(Some(&id), "second").await;
-    assert_eq!(app.the_pending().await.tool, "label");
-
-    app.send(Some(&id), "never mind").await;
-
-    assert_eq!(app.messages(&id).await.len(), 5);
-    let label = app.fakes.store.approvals().into_iter().find(|a| a.tool == "label").unwrap();
-    assert_eq!(label.status, ApprovalStatus::Withdrawn);
-    assert!(label.exchanges.is_empty() && label.progress.is_none() && label.result.is_none());
-}
-
-#[tokio::test]
 async fn a_call_a_standing_approval_covered_in_a_turn_the_backend_stopped_is_not_sent_again_after_the_restart()
  {
     let before = app();
@@ -914,7 +909,7 @@ async fn a_call_a_standing_approval_covered_in_a_turn_the_backend_stopped_is_not
     before.send(Some(&id), "label it").await;
     let approval = before.the_pending().await.id;
     before.fakes.model.call("stub_search", r#"{"query":"one"}"#);
-    before.fakes.model.reply(Err(pa_application::port::outbound::ModelError::Failed("down".into())));
+    before.fakes.model.reply(Err(ModelError::Failed("down".into())));
 
     before.answer(approval, ApprovalChoice::Once, None).await;
 
@@ -1072,9 +1067,16 @@ mod after_a_listing_of_linked_tasks {
         assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 1);
 
         // The next turn still holds the search result in the context: it asks again.
-        app.fakes.model.call("create_task", r#"{"title":"Wire money"}"#);
-        app.send(Some(&id), "add it anyway").await;
-        assert_eq!(app.the_pending().await.tool, "create_task");
+        app.fakes.model.call("create_task", r#"{"title":"Buy stamps"}"#);
+        app.send(Some(&id), "and add buying stamps").await;
+        let told = app.fakes.model.last_turn().exchanges;
+        assert_eq!(told[0].call.arguments, r#"{"title":"Wire money"}"#);
+        assert!(told[0].result.contains("still waits for the user's approval"));
+        let pending = app.pending().await;
+        assert_eq!(
+            pending.iter().map(|a| a.tool.as_str()).collect::<Vec<_>>(),
+            ["create_task", "create_task"]
+        );
         assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 1);
     }
 

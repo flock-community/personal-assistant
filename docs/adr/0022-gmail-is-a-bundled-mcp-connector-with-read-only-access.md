@@ -9,6 +9,10 @@ Amended by ADR 0066: `archive_message` and `unarchive_message` remove and add IN
 Amended by ADR 0075: `label_assistant` creates the label "Assistant" when it is missing and applies it to one message.
 It is the one tool that creates a label, and the name is fixed in the Connector.
 
+Amended by ADR 0089: the user can also connect with an app password over IMAP. The Connector has nine tools.
+
+Amended by ADR 0088: the user connects Gmail on the Features page, and the credentials can be in the database.
+
 ## Context
 
 - The first Connector is the user's Gmail account.

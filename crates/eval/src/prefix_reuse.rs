@@ -143,7 +143,12 @@ impl ModelGateway for StubModel {
         on_delta: &(dyn for<'p> Fn(&'p str) + Send + Sync),
     ) -> Result<StreamedReply, ModelError> {
         on_delta(REPLY);
-        Ok(StreamedReply { text: REPLY.into(), prompt_tokens: None, completion_tokens: None })
+        Ok(StreamedReply {
+            text: REPLY.into(),
+            prompt_tokens: None,
+            completion_tokens: None,
+            decode_rate: None,
+        })
     }
 
     async fn extract(&self, prompt: &ExtractionPrompt) -> Result<ExtractionReply, ModelError> {

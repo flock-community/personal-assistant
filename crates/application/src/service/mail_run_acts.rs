@@ -145,7 +145,22 @@ impl MailRunActs for MailRunActService {
             return Ok(UndoOutcome::NotInRun);
         };
         let acts: Vec<AppliedAct> = self.store.acts()?.into_iter().filter(|a| a.mail_id == mail_id).collect();
+        // A Task of the list that is linked, or whose create waits, is the user's at the Connector: a delete here would
+        // be sent there. Only a Task in the list can be one: a deleted or archived one is not in it.
+        let linked: Vec<_> = self
+            .tasks
+            .all_tasks()
+            .await?
+            .into_iter()
+            .filter(|t| t.link.is_some() || t.unsent.is_some())
+            .map(|t| t.id)
+            .collect();
+        let mut left = false;
         for act in acts {
+            if linked.contains(&act.task_id) {
+                left = true;
+                continue;
+            }
             // A Task the user changed after Apply is removed as well; one the user deleted is gone already.
             match self.tasks.delete_task(act.task_id).await {
                 Ok(_) => {}
@@ -161,6 +176,9 @@ impl MailRunActs for MailRunActService {
                 self.assist.delete_draft_if(mail_id, &draft.body).await?;
             }
             self.store.remove_draft(mail_id)?;
+        }
+        if left {
+            return Ok(UndoOutcome::Linked);
         }
         // An archived row is opened again by the Undo of the archive (`MailActService`), not here.
         if row.closed_as == Some(InboxRowClosed::Applied)

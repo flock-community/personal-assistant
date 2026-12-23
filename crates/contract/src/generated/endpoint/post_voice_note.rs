@@ -13,6 +13,7 @@ pub struct Queries;
 pub struct RequestHeaders {
     pub voice_note_id: MessageId,
     pub voice_note_authored_at: Instant,
+    pub content_type: Option<String>,
 }
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Request {
@@ -23,12 +24,12 @@ pub struct Request {
     pub body: Vec<u8>,
 }
 impl Request {
-    pub fn new(voice_note_id: MessageId, voice_note_authored_at: Instant, body: Vec<u8>) -> Self {
+    pub fn new(voice_note_id: MessageId, voice_note_authored_at: Instant, content_type: Option<String>, body: Vec<u8>) -> Self {
         Request {
             path: Path {},
             method: Method::POST,
             queries: Queries {},
-            headers: RequestHeaders { voice_note_id: voice_note_id, voice_note_authored_at: voice_note_authored_at },
+            headers: RequestHeaders { voice_note_id: voice_note_id, voice_note_authored_at: voice_note_authored_at, content_type: content_type },
             body: body
         }
     }
@@ -162,13 +163,13 @@ pub mod PostVoiceNote {
         async fn post_voice_note(&self, request: Request) -> Response;
     }
     pub trait Call {
-        async fn post_voice_note(&self, voice_note_id: MessageId, voice_note_authored_at: Instant, body: Vec<u8>) -> std::result::Result<Response, WirespecError>;
+        async fn post_voice_note(&self, voice_note_id: MessageId, voice_note_authored_at: Instant, content_type: Option<String>, body: Vec<u8>) -> std::result::Result<Response, WirespecError>;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
-        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("voice-notes")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::from([(String::from("Voice-Note-Id"), serialization.serialize_param(&request.headers.voice_note_id, std::any::TypeId::of::<MessageId>())), (String::from("Voice-Note-Authored-At"), serialization.serialize_param(&request.headers.voice_note_authored_at, std::any::TypeId::of::<Instant>()))]), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<Vec<u8>>())) };
+        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("voice-notes")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: parameters(std::collections::HashMap::from([(String::from("Voice-Note-Id"), Some(write_param(&request.headers.voice_note_id, serialization))), (String::from("Voice-Note-Authored-At"), Some(write_param(&request.headers.voice_note_authored_at, serialization))), (String::from("Content-Type"), request.headers.content_type.as_ref().map(|it| write_param(it, serialization)))])), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<Vec<u8>>())) };
     }
     pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> std::result::Result<Request, WirespecError> {
-        return Ok(Request::new(request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Voice-Note-Id")).map(|(_, v)| v.clone()).as_ref().map(|it| serialization.deserialize_param(it, std::any::TypeId::of::<MessageId>())).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Voice-Note-Id")))?, request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Voice-Note-Authored-At")).map(|(_, v)| v.clone()).as_ref().map(|it| serialization.deserialize_param(it, std::any::TypeId::of::<Instant>())).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Voice-Note-Authored-At")))?, request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).transpose()?.ok_or(WirespecError::MissingBody)?));
+        return Ok(Request::new(present(request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Voice-Note-Id")).map(|(_, v)| v.clone())).as_ref().map(|it| read_param(it, serialization, String::from("Voice-Note-Id"))).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Voice-Note-Id")))?, present(request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Voice-Note-Authored-At")).map(|(_, v)| v.clone())).as_ref().map(|it| read_param(it, serialization, String::from("Voice-Note-Authored-At"))).transpose()?.ok_or(WirespecError::MissingParameter(String::from("Voice-Note-Authored-At")))?, present(request.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("Content-Type")).map(|(_, v)| v.clone())).as_ref().map(|it| read_param(it, serialization, String::from("Content-Type"))).transpose()?, request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Vec<u8>>())).transpose()?.ok_or(WirespecError::MissingBody)?));
     }
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {
@@ -207,7 +208,7 @@ pub mod PostVoiceNote {
                 return Ok(Response::Response503(Response503::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             _ => {
-                return Err(WirespecError::UnexpectedStatus(response.status_code));
+                return Err(WirespecError::UnexpectedStatus(response));
             }
         }
     }

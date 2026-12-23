@@ -98,6 +98,7 @@ fn fill(store: &SqliteStore) -> SessionId {
         size: 12,
         kind: AttachmentKind::Document,
         text: Some(TOKEN.into()),
+        page_images: 0,
     };
     AttachmentStore::save(store, &attachment, format!("bytes {TOKEN}").as_bytes()).unwrap();
     store.attach(question.id, &[attachment.id]).unwrap();

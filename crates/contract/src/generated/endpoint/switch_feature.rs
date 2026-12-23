@@ -35,10 +35,12 @@ impl Request {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Response {
     Response200(Response200),
+    Response400(Response400),
     Response404(Response404),
     Response409(Response409),
 }
 impl From<Response200> for Response { fn from(value: Response200) -> Self { Response::Response200(value) } }
+impl From<Response400> for Response { fn from(value: Response400) -> Self { Response::Response400(value) } }
 impl From<Response404> for Response { fn from(value: Response404) -> Self { Response::Response404(value) } }
 impl From<Response409> for Response { fn from(value: Response409) -> Self { Response::Response409(value) } }
 #[derive(Debug, Clone, PartialEq)]
@@ -47,6 +49,7 @@ pub enum Response2XX {
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Response4XX {
+    Response400(Response400),
     Response404(Response404),
     Response409(Response409),
 }
@@ -56,6 +59,7 @@ pub enum ResponseFeatureView {
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResponseProblem {
+    Response400(Response400),
     Response404(Response404),
 }
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +79,23 @@ impl Response200 {
         Response200 {
             status: 200_i32,
             headers: Response200Headers {},
+            body: body
+        }
+    }
+}
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response400Headers;
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Response400 {
+    pub status: i32,
+    pub headers: Response400Headers,
+    pub body: Problem,
+}
+impl Response400 {
+    pub fn new(body: Problem) -> Self {
+        Response400 {
+            status: 400_i32,
+            headers: Response400Headers {},
             body: body
         }
     }
@@ -122,15 +143,18 @@ pub mod SwitchFeature {
         async fn switch_feature(&self, id: String, body: FeatureSwitch) -> std::result::Result<Response, WirespecError>;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
-        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("features"), serialization.serialize_path(&request.path.id, std::any::TypeId::of::<String>()), String::from("switch")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<FeatureSwitch>())) };
+        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("features"), encode_path_segment(serialization.serialize_path(&request.path.id, std::any::TypeId::of::<String>())), String::from("switch")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<FeatureSwitch>())) };
     }
     pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> std::result::Result<Request, WirespecError> {
-        return Ok(Request::new(serialization.deserialize_path(&request.path.get(1).ok_or(WirespecError::MissingPathSegment(1))?, std::any::TypeId::of::<String>())?, request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<FeatureSwitch>())).transpose()?.ok_or(WirespecError::MissingBody)?));
+        return Ok(Request::new(serialization.deserialize_path(&decode_path_segment(request.path.get(1).ok_or(WirespecError::MissingPathSegment(1))?)?, std::any::TypeId::of::<String>())?, request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<FeatureSwitch>())).transpose()?.ok_or(WirespecError::MissingBody)?));
     }
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {
             Response::Response200(r) => {
                 return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<FeatureView>())) };
+            }
+            Response::Response400(r) => {
+                return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
             }
             Response::Response404(r) => {
                 return RawResponse { status_code: r.status, headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&r.body, std::any::TypeId::of::<Problem>())) };
@@ -145,6 +169,9 @@ pub mod SwitchFeature {
             200_i32 => {
                 return Ok(Response::Response200(Response200::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<FeatureView>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
+            400_i32 => {
+                return Ok(Response::Response400(Response400::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
+            }
             404_i32 => {
                 return Ok(Response::Response404(Response404::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
@@ -152,7 +179,7 @@ pub mod SwitchFeature {
                 return Ok(Response::Response409(Response409::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<FeatureProblem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             _ => {
-                return Err(WirespecError::UnexpectedStatus(response.status_code));
+                return Err(WirespecError::UnexpectedStatus(response));
             }
         }
     }

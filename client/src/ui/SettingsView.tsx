@@ -547,8 +547,8 @@ export function SettingsView({
         </dl>
         <h3 className="settings-group-heading mt-6">Secrets</h3>
         <p className="m-0 mb-2 text-sm text-muted">
-          Read from the environment or the Keychain at start. The client only
-          learns whether each is set.
+          Read from the environment, the Keychain or the Features page at start.
+          The client only learns whether each is set.
         </p>
         <dl aria-label="Secrets" className="settings-list">
           {shown.secrets.map((secret) => (

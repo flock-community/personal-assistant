@@ -160,10 +160,10 @@ pub mod InformMailRunRow {
         async fn inform_mail_run_row(&self, id: String, body: MailRunInformRequest) -> std::result::Result<Response, WirespecError>;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
-        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("mail"), String::from("runs"), String::from("mails"), serialization.serialize_path(&request.path.id, std::any::TypeId::of::<String>()), String::from("inform")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<MailRunInformRequest>())) };
+        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("mail"), String::from("runs"), String::from("mails"), encode_path_segment(serialization.serialize_path(&request.path.id, std::any::TypeId::of::<String>())), String::from("inform")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: Some(serialization.serialize_body(&request.body, std::any::TypeId::of::<MailRunInformRequest>())) };
     }
     pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> std::result::Result<Request, WirespecError> {
-        return Ok(Request::new(serialization.deserialize_path(&request.path.get(3).ok_or(WirespecError::MissingPathSegment(3))?, std::any::TypeId::of::<String>())?, request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<MailRunInformRequest>())).transpose()?.ok_or(WirespecError::MissingBody)?));
+        return Ok(Request::new(serialization.deserialize_path(&decode_path_segment(request.path.get(3).ok_or(WirespecError::MissingPathSegment(3))?)?, std::any::TypeId::of::<String>())?, request.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<MailRunInformRequest>())).transpose()?.ok_or(WirespecError::MissingBody)?));
     }
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {
@@ -202,7 +202,7 @@ pub mod InformMailRunRow {
                 return Ok(Response::Response424(Response424::new(response.body.as_ref().map(|it| serialization.deserialize_body(it, std::any::TypeId::of::<Problem>())).transpose()?.ok_or(WirespecError::MissingBody)?)));
             }
             _ => {
-                return Err(WirespecError::UnexpectedStatus(response.status_code));
+                return Err(WirespecError::UnexpectedStatus(response));
             }
         }
     }

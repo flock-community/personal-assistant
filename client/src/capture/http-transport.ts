@@ -8,27 +8,17 @@
 
 import type { Wirespec } from "../generated/Wirespec";
 import { client as wirespecClient } from "../generated/Client";
-import { toShortfall } from "./reply-stream";
 import type {
   AssistantMessage,
-  Attachment as WireAttachment,
-  CalendarEvent as WireCalendarEvent,
-  CalendarInfo as WireCalendarInfo,
   HarnessSettings as WireHarnessSettings,
   HarnessView as WireHarnessView,
-  MailVerdictView as WireMailVerdict,
   Message as WireMessage,
-  ModeCatalog as WireModeCatalog,
-  ModelList as WireModelList,
+  Problem,
   Session as WireSession,
-  SessionSummary as WireSessionSummary,
-  Round as WireRound,
-  SyncView as WireSyncView,
   FeatureView as WireFeatureView,
   FeatureProblem as WireFeatureProblem,
   TranscriptionView as WireTranscriptionView,
   UserMessageInput,
-  VaultSetting,
 } from "../generated/model/index";
 import {
   BackendRejected,
@@ -42,12 +32,10 @@ import {
   type MailVerdict,
   ServerFailed,
   Unreachable,
-  attachmentUrl,
   type AnswerResult,
   type AttachmentInfo,
   type PendingAttachment,
   type ApprovalChoice,
-  type ApprovalDecision,
   type ApprovalId,
   type ApprovalRequest,
   type AuditPage,
@@ -88,7 +76,6 @@ import {
   type Task,
   type RoundRunResult,
   type RoundStatus,
-  type RoundSummary,
   type Transport,
   type VaultView,
   type SpeechInstall,
@@ -111,7 +98,7 @@ const fromText = (raw: string): never => {
   }
 };
 
-const serialization: Wirespec.Serialization = {
+export const serialization: Wirespec.Serialization = {
   serializeBody: (value, type) => (type === "Uint8Array" ? (value as Uint8Array) : encoder.encode(JSON.stringify(value))),
   // A 204 has an empty body.
   deserializeBody: (raw) => (raw.length === 0 ? undefined : JSON.parse(decoder.decode(raw))) as never,
@@ -120,25 +107,6 @@ const serialization: Wirespec.Serialization = {
   serializeParam: (value) => [toText(value)],
   deserializeParam: (values, type) => (type === "string" ? values[0] : fromText(values[0] ?? "")) as never,
 };
-
-function toAttachmentInfo(attachment: WireAttachment): AttachmentInfo {
-  return {
-    attachmentId: attachment.attachmentId,
-    name: attachment.name,
-    mediaType: attachment.mediaType,
-    size: attachment.size,
-    kind: attachment.kind,
-  };
-}
-
-// The wire sends an absent optional field as null.
-function toCalendarEvent(event: WireCalendarEvent): CalendarEvent {
-  return { ...event, location: event.location ?? undefined, notes: event.notes ?? undefined, attendees: event.attendees ?? undefined };
-}
-
-function toCalendarInfo(info: WireCalendarInfo): CalendarInfo {
-  return { ...info, colour: info.colour ?? undefined, extension: info.extension ?? undefined };
-}
 
 function isAssistantMessage(message: WireMessage): message is AssistantMessage {
   return message.role === "ASSISTANT";
@@ -160,33 +128,14 @@ function toMessage(message: WireMessage): Message {
         authoredAt: message.authoredAt,
         text: message.text,
         role: "user",
-        mode: message.mode ?? undefined,
-        ...(message.attachments?.length ? { attachments: message.attachments.map(toAttachmentInfo) } : {}),
+        mode: message.mode,
+        ...(message.attachments?.length ? { attachments: message.attachments } : {}),
         ...(message.interrupted ? { interrupted: true } : {}),
       };
 }
 
-// The backend sends an absent optional field as null, where the wire types say undefined.
-function toSessionSummary(session: WireSession | WireSessionSummary): Omit<SessionSummary, "lastActivityAt"> {
-  return {
-    sessionId: session.sessionId,
-    openedAt: session.openedAt,
-    closedAt: session.closedAt ?? undefined,
-    thread: session.thread ?? undefined,
-    title: session.title ?? undefined,
-  };
-}
-
 function toSessionView(session: WireSession): SessionView {
-  return {
-    ...toSessionSummary(session),
-    messages: session.messages.map(toMessage),
-    mail: session.mail ? { mailId: session.mail.mailId ?? undefined } : undefined,
-  };
-}
-
-function toModelList(list: WireModelList): ModelList {
-  return { current: list.current ?? undefined, available: list.available };
+  return { ...session, messages: session.messages.map(toMessage) };
 }
 
 const snake = (name: string) => name.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
@@ -198,8 +147,8 @@ export function flattenHarness(settings: WireHarnessSettings): HarnessValues {
   const walk = (node: object, prefix: string) => {
     for (const [name, value] of Object.entries(node)) {
       const key = prefix ? `${prefix}.${snake(name)}` : snake(name);
-      if (value !== null && typeof value === "object") walk(value, key);
-      else if (value !== null && value !== undefined) values[key] = value as boolean | number | string;
+      if (typeof value === "object") walk(value, key);
+      else if (value !== undefined) values[key] = value as boolean | number | string;
     }
   };
   walk(settings, "");
@@ -217,24 +166,6 @@ export function nestHarness(values: HarnessValues): WireHarnessSettings {
   return root as WireHarnessSettings;
 }
 
-// The backend sends an absent authDomain as null.
-function toVerdict(verdict: WireMailVerdict): MailVerdict {
-  return { ...verdict, authDomain: verdict.authDomain ?? undefined };
-}
-
-function toRoundSummary(r: WireRound): RoundSummary {
-  return { outcome: r.outcome, endedAt: r.endedAt, notes: r.notes, tasks: r.tasks, events: r.events, mails: r.mails };
-}
-
-function toVaultView(setting: VaultSetting): VaultView {
-  return {
-    path: setting.path ?? undefined,
-    writableFolder: setting.writableFolder,
-    source: setting.source,
-    available: setting.available,
-  };
-}
-
 function toTranscriptionView(view: WireTranscriptionView): TranscriptionView {
   const install = view.install;
   const installState: SpeechInstall =
@@ -245,60 +176,22 @@ function toTranscriptionView(view: WireTranscriptionView): TranscriptionView {
         : install.state === "failed"
           ? { state: "failed", problem: install.problem ?? "The install stopped." }
           : { state: "idle" };
-  return {
-    enabled: view.enabled,
-    model: view.model,
-    idleMinutes: view.idleMinutes,
-    program: view.program ?? undefined,
-    installer: view.installer ?? undefined,
-    models: view.models,
-    server: view.server as SpeechServer,
-    serverModel: view.serverModel ?? undefined,
-    install: installState,
-  };
+  return { ...view, server: view.server as SpeechServer, install: installState };
 }
 
-/** The backend sends an absent value as null; the client's types leave it out. */
-function withoutNulls<T>(value: T): T {
-  if (value === null) return undefined as T;
-  if (Array.isArray(value)) return value.map(withoutNulls) as T;
-  if (typeof value === "object") {
-    return Object.fromEntries(Object.entries(value as object).map(([key, item]) => [key, withoutNulls(item)])) as T;
-  }
-  return value;
-}
-
+/** The contract types a secret's source as text; the port names the two there are. */
 function toFeatureView(view: WireFeatureView): FeatureView {
-  return withoutNulls(view) as FeatureView;
+  return view as FeatureView;
 }
 
 /** A refusal of a Feature: a question to answer, or a Problem. */
-function featureRefused(body: WireFeatureProblem | { code: string; description?: string | null }): never {
-  const problem = withoutNulls(body) as { code: string; description?: string; question?: FeatureQuestionAsked["question"] };
-  if (problem.code === "question" && problem.question) throw new FeatureQuestionAsked(problem.question);
+function featureRefused(problem: WireFeatureProblem | Problem): never {
+  if (problem.code === "question" && "question" in problem && problem.question) throw new FeatureQuestionAsked(problem.question);
   throw new BackendRejected(problem.code, problem.description);
 }
 
-function toSyncView(view: WireSyncView): SyncView {
-  return { ...view, syncedAt: view.syncedAt ?? undefined, problem: view.problem ?? undefined };
-}
-
 function toHarnessView(view: WireHarnessView): HarnessView {
-  return {
-    settings: flattenHarness(view.settings),
-    defaults: flattenHarness(view.defaults),
-    overridden: view.overridden,
-    atRestart: view.atRestart,
-    restartPending: view.restartPending,
-    fixed: view.fixed.map((fixed) => ({ key: fixed.key, value: fixed.value ?? undefined })),
-    secrets: view.secrets.map(({ name, source, set }) => ({ name, source, set })),
-    unreachable: view.unreachable,
-  };
-}
-
-// The backend sends an absent builtIn as null.
-function toModeCatalog(catalog: WireModeCatalog): ModeCatalog {
-  return { ...catalog, modes: catalog.modes.map((mode) => ({ ...mode, builtIn: mode.builtIn ?? undefined })) };
+  return { ...view, settings: flattenHarness(view.settings), defaults: flattenHarness(view.defaults) };
 }
 
 function toUserMessage(message: Batch["messages"][number]): UserMessageInput {
@@ -311,53 +204,29 @@ function toUserMessage(message: Batch["messages"][number]): UserMessageInput {
   };
 }
 
-/** The generated client sends a body as text, so the upload is a plain fetch with the file as its body. */
 async function upload(attachment: PendingAttachment): Promise<AttachmentInfo> {
-  let response: Response;
-  try {
-    response = await fetch(attachmentUrl(attachment.attachmentId), {
-      method: "PUT",
-      headers: {
-        "Content-Type": attachment.mediaType || "application/octet-stream",
-        "Attachment-Name": encodeURIComponent(attachment.name),
-      },
-      body: attachment.blob,
-    });
-  } catch {
-    throw new Unreachable();
-  }
-  if (response.status >= 500) throw new Unreachable();
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    throw response.ok ? new Unreachable() : new BackendRejected(`http-${response.status}`);
-  }
-  if (response.ok) return toAttachmentInfo(body as WireAttachment);
-  const problem = body as { code?: string; description?: string | null };
-  throw new BackendRejected(problem.code ?? `http-${response.status}`, problem.description ?? undefined);
+  const body = new Uint8Array(await attachment.blob.arrayBuffer());
+  return ok(() =>
+    api.uploadAttachment({
+      id: attachment.attachmentId,
+      attachmentName: encodeURIComponent(attachment.name),
+      contentType: attachment.mediaType || "application/octet-stream",
+      body,
+    }),
+  );
 }
 
-/**
- * Speech recorded in a conversation, transcribed by Whisper on the laptop (ADR 0061). A plain fetch, as for an upload.
- * A 503 is a Problem the user reads (switched off, or the server did not answer), not an unreachable backend.
- */
+/** Speech recorded in a conversation, transcribed by Whisper on the laptop (ADR 0061). */
 async function transcribeSpeech(wav: Blob): Promise<string> {
-  let response: Response;
-  try {
-    response = await fetch("/transcriptions", { method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav });
-  } catch {
-    throw new Unreachable();
-  }
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    throw response.ok || response.status >= 502 ? new Unreachable() : new BackendRejected(`http-${response.status}`);
-  }
-  if (response.ok) return (body as { text: string }).text;
-  const problem = body as { code?: string; description?: string | null };
-  throw new BackendRejected(problem.code ?? `http-${response.status}`, problem.description ?? undefined);
+  const body = new Uint8Array(await wav.arrayBuffer());
+  return (await ok(() => api.postTranscription({ contentType: "audio/wav", body }))).text;
+}
+
+const BACKEND_UNAVAILABLE = new Set<unknown>(["model-unavailable", "transcription-off", "transcription-unavailable"]);
+
+/** A body with a declared Content-Type is bytes (an upload, speech); any other body is JSON, sent as text. */
+function hasContentType(request: Wirespec.RawRequest): boolean {
+  return Object.entries(request.headers).some(([name, values]) => name.toLowerCase() === "content-type" && values.length > 0);
 }
 
 function problemCode(body: string): unknown {
@@ -377,8 +246,13 @@ async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse>
   try {
     response = await fetch(url, {
       method: request.method,
-      headers: Object.fromEntries(Object.entries(request.headers).map(([name, values]) => [name, values.join(", ")])),
-      body: request.body && decoder.decode(request.body),
+      // The generated client writes an absent optional header as an empty list.
+      headers: Object.fromEntries(
+        Object.entries(request.headers)
+          .filter(([, values]) => values.length > 0)
+          .map(([name, values]) => [name, values.join(", ")]),
+      ),
+      body: request.body && (hasContentType(request) ? (request.body as Uint8Array<ArrayBuffer>) : decoder.decode(request.body)),
     });
   } catch {
     // A dead socket, DNS failure, CORS rejection or a client-side abort all
@@ -398,18 +272,12 @@ async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse>
   }
   if (response.status === 500 && body !== "") throw new ServerFailed();
   if (response.status >= 500 && response.status !== 503) throw new Unreachable();
-  // The one 5xx the contract declares: the mail assist endpoints' 503 model-unavailable, which the backend itself
-  // answers. Any other 503 is still Unreachable.
-  if (response.status === 503 && problemCode(body) !== "model-unavailable") throw new Unreachable();
+  // The 503s the backend itself answers, with a Problem the user reads. Any other 503 is still Unreachable.
+  if (response.status === 503 && !BACKEND_UNAVAILABLE.has(problemCode(body))) throw new Unreachable();
   return { statusCode: response.status, headers: {}, body: encoder.encode(body) };
 }
 
 const api = wirespecClient(serialization, { transport: send });
-
-/** The backend writes an absent mailQuery as null. */
-function toRelation(relation: RelationSummary): RelationSummary {
-  return { ...relation, mailQuery: relation.mailQuery ?? undefined };
-}
 
 /**
  * The generated client throws a plain Error on a status the contract does not
@@ -431,12 +299,8 @@ async function ok<R extends { status: number; body: unknown }>(
 ): Promise<Extract<R, { status: 200 }>["body"]> {
   const response = await answered(call);
   if (response.status === 200) return (response as Extract<R, { status: 200 }>).body;
-  const body = response.body as { code: string; description?: string | null };
-  throw new BackendRejected(body.code, body.description ?? undefined);
-}
-
-function toDecision(decision: { approvalId: ApprovalId; status: ApprovalDecision["status"]; choice?: ApprovalChoice | null; reason?: string | null }): ApprovalDecision {
-  return { approvalId: decision.approvalId, status: decision.status, choice: decision.choice ?? undefined, reason: decision.reason ?? undefined };
+  const problem = response.body as Problem;
+  throw new BackendRejected(problem.code, problem.description);
 }
 
 export function httpTransport(): Transport {
@@ -464,10 +328,7 @@ export function httpTransport(): Transport {
     },
 
     async listSessions(): Promise<SessionSummary[]> {
-      return (await answered(() => api.listSessions())).body.map((session) => ({
-        ...toSessionSummary(session),
-        lastActivityAt: session.lastActivityAt,
-      }));
+      return (await answered(() => api.listSessions())).body;
     },
 
     async getSession(id: SessionId): Promise<SessionView> {
@@ -483,8 +344,7 @@ export function httpTransport(): Transport {
     },
 
     async getNotebook(): Promise<NotebookReading> {
-      const { markdown, pages } = (await answered(() => api.getNotebook())).body;
-      return { markdown, pages: pages.map((page) => ({ ...page, mailQuery: page.mailQuery ?? undefined })) };
+      return (await answered(() => api.getNotebook())).body;
     },
 
     async getAudit(): Promise<[AuditPage, ...AuditPage[]]> {
@@ -499,8 +359,8 @@ export function httpTransport(): Transport {
 
     async answerApproval(id: ApprovalId, choice: ApprovalChoice, reason?: string): Promise<AnswerResult> {
       const response = await answered(() => api.answerApproval({ id, body: { choice, reason } }));
-      if (response.status === 200) return { decision: toDecision(response.body), alreadyRecorded: false };
-      if (response.status === 409) return { decision: toDecision(response.body), alreadyRecorded: true };
+      if (response.status === 200) return { decision: response.body, alreadyRecorded: false };
+      if (response.status === 409) return { decision: response.body, alreadyRecorded: true };
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
@@ -521,7 +381,7 @@ export function httpTransport(): Transport {
     },
 
     async findFacts(request: string): Promise<ErasableFact[]> {
-      return (await ok(() => api.findFacts({ body: { request } }))).map((fact) => ({ ...fact, validTo: fact.validTo ?? undefined }));
+      return ok(() => api.findFacts({ body: { request } }));
     },
 
     async eraseFacts(factIds: string[]): Promise<string[]> {
@@ -533,11 +393,11 @@ export function httpTransport(): Transport {
     },
 
     async listRelations(): Promise<RelationSummary[]> {
-      return (await answered(() => api.listRelations())).body.map(toRelation);
+      return (await answered(() => api.listRelations())).body;
     },
 
     async relationFacts(relationId: string): Promise<ErasableFact[]> {
-      return (await ok(() => api.relationFacts({ id: relationId }))).map((fact) => ({ ...fact, validTo: fact.validTo ?? undefined }));
+      return ok(() => api.relationFacts({ id: relationId }));
     },
 
     async eraseRelation(relationId: string, factIds: string[]): Promise<string[]> {
@@ -549,11 +409,11 @@ export function httpTransport(): Transport {
     },
 
     async addRelationAddress(relationId: string, address: string): Promise<RelationSummary> {
-      return toRelation(await ok(() => api.addRelationAddress({ id: relationId, address: encodeURIComponent(address) })));
+      return ok(() => api.addRelationAddress({ id: relationId, address: encodeURIComponent(address) }));
     },
 
     async removeRelationAddress(relationId: string, address: string): Promise<RelationSummary> {
-      return toRelation(await ok(() => api.removeRelationAddress({ id: relationId, address: encodeURIComponent(address) })));
+      return ok(() => api.removeRelationAddress({ id: relationId, address: encodeURIComponent(address) }));
     },
 
     async listProjects(): Promise<Project[]> {
@@ -653,16 +513,15 @@ export function httpTransport(): Transport {
     },
 
     async listModels(): Promise<ModelList> {
-      return toModelList(await ok(() => api.listModels()));
+      return ok(() => api.listModels());
     },
 
     async switchModel(name: string): Promise<ModelList> {
-      return toModelList(await ok(() => api.switchModel({ body: { name } })));
+      return ok(() => api.switchModel({ body: { name } }));
     },
 
     async getModelHealth(): Promise<ModelHealth> {
-      const { body } = await answered(() => api.getModelHealth());
-      return { shortfall: body.shortfall ? toShortfall(body.shortfall) : undefined, waiting: body.waiting };
+      return (await answered(() => api.getModelHealth())).body;
     },
 
     async retryReply(sessionId: SessionId, answers: MessageId[]): Promise<MessageId[]> {
@@ -674,23 +533,19 @@ export function httpTransport(): Transport {
     },
 
     async getCalendar(from?: string, to?: string): Promise<CalendarListing> {
-      const body = await ok(() => api.getCalendar({ from, to }));
-      return {
-        configured: body.configured,
-        events: body.events?.map(toCalendarEvent) ?? undefined,
-      };
+      return ok(() => api.getCalendar({ from, to }));
     },
 
     async listCalendars(): Promise<CalendarInfo[]> {
-      return (await answered(() => api.listCalendars())).body.map(toCalendarInfo);
+      return (await answered(() => api.listCalendars())).body;
     },
 
     async createCalendar(draft: CalendarDraft): Promise<CalendarInfo> {
-      return toCalendarInfo(await ok(() => api.createCalendar({ body: { ...draft, colour: draft.colour, assistantReads: draft.assistantReads } })));
+      return ok(() => api.createCalendar({ body: { ...draft, colour: draft.colour, assistantReads: draft.assistantReads } }));
     },
 
     async editCalendar(id: string, draft: CalendarDraft): Promise<CalendarInfo> {
-      return toCalendarInfo(await ok(() => api.editCalendar({ id: encodeURIComponent(id), body: { ...draft, colour: draft.colour, assistantReads: draft.assistantReads } })));
+      return ok(() => api.editCalendar({ id: encodeURIComponent(id), body: { ...draft, colour: draft.colour, assistantReads: draft.assistantReads } }));
     },
 
     async deleteCalendar(id: string): Promise<void> {
@@ -698,11 +553,11 @@ export function httpTransport(): Transport {
     },
 
     async createEvent(draft: EventDraft): Promise<CalendarEvent> {
-      return toCalendarEvent(await ok(() => api.createEvent({ body: { ...draft, location: draft.location, notes: draft.notes } })));
+      return ok(() => api.createEvent({ body: { ...draft, location: draft.location, notes: draft.notes } }));
     },
 
     async editEvent(id: string, draft: EventDraft): Promise<CalendarEvent> {
-      return toCalendarEvent(await ok(() => api.editEvent({ id: encodeURIComponent(id), body: { ...draft, location: draft.location, notes: draft.notes } })));
+      return ok(() => api.editEvent({ id: encodeURIComponent(id), body: { ...draft, location: draft.location, notes: draft.notes } }));
     },
 
     async deleteEvent(id: string): Promise<void> {
@@ -722,13 +577,11 @@ export function httpTransport(): Transport {
     },
 
     async listMail(query: string, after?: string): Promise<MailListing> {
-      const body = await ok(() => api.listMail({ q: query.trim() === "" ? undefined : query, after }));
-      return { configured: body.configured, messages: body.messages, next: body.next ?? undefined, capped: body.capped };
+      return ok(() => api.listMail({ q: query.trim() === "" ? undefined : query, after }));
     },
 
     async listMailDrafts(after?: string): Promise<MailListing> {
-      const { body } = await answered(() => api.listMailDrafts({ after }));
-      return { configured: body.configured, messages: body.messages, next: body.next ?? undefined, capped: body.capped };
+      return (await answered(() => api.listMailDrafts({ after }))).body;
     },
 
     async listMailLabels(): Promise<MailLabelListing> {
@@ -743,24 +596,11 @@ export function httpTransport(): Transport {
     },
 
     async relatedPages(id: string): Promise<RelatedPages> {
-      const body = await ok(() => api.relatedMailPages({ id: encodeURIComponent(id) }));
-      const { address, relationId, name, unconfirmed } = body.sender;
-      return {
-        pages: body.pages,
-        sender: { address: address ?? undefined, relationId: relationId ?? undefined, name: name ?? undefined, unconfirmed },
-      };
+      return ok(() => api.relatedMailPages({ id: encodeURIComponent(id) }));
     },
 
     async getMailAssist(id: string): Promise<MailAssist> {
-      const { body } = await answered(() => api.getMailAssist({ id: encodeURIComponent(id) }));
-      return {
-        summary: body.summary ?? undefined,
-        verdict: body.verdict ? toVerdict(body.verdict) : undefined,
-        draft: body.draft ?? undefined,
-        proposal: body.proposal ?? undefined,
-        summaryFailure: body.summaryFailure ?? undefined,
-        verdictFailure: body.verdictFailure ?? undefined,
-      };
+      return (await answered(() => api.getMailAssist({ id: encodeURIComponent(id) }))).body;
     },
 
     async summarizeMail(id: string): Promise<string> {
@@ -768,7 +608,7 @@ export function httpTransport(): Transport {
     },
 
     async checkMail(id: string): Promise<MailVerdict> {
-      return toVerdict(await ok(() => api.checkMail({ id: encodeURIComponent(id) })));
+      return ok(() => api.checkMail({ id: encodeURIComponent(id) }));
     },
 
     async reviseMailDraft(id: string, current?: string, instruction?: string): Promise<string> {
@@ -792,51 +632,51 @@ export function httpTransport(): Transport {
     },
 
     async archiveMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
-      return withoutNulls(await ok(() => api.archiveMail({ id: encodeURIComponent(id), body: { choice } }))) as MailActOutcome;
+      return ok(() => api.archiveMail({ id: encodeURIComponent(id), body: { choice } }));
     },
 
     async unarchiveMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
-      return withoutNulls(await ok(() => api.unarchiveMail({ id: encodeURIComponent(id), body: { choice } }))) as MailActOutcome;
+      return ok(() => api.unarchiveMail({ id: encodeURIComponent(id), body: { choice } }));
     },
 
     async reportSpamMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
-      return withoutNulls(await ok(() => api.reportSpam({ id: encodeURIComponent(id), body: { choice } }))) as MailActOutcome;
+      return ok(() => api.reportSpam({ id: encodeURIComponent(id), body: { choice } }));
     },
 
     async unreportSpamMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
-      return withoutNulls(await ok(() => api.unreportSpam({ id: encodeURIComponent(id), body: { choice } }))) as MailActOutcome;
+      return ok(() => api.unreportSpam({ id: encodeURIComponent(id), body: { choice } }));
     },
 
     async runMailInbox(): Promise<MailRunReport> {
       const response = await answered(() => api.runMailInbox());
-      if (response.status === 202) return withoutNulls(response.body) as MailRunReport;
+      if (response.status === 202) return response.body;
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async getMailRun(): Promise<MailRunReport | undefined> {
       const response = await answered(() => api.getMailRun());
-      if (response.status === 200) return withoutNulls(response.body) as MailRunReport;
+      if (response.status === 200) return response.body;
       return undefined; // 404 mail-run-not-found: no run yet
     },
 
     async closeMailRunRow(id: string, closed: "KEPT" | "SKIPPED"): Promise<MailRunReport> {
-      return withoutNulls(await ok(() => api.closeMailRunRow({ id: encodeURIComponent(id), body: { closed } }))) as MailRunReport;
+      return ok(() => api.closeMailRunRow({ id: encodeURIComponent(id), body: { closed } }));
     },
 
     async applyMailRunRow(id: string, tasks: MailRunTask[]): Promise<MailRunReport> {
-      return withoutNulls(await ok(() => api.applyMailRunRow({ id: encodeURIComponent(id), body: { tasks: tasks.map((task) => ({ ...task, due: task.due })) } }))) as MailRunReport;
+      return ok(() => api.applyMailRunRow({ id: encodeURIComponent(id), body: { tasks: tasks.map((task) => ({ ...task, due: task.due })) } }));
     },
 
     async undoMailRunRow(id: string): Promise<MailRunReport> {
-      return withoutNulls(await ok(() => api.undoMailRunRow({ id: encodeURIComponent(id) }))) as MailRunReport;
+      return ok(() => api.undoMailRunRow({ id: encodeURIComponent(id) }));
     },
 
     async informMailRunRow(id: string, note: string, text: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
-      return withoutNulls(await ok(() => api.informMailRunRow({ id: encodeURIComponent(id), body: { note, text, choice } }))) as MailActOutcome;
+      return ok(() => api.informMailRunRow({ id: encodeURIComponent(id), body: { note, text, choice } }));
     },
 
     async undoInformMailRunRow(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
-      return withoutNulls(await ok(() => api.undoInformMailRunRow({ id: encodeURIComponent(id), body: { choice } }))) as MailActOutcome;
+      return ok(() => api.undoInformMailRunRow({ id: encodeURIComponent(id), body: { choice } }));
     },
 
     async removeSessionMail(id: SessionId): Promise<SessionView> {
@@ -844,7 +684,7 @@ export function httpTransport(): Transport {
     },
 
     async getModes(): Promise<ModeCatalog> {
-      return toModeCatalog((await answered(() => api.getModes())).body);
+      return (await answered(() => api.getModes())).body;
     },
 
     async saveModes(catalog: ModeCatalog): Promise<ModeCatalog> {
@@ -853,7 +693,7 @@ export function httpTransport(): Transport {
         ...input,
         modes: input.modes.map(({ builtIn: _builtIn, ...mode }) => mode),
       };
-      return toModeCatalog(await ok(() => api.saveModes({ body })));
+      return ok(() => api.saveModes({ body }));
     },
 
     async getHarness(): Promise<HarnessView> {
@@ -869,15 +709,15 @@ export function httpTransport(): Transport {
     },
 
     async getVault(): Promise<VaultView> {
-      return toVaultView((await answered(() => api.getVault())).body);
+      return (await answered(() => api.getVault())).body;
     },
 
     async chooseVault(path: string, writableFolder?: string): Promise<VaultView> {
-      return toVaultView(await ok(() => api.chooseVault({ body: { path, writableFolder } })));
+      return ok(() => api.chooseVault({ body: { path, writableFolder } }));
     },
 
     async forgetVault(): Promise<VaultView> {
-      return toVaultView((await answered(() => api.forgetVault())).body);
+      return (await answered(() => api.forgetVault())).body;
     },
 
     transcribe: transcribeSpeech,
@@ -889,7 +729,7 @@ export function httpTransport(): Transport {
     async installTranscription(): Promise<TranscriptionView> {
       const response = await answered(() => api.installTranscription());
       if (response.status === 202) return toTranscriptionView(response.body);
-      throw new BackendRejected(response.body.code, response.body.description ?? undefined);
+      throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async removeSpeechModel(name: string): Promise<TranscriptionView> {
@@ -932,47 +772,40 @@ export function httpTransport(): Transport {
     },
 
     async listSyncs(): Promise<SyncView[]> {
-      return (await answered(() => api.getSyncs())).body.map(toSyncView);
+      return (await answered(() => api.getSyncs())).body;
     },
 
     async connectSync(extension: string): Promise<SyncView> {
-      return toSyncView(await ok(() => api.connectSync({ extension })));
+      return ok(() => api.connectSync({ extension }));
     },
 
     async disconnectSync(extension: string): Promise<SyncView> {
-      return toSyncView(await ok(() => api.disconnectSync({ extension })));
+      return ok(() => api.disconnectSync({ extension }));
     },
 
     async saveSync(extension: string, settings: SyncSettings): Promise<SyncView> {
-      return toSyncView(await ok(() => api.saveSyncSettings({ extension, body: { ...settings, unkept: settings.unkept } })));
+      return ok(() => api.saveSyncSettings({ extension, body: { ...settings, unkept: settings.unkept } }));
     },
 
     async runSync(extension: string): Promise<SyncView> {
-      return toSyncView(await ok(() => api.runSync({ extension })));
+      return ok(() => api.runSync({ extension }));
     },
 
     async setSyncToken(extension: string, token: string): Promise<SyncView> {
-      return toSyncView(await ok(() => api.setSyncToken({ extension, body: { token } })));
+      return ok(() => api.setSyncToken({ extension, body: { token } }));
     },
 
     async removeSyncToken(extension: string): Promise<SyncView> {
-      return toSyncView(await ok(() => api.removeSyncToken({ extension })));
+      return ok(() => api.removeSyncToken({ extension }));
     },
 
     async getRounds(): Promise<RoundStatus> {
-      const { body } = await answered(() => api.getRounds());
-      return {
-        enabled: body.enabled,
-        last: body.last ? toRoundSummary(body.last) : undefined,
-        nextDueAt: body.nextDueAt ?? undefined,
-        quiet: body.quiet,
-        brief: body.brief ? { writtenAt: body.brief.writtenAt, text: body.brief.text, fromMail: body.brief.fromMail, current: body.brief.current } : undefined,
-      };
+      return (await answered(() => api.getRounds())).body;
     },
 
     async runRound(): Promise<RoundRunResult> {
       const { body } = await answered(() => api.runRound());
-      return body.ran && body.round ? { ran: true, round: toRoundSummary(body.round) } : { ran: false, skipped: body.skipped ?? "unknown" };
+      return body.ran && body.round ? { ran: true, round: body.round } : { ran: false, skipped: body.skipped ?? "unknown" };
     },
   };
 }

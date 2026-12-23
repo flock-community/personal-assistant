@@ -7,7 +7,7 @@ mod wire;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -255,6 +255,30 @@ impl ModelServerGateway {
     }
 }
 
+/// When a streamed turn generated its first and last token, for a server that sends no timings of its own.
+#[derive(Default)]
+struct Generated {
+    first: Option<Instant>,
+    last: Option<Instant>,
+    events: usize,
+}
+
+impl Generated {
+    fn event(&mut self, at: Instant) {
+        self.first.get_or_insert(at);
+        self.last = Some(at);
+        self.events += 1;
+    }
+
+    // The first token ends the prompt processing, so the rate counts the tokens after it over the time after it. A
+    // server that reports no count sends one token per event.
+    fn rate(&self, completion_tokens: Option<usize>) -> Option<f64> {
+        let seconds = self.last?.duration_since(self.first?).as_secs_f64();
+        let after_first = completion_tokens.unwrap_or(self.events).checked_sub(1)?;
+        (seconds > 0.0 && after_first > 0).then(|| after_first as f64 / seconds)
+    }
+}
+
 /// The longest 507 body read for its figures; oMLX's is one sentence.
 const MAX_REFUSAL_BODY: usize = 4_096;
 
@@ -297,9 +321,9 @@ fn conversation(context: &Context) -> Vec<ChatMessage<'_>> {
                 let media = m
                     .attachments
                     .iter()
-                    .filter_map(|a| {
-                        let bytes = context.media.get(&a.id)?;
-                        wire::Part::media(a.kind, &a.media_type, bytes)
+                    .filter_map(|a| Some((a, context.media.get(&a.id)?)))
+                    .flat_map(|(a, files)| {
+                        files.iter().filter_map(|bytes| wire::Part::media(a.kind, &a.media_type, bytes))
                     })
                     .collect();
                 messages.push(ChatMessage::with_media(&m.text, media));
@@ -357,6 +381,7 @@ impl ModelGateway for ModelServerGateway {
                 text,
                 prompt_tokens: whole.usage.as_ref().and_then(|u| u.prompt_tokens),
                 completion_tokens: whole.usage.as_ref().and_then(|u| u.completion_tokens),
+                decode_rate: whole.timings.as_ref().and_then(Timings::decode_rate),
             }));
         }
 
@@ -364,6 +389,7 @@ impl ModelGateway for ModelServerGateway {
         let mut usage: Option<Usage> = None;
         let mut timings: Option<Timings> = None;
         let mut finished = false;
+        let mut generated = Generated::default();
         let mut calls = ToolCallFragments::default();
         let mut buffer: Vec<u8> = Vec::new();
         let mut bytes = response.bytes_stream();
@@ -394,6 +420,9 @@ impl ModelGateway for ModelServerGateway {
                     finished = true;
                 }
                 if let Some(delta) = choice.delta {
+                    if delta.generated() {
+                        generated.event(Instant::now());
+                    }
                     for fragment in delta.tool_calls.into_iter().flatten() {
                         calls.add(fragment);
                     }
@@ -429,6 +458,10 @@ impl ModelGateway for ModelServerGateway {
             text,
             prompt_tokens: usage.as_ref().and_then(|u| u.prompt_tokens),
             completion_tokens: usage.as_ref().and_then(|u| u.completion_tokens),
+            decode_rate: timings
+                .as_ref()
+                .and_then(Timings::decode_rate)
+                .or_else(|| generated.rate(usage.as_ref().and_then(|u| u.completion_tokens))),
         }))
     }
 
@@ -555,7 +588,28 @@ impl TokenCounter for EstimatedTokenCounter {
 
 #[cfg(test)]
 mod tests {
-    use super::memory_figures;
+    use std::time::{Duration, Instant};
+
+    use super::{Generated, memory_figures};
+
+    #[test]
+    fn the_gateway_rate_counts_the_tokens_after_the_first_over_the_time_after_it() {
+        let start = Instant::now();
+        let mut generated = Generated::default();
+        for i in 0..5 {
+            generated.event(start + Duration::from_millis(250 * i));
+        }
+        assert_eq!(generated.rate(None), Some(4.0));
+        assert_eq!(generated.rate(Some(9)), Some(8.0));
+    }
+
+    #[test]
+    fn a_turn_of_one_token_or_none_has_no_gateway_rate() {
+        let mut generated = Generated::default();
+        assert_eq!(generated.rate(Some(3)), None);
+        generated.event(Instant::now());
+        assert_eq!(generated.rate(Some(1)), None);
+    }
 
     #[test]
     fn the_sizes_are_read_from_omlx_refusal() {

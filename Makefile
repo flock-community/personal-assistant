@@ -596,7 +596,7 @@ test: ## Run the workspace's tests
 
 # The Rust types of contract/session.ws (crates/contract). Checked in, as client/src/generated is, so a build needs no
 # Node.
-WIRESPEC_RUST := 0.24.0
+WIRESPEC_RUST := 0.24.3
 wire-samples: ## Capture the http_api wire again into crates/adapters/tests/fixtures/wire/samples.json
 	capture=$$(mktemp) && trap 'rm -f "$$capture"' EXIT && \
 	PA_WIRE_CAPTURE="$$capture" cargo test -q -p pa-adapters --test http_api && \
@@ -690,7 +690,10 @@ stack: ## Run the stack as the desktop app does, without a window; the client's 
 tauri-cli:
 	@cargo tauri --version >/dev/null 2>&1 || cargo install tauri-cli --version '^2' --locked
 
-client/node_modules: client/package-lock.json
+# npm writes node_modules/.package-lock.json only once an install completes, so an interrupted npm ci runs again.
+client/node_modules: client/node_modules/.package-lock.json
+
+client/node_modules/.package-lock.json: client/package-lock.json
 	cd client && npm ci
 	@touch $@
 

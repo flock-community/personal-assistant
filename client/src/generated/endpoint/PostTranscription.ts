@@ -6,7 +6,9 @@ import {type Problem} from '../model'
 export namespace PostTranscription {
   export type Path = {}
   export type Queries = {}
-  export type RequestHeaders = {}
+  export type RequestHeaders = {
+    "contentType": string | undefined,
+  }
   export type Request = {
     "path": Path,
     "method": Wirespec.Method,
@@ -14,12 +16,12 @@ export namespace PostTranscription {
     "headers": RequestHeaders,
     "body": Uint8Array,
   }
-  export type RequestParams = {"body": Uint8Array}
+  export type RequestParams = {"contentType"?: string, "body": Uint8Array}
   export const request = (params: RequestParams): Request => ({
     path: {},
     method: "POST",
     queries: {},
-    headers: {},
+    headers: {"contentType": params["contentType"]},
     body: params.body,
   })
   export type Response<T = unknown> = Response2XX | Response4XX | Response5XX | ResponseTranscript | ResponseProblem
@@ -95,10 +97,10 @@ export namespace PostTranscription {
     postTranscription(params: RequestParams): Promise<Response<unknown>>;
   }
   export function toRawRequest(serialization: Wirespec.Serializer, _request: Request): Wirespec.RawRequest {
-    return { method: _request.method, path: ['transcriptions'], queries: {}, headers: {}, body: serialization.serializeBody(_request.body, "Uint8Array") };
+    return { method: _request.method, path: ['transcriptions'], queries: {}, headers: { 'Content-Type': _request.headers.contentType != null ? serialization.serializeParam(_request.headers.contentType, "string") : [] as string[] }, body: serialization.serializeBody(_request.body, "Uint8Array") };
   }
   export function fromRawRequest(serialization: Wirespec.Deserializer, _request: Wirespec.RawRequest): Request {
-    return request({"body": _request.body != null ? serialization.deserializeBody(_request.body, "Uint8Array") : (() => { throw new Error('body is null') })()});
+    return request({"contentType": Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Content-Type'.toLowerCase())?.[1] != null ? serialization.deserializeParam(Object.entries(_request.headers).find(([k]) => k.toLowerCase() === 'Content-Type'.toLowerCase())?.[1]!, "string") : undefined, "body": _request.body != null ? serialization.deserializeBody(_request.body, "Uint8Array") : (() => { throw new Error('body is null') })()});
   }
   export function toRawResponse(serialization: Wirespec.Serializer, response: Response<unknown>): Wirespec.RawResponse {
     switch (response.status) {

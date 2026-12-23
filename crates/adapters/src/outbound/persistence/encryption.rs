@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use pa_application::port::outbound::StoreError;
 use rusqlite::Connection;
 #[cfg(target_os = "macos")]
-use security_framework::passwords::{PasswordOptions, generic_password, set_generic_password};
+use security_framework::passwords::{PasswordOptions, generic_password, set_generic_password_options};
 
 use super::{failed, sqlite_kind};
 
@@ -131,6 +131,8 @@ pub struct Keychain;
 impl Keychain {
     const SERVICE: &str = "community.flock.personal-assistant";
     const ACCOUNT: &str = "database-key";
+    /// macOS names the item by its label when it asks the user for their login password.
+    const LABEL: &str = "Personal Assistant: the key to your saved conversations";
     const ITEM_NOT_FOUND: i32 = -25300;
 }
 
@@ -141,6 +143,9 @@ impl KeyStore for Keychain {
     }
 
     fn load(&self) -> Result<Option<DatabaseKey>, StoreError> {
+        tracing::info!(
+            "reading the database key from the login Keychain; if macOS asks for your login password, it is to unlock your saved conversations"
+        );
         match generic_password(PasswordOptions::new_generic_password(Self::SERVICE, Self::ACCOUNT)) {
             Ok(bytes) => {
                 let text = String::from_utf8(bytes)
@@ -153,7 +158,9 @@ impl KeyStore for Keychain {
     }
 
     fn save(&self, key: &DatabaseKey) -> Result<(), StoreError> {
-        set_generic_password(Self::SERVICE, Self::ACCOUNT, key.to_hex().as_bytes())
+        let mut options = PasswordOptions::new_generic_password(Self::SERVICE, Self::ACCOUNT);
+        options.set_label(Self::LABEL);
+        set_generic_password_options(key.to_hex().as_bytes(), options)
             .map_err(|e| StoreError(format!("write {}: OSStatus {}", self.describe(), e.code())))
     }
 }

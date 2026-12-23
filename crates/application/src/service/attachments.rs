@@ -84,6 +84,7 @@ impl Attachments for AttachmentService {
             size: upload.bytes.len() as u64,
             kind: recognised.kind,
             text,
+            page_images: 0,
         };
         self.store.save(&attachment, &upload.bytes)?;
         let erased = self.store.erase_unsent(self.clock.now() - UNSENT_KEPT_FOR)?;

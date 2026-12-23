@@ -1,4 +1,7 @@
 /* Foundation: the session contract between client and backend (ADR 0009, ADR 0011).
+   Transport: every route can answer 403 to a request from a page of another origin (TrustedOrigins). It belongs to the
+   transport, so no endpoint declares it; a generated client keeps the body of a status its endpoint does not declare
+   (Wirespec 0.24.3).
    RFC 3339 with offset. A UserMessage.authoredAt is capture time on the device (ADR 0011), not arrival time; the assistant writes against it. */
 type Instant = String
 
@@ -6,9 +9,14 @@ type MessageId = String(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 type SessionId = String
 type ClientGroupRef = String
 
-/* The Wirespec TypeScript emitter does not discriminate the Message union (no shared tag; TS narrows only on the presence of answers), so role carries the split per §2's stated fallback. Not the forbidden role-of-the-user field: this discriminates the message type, not the user's assertion. */
-enum Role {
-  USER,
+/* The role field discriminates the Message union. Each variant carries a singleton enum so the Rust untagged union and
+   the TypeScript structural union both resolve the variant from the role value alone, with no dependency on field order
+   or presence. Not the forbidden role-of-the-user field: this discriminates the message type, not the user's assertion. */
+enum UserRole {
+  USER
+}
+
+enum AssistantRole {
   ASSISTANT
 }
 
@@ -36,7 +44,7 @@ type Attachment {
 
 /* messageId is minted by the client (the capture id of ADR 0010) and is the idempotency key; a repeated messageId is acknowledged again and stored once. mode: the id of the mode the user sent this message in (ADR 0042, ADR 0043): a built-in code such as PLAN, or the id of a mode the user added. Absent, or a mode the catalog does not know, means the default for a new session; never refused. The backend always returns it. interrupted: the user stopped the reply to this message with CancelReply before it was stored; the message stays unanswered and the model is told on the next turn. Only the backend sets it. */
 type UserMessage {
-  role: Role,
+  role: UserRole,
   messageId: MessageId,
   authoredAt: Instant,
   text: String,
@@ -65,7 +73,7 @@ type Link {
 
 /* One AssistantMessage per session per batch; answers lists the user messages it answers, in order. recalled lists the earlier Facts the reply was given, so the user can see what was used. links lists what the reply's calls touched or listed, each once, for the client to link under the reply. */
 type AssistantMessage {
-  role: Role,
+  role: AssistantRole,
   messageId: MessageId,
   authoredAt: Instant,
   text: String,
@@ -74,7 +82,10 @@ type AssistantMessage {
   links: Link[]
 }
 
-/* No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011). AssistantMessage comes first: it has more required fields, and the Rust union is untagged, so it reads the first variant that fits (wirespec#803). */
+/* No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011). The
+   role field discriminates the union: AssistantRole accepts only "ASSISTANT" and UserRole only "USER", so the Rust
+   untagged serde union and the TypeScript structural union both resolve the variant from the role value alone, with no
+   dependency on field order or presence (wirespec#803 issue 1 addressed in the contract). */
 type Message = AssistantMessage | UserMessage
 
 /* An upload a UserMessageInput names, by its id. */
@@ -175,11 +186,11 @@ endpoint PostMessages POST SendMessages /messages -> {
 
 /* A file the user sends with a message, uploaded before the message (ADR 0059). The client mints the id; an upload
    sent again under the same id is stored once and answered with what was stored. Content-Type is the type the client
-   declares, Attachment-Name the file name, percent-encoded UTF-8. 400 invalid-fields: a bad id or an empty body.
+   declares (none is the empty type), Attachment-Name the file name, percent-encoded UTF-8. 400 invalid-fields: a bad id or an empty body.
    413 attachment-too-large: over attachments.maxFileMb, or attachments.maxVideoMb for a video. 415
    unsupported-media-type: declared an image or a video and the bytes are not one the assistant sends. An upload no
    message names is erased after 7 days. */
-endpoint UploadAttachment PUT Bytes /attachments/{id: AttachmentId} # {`Attachment-Name`: String} -> {
+endpoint UploadAttachment PUT Bytes /attachments/{id: AttachmentId} # {`Attachment-Name`: String, `Content-Type`: String?} -> {
   200 -> Attachment
   400 -> Problem
   413 -> Problem
@@ -188,12 +199,14 @@ endpoint UploadAttachment PUT Bytes /attachments/{id: AttachmentId} # {`Attachme
 
 /* The bytes of an Attachment. An image or a video comes inline with its type; any other file as a download of type
    application/octet-stream, so it never runs as a page of the client's origin. Range asks for one span, bytes=start-end,
-   as WebKit does before it plays a video: 206 with that span, or 416 when the span is not in the file. */
+   as WebKit does before it plays a video: 206 with that span, or 416 when the span is not in the file. Content-Type is
+   the type of the bytes, Content-Disposition inline or attachment with the file name (RFC 6266, filename*), and
+   Content-Range the span sent (bytes start-end/total) or, on a 416, the size of the file. */
 endpoint GetAttachment GET /attachments/{id: AttachmentId} # {`Range`: String?} -> {
-  200 -> Bytes
-  206 -> Bytes
+  200 -> Bytes # {`Content-Type`: String, `Content-Disposition`: String}
+  206 -> Bytes # {`Content-Type`: String, `Content-Disposition`: String, `Content-Range`: String}
   404 -> Problem
-  416 -> Unit
+  416 -> Unit # {`Content-Range`: String}
 }
 
 /* A voice note the Android app recorded (ADR 0056). sessionId is the Session minted for its transcript; absent when nothing was said in the audio, so nothing was stored. Either way the phone deletes the voice note. */
@@ -203,7 +216,7 @@ type VoiceNoteReceipt {
 }
 
 /* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. With Content-Type text/plain the body is instead the UTF-8 transcript the phone made itself (ADR 0057); the backend stores it without transcribing, and everything else below holds for it. The headers carry the capture id, which is the idempotency key (ADR 0010), and the capture time on the device (ADR 0011). The ack follows the transcription and the durable write of the transcript as a UserMessage with mode BRAINDUMP, so its session starts in BRAINDUMP; the backend does not store the audio. 422 voice-note-unreadable: the phone keeps the voice note for the user to decide on. 503 transcription-unavailable: the phone sends it again later. 503 transcription-off: transcription is switched off or not installed on the laptop (ADR 0068), and the description says which; the phone also sends it again later. */
-endpoint PostVoiceNote POST Bytes /voice-notes # {`Voice-Note-Id`: MessageId, `Voice-Note-Authored-At`: Instant} -> {
+endpoint PostVoiceNote POST Bytes /voice-notes # {`Voice-Note-Id`: MessageId, `Voice-Note-Authored-At`: Instant, `Content-Type`: String?} -> {
   200 -> VoiceNoteReceipt
   400 -> Problem
   413 -> Problem
@@ -216,10 +229,10 @@ type Transcript {
   text: String
 }
 
-/* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. The backend transcribes it with Whisper on the
-   laptop and stores neither the audio nor the text. 400 invalid-fields: an empty body. 422 transcription-unreadable.
+/* The body is a WAV file (Content-Type audio/wav): 16 kHz, mono, 16-bit PCM, at most 64 MiB. The backend transcribes
+   it with Whisper on the laptop and stores neither the audio nor the text. 400 invalid-fields: an empty body. 422 transcription-unreadable.
    503 transcription-off (switched off or not installed; the description says which) or transcription-unavailable. */
-endpoint PostTranscription POST Bytes /transcriptions -> {
+endpoint PostTranscription POST Bytes /transcriptions # {`Content-Type`: String?} -> {
   200 -> Transcript
   400 -> Problem
   413 -> Problem
@@ -523,9 +536,12 @@ type RoundSources {
   mail: Boolean?
 }
 
-/* Rounds (ADR 0040), off by default. The quiet hours run from quietStart up to quietEnd, hours in place.zone. */
+/* Rounds (ADR 0040), off by default. enabled starts and stops every Scheduled Task (ADR 0080); developments is the
+   switch of the built-in Latest developments alone, on by default. The quiet hours run from quietStart up to quietEnd,
+   hours in place.zone. */
 type RoundSettings {
   enabled: Boolean?,
+  developments: Boolean?,
   intervalMinutes: Integer?,
   idleMinutes: Integer?,
   quietStart: Integer?,
@@ -564,6 +580,12 @@ type ConnectorSettings {
   webSearch: ConnectorSwitch?
 }
 
+/* autoMode (ADR 0086): on, the model creates Projects and Tasks without an Approval, also in a turn that holds Connector
+   content. Every other task write and every Outward Act still asks. */
+type ApprovalSettings {
+  autoMode: Boolean?
+}
+
 type HarnessSettings {
   inference: InferenceSettings?,
   place: PlaceSettings?,
@@ -576,6 +598,7 @@ type HarnessSettings {
   rounds: RoundSettings?,
   attachments: AttachmentSettings?,
   transcription: TranscriptionSettings?,
+  approvals: ApprovalSettings?,
   connectors: ConnectorSettings?
 }
 
@@ -1031,10 +1054,12 @@ endpoint GetMailAssist GET /mail/{id: String}/assist -> {
 
 /* The stored summary, or one the model writes now and that is stored. 404 mail-not-found. 424 mail-unavailable: the
    mailbox did not answer. 503 model-unavailable: the model did not answer with a usable result. 422 mail-too-long: the
-   model window cannot hold the mail, so no call is made; asking again gives the same answer. */
+   model window cannot hold the mail, so no call is made; asking again gives the same answer. 409 mail-assist-off: Mail
+   assist is switched off and nothing is stored. */
 endpoint SummarizeMail POST /mail/{id: String}/summary -> {
   200 -> MailSummaryText
   404 -> Problem
+  409 -> Problem
   422 -> Problem
   424 -> Problem
   503 -> Problem
@@ -1044,6 +1069,7 @@ endpoint SummarizeMail POST /mail/{id: String}/summary -> {
 endpoint CheckMail POST /mail/{id: String}/verdict -> {
   200 -> MailVerdictView
   404 -> Problem
+  409 -> Problem
   422 -> Problem
   424 -> Problem
   503 -> Problem
@@ -1055,6 +1081,7 @@ endpoint ReviseMailDraft POST DraftRevisionRequest /mail/{id: String}/draft/revi
   200 -> DraftRevision
   400 -> Problem
   404 -> Problem
+  409 -> Problem
   422 -> Problem
   424 -> Problem
   503 -> Problem
@@ -1261,6 +1288,7 @@ endpoint GetMailRun GET /mail/runs/latest -> {
    the mail is in no run. */
 endpoint CloseMailRunRow POST MailRunCloseRequest /mail/runs/mails/{id: String}/close -> {
   200 -> MailRunReport
+  400 -> Problem
   404 -> Problem
 }
 
@@ -1295,7 +1323,9 @@ endpoint ApplyMailRunRow POST MailRunApplyRequest /mail/runs/mails/{id: String}/
 /* Removes every Task Apply made for the mail, also one the user changed since, and opens an APPLIED row again. A row
    closed as ARCHIVED stays so: the client sends UnarchiveMail first. Answers the report. 404 mail-run-not-found. 500
    mail-run-undo-failed: a Task could not be removed; the others stay recorded. 409 mail-run-undo-archived: a Task is in
-   an archived Project; the user brings the Project back first, and the others stay recorded. */
+   an archived Project; the user brings the Project back first, and the others stay recorded. 409 mail-run-undo-linked:
+   a Task is also at a Connector (or its create waits to be sent); it is left as it is, the others are removed, the row
+   stays applied, and the user deletes the Task in Tasks first. */
 endpoint UndoMailRunRow POST /mail/runs/mails/{id: String}/undo -> {
   200 -> MailRunReport
   404 -> Problem
@@ -1415,6 +1445,9 @@ type SyncView {
   projects: SyncProject[]
 }
 
+/* 1 to 1440 minutes between Syncs; the backend enforces both bounds. */
+type SyncInterval = Integer(1, 1440)
+
 /* keepAll true keeps every project and ignores projectIds. keepAll false with no projectIds, or with them left out,
    keeps none. intervalMinutes is 1 to 1440. unkept answers what happens to the Tasks of a project that has a local
    Project and is no longer kept: keep leaves them as Tasks that are not linked, remove deletes them with the local
@@ -1422,7 +1455,7 @@ type SyncView {
 type SyncSettings {
   keepAll: Boolean,
   projectIds: String[]?,
-  intervalMinutes: Integer,
+  intervalMinutes: SyncInterval,
   unkept: String?
 }
 
@@ -1516,7 +1549,8 @@ enum FeatureFieldKind {
   PATH,
   SECRET,
   FIXED,
-  PROSE
+  PROSE,
+  LINK
 }
 
 /* SETTINGS: offered with the settings. REMOVE: offered under Remove, on the Privacy tab. */
@@ -1552,7 +1586,8 @@ type FeatureFieldCondition {
 
 /* One setting. value: of every kind but MULTI, which has values ("true" or "false" for a SWITCH). min, max and unit:
    of a NUMBER. secretSource: of a SECRET that is set, STORED or ENVIRONMENT; absent when none is set. A secret's value
-   is never sent. locked: why it cannot be changed now. FIXED and PROSE are shown, not changed. section: the heading of
+   is never sent. locked: why it cannot be changed now. FIXED, PROSE and LINK are shown, not changed; the value of a LINK is
+   the https address it opens. section: the heading of
    the part of the settings it is in, saved on its own; absent for the one part without a heading. */
 type FeatureField {
   key: String,
@@ -1674,6 +1709,7 @@ endpoint GetFeature GET /features/{id: String} -> {
    false), or a code of the Feature's own. Switching on what is on records the confirmation again. */
 endpoint SwitchFeature POST FeatureSwitch /features/{id: String}/switch -> {
   200 -> FeatureView
+  400 -> Problem
   404 -> Problem
   409 -> FeatureProblem
 }
@@ -1698,6 +1734,7 @@ endpoint SetFeatureSecret PUT FeatureSecret /features/{id: String}/secrets/{key:
 
 endpoint RemoveFeatureSecret DELETE /features/{id: String}/secrets/{key: String} -> {
   200 -> FeatureView
+  400 -> Problem
   404 -> Problem
   409 -> FeatureProblem
 }
@@ -1713,7 +1750,7 @@ endpoint RunFeatureAction POST FeatureActionRequest /features/{id: String}/actio
 
 /* The icon or a screenshot of a Feature, with its type. */
 endpoint GetFeatureMedia GET /features/{id: String}/media/{name: String} -> {
-  200 -> Bytes
+  200 -> Bytes # {`Content-Type`: String}
   404 -> Problem
 }
 
@@ -1864,11 +1901,20 @@ type ReplyEvent {
   shortfall: MemoryShortfall?
 }
 
-/* Pushed over a WebSocket at /sessions/{id}/stream. Channels carry no path in Wirespec, so the socket is hand-rolled on
-   both sides; the message type is this one, and an absent approval, failure or shortfall is null. The stream is a view:
-   the stored reply stays the one GetSession returns, so a client that skips an event it cannot read, such as one of a
-   kind it does not know, still gets the reply from GetSession. */
+/* Pushed over the WebSocket that OpenReplyStream opens, one ReplyEvent per text frame; approval, failure and
+   shortfall are absent when there is none. The stream is a view: the stored reply stays the one GetSession returns, so
+   a client that skips an event it cannot read, such as one of a kind it does not know, still gets the reply from
+   GetSession. */
 channel ReplyStream -> ReplyEvent
+
+/* The WebSocket handshake of the ReplyStream. A channel carries no path in Wirespec (wirespec#803, issue 9), so the
+   path, its parameter and the refusal are this endpoint; the socket itself is transport. 101 is the upgrade, written by
+   the transport, not by the generated code. 404: no such Session. A browser never sees the 404, as a WebSocket that
+   fails its handshake only closes. */
+endpoint OpenReplyStream GET /sessions/{id: SessionId}/stream -> {
+  101 -> Unit
+  404 -> Problem
+}
 
 /* The user's answer to an ApprovalRequest. reason is only kept with DENY and goes to the model with the refusal. */
 type ApprovalAnswer {
@@ -2155,11 +2201,11 @@ endpoint RemoveRelationAddress DELETE /relations/{id: String}/addresses/{address
 }
 
 /* Projects in the order of priority the user gives them, and every Task in one global rank across Projects, first
-   priority first. A Task is in at most one Project: projectId null is none. linked names the Connector a Project,
-   Task or Subtask is the local copy of, such as the id of a task Extension; null for one that stays on this machine. repeats is that
+   priority first. A Task is in at most one Project: projectId absent is none. linked names the Connector a Project,
+   Task or Subtask is the local copy of, such as the id of a task Extension; absent for one that stays on this machine. repeats is that
    Connector's rule for a Linked Task that repeats, as text. pending: the user completed, reopened or edited the Linked
-   Task or linked Subtask here and the Sync has not sent it to the Connector yet; for a Task or Subtask with linked null
-   it says that its create waits, so it has no counterpart yet (a Task in a linked Project with linked null and pending
+   Task or linked Subtask here and the Sync has not sent it to the Connector yet; for a Task or Subtask without linked
+   it says that its create waits, so it has no counterpart yet (a Task in a linked Project without linked and with pending
    false stays on this machine only). deleting: the user deleted the Linked Task or linked Subtask here and the
    Connector has not answered: it is in no list, and is true only in the answer to the delete. notice: what the Sync
    tells about a delete the user made, until the user dismisses it or changes the item: "delete-failed" (the Connector
@@ -2190,7 +2236,7 @@ type Task {
   replaced: ReplacedFields?
 }
 
-/* The user's values that were replaced. A field that was not replaced is null; due is the day, or the empty string for a
+/* The user's values that were replaced. A field that was not replaced is left out; due is the day, or the empty string for a
    due day the user had cleared. */
 type ReplacedFields {
   title: String?,
@@ -2263,10 +2309,13 @@ type TaskProject {
   projectId: String?
 }
 
+/* 0-based index; a value past the end moves the item last. The backend enforces the lower bound. */
+type Ordinal = Integer(0, _)
+
 /* The place to move to in the order, 0 first. A position past the end moves it last. A negative one is 400 with code
    invalid-fields and description position. */
 type Position {
-  position: Integer
+  position: Ordinal
 }
 
 endpoint ListProjects GET /projects -> {
@@ -2329,7 +2378,7 @@ endpoint ListArchivedTasks GET /archived-tasks -> {
 
 /* A new Task, last in the global rank, in the Project or in none. 400 with code invalid-fields: the title is blank.
    404: the Project is unknown. In a linked Project of a connected Connector the Task is added at the Connector by the
-   next Sync, so the answer has pending true and linked null until then (ADR 0049). */
+   next Sync, so the answer has pending true and no linked until then (ADR 0049). */
 endpoint CreateTask POST TaskDraft /tasks -> {
   200 -> Task
   400 -> Problem
@@ -2399,7 +2448,7 @@ endpoint ListSubtasks GET /subtasks -> {
 
 /* A new Subtask, last among the Subtasks of the Task, not done. 400 with code invalid-fields: the title is blank or
    the due day malformed. 404: the Task is unknown. Under a Linked Task, or a Task whose create waits, the Subtask is
-   added at the Connector by the Sync after its Task, so the answer has pending true and linked null until then. */
+   added at the Connector by the Sync after its Task, so the answer has pending true and no linked until then. */
 endpoint CreateSubtask POST TaskChange /tasks/{id: String}/subtasks -> {
   200 -> Subtask
   400 -> Problem

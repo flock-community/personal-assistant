@@ -9,9 +9,9 @@ use ratatui::crossterm::execute;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::connect_async;
-use tokio_tungstenite::tungstenite::Message as Frame;
+use tokio_tungstenite::tungstenite::{Error as TungsteniteError, Message as Frame};
 
-use crate::api::{Backend, parse_reply_event, stream_url};
+use crate::api::{Backend, parse_reply_event, stream_refused, stream_url};
 use crate::app::{App, Effect, Event};
 use crate::view::draw;
 
@@ -155,7 +155,8 @@ impl Driver {
     }
 
     /// The stream is a view: a socket that never opens costs the live text and the meters, and the poll still
-    /// brings the stored reply. A dropped socket reconnects with the client's backoff.
+    /// brings the stored reply. A dropped socket reconnects with the client's backoff, unless the backend refused it
+    /// because the Session is gone.
     fn follow(&mut self, session_id: Option<String>) {
         if let Some(old) = self.follower.take() {
             old.abort();
@@ -169,21 +170,25 @@ impl Driver {
         self.follower = Some(tokio::spawn(async move {
             let mut attempt = 0;
             loop {
-                if let Ok((mut socket, _)) = connect_async(url.as_str()).await {
-                    attempt = 0;
-                    if tx.send(Event::StreamUp).is_err() {
-                        return;
-                    }
-                    while let Some(Ok(frame)) = socket.next().await {
-                        if let Frame::Text(text) = frame
-                            && let Some(event) = parse_reply_event(&text)
-                            && tx.send(Event::Reply(event)).is_err()
-                        {
+                match connect_async(url.as_str()).await {
+                    Err(TungsteniteError::Http(response)) if stream_refused(&response) => return,
+                    Err(_) => {}
+                    Ok((mut socket, _)) => {
+                        attempt = 0;
+                        if tx.send(Event::StreamUp).is_err() {
                             return;
                         }
-                    }
-                    if tx.send(Event::StreamDown).is_err() {
-                        return;
+                        while let Some(Ok(frame)) = socket.next().await {
+                            if let Frame::Text(text) = frame
+                                && let Some(event) = parse_reply_event(&text)
+                                && tx.send(Event::Reply(event)).is_err()
+                            {
+                                return;
+                            }
+                        }
+                        if tx.send(Event::StreamDown).is_err() {
+                            return;
+                        }
                     }
                 }
                 tokio::time::sleep(RETRY[attempt.min(RETRY.len() - 1)]).await;

@@ -5,7 +5,7 @@
 mod support;
 
 use pa_application::port::inbound::{Approvals, TaskCreation, Tasks};
-use pa_application::settings::Settings;
+use pa_application::settings::{ApprovalSettings, Settings};
 use pa_application::testing::{Fakes, StreamEvent, StubConnector};
 use pa_domain::connector::{ApprovalChoice, PendingApproval, ToolKind};
 use pa_domain::vault::VaultChoice;
@@ -261,18 +261,109 @@ async fn a_call_other_than_a_task_write_ends_the_turn_with_the_group_and_is_not_
 }
 
 #[tokio::test]
-async fn a_new_message_withdraws_the_group_and_a_write_the_user_allowed_in_it_is_not_made() {
+async fn a_new_message_leaves_the_group_open_and_its_writes_are_made_once_answered() {
     let app = app();
     let id = app.note_read_and(&PLAN).await;
     let pending = app.pending().await;
     app.approvals.answer(pending[0].id, ApprovalChoice::Once, None).await.unwrap();
     app.replies.all_idle().await;
-
     app.fakes.model.reply(Ok("Fine."));
-    app.send(Some(&id), "never mind").await;
+
+    app.send(Some(&id), "and remind me to call Anouk").await;
 
     assert!(app.tasks.projects().await.unwrap().is_empty());
-    assert!(app.pending().await.is_empty());
-    let told = app.fakes.model.last_turn().exchanges;
-    assert_eq!(told.len(), 3, "a note for each request of the group: {told:?}");
+    assert_eq!(app.pending().await.len(), 2);
+    app.fakes.model.reply(Ok("Made all three."));
+    for approval in &pending[1..] {
+        app.approvals.answer(approval.id, ApprovalChoice::Once, None).await.unwrap();
+    }
+    app.replies.all_idle().await;
+    assert_eq!(app.tasks.projects().await.unwrap()[0].title, "House");
+    assert_eq!(app.session(&id).await.session.messages.last().unwrap().text(), "Made all three.");
+}
+
+#[tokio::test]
+async fn in_auto_mode_a_project_and_a_task_from_a_note_are_created_at_once_and_other_writes_still_ask() {
+    let fakes = Fakes::new().with_connector(StubConnector::new());
+    fakes.vault.folder(VAULT);
+    fakes.vault.put("Projects/House.md", "Paint the hall before the move.", "2026-09-23T09:00:00Z");
+    let app = App::on(
+        fakes,
+        Settings {
+            vault: Some(VaultChoice::new(VAULT, None)),
+            approvals: ApprovalSettings { auto_mode: true },
+            ..settings()
+        },
+    );
+    let TaskCreation::Created(_) = app.tasks.create_task(None, "Rent", "", None).await.unwrap() else {
+        panic!("not created")
+    };
+    app.fakes.model.call("vault_read", r#"{"path":"Projects/House.md"}"#);
+    app.fakes.model.call("create_project", r#"{"title":"House"}"#);
+    app.fakes.model.call("create_task", r#"{"title":"Paint the hall","project":"House"}"#);
+    app.fakes.model.call("delete_task", r#"{"task":"Rent"}"#);
+    app.fakes.model.reply(Ok("I asked you."));
+    app.fakes.model.reply(Ok("Done."));
+
+    let id = app.send(None, "make tasks from my House note and clean up").await;
+
+    assert_eq!(app.titles().await, ["Rent", "Paint the hall"]);
+    assert_eq!(
+        app.tasks.projects().await.unwrap().iter().map(|p| p.title.as_str()).collect::<Vec<_>>(),
+        ["House"]
+    );
+    let request = app.pending().await.pop().expect("the delete still asks");
+    assert_eq!(request.tool, "delete_task");
+
+    app.answer_pending(ApprovalChoice::Once, None).await;
+
+    assert_eq!(app.titles().await, ["Paint the hall"]);
+    let view = app.session(&id).await;
+    let last = view.session.messages.last().unwrap();
+    assert_eq!(last.text(), "Done.");
+    assert_eq!(
+        view.links[&last.id()].iter().map(|l| l.title.as_str()).collect::<Vec<_>>(),
+        ["Paint the hall"]
+    );
+}
+
+#[tokio::test]
+async fn in_auto_mode_a_task_created_after_a_write_that_waits_is_told_to_the_model_and_linked_after_the_answer()
+ {
+    let fakes = Fakes::new().with_connector(StubConnector::new());
+    fakes.vault.folder(VAULT);
+    fakes.vault.put("Projects/House.md", "Paint the hall before the move.", "2026-09-23T09:00:00Z");
+    let app = App::on(
+        fakes,
+        Settings {
+            vault: Some(VaultChoice::new(VAULT, None)),
+            approvals: ApprovalSettings { auto_mode: true },
+            ..settings()
+        },
+    );
+    let TaskCreation::Created(_) = app.tasks.create_task(None, "Rent", "", None).await.unwrap() else {
+        panic!("not created")
+    };
+    app.fakes.model.call("vault_read", r#"{"path":"Projects/House.md"}"#);
+    app.fakes.model.call("delete_task", r#"{"task":"Rent"}"#);
+    app.fakes.model.call("create_task", r#"{"title":"Paint the hall"}"#);
+    app.fakes.model.reply(Ok("I asked you."));
+    app.fakes.model.reply(Ok("Done."));
+
+    let id = app.send(None, "read my House note, clean up and make tasks").await;
+
+    assert_eq!(app.titles().await, ["Rent", "Paint the hall"]);
+    app.answer_pending(ApprovalChoice::Once, None).await;
+
+    assert_eq!(app.titles().await, ["Paint the hall"]);
+    let told: Vec<String> =
+        app.fakes.model.last_turn().exchanges.iter().map(|e| e.call.name.clone()).collect();
+    assert_eq!(told, ["vault_read", "create_task", "delete_task"]);
+    let view = app.session(&id).await;
+    let last = view.session.messages.last().unwrap();
+    assert_eq!(last.text(), "Done.");
+    assert_eq!(
+        view.links[&last.id()].iter().map(|l| l.title.as_str()).collect::<Vec<_>>(),
+        ["Paint the hall"]
+    );
 }

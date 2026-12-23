@@ -27,6 +27,7 @@ use crate::port::outbound::{
     ErasedData, ErasedVaultNotes, ExtensionDescription, InstallRefusal, MemoryShortfall, ModelError,
     ModelSwitch, ServedModels, SpeechStatus, StoreError, TranscriptionError,
 };
+pub use crate::port::outbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
 use crate::transcription::TranscriptionSettings;
 
 /// A batch of Messages from the user. At most one of `session_id` and `client_group_ref`: neither mints a Session
@@ -340,13 +341,6 @@ pub enum Rename {
     /// Another Relation has the name. The user links the two names, or erases one.
     Taken(Relation),
     Blank,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TaskAssignment {
-    Assigned(Task),
-    UnknownTask,
-    UnknownProject,
 }
 
 /// The people in the user's life as the user manages them in the client (ADR 0033).
@@ -905,44 +899,6 @@ pub struct MailSearch {
 /// The most mails one search of the Mail tab reads, newest first.
 pub const MAIL_CAP: u32 = 200;
 
-/// One mail, read in full for the user. `truncated` is true when the Connector cut the body. `in_inbox` is true when
-/// the mail has the INBOX label. `archived` is true when it is out of the inbox and in none of Trash, Spam, Sent and
-/// Drafts: Move to inbox applies to it only (ADR 0066).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MailMessage {
-    pub id: String,
-    pub thread_id: String,
-    pub from: String,
-    pub to: String,
-    pub subject: String,
-    pub date: String,
-    pub body: String,
-    /// Every `Authentication-Results` header of the mail, topmost first.
-    pub authentication_results: Vec<String>,
-    /// The https link of the `List-Unsubscribe` header, as the Connector checked it (ADR 0082).
-    pub unsubscribe_link: Option<String>,
-    pub truncated: bool,
-    pub in_inbox: bool,
-    pub archived: bool,
-    /// The mail has the SPAM label: Not spam applies to it (ADR 0078).
-    pub in_spam: bool,
-}
-
-/// A mail-assist task could not run (ADR 0038). The texts are fixed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum MailAssistUnavailable {
-    #[error("the mailbox did not answer")]
-    Mailbox,
-    #[error("the model did not answer with a usable result")]
-    Model,
-    /// The room in the model window cannot hold even the headers of the mail, so no call is made.
-    #[error("the mail is too long for the model")]
-    NoRoom,
-    /// The user switched Mail assist off on the Features page (ADR 0069).
-    #[error("mail assist is switched off")]
-    Off,
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum MailAssistError {
     #[error(transparent)]
@@ -1290,6 +1246,9 @@ pub enum UndoOutcome {
     ProjectArchived,
     /// A Task could not be removed. Those removed stay removed; the others stay recorded for another try.
     Failed,
+    /// A Task is a Linked Task or its create waits for a Connector: it was left as it is, so no delete reaches the
+    /// Connector. The others were removed and the row stays applied; the user deletes the Task in Tasks and tries again.
+    Linked,
 }
 
 /// Apply and Undo all of the Mail Inbox Run Report (ADR 0076): the Tasks of the Proposals the user ticked. Archive is

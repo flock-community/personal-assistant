@@ -80,6 +80,7 @@ pub mod run_feature_action_client;
 pub mod get_feature_media_client;
 pub mod get_rounds_client;
 pub mod run_round_client;
+pub mod open_reply_stream_client;
 pub mod answer_approval_client;
 pub mod list_pending_approvals_client;
 pub mod list_standing_approvals_client;
@@ -374,6 +375,8 @@ use super::endpoint::get_rounds;
 use get_rounds_client::GetRoundsClient;
 use super::endpoint::run_round;
 use run_round_client::RunRoundClient;
+use super::endpoint::open_reply_stream;
+use open_reply_stream_client::OpenReplyStreamClient;
 use super::endpoint::answer_approval;
 use answer_approval_client::AnswerApprovalClient;
 use super::endpoint::list_pending_approvals;
@@ -464,9 +467,9 @@ impl<S: Serialization, T: Transportation> post_messages::PostMessages::Call for 
     }
 }
 impl<S: Serialization, T: Transportation> upload_attachment::UploadAttachment::Call for Client<S, T> {
-    async fn upload_attachment(&self, id: AttachmentId, attachment_name: String, body: Vec<u8>) -> Result<upload_attachment::Response, WirespecError> {
+    async fn upload_attachment(&self, id: AttachmentId, attachment_name: String, content_type: Option<String>, body: Vec<u8>) -> Result<upload_attachment::Response, WirespecError> {
         UploadAttachmentClient { serialization: &self.serialization, transportation: &self.transportation }
-            .upload_attachment(id, attachment_name, body).await
+            .upload_attachment(id, attachment_name, content_type, body).await
     }
 }
 impl<S: Serialization, T: Transportation> get_attachment::GetAttachment::Call for Client<S, T> {
@@ -476,15 +479,15 @@ impl<S: Serialization, T: Transportation> get_attachment::GetAttachment::Call fo
     }
 }
 impl<S: Serialization, T: Transportation> post_voice_note::PostVoiceNote::Call for Client<S, T> {
-    async fn post_voice_note(&self, voice_note_id: MessageId, voice_note_authored_at: Instant, body: Vec<u8>) -> Result<post_voice_note::Response, WirespecError> {
+    async fn post_voice_note(&self, voice_note_id: MessageId, voice_note_authored_at: Instant, content_type: Option<String>, body: Vec<u8>) -> Result<post_voice_note::Response, WirespecError> {
         PostVoiceNoteClient { serialization: &self.serialization, transportation: &self.transportation }
-            .post_voice_note(voice_note_id, voice_note_authored_at, body).await
+            .post_voice_note(voice_note_id, voice_note_authored_at, content_type, body).await
     }
 }
 impl<S: Serialization, T: Transportation> post_transcription::PostTranscription::Call for Client<S, T> {
-    async fn post_transcription(&self, body: Vec<u8>) -> Result<post_transcription::Response, WirespecError> {
+    async fn post_transcription(&self, content_type: Option<String>, body: Vec<u8>) -> Result<post_transcription::Response, WirespecError> {
         PostTranscriptionClient { serialization: &self.serialization, transportation: &self.transportation }
-            .post_transcription(body).await
+            .post_transcription(content_type, body).await
     }
 }
 impl<S: Serialization, T: Transportation> open_session::OpenSession::Call for Client<S, T> {
@@ -947,6 +950,12 @@ impl<S: Serialization, T: Transportation> run_round::RunRound::Call for Client<S
     async fn run_round(&self) -> Result<run_round::Response, WirespecError> {
         RunRoundClient { serialization: &self.serialization, transportation: &self.transportation }
             .run_round().await
+    }
+}
+impl<S: Serialization, T: Transportation> open_reply_stream::OpenReplyStream::Call for Client<S, T> {
+    async fn open_reply_stream(&self, id: SessionId) -> Result<open_reply_stream::Response, WirespecError> {
+        OpenReplyStreamClient { serialization: &self.serialization, transportation: &self.transportation }
+            .open_reply_stream(id).await
     }
 }
 impl<S: Serialization, T: Transportation> answer_approval::AnswerApproval::Call for Client<S, T> {

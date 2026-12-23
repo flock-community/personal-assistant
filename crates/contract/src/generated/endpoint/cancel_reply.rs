@@ -68,10 +68,10 @@ pub mod CancelReply {
         async fn cancel_reply(&self, id: SessionId) -> std::result::Result<Response, WirespecError>;
     }
     pub fn to_raw_request(serialization: &impl Serializer, request: Request) -> RawRequest {
-        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("sessions"), serialization.serialize_path(&request.path.id, std::any::TypeId::of::<SessionId>()), String::from("cancel")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };
+        return RawRequest { method: format!("{:?}", request.method), path: vec![String::from("sessions"), encode_path_segment(serialization.serialize_path(&request.path.id, std::any::TypeId::of::<SessionId>())), String::from("cancel")], queries: std::collections::HashMap::<String, Vec<String>>::new(), headers: std::collections::HashMap::<String, Vec<String>>::new(), body: None };
     }
     pub fn from_raw_request(serialization: &impl Deserializer, request: RawRequest) -> std::result::Result<Request, WirespecError> {
-        return Ok(Request::new(serialization.deserialize_path(&request.path.get(1).ok_or(WirespecError::MissingPathSegment(1))?, std::any::TypeId::of::<SessionId>())?));
+        return Ok(Request::new(serialization.deserialize_path(&decode_path_segment(request.path.get(1).ok_or(WirespecError::MissingPathSegment(1))?)?, std::any::TypeId::of::<SessionId>())?));
     }
     pub fn to_raw_response(serialization: &impl Serializer, response: Response) -> RawResponse {
         match response {
@@ -86,7 +86,7 @@ pub mod CancelReply {
                 return Ok(Response::Response204(Response204::new()));
             }
             _ => {
-                return Err(WirespecError::UnexpectedStatus(response.status_code));
+                return Err(WirespecError::UnexpectedStatus(response));
             }
         }
     }

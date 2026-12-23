@@ -270,22 +270,6 @@ impl ApprovalStore for SqliteStore {
         .map(|updated| updated == 1)
     }
 
-    fn withdraw_pending(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError> {
-        self.atomic(|c| {
-            let withdrawn: Vec<PendingApproval> =
-                list(c, "status = 'PENDING'")?.into_iter().filter(|a| &a.session_id == session_id).collect();
-            for approval in &withdrawn {
-                // A withdrawn request is never continued, so what it holds of earlier calls goes with it.
-                c.execute(
-                    "UPDATE approvals SET status = 'WITHDRAWN', exchanges = '[]', progress = NULL, result = NULL
-                     WHERE id = ?1 AND status = 'PENDING'",
-                    [Id(approval.id.0)],
-                )?;
-            }
-            Ok(withdrawn)
-        })
-    }
-
     fn of_group(&self, group: ApprovalId) -> Result<Vec<PendingApproval>, StoreError> {
         self.with(|c| {
             c.prepare(&format!(
@@ -298,14 +282,6 @@ impl ApprovalStore for SqliteStore {
 
     fn answered_not_resumed(&self) -> Result<Vec<PendingApproval>, StoreError> {
         self.with(|c| list(c, "status IN ('ALLOWED', 'DENIED') AND resumed = 0"))
-    }
-
-    fn withdrawn_not_told(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError> {
-        Ok(self
-            .with(|c| list(c, "status = 'WITHDRAWN' AND told = 0"))?
-            .into_iter()
-            .filter(|a| &a.session_id == session_id)
-            .collect())
     }
 
     fn record_result(&self, id: ApprovalId, result: &str) -> Result<(), StoreError> {
@@ -381,15 +357,6 @@ impl ApprovalStore for SqliteStore {
             )
         })
         .map(drop)
-    }
-
-    fn mark_told(&self, ids: &[ApprovalId]) -> Result<(), StoreError> {
-        self.atomic(|c| {
-            for id in ids {
-                c.execute("UPDATE approvals SET told = 1, exchanges = '[]' WHERE id = ?1", [Id(id.0)])?;
-            }
-            Ok(())
-        })
     }
 
     fn grant(&self, approval: &StandingApproval) -> Result<StandingApproval, StoreError> {

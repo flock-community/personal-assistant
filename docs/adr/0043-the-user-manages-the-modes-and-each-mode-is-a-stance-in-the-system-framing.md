@@ -36,7 +36,9 @@ Sparring Stance: its instructions leave no room under the framing cap for a long
   Answer, Plan, Decide and Reflect start retired, and V47 retired them in a catalog stored before, unless one was a
   default: the stored catalog never said the user wanted them.
 - **Defaults.** The user chooses the Mode a new Session starts in and the Mode a Voice note starts in. A default cannot
-  be retired.
+  be retired, so at least one Mode stays in the menu. Any Mode, built-in or not, may be retired while another stays:
+  on the settings page, unticking a default passes it to the first ticked Mode, and the last ticked Mode cannot be
+  unticked.
 - **API.** `GET /modes` returns the catalog in menu order and, for a built-in, what it comes with. `PUT /modes` saves
   every Mode at once, or none: a refusal is 400 `invalid-fields` naming the field, such as `modes[2].command`.
 - **Validation.** Name 1 to 24 characters on one line and unique; symbol 1 or 2 characters; description at most 80;

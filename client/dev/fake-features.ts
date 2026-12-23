@@ -320,7 +320,7 @@ const HARNESS_BACKED: HarnessBacked[] = [
       "Reads your mailbox, read-only: the Mail tab, and a mail the assistant looks up when you ask.",
     group: "CONNECTORS",
     overview:
-      "Gmail reads your mailbox, read-only. Every lookup in a conversation asks for an Approval first.\n\nTo set it up: put the client id and secret of a \"Desktop app\" OAuth client in `.env`, run `make gmail-consent` to grant access, add the `GMAIL_REFRESH_TOKEN` it prints to `.env`, turn Gmail on here, and restart the backend.",
+      "Gmail reads your mailbox, read-only. Every lookup in a conversation asks for an Approval first.\n\nTo set it up: paste the JSON file of your Google \"Desktop app\" client under Settings, press Connect Gmail, turn Gmail on, and restart the backend.",
     surfaces: [
       "The Mail tab",
       "Mail lookups in a conversation, each after an Approval",
@@ -494,6 +494,7 @@ const HARNESS_BACKED: HarnessBacked[] = [
         max: 23,
         unit: "h",
       },
+      { key: "rounds.developments", label: "On" },
       { key: "rounds.sources.vault", label: "Read changed notes" },
       { key: "rounds.sources.calendar", label: "Read the calendar" },
       {
