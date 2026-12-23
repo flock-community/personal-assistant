@@ -1,6 +1,7 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use pa_application::port::outbound::TaskExtension;
+use pa_application::port::outbound::{ExtensionStorage, ExtensionStore, TaskExtension};
+use pa_application::testing::InMemoryStore;
 use pa_domain::tasks::{TaskChange, Was};
 use pa_extension_things::{INBOX_PROJECT_ID, ThingsExtension, description};
 use things::{Error as ThingsError, Runner};
@@ -35,8 +36,13 @@ impl Runner for FakeRunner {
 unsafe impl Send for FakeRunner {}
 unsafe impl Sync for FakeRunner {}
 
+fn test_storage() -> ExtensionStorage {
+    let store: Arc<dyn ExtensionStore> = Arc::new(InMemoryStore::default());
+    ExtensionStorage::new(store, "things")
+}
+
 fn ext(runner: FakeRunner) -> ThingsExtension<FakeRunner> {
-    ThingsExtension::new(runner)
+    ThingsExtension::new(runner, test_storage())
 }
 
 const KEY: &str = "test-key-1234";
@@ -51,7 +57,7 @@ fn todo_json(id: &str, title: &str, project_id: Option<&str>, status: &str, due:
         None => "null".into(),
     };
     format!(
-        r#"{{"id":"{id}","title":"{title}","notes":"","status":"{status}","activation_date":null,"due_date":{due_str},"tags":[],"project":{project},"area":null,"creation_date":"2024-01-01","modification_date":"2024-01-01","completion_date":null}}"#
+        r#"{{"id":"{id}","title":"{title}","notes":"","status":"{status}","activation_date":null,"due_date":{due_str},"tags":[],"project":{project},"area":null,"creation_date":"2024-01-01","modification_date":"2024-01-01","completion_date":null,"trashed":false}}"#
     )
 }
 
@@ -61,16 +67,15 @@ fn project_json(id: &str, name: &str, status: &str) -> String {
     )
 }
 
+fn snapshot_json(projects: &[String], todos: &[String]) -> String {
+    format!(r#"{{"projects":[{}],"todos":[{}]}}"#, projects.join(","), todos.join(","))
+}
+
 // ---- changes() tests ----
 
 #[tokio::test]
 async fn changes_always_returns_everything_true_with_a_fixed_point() {
-    let runner = FakeRunner::with(vec![
-        Ok(format!("[{}]", project_json("P1", "Work", "open"))),
-        Ok("[]".into()), // inbox
-        Ok("[]".into()), // logbook
-        Ok("[]".into()), // todos of P1
-    ]);
+    let runner = FakeRunner::one(Ok(snapshot_json(&[], &[])));
     let ext = ext(runner);
 
     let changes = ext.changes(None).await.unwrap();
@@ -83,12 +88,7 @@ async fn changes_always_returns_everything_true_with_a_fixed_point() {
 
 #[tokio::test]
 async fn changes_includes_inbox_project_always_first() {
-    let runner = FakeRunner::with(vec![
-        Ok(format!("[{}]", project_json("P1", "Work", "open"))),
-        Ok("[]".into()),
-        Ok("[]".into()),
-        Ok("[]".into()),
-    ]);
+    let runner = FakeRunner::one(Ok(snapshot_json(&[project_json("P1", "Work", "open")], &[])));
     let ext = ext(runner);
 
     let changes = ext.changes(None).await.unwrap();
@@ -100,13 +100,10 @@ async fn changes_includes_inbox_project_always_first() {
 
 #[tokio::test]
 async fn changes_maps_open_project_as_not_archived_and_completed_as_archived() {
-    let runner = FakeRunner::with(vec![
-        Ok(format!("[{},{}]", project_json("P1", "Active", "open"), project_json("P2", "Done", "completed"))),
-        Ok("[]".into()),
-        Ok("[]".into()),
-        Ok("[]".into()),
-        Ok("[]".into()),
-    ]);
+    let runner = FakeRunner::one(Ok(snapshot_json(
+        &[project_json("P1", "Active", "open"), project_json("P2", "Done", "completed")],
+        &[],
+    )));
     let ext = ext(runner);
 
     let changes = ext.changes(None).await.unwrap();
@@ -119,11 +116,7 @@ async fn changes_maps_open_project_as_not_archived_and_completed_as_archived() {
 
 #[tokio::test]
 async fn changes_maps_inbox_todos_to_inbox_project() {
-    let runner = FakeRunner::with(vec![
-        Ok("[]".into()),                                                      // no projects
-        Ok(format!("[{}]", todo_json("T1", "Buy milk", None, "open", None))), // inbox
-        Ok("[]".into()),                                                      // logbook
-    ]);
+    let runner = FakeRunner::one(Ok(snapshot_json(&[], &[todo_json("T1", "Buy milk", None, "open", None)])));
     let ext = ext(runner);
 
     let changes = ext.changes(None).await.unwrap();
@@ -135,12 +128,10 @@ async fn changes_maps_inbox_todos_to_inbox_project() {
 
 #[tokio::test]
 async fn changes_maps_project_todo_to_its_project() {
-    let runner = FakeRunner::with(vec![
-        Ok(format!("[{}]", project_json("P1", "Work", "open"))),
-        Ok("[]".into()), // inbox
-        Ok("[]".into()), // logbook
-        Ok(format!("[{}]", todo_json("T2", "Task in P1", Some("P1"), "open", None))),
-    ]);
+    let runner = FakeRunner::one(Ok(snapshot_json(
+        &[project_json("P1", "Work", "open")],
+        &[todo_json("T2", "Task in P1", Some("P1"), "open", None)],
+    )));
     let ext = ext(runner);
 
     let changes = ext.changes(None).await.unwrap();
@@ -150,67 +141,9 @@ async fn changes_maps_project_todo_to_its_project() {
 }
 
 #[tokio::test]
-async fn changes_marks_completed_todo_as_done() {
-    let runner = FakeRunner::with(vec![
-        Ok("[]".into()),
-        Ok("[]".into()),
-        Ok(format!("[{}]", todo_json("T3", "Done task", None, "completed", None))),
-    ]);
-    let ext = ext(runner);
-
-    let changes = ext.changes(None).await.unwrap();
-
-    let task = changes.tasks.iter().find(|t| t.id == "T3").unwrap();
-    assert!(task.done);
-}
-
-#[tokio::test]
-async fn changes_marks_canceled_todo_as_done() {
-    let runner = FakeRunner::with(vec![
-        Ok("[]".into()),
-        Ok("[]".into()),
-        Ok(format!("[{}]", todo_json("T4", "Canceled task", None, "canceled", None))),
-    ]);
-    let ext = ext(runner);
-
-    let changes = ext.changes(None).await.unwrap();
-
-    let task = changes.tasks.iter().find(|t| t.id == "T4").unwrap();
-    assert!(task.done);
-}
-
-#[tokio::test]
-async fn changes_since_is_ignored_always_returns_everything() {
-    let runner = FakeRunner::with(vec![Ok("[]".into()), Ok("[]".into()), Ok("[]".into())]);
-    let ext = ext(runner);
-
-    let changes = ext.changes(Some("old-point")).await.unwrap();
-
-    assert!(changes.everything);
-}
-
-#[tokio::test]
-async fn changes_deduplicates_tasks_appearing_in_both_project_and_logbook() {
-    let runner = FakeRunner::with(vec![
-        Ok(format!("[{}]", project_json("P1", "Work", "open"))),
-        Ok("[]".into()),                                                             // inbox
-        Ok(format!("[{}]", todo_json("T1", "Task", Some("P1"), "completed", None))), // logbook
-        Ok(format!("[{}]", todo_json("T1", "Task", Some("P1"), "completed", None))), // project todos
-    ]);
-    let ext = ext(runner);
-
-    let changes = ext.changes(None).await.unwrap();
-
-    assert_eq!(changes.tasks.iter().filter(|t| t.id == "T1").count(), 1);
-}
-
-#[tokio::test]
 async fn changes_maps_due_date() {
-    let runner = FakeRunner::with(vec![
-        Ok("[]".into()),
-        Ok(format!("[{}]", todo_json("T1", "Task", None, "open", Some("2026-12-31")))),
-        Ok("[]".into()),
-    ]);
+    let runner =
+        FakeRunner::one(Ok(snapshot_json(&[], &[todo_json("T1", "Task", None, "open", Some("2026-12-31"))])));
     let ext = ext(runner);
 
     let changes = ext.changes(None).await.unwrap();
@@ -222,11 +155,7 @@ async fn changes_maps_due_date() {
 
 #[tokio::test]
 async fn changes_no_repeats_and_no_parent() {
-    let runner = FakeRunner::with(vec![
-        Ok("[]".into()),
-        Ok(format!("[{}]", todo_json("T1", "Task", None, "open", None))),
-        Ok("[]".into()),
-    ]);
+    let runner = FakeRunner::one(Ok(snapshot_json(&[], &[todo_json("T1", "Task", None, "open", None)])));
     let ext = ext(runner);
 
     let changes = ext.changes(None).await.unwrap();
@@ -234,6 +163,16 @@ async fn changes_no_repeats_and_no_parent() {
     let task = &changes.tasks[0];
     assert_eq!(task.repeats, None);
     assert_eq!(task.parent, None);
+}
+
+#[tokio::test]
+async fn changes_since_is_ignored_always_returns_everything() {
+    let runner = FakeRunner::one(Ok(snapshot_json(&[], &[])));
+    let ext = ext(runner);
+
+    let changes = ext.changes(Some("old-point")).await.unwrap();
+
+    assert!(changes.everything);
 }
 
 // ---- task() tests ----
@@ -274,11 +213,21 @@ async fn task_propagates_non_notfound_errors() {
 
 #[tokio::test]
 async fn task_returns_none_on_trash_notfound() {
-    // A trashed to-do is not findable by id; Things returns NotFound.
     let runner = FakeRunner::one(Err(ThingsError::NotFound("Can't get object".into())));
     let ext = ext(runner);
 
     let result = ext.task("trashed").await.unwrap();
+
+    assert_eq!(result, None);
+}
+
+#[tokio::test]
+async fn task_returns_none_when_trashed_field_is_true() {
+    let trashed_json = r#"{"id":"T1","title":"Task","notes":"","status":"open","activation_date":null,"due_date":null,"tags":[],"project":null,"area":null,"creation_date":"2024-01-01","modification_date":"2024-01-01","completion_date":null,"trashed":true}"#;
+    let runner = FakeRunner::ok(trashed_json);
+    let ext = ext(runner);
+
+    let result = ext.task("T1").await.unwrap();
 
     assert_eq!(result, None);
 }
@@ -377,11 +326,9 @@ async fn change_writes_title_and_reads_back() {
 
 #[tokio::test]
 async fn change_skips_write_when_title_already_matches_now() {
-    // The current title already equals `now`; a previous send was already applied.
     let already = todo_json("T1", "New title", None, "open", None);
     let runner = FakeRunner::with(vec![
         Ok(already.clone()), // read current
-        // No update_todo call; next call returns the same value.
         Ok(already),
     ]);
     let ext = ext(runner);
@@ -405,7 +352,7 @@ async fn change_returns_none_when_task_not_found() {
 #[tokio::test]
 async fn change_writes_notes() {
     let original = todo_json("T1", "Task", None, "open", None);
-    let updated = r#"{"id":"T1","title":"Task","notes":"new notes","status":"open","activation_date":null,"due_date":null,"tags":[],"project":null,"area":null,"creation_date":"2024-01-01","modification_date":"2024-01-01","completion_date":null}"#;
+    let updated = r#"{"id":"T1","title":"Task","notes":"new notes","status":"open","activation_date":null,"due_date":null,"tags":[],"project":null,"area":null,"creation_date":"2024-01-01","modification_date":"2024-01-01","completion_date":null,"trashed":false}"#;
     let runner = FakeRunner::with(vec![Ok(original), Ok(updated.to_owned()), Ok(updated.to_owned())]);
     let ext = ext(runner);
 
@@ -439,8 +386,7 @@ async fn change_writes_due_date() {
 async fn create_adds_a_todo_in_the_project() {
     let created = todo_json("T_new", "New task", Some("P1"), "open", None);
     let runner = FakeRunner::with(vec![
-        Ok("[]".into()), // duplicate check: no existing todos
-        Ok(created),     // add_todo result
+        Ok(created), // add_todo result
     ]);
     let ext = ext(runner);
 
@@ -460,10 +406,7 @@ async fn create_adds_a_todo_in_the_project() {
 #[tokio::test]
 async fn create_in_inbox_project_id_uses_inbox_list() {
     let created = todo_json("T_inbox", "Inbox task", None, "open", None);
-    let runner = FakeRunner::with(vec![
-        Ok("[]".into()), // duplicate check: inbox list
-        Ok(created),
-    ]);
+    let runner = FakeRunner::with(vec![Ok(created)]);
     let ext = ext(runner);
 
     let new_task = pa_domain::tasks::NewTask {
@@ -479,17 +422,18 @@ async fn create_in_inbox_project_id_uses_inbox_list() {
 }
 
 #[tokio::test]
-async fn create_returns_existing_todo_when_duplicate_found_today() {
-    use chrono::Local;
-    let today = Local::now().date_naive().to_string();
-    // Existing to-do with same title created today.
-    let existing = format!(
-        r#"{{"id":"T_existing","title":"Same title","notes":"","status":"open","activation_date":null,"due_date":null,"tags":[],"project":{{"id":"P1","name":"Project P1"}},"area":null,"creation_date":"{today}","modification_date":"{today}","completion_date":null}}"#
-    );
+async fn create_returns_existing_todo_when_key_is_in_idmap() {
+    let existing_json = todo_json("T_existing", "Same title", Some("P1"), "open", None);
     let runner = FakeRunner::with(vec![
-        Ok(format!("[{existing}]")), // todos for duplicate check
+        Ok(existing_json.clone()), // lookup by id from idmap
     ]);
-    let ext = ext(runner);
+
+    let store: Arc<dyn ExtensionStore> = Arc::new(InMemoryStore::default());
+    let storage = ExtensionStorage::new(store, "things");
+    let stored_key = KEY.to_owned();
+    storage.set("idmap", &format!(r#"[["{stored_key}","T_existing"]]"#)).unwrap();
+
+    let ext = ThingsExtension::new(runner, storage);
 
     let new_task = pa_domain::tasks::NewTask {
         project_id: "P1".into(),
@@ -504,9 +448,59 @@ async fn create_returns_existing_todo_when_duplicate_found_today() {
 }
 
 #[tokio::test]
+async fn create_stores_key_id_after_creating() {
+    let created = todo_json("T_new", "New task", Some("P1"), "open", None);
+    let runner = FakeRunner::with(vec![Ok(created)]);
+
+    let store: Arc<dyn ExtensionStore> = Arc::new(InMemoryStore::default());
+    let storage = ExtensionStorage::new(Arc::clone(&store), "things");
+    let ext = ThingsExtension::new(runner, storage);
+
+    let new_task = pa_domain::tasks::NewTask {
+        project_id: "P1".into(),
+        parent: None,
+        title: "New task".into(),
+        description: String::new(),
+        due: None,
+    };
+    ext.create(&new_task, KEY).await.unwrap().unwrap();
+
+    let stored = store.get("things", "idmap").unwrap().unwrap();
+    let map: Vec<[String; 2]> = serde_json::from_str(&stored).unwrap();
+    assert!(map.iter().any(|[k, id]| k == KEY && id == "T_new"));
+}
+
+#[tokio::test]
+async fn create_prunes_idmap_to_200_entries() {
+    let created = todo_json("T_new", "Task", None, "open", None);
+    let runner = FakeRunner::with(vec![Ok(created)]);
+
+    let store: Arc<dyn ExtensionStore> = Arc::new(InMemoryStore::default());
+    let storage = ExtensionStorage::new(Arc::clone(&store), "things");
+
+    let big_map: Vec<[String; 2]> = (0..200usize).map(|i| [format!("key-{i}"), format!("id-{i}")]).collect();
+    store.set("things", "idmap", &serde_json::to_string(&big_map).unwrap()).unwrap();
+
+    let ext = ThingsExtension::new(runner, storage);
+    let new_task = pa_domain::tasks::NewTask {
+        project_id: INBOX_PROJECT_ID.into(),
+        parent: None,
+        title: "Task".into(),
+        description: String::new(),
+        due: None,
+    };
+    ext.create(&new_task, "new-key").await.unwrap().unwrap();
+
+    let stored = store.get("things", "idmap").unwrap().unwrap();
+    let map: Vec<[String; 2]> = serde_json::from_str(&stored).unwrap();
+    assert_eq!(map.len(), 200);
+    assert!(map.iter().any(|[k, _]| k == "new-key"));
+    assert!(!map.iter().any(|[k, _]| k == "key-0"), "oldest entry should be pruned");
+}
+
+#[tokio::test]
 async fn create_returns_none_when_project_not_found() {
-    let runner =
-        FakeRunner::with(vec![Ok("[]".into()), Err(ThingsError::NotFound("project not found".into()))]);
+    let runner = FakeRunner::with(vec![Err(ThingsError::NotFound("project not found".into()))]);
     let ext = ext(runner);
 
     let new_task = pa_domain::tasks::NewTask {
@@ -546,6 +540,12 @@ fn it_describes_itself_with_id_things_and_name_things_3() {
     let desc = description();
     assert_eq!(desc.id, "things");
     assert_eq!(desc.name, "Things 3");
+}
+
+#[test]
+fn it_declares_no_credential_needed() {
+    let desc = description();
+    assert!(desc.no_credential);
 }
 
 // ---- non-macOS error ----

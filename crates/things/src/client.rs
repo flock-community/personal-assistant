@@ -2,7 +2,7 @@ use serde_json::json;
 
 use crate::{
     Error, Runner,
-    types::{Area, List, MoveTarget, NewProject, NewToDo, Project, ToDo, ToDoChange, TodosFilter},
+    types::{Area, List, MoveTarget, NewProject, NewToDo, Project, Snapshot, ToDo, ToDoChange, TodosFilter},
 };
 
 pub(crate) const SCRIPT_LIST: &str = include_str!("../scripts/list.js");
@@ -20,6 +20,7 @@ pub(crate) const SCRIPT_CANCEL: &str = include_str!("../scripts/cancel.js");
 pub(crate) const SCRIPT_REOPEN: &str = include_str!("../scripts/reopen.js");
 pub(crate) const SCRIPT_DELETE: &str = include_str!("../scripts/delete.js");
 pub(crate) const SCRIPT_MOVE_TO: &str = include_str!("../scripts/move_to.js");
+pub(crate) const SCRIPT_OPEN_SNAPSHOT: &str = include_str!("../scripts/open_snapshot.js");
 
 pub struct Things<R: Runner> {
     #[cfg(test)]
@@ -31,6 +32,13 @@ pub struct Things<R: Runner> {
 impl<R: Runner> Things<R> {
     pub fn new(runner: R) -> Self {
         Self { runner }
+    }
+
+    /// One osascript call that returns all projects (open and closed) and all open to-dos (project-based
+    /// and project-less from Inbox and areas). Trash and Logbook are excluded.
+    pub fn open_snapshot(&self) -> Result<Snapshot, Error> {
+        let out = self.runner.run(SCRIPT_OPEN_SNAPSHOT, &[])?;
+        serde_json::from_str(&out).map_err(|e| Error::Parse(e.to_string()))
     }
 
     pub fn list(&self, list: List) -> Result<Vec<ToDo>, Error> {

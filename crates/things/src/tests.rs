@@ -4,10 +4,10 @@ use crate::{
     Error, List, MoveTarget, NewProject, NewToDo, Runner, Things, ToDoChange, TodosFilter,
     client::{
         SCRIPT_ADD_PROJECT, SCRIPT_ADD_TODO, SCRIPT_AREAS, SCRIPT_CANCEL, SCRIPT_COMPLETE, SCRIPT_DELETE,
-        SCRIPT_LIST, SCRIPT_MOVE_TO, SCRIPT_PROJECT, SCRIPT_PROJECTS, SCRIPT_REOPEN, SCRIPT_TAGS,
-        SCRIPT_TODO, SCRIPT_TODOS, SCRIPT_UPDATE_TODO,
+        SCRIPT_LIST, SCRIPT_MOVE_TO, SCRIPT_OPEN_SNAPSHOT, SCRIPT_PROJECT, SCRIPT_PROJECTS, SCRIPT_REOPEN,
+        SCRIPT_TAGS, SCRIPT_TODO, SCRIPT_TODOS, SCRIPT_UPDATE_TODO,
     },
-    types::{AreaRef, ProjectRef, Status, When},
+    types::{AreaRef, ProjectRef, Snapshot, Status, When},
 };
 use chrono::NaiveDate;
 
@@ -411,6 +411,7 @@ fn no_script_contains_interpolation() {
         include_str!("../scripts/reopen.js"),
         include_str!("../scripts/delete.js"),
         include_str!("../scripts/move_to.js"),
+        include_str!("../scripts/open_snapshot.js"),
     ];
     for s in &scripts {
         assert!(!s.contains("${"), "script contains template interpolation: ..{}...", &s[..50.min(s.len())]);
@@ -431,6 +432,79 @@ fn when_named_values_format_correctly() {
     assert_eq!(When::Evening.to_arg(), "evening");
     assert_eq!(When::Someday.to_arg(), "someday");
     assert_eq!(When::Anytime.to_arg(), "anytime");
+}
+
+#[test]
+fn open_snapshot_uses_correct_script() {
+    let snapshot_json = r#"{"projects":[],"todos":[]}"#;
+    let runner = FakeRunner::new(snapshot_json);
+    let client = Things::new(runner);
+    let snap = client.open_snapshot().unwrap();
+    let (script, args) = client.runner.last_call();
+    assert_eq!(script, SCRIPT_OPEN_SNAPSHOT);
+    assert!(args.is_empty());
+    assert_eq!(snap, Snapshot { projects: Vec::new(), todos: Vec::new() });
+}
+
+#[test]
+fn open_snapshot_parses_project_and_todo() {
+    let json = format!(
+        r#"{{"projects":[{}],"todos":[{}]}}"#,
+        r#"{"id":"P1","title":"Work","notes":"","status":"open","activation_date":null,"due_date":null,"tags":[],"area":null,"creation_date":"2024-01-01","modification_date":"2024-01-01","completion_date":null}"#,
+        r#"{"id":"T1","title":"Buy milk","notes":"","status":"open","activation_date":null,"due_date":null,"tags":[],"project":{"id":"P1","name":"Work"},"area":null,"creation_date":"2024-01-01","modification_date":"2024-01-01","completion_date":null,"trashed":false}"#
+    );
+    let runner = FakeRunner::new(&json);
+    let client = Things::new(runner);
+    let snap = client.open_snapshot().unwrap();
+    assert_eq!(snap.projects.len(), 1);
+    assert_eq!(snap.todos.len(), 1);
+    assert_eq!(snap.todos[0].id, "T1");
+    assert!(!snap.todos[0].trashed);
+}
+
+#[test]
+fn todo_trashed_field_defaults_to_false_when_absent() {
+    let json = r#"{
+        "id": "X",
+        "title": "Task",
+        "notes": "",
+        "status": "open",
+        "activation_date": null,
+        "due_date": null,
+        "tags": [],
+        "project": null,
+        "area": null,
+        "creation_date": "2024-01-01",
+        "modification_date": "2024-01-01",
+        "completion_date": null
+    }"#;
+    let runner = FakeRunner::new(json);
+    let client = Things::new(runner);
+    let todo = client.todo("X").unwrap();
+    assert!(!todo.trashed);
+}
+
+#[test]
+fn todo_trashed_field_true_when_present() {
+    let json = r#"{
+        "id": "X",
+        "title": "Task",
+        "notes": "",
+        "status": "open",
+        "activation_date": null,
+        "due_date": null,
+        "tags": [],
+        "project": null,
+        "area": null,
+        "creation_date": "2024-01-01",
+        "modification_date": "2024-01-01",
+        "completion_date": null,
+        "trashed": true
+    }"#;
+    let runner = FakeRunner::new(json);
+    let client = Things::new(runner);
+    let todo = client.todo("X").unwrap();
+    assert!(todo.trashed);
 }
 
 #[cfg(target_os = "macos")]

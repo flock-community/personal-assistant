@@ -18,17 +18,19 @@ The Things 3 Extension reads and writes Things 3 through JXA/osascript only, usi
 
 The Extension is macOS only. On other platforms `osascript` is not found and every call returns an error that names this.
 
-No credential is needed. At startup the Extension stores a marker under the TOKEN_KEY key so the Features page shows the Connect button without asking the user to enter a token.
+No credential is needed. `ExtensionDescription::no_credential` is `true`; the core treats the extension as having a credential already, shows the Connect button without asking the user to enter a token, and records `connected_at` on Connect without requiring a TOKEN_KEY entry.
 
 Every read returns everything (`everything = true`). Things has no change feed, so `since` is ignored and the returned point is the constant `"all"`. The core removes any linked item absent from the full read.
+
+**Read.** One osascript call (`open_snapshot.js`) returns all open to-dos and all projects. It reads Inbox to-dos directly, project to-dos via each project's list, and area-only to-dos (those with no project) from each area. Only open to-dos are returned; completed and canceled to-dos are excluded. Trash and Logbook are excluded entirely. Deduplication is done inside the script with a `seenIds` map. The result is a JSON object `{ projects: [...], todos: [...] }`.
 
 **Project mapping.** Things projects (open) become non-archived remote projects. Completed and canceled projects become archived remote projects. Things areas are not surfaced as projects; their to-dos join a synthetic Inbox project. The synthetic Inbox project has the fixed id `"things-inbox"` and the name `"Inbox"`. It always appears first in the returned project list. To-dos with no project (inbox to-dos) and to-dos whose only container is a Things area are placed under the synthetic Inbox project.
 
 **To-do mapping.** The `title` field maps to `title`, the `notes` field maps to `description`, and the `due_date` field maps to `due`. Completed and canceled to-dos are mapped with `done = true`. Checklist items (sub-tasks) are ignored; Things to-dos are always top-level (`parent = None`). Recurrence is not reported (`repeats = None`): JXA exposes no rule.
 
-**Logbook.** The logbook (recently completed and canceled to-dos) is included in every read. Items that fall out of the logbook after the user's configured period appear absent from the next full read and the core removes them as deleted items.
+**Trashed to-dos.** `todo(id)` returns a `trashed: bool` field. When `trashed` is true the Extension returns `None`, treating the to-do as deleted.
 
-**Writes.** Things has no idempotency key. Each write reads the current state of the to-do first. `complete`: skips the write when the to-do is already in the requested state. `change`: skips each field whose current value already matches the requested new value (`change.field.now`). `create`: checks for an open to-do with the same title in the same project created on today's date (date-level precision only; minute-level detection is not possible through JXA) before creating a new one. A retry on a later day will create a second to-do. `delete`: moves the to-do to Things Trash; a NotFound result counts as deleted.
+**Writes.** Things has no idempotency key. Each write reads the current state of the to-do first. `complete`: skips the write when the to-do is already in the requested state. `change`: skips each field whose current value already matches the requested new value (`change.field.now`). `create`: uses a key-to-Things-id map in ExtensionStorage (ADR 0051) for idempotency. The map stores the last 200 entries (oldest pruned first). If the key was used before and the to-do still exists (not trashed, not deleted), it is returned without creating another. If the target project is not found, `create` returns `None` as the port requires. `delete`: moves the to-do to Things Trash; a NotFound result counts as deleted.
 
 **Declared capabilities (ADR 0050).** The Extension has no changes-since point (every read returns everything). It cannot give the reason for a removed item (it reports `Removal::Unknown` indirectly through the absent-item mechanism of `everything = true`). It does not report recurrence.
 
@@ -38,7 +40,9 @@ Every read returns everything (`everything = true`). Things has no change feed, 
 - The SQLite database schema is undocumented and version-dependent; reading it would break silently on any Things 3 update.
 - Things Cloud has no public API.
 - Always returning everything is correct because Things has no change history. The core handles the removal of absent items when `everything = true`.
-- Storing a fixed marker under TOKEN_KEY at startup avoids changing the core: the Features page shows the Connect button once a token (or any value) is stored, and Things needs no real credential.
+- One snapshot call instead of multiple calls per sync reduces osascript overhead and avoids reading the Logbook, which grows unbounded and is not needed.
+- `no_credential: true` avoids a startup write of a fake token and keeps the core's token check meaningful for other extensions.
+- The key-to-id map for `create` is bounded (200 entries) and stored only in extension storage, so it survives restarts without polluting the main store.
 
 ## Considered options
 
@@ -46,10 +50,12 @@ Every read returns everything (`everything = true`). Things has no change feed, 
 - **Use the Things URL scheme.** Rejected. It is write-only; reads are not possible through it.
 - **Use the Things Cloud API.** Rejected. No public API exists for Things Cloud.
 - **Return `everything = false` with a fake point.** Rejected. Things has no change history, so a fake point would cause the core to miss removed items.
+- **Store a fake TOKEN_KEY at startup.** Rejected. It writes a fake value to storage on every startup, is not meaningful as a credential check, and is misleading when the core logs token-related events.
+- **Deduplicate `create` by title.** Rejected. Title is not unique. An id map keyed on the port's idempotency key is both correct and bounded.
 
 ## Consequences
 
 - The Extension only runs on macOS. The binary compiles on all platforms; other platforms receive an error on the first call.
-- Every Sync reads all to-dos in all kept projects. For large Things libraries the read is slower than a change-based read.
-- Create retries may produce duplicate to-dos when the retry happens on a different day, or when two open to-dos with the same title exist in the same project on the same day.
-- The JXA calls that require checking on a real Mac: `projects()`, `todos(ProjectId)`, `list(Inbox)`, `list(Logbook)`, `todo(id)`, `complete(id)`, `reopen(id)`, `update_todo(id, change)`, `add_todo(new)`, `delete(id)`.
+- Every Sync reads all open to-dos in all kept projects in one osascript call. For large Things libraries the read is slower than a change-based read.
+- Create retries within the same 200-key window are idempotent. Retries that exceed the window (more than 200 distinct keys) may produce a second to-do.
+- The JXA calls that still require verifying on a real Mac: `open_snapshot()` (all open todos), `todo(id)` (trashed field), `complete(id)`, `reopen(id)`, `update_todo(id, change)` (deadline clear via `app.delete(t.dueDate())`), `add_todo(new)`, `delete(id)`, `app.tags.byName(tag).toDos.whose({status:{_equals:"open"}})()` (tag search), `t.status = "completed"` / `"canceled"` (complete/cancel scripts).

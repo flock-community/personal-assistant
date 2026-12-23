@@ -9,7 +9,7 @@ use pa_application::port::outbound::{
     BlockedCallLog, ExtensionDescription, ExtensionStorage, ExtensionStore, RegisteredExtension, TOKEN_KEY,
     TaskExtension,
 };
-use pa_extension_things::{CONNECTED_MARKER, LiveThingsExtension};
+use pa_extension_things::LiveThingsExtension;
 use pa_extension_todoist::TodoistExtension;
 
 use crate::config::Config;
@@ -45,13 +45,8 @@ pub fn shipped(config: &Config) -> Vec<Shipped> {
             description: pa_extension_things::description(),
             settings: Vec::new(),
             icon: Some(pa_extension_things::ICON),
-            // Things needs no credential. Store a marker so the Features page shows the Connect
-            // button without asking the user to enter a token.
             connect: Box::new(|storage, _blocked| {
-                if storage.get(TOKEN_KEY).map_err(|e| e.to_string())?.is_none() {
-                    storage.set(TOKEN_KEY, CONNECTED_MARKER).map_err(|e| e.to_string())?;
-                }
-                Ok(Arc::new(LiveThingsExtension::live()) as Arc<dyn TaskExtension>)
+                Ok(Arc::new(LiveThingsExtension::live(storage)) as Arc<dyn TaskExtension>)
             }),
         },
     ]

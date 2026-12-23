@@ -1,17 +1,16 @@
-//! The Extension for Things 3 (ADR 0084): a full read of all to-dos and projects through JXA/osascript, four writes
-//! (complete, change, create, delete), and no change feed. The read always returns everything. Things has no write key,
-//! so each write reads the task first and skips a write already carried out. No credential is needed: Things is a local
-//! app. Only macOS has osascript; other platforms answer a clear error on the first call.
+//! The Extension for Things 3 (ADR 0084): a full read of all open to-dos and projects through JXA/osascript in one
+//! call, four writes (complete, change, create, delete), and no change feed. The read always returns everything. Things
+//! has no write key, so each write reads the task first and skips a write already carried out. No credential is needed:
+//! Things is a local app. Only macOS has osascript; other platforms answer a clear error on the first call.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::Local;
 use pa_application::feature::Media;
-use pa_application::port::outbound::{ExtensionDescription, ExtensionError, TaskExtension};
+use pa_application::port::outbound::{ExtensionDescription, ExtensionError, ExtensionStorage, TaskExtension};
 use pa_domain::tasks::{Completion, NewTask, RemoteProject, RemoteTask, TaskChange, TaskChanges};
 use things::types::{Project, Status, ToDo};
-use things::{Error as ThingsError, List, NewToDo, Runner, Things, ToDoChange, TodosFilter};
+use things::{Error as ThingsError, NewToDo, Runner, Snapshot, Things, ToDoChange};
 
 /// The icon of the Feature on the Features page: a checkbox glyph.
 pub const ICON: Media = Media {
@@ -23,7 +22,7 @@ pub const ICON: Media = Media {
 
 /// The id the Extension stores links and settings under, and the name the user reads.
 pub fn description() -> ExtensionDescription {
-    ExtensionDescription { id: "things".into(), name: "Things 3".into() }
+    ExtensionDescription { id: "things".into(), name: "Things 3".into(), no_credential: true }
 }
 
 /// Synthetic project that holds to-dos from the Things Inbox and from areas (to-dos with no project).
@@ -31,21 +30,21 @@ pub fn description() -> ExtensionDescription {
 pub const INBOX_PROJECT_ID: &str = "things-inbox";
 const INBOX_PROJECT_NAME: &str = "Inbox";
 
-/// A marker stored under TOKEN_KEY when the extension is wired up. Things needs no credential; this
-/// value makes the Features page show the Connect button without asking the user to enter a token.
-pub const CONNECTED_MARKER: &str = "things3";
+const IDMAP_KEY: &str = "idmap";
+const IDMAP_MAX: usize = 200;
 
-/// The point returned by every read. Things has no change history, so every read returns everything and
+/// The point returned by every read. Things has no change feed, so every read returns everything and
 /// this value is stored but ignored on the next call.
 const SYNC_POINT: &str = "all";
 
 pub struct ThingsExtension<R: Runner + Send + Sync + 'static> {
     things: Arc<Things<R>>,
+    storage: ExtensionStorage,
 }
 
 impl<R: Runner + Send + Sync + 'static> ThingsExtension<R> {
-    pub fn new(runner: R) -> Self {
-        Self { things: Arc::new(Things::new(runner)) }
+    pub fn new(runner: R, storage: ExtensionStorage) -> Self {
+        Self { things: Arc::new(Things::new(runner)), storage }
     }
 }
 
@@ -53,8 +52,8 @@ impl<R: Runner + Send + Sync + 'static> ThingsExtension<R> {
 pub type LiveThingsExtension = ThingsExtension<things::Osascript>;
 
 impl LiveThingsExtension {
-    pub fn live() -> Self {
-        Self::new(things::Osascript)
+    pub fn live(storage: ExtensionStorage) -> Self {
+        Self::new(things::Osascript, storage)
     }
 }
 
@@ -101,6 +100,28 @@ fn holds(todo: &ToDo, change: &TaskChange) -> bool {
         && change.due.as_ref().is_none_or(|d| todo.due_date == d.now)
 }
 
+/// Reads the key→Things-id map from storage. Missing or malformed → empty.
+fn load_idmap(storage: &ExtensionStorage) -> Vec<(String, String)> {
+    storage
+        .get(IDMAP_KEY)
+        .ok()
+        .flatten()
+        .and_then(|s| serde_json::from_str::<Vec<[String; 2]>>(&s).ok())
+        .map(|v| v.into_iter().map(|[k, id]| (k, id)).collect())
+        .unwrap_or_default()
+}
+
+/// Writes the key→Things-id map to storage, pruning to the last `IDMAP_MAX` entries.
+fn save_idmap(storage: &ExtensionStorage, mut map: Vec<(String, String)>) {
+    if map.len() > IDMAP_MAX {
+        map.drain(..map.len() - IDMAP_MAX);
+    }
+    let arr: Vec<[String; 2]> = map.into_iter().map(|(k, id)| [k, id]).collect();
+    if let Ok(json) = serde_json::to_string(&arr) {
+        let _ = storage.set(IDMAP_KEY, &json);
+    }
+}
+
 #[async_trait]
 impl<R: Runner + Send + Sync + 'static> TaskExtension for ThingsExtension<R> {
     /// Returns everything every time: Things has no change feed, so `since` is ignored and
@@ -111,21 +132,11 @@ impl<R: Runner + Send + Sync + 'static> TaskExtension for ThingsExtension<R> {
     /// Things Inbox and from areas (to-dos with no project). Removed projects are not reported; with
     /// `everything = true` the core removes any project absent from the returned list.
     ///
-    /// To-dos: all open to-dos from each project and from the Inbox, plus recently completed and
-    /// canceled to-dos from the Logbook. Checklist items are ignored.
+    /// To-dos: all open to-dos from each project and project-less ones from Inbox and areas. Trash
+    /// and Logbook are excluded. Completion and deletion are found by the core's per-task lookup.
     async fn changes(&self, _since: Option<&str>) -> Result<TaskChanges, ExtensionError> {
         let things = Arc::clone(&self.things);
-        let (all_projects, inbox_todos, logbook_todos, project_todos) =
-            tokio::task::spawn_blocking(move || -> Result<_, ThingsError> {
-                let all_projects = things.projects()?;
-                let inbox_todos = things.list(List::Inbox)?;
-                let logbook_todos = things.list(List::Logbook)?;
-                let mut project_todos: Vec<Vec<ToDo>> = Vec::new();
-                for p in &all_projects {
-                    project_todos.push(things.todos(TodosFilter::ProjectId(p.id.clone()))?);
-                }
-                Ok((all_projects, inbox_todos, logbook_todos, project_todos))
-            })
+        let snapshot: Snapshot = tokio::task::spawn_blocking(move || things.open_snapshot())
             .await
             .map_err(|_| ExtensionError("task panicked".into()))?
             .map_err(map_error)?;
@@ -134,20 +145,10 @@ impl<R: Runner + Send + Sync + 'static> TaskExtension for ThingsExtension<R> {
             RemoteProject { id: INBOX_PROJECT_ID.into(), name: INBOX_PROJECT_NAME.into(), archived: false };
 
         let projects: Vec<RemoteProject> =
-            std::iter::once(inbox_project).chain(all_projects.iter().map(map_project)).collect();
+            std::iter::once(inbox_project).chain(snapshot.projects.iter().map(map_project)).collect();
 
-        let mut tasks: Vec<RemoteTask> =
-            inbox_todos.iter().chain(logbook_todos.iter()).map(map_todo).collect();
-        for todos in &project_todos {
-            tasks.extend(todos.iter().map(map_todo));
-        }
+        let tasks: Vec<RemoteTask> = snapshot.todos.iter().map(map_todo).collect();
 
-        // Deduplicate tasks that appear in both a project list and the logbook by id.
-        let mut seen = std::collections::HashSet::new();
-        tasks.retain(|t| seen.insert(t.id.clone()));
-
-        // With everything=true the core removes any linked project absent from this list.
-        // We therefore do not populate removed_projects or removed.
         Ok(TaskChanges {
             everything: true,
             projects,
@@ -164,6 +165,7 @@ impl<R: Runner + Send + Sync + 'static> TaskExtension for ThingsExtension<R> {
         let id = id.to_owned();
         tokio::task::spawn_blocking(move || -> Result<Option<RemoteTask>, ExtensionError> {
             match things.todo(&id) {
+                Ok(todo) if todo.trashed => Ok(None),
                 Ok(todo) => Ok(Some(map_todo(&todo))),
                 Err(e) if is_not_found(&e) => Ok(None),
                 Err(e) => Err(map_error(e)),
@@ -182,6 +184,7 @@ impl<R: Runner + Send + Sync + 'static> TaskExtension for ThingsExtension<R> {
         let id = id.to_owned();
         tokio::task::spawn_blocking(move || -> Result<Option<Completion>, ExtensionError> {
             let todo = match things.todo(&id) {
+                Ok(t) if t.trashed => return Ok(None),
                 Ok(t) => t,
                 Err(e) if is_not_found(&e) => return Ok(None),
                 Err(e) => return Err(map_error(e)),
@@ -195,6 +198,7 @@ impl<R: Runner + Send + Sync + 'static> TaskExtension for ThingsExtension<R> {
                 }
             }
             match things.todo(&id) {
+                Ok(updated) if updated.trashed => Ok(None),
                 Ok(updated) => Ok(Some(Completion { task: map_todo(&updated), next: None })),
                 Err(e) if is_not_found(&e) => Ok(None),
                 Err(e) => Err(map_error(e)),
@@ -219,6 +223,7 @@ impl<R: Runner + Send + Sync + 'static> TaskExtension for ThingsExtension<R> {
         let change = change.clone();
         tokio::task::spawn_blocking(move || -> Result<Option<RemoteTask>, ExtensionError> {
             let todo = match things.todo(&id) {
+                Ok(t) if t.trashed => return Ok(None),
                 Ok(t) => t,
                 Err(e) if is_not_found(&e) => return Ok(None),
                 Err(e) => return Err(map_error(e)),
@@ -242,6 +247,7 @@ impl<R: Runner + Send + Sync + 'static> TaskExtension for ThingsExtension<R> {
             things.update_todo(&id, todo_change).map_err(map_error)?;
 
             match things.todo(&id) {
+                Ok(updated) if updated.trashed => Ok(None),
                 Ok(updated) => Ok(Some(map_todo(&updated))),
                 Err(e) if is_not_found(&e) => Ok(None),
                 Err(e) => Err(map_error(e)),
@@ -251,34 +257,34 @@ impl<R: Runner + Send + Sync + 'static> TaskExtension for ThingsExtension<R> {
         .map_err(|_| ExtensionError("task panicked".into()))?
     }
 
-    /// Creates a new to-do in Things. Things has no idempotency key, so a retry may create a
-    /// duplicate. To reduce this risk, the method checks whether a to-do with the same title already
-    /// exists in the target project and was created on today's date (date-level precision only;
-    /// minute-level detection is not possible through JXA). If one is found, it is returned as the
-    /// previously created to-do. This check only prevents same-day duplicates; a retry on a later
-    /// date will create a second to-do.
+    /// Creates a new to-do in Things. Uses a key→Things-id map in `ExtensionStorage` for idempotency:
+    /// if the key was used before and the to-do still exists, it is returned without creating another.
+    /// After creating, the key→id pair is stored and the map is pruned to the last 200 entries.
     ///
     /// For `task.project_id == INBOX_PROJECT_ID`, the to-do is placed in the Things Inbox (no
-    /// project, no area). For any other project id, the to-do is placed in that project.
-    async fn create(&self, task: &NewTask, _key: &str) -> Result<Option<RemoteTask>, ExtensionError> {
+    /// project, no area). For any other project id, the to-do is placed in that project. If the
+    /// project is not found, returns None as the port requires.
+    async fn create(&self, task: &NewTask, key: &str) -> Result<Option<RemoteTask>, ExtensionError> {
         let things = Arc::clone(&self.things);
         let task = task.clone();
+        let key = key.to_owned();
+        let storage = self.storage.clone();
+
         tokio::task::spawn_blocking(move || -> Result<Option<RemoteTask>, ExtensionError> {
-            let today = Local::now().date_naive();
+            let mut idmap = load_idmap(&storage);
+
+            if let Some((_, existing_id)) = idmap.iter().find(|(k, _)| k == &key) {
+                let existing_id = existing_id.clone();
+                match things.todo(&existing_id) {
+                    Ok(t) if !t.trashed => return Ok(Some(map_todo(&t))),
+                    _ => {}
+                }
+                idmap.retain(|(k, _)| k != &key);
+                save_idmap(&storage, idmap.clone());
+            }
+
             let project_id_opt =
                 if task.project_id == INBOX_PROJECT_ID { None } else { Some(task.project_id.clone()) };
-
-            // Duplicate check: look for a same-title to-do in the same project created today.
-            let candidates: Vec<things::ToDo> = if let Some(ref pid) = project_id_opt {
-                things.todos(TodosFilter::ProjectId(pid.clone())).map_err(map_error)?
-            } else {
-                things.list(List::Inbox).map_err(map_error)?
-            };
-            if let Some(existing) = candidates.iter().find(|t| {
-                t.title == task.title && t.creation_date == today && matches!(t.status, Status::Open)
-            }) {
-                return Ok(Some(map_todo(existing)));
-            }
 
             let new_todo = NewToDo {
                 title: task.title.clone(),
@@ -289,7 +295,11 @@ impl<R: Runner + Send + Sync + 'static> TaskExtension for ThingsExtension<R> {
             };
 
             match things.add_todo(new_todo) {
-                Ok(created) => Ok(Some(map_todo(&created))),
+                Ok(created) => {
+                    idmap.push((key, created.id.clone()));
+                    save_idmap(&storage, idmap);
+                    Ok(Some(map_todo(&created)))
+                }
                 Err(e) if is_not_found(&e) => Ok(None),
                 Err(e) => Err(map_error(e)),
             }

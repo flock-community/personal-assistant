@@ -7,11 +7,7 @@ function run(argv) {
     } else if (args.area_id) {
         todos = app.areas.byId(args.area_id).toDos();
     } else if (args.tag) {
-        todos = app.lists.byName("Anytime").toDos().filter(function(t) {
-            var tags = [];
-            try { var tn = t.tagNames(); if (tn) { tags = tn.split(",").map(function(s) { return s.trim(); }); } } catch(e) {}
-            return tags.indexOf(args.tag) !== -1;
-        });
+        todos = app.tags.byName(args.tag).toDos.whose({status: {_equals: "open"}})();
     } else {
         todos = app.toDos();
     }

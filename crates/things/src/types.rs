@@ -35,6 +35,8 @@ pub struct ToDo {
     pub creation_date: NaiveDate,
     pub modification_date: NaiveDate,
     pub completion_date: Option<NaiveDate>,
+    #[serde(default)]
+    pub trashed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +129,13 @@ pub struct NewProject {
     pub deadline: Option<NaiveDate>,
     pub tags: Vec<String>,
     pub area_id: Option<String>,
+}
+
+/// One-shot result of reading every open to-do and all projects, returned by `open_snapshot`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub projects: Vec<Project>,
+    pub todos: Vec<ToDo>,
 }
 
 #[derive(Clone, Debug, Default)]

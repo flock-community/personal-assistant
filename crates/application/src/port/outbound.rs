@@ -1285,6 +1285,9 @@ pub struct ExtensionDescription {
     pub id: String,
     /// What the user reads in texts.
     pub name: String,
+    /// True when the Extension needs no credential: the connect flow stores the connected state without
+    /// asking for a token, and the Features page shows no token field.
+    pub no_credential: bool,
 }
 
 /// The key under which an Extension's storage holds the token for its Connector (ADR 0051). Part of the contract.

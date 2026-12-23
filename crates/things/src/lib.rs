@@ -8,8 +8,8 @@ mod tests;
 pub use client::Things;
 pub use error::Error;
 pub use types::{
-    Area, AreaRef, List, MoveTarget, NewProject, NewToDo, Project, ProjectRef, Status, ToDo, ToDoChange,
-    TodosFilter,
+    Area, AreaRef, List, MoveTarget, NewProject, NewToDo, Project, ProjectRef, Snapshot, Status, ToDo,
+    ToDoChange, TodosFilter,
 };
 
 pub trait Runner {

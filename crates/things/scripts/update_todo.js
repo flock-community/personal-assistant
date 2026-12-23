@@ -5,7 +5,11 @@ function run(argv) {
     if (args.title !== undefined) t.name = args.title;
     if (args.notes !== undefined) t.notes = args.notes;
     if (args.deadline !== undefined) {
-        t.dueDate = args.deadline ? new Date(args.deadline + "T00:00:00") : null;
+        if (args.deadline) {
+            t.dueDate = new Date(args.deadline + "T00:00:00");
+        } else {
+            app.delete(t.dueDate());
+        }
     }
     if (args.tags !== undefined) {
         t.tagNames = args.tags.join(",");

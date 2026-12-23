@@ -130,20 +130,14 @@ enum WhenArg {
     Anytime,
 }
 
-fn parse_when(arg: Option<WhenArg>, deadline: Option<NaiveDate>) -> Option<When> {
-    if let Some(w) = arg {
-        return Some(match w {
-            WhenArg::Today => When::Today,
-            WhenArg::Tomorrow => When::Tomorrow,
-            WhenArg::Evening => When::Evening,
-            WhenArg::Someday => When::Someday,
-            WhenArg::Anytime => When::Anytime,
-        });
-    }
-    if let Some(d) = deadline {
-        return Some(When::Date(d));
-    }
-    None
+fn parse_when(arg: Option<WhenArg>) -> Option<When> {
+    arg.map(|w| match w {
+        WhenArg::Today => When::Today,
+        WhenArg::Tomorrow => When::Tomorrow,
+        WhenArg::Evening => When::Evening,
+        WhenArg::Someday => When::Someday,
+        WhenArg::Anytime => When::Anytime,
+    })
 }
 
 fn main() -> ExitCode {
@@ -247,7 +241,7 @@ fn run(cli: &Cli, client: &Things<Osascript>) -> Result<(), Error> {
             let todo = client.add_todo(NewToDo {
                 title: title.clone(),
                 notes: notes.clone(),
-                when: parse_when(when.clone(), *deadline),
+                when: parse_when(when.clone()),
                 deadline: *deadline,
                 tags: tags.clone(),
                 project_id: project.clone(),
@@ -263,7 +257,7 @@ fn run(cli: &Cli, client: &Things<Osascript>) -> Result<(), Error> {
             let proj = client.add_project(NewProject {
                 title: title.clone(),
                 notes: notes.clone(),
-                when: parse_when(when.clone(), *deadline),
+                when: parse_when(when.clone()),
                 deadline: *deadline,
                 tags: tags.clone(),
                 area_id: area.clone(),
@@ -280,7 +274,7 @@ fn run(cli: &Cli, client: &Things<Osascript>) -> Result<(), Error> {
                 ToDoChange {
                     title: title.clone(),
                     notes: notes.clone(),
-                    when: parse_when(when.clone(), *deadline),
+                    when: parse_when(when.clone()),
                     deadline: deadline.map(Some),
                     tags: tags.clone(),
                 },
@@ -331,5 +325,24 @@ fn status_char(s: &things::types::Status) -> char {
         Status::Open => ' ',
         Status::Completed => 'x',
         Status::Canceled => '-',
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_when_with_explicit_arg_returns_when() {
+        assert!(matches!(parse_when(Some(WhenArg::Today)), Some(When::Today)));
+        assert!(matches!(parse_when(Some(WhenArg::Tomorrow)), Some(When::Tomorrow)));
+        assert!(matches!(parse_when(Some(WhenArg::Evening)), Some(When::Evening)));
+        assert!(matches!(parse_when(Some(WhenArg::Someday)), Some(When::Someday)));
+        assert!(matches!(parse_when(Some(WhenArg::Anytime)), Some(When::Anytime)));
+    }
+
+    #[test]
+    fn parse_when_without_arg_returns_none_regardless_of_deadline() {
+        assert!(parse_when(None).is_none());
     }
 }
