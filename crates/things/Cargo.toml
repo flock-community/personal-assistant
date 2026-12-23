@@ -1,0 +1,25 @@
+[package]
+name = "pa-things"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "things"
+path = "src/lib.rs"
+
+[[bin]]
+name = "things"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { workspace = true, features = ["serde"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+clap = { workspace = true }
+
+[lints]
+workspace = true
