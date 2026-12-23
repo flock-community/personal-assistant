@@ -29,7 +29,6 @@ function todoist(patch: object = {}) {
       "Keeps the tasks of the Todoist projects you choose here as Linked Tasks.",
     group: "CONNECTORS",
     overview: "The tasks of the Todoist projects you choose show up in Tasks.",
-    icon: null,
     screenshots: [],
     surfaces: ["Linked projects and tasks from Todoist in Tasks"],
     requires: [],
@@ -53,13 +52,11 @@ function todoist(patch: object = {}) {
     busy: false,
     status: "Last Sync",
     statusAt: "2026-11-19T08:00:00Z",
-    problem: null,
     fields: [
       {
         key: "token",
         label: "API token",
         kind: "SECRET",
-        value: null,
         values: [],
         options: [],
         secretSource: "STORED",
@@ -69,7 +66,6 @@ function todoist(patch: object = {}) {
         key: "projects",
         label: "Projects to keep",
         kind: "MULTI",
-        value: null,
         values: ["a"],
         options: [
           { value: "*", label: "All projects, also new ones" },
