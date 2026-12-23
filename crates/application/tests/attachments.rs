@@ -173,10 +173,11 @@ async fn the_pages_of_a_pdf_with_pictures_follow_the_text_up_to_four() {
     app.send_with("What does the chart show?", &[&report, &deck]).await;
 
     let text = app.last_user_message().text;
-    assert!(
-        text.contains("Sales rose <image>\n</attachment>\n[The first page of report.pdf with a picture follows this message as an image.]")
-    );
-    assert!(text.ends_with("[The first 4 pages of deck.pdf with pictures follow this message as images.]"));
+    assert!(text.contains("Sales rose <image>\n</attachment>"));
+    assert!(text.ends_with(
+        "[The first page of report.pdf with a picture follows this message as an image.]\n\n\
+         [The first 4 pages of deck.pdf with pictures follow this message as images.]"
+    ));
     let media = app.fakes.model.last_context().media;
     assert_eq!(*media[&report.id], [b"page 1".to_vec()]);
     assert_eq!(media[&deck.id].len(), 4);
