@@ -63,6 +63,7 @@ function NavRow({
   current,
   keys,
   go,
+  closes,
   onClick,
   className = "",
 }: {
@@ -71,6 +72,8 @@ function NavRow({
   current?: boolean;
   keys?: { key: string; shift?: boolean };
   go?: GoView;
+  /** A click while the view is open closes it. */
+  closes?: boolean;
   onClick: () => void;
   className?: string;
 }) {
@@ -80,7 +83,7 @@ function NavRow({
       type="button"
       aria-current={current ? "page" : undefined}
       aria-keyshortcuts={keys && ariaKeys(keys.key, keys.shift)}
-      onClick={() => !current && onClick()}
+      onClick={() => (closes || !current) && onClick()}
       className={`nav-row ${className}`}
     >
       {icon && <Icon name={icon} />}
@@ -381,6 +384,7 @@ export function SessionsPanel({
           current={settingsOpen}
           keys={desktop ? { key: "," } : undefined}
           go="settings"
+          closes
           onClick={onToggleSettings}
         />
       </div>
