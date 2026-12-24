@@ -537,7 +537,10 @@ async fn create_transient_lookup_error_returns_err_and_keeps_key_in_idmap() {
     assert!(result.is_err());
     let stored = store.get("things", "idmap").unwrap().unwrap();
     let map: Vec<[String; 2]> = serde_json::from_str(&stored).unwrap();
-    assert!(map.iter().any(|[k, id]| k == KEY && id == "T_existing"), "key must stay in idmap on transient error");
+    assert!(
+        map.iter().any(|[k, id]| k == KEY && id == "T_existing"),
+        "key must stay in idmap on transient error"
+    );
 }
 
 // ---- delete() tests ----
