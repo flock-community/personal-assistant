@@ -12,13 +12,12 @@ const wirespec = path("../node_modules/@flock/wirespec");
 const generated = path("../src/generated");
 const stamp = `${generated}/.inputs`;
 
-const inputs = [path("../../contract/session.ws"), `${wirespec}/package.json`, path("generate.mjs"), path("patch-generated.mjs")];
+const inputs = [path("../../contract/session.ws"), `${wirespec}/package.json`, path("generate.mjs")];
 const hash = inputs.reduce((sum, file) => sum.update(readFileSync(file)), createHash("sha256")).digest("hex");
 
 if (!existsSync(stamp) || readFileSync(stamp, "utf8") !== hash) {
   rmSync(generated, { recursive: true, force: true });
   const args = ["compile", "-i", path("../../contract"), "-o", generated, "-l", "TypeScript", "--shared"];
   execFileSync(process.execPath, [`${wirespec}/wirespec-bin.mjs`, ...args], { stdio: ["ignore", "ignore", "inherit"] });
-  await import("./patch-generated.mjs");
   writeFileSync(stamp, hash);
 }

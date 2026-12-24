@@ -5215,9 +5215,9 @@ dependencies = [
 
 [[package]]
 name = "wirespec-serde"
-version = "0.26.0"
+version = "0.26.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3a6c52dbbba42623fabde686576ccedf73c9fadf62bf58e76c37f306e815b4bf"
+checksum = "bc89705e8edb4dc89fce8f8cec01fb154b0524b43d9ad4dc5358f1edeea7dba8"
 dependencies = [
  "ciborium",
  "memchr",

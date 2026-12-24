@@ -7,7 +7,7 @@ use std::{env, fs};
 
 /// The version of `wirespec-serde` in the workspace's Cargo.toml, which holds the shared types the generated code
 /// refers to.
-const WIRESPEC: &str = "@flock/wirespec@0.26.0";
+const WIRESPEC: &str = "@flock/wirespec@0.26.1";
 const NPX: &str = if cfg!(windows) { "npx.cmd" } else { "npx" };
 
 fn main() {
