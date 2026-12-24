@@ -3,13 +3,11 @@ function run(argv) {
     var app = Application("Things3");
     var todos;
     if (args.project_id) {
-        todos = app.projects.byId(args.project_id).toDos();
+        todos = readToDos(app.projects.byId(args.project_id).toDos);
     } else if (args.area_id) {
-        todos = app.areas.byId(args.area_id).toDos();
-    } else if (args.tag) {
-        todos = app.tags.byName(args.tag).toDos.whose({status: {_equals: "open"}})();
+        todos = readToDos(app.areas.byId(args.area_id).toDos);
     } else {
-        todos = app.toDos();
+        todos = readToDos(app.tags.byName(args.tag).toDos).filter(function(t) { return t.status === "open"; });
     }
-    return JSON.stringify(todos.map(function(t) { return serializeToDo(t); }));
+    return JSON.stringify(todos);
 }

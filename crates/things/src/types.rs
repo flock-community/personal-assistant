@@ -32,8 +32,8 @@ pub struct ToDo {
     pub tags: Vec<String>,
     pub project: Option<ProjectRef>,
     pub area: Option<AreaRef>,
-    pub creation_date: NaiveDate,
-    pub modification_date: NaiveDate,
+    pub creation_date: Option<NaiveDate>,
+    pub modification_date: Option<NaiveDate>,
     pub completion_date: Option<NaiveDate>,
     #[serde(default)]
     pub trashed: bool,
@@ -49,8 +49,8 @@ pub struct Project {
     pub due_date: Option<NaiveDate>,
     pub tags: Vec<String>,
     pub area: Option<AreaRef>,
-    pub creation_date: NaiveDate,
-    pub modification_date: NaiveDate,
+    pub creation_date: Option<NaiveDate>,
+    pub modification_date: Option<NaiveDate>,
     pub completion_date: Option<NaiveDate>,
 }
 

@@ -3,9 +3,11 @@ function run(argv) {
     var app = Application("Things3");
     var t = app.toDos.byId(args.id);
     if (args.list) {
-        app.move(t, { to: app.lists.byName(args.list) });
+        moveToList(t, args.list);
     } else if (args.project_id) {
-        app.move(t, { to: app.projects.byId(args.project_id) });
+        var project = app.projects.byId(args.project_id);
+        project.id();
+        t.project = project;
     }
     return JSON.stringify({ ok: true });
 }

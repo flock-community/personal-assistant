@@ -37,6 +37,59 @@ function serializeToDo(t, trashed) {
     return out;
 }
 
+function splitTags(names) {
+    return (names || "").split(",").map(function(s) { return s.trim(); }).filter(function(s) { return s.length > 0; });
+}
+
+// One Apple event per property instead of several per item: a long list is read in under a second, not in a minute.
+// The columns only belong together when the list did not change in between, so the ids are compared afterwards.
+function readItems(items, inProjects) {
+    for (var attempt = 0; attempt < 3; attempt++) {
+        var ids = items.id();
+        if (ids.length === 0) return [];
+        var titles = items.name();
+        var notes = items.notes();
+        var statuses = items.status();
+        var activationDates = items.activationDate();
+        var dueDates = items.dueDate();
+        var tagNames = items.tagNames();
+        var projectIds = inProjects ? items.project.id() : [];
+        var projectNames = inProjects ? items.project.name() : [];
+        var areaIds = items.area.id();
+        var areaNames = items.area.name();
+        var creationDates = items.creationDate();
+        var modificationDates = items.modificationDate();
+        var completionDates = items.completionDate();
+        if (items.id().join() !== ids.join()) continue;
+        return ids.map(function(id, i) {
+            var item = {
+                id: id,
+                title: titles[i],
+                notes: notes[i],
+                status: statuses[i],
+                activation_date: isoDate(activationDates[i]),
+                due_date: isoDate(dueDates[i]),
+                tags: splitTags(tagNames[i]),
+                area: areaIds[i] ? { id: areaIds[i], name: areaNames[i] } : null,
+                creation_date: isoDate(creationDates[i]),
+                modification_date: isoDate(modificationDates[i]),
+                completion_date: isoDate(completionDates[i])
+            };
+            if (inProjects) item.project = projectIds[i] ? { id: projectIds[i], name: projectNames[i] } : null;
+            return item;
+        });
+    }
+    throw new Error("the list kept changing while it was read");
+}
+
+function readToDos(toDos) {
+    return readItems(toDos, true);
+}
+
+function readProjects(projects) {
+    return readItems(projects, false);
+}
+
 function serializeProject(p) {
     var area = null;
     try { var a = p.area(); if (a && a.id) { area = { id: a.id(), name: a.name() }; } } catch(e) {}

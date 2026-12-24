@@ -40,8 +40,8 @@ enum Cmd {
         title: String,
         #[arg(long)]
         notes: Option<String>,
-        #[arg(long, value_name = "WHEN")]
-        when: Option<WhenArg>,
+        #[arg(long, value_name = WHEN_VALUES, value_parser = parse_when)]
+        when: Option<When>,
         #[arg(long, value_name = "YYYY-MM-DD")]
         deadline: Option<NaiveDate>,
         #[arg(long, value_delimiter = ',')]
@@ -55,8 +55,8 @@ enum Cmd {
         title: String,
         #[arg(long)]
         notes: Option<String>,
-        #[arg(long, value_name = "WHEN")]
-        when: Option<WhenArg>,
+        #[arg(long, value_name = WHEN_VALUES, value_parser = parse_when)]
+        when: Option<When>,
         #[arg(long, value_name = "YYYY-MM-DD")]
         deadline: Option<NaiveDate>,
         #[arg(long, value_delimiter = ',')]
@@ -70,8 +70,8 @@ enum Cmd {
         title: Option<String>,
         #[arg(long)]
         notes: Option<String>,
-        #[arg(long, value_name = "WHEN")]
-        when: Option<WhenArg>,
+        #[arg(long, value_name = WHEN_VALUES, value_parser = parse_when)]
+        when: Option<When>,
         #[arg(long, value_name = "YYYY-MM-DD")]
         deadline: Option<NaiveDate>,
         #[arg(long, value_delimiter = ',')]
@@ -121,22 +121,16 @@ impl From<ListArg> for List {
     }
 }
 
-#[derive(Clone, ValueEnum)]
-enum WhenArg {
-    Today,
-    Tomorrow,
-    Evening,
-    Someday,
-    Anytime,
-}
+const WHEN_VALUES: &str = "today|tomorrow|evening|someday|anytime|YYYY-MM-DD";
 
-fn parse_when(arg: Option<WhenArg>) -> Option<When> {
-    arg.map(|w| match w {
-        WhenArg::Today => When::Today,
-        WhenArg::Tomorrow => When::Tomorrow,
-        WhenArg::Evening => When::Evening,
-        WhenArg::Someday => When::Someday,
-        WhenArg::Anytime => When::Anytime,
+fn parse_when(value: &str) -> Result<When, String> {
+    Ok(match value {
+        "today" => When::Today,
+        "tomorrow" => When::Tomorrow,
+        "evening" => When::Evening,
+        "someday" => When::Someday,
+        "anytime" => When::Anytime,
+        date => When::Date(date.parse().map_err(|_| format!("expected {WHEN_VALUES}"))?),
     })
 }
 
@@ -241,7 +235,7 @@ fn run(cli: &Cli, client: &Things<Osascript>) -> Result<(), Error> {
             let todo = client.add_todo(NewToDo {
                 title: title.clone(),
                 notes: notes.clone(),
-                when: parse_when(when.clone()),
+                when: when.clone(),
                 deadline: *deadline,
                 tags: tags.clone(),
                 project_id: project.clone(),
@@ -257,7 +251,7 @@ fn run(cli: &Cli, client: &Things<Osascript>) -> Result<(), Error> {
             let proj = client.add_project(NewProject {
                 title: title.clone(),
                 notes: notes.clone(),
-                when: parse_when(when.clone()),
+                when: when.clone(),
                 deadline: *deadline,
                 tags: tags.clone(),
                 area_id: area.clone(),
@@ -274,7 +268,7 @@ fn run(cli: &Cli, client: &Things<Osascript>) -> Result<(), Error> {
                 ToDoChange {
                     title: title.clone(),
                     notes: notes.clone(),
-                    when: parse_when(when.clone()),
+                    when: when.clone(),
                     deadline: deadline.map(Some),
                     tags: tags.clone(),
                 },
@@ -333,16 +327,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_when_with_explicit_arg_returns_when() {
-        assert!(matches!(parse_when(Some(WhenArg::Today)), Some(When::Today)));
-        assert!(matches!(parse_when(Some(WhenArg::Tomorrow)), Some(When::Tomorrow)));
-        assert!(matches!(parse_when(Some(WhenArg::Evening)), Some(When::Evening)));
-        assert!(matches!(parse_when(Some(WhenArg::Someday)), Some(When::Someday)));
-        assert!(matches!(parse_when(Some(WhenArg::Anytime)), Some(When::Anytime)));
+    fn parse_when_takes_the_named_values() {
+        assert!(matches!(parse_when("today"), Ok(When::Today)));
+        assert!(matches!(parse_when("tomorrow"), Ok(When::Tomorrow)));
+        assert!(matches!(parse_when("evening"), Ok(When::Evening)));
+        assert!(matches!(parse_when("someday"), Ok(When::Someday)));
+        assert!(matches!(parse_when("anytime"), Ok(When::Anytime)));
     }
 
     #[test]
-    fn parse_when_without_arg_returns_none_regardless_of_deadline() {
-        assert!(parse_when(None).is_none());
+    fn parse_when_takes_a_date_and_refuses_anything_else() {
+        assert!(matches!(parse_when("2025-03-15"), Ok(When::Date(d)) if d.to_string() == "2025-03-15"));
+        assert!(parse_when("2025-02-30").is_err());
+        assert!(parse_when("later").is_err());
+    }
+
+    #[test]
+    fn update_without_when_leaves_it_unset() {
+        let cli = Cli::parse_from(["things", "update", "T1", "--deadline", "2025-03-15"]);
+        assert!(matches!(cli.command, Cmd::Update { when: None, .. }));
     }
 }

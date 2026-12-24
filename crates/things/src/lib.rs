@@ -50,7 +50,7 @@ pub(crate) fn classify_stderr(stderr: &str) -> Error {
     if stderr.contains("Application isn't running") || stderr.contains("Can't get application") {
         return Error::ThingsNotRunning;
     }
-    if stderr.contains("Can't get object") || stderr.contains("Invalid id") {
+    if stderr.contains("-1728") || stderr.contains("Can't get object") || stderr.contains("Invalid id") {
         return Error::NotFound(stderr.to_owned());
     }
     Error::Script(stderr.to_owned())

@@ -14,23 +14,6 @@ function run(argv) {
     if (args.tags !== undefined) {
         t.tagNames = args.tags.join(",");
     }
-    if (args.when !== undefined) {
-        var when = args.when;
-        if (when === "today") {
-            app.schedule(t, { for: new Date() });
-        } else if (when === "tomorrow") {
-            var tomorrow = new Date();
-            tomorrow.setDate(tomorrow.getDate() + 1);
-            app.schedule(t, { for: tomorrow });
-        } else if (when === "evening") {
-            app.schedule(t, { for: new Date() });
-        } else if (when === "someday") {
-            app.move(t, { to: app.lists.byName("Someday") });
-        } else if (when === "anytime") {
-            app.move(t, { to: app.lists.byName("Anytime") });
-        } else {
-            app.schedule(t, { for: new Date(when + "T00:00:00") });
-        }
-    }
+    if (args.when !== undefined) placeWhen(app, t, args.when);
     return JSON.stringify(serializeToDo(t));
 }

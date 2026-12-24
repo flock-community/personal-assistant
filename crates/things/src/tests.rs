@@ -388,6 +388,12 @@ fn error_mapping_not_found() {
 }
 
 #[test]
+fn error_mapping_not_found_in_another_system_language() {
+    let stderr = "execution error: Error: Error: Object kan niet worden opgevraagd. (-1728)";
+    assert!(matches!(crate::classify_stderr(stderr), Error::NotFound(_)));
+}
+
+#[test]
 fn error_mapping_generic_script_error() {
     let stderr = "execution error: some unknown error (42)";
     assert!(matches!(crate::classify_stderr(stderr), Error::Script(_)));
@@ -397,6 +403,7 @@ fn error_mapping_generic_script_error() {
 fn no_script_contains_interpolation() {
     let scripts = [
         include_str!("../scripts/serialize.js"),
+        include_str!("../scripts/place.js"),
         include_str!("../scripts/list.js"),
         include_str!("../scripts/todos.js"),
         include_str!("../scripts/projects.js"),
@@ -418,6 +425,34 @@ fn no_script_contains_interpolation() {
         assert!(!s.contains("${"), "script contains template interpolation: ..{}...", &s[..50.min(s.len())]);
         assert!(!s.contains("argv[0]+") && !s.contains("+ argv[0]"), "script concatenates argv");
     }
+}
+
+/// Things 3 answers -1700 to both: a filter on the status, and its own move command sent from JXA.
+#[test]
+fn no_script_uses_a_call_things_refuses() {
+    for s in [
+        SCRIPT_LIST,
+        SCRIPT_TODOS,
+        SCRIPT_OPEN_SNAPSHOT,
+        SCRIPT_ADD_TODO,
+        SCRIPT_ADD_PROJECT,
+        SCRIPT_UPDATE_TODO,
+        SCRIPT_MOVE_TO,
+    ] {
+        assert!(!s.contains(".whose("));
+        assert!(!s.contains("app.move("));
+    }
+}
+
+#[test]
+fn parses_todo_without_creation_and_modification_dates() {
+    let json = sample_todo_json()
+        .replace(r#""creation_date": "2024-01-01""#, r#""creation_date": null"#)
+        .replace(r#""modification_date": "2024-06-01""#, r#""modification_date": null"#);
+    let client = Things::new(FakeRunner::new(&json));
+    let todo = client.todo("ABC123").unwrap();
+    assert_eq!(todo.creation_date, None);
+    assert_eq!(todo.modification_date, None);
 }
 
 #[test]

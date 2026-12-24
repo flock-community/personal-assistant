@@ -17,17 +17,27 @@ pub(crate) const SCRIPT_TODO: &str =
     concat!(include_str!("../scripts/serialize.js"), include_str!("../scripts/todo.js"));
 pub(crate) const SCRIPT_PROJECT: &str =
     concat!(include_str!("../scripts/serialize.js"), include_str!("../scripts/project.js"));
-pub(crate) const SCRIPT_ADD_TODO: &str =
-    concat!(include_str!("../scripts/serialize.js"), include_str!("../scripts/add_todo.js"));
-pub(crate) const SCRIPT_ADD_PROJECT: &str =
-    concat!(include_str!("../scripts/serialize.js"), include_str!("../scripts/add_project.js"));
-pub(crate) const SCRIPT_UPDATE_TODO: &str =
-    concat!(include_str!("../scripts/serialize.js"), include_str!("../scripts/update_todo.js"));
+pub(crate) const SCRIPT_ADD_TODO: &str = concat!(
+    include_str!("../scripts/serialize.js"),
+    include_str!("../scripts/place.js"),
+    include_str!("../scripts/add_todo.js")
+);
+pub(crate) const SCRIPT_ADD_PROJECT: &str = concat!(
+    include_str!("../scripts/serialize.js"),
+    include_str!("../scripts/place.js"),
+    include_str!("../scripts/add_project.js")
+);
+pub(crate) const SCRIPT_UPDATE_TODO: &str = concat!(
+    include_str!("../scripts/serialize.js"),
+    include_str!("../scripts/place.js"),
+    include_str!("../scripts/update_todo.js")
+);
 pub(crate) const SCRIPT_COMPLETE: &str = include_str!("../scripts/complete.js");
 pub(crate) const SCRIPT_CANCEL: &str = include_str!("../scripts/cancel.js");
 pub(crate) const SCRIPT_REOPEN: &str = include_str!("../scripts/reopen.js");
 pub(crate) const SCRIPT_DELETE: &str = include_str!("../scripts/delete.js");
-pub(crate) const SCRIPT_MOVE_TO: &str = include_str!("../scripts/move_to.js");
+pub(crate) const SCRIPT_MOVE_TO: &str =
+    concat!(include_str!("../scripts/place.js"), include_str!("../scripts/move_to.js"));
 pub(crate) const SCRIPT_OPEN_SNAPSHOT: &str =
     concat!(include_str!("../scripts/serialize.js"), include_str!("../scripts/open_snapshot.js"));
 

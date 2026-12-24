@@ -90,7 +90,7 @@ impl TaskSyncFeature {
                 ),
                 Reach::new("Sends", "Nothing from your conversations."),
             ],
-            crosses: true,
+            crosses: !no_credential,
             applies: Applies::Live,
             icon,
             screenshots,
@@ -545,6 +545,16 @@ mod tests {
 
     fn input(key: &str, value: &str) -> FieldInput {
         FieldInput { key: key.into(), value: Some(value.into()), values: None }
+    }
+
+    #[test]
+    fn only_an_extension_that_needs_a_credential_reaches_outside_this_machine() {
+        let crosses = |no_credential| {
+            let extension = ExtensionDescription { id: "acme".into(), name: "Acme".into(), no_credential };
+            TaskSyncFeature::new(FakeSync::new(true, false), &extension, None, Vec::new()).description.crosses
+        };
+        assert!(crosses(false));
+        assert!(!crosses(true));
     }
 
     #[tokio::test]

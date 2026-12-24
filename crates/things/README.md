@@ -55,6 +55,7 @@ The `Things<R: Runner>` client is generic over the `Runner` trait so it is fully
 - **Checklist items**: Things' AppleScript dictionary exposes checklist items but only as read-only on some
   versions. Creating them through JXA is unreliable across Things versions and is not implemented here.
 - **Headings**: Project headings are not exposed through the scripting dictionary.
-- **Tag filtering** in `todos --tag` works by fetching the Anytime list and filtering client-side; it does not
-  search all lists.
+- **Evening**: `--when evening` schedules for today. The dictionary has no evening.
+- **Deleting a completed to-do** reopens it first, because Things refuses to delete from the Logbook. It is in the
+  Trash as an open to-do.
 - All date values cross the boundary as `YYYY-MM-DD` strings; time-of-day is not preserved.
