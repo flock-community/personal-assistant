@@ -591,9 +591,7 @@ build: ## Build the backend, the Gmail Connector, the evaluations and the termin
 release: ## Build the workspace with optimisations
 	cargo build --workspace --release
 
-# typescript_agrees compares the client's generated types with the Rust ones.
-test: client/node_modules ## Run the workspace's tests
-	cd client && npm run generate
+test: ## Run the workspace's tests
 	cargo test --workspace
 
 wire-samples: ## Capture the http_api wire again into crates/adapters/tests/fixtures/wire/samples.json

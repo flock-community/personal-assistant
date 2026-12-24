@@ -40,23 +40,13 @@ fn main() {
         .output()
         .unwrap_or_else(|error| panic!("cannot run {NPX}, which comes with Node: {error}"));
     assert!(
-        output.status.success() && generated.join("mod.rs").exists(),
+        output.status.success() && generated.exists(),
         "{WIRESPEC} did not generate the contract:\n{}{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
     );
-    take_shared_types_from_the_crate(&generated);
-}
-
-/// The generated `mod.rs` declares a `wirespec.rs` of its own; the shared types come from `wirespec-serde` instead.
-/// `include!` does not take the inner attribute it starts with, so `lib.rs` has that one.
-fn take_shared_types_from_the_crate(generated: &Path) {
-    let root = generated.join("mod.rs");
-    let modules = fs::read_to_string(&root).expect("the generated mod.rs can be read");
-    let shared = "pub mod wirespec;";
-    assert!(modules.contains(shared), "the generated mod.rs declares the shared types");
-    let modules =
-        modules.replace(shared, "pub use wirespec_serde::wirespec;").replace("#![allow(warnings)]", "");
-    fs::write(root, modules).expect("the generated mod.rs can be written");
-    fs::remove_file(generated.join("wirespec.rs")).expect("the generated wirespec.rs can be removed");
+    // The generated `mod.rs` starts with an inner attribute, which `include!` does not take, and declares shared types of
+    // its own, where `lib.rs` has the ones of `wirespec-serde`.
+    fs::write(generated.join("mod.rs"), "pub mod client;\npub mod endpoint;\npub mod model;\n")
+        .expect("the generated mod.rs can be written");
 }

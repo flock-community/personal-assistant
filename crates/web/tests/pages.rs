@@ -239,7 +239,8 @@ mod connectors_and_settings {
         web.say(&url, "find my visa mail").await;
 
         let next = String::from_utf8_lossy(&events.next().await.unwrap().unwrap()).into_owned();
-        assert!(next.starts_with("event: approval_needed\ndata: {\"kind\":\"APPROVAL_NEEDED\""), "{next}");
+        assert!(next.starts_with("event: approval_needed\ndata: {"), "{next}");
+        assert!(next.contains("\"kind\":\"APPROVAL_NEEDED\""), "{next}");
     }
 
     #[tokio::test]

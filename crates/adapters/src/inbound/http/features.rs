@@ -14,43 +14,40 @@ use pa_contract::model::feature_secret::FeatureSecret;
 use pa_contract::model::feature_stage::FeatureStage;
 use topcoat::Result;
 use topcoat::context::Cx;
-use topcoat::router::response::{IntoResponse, Response};
-use topcoat::router::{HeaderValue, StatusCode, route};
+use topcoat::router::response::response_headers;
+use topcoat::router::{HeaderValue, StatusCode, header};
 
 use super::dto::instant;
 use super::inbound;
-use super::wire::{Answer, In, Out, problem};
+use super::wire::problem;
 
-fn not_found<A: Answer>() -> Result<A> {
+fn not_found<A>() -> Result<A> {
     problem(StatusCode::NOT_FOUND, "feature-not-found", None)
 }
 
 /// Every Feature of the build, in the order it lists them.
-#[route(GET "/features")]
 pub(super) async fn get_features(
     cx: &Cx,
-    _: In<api::get_features::Request>,
-) -> Result<Out<api::get_features::Response>> {
+    _: api::get_features::Request,
+) -> Result<api::get_features::Response> {
     let listed = inbound(cx).features.list().await?;
-    Ok(Out(api::get_features::Response200::new(listed.iter().map(view).collect()).into()))
+    Ok(api::get_features::Response200::new(listed.iter().map(view).collect()).into())
 }
 
-#[route(GET "/features/{id}")]
 pub(super) async fn get_feature(
     cx: &Cx,
-    In(request): In<api::get_feature::Request>,
-) -> Result<Out<api::get_feature::Response>> {
-    Ok(Out(match inbound(cx).features.get(&request.path.id).await? {
+    request: api::get_feature::Request,
+) -> Result<api::get_feature::Response> {
+    Ok(match inbound(cx).features.get(&request.path.id).await? {
         Some(found) => api::get_feature::Response200::new(view(&found)).into(),
         None => not_found()?,
-    }))
+    })
 }
 
-#[route(POST "/features/{id}/switch")]
 pub(super) async fn switch_feature(
     cx: &Cx,
-    In(request): In<api::switch_feature::Request>,
-) -> Result<Out<api::switch_feature::Response>> {
+    request: api::switch_feature::Request,
+) -> Result<api::switch_feature::Response> {
     let body = request.body;
     let switched =
         inbound(cx).features.switch(&request.path.id, body.on, body.confirmed.unwrap_or_default()).await?;
@@ -61,11 +58,10 @@ pub(super) async fn switch_feature(
     )
 }
 
-#[route(PUT "/features/{id}/settings")]
 pub(super) async fn save_feature_settings(
     cx: &Cx,
-    In(request): In<api::save_feature_settings::Request>,
-) -> Result<Out<api::save_feature_settings::Response>> {
+    request: api::save_feature_settings::Request,
+) -> Result<api::save_feature_settings::Response> {
     let inputs: Vec<FieldInput> = request
         .body
         .values
@@ -85,13 +81,10 @@ pub(super) async fn save_feature_settings(
 }
 
 /// The generated body derives Debug, so it is taken apart where it is read and never held whole.
-#[route(PUT "/features/{id}/secrets/{key}")]
 pub(super) async fn set_feature_secret(
     cx: &Cx,
-    In(api::set_feature_secret::Request { path, body: FeatureSecret { value }, .. }): In<
-        api::set_feature_secret::Request,
-    >,
-) -> Result<Out<api::set_feature_secret::Response>> {
+    api::set_feature_secret::Request { path, body: FeatureSecret { value }, .. }: api::set_feature_secret::Request,
+) -> Result<api::set_feature_secret::Response> {
     let set = inbound(cx).features.set_secret(&path.id, &path.key, &value).await?;
     changed(
         set,
@@ -100,11 +93,10 @@ pub(super) async fn set_feature_secret(
     )
 }
 
-#[route(DELETE "/features/{id}/secrets/{key}")]
 pub(super) async fn remove_feature_secret(
     cx: &Cx,
-    In(request): In<api::remove_feature_secret::Request>,
-) -> Result<Out<api::remove_feature_secret::Response>> {
+    request: api::remove_feature_secret::Request,
+) -> Result<api::remove_feature_secret::Response> {
     let removed = inbound(cx).features.remove_secret(&request.path.id, &request.path.key).await?;
     changed(
         removed,
@@ -113,11 +105,10 @@ pub(super) async fn remove_feature_secret(
     )
 }
 
-#[route(POST "/features/{id}/actions/{action}")]
 pub(super) async fn run_feature_action(
     cx: &Cx,
-    In(request): In<api::run_feature_action::Request>,
-) -> Result<Out<api::run_feature_action::Response>> {
+    request: api::run_feature_action::Request,
+) -> Result<api::run_feature_action::Response> {
     let path = request.path;
     let acted = inbound(cx).features.act(&path.id, &path.action, request.body.argument.as_deref()).await?;
     changed(
@@ -128,34 +119,26 @@ pub(super) async fn run_feature_action(
 }
 
 /// The icon or a screenshot the build carries for a Feature, with its type. It is cached for an hour and never sniffed.
-#[route(GET "/features/{id}/media/{name}")]
 pub(super) async fn get_feature_media(
     cx: &Cx,
-    In(request): In<api::get_feature_media::Request>,
-) -> Result<Response> {
-    let answer = match inbound(cx).features.media(&request.path.id, &request.path.name) {
-        Some(media) => {
-            api::get_feature_media::Response200::new(media.content_type.to_string(), media.bytes.to_vec())
-                .into()
-        }
-        None => problem(StatusCode::NOT_FOUND, "not-found", None)?,
+    request: api::get_feature_media::Request,
+) -> Result<api::get_feature_media::Response> {
+    let Some(media) = inbound(cx).features.media(&request.path.id, &request.path.name) else {
+        return problem(StatusCode::NOT_FOUND, "not-found", None);
     };
-    let mut response = Out::<api::get_feature_media::Response>(answer).into_response(cx)?;
-    if response.status() == StatusCode::OK {
-        for (name, value) in [("Cache-Control", "max-age=3600"), ("X-Content-Type-Options", "nosniff")] {
-            response.headers_mut().insert(name, HeaderValue::from_static(value));
-        }
-    }
-    Ok(response)
+    let headers = response_headers(cx);
+    headers.append(header::CACHE_CONTROL, HeaderValue::from_static("max-age=3600"));
+    headers.append(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    Ok(api::get_feature_media::Response200::new(media.content_type.to_string(), media.bytes.to_vec()).into())
 }
 
 /// A change's answer: the view, 404 for an unknown Feature, 409 with the FeatureProblem of a refusal, or the Problem of
 /// a value the Feature refuses.
-fn changed<A: Answer>(
+fn changed<A>(
     change: FeatureChange,
     changed: impl FnOnce(wire::feature_view::FeatureView) -> A,
     conflict: impl FnOnce(FeatureProblem) -> A,
-) -> Result<Out<A>> {
+) -> Result<A> {
     let refused = |code: &str, description: Option<String>, question: Option<&Question>| {
         conflict(FeatureProblem {
             code: code.to_string(),
@@ -167,7 +150,7 @@ fn changed<A: Answer>(
             }),
         })
     };
-    Ok(Out(match change {
+    Ok(match change {
         FeatureChange::Changed(found) => changed(view(&found)),
         FeatureChange::Unknown => not_found()?,
         FeatureChange::Refused(refusal) => match refusal {
@@ -184,7 +167,7 @@ fn changed<A: Answer>(
             }
             Refusal::UnknownAction => problem(StatusCode::NOT_FOUND, "unknown-action", None)?,
         },
-    }))
+    })
 }
 
 fn option(option: &FieldOption) -> wire::feature_field_option::FeatureFieldOption {

@@ -129,3 +129,29 @@ is behind the contract:
   commands that read it run it first; it does nothing while the output is up to date.
 
 The cost: building the backend needs Node, and the first build needs the network to fetch the Wirespec compiler.
+
+## Amendment: only the contract, the handlers and what the Wirespec packages lack (2026-12-24)
+
+What Wirespec generates or ships in its packages is no longer written here:
+
+- **Backend.** An endpoint is one line in `http::routes` and a handler from the generated `Request` to the generated
+  `Response`. The method, the path and the reading and writing come from the generated code, through the `endpoints!`
+  macro in `crates/adapters/src/inbound/http/wire.rs`. A handler answers a Problem as an error, which the `Problems`
+  layer writes. Only the ReplyStream's route still names its path, as a channel has none.
+- **Terminal client.** It calls the generated `Client`; `Http` is its `Transportation`.
+- **Web client.** It sends with `@flock/wirespec/fetch`, which percent-encodes the path segments, and reads and writes
+  with `@flock/wirespec/serialization`. A JSON body now has the `Content-Type` `application/json`.
+- **Tests of Wirespec itself** are gone: that its Rust and TypeScript agree, and how its endpoint code reads and writes.
+
+The wire changes in two ways no client notices. The members of a JSON object come in alphabetical order. An answer to an
+Approval with both a malformed id and an unreadable body is 400, where it was 404.
+
+What stays, and what Wirespec would need for it to go:
+
+- `pa_contract::Wire`: an option to leave an absent `T?` out, and the path of an unreadable value apart from the reason.
+- `crates/contract/build.rs`: a crate that runs the compiler from a build script.
+- `client/scripts/generate.mjs`: a compiler that leaves files that did not change alone and removes the ones it no longer
+  writes.
+- The Bytes case of the web client's serialization: raw bytes for a Bytes body.
+- `wire.rs` and `Http`: conversions between its raw messages and the types of the `http` crate, and a `Handler` that can
+  fail.

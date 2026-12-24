@@ -19,6 +19,10 @@ absent field as null, and a Bytes body as base64 unless its content type is `app
 Both sides generate with 0.26.1 since 2026-12-24. Its TypeScript passes the strict tsconfig of the client, so the script
 that patched the output is gone.
 
+`crates/contract/tests/wirespec_endpoints.rs`, which the sections below refer to, was removed on 2026-12-24: it tested
+Wirespec, not this repository. The web client now sends with Wirespec's own fetch, which encodes the path segments (issue
+12). ADR 0026, amendment of that date, lists what is still written by hand and what Wirespec would need for it to go.
+
 How we tested: we captured the real HTTP traffic of a backend whose wire the contract describes, 441 request and
 response exchanges from its test suite, covering 84 of its 86 endpoints (the other two, a bytes upload and download,
 by a separate live test). We kept the distinct JSON shapes per endpoint and status (227 response bodies, 42 request

@@ -3394,12 +3394,11 @@ mod request_bodies {
     }
 
     #[tokio::test]
-    async fn an_id_that_is_not_a_uuid_is_404_whatever_the_body_and_an_unknown_uuid_has_its_body_read_first() {
+    async fn an_answer_to_an_approval_has_its_body_read_before_its_id_is_looked_up() {
         let api = api_on(Fakes::new().with_connector(StubConnector::new()));
         let unknown = format!("/approvals/{}/answer", MessageId::mint());
 
-        let (status, _) =
-            api.call("POST", "/approvals/nope/answer", Some(json!({ "choice": "NEVER" }))).await;
+        let (status, _) = api.call("POST", "/approvals/nope/answer", Some(json!({ "choice": "ONCE" }))).await;
         assert_eq!(status, 404);
         let (status, problem) = api.call("POST", &unknown, Some(json!({ "choice": "NEVER" }))).await;
         assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "choice" })));
@@ -3410,9 +3409,7 @@ mod request_bodies {
             api.call("POST", &unknown, Some(json!({ "choice": "ONCE", "extra": 1 }))).await;
         assert_eq!((status, problem["code"].as_str()), (404, Some("approval-not-found")));
         let (status, _) = api.call("POST", "/approvals/nope/answer", Some(json!({}))).await;
-        assert_eq!(status, 404);
-        let (status, _) = post_text(&api, "/approvals/nope/answer", "not json").await;
-        assert_eq!(status, 404);
+        assert_eq!(status, 400);
         let (status, problem) = post_text(&api, &unknown, "not json").await;
         assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
     }
