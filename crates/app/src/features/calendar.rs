@@ -22,7 +22,6 @@ pub fn feature(harness: Arc<dyn HarnessSettings>) -> HarnessFeature {
             "The coming days in each conversation".into(),
             "The next day in Latest developments".into(),
         ],
-        menu: Vec::new(),
         requires: Vec::new(),
         reach: vec![
             Reach::new("Reads", "Your events, from each secret ICS address you add."),

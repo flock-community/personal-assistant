@@ -413,6 +413,21 @@ function useFadingResult(): [Result | undefined, (result: Result | undefined) =>
   return [result, setResult];
 }
 
+/** A switch shows the value it is being saved as until the save ends; a refusal shows on the card. */
+function useSwitch(key: string, value: boolean, onSave: Save, setResult: (result: Result | undefined) => void) {
+  const [switching, setSwitching] = useState<boolean | undefined>(undefined);
+
+  async function toggle(next: boolean) {
+    setSwitching(next);
+    setResult(undefined);
+    const outcome = await onSave([{ key, value: String(next) }]);
+    setSwitching(undefined);
+    if (!outcome.ok) setResult({ tone: "danger", text: outcome.problem });
+  }
+
+  return { on: switching ?? value, busy: switching !== undefined, toggle };
+}
+
 function TaskCard({
   task,
   view,
@@ -435,8 +450,8 @@ function TaskCard({
   const [editing, setEditing] = useState(false);
   const [opened, setOpened] = useState(0);
   const [running, setRunning] = useState(false);
-  const [switching, setSwitching] = useState<boolean | undefined>(undefined);
   const [result, setResult] = useFadingResult();
+  const { on, busy, toggle } = useSwitch(task.switchKey, task.on, onSave, setResult);
   const edit = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const editorId = useId();
@@ -470,15 +485,6 @@ function TaskCard({
     );
   }
 
-  async function toggle(on: boolean) {
-    setSwitching(on);
-    setResult(undefined);
-    const outcome = await onSave([{ key: task.switchKey, value: String(on) }]);
-    setSwitching(undefined);
-    if (!outcome.ok) setResult({ tone: "danger", text: outcome.problem });
-  }
-
-  const on = switching ?? task.on;
   const shown = result ?? (problem ? { tone: "danger" as const, text: problem } : undefined);
   const status: Result | undefined = running ? { tone: "quiet", text: "Running…" } : shown;
   const failedNow = status?.failedRun ? status.text : undefined;
@@ -532,7 +538,7 @@ function TaskCard({
             </p>
             {showsFailed && task.failure && !failedNow && <p className="task-why m-0">Why: {task.failure}</p>}
           </div>
-          <TaskSwitch title={task.title} on={on} disabled={disabled || switching !== undefined} onChange={(next) => void toggle(next)} />
+          <TaskSwitch title={task.title} on={on} disabled={disabled || busy} onChange={(next) => void toggle(next)} />
         </div>
         {!editing && (
           <PromptPreview
@@ -626,11 +632,13 @@ function RoundCard({
   const [editing, setEditing] = useState(false);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useFadingResult();
+  const { on: own, busy, toggle } = useSwitch(model.switchKey, model.on, onSave, setResult);
   const edit = useRef<HTMLButtonElement>(null);
   const titleId = useId();
   const editorId = useId();
   const title = model.title;
   const status: Result | undefined = running ? { tone: "quiet", text: "Running…" } : result;
+  const on = view.on && own;
 
   async function run() {
     if (!model.run) return;
@@ -657,7 +665,7 @@ function RoundCard({
 
   return (
     <li className="task-item">
-      <article aria-labelledby={titleId} className="hud-frame task-card" data-on={view.on || undefined} data-open={editing || undefined}>
+      <article aria-labelledby={titleId} className="hud-frame task-card" data-on={on || undefined} data-open={editing || undefined}>
         <div className="task-card-head">
           <span className="task-glyph" aria-hidden="true">
             <Icon name="reactor" />
@@ -671,8 +679,8 @@ function RoundCard({
               {!status && (
                 <>
                   <span className="task-meta-text task-state-line">
-                    <span aria-hidden="true" className="task-state-dot" data-on={view.on || undefined} />
-                    {view.on ? `Runs while ${view.name} is on` : `Off: runs once ${view.name} is on`}
+                    <span aria-hidden="true" className="task-state-dot" data-on={on || undefined} />
+                    {!own ? "Off" : view.on ? `Runs while ${view.name} is on` : `Off: runs once ${view.name} is on`}
                   </span>
                   <span className="task-meta-text task-meta-line">
                     A brief of what changed{every.length > 0 ? `, ${every.join(" ")}` : ""}
@@ -682,6 +690,7 @@ function RoundCard({
               <RunStatus result={status} />
             </p>
           </div>
+          <TaskSwitch title={title} on={own} disabled={disabled || busy} onChange={(next) => void toggle(next)} />
         </div>
         <div className="task-foot">
           {model.run && (

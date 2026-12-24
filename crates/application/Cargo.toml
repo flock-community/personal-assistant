@@ -8,10 +8,12 @@ publish.workspace = true
 
 [features]
 # In-memory fakes of the outbound ports, for tests of this crate and of the inbound adapters.
-testing = ["dep:tracing-subscriber"]
+testing = ["dep:tracing-subscriber", "dep:uuid"]
 
 [dependencies]
 pa-domain.workspace = true
+uuid = { workspace = true, optional = true }
+serde.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true

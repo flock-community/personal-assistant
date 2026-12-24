@@ -2,7 +2,8 @@
 //! machine goes through the OutboundPort to a Connector adapter, which speaks to its own process over stdio, and the
 //! calendar adapter reaches its configured host (ADR 0023), and so does the web search adapter its search origin
 //! (ADR 0054), and each task Extension its own origin (ADR 0046). The Todoist Extension is a crate of its own. The Gmail Connector is a program
-//! of its own that the backend starts; its HTTP module is the only place it reaches Google from (ADR 0022). The
+//! of its own that the backend starts; its HTTP module and its IMAP connection are the only places it reaches Google from (ADR 0022,
+//! ADR 0089). The
 //! backend's HTTP clients are built by the egress module only, over the Egress Allowlist (ADR 0031). Not covered:
 //! libraries that open their own connections, and a base URL overridden at start-up.
 
@@ -64,7 +65,7 @@ fn offenders(patterns: &[&str], allowed: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_adapter_the_todoist_extension_and_the_gmail_connectors_http_module_open_outbound_connections()
+fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_adapter_the_todoist_extension_and_the_gmail_connectors_http_and_imap_modules_open_outbound_connections()
  {
     let found = offenders(
         &OUTBOUND,
@@ -77,6 +78,8 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_
             "crates/adapters/src/outbound/connector/web_search.rs",
             "crates/extension-todoist/src/lib.rs",
             "crates/connector-gmail/src/http.rs",
+            // ADR 0089: Gmail over IMAP; the Connector's own egress test pins where it goes and what it sends.
+            "crates/connector-gmail/src/imap_connection.rs",
         ],
     );
     assert!(found.is_empty(), "{found:?}");
@@ -90,6 +93,8 @@ fn the_only_places_that_start_a_process_are_the_connector_process_and_the_whispe
         &[
             "crates/adapters/src/outbound/connector/process.rs",
             "crates/adapters/src/outbound/transcription/server.rs",
+            // The Things library spawns osascript; it is a local app on this machine, not a network call.
+            "crates/things/src/lib.rs",
         ],
     );
     assert!(found.is_empty(), "{found:?}");
@@ -323,6 +328,7 @@ fn only_the_sync_service_reads_from_a_task_extension() {
         "crates/application/src/service.rs",
         "crates/application/src/testing.rs",
         "crates/extension-todoist/src",
+        "crates/extension-things/src",
         // The demo task manager is an Extension in Todoist's place (ADR 0073).
         "crates/adapters/src/outbound/demo/tasks.rs",
         "crates/app/src/extensions.rs",

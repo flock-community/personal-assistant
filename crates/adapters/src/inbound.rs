@@ -9,8 +9,8 @@ use std::sync::Arc;
 use pa_application::feature::{FeatureRegistry, Features};
 use pa_application::port::inbound::{
     Approvals, Assistant, Attachments, CalendarAddresses, CalendarEvents, CalendarRefusal, Calendars, Erase,
-    EventInput, HarnessSettings, Mail, MailActs, MailAssist, MailInboxRuns, MailInforms, MailRunActs, Models,
-    Modes, Notebook, Relations, Rounds, Sessions, TaskSync, Tasks, Transcription, VaultSettings, VoiceNotes,
+    HarnessSettings, Mail, MailActs, MailAssist, MailInboxRuns, MailInforms, MailRunActs, Models, Modes,
+    Notebook, Relations, Rounds, Sessions, TaskSync, Tasks, Transcription, VaultSettings, VoiceNotes,
 };
 
 pub use stream::ReplyStreamHub;
@@ -67,7 +67,7 @@ impl Inbound {
             models: services.models.clone(),
             notebook: services.notebook.clone(),
             calendar: services.calendar.clone(),
-            calendars: Arc::new(NoCalendars),
+            calendars: services.calendar_editor.clone(),
             calendar_addresses: Arc::new(NoCalendars),
             voice_notes: services.voice_notes.clone(),
             transcription: services.transcription.clone(),
@@ -87,14 +87,9 @@ impl Inbound {
         }
     }
 
-    /// The Calendars of the store and the calendars added by address, as the composition root wires them.
+    /// The calendars added by address, as the composition root wires them (e.g. the ICS addresses).
     #[must_use]
-    pub fn with_calendars(
-        mut self,
-        calendars: Arc<dyn Calendars>,
-        addresses: Arc<dyn CalendarAddresses>,
-    ) -> Self {
-        self.calendars = calendars;
+    pub fn with_calendar_addresses(mut self, addresses: Arc<dyn CalendarAddresses>) -> Self {
         self.calendar_addresses = addresses;
         self
     }
@@ -107,74 +102,8 @@ impl Inbound {
     }
 }
 
-/// No Calendars, until the composition root gives the store's.
+/// No calendar addresses configured until the composition root gives them.
 struct NoCalendars;
-
-#[async_trait::async_trait]
-impl Calendars for NoCalendars {
-    async fn zone(&self) -> chrono_tz::Tz {
-        chrono_tz::UTC
-    }
-
-    fn calendars(
-        &self,
-    ) -> Result<Vec<pa_application::port::outbound::StoredCalendar>, pa_application::port::outbound::StoreError>
-    {
-        Ok(Vec::new())
-    }
-
-    fn create_calendar(
-        &self,
-        _: &str,
-        _: Option<&str>,
-    ) -> Result<pa_application::port::outbound::StoredCalendar, CalendarRefusal> {
-        Err(CalendarRefusal::ReadOnly)
-    }
-
-    fn edit_calendar(
-        &self,
-        _: &str,
-        _: &str,
-        _: Option<&str>,
-        _: Option<bool>,
-    ) -> Result<pa_application::port::outbound::StoredCalendar, CalendarRefusal> {
-        Err(CalendarRefusal::NotFound)
-    }
-
-    fn delete_calendar(
-        &self,
-        _: &str,
-    ) -> Result<pa_application::port::outbound::StoredCalendar, CalendarRefusal> {
-        Err(CalendarRefusal::NotFound)
-    }
-
-    async fn events(
-        &self,
-        _: Option<(chrono::NaiveDate, chrono::NaiveDate)>,
-    ) -> Result<Vec<pa_application::port::outbound::ListedEvent>, pa_application::port::outbound::StoreError>
-    {
-        Ok(Vec::new())
-    }
-
-    async fn create_event(
-        &self,
-        _: &EventInput,
-    ) -> Result<pa_application::port::outbound::ListedEvent, CalendarRefusal> {
-        Err(CalendarRefusal::NotFound)
-    }
-
-    async fn edit_event(
-        &self,
-        _: &str,
-        _: &EventInput,
-    ) -> Result<pa_application::port::outbound::ListedEvent, CalendarRefusal> {
-        Err(CalendarRefusal::NotFound)
-    }
-
-    fn delete_event(&self, _: &str) -> Result<pa_application::port::outbound::ListedEvent, CalendarRefusal> {
-        Err(CalendarRefusal::NotFound)
-    }
-}
 
 #[async_trait::async_trait]
 impl CalendarAddresses for NoCalendars {

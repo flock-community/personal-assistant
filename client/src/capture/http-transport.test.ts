@@ -6,6 +6,10 @@ const batch = {
   messages: [{ messageId: "a", authoredAt: "2026-09-23T10:00:00Z", text: "hi" }],
 };
 
+/** A JSON body as it is given to fetch, and the JSON of one. */
+const written = (body: unknown) => new TextEncoder().encode(JSON.stringify(body));
+const read = (body: unknown) => JSON.parse(new TextDecoder().decode(body as Uint8Array));
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -89,7 +93,7 @@ describe("httpTransport", () => {
 
     await httpTransport().postMessages({ messages: [{ ...batch.messages[0]!, mode: "DECIDE" }] });
 
-    expect(JSON.parse(fetch.mock.calls[0]![1].body).messages[0].mode).toBe("DECIDE");
+    expect(read(fetch.mock.calls[0]![1].body).messages[0].mode).toBe("DECIDE");
   });
 
   it("names each attachment by its id and sends no role", async () => {
@@ -99,7 +103,7 @@ describe("httpTransport", () => {
 
     await httpTransport().postMessages({ messages: [{ ...batch.messages[0]!, attachments: [attachment] }] });
 
-    expect(JSON.parse(fetch.mock.calls[0]![1].body).messages[0]).toEqual({
+    expect(read(fetch.mock.calls[0]![1].body).messages[0]).toEqual({
       messageId: "a",
       authoredAt: "2026-09-23T10:00:00Z",
       text: "hi",
@@ -197,7 +201,7 @@ describe("httpTransport", () => {
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/sessions");
     expect(init.method).toBe("POST");
-    expect(JSON.parse(init.body as string)).toEqual({ onboarding: true });
+    expect(read(init.body)).toEqual({ onboarding: true });
     expect(session.sessionId).toBe("s1");
     expect(session.messages).toEqual([
       { messageId: "o", authoredAt: "2026-09-24T09:00:00Z", text: "Hi, I'm Milo.", role: "assistant", answers: [] },
@@ -240,27 +244,11 @@ describe("httpTransport", () => {
     await expect(httpTransport().listSessions()).rejects.toBeInstanceOf(BackendRejected);
   });
 
-  it("reads a field the backend sends as null as absent, so an open session is not taken for closed", async () => {
-    const wire = { sessionId: "s1", openedAt: "2026-09-25T09:00:00Z", closedAt: null, thread: null, title: null };
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify([wire]), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ ...wire, messages: [] }), { status: 200 }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    const [listed] = await httpTransport().listSessions();
-    expect(listed?.closedAt).toBeUndefined();
-    expect(listed?.title).toBeUndefined();
-    expect(listed?.thread).toBeUndefined();
-    const view = await httpTransport().getSession("s1");
-    expect([view.closedAt, view.thread, view.title]).toEqual([undefined, undefined, undefined]);
-  });
-
-  it("lists the models with GET /models, reading a null current model as absent", async () => {
+  it("lists the models with GET /models, and no current model", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ current: "gemma", available: ["gemma", "qwen"] }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ current: null, available: [] }), { status: 200 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ available: [] }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     expect(await httpTransport().listModels()).toEqual({ current: "gemma", available: ["gemma", "qwen"] });
@@ -268,12 +256,12 @@ describe("httpTransport", () => {
     expect((await httpTransport().listModels()).current).toBeUndefined();
   });
 
-  it("reads the calendar with GET /calendar, a null location and null events as absent", async () => {
-    const event = { id: "e1", calendarId: "personal", title: "Dentist", start: "2026-10-27T14:00:00+01:00", end: "2026-10-27T15:00:00+01:00", allDay: false, location: null, notes: null, writable: true, attendees: null };
+  it("reads the calendar with GET /calendar, without events when there is no calendar", async () => {
+    const event = { id: "e1", calendarId: "personal", title: "Dentist", start: "2026-10-27T14:00:00+01:00", end: "2026-10-27T15:00:00+01:00", allDay: false, writable: true };
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, events: [event] }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: false, events: null }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: false }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, events: [] }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ code: "invalid-fields", description: "from, to" }), { status: 400 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -287,23 +275,23 @@ describe("httpTransport", () => {
   });
 
   it("lists and changes the Calendars, and their Events under /calendar/events, rejecting with the backend's code", async () => {
-    const info = { id: "personal", name: "Personal", colour: null, assistantReads: true, extension: null, writable: true };
-    const event = { id: "a b", calendarId: "personal", title: "Call", start: "2026-10-27T18:00:00+01:00", end: "2026-10-27T18:30:00+01:00", allDay: false, location: null, notes: "n", writable: true, attendees: null };
+    const info = { id: "personal", name: "Personal", assistantReads: true, writable: true };
+    const event = { id: "a b", calendarId: "personal", title: "Call", start: "2026-10-27T18:00:00+01:00", end: "2026-10-27T18:30:00+01:00", allDay: false, notes: "n", writable: true };
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify([info]), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "last-calendar", description: null }), { status: 409 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "last-calendar" }), { status: 409 }))
       .mockResolvedValueOnce(new Response(JSON.stringify(event), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ id: "ics-1", name: "Club" }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    expect(await httpTransport().listCalendars()).toEqual([{ ...info, colour: undefined, extension: undefined }]);
+    expect(await httpTransport().listCalendars()).toEqual([info]);
     await expect(httpTransport().deleteCalendar("personal")).rejects.toMatchObject({ code: "last-calendar" });
     expect(fetchMock.mock.calls[1]).toEqual(["/calendars/personal", expect.objectContaining({ method: "DELETE" })]);
     const draft = { calendarId: "personal", title: "Call", start: "2026-10-27T18:00", end: "2026-10-27T18:30", allDay: false };
-    expect(await httpTransport().editEvent("a b", draft)).toMatchObject({ id: "a b", notes: "n", location: undefined });
+    expect(await httpTransport().editEvent("a b", draft)).toMatchObject({ id: "a b", notes: "n" });
     expect(fetchMock.mock.calls[2]![0]).toBe("/calendar/events/a%20b");
-    expect(JSON.parse(fetchMock.mock.calls[2]![1].body)).toMatchObject({ start: "2026-10-27T18:00", allDay: false });
+    expect(read(fetchMock.mock.calls[2]![1].body)).toMatchObject({ start: "2026-10-27T18:00", allDay: false });
     expect(await httpTransport().addIcsCalendar("Club", "https://x/basic.ics")).toEqual({ id: "ics-1", name: "Club" });
     expect(fetchMock.mock.calls[3]).toEqual(["/calendars/ics", expect.objectContaining({ method: "POST" })]);
   });
@@ -314,16 +302,16 @@ describe("httpTransport", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, messages: [hit], next: "25:abc", capped: false }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, messages: [], next: null, capped: true }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, messages: [], capped: true }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, labels: [{ id: "INBOX", name: "INBOX", kind: "system" }] }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify(message), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "mail-not-found", description: null }), { status: 404 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, messages: [hit], next: null, capped: false }), { status: 200 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "mail-not-found" }), { status: 404 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ configured: true, messages: [hit], capped: false }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     const page = await httpTransport().listMail("from:anna newer_than:7d");
     expect(page).toEqual({ configured: true, messages: [hit], next: "25:abc", capped: false });
-    expect(fetchMock.mock.calls[0]![0]).toBe("/mail?q=from%3Aanna+newer_than%3A7d");
+    expect(fetchMock.mock.calls[0]![0]).toBe("/mail?q=from%3Aanna%20newer_than%3A7d");
     expect(await httpTransport().listMail("  ", "25:abc")).toEqual({ configured: true, messages: [], next: undefined, capped: true });
     expect(fetchMock.mock.calls[1]![0]).toBe("/mail?after=25%3Aabc");
     expect((await httpTransport().listMailLabels()).labels[0]!.name).toBe("INBOX");
@@ -340,7 +328,7 @@ describe("httpTransport", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(outcome), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ ...outcome, status: "DONE", tool: "unarchive_message", alwaysWithheld: null }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...outcome, status: "DONE", tool: "unarchive_message", alwaysWithheld: undefined }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ code: "mail-act-failed", description: "The change may have been made" }), { status: 424 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ act: "ARCHIVE", reason: "A receipt." }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ code: "mail-act-refused", description: "Nothing was changed" }), { status: 409 }));
@@ -348,10 +336,10 @@ describe("httpTransport", () => {
 
     expect(await httpTransport().archiveMail("m1")).toEqual(outcome);
     expect(fetchMock.mock.calls[0]![0]).toBe("/mail/m1/archive");
-    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({});
+    expect(read(fetchMock.mock.calls[0]![1].body)).toEqual({});
     expect((await httpTransport().unarchiveMail("m1", "ONCE")).alwaysWithheld).toBeUndefined();
     expect(fetchMock.mock.calls[1]![0]).toBe("/mail/m1/unarchive");
-    expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toEqual({ choice: "ONCE" });
+    expect(read(fetchMock.mock.calls[1]![1].body)).toEqual({ choice: "ONCE" });
     await expect(httpTransport().archiveMail("m1", "ONCE")).rejects.toMatchObject({ code: "mail-act-failed" });
     expect(await httpTransport().proposeMailAct("m1")).toEqual({ act: "ARCHIVE", reason: "A receipt." });
     expect(fetchMock.mock.calls[3]![0]).toBe("/mail/m1/proposal");
@@ -369,19 +357,19 @@ describe("httpTransport", () => {
 
     expect(await httpTransport().reportSpamMail("m1")).toEqual(outcome);
     expect(fetchMock.mock.calls[0]![0]).toBe("/mail/m1/spam");
-    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({});
+    expect(read(fetchMock.mock.calls[0]![1].body)).toEqual({});
     expect((await httpTransport().unreportSpamMail("m1", "ONCE")).tool).toBe("unreport_spam");
     expect(fetchMock.mock.calls[1]![0]).toBe("/mail/m1/unspam");
-    expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toEqual({ choice: "ONCE" });
+    expect(read(fetchMock.mock.calls[1]![1].body)).toEqual({ choice: "ONCE" });
     await expect(httpTransport().reportSpamMail("m1", "ALWAYS")).rejects.toMatchObject({ code: "approval-choice-not-offered" });
   });
 
-  it("runs the Mail Inbox Run, reads its report with nulls as absent, closes a row and says so when there is no report", async () => {
+  it("runs the Mail Inbox Run, reads its report, closes a row and says so when there is no report", async () => {
     const row = {
       mailId: "m1", runId: 1, from: "Anna", subject: "Viewing", date: "", found: true, state: "PROPOSED", spam: false,
-      proposal: { act: "KEEP", reason: "Anna asks." }, failure: null, closed: null,
+      proposal: { act: "KEEP", reason: "Anna asks." },
     };
-    const report = { id: 1, startedAt: "2026-11-01T08:00:00Z", endedAt: null, outcome: null, summary: null, olderNotRead: false, open: 1, running: true, rows: [row] };
+    const report = { id: 1, startedAt: "2026-11-01T08:00:00Z", olderNotRead: false, open: 1, running: true, rows: [row] };
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(report), { status: 202 }))
@@ -392,18 +380,18 @@ describe("httpTransport", () => {
 
     const ran = await httpTransport().runMailInbox();
     expect(ran.summary).toBeUndefined();
-    expect(ran.rows[0]).toMatchObject({ mailId: "m1", failure: undefined, closed: undefined });
+    expect(ran.rows[0]).toMatchObject({ mailId: "m1", state: "PROPOSED" });
     expect(fetchMock.mock.calls[0]).toEqual(["/mail/runs", expect.objectContaining({ method: "POST" })]);
     await expect(httpTransport().runMailInbox()).rejects.toMatchObject({ code: "mail-run-off" });
     expect(await httpTransport().getMailRun()).toBeUndefined();
     expect(fetchMock.mock.calls[2]![0]).toBe("/mail/runs/latest");
     expect((await httpTransport().closeMailRunRow("m1", "KEPT")).rows[0]!.closed).toBe("KEPT");
     expect(fetchMock.mock.calls[3]![0]).toBe("/mail/runs/mails/m1/close");
-    expect(JSON.parse(fetchMock.mock.calls[3]![1].body)).toEqual({ closed: "KEPT" });
+    expect(read(fetchMock.mock.calls[3]![1].body)).toEqual({ closed: "KEPT" });
   });
 
   it("sends Inform and its undo to the two Inform routes and answers the Approval or the refusal", async () => {
-    const asked = { status: "APPROVAL_NEEDED", connector: "vault", tool: "edit", arguments: "{}", offered: ["ONCE", "DENY"], alwaysWithheld: null };
+    const asked = { status: "APPROVAL_NEEDED", connector: "vault", tool: "edit", arguments: "{}", offered: ["ONCE", "DENY"] };
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(asked), { status: 200 }))
@@ -415,11 +403,11 @@ describe("httpTransport", () => {
     expect(outcome).toMatchObject({ status: "APPROVAL_NEEDED", tool: "edit", offered: ["ONCE", "DENY"] });
     expect(outcome.alwaysWithheld).toBeUndefined();
     expect(fetchMock.mock.calls[0]![0]).toBe("/mail/runs/mails/m1/inform");
-    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ note: "Projects/House.md", text: "Offer accepted." });
+    expect(read(fetchMock.mock.calls[0]![1].body)).toEqual({ note: "Projects/House.md", text: "Offer accepted." });
     await expect(httpTransport().informMailRunRow("m1", "x", "y", "ONCE")).rejects.toMatchObject({ code: "mail-inform-refused" });
     expect((await httpTransport().undoInformMailRunRow("m1", "ONCE")).status).toBe("DONE");
     expect(fetchMock.mock.calls[2]![0]).toBe("/mail/runs/mails/m1/inform/undo");
-    expect(JSON.parse(fetchMock.mock.calls[2]![1].body)).toEqual({ choice: "ONCE" });
+    expect(read(fetchMock.mock.calls[2]![1].body)).toEqual({ choice: "ONCE" });
   });
 
   it("applies the Tasks of a row and undoes them with the two row routes", async () => {
@@ -433,7 +421,7 @@ describe("httpTransport", () => {
 
     await httpTransport().applyMailRunRow("m1", [{ act: "TASK", title: "Pay", due: "2026-10-01" }]);
     expect(fetchMock.mock.calls[0]![0]).toBe("/mail/runs/mails/m1/apply");
-    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({ tasks: [{ act: "TASK", title: "Pay", due: "2026-10-01" }] });
+    expect(read(fetchMock.mock.calls[0]![1].body)).toEqual({ tasks: [{ act: "TASK", title: "Pay", due: "2026-10-01" }] });
     await expect(httpTransport().applyMailRunRow("m1", [])).rejects.toMatchObject({ code: "mail-run-apply-refused" });
     await httpTransport().undoMailRunRow("m1");
     expect(fetchMock.mock.calls[2]![0]).toBe("/mail/runs/mails/m1/undo");
@@ -449,7 +437,7 @@ describe("httpTransport", () => {
     expect((await httpTransport().switchModel("qwen")).current).toBe("qwen");
     expect(fetchMock.mock.calls[0]).toEqual([
       "/models/current",
-      expect.objectContaining({ method: "PUT", body: JSON.stringify({ name: "qwen" }) }),
+      expect.objectContaining({ method: "PUT", body: written({ name: "qwen" }) }),
     ]);
   });
 
@@ -459,12 +447,12 @@ describe("httpTransport", () => {
     await expect(httpTransport().switchModel("qwen")).rejects.toMatchObject({ code: "model-fixed" });
   });
 
-  it("reads the model health, with a shortfall's absent sizes as undefined", async () => {
-    const shortfall = { model: "gemma", modelGb: null, ceilingGb: 14.6, fits: ["qwen"], sizeUnknown: [], at: "2026-11-06T13:44:25Z" };
+  it("reads the model health, with and without a shortfall", async () => {
+    const shortfall = { model: "gemma", ceilingGb: 14.6, fits: ["qwen"], sizeUnknown: [], at: "2026-11-06T13:44:25Z" };
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify({ shortfall, waiting: 2 }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ shortfall: null, waiting: 0 }), { status: 200 }));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ waiting: 0 }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
     expect(await httpTransport().getModelHealth()).toEqual({
@@ -482,7 +470,7 @@ describe("httpTransport", () => {
     expect(await httpTransport().retryReply("s1", ["u1"])).toEqual(["u1"]);
     expect(fetchMock.mock.calls[0]).toEqual([
       "/sessions/s1/retry",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ answers: ["u1"] }) }),
+      expect.objectContaining({ method: "POST", body: written({ answers: ["u1"] }) }),
     ]);
   });
 
@@ -492,15 +480,15 @@ describe("httpTransport", () => {
     await expect(httpTransport().retryReply("s1", ["u1"])).rejects.toMatchObject({ code: "nothing-to-retry" });
   });
 
-  it("finds Facts to erase with POST /facts/find, reading a null validTo as absent", async () => {
-    const fact = { factId: "f1", statement: "Mary lives in Lisbon.", provenance: "ASSERTED", validFrom: "2026-09-20T08:00:00Z", validTo: null };
+  it("finds Facts to erase with POST /facts/find", async () => {
+    const fact = { factId: "f1", statement: "Mary lives in Lisbon.", provenance: "ASSERTED", validFrom: "2026-09-20T08:00:00Z" };
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([fact]), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    expect(await httpTransport().findFacts("what I said about Mary")).toEqual([{ ...fact, validTo: undefined }]);
+    expect(await httpTransport().findFacts("what I said about Mary")).toEqual([fact]);
     expect(fetchMock.mock.calls[0]).toEqual([
       "/facts/find",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ request: "what I said about Mary" }) }),
+      expect.objectContaining({ method: "POST", body: written({ request: "what I said about Mary" }) }),
     ]);
   });
 
@@ -511,7 +499,7 @@ describe("httpTransport", () => {
     expect(await httpTransport().eraseFacts(["f1", "f2"])).toEqual(["f1"]);
     expect(fetchMock.mock.calls[0]).toEqual([
       "/facts/erase",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ factIds: ["f1", "f2"] }) }),
+      expect.objectContaining({ method: "POST", body: written({ factIds: ["f1", "f2"] }) }),
     ]);
   });
 
@@ -529,11 +517,11 @@ describe("httpTransport", () => {
     expect(await httpTransport().eraseEverything("ERASE")).toEqual(erased);
     expect(fetchMock.mock.calls[0]).toEqual([
       "/personal-data/erase",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ confirmation: "ERASE", vaultNotes: false }) }),
+      expect.objectContaining({ method: "POST", body: written({ confirmation: "ERASE", vaultNotes: false }) }),
     ]);
 
     await httpTransport().eraseEverything("ERASE", true);
-    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ body: JSON.stringify({ confirmation: "ERASE", vaultNotes: true }) });
+    expect(fetchMock.mock.calls[1]?.[1]).toMatchObject({ body: written({ confirmation: "ERASE", vaultNotes: true }) });
 
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: "not-confirmed" }), { status: 400 })));
     await expect(httpTransport().eraseEverything("erase")).rejects.toMatchObject({ code: "not-confirmed" });
@@ -554,39 +542,39 @@ describe("httpTransport", () => {
   it("reads the Notebook with GET /notebook, a page without a mail search as one without mailQuery", async () => {
     const pages = [
       { title: "Move", markdown: "## Move", mailQuery: '"Move"' },
-      { title: "Anna", markdown: "## Anna", mailQuery: null },
+      { title: "Anna", markdown: "## Anna" },
     ];
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ markdown: "# Notebook\n", pages }), { status: 200 })));
 
     expect(await httpTransport().getNotebook()).toEqual({
       markdown: "# Notebook\n",
-      pages: [pages[0], { ...pages[1], mailQuery: undefined }],
+      pages,
     });
   });
 
   it("lists Relations with GET /relations", async () => {
-    const alice = { relationId: "r1", name: "Alice", facts: 2, links: [{ factId: "f9", statement: "Al is Alice.", relationId: "r2", name: "Al" }], addresses: [], mailQuery: null };
+    const alice = { relationId: "r1", name: "Alice", facts: 2, links: [{ factId: "f9", statement: "Al is Alice.", relationId: "r2", name: "Al" }], addresses: [] };
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([alice]), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    expect(await httpTransport().listRelations()).toEqual([{ ...alice, mailQuery: undefined }]);
+    expect(await httpTransport().listRelations()).toEqual([alice]);
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/relations");
   });
 
   it("reads what erasing a Relation destroys, then erases exactly those Facts", async () => {
-    const fact = { factId: "f1", statement: "Alice lives in Lisbon.", provenance: "ASSERTED", validFrom: "2026-09-20T08:00:00Z", validTo: null };
+    const fact = { factId: "f1", statement: "Alice lives in Lisbon.", provenance: "ASSERTED", validFrom: "2026-09-20T08:00:00Z" };
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify([fact]), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ erased: ["f1"] }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    expect(await httpTransport().relationFacts("r1")).toEqual([{ ...fact, validTo: undefined }]);
+    expect(await httpTransport().relationFacts("r1")).toEqual([fact]);
     expect(await httpTransport().eraseRelation("r1", ["f1"])).toEqual(["f1"]);
     expect(fetchMock.mock.calls[0]?.[0]).toBe("/relations/r1/facts");
     expect(fetchMock.mock.calls[1]).toEqual([
       "/relations/r1/erase",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ factIds: ["f1"] }) }),
+      expect.objectContaining({ method: "POST", body: written({ factIds: ["f1"] }) }),
     ]);
   });
 
@@ -606,7 +594,7 @@ describe("httpTransport", () => {
     await httpTransport().renameRelation("r1", "Alice");
     expect(fetchMock.mock.calls[0]).toEqual([
       "/relations/r1/name",
-      expect.objectContaining({ method: "PUT", body: JSON.stringify({ name: "Alice" }) }),
+      expect.objectContaining({ method: "PUT", body: written({ name: "Alice" }) }),
     ]);
     await expect(httpTransport().renameRelation("r1", "Al")).rejects.toMatchObject({ code: "name-taken" });
   });
@@ -616,7 +604,7 @@ describe("httpTransport", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(new Response(JSON.stringify(anna), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ ...anna, addresses: [], mailQuery: null }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ...anna, addresses: [], mailQuery: undefined }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ code: "address-taken", description: "Bob has this address. Remove it there first" }), { status: 409 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -631,7 +619,7 @@ describe("httpTransport", () => {
   });
 
   it("reads the related pages of a mail, an absent sender part as undefined", async () => {
-    const body = { pages: [{ title: "Moving", kind: "thread", reason: "TOPIC" }], sender: { address: "anna@example.com", relationId: null, name: null, unconfirmed: false } };
+    const body = { pages: [{ title: "Moving", kind: "thread", reason: "TOPIC" }], sender: { address: "anna@example.com", unconfirmed: false } };
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -656,8 +644,8 @@ describe("httpTransport", () => {
       const [url, init] = fetch.mock.calls[0]!;
       expect(url).toBe("/attachments/a-1");
       expect(init.method).toBe("PUT");
-      expect(init.headers).toEqual({ "Content-Type": "image/png", "Attachment-Name": "Caf%C3%A9.png" });
-      expect(init.body).toBe(attachment.blob);
+      expect(Object.fromEntries(new Headers(init.headers))).toEqual({ "content-type": "image/png", "attachment-name": "Caf%C3%A9.png" });
+      expect(init.body).toEqual(new Uint8Array(await attachment.blob.arrayBuffer()));
     });
 
     it("rejects with the backend's code when it refuses the file, and Unreachable when it is not there", async () => {
@@ -669,6 +657,30 @@ describe("httpTransport", () => {
 
       vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
       await expect(httpTransport().uploadAttachment(attachment)).rejects.toBeInstanceOf(Unreachable);
+    });
+  });
+
+  describe("transcribe", () => {
+    it("posts the WAV as bytes with its type, and reads a 503 transcription-off as a refusal the user reads", async () => {
+      const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ text: "hello" }), { status: 200 }));
+      vi.stubGlobal("fetch", fetch);
+      const wav = new Blob(["RIFF"]);
+
+      expect(await httpTransport().transcribe(wav)).toBe("hello");
+      const [url, init] = fetch.mock.calls[0]!;
+      expect(url).toBe("/transcriptions");
+      expect(init.method).toBe("POST");
+      expect(Object.fromEntries(new Headers(init.headers))).toEqual({ "content-type": "audio/wav" });
+      expect(init.body).toEqual(new Uint8Array(await wav.arrayBuffer()));
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: "transcription-off", description: "Off" }), { status: 503 })),
+      );
+      await expect(httpTransport().transcribe(wav)).rejects.toMatchObject({ code: "transcription-off" });
+
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("Bad Gateway", { status: 502 })));
+      await expect(httpTransport().transcribe(wav)).rejects.toBeInstanceOf(Unreachable);
     });
   });
 });

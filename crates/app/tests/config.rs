@@ -62,6 +62,7 @@ fn the_mail_inbox_run_hours_are_one_to_twenty_four_different_hours_of_the_day() 
 fn rounds_are_off_by_default_with_the_defaults_of_the_decision() {
     let r = Config::parse(EXAMPLE).unwrap().settings().unwrap().rounds;
     assert!(!r.enabled);
+    assert!(r.developments);
     assert_eq!(
         (
             r.interval_minutes,
@@ -292,6 +293,13 @@ fn the_vault_is_off_by_default_and_the_environment_names_its_folder() {
         file.vault_choice(),
         Some(VaultChoice { path: "/notes".into(), writable_folder: "Claude".into() })
     );
+}
+
+#[test]
+fn a_mail_assist_kind_table_requires_both_cap_and_ttl_days() {
+    assert!(Config::parse("[mail_assist]\nsummary = { cap = 100 }\n").is_err());
+    assert!(Config::parse("[mail_assist]\nsummary = { ttl_days = 7 }\n").is_err());
+    assert!(Config::parse("[mail_assist]\nsummary = { cap = 100, ttl_days = 7 }\n").is_ok());
 }
 
 #[test]

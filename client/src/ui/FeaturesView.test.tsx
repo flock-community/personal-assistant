@@ -34,7 +34,6 @@ function feature(patch: Partial<FeatureView>): FeatureView {
     overview: "The tasks of **Acme** show up in Tasks.",
     screenshots: [],
     surfaces: ["Linked tasks in Tasks"],
-    menu: [],
     requires: [],
     waitingFor: [],
     reach: [{ kind: "Reads", text: "Your Acme projects." }],
@@ -282,6 +281,18 @@ describe("the Features page", () => {
       "What Acme changes has grown since you turned it on.",
     );
     expect(html).toContain("Confirm what Acme Tasks reaches");
+  });
+
+  it("never edits or saves a link", () => {
+    const link: FeatureField = {
+      key: "consent",
+      label: "Give access",
+      kind: "LINK",
+      value: "https://accounts.example/auth",
+      values: [],
+      options: [],
+    };
+    expect(inputs([link], { consent: "https://evil.example" })).toEqual([]);
   });
 
   it("says a Feature waits for the one it requires", () => {

@@ -5,7 +5,7 @@
 # Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (the
 # calendar's secret address), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail Connector.
 # The client's settings page (the gear) stores values of [inference] enable_thinking, [place], [onboarding], [context],
-# [calendar], [mail_assist], [rounds] and the Connectors' enabled over this file, in the database (ADR 0036).
+# [calendar], [mail_assist], [rounds], [approvals] and the Connectors' enabled over this file, in the database (ADR 0036).
 
 [server]
 # No authentication, so loopback only. The phone reaches the server through a proxy on this machine.
@@ -155,8 +155,11 @@ use_notes = false
 # Rounds and idle_minutes after your last Message, skips the quiet hours from quiet_start up to quiet_end (in
 # place.zone; they may cross midnight), and stops when you start a turn or after max_round_seconds. Off until you switch
 # it on. The mail source sends a fixed inbox query to Gmail in the background, so it is off until you switch it on too.
+# enabled starts and stops every Scheduled Task (ADR 0080); developments switches the built-in Latest developments
+# alone, so your own tasks can run without it.
 [rounds]
 enabled = false
+developments = true
 interval_minutes = 60
 idle_minutes = 5
 quiet_start = 22
@@ -168,7 +171,8 @@ sources = { vault = true, note_tasks = true, calendar = true, mail = false }
 # Attachments (ADR 0059): images, videos, documents and other files you send with a Message. vision says the chat model
 # takes images, video that it takes videos; the model server does not tell, so set them for the model you serve. A
 # model without them is told the file's name, type and size instead. The text of a PDF, a Word document or a text file
-# reaches the model up to document_tokens per document. Sizes are in MiB, at most 512.
+# reaches the model up to document_tokens per document, and with vision the first 4 pages with pictures of a PDF. Sizes
+# are in MiB, at most 512.
 [attachments]
 vision = true
 video = false
@@ -176,6 +180,11 @@ max_per_message = 10
 max_file_mb = 25
 max_video_mb = 200
 document_tokens = 4000
+
+# Auto mode (ADR 0086): true lets the model create Projects and Tasks without an Approval, also in a turn that holds
+# Connector content. Every other change and every call that leaves the machine still asks.
+[approvals]
+auto_mode = false
 
 # The Gmail Connector (ADR 0021, ADR 0022), off by default. The backend runs the Connector program with the
 # credentials in its environment. Unset, command is the connector-gmail that cargo build puts next to the
@@ -197,6 +206,11 @@ url = "http://127.0.0.1:8888"
 # this file. Without a token the client offers no connect.
 [connectors.todoist]
 url = "https://api.todoist.com"
+
+# The Things 3 Extension (ADR 0090), one of the task Extensions the backend ships. It reads and writes your Things 3
+# tasks through JXA/osascript. No token is needed: the assistant connects to Things 3 on this machine directly.
+# Connect it in the client's Features page, and choose there which projects are kept as Linked Tasks. macOS only.
+# [connectors.things]  (no settings)
 
 # Your Vault (ADR 0037): your own folder of notes, such as an Obsidian vault, off while path is empty. The assistant
 # reads it (no Approval: the notes stay on this machine) and sees the notes you changed last on every turn. It writes

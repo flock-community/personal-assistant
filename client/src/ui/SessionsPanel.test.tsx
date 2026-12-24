@@ -9,7 +9,7 @@ function render(
   onRecordVoiceNote?: () => void,
   voiceNotesNeedUser?: number,
   sessions: SessionListItem[] = [],
-  views: { mailOpen?: boolean; chatShown?: boolean; closingSession?: string; featureRows?: Parameters<typeof SessionsPanel>[0]["featureRows"] } = {},
+  views: { mailOpen?: boolean; chatShown?: boolean; closingSession?: string; onToggleScheduled?: () => void; scheduledOpen?: boolean } = {},
 ): string {
   return renderToStaticMarkup(
     <SessionsPanel
@@ -25,7 +25,8 @@ function render(
       mailOpen={views.mailOpen ?? false}
       onToggleCalendar={noop}
       calendarOpen={false}
-      featureRows={views.featureRows}
+      onToggleScheduled={views.onToggleScheduled}
+      scheduledOpen={views.scheduledOpen}
       onToggleTasks={noop}
       tasksOpen={false}
       onToggleNotebook={noop}
@@ -47,16 +48,14 @@ function render(
 }
 
 describe("SessionsPanel", () => {
-  const scheduled = (current: boolean) => [{ view: "scheduled" as const, label: "Scheduled tasks", icon: "alarm" as const, current, onClick: noop }];
-
-  it("lists the row a Feature adds after Calendar", () => {
+  it("lists Scheduled tasks after Calendar only while its Feature is on", () => {
     expect(render()).not.toContain("Scheduled tasks");
-    const html = render(undefined, undefined, [], { featureRows: scheduled(false) });
+    const html = render(undefined, undefined, [], { onToggleScheduled: noop });
     expect(html).toMatch(/Calendar<\/span>.*?<\/button><button type="button" class="nav-row ">.*?Scheduled tasks<\/span>/);
   });
 
-  it("marks the row a Feature adds as the page while its view is open", () => {
-    expect(render(undefined, undefined, [], { featureRows: scheduled(true) })).toMatch(
+  it("marks Scheduled tasks as the page while its view is open", () => {
+    expect(render(undefined, undefined, [], { onToggleScheduled: noop, scheduledOpen: true })).toMatch(
       /aria-current="page"[^>]*>.*?Scheduled tasks/,
     );
   });

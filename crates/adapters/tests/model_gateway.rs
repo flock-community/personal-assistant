@@ -138,6 +138,28 @@ async fn a_reply_sends_the_conversation_to_llama_server_with_thinking_off_and_st
 }
 
 #[tokio::test]
+async fn the_decode_rate_is_llama_servers_own_count_of_generated_tokens_over_the_time_it_spent_generating_them()
+ {
+    let (mock, gateway) = llama().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(&[
+            r#"{"choices":[{"delta":{"reasoning_content":"Hmm"}}]}"#,
+            r#"{"choices":[{"delta":{"content":"Hi"}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+            r#"{"choices":[],"usage":{"prompt_tokens":42,"completion_tokens":120},"timings":{"prompt_n":40,"prompt_ms":900.0,"predicted_n":120,"predicted_ms":4000.0}}"#,
+            "[DONE]",
+        ]))
+        .mount(&mock)
+        .await;
+
+    let (result, pieces) = stream(&gateway).await;
+
+    assert_eq!(pieces, ["Hi"]);
+    assert_eq!(result.unwrap().decode_rate, Some(30.0));
+}
+
+#[tokio::test]
 async fn a_server_that_ignores_stream_and_answers_with_one_body_gives_one_piece() {
     let (mock, gateway) = llama().await;
     Mock::given(path("/v1/chat/completions")).respond_with(whole("stub reply")).mount(&mock).await;
@@ -769,6 +791,7 @@ mod attachments {
             size: 3,
             kind,
             text: None,
+            page_images: 0,
         }
     }
 
@@ -790,8 +813,8 @@ mod attachments {
         let mut context = context();
         let Message::User(last) = context.messages.last_mut().unwrap() else { panic!("a user Message") };
         last.attachments = vec![image.clone(), video.clone()];
-        context.media.insert(image.id, Arc::new(b"png".to_vec()));
-        context.media.insert(video.id, Arc::new(b"mp4".to_vec()));
+        context.media.insert(image.id, Arc::new(vec![b"png".to_vec()]));
+        context.media.insert(video.id, Arc::new(vec![b"mp4".to_vec()]));
 
         let request = sent(&context).await;
 
@@ -804,6 +827,28 @@ mod attachments {
             ])
         );
         assert_eq!(request["messages"][1]["content"], "one");
+    }
+
+    #[tokio::test]
+    async fn the_pages_of_a_document_follow_the_text_under_their_own_type() {
+        let document =
+            Attachment { page_images: 2, ..attachment(AttachmentKind::Document, "application/pdf") };
+        let mut context = context();
+        let Message::User(last) = context.messages.last_mut().unwrap() else { panic!("a user Message") };
+        last.attachments = vec![document.clone()];
+        let files = vec![b"\x89PNG\r\n\x1a\n".to_vec(), b"\xff\xd8\xff".to_vec()];
+        context.media.insert(document.id, Arc::new(files));
+
+        let request = sent(&context).await;
+
+        assert_eq!(
+            request["messages"][3]["content"],
+            json!([
+                { "type": "text", "text": "two" },
+                { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw0KGgo=" } },
+                { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,/9j/" } },
+            ])
+        );
     }
 
     #[tokio::test]

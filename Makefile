@@ -175,7 +175,7 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: generate-rust wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-metal check-kernels check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+.PHONY: wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-metal check-kernels check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
         desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli stack
 
 help: ## Show this help
@@ -594,17 +594,10 @@ release: ## Build the workspace with optimisations
 test: ## Run the workspace's tests
 	cargo test --workspace
 
-# The Rust types of contract/session.ws (crates/contract). Checked in, as client/src/generated is, so a build needs no
-# Node.
-WIRESPEC_RUST := 0.24.0
 wire-samples: ## Capture the http_api wire again into crates/adapters/tests/fixtures/wire/samples.json
 	capture=$$(mktemp) && trap 'rm -f "$$capture"' EXIT && \
 	PA_WIRE_CAPTURE="$$capture" cargo test -q -p pa-adapters --test http_api && \
 	python3 scripts/wire-samples.py "$$capture" crates/adapters/tests/fixtures/wire/samples.json
-
-generate-rust: ## Regenerate crates/contract from contract/session.ws
-	rm -rf crates/contract/src/generated
-	npx -y @flock/wirespec@$(WIRESPEC_RUST) compile -i contract -o crates/contract/src -l Rust --shared -e RustSerde -p generated
 
 lint: ## Run clippy with warnings as errors
 	cargo clippy --workspace --all-targets --all-features -- -D warnings
@@ -674,7 +667,7 @@ desktop-dev: tauri-cli ## Run the desktop app from its sources
 
 desktop-client: client/node_modules client/dist/index.html ## Build the client the desktop app serves, when its sources changed
 
-client/dist/index.html: $(shell find client/src client/public -type f) client/index.html client/vite.config.ts client/package-lock.json
+client/dist/index.html: $(shell find client/src client/public -type f) contract/session.ws client/index.html client/vite.config.ts client/package-lock.json
 	cd client && npm run build
 
 desktop-update: ## Pull the latest sources and build what the desktop app runs (make assistant builds the backend too)
@@ -690,7 +683,10 @@ stack: ## Run the stack as the desktop app does, without a window; the client's 
 tauri-cli:
 	@cargo tauri --version >/dev/null 2>&1 || cargo install tauri-cli --version '^2' --locked
 
-client/node_modules: client/package-lock.json
+# npm writes node_modules/.package-lock.json only once an install completes, so an interrupted npm ci runs again.
+client/node_modules: client/node_modules/.package-lock.json
+
+client/node_modules/.package-lock.json: client/package-lock.json
 	cd client && npm ci
 	@touch $@
 

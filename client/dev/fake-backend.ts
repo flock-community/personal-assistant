@@ -270,6 +270,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
   },
   rounds: {
     enabled: false,
+    developments: true,
     intervalMinutes: 60,
     idleMinutes: 5,
     quietStart: 22,
@@ -287,6 +288,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     documentTokens: 4000,
   },
   transcription: { enabled: true, model: "large-v3-turbo", idleMinutes: 0 },
+  approvals: { autoMode: false },
   connectors: { gmail: { enabled: false }, webSearch: { enabled: false } },
 };
 
@@ -2073,10 +2075,11 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+/** Leaves null members out, as the backend does: the wire has no null (`pa_contract::Wire`). */
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify(body));
+  res.end(JSON.stringify(body, (_, value: unknown) => value ?? undefined));
 }
 
 export function fakeBackend(): Plugin {

@@ -1,12 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const shopping = { projectId: "p1", title: "Shopping", description: "", archived: false, linked: "todoist" };
-const home = { projectId: "p2", title: "Home", description: "", archived: false, linked: null };
+const home = { projectId: "p2", title: "Home", description: "", archived: false };
 const water = { taskId: "t1", projectId: "p1", title: "Water the plants", description: "", done: false, due: "2026-11-20", linked: "todoist", pending: false, repeats: "every day" };
-const mine = { taskId: "t2", projectId: "p2", title: "Paint the hall", description: "", done: false, due: null, linked: null, repeats: null };
-const eggs = { taskId: "t3", projectId: "p1", title: "Eggs", description: "", done: false, due: null, linked: null, repeats: null };
-const can = { subtaskId: "s1", taskId: "t1", title: "Fill the can", description: "", done: false, due: null, linked: "todoist", pending: false, repeats: null };
-const bread = { taskId: "t4", projectId: "p1", title: "Buy bread", description: "", done: false, due: "2026-11-25", linked: "todoist", pending: false, repeats: null };
+const mine = { taskId: "t2", projectId: "p2", title: "Paint the hall", description: "", done: false };
+const eggs = { taskId: "t3", projectId: "p1", title: "Eggs", description: "", done: false };
+const can = { subtaskId: "s1", taskId: "t1", title: "Fill the can", description: "", done: false, linked: "todoist", pending: false };
+const bread = { taskId: "t4", projectId: "p1", title: "Buy bread", description: "", done: false, due: "2026-11-25", linked: "todoist", pending: false };
 
 /** Answers the reads of the lists; `tasks` is called for each read of /tasks. */
 async function listing(page: Page, tasks: () => unknown[]) {
@@ -153,7 +153,7 @@ test("the title and due day of a Linked Task are edited and it shows not sent to
 });
 
 test("a value a Sync replaced with Todoist's is shown with the user's own, and Dismiss clears it", async ({ page }) => {
-  let listed: unknown[] = [{ ...bread, title: "Todoist's bread", replaced: { title: "My bread", description: null, due: null } }];
+  let listed: unknown[] = [{ ...bread, title: "Todoist's bread", replaced: { title: "My bread" } }];
   let dismissed = 0;
   await listing(page, () => listed);
   await page.route((url) => url.pathname === "/tasks/t4/replaced", async (route) => {
@@ -178,7 +178,7 @@ test("a Task added to a linked Project is marked not sent to Todoist yet until a
   await page.route((url) => url.pathname === "/tasks", async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     posted.push(route.request().postDataJSON());
-    const created = { taskId: "t9", projectId: "p1", title: "Flour", description: "", done: false, due: null, linked: null, pending: true, repeats: null };
+    const created = { taskId: "t9", projectId: "p1", title: "Flour", description: "", done: false, pending: true };
     listed = [water, created];
     await route.fulfill({ json: created });
   });
@@ -197,7 +197,7 @@ test("a Task added to a linked Project is marked not sent to Todoist yet until a
   await expect(row).not.toContainText("only here");
 
   // The Sync sent it: the next read shows it linked.
-  listed = [water, { taskId: "t9", projectId: "p1", title: "Flour", description: "", done: false, due: null, linked: "todoist", pending: false, repeats: null }];
+  listed = [water, { taskId: "t9", projectId: "p1", title: "Flour", description: "", done: false, linked: "todoist", pending: false }];
   await page.clock.fastForward(16_000);
   await expect(row).toContainText("from Todoist");
   await expect(row).not.toContainText("not sent to Todoist yet");
@@ -206,7 +206,7 @@ test("a Task added to a linked Project is marked not sent to Todoist yet until a
 test("a Subtask added to a Linked Task is marked not sent to Todoist yet", async ({ page }) => {
   await listing(page, () => [water]);
   await page.route((url) => url.pathname === "/tasks/t1/subtasks", async (route) => {
-    await route.fulfill({ json: { subtaskId: "s9", taskId: "t1", title: "Fill the bucket", description: "", done: false, due: null, linked: null, pending: true, repeats: null } });
+    await route.fulfill({ json: { subtaskId: "s9", taskId: "t1", title: "Fill the bucket", description: "", done: false, pending: true } });
   });
   await openAllTasks(page);
   await page.getByRole("button", { name: "Add subtask to Water the plants" }).click();
@@ -258,7 +258,7 @@ test("a delete that was not carried out, and a Task that came back changed, show
   await page.route((url) => /^\/tasks\/t[14]\/replaced$/.test(url.pathname), async (route) => {
     const id = new URL(route.request().url()).pathname.split("/")[2]!;
     dismissed.push(id);
-    listed = (listed as { taskId: string }[]).map((task) => (task.taskId === id ? { ...task, notice: null } : task));
+    listed = (listed as { taskId: string }[]).map((task) => (task.taskId === id ? { ...task, notice: undefined } : task));
     await route.fulfill({ json: (listed as { taskId: string }[]).find((task) => task.taskId === id) });
   });
   await openAllTasks(page);

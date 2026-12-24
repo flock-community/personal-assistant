@@ -13,7 +13,8 @@ import {
   type EraseState,
 } from "./erase";
 
-export type Outcome<T> = { ok: true; value: T } | { ok: false; problem: string };
+import type { Outcome } from "./outcome";
+export type { Outcome } from "./outcome";
 
 /**
  * Erase (ADR 0013). The user says what they want gone, the find step proposes Facts, and nothing is erased until the

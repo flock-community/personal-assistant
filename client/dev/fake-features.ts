@@ -69,7 +69,6 @@ function voiceNotes(
       "The microphone in the message box",
       "Voice notes from the phone, transcribed on the laptop",
     ],
-    menu: [],
     requires: [],
     waitingFor: [],
     reach: [
@@ -166,7 +165,6 @@ function tasks(state: FakeFeatureState): FeatureView {
     icon: undefined,
     screenshots: [],
     surfaces: ["Linked projects and tasks from Todoist in Tasks"],
-    menu: [],
     requires: [],
     waitingFor: [],
     reach: [
@@ -322,7 +320,7 @@ const HARNESS_BACKED: HarnessBacked[] = [
       "Reads your mailbox, read-only: the Mail tab, and a mail the assistant looks up when you ask.",
     group: "CONNECTORS",
     overview:
-      "Gmail reads your mailbox, read-only. Every lookup in a conversation asks for an Approval first.\n\nTo set it up: put the client id and secret of a \"Desktop app\" OAuth client in `.env`, run `make gmail-consent` to grant access, add the `GMAIL_REFRESH_TOKEN` it prints to `.env`, turn Gmail on here, and restart the backend.",
+      "Gmail reads your mailbox, read-only. Every lookup in a conversation asks for an Approval first.\n\nTo set it up: paste the JSON file of your Google \"Desktop app\" client under Settings, press Connect Gmail, turn Gmail on, and restart the backend.",
     surfaces: [
       "The Mail tab",
       "Mail lookups in a conversation, each after an Approval",
@@ -496,6 +494,7 @@ const HARNESS_BACKED: HarnessBacked[] = [
         max: 23,
         unit: "h",
       },
+      { key: "rounds.developments", label: "On" },
       { key: "rounds.sources.vault", label: "Read changed notes" },
       { key: "rounds.sources.calendar", label: "Read the calendar" },
       {
@@ -564,7 +563,6 @@ function harnessBacked(spec: HarnessBacked, harness: object): FeatureView {
     icon: undefined,
     screenshots: [],
     surfaces: spec.surfaces,
-    menu: spec.id === "rounds" ? [{ view: "scheduled", label: "Scheduled tasks", icon: "alarm" }] : [],
     requires: spec.requires,
     waitingFor: [],
     reach: spec.reach,
@@ -624,7 +622,6 @@ function vaultFeature(vault: FakeVault, harness: object): FeatureView {
       "Searching and reading notes in a conversation",
       "The notes you changed last, in each conversation",
     ],
-    menu: [],
     requires: [],
     waitingFor: [],
     reach: [

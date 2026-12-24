@@ -2,6 +2,8 @@
 
 Amends ADR 0020. Supersedes the refusal of task writes in ADR 0020 (amendment) and in ADR 0048.
 Amended by ADR 0070: the task writes of one turn ask as one group, and they do not count toward the 4 calls of a turn.
+Amended by ADR 0085: a new Message leaves a request open.
+Amended by ADR 0086: in auto mode, `create_project` and `create_task` ask no Approval.
 
 ## Context
 
@@ -28,7 +30,7 @@ without a project`. That line is for display only; the arguments stay the author
 
 When the user approves, the write runs and its result goes to the model. When the user denies, nothing is written and
 the model is told "The user declined this change, so nothing was changed.", with the user's reason when there is one.
-A request the user does not answer is withdrawn as any other (ADR 0020).
+A request the user does not answer stays open as any other (ADR 0085).
 
 In a turn that is not tainted, the task tools write at once, as before. `list_tasks` never asks.
 

@@ -20,7 +20,6 @@ pub fn feature(harness: Arc<dyn HarnessSettings>) -> HarnessFeature {
         group: FeatureGroup::Local,
         overview: include_str!("mail_assist/overview.md").into(),
         surfaces: vec!["Summary, check and draft in the Mail tab".into()],
-        menu: Vec::new(),
         requires: vec![super::gmail::ID.into()],
         reach: vec![
             Reach::new(

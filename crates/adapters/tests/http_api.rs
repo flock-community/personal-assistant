@@ -1,16 +1,23 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::DateTime;
 use futures_util::StreamExt;
 use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
-use pa_application::port::outbound::{MailAssistStore as _, ReplyStreams, TranscriptionError};
+use pa_application::port::outbound::{
+    MailAssistStore as _, ReplyStreams, SyncStore as _, TranscriptionError,
+};
 use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
 use pa_application::testing::{Answer, FakeSpeechServer, Fakes, ScriptedTranscriber};
+use pa_contract::Wire;
+use pa_contract::endpoint::open_reply_stream::{self, OpenReplyStream};
+use pa_contract::wirespec::RawResponse;
 use pa_domain::mail::{MailAssistEntry, MailAssistKind};
-use pa_domain::model::{MessageId, SessionId};
+use pa_domain::model::{ApprovalId, MessageId, SessionId};
 use pa_domain::round::BriefReply;
+use pa_domain::tasks::{CONSENT_VERSION, Consent, ExtensionSettings, Kept, RemoteTask};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use topcoat::router::{Body, Router};
@@ -35,8 +42,7 @@ fn api_with(fakes: Fakes, settings: Settings) -> Api {
     let ports = Ports { streams: streams.clone(), ..fakes.ports() };
     let fakes = fakes.clone();
     let services = Services::new(ports, settings, Arc::new(|text: &str| text.len() / 4)).unwrap();
-    let router =
-        http::routes(Router::builder()).app_context(Inbound::over(&services, streams.clone())).build();
+    let router = http::routes(Router::builder()).with(Inbound::over(&services, streams.clone())).build();
     Api { fakes, router, services, streams }
 }
 
@@ -223,9 +229,6 @@ async fn the_session_list_the_notebook_and_the_audit_export_answer_with_their_wi
         json!([{
             "sessionId": id,
             "openedAt": "2026-09-24T08:00:00Z",
-            "closedAt": null,
-            "thread": null,
-            "title": null,
             "lastActivityAt": "2026-09-24T10:00:03Z"
         }])
     );
@@ -248,12 +251,14 @@ async fn serve(api: &Api) -> std::net::SocketAddr {
 async fn a_client_that_connects_mid_reply_gets_the_reply_so_far_then_the_rest_over_the_websocket() {
     let api = api();
     let address = serve(&api).await;
-    let session = SessionId("s1".into());
+    let (_, opened) = api.call("POST", "/sessions", Some(json!({ "onboarding": false }))).await;
+    let id = opened["sessionId"].as_str().unwrap();
+    let session = SessionId(id.into());
     let answers = [MessageId::mint()];
     api.streams.delta(&session, &answers, "Hel", Default::default());
 
     let (mut socket, _) =
-        tokio_tungstenite::connect_async(format!("ws://{address}/sessions/s1/stream")).await.unwrap();
+        tokio_tungstenite::connect_async(format!("ws://{address}/sessions/{id}/stream")).await.unwrap();
     api.streams.delta(&session, &answers, "lo", Default::default());
 
     let next = |message: tokio_tungstenite::tungstenite::Message| -> Value {
@@ -264,6 +269,29 @@ async fn a_client_that_connects_mid_reply_gets_the_reply_so_far_then_the_rest_ov
     let delta = next(socket.next().await.unwrap().unwrap());
     assert_eq!((delta["kind"].as_str(), delta["text"].as_str()), (Some("DELTA"), Some("lo")));
     socket.close(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_stream_of_a_session_that_does_not_exist_is_refused_as_the_contract_says() {
+    let api = api();
+    let address = serve(&api).await;
+
+    let refused = tokio_tungstenite::connect_async(format!("ws://{address}/sessions/nope/stream")).await;
+
+    let Err(tokio_tungstenite::tungstenite::Error::Http(response)) = refused else {
+        panic!("the handshake was accepted")
+    };
+    let raw = RawResponse {
+        status_code: response.status().as_u16().into(),
+        headers: HashMap::new(),
+        body: response.body().clone(),
+    };
+    let Ok(open_reply_stream::Response::Response404(not_found)) =
+        OpenReplyStream::from_raw_response(&Wire, raw)
+    else {
+        panic!("not the contract's 404")
+    };
+    assert_eq!(not_found.body.code, "session-not-found");
 }
 
 #[tokio::test]
@@ -286,7 +314,7 @@ fn trusting(patterns: &[&str]) -> Api {
     let trusted = TrustedOrigins::new(patterns.iter().copied()).unwrap();
     api.router = trusted
         .guard(http::routes(Router::builder()))
-        .app_context(Inbound::over(&api.services, api.streams.clone()))
+        .with(Inbound::over(&api.services, api.streams.clone()))
         .build();
     api
 }
@@ -364,8 +392,10 @@ async fn the_own_origin_a_safe_method_and_a_client_without_browser_headers_pass_
 async fn a_page_of_a_trusted_pattern_opens_the_stream_and_another_is_refused() {
     let api = trusting(&["https://*.ts.net"]);
     let address = serve(&api).await;
+    let (_, opened) = api.call("POST", "/sessions", Some(json!({ "onboarding": false }))).await;
+    let id = opened["sessionId"].as_str().unwrap();
     let handshake = |origin: &str| {
-        let mut request = format!("ws://{address}/sessions/s1/stream").into_client_request().unwrap();
+        let mut request = format!("ws://{address}/sessions/{id}/stream").into_client_request().unwrap();
         request.headers_mut().insert("origin", origin.parse().unwrap());
         tokio_tungstenite::connect_async(request)
     };
@@ -802,13 +832,8 @@ mod tasks {
                 "title": "Report",
                 "description": "",
                 "done": false,
-                "due": null,
-                "linked": null,
                 "pending": false,
                 "deleting": false,
-                "notice": null,
-                "repeats": null,
-                "replaced": null,
             })
         );
         let (_, listed) = api.call("GET", "/projects", None).await;
@@ -888,10 +913,7 @@ mod tasks {
             .await;
         assert_eq!(
             (status, edited),
-            (
-                200,
-                json!({ "projectId": work, "title": "Job", "description": "pays", "archived": false, "linked": null })
-            )
+            (200, json!({ "projectId": work, "title": "Job", "description": "pays", "archived": false }))
         );
         let (status, edited) = api
             .call(
@@ -920,17 +942,11 @@ mod tasks {
             listed,
             json!([{
                 "taskId": report,
-                "projectId": null,
                 "title": "Q3 report",
                 "description": "",
                 "done": false,
-                "due": null,
-                "linked": null,
                 "pending": false,
                 "deleting": false,
-                "notice": null,
-                "repeats": null,
-                "replaced": null,
             }])
         );
     }
@@ -1161,7 +1177,7 @@ mod tasks {
             .await;
         assert_eq!(
             edited,
-            json!({ "subtaskId": call, "taskId": rent, "title": "Phone", "description": "now", "done": false, "due": "2026-12-01", "linked": null, "pending": false, "deleting": false, "notice": null, "repeats": null, "replaced": null, "below": [] })
+            json!({ "subtaskId": call, "taskId": rent, "title": "Phone", "description": "now", "done": false, "due": "2026-12-01", "pending": false, "deleting": false, "below": [] })
         );
         assert_eq!(status, 200);
         let (status, done) =
@@ -1542,7 +1558,7 @@ mod tasks {
         let replaced = Replaced { title: Some("Mine".into()), ..Replaced::default() };
         api.fakes.store.save_agreed("acme", "t1", &agreed, &replaced).unwrap();
         let (_, tasks) = api.call("GET", "/tasks", None).await;
-        assert_eq!(tasks[0]["replaced"], json!({ "title": "Mine", "description": null, "due": null }));
+        assert_eq!(tasks[0]["replaced"], json!({ "title": "Mine" }));
 
         let (status, dismissed) = api.call("DELETE", &format!("/tasks/{task}/replaced"), None).await;
         assert_eq!((status, dismissed["replaced"].clone()), (200, json!(null)));
@@ -1737,17 +1753,8 @@ impl pa_application::port::inbound::CalendarAddresses for OneAddress {
 #[tokio::test]
 async fn the_calendar_routes_list_create_change_and_delete_calendars_and_events() {
     let api = api();
-    let store = pa_adapters::outbound::persistence::SqliteStore::open_in_memory().unwrap();
-    let editor = pa_application::service::CalendarEditor::new(
-        Arc::new(store),
-        api.services.harness.clone(),
-        Arc::new(pa_application::port::outbound::SystemClock),
-    );
     let router = http::routes(Router::builder())
-        .app_context(
-            Inbound::over(&api.services, api.streams.clone())
-                .with_calendars(Arc::new(editor), Arc::new(OneAddress)),
-        )
+        .with(Inbound::over(&api.services, api.streams.clone()).with_calendar_addresses(Arc::new(OneAddress)))
         .build();
     let api = Api { router, ..api };
 
@@ -1800,10 +1807,7 @@ async fn the_calendar_routes_list_create_change_and_delete_calendars_and_events(
 #[tokio::test]
 async fn the_mail_routes_say_when_gmail_is_off_and_otherwise_list_labels_search_and_read() {
     let (status, off) = api().call("GET", "/mail", None).await;
-    assert_eq!(
-        (status, off),
-        (200, json!({ "configured": false, "messages": [], "next": null, "capped": false }))
-    );
+    assert_eq!((status, off), (200, json!({ "configured": false, "messages": [], "capped": false })));
     let (status, off) = api().call("GET", "/mail/labels", None).await;
     assert_eq!((status, off), (200, json!({ "configured": false, "labels": [] })));
     assert_eq!(api().call("GET", "/mail/m1", None).await.0, 404);
@@ -1849,7 +1853,7 @@ async fn the_related_pages_of_a_mail_name_its_sender_and_answer_each_failure_wit
             200,
             json!({
                 "pages": [],
-                "sender": { "address": "anna@example.com", "relationId": null, "name": null, "unconfirmed": false }
+                "sender": { "address": "anna@example.com", "unconfirmed": false }
             })
         )
     );
@@ -1863,16 +1867,7 @@ async fn the_related_pages_of_a_mail_name_its_sender_and_answer_each_failure_wit
 async fn the_mail_assist_routes_compute_store_and_read_back_the_summary_verdict_and_draft() {
     let api = api_on(Fakes::new().with_gmail());
     let (status, empty) = api.call("GET", "/mail/m1/assist", None).await;
-    assert_eq!(
-        (status, empty),
-        (
-            200,
-            json!({
-                "summary": null, "verdict": null, "draft": null, "proposal": null,
-                "summaryFailure": null, "verdictFailure": null
-            })
-        )
-    );
+    assert_eq!((status, empty), (200, json!({})));
 
     let (status, summary) = api.call("POST", "/mail/m1/summary", None).await;
     assert_eq!((status, summary), (200, json!({ "summary": "Mail summary." })));
@@ -1933,10 +1928,7 @@ async fn the_mails_with_a_saved_draft_are_listed_a_page_at_a_time() {
     assert_eq!((second["messages"][0]["id"].clone(), second["next"].clone()), (json!("m1"), Value::Null));
 
     let (status, off) = self::api().call("GET", "/mail/drafts", None).await;
-    assert_eq!(
-        (status, off),
-        (200, json!({ "configured": false, "messages": [], "next": null, "capped": false }))
-    );
+    assert_eq!((status, off), (200, json!({ "configured": false, "messages": [], "capped": false })));
 }
 
 #[tokio::test]
@@ -1971,8 +1963,8 @@ async fn the_mail_inbox_run_is_run_read_as_a_report_and_closed_row_by_row() {
         json!({
             "mailId": "m2", "runId": 1, "from": "Anna <anna@example.com>", "subject": "Viewing",
             "date": "Tue, 22 Sep 2026 09:00:00 +0200", "found": true, "state": "PROPOSED",
-            "proposals": [{ "act": "KEEP", "reason": "ok", "title": null, "due": null, "link": null, "draft": null, "note": null, "text": null }], "applied": [],
-            "spam": false, "failure": null, "closed": null, "informNote": null
+            "proposals": [{ "act": "KEEP", "reason": "ok" }], "applied": [],
+            "spam": false
         })
     );
     let (status, again) = api.call("GET", "/mail/runs/latest", None).await;
@@ -2063,6 +2055,46 @@ async fn apply_makes_the_tasks_of_a_row_and_undo_removes_them() {
     api.call("PUT", &format!("/projects/{project_id}/archived"), Some(json!({ "archived": true }))).await;
     let (status, refused) = api.call("POST", "/mail/runs/mails/m1/undo", None).await;
     assert_eq!((status, refused["code"].clone()), (409, json!("mail-run-undo-archived")));
+    let (_, latest) = api.call("GET", "/mail/runs/latest", None).await;
+    assert_eq!(latest["rows"][0]["applied"], json!(["TASK"]));
+}
+
+#[tokio::test]
+async fn undo_of_a_row_with_a_linked_task_answers_409_and_the_row_stays_applied() {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    let fakes = Fakes::new().with_gmail_mails(1).with_task_extension();
+    let connected = ExtensionSettings {
+        connected_at: Some("2026-09-24T08:00:00Z".parse().unwrap()),
+        consent: Some(Consent { id: ApprovalId::mint(), version: CONSENT_VERSION }),
+        kept: Kept::All,
+        interval_minutes: 5,
+    };
+    fakes.store.save_extension_settings("acme", &connected).unwrap();
+    let api = api_with(fakes.clone(), settings);
+    let (_, mut report) = api.call("POST", "/mail/runs", None).await;
+    while report["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        report = api.call("GET", "/mail/runs/latest", None).await.1;
+    }
+    let apply = json!({ "tasks": [{ "act": "TASK", "title": "Pay", "due": null }] });
+    api.call("POST", "/mail/runs/mails/m1/apply", Some(apply)).await;
+    let (_, tasks) = api.call("GET", "/tasks", None).await;
+    let remote = RemoteTask {
+        id: "r1".into(),
+        project_id: "p1".into(),
+        parent: None,
+        title: "Pay".into(),
+        description: String::new(),
+        done: false,
+        due: None,
+        repeats: None,
+    };
+    fakes.store.link_created("acme", tasks[0]["taskId"].as_str().unwrap(), &remote).unwrap();
+
+    let (status, refused) = api.call("POST", "/mail/runs/mails/m1/undo", None).await;
+
+    assert_eq!((status, refused["code"].clone()), (409, json!("mail-run-undo-linked")));
     let (_, latest) = api.call("GET", "/mail/runs/latest", None).await;
     assert_eq!(latest["rows"][0]["applied"], json!(["TASK"]));
 }
@@ -2172,7 +2204,6 @@ async fn archive_asks_then_always_is_kept_for_the_button_and_the_second_archive_
             "tool": "archive_message",
             "arguments": "{\"message_id\":\"m1\"}",
             "offered": ["ONCE", "ALWAYS", "DENY"],
-            "alwaysWithheld": null
         })
     );
     assert_eq!(api.call("GET", "/disclosures", None).await.1, json!([]));
@@ -2316,13 +2347,7 @@ async fn the_proposal_route_asks_once_and_the_stored_proposal_comes_with_the_ass
 
     let (status, proposal) = api.call("POST", "/mail/m1/proposal", None).await;
 
-    assert_eq!(
-        (status, proposal.clone()),
-        (
-            200,
-            json!({ "act": "KEEP", "reason": "ok", "title": null, "due": null, "link": null, "draft": null, "note": null, "text": null })
-        )
-    );
+    assert_eq!((status, proposal.clone()), (200, json!({ "act": "KEEP", "reason": "ok" })));
     assert_eq!(api.call("GET", "/mail/m1/assist", None).await.1["proposal"], proposal);
     let (status, problem) = api_on(Fakes::new()).call("POST", "/mail/m1/proposal", None).await;
     assert_eq!((status, problem["code"].clone()), (404, json!("mail-not-found")));
@@ -2351,7 +2376,7 @@ async fn discuss_opens_a_session_with_the_mail_and_removing_the_mail_keeps_the_s
     assert_eq!(session["messages"][0]["role"], "ASSISTANT");
     let id = session["sessionId"].as_str().unwrap();
     let (status, removed) = api.call("DELETE", &format!("/sessions/{id}/mail"), None).await;
-    assert_eq!((status, removed["mail"].clone()), (200, json!({ "mailId": null })));
+    assert_eq!((status, removed["mail"].clone()), (200, json!({})));
     let (_, plain) = api.call("POST", "/sessions", Some(json!({ "onboarding": false }))).await;
     assert_eq!(plain["mail"], Value::Null);
     let plain_id = plain["sessionId"].as_str().unwrap();
@@ -2409,10 +2434,7 @@ mod approvals {
         assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
         let (status, decision) = api.call("POST", &path, Some(json!({ "choice": "ALWAYS" }))).await;
         assert_eq!(status, 200);
-        assert_eq!(
-            decision,
-            json!({ "approvalId": approval, "status": "ALLOWED", "choice": "ALWAYS", "reason": null })
-        );
+        assert_eq!(decision, json!({ "approvalId": approval, "status": "ALLOWED", "choice": "ALWAYS" }));
         api.services.replies.idle(&SessionId(id.clone())).await;
 
         let (status, again) =
@@ -2484,7 +2506,7 @@ mod approvals {
         assert_eq!(frame["answers"].as_array().unwrap().len(), 1);
         assert_eq!(
             frame.as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(),
-            ["answers", "approval", "failure", "kind", "sessionId", "shortfall", "stats", "text"]
+            ["answers", "approval", "kind", "sessionId", "stats", "text"]
         );
         assert_eq!((&frame["failure"], &frame["shortfall"]), (&Value::Null, &Value::Null));
         assert_eq!(
@@ -2493,7 +2515,6 @@ mod approvals {
                 "approvalId",
                 "arguments",
                 "connector",
-                "diff",
                 "group",
                 "kind",
                 "offered",
@@ -2882,10 +2903,7 @@ async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
 
     let (status, none) = api.call("GET", "/vault", None).await;
     assert_eq!(status, 200);
-    assert_eq!(
-        none,
-        json!({ "path": null, "writableFolder": "Assistant", "source": "NONE", "available": false })
-    );
+    assert_eq!(none, json!({ "writableFolder": "Assistant", "source": "NONE", "available": false }));
 
     let (status, saved) = api
         .call("PUT", "/vault", Some(json!({ "path": "/home/me/vault", "writableFolder": "Claude/" })))
@@ -2906,10 +2924,7 @@ async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
 
     let (status, off) = api.call("PUT", "/vault", Some(json!({ "path": "" }))).await;
     assert_eq!(status, 200);
-    assert_eq!(
-        off,
-        json!({ "path": null, "writableFolder": "Assistant", "source": "SAVED", "available": false })
-    );
+    assert_eq!(off, json!({ "writableFolder": "Assistant", "source": "SAVED", "available": false }));
 
     let (status, forgotten) = api.call("DELETE", "/vault", None).await;
     assert_eq!(status, 200);
@@ -2927,10 +2942,7 @@ async fn a_round_run_from_the_client_writes_the_latest_developments_that_the_sta
     let api = api_on(fakes);
     api.call("PUT", "/vault", Some(json!({ "path": "/home/me/vault" }))).await;
     let (_, before) = api.call("GET", "/rounds", None).await;
-    assert_eq!(
-        before,
-        json!({ "enabled": false, "last": null, "nextDueAt": null, "quiet": false, "brief": null })
-    );
+    assert_eq!(before, json!({ "enabled": false, "quiet": false }));
 
     let (status, run) = api.call("POST", "/rounds/run", None).await;
 
@@ -3382,12 +3394,11 @@ mod request_bodies {
     }
 
     #[tokio::test]
-    async fn an_id_that_is_not_a_uuid_is_404_whatever_the_body_and_an_unknown_uuid_has_its_body_read_first() {
+    async fn an_answer_to_an_approval_has_its_body_read_before_its_id_is_looked_up() {
         let api = api_on(Fakes::new().with_connector(StubConnector::new()));
         let unknown = format!("/approvals/{}/answer", MessageId::mint());
 
-        let (status, _) =
-            api.call("POST", "/approvals/nope/answer", Some(json!({ "choice": "NEVER" }))).await;
+        let (status, _) = api.call("POST", "/approvals/nope/answer", Some(json!({ "choice": "ONCE" }))).await;
         assert_eq!(status, 404);
         let (status, problem) = api.call("POST", &unknown, Some(json!({ "choice": "NEVER" }))).await;
         assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "choice" })));
@@ -3398,9 +3409,7 @@ mod request_bodies {
             api.call("POST", &unknown, Some(json!({ "choice": "ONCE", "extra": 1 }))).await;
         assert_eq!((status, problem["code"].as_str()), (404, Some("approval-not-found")));
         let (status, _) = api.call("POST", "/approvals/nope/answer", Some(json!({}))).await;
-        assert_eq!(status, 404);
-        let (status, _) = post_text(&api, "/approvals/nope/answer", "not json").await;
-        assert_eq!(status, 404);
+        assert_eq!(status, 400);
         let (status, problem) = post_text(&api, &unknown, "not json").await;
         assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
     }
@@ -3422,6 +3431,7 @@ mod request_bodies {
 /// What the types Wirespec 0.24.0 generates for Rust make of this backend's wire (PER-178).
 /// Each test pins today's answer; one that flips means the emitter changed.
 mod wirespec_wire {
+    use pa_contract::model::assistant_role::AssistantRole;
     use pa_contract::model::context_settings::ContextSettings;
     use pa_contract::model::harness_settings::HarnessSettings;
     use pa_contract::model::harness_view::HarnessView;
@@ -3430,12 +3440,12 @@ mod wirespec_wire {
     use pa_contract::model::message_id::MessageId as WireMessageId;
     use pa_contract::model::model_health::ModelHealth;
     use pa_contract::model::model_list::ModelList;
-    use pa_contract::model::role::Role;
     use pa_contract::model::send_messages::SendMessages;
     use pa_contract::model::send_messages_receipt::SendMessagesReceipt;
     use pa_contract::model::session::Session;
     use pa_contract::model::session_summary::SessionSummary;
     use pa_contract::model::user_message_input::UserMessageInput;
+    use pa_contract::model::user_role::UserRole;
 
     use super::*;
 
@@ -3464,9 +3474,9 @@ mod wirespec_wire {
 
         let read = serde_json::from_value::<Session>(session.clone()).unwrap();
 
-        assert!(matches!(&read.messages[0], Message::UserMessage(m) if m.role == Role::USER), "{read:?}");
+        assert!(matches!(&read.messages[0], Message::UserMessage(m) if m.role == UserRole::USER), "{read:?}");
         let Message::AssistantMessage(reply) = &read.messages[1] else { panic!("{read:?}") };
-        assert_eq!(reply.role, Role::ASSISTANT);
+        assert_eq!(reply.role, AssistantRole::ASSISTANT);
         assert_eq!(reply.answers[0].value, session["messages"][0]["messageId"].as_str().unwrap());
         let (_, list) = api.call("GET", "/sessions", None).await;
         assert_eq!(serde_json::from_value::<Vec<SessionSummary>>(list).unwrap()[0].session_id.value, id);

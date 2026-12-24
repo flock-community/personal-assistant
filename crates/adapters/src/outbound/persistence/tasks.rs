@@ -1,6 +1,5 @@
 use chrono::NaiveDate;
-use pa_application::port::inbound::TaskAssignment;
-use pa_application::port::outbound::{StoreError, TaskStore};
+use pa_application::port::outbound::{StoreError, TaskAssignment, TaskStore};
 use pa_domain::model::{ProjectId, SubtaskId, TaskId};
 use pa_domain::tasks::{Link, Notice, Project, Replaced, Subtask, Task, moved};
 use rusqlite::types::Type;

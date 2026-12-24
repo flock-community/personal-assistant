@@ -17,6 +17,7 @@ import {
   type FeatureQuestion,
   type FeatureView,
 } from "../capture/port";
+import type { Outcome } from "./outcome";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Icon } from "./Icon";
 import { LoadingRows } from "./LoadingRows";
@@ -45,13 +46,9 @@ import {
   type Draft,
 } from "./features";
 
-export type FeatureOutcome =
-  | { ok: true; value: FeatureView }
-  | { ok: false; problem: string; code?: string; question?: FeatureQuestion };
+export type FeatureOutcome = Outcome<FeatureView> & { question?: FeatureQuestion };
 
-export type FeatureListOutcome =
-  | { ok: true; value: FeatureView[] }
-  | { ok: false; problem: string };
+export type FeatureListOutcome = Outcome<FeatureView[]>;
 
 /** What the Features page asks of the backend (ADR 0069). The model has none of these controls. */
 export interface FeatureActions {
@@ -1128,7 +1125,7 @@ export function FieldRow({
 
   const group = field.kind === "CHOICE" || field.kind === "MULTI";
   const label =
-    group || field.kind === "PROSE" ? (
+    group || field.kind === "PROSE" || field.kind === "LINK" ? (
       <span className="text-ink">{field.label}</span>
     ) : (
       <label htmlFor={id} className="text-ink">
@@ -1207,6 +1204,20 @@ export function FieldRow({
         <p className="m-0 text-sm leading-relaxed break-words whitespace-pre-line">
           {field.value}
         </p>
+      );
+      break;
+    case "LINK":
+      control = (
+        <a
+          id={id}
+          href={field.value}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-describedby={described}
+          className="hud-button hud-button-primary"
+        >
+          {field.label}
+        </a>
       );
       break;
     case "FIXED":

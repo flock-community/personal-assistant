@@ -1,16 +1,49 @@
-//! The HTTP contract of `contract/session.ws`, through the types Wirespec generates in `pa-contract`.
+//! The HTTP contract of `contract/session.ws`, through the endpoints and types Wirespec generates in `pa-contract`.
 
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
-use reqwest::{Client, Response, Url};
+use reqwest::{Method, Url};
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio_tungstenite::tungstenite::handshake::client::Response as HandshakeResponse;
+
+use pa_contract::client::Client;
+use pa_contract::endpoint::{
+    cancel_reply::{self, CancelReply::Call as _},
+    close_session::{self, CloseSession::Call as _},
+    discuss_mail::{self, DiscussMail::Call as _},
+    get_assistant::{self, GetAssistant::Call as _},
+    get_audit::{self, GetAudit::Call as _},
+    get_calendar::{self, GetCalendar::Call as _},
+    get_mail::{self, GetMail::Call as _},
+    get_mail_assist::{self, GetMailAssist::Call as _},
+    get_model_health::{self, GetModelHealth::Call as _},
+    get_notebook::{self, GetNotebook::Call as _},
+    get_session::{self, GetSession::Call as _},
+    list_mail::{self, ListMail::Call as _},
+    list_mail_labels::{self, ListMailLabels::Call as _},
+    list_models::{self, ListModels::Call as _},
+    list_sessions::{self, ListSessions::Call as _},
+    open_reply_stream::{self, OpenReplyStream},
+    open_session::{self, OpenSession::Call as _},
+    post_messages::{self, PostMessages::Call as _},
+    rename_assistant::{self, RenameAssistant::Call as _},
+    retry_reply::{self, RetryReply::Call as _},
+    switch_model::{self, SwitchModel::Call as _},
+};
+use pa_contract::model::model_choice::ModelChoice;
+use pa_contract::model::open_session_request::OpenSessionRequest;
+use pa_contract::model::retry_request::RetryRequest;
+use pa_contract::wirespec::{RawRequest, RawResponse, Transportation, WirespecError};
+use pa_contract::{JSON, Wire};
 
 use pa_contract::model::approval_request::ApprovalRequest;
 use pa_contract::model::assistant_name::AssistantName;
-pub use pa_contract::model::audit_export::AuditExport;
+#[cfg(test)]
+pub use pa_contract::model::assistant_role::AssistantRole;
 pub use pa_contract::model::audit_page::AuditPage;
 pub use pa_contract::model::calendar::Calendar;
 pub use pa_contract::model::calendar_event::CalendarEvent;
@@ -27,13 +60,10 @@ pub use pa_contract::model::memory_shortfall::MemoryShortfall;
 pub use pa_contract::model::message::Message;
 pub use pa_contract::model::model_health::ModelHealth;
 pub use pa_contract::model::model_list::ModelList;
-use pa_contract::model::notebook::Notebook;
 use pa_contract::model::problem::Problem;
 pub use pa_contract::model::reply_event::ReplyEvent;
 pub use pa_contract::model::reply_event_kind::ReplyEventKind;
 pub use pa_contract::model::reply_stats::ReplyStats;
-#[cfg(test)]
-pub use pa_contract::model::role::Role as Sender;
 pub use pa_contract::model::send_messages::SendMessages;
 pub use pa_contract::model::send_messages_receipt::SendMessagesReceipt as Receipt;
 pub use pa_contract::model::session::Session;
@@ -42,10 +72,12 @@ pub use pa_contract::model::session_summary::SessionSummary;
 pub use pa_contract::model::user_message::UserMessage;
 pub use pa_contract::model::user_message_input::UserMessageInput;
 #[cfg(test)]
+pub use pa_contract::model::user_role::UserRole;
+#[cfg(test)]
 pub use pa_contract::model::{
-    assistant_message::AssistantMessage, instant::Instant, message_id::MessageId,
-    recalled_fact::RecalledFact, session_id::SessionId,
+    assistant_message::AssistantMessage, instant::Instant, recalled_fact::RecalledFact,
 };
+pub use pa_contract::model::{message_id::MessageId, session_id::SessionId};
 
 /// What the Session list shows of a Session, whole or as `ListSessions` sums it up.
 pub trait Heading {
@@ -111,9 +143,12 @@ pub fn clock_of(at: &str) -> String {
         .unwrap_or_else(|_| at.to_string())
 }
 
-/// The socket a Session's replies stream on: the backend's URL with `ws` for `http`.
+/// The socket a Session's replies stream on: OpenReplyStream's path under the backend's URL, with `ws` for `http`.
 pub fn stream_url(base: &str, session_id: &str) -> Option<Url> {
-    let mut url = endpoint(base, &["sessions", session_id, "stream"])?;
+    let request = open_reply_stream::Request::new(SessionId { value: session_id.to_string() });
+    let path = OpenReplyStream::to_raw_request(&Wire, request).path;
+    let mut url = Url::parse(base).ok()?;
+    url.set_path(&format!("{}/{}", url.path().trim_end_matches('/'), path.join("/")));
     let scheme = match url.scheme() {
         "http" => "ws",
         "https" => "wss",
@@ -123,172 +158,261 @@ pub fn stream_url(base: &str, session_id: &str) -> Option<Url> {
     Some(url)
 }
 
-fn endpoint(base: &str, segments: &[&str]) -> Option<Url> {
-    let mut url = Url::parse(base).ok()?;
-    url.path_segments_mut().ok()?.pop_if_empty().extend(segments);
-    Some(url)
+/// The backend refused the handshake as OpenReplyStream says it does when the Session is gone, so reconnecting is
+/// pointless.
+pub fn stream_refused(response: &HandshakeResponse) -> bool {
+    let raw = RawResponse {
+        status_code: response.status().as_u16().into(),
+        headers: HashMap::new(),
+        body: response.body().clone(),
+    };
+    matches!(OpenReplyStream::from_raw_response(&Wire, raw), Ok(open_reply_stream::Response::Response404(_)))
 }
 
+/// The backend, through the client Wirespec generates for its contract.
 #[derive(Clone)]
 pub struct Backend {
-    http: Client,
-    base: String,
+    api: Arc<Client<Wire, Http>>,
 }
 
 impl Backend {
     pub fn new(base: &str) -> Self {
-        let http = Client::builder().connect_timeout(Duration::from_secs(2)).build().unwrap_or_default();
-        Self { http, base: base.to_string() }
+        let client =
+            reqwest::Client::builder().connect_timeout(Duration::from_secs(2)).build().unwrap_or_default();
+        let transportation = Http { client, base: base.to_string() };
+        Self { api: Arc::new(Client { serialization: Wire, transportation }) }
     }
 
     pub async fn open_session(&self, onboarding: bool) -> Result<Session, String> {
-        let body = serde_json::json!({ "onboarding": onboarding });
-        self.call(self.http.post(self.url(&["sessions"])?).json(&body)).await
+        match self.api.open_session(OpenSessionRequest { onboarding }).await.map_err(failure)? {
+            open_session::Response::Response200(ok) => Ok(ok.body),
+            open_session::Response::Response400(refused) => Err(refusal(refused.body)),
+        }
     }
 
     pub async fn sessions(&self) -> Result<Vec<SessionSummary>, String> {
-        self.call(self.http.get(self.url(&["sessions"])?)).await
+        match self.api.list_sessions().await.map_err(failure)? {
+            list_sessions::Response::Response200(ok) => Ok(ok.body),
+        }
     }
 
     pub async fn session(&self, id: &str) -> Result<Session, String> {
-        self.call(self.http.get(self.url(&["sessions", id])?)).await
+        match self.api.get_session(SessionId { value: id.into() }).await.map_err(failure)? {
+            get_session::Response::Response200(ok) => Ok(ok.body),
+            get_session::Response::Response404(refused) => Err(refusal(refused.body)),
+        }
     }
 
     pub async fn close_session(&self, id: &str) -> Result<Session, String> {
-        self.call(self.http.post(self.url(&["sessions", id, "close"])?)).await
+        match self.api.close_session(SessionId { value: id.into() }).await.map_err(failure)? {
+            close_session::Response::Response200(ok) => Ok(ok.body),
+            close_session::Response::Response404(refused) => Err(refusal(refused.body)),
+        }
     }
 
     pub async fn send(&self, batch: &SendMessages) -> Result<Receipt, String> {
-        self.call(self.http.post(self.url(&["messages"])?).json(batch)).await
+        match self.api.post_messages(batch.clone()).await.map_err(failure)? {
+            post_messages::Response::Response200(ok) => Ok(ok.body),
+            post_messages::Response::Response400(refused) => Err(refusal(refused.body)),
+        }
     }
 
     pub async fn notebook(&self) -> Result<String, String> {
-        let notebook = self.call::<Notebook>(self.http.get(self.url(&["notebook"])?)).await?;
+        let notebook = match self.api.get_notebook().await.map_err(failure)? {
+            get_notebook::Response::Response200(ok) => ok.body,
+        };
         Ok(notebook.pages.iter().fold(notebook.markdown, |text, page| format!("{text}\n{}\n", page.markdown)))
     }
 
     pub async fn audit(&self) -> Result<Vec<AuditPage>, String> {
-        self.call::<AuditExport>(self.http.get(self.url(&["audit"])?)).await.map(|a| a.pages)
+        match self.api.get_audit().await.map_err(failure)? {
+            get_audit::Response::Response200(ok) => Ok(ok.body.pages),
+        }
     }
 
     pub async fn assistant_name(&self) -> Result<String, String> {
-        let named: AssistantName = self.call(self.http.get(self.url(&["assistant"])?)).await?;
-        Ok(named.name)
+        match self.api.get_assistant().await.map_err(failure)? {
+            get_assistant::Response::Response200(ok) => Ok(ok.body.name),
+        }
     }
 
     pub async fn rename_assistant(&self, name: &str) -> Result<String, String> {
-        let body = serde_json::json!({ "name": name });
-        let named: AssistantName =
-            self.call(self.http.put(self.url(&["assistant", "name"])?).json(&body)).await?;
-        Ok(named.name)
+        match self.api.rename_assistant(AssistantName { name: name.into() }).await.map_err(failure)? {
+            rename_assistant::Response::Response200(ok) => Ok(ok.body.name),
+            rename_assistant::Response::Response400(refused) => Err(refusal(refused.body)),
+        }
     }
 
     pub async fn models(&self) -> Result<ModelList, String> {
-        self.call(self.http.get(self.url(&["models"])?)).await
+        match self.api.list_models().await.map_err(failure)? {
+            list_models::Response::Response200(ok) => Ok(ok.body),
+            list_models::Response::Response503(refused) => Err(refusal(refused.body)),
+        }
     }
 
     pub async fn switch_model(&self, name: &str) -> Result<ModelList, String> {
-        let body = serde_json::json!({ "name": name });
-        self.call(self.http.put(self.url(&["models", "current"])?).json(&body)).await
+        match self.api.switch_model(ModelChoice { name: name.into() }).await.map_err(failure)? {
+            switch_model::Response::Response200(ok) => Ok(ok.body),
+            switch_model::Response::Response400(refused) => Err(refusal(refused.body)),
+            switch_model::Response::Response409(refused) => Err(refusal(refused.body)),
+            switch_model::Response::Response503(refused) => Err(refusal(refused.body)),
+        }
     }
 
     pub async fn model_health(&self) -> Result<ModelHealth, String> {
-        self.call(self.http.get(self.url(&["models", "health"])?)).await
+        match self.api.get_model_health().await.map_err(failure)? {
+            get_model_health::Response::Response200(ok) => Ok(ok.body),
+        }
     }
 
     /// Asks for a failed reply again (ADR 0052). None when nothing was left to answer (409 nothing-to-retry).
     pub async fn retry_reply(&self, session_id: &str, answers: &[String]) -> Result<Option<Receipt>, String> {
-        let body = serde_json::json!({ "answers": answers });
-        match self.call(self.http.post(self.url(&["sessions", session_id, "retry"])?).json(&body)).await {
-            Ok(receipt) => Ok(Some(receipt)),
-            Err(e) if e.starts_with("nothing-to-retry") => Ok(None),
-            Err(e) => Err(e),
+        let answers = answers.iter().map(|id| MessageId { value: id.clone() }).collect();
+        match self
+            .api
+            .retry_reply(SessionId { value: session_id.into() }, RetryRequest { answers })
+            .await
+            .map_err(failure)?
+        {
+            retry_reply::Response::Response200(ok) => Ok(Some(ok.body)),
+            retry_reply::Response::Response409(refused) if refused.body.code == "nothing-to-retry" => {
+                Ok(None)
+            }
+            retry_reply::Response::Response400(refused) => Err(refusal(refused.body)),
+            retry_reply::Response::Response404(refused) => Err(refusal(refused.body)),
+            retry_reply::Response::Response409(refused) => Err(refusal(refused.body)),
         }
     }
 
     /// Stops the reply being written in the Session; nothing running is fine.
     pub async fn cancel_reply(&self, session_id: &str) -> Result<(), String> {
-        self.answer(self.http.post(self.url(&["sessions", session_id, "cancel"])?)).await.map(|_| ())
+        match self.api.cancel_reply(SessionId { value: session_id.into() }).await.map_err(failure)? {
+            cancel_reply::Response::Response204(_) => Ok(()),
+        }
     }
 
     pub async fn calendar(&self) -> Result<Calendar, String> {
-        self.call(self.http.get(self.url(&["calendar"])?)).await
+        match self.api.get_calendar(None, None).await.map_err(failure)? {
+            get_calendar::Response::Response200(ok) => Ok(ok.body),
+            get_calendar::Response::Response400(refused) => Err(refusal(refused.body)),
+        }
     }
 
     /// A page of the mail matching a Gmail `query`; the inbox when it is blank. `after` is the `next` of the page before.
     pub async fn mail(&self, query: &str, after: Option<&str>) -> Result<MailListing, String> {
-        let mut url = self.url(&["mail"])?;
-        {
-            let mut pairs = url.query_pairs_mut();
-            if !query.trim().is_empty() {
-                pairs.append_pair("q", query.trim());
-            }
-            if let Some(after) = after {
-                pairs.append_pair("after", after);
-            }
+        let query = Some(query.trim()).filter(|query| !query.is_empty()).map(str::to_string);
+        match self.api.list_mail(query, after.map(str::to_string)).await.map_err(failure)? {
+            list_mail::Response::Response200(ok) => Ok(ok.body),
+            list_mail::Response::Response424(refused) => Err(refusal(refused.body)),
         }
-        self.call(self.http.get(url)).await
     }
 
     #[allow(dead_code)]
     pub async fn mail_labels(&self) -> Result<MailLabels, String> {
-        self.call(self.http.get(self.url(&["mail", "labels"])?)).await
+        match self.api.list_mail_labels().await.map_err(failure)? {
+            list_mail_labels::Response::Response200(ok) => Ok(ok.body),
+            list_mail_labels::Response::Response424(refused) => Err(refusal(refused.body)),
+        }
     }
 
     pub async fn mail_message(&self, id: &str) -> Result<MailMessage, String> {
-        self.call(self.http.get(self.url(&["mail", id])?)).await
+        match self.api.get_mail(id.into()).await.map_err(failure)? {
+            get_mail::Response::Response200(ok) => Ok(ok.body),
+            get_mail::Response::Response404(refused) => Err(refusal(refused.body)),
+            get_mail::Response::Response424(refused) => Err(refusal(refused.body)),
+        }
     }
 
     /// What is stored for the mail; no model call.
     pub async fn mail_assist(&self, id: &str) -> Result<MailAssist, String> {
-        self.call(self.http.get(self.url(&["mail", id, "assist"])?)).await
+        match self.api.get_mail_assist(id.into()).await.map_err(failure)? {
+            get_mail_assist::Response::Response200(ok) => Ok(ok.body),
+        }
     }
 
     /// Opens a new Session with the mail attached (ADR 0058).
     pub async fn discuss_mail(&self, id: &str) -> Result<Session, String> {
-        self.call(self.http.post(self.url(&["mail", id, "discuss"])?)).await
-    }
-
-    fn url(&self, segments: &[&str]) -> Result<Url, String> {
-        endpoint(&self.base, segments).ok_or_else(|| format!("not a backend URL: {}", self.base))
-    }
-
-    async fn call<T: DeserializeOwned>(&self, request: reqwest::RequestBuilder) -> Result<T, String> {
-        let body = self.answer(request).await?;
-        serde_json::from_str(&body).map_err(|e| format!("unexpected answer from the backend: {e}"))
-    }
-
-    async fn answer(&self, request: reqwest::RequestBuilder) -> Result<String, String> {
-        let response =
-            request.send().await.map_err(|_| format!("the backend at {} does not answer", self.base))?;
-        success(response).await
+        match self.api.discuss_mail(id.into()).await.map_err(failure)? {
+            discuss_mail::Response::Response200(ok) => Ok(ok.body),
+            discuss_mail::Response::Response404(refused) => Err(refusal(refused.body)),
+            discuss_mail::Response::Response424(refused) => Err(refusal(refused.body)),
+        }
     }
 }
 
-/// A 5xx says the request failed, not what the backend thinks of it: a proxy in front of a sleeping laptop answers 502.
-async fn success(response: Response) -> Result<String, String> {
-    let status = response.status();
-    let body = response.text().await.map_err(|e| e.to_string())?;
-    if status.is_server_error() {
-        return Err(format!("the backend failed the request (HTTP {})", status.as_u16()));
-    }
-    if !status.is_success() {
-        return Err(problem(&body)
-            .unwrap_or_else(|| format!("the backend refused the request (HTTP {})", status.as_u16())));
-    }
-    Ok(body)
+struct Http {
+    client: reqwest::Client,
+    base: String,
 }
 
-fn problem(body: &str) -> Option<String> {
-    let p: Problem = serde_json::from_str(body).ok()?;
-    Some(match p.description {
+impl Transportation for Http {
+    /// The path segments come percent-encoded from the generated code, so they are joined as they are. A body without
+    /// a `Content-Type` of its own is JSON.
+    async fn transport(&self, raw: &RawRequest) -> Result<RawResponse, WirespecError> {
+        let raw = JSON.label_request(raw.clone());
+        let url = format!("{}/{}", self.base.trim_end_matches('/'), raw.path.join("/"));
+        let url = Url::parse_with_params(&url, pairs(&raw.queries))
+            .map_err(|_| failed(format!("not a backend URL: {}", self.base)))?;
+        let method = Method::from_bytes(raw.method.as_bytes()).map_err(failed)?;
+        let request = pairs(&raw.headers)
+            .fold(self.client.request(method, url), |request, (name, value)| request.header(name, value));
+        let request = match raw.body {
+            Some(body) => request.body(body),
+            None => request,
+        };
+        let response = request
+            .send()
+            .await
+            .map_err(|_| failed(format!("the backend at {} does not answer", self.base)))?;
+        let status = response.status().as_u16();
+        let mut headers: HashMap<String, Vec<String>> = HashMap::new();
+        for (name, value) in response.headers() {
+            if let Ok(value) = value.to_str() {
+                headers.entry(name.to_string()).or_default().push(value.to_string());
+            }
+        }
+        let body = response.bytes().await.map_err(failed)?;
+        // A 5xx without a Problem says the request failed, not what the backend thinks of it: a proxy in front of a
+        // sleeping laptop answers 502.
+        if status >= 500 && serde_json::from_slice::<Problem>(&body).is_err() {
+            return Err(failed(format!("the backend failed the request (HTTP {status})")));
+        }
+        Ok(RawResponse { status_code: status.into(), headers, body: Some(body.to_vec()) })
+    }
+}
+
+fn pairs(groups: &HashMap<String, Vec<String>>) -> impl Iterator<Item = (&String, &String)> {
+    groups.iter().flat_map(|(name, values)| values.iter().map(move |value| (name, value)))
+}
+
+fn failed(error: impl ToString) -> WirespecError {
+    WirespecError::Transport(error.to_string())
+}
+
+/// What the user reads when a call brings no Response of its endpoint.
+fn failure(error: WirespecError) -> String {
+    match error {
+        WirespecError::Transport(message) => message,
+        WirespecError::UnexpectedStatus(response) => response
+            .body
+            .and_then(|body| serde_json::from_slice(&body).ok())
+            .map(refusal)
+            .unwrap_or_else(|| format!("the backend refused the request (HTTP {})", response.status_code)),
+        error => format!("unexpected answer from the backend: {error}"),
+    }
+}
+
+fn refusal(p: Problem) -> String {
+    match p.description {
         Some(d) => format!("{}: {d}", p.code),
         None => p.code,
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use tokio_tungstenite::tungstenite::http;
+
     use super::*;
 
     #[test]
@@ -334,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn a_batch_sends_the_absent_group_mode_and_attachments_as_null() {
+    fn a_batch_leaves_out_the_absent_group_mode_and_attachments() {
         let batch = SendMessages {
             session_id: Some(SessionId { value: "s-1".into() }),
             client_group_ref: None,
@@ -347,9 +471,9 @@ mod tests {
             }],
         };
         assert_eq!(
-            serde_json::to_value(&batch).unwrap(),
-            serde_json::json!({"sessionId": "s-1", "clientGroupRef": null, "messages": [
-                {"messageId": "m", "authoredAt": "t", "text": "hi", "mode": null, "attachments": null}
+            Wire::value(&batch),
+            serde_json::json!({"sessionId": "s-1", "messages": [
+                {"messageId": "m", "authoredAt": "t", "text": "hi"}
             ]})
         );
     }
@@ -469,16 +593,28 @@ mod tests {
     }
 
     #[test]
+    fn only_the_refusal_the_contract_declares_stops_the_stream() {
+        let refusal = |status: u16, body: &str| {
+            let response =
+                http::Response::builder().status(status).body(Some(body.as_bytes().to_vec())).unwrap();
+            stream_refused(&response)
+        };
+        assert!(refusal(404, r#"{"code":"session-not-found","description":null}"#));
+        assert!(!refusal(404, "Not Found"));
+        assert!(!refusal(502, ""));
+    }
+
+    #[test]
     fn a_problem_reads_as_code_and_description() {
+        let problem = |code: &str, description: Option<&str>| Problem {
+            code: code.into(),
+            description: description.map(str::to_string),
+        };
         assert_eq!(
-            problem(r#"{"code": "session-closed", "description": "Session s is closed"}"#).as_deref(),
-            Some("session-closed: Session s is closed")
+            refusal(problem("session-closed", Some("Session s is closed"))),
+            "session-closed: Session s is closed"
         );
-        assert_eq!(
-            problem(r#"{"code": "session-not-found", "description": null}"#).as_deref(),
-            Some("session-not-found")
-        );
-        assert_eq!(problem("<html>"), None);
+        assert_eq!(refusal(problem("session-not-found", None)), "session-not-found");
     }
 
     #[test]

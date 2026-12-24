@@ -144,11 +144,13 @@ impl SyncService {
         Ok(self.storage.get(TOKEN_KEY)?.is_some())
     }
 
-    /// Whether there is an Extension to call and a token to call it with. A failed read of the storage counts as no and
-    /// is logged by kind.
+    /// Whether there is an Extension to call and (for one that needs a credential) a token to call it with.
     fn ready(&self) -> bool {
         if self.extension.is_none() {
             return false;
+        }
+        if self.description.no_credential {
+            return true;
         }
         self.token_stored().unwrap_or_else(|error| {
             tracing::warn!(error = kind(&error), "the token could not be looked up");
@@ -1532,7 +1534,7 @@ impl Syncs {
     /// A Sync for an Extension that stored rows name and the build does not register: listed under its id, with no
     /// client, so it can be seen, disconnected and its Projects stopped being kept, and nothing is read or sent.
     fn unregistered(&self, id: &str) -> SyncService {
-        let description = ExtensionDescription { id: id.into(), name: id.into() };
+        let description = ExtensionDescription { id: id.into(), name: id.into(), no_credential: false };
         SyncService::new(&self.ports, &RegisteredExtension { description, client: None })
     }
 
@@ -1657,7 +1659,7 @@ impl SyncService {
         }
         Ok(SyncView {
             extension: self.description.clone(),
-            token_set: self.token_stored()?,
+            token_set: self.description.no_credential || self.token_stored()?,
             settings: self.store.extension_settings(connector)?,
             status,
             projects: self.store.connector_projects(connector)?,
@@ -1671,7 +1673,7 @@ impl SyncService {
         // The token is looked up in the transaction that writes the answer, so a removal cannot come between.
         let connector = self.id();
         let connected = in_transaction(self.transactions.as_ref(), || {
-            if !self.token_stored()? {
+            if !self.description.no_credential && !self.token_stored()? {
                 return Ok(false);
             }
             let mut settings = self.store.extension_settings(connector)?;

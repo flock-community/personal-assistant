@@ -1,7 +1,6 @@
 import { useContext, useId, useState } from "react";
 import type { SessionId } from "../capture/port";
 import { Icon, type IconName } from "./Icon";
-import type { FeatureMenuRow } from "./featureMenu";
 import { formatClock } from "./Transcript";
 import type { SessionListItem } from "./sessions";
 import { ariaKeys, goLabel, keysLabel, ShortcutHints, useDesktop, type GoView } from "./shortcuts";
@@ -64,6 +63,7 @@ function NavRow({
   current,
   keys,
   go,
+  closes,
   onClick,
   className = "",
 }: {
@@ -72,6 +72,8 @@ function NavRow({
   current?: boolean;
   keys?: { key: string; shift?: boolean };
   go?: GoView;
+  /** A click while the view is open closes it. */
+  closes?: boolean;
   onClick: () => void;
   className?: string;
 }) {
@@ -81,7 +83,7 @@ function NavRow({
       type="button"
       aria-current={current ? "page" : undefined}
       aria-keyshortcuts={keys && ariaKeys(keys.key, keys.shift)}
-      onClick={() => !current && onClick()}
+      onClick={() => (closes || !current) && onClick()}
       className={`nav-row ${className}`}
     >
       {icon && <Icon name={icon} />}
@@ -124,7 +126,8 @@ export function SessionsPanel({
   tasksOpen,
   onToggleCalendar,
   calendarOpen,
-  featureRows = [],
+  onToggleScheduled,
+  scheduledOpen = false,
   onToggleNotebook,
   notebookOpen,
   onToggleAudit,
@@ -170,8 +173,9 @@ export function SessionsPanel({
   tasksOpen: boolean;
   onToggleCalendar: () => void;
   calendarOpen: boolean;
-  /** The rows the Features that are on add to the menu (ADR 0084). */
-  featureRows?: (FeatureMenuRow & { current: boolean; onClick: () => void })[];
+  /** Only while the Scheduled tasks Feature is on (ADR 0080): off, the menu has no row for it. */
+  onToggleScheduled?: () => void;
+  scheduledOpen?: boolean;
   onToggleNotebook: () => void;
   notebookOpen: boolean;
   onToggleAudit: () => void;
@@ -323,9 +327,9 @@ export function SessionsPanel({
         <NavRow icon="mail" label="Mail" current={mailOpen} keys={desktop ? { key: "M", shift: true } : undefined} go="mail" onClick={onToggleMail} />
         <NavRow icon="tasks" label="Tasks" current={tasksOpen} keys={desktop ? { key: "T", shift: true } : undefined} go="tasks" onClick={onToggleTasks} />
         <NavRow icon="calendar" label="Calendar" current={calendarOpen} keys={desktop ? { key: "C", shift: true } : undefined} go="calendar" onClick={onToggleCalendar} />
-        {featureRows.map(({ view, label, icon, current, onClick }) => (
-          <NavRow key={view} icon={icon} label={label} current={current} go={view} onClick={onClick} />
-        ))}
+        {onToggleScheduled && (
+          <NavRow icon="alarm" label="Scheduled tasks" current={scheduledOpen} go="scheduled" onClick={onToggleScheduled} />
+        )}
         <NavRow icon="notebook" label="Notebook" current={notebookOpen} keys={desktop ? { key: "N", shift: true } : undefined} go="notebook" onClick={onToggleNotebook} />
         <button type="button" aria-expanded={recordsShown} aria-controls={recordsId} onClick={toggleRecords} className="nav-row">
           <Icon name="records" />
@@ -380,6 +384,7 @@ export function SessionsPanel({
           current={settingsOpen}
           keys={desktop ? { key: "," } : undefined}
           go="settings"
+          closes
           onClick={onToggleSettings}
         />
       </div>

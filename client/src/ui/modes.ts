@@ -265,6 +265,19 @@ export function moveMode(catalog: ModeCatalog, index: number, step: number): Mod
   return { ...catalog, modes };
 }
 
+/**
+ * The catalog with the Mode at `index` in the menu or out of it. The last Mode in the menu stays; a default that leaves
+ * it passes to the first Mode still there.
+ */
+export function switchMode(catalog: ModeCatalog, index: number, on: boolean): ModeCatalog {
+  const id = catalog.modes[index]?.id;
+  const modes = catalog.modes.map((mode, at) => (at === index ? { ...mode, retired: !on } : mode));
+  const first = modes.find((mode) => !mode.retired)?.id;
+  if (!first) return catalog;
+  const keep = (chosen: Mode) => (!on && chosen === id ? first : chosen);
+  return { ...catalog, modes, sessionDefault: keep(catalog.sessionDefault), voiceNoteDefault: keep(catalog.voiceNoteDefault) };
+}
+
 /** What the backend's field name points at, for an inline error: { index, field } or the catalog-level field. */
 export function refusedField(description: string | undefined): { index?: number; field: string } | undefined {
   if (!description) return undefined;

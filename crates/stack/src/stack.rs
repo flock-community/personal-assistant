@@ -92,6 +92,15 @@ pub struct Stack {
     update_available: AtomicBool,
 }
 
+/// Stands on the status view while macOS may ask for the login password, once after each build (ADR 0030).
+const STARTING_BACKEND: &str = if cfg!(target_os = "macos") {
+    "Starting the backend. If macOS asks for your login password, it is to unlock the encrypted database with your \
+     conversations and memory. The password goes to macOS, not to the assistant. Choose Always Allow, or macOS asks \
+     at every start."
+} else {
+    "Starting the backend"
+};
+
 type Job = fn(&Arc<Stack>) -> Result<(), String>;
 
 impl Stack {
@@ -366,7 +375,7 @@ impl Stack {
             self.wait(generation, MODEL_SERVER, Some(MODEL_SERVER), None, loading)?;
         }
 
-        self.step(Phase::Starting, "Starting the backend");
+        self.step(Phase::Starting, STARTING_BACKEND);
         if self.reused(generation, "backend", BACKEND_PORT, backend_up)? {
             self.log.line("desktop", &format!("a backend already answers on :{BACKEND_PORT}; using it"));
         } else {

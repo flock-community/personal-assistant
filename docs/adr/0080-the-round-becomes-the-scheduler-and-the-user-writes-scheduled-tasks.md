@@ -129,6 +129,9 @@ row for it, and its address says it is off and offers to turn it on.
 - A task the user gave no name goes by the start of its prompt, in its Sessions and on the Features page.
 - The Features page does not say "Round": the user sees the built-in task as "Latest developments" and the Feature as
   "Scheduled tasks". The code and these ADRs keep the word.
-- The user cannot keep the Latest developments off and their own tasks on, other than by switching every Round source
-  off. Open this again when a user asks for it.
+- Latest developments has its own switch, `rounds.developments`, on by default, apart from the Feature's switch, which
+  still starts and stops every scheduled run. With it off and "One thing off the list" off, no task is active while the
+  Feature stays on for the user's own tasks. "Run now" still runs it. While a task on new Latest developments is switched on, Rounds run
+  regardless, since only a Round gives it new Latest developments. That task reads the brief itself; with the switch off,
+  no chat reads it, so a brief written from mail stays out of every turn.
 - Open this decision again when a run should use tools, propose an Outward Act, or reach the phone.

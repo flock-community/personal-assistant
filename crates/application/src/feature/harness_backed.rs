@@ -360,7 +360,6 @@ mod tests {
             group: FeatureGroup::Connectors,
             overview: String::new(),
             surfaces: Vec::new(),
-            menu: Vec::new(),
             requires: Vec::new(),
             reach: vec![Reach::new("Reads", "the calendar")],
             crosses: true,

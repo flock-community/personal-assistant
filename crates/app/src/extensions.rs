@@ -9,6 +9,7 @@ use pa_application::port::outbound::{
     BlockedCallLog, ExtensionDescription, ExtensionStorage, ExtensionStore, RegisteredExtension, TOKEN_KEY,
     TaskExtension,
 };
+use pa_extension_things::LiveThingsExtension;
 use pa_extension_todoist::TodoistExtension;
 
 use crate::config::Config;
@@ -31,14 +32,24 @@ pub struct Shipped {
 /// Every shipped task Extension, with its configuration.
 pub fn shipped(config: &Config) -> Vec<Shipped> {
     let todoist = config.connectors.todoist.clone();
-    vec![Shipped {
-        description: pa_extension_todoist::description(),
-        settings: vec![("connectors.todoist.url", todoist.url.clone())],
-        icon: Some(pa_extension_todoist::ICON),
-        connect: Box::new(move |storage, blocked| {
-            Ok(Arc::new(TodoistExtension::new(&todoist.url, storage, blocked)?))
-        }),
-    }]
+    vec![
+        Shipped {
+            description: pa_extension_todoist::description(),
+            settings: vec![("connectors.todoist.url", todoist.url.clone())],
+            icon: Some(pa_extension_todoist::ICON),
+            connect: Box::new(move |storage, blocked| {
+                Ok(Arc::new(TodoistExtension::new(&todoist.url, storage, blocked)?))
+            }),
+        },
+        Shipped {
+            description: pa_extension_things::description(),
+            settings: Vec::new(),
+            icon: Some(pa_extension_things::ICON),
+            connect: Box::new(|storage, _blocked| {
+                Ok(Arc::new(LiveThingsExtension::live(storage)) as Arc<dyn TaskExtension>)
+            }),
+        },
+    ]
 }
 
 /// The token a demo task manager is stored with, so the Features page offers to connect it (ADR 0073).

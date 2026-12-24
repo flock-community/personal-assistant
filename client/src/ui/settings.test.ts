@@ -62,6 +62,7 @@ describe("settings", () => {
 
     expect(essentials).toEqual([
       "inference.enable_thinking",
+      "approvals.auto_mode",
       "place.location",
       "place.zone",
       "attachments.vision",
@@ -137,7 +138,7 @@ describe("settings", () => {
     expect(fetchMock.mock.calls[0]![0]).toBe("/harness");
     expect(fetchMock.mock.calls[0]![1]).toMatchObject({
       method: "PUT",
-      body: JSON.stringify({ calendar: { days: 3 } }),
+      body: new TextEncoder().encode(JSON.stringify({ calendar: { days: 3 } })),
     });
     const refused = httpTransport().saveHarness({ "calendar.days": 99 });
     await expect(refused).rejects.toBeInstanceOf(BackendRejected);

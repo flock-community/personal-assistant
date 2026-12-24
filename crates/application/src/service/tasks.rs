@@ -375,6 +375,11 @@ impl TaskService {
         Self::offers(tool) && tool != LIST_TASKS_TOOL
     }
 
+    /// True for the writes auto mode makes without an Approval (ADR 0086).
+    pub fn creates(tool: &str) -> bool {
+        [CREATE_PROJECT_TOOL, CREATE_TASK_TOOL].contains(&tool)
+    }
+
     /// The Approval a task write asks for in a turn that holds Connector content (ADR 0065): the write may come from
     /// that content rather than the user. `group` is the first request the turn holds already, which this one waits
     /// with (ADR 0070). Err tells the model that the arguments are not a JSON object.

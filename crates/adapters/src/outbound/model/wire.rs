@@ -5,7 +5,7 @@ use std::iter;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use pa_application::port::outbound::ModelError;
-use pa_domain::attachment::AttachmentKind;
+use pa_domain::attachment::{AttachmentKind, image_type};
 use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
 use pa_domain::mail::{MailProposal, ProposedAct, VerdictReply, task_title};
@@ -38,11 +38,13 @@ pub(super) struct DataUrl {
 
 impl Part<'_> {
     pub fn media(kind: AttachmentKind, media_type: &str, bytes: &[u8]) -> Option<Self> {
-        let url = DataUrl { url: format!("data:{media_type};base64,{}", STANDARD.encode(bytes)) };
+        let url =
+            |media_type| DataUrl { url: format!("data:{media_type};base64,{}", STANDARD.encode(bytes)) };
         match kind {
-            AttachmentKind::Image => Some(Part::ImageUrl { image_url: url }),
-            AttachmentKind::Video => Some(Part::VideoUrl { video_url: url }),
-            AttachmentKind::Document | AttachmentKind::File => None,
+            AttachmentKind::Image => Some(Part::ImageUrl { image_url: url(media_type) }),
+            AttachmentKind::Video => Some(Part::VideoUrl { video_url: url(media_type) }),
+            AttachmentKind::Document => Some(Part::ImageUrl { image_url: url(image_type(bytes)?) }),
+            AttachmentKind::File => None,
         }
     }
 }
@@ -353,6 +355,17 @@ pub(super) struct Timings {
     pub prompt_n: Option<usize>,
     pub cache_n: Option<usize>,
     pub prompt_ms: Option<f64>,
+    pub predicted_n: Option<usize>,
+    pub predicted_ms: Option<f64>,
+}
+
+impl Timings {
+    /// llama-server's own decode speed: the tokens it generated over the time it spent generating them.
+    pub fn decode_rate(&self) -> Option<f64> {
+        let tokens = self.predicted_n? as f64;
+        let ms = self.predicted_ms.filter(|ms| *ms > 0.0)?;
+        (tokens > 0.0).then_some(tokens * 1000.0 / ms)
+    }
 }
 
 /// One server-sent event of a streamed completion. The last events carry the usage and, from llama-server, timings.
@@ -374,7 +387,17 @@ pub(super) struct ChunkChoice {
 #[derive(Deserialize)]
 pub(super) struct Delta {
     pub content: Option<String>,
+    pub reasoning_content: Option<String>,
+    pub reasoning: Option<String>,
     pub tool_calls: Option<Vec<ToolCallDelta>>,
+}
+
+impl Delta {
+    /// Whether the model generated anything in this event: text, thinking or a piece of a call.
+    pub fn generated(&self) -> bool {
+        [&self.content, &self.reasoning_content, &self.reasoning].into_iter().flatten().any(|t| !t.is_empty())
+            || self.tool_calls.as_ref().is_some_and(|c| !c.is_empty())
+    }
 }
 
 /// A fragment of a call the model writes: the calls of a reply are told apart by `index`, and the arguments arrive
@@ -663,6 +686,12 @@ mod tests {
 
     fn position(order: &[String], name: &str) -> usize {
         order.iter().position(|p| p == name).unwrap()
+    }
+
+    #[test]
+    fn a_thinking_delta_under_both_the_old_and_the_new_key_reads_as_generated() {
+        let delta: Delta = serde_json::from_str(r#"{"reasoning":"Hm","reasoning_content":"Hm"}"#).unwrap();
+        assert!(delta.generated());
     }
 
     #[test]

@@ -4,6 +4,10 @@ Usage: wire-samples.py <capture.jsonl> <samples.json>
 
 Each captured exchange is matched to its endpoint in contract/session.ws. Per endpoint and status it keeps up to four
 bodies whose shape (the paths of the JSON and the type at each) no kept body already covers, the largest first.
+
+The suite mints random UUIDs, so bodies are compared with their UUIDs, the short ids the audit export makes of them
+(`Session 2026-09-24 6fce`, `User · e3551e9c`) and times masked, and the UUIDs and short ids of the samples are
+numbered in the order they first appear: two runs write the same file.
 """
 
 import json
@@ -11,6 +15,12 @@ import re
 import sys
 
 CAP = 4
+UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+SHORT = re.compile(
+    r'(\b(?:Session|Thread|Relation|Message)\b[^\n"|\]]*? |(?:User|Assistant) (?:·|\\u00b7) )'
+    r'([0-9a-f]{8}|[0-9a-f]{4})(?=\.md|\||\]|"|\\n)'
+)
+TIME = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})')
 
 
 def endpoints(contract):
@@ -45,9 +55,27 @@ def shape(value, path='', out=None):
     return out
 
 
+def masked(body):
+    text = UUID.sub('U', json.dumps(body, sort_keys=True))
+    return TIME.sub('T', SHORT.sub(lambda m: m.group(1) + 'S', text))
+
+
+def numbered(text):
+    ids, shorts = {}, {}
+    text = UUID.sub(lambda m: ids.setdefault(m.group(), f'00000000-0000-4000-8000-{len(ids) + 1:012x}'), text)
+    return SHORT.sub(
+        lambda m: m.group(1) + shorts.setdefault(m.group(2), f'{len(shorts) + 1:0{len(m.group(2))}x}'), text
+    )
+
+
+def order(body):
+    text = masked(body)
+    return -len(text), text, numbered(json.dumps(body, sort_keys=True))
+
+
 def pick(bodies):
     kept, shapes = [], []
-    for body in sorted(bodies, key=lambda b: (-len(json.dumps(b, sort_keys=True)), json.dumps(b, sort_keys=True))):
+    for body in sorted(bodies, key=order):
         covered = frozenset(shape(body))
         if not any(covered <= other for other in shapes):
             shapes.append(covered)
@@ -76,7 +104,7 @@ def main(capture, out):
                 requests.append({'endpoint': name, 'status': status, 'type': endpoint['request'], 'json': body})
 
     with open(out, 'w') as file:
-        json.dump({'responses': responses, 'requests': requests}, file, indent=1, sort_keys=True)
+        file.write(numbered(json.dumps({'responses': responses, 'requests': requests}, indent=1, sort_keys=True)))
         file.write('\n')
     print(f'{len(responses)} responses, {len(requests)} requests')
 

@@ -70,7 +70,7 @@ const fn tokens(key: &'static str, min: f64) -> Spec {
 }
 
 /// In the order of `config.example.toml`.
-pub const SPECS: [Spec; 70] = [
+pub const SPECS: [Spec; 72] = [
     switch("inference.enable_thinking", Applies::Live),
     spec("place.location", Kind::Text, 1.0, 100.0, Applies::Live),
     spec("place.zone", Kind::Zone, 0.0, 0.0, Applies::AtRestart),
@@ -120,6 +120,7 @@ pub const SPECS: [Spec; 70] = [
     spec("mail_inbox_run.hours", Kind::Text, 1.0, 100.0, Applies::Live),
     switch("mail_inbox_run.use_notes", Applies::Live),
     switch("rounds.enabled", Applies::Live),
+    switch("rounds.developments", Applies::Live),
     spec("rounds.interval_minutes", Kind::Count, 15.0, 1_440.0, Applies::Live),
     spec("rounds.idle_minutes", Kind::Count, 0.0, 1_440.0, Applies::Live),
     spec("rounds.quiet_start", Kind::Count, 0.0, 23.0, Applies::Live),
@@ -139,6 +140,7 @@ pub const SPECS: [Spec; 70] = [
     switch("transcription.enabled", Applies::Live),
     spec("transcription.model", Kind::Choice, 0.0, 0.0, Applies::Live),
     spec("transcription.idle_minutes", Kind::Count, 0.0, 1_440.0, Applies::Live),
+    switch("approvals.auto_mode", Applies::Live),
     switch("connectors.gmail.enabled", Applies::AtRestart),
     switch("connectors.web_search.enabled", Applies::AtRestart),
 ];
@@ -239,6 +241,7 @@ impl Harness {
             "mail_inbox_run.hours" => Slot::Hours(&mut s.mail_inbox_run.hours),
             "mail_inbox_run.use_notes" => Slot::Switch(&mut s.mail_inbox_run.use_notes),
             "rounds.enabled" => Slot::Switch(&mut s.rounds.enabled),
+            "rounds.developments" => Slot::Switch(&mut s.rounds.developments),
             "rounds.interval_minutes" => Slot::Small(&mut s.rounds.interval_minutes),
             "rounds.idle_minutes" => Slot::Small(&mut s.rounds.idle_minutes),
             "rounds.quiet_start" => Slot::Small(&mut s.rounds.quiet_start),
@@ -258,6 +261,7 @@ impl Harness {
             "transcription.enabled" => Slot::Switch(&mut s.transcription.enabled),
             "transcription.model" => Slot::SpeechModel(&mut s.transcription.model),
             "transcription.idle_minutes" => Slot::Small(&mut s.transcription.idle_minutes),
+            "approvals.auto_mode" => Slot::Switch(&mut s.approvals.auto_mode),
             "connectors.gmail.enabled" => Slot::Switch(&mut self.connectors.gmail),
             "connectors.web_search.enabled" => Slot::Switch(&mut self.connectors.web_search),
             _ => return None,

@@ -838,7 +838,8 @@ export type FeatureFieldKind =
   | "PATH"
   | "SECRET"
   | "FIXED"
-  | "PROSE";
+  | "PROSE"
+  | "LINK";
 
 export interface FeatureFieldOption {
   value: string;
@@ -893,8 +894,6 @@ export interface FeatureView {
   icon?: string;
   screenshots: { name: string; caption: string }[];
   surfaces: string[];
-  /** Rows it adds to the main menu (ADR 0084). */
-  menu: { view: string; label: string; icon: string }[];
   requires: string[];
   /** The names of the Features it requires that are off: while any is, it does nothing. */
   waitingFor: string[];
@@ -1157,7 +1156,7 @@ export interface Transport {
    * "mail-run-apply-failed".
    */
   applyMailRunRow(id: string, tasks: MailRunTask[]): Promise<MailRunReport>;
-  /** Removes the Tasks Apply made for the mail and resolves to the report. Rejects with "mail-run-undo-failed", or "mail-run-undo-archived" when a Task is in an archived Project. */
+  /** Removes the Tasks Apply made for the mail and resolves to the report. Rejects with "mail-run-undo-failed", "mail-run-undo-archived" when a Task is in an archived Project, or "mail-run-undo-linked" when a Task is also at a Connector and was left. */
   undoMailRunRow(id: string): Promise<MailRunReport>;
   /**
    * Adds `text` to the Vault note `note`, or makes the note (ADR 0081): a button act of the Vault, asked Once. Like
