@@ -332,7 +332,7 @@ elif [[ -e "$PA_DIR" && -n "$(ls -A "$PA_DIR" 2>/dev/null)" ]]; then
 else
   note "Cloning $PA_REPO${PA_REF:+ at $PA_REF}"
   if ! git clone ${PA_REF:+--branch "$PA_REF"} "$PA_REPO" "$PA_DIR"; then
-    warn "Clone failed. The repository is private: sign in first (for example 'gh auth login'), then re-run."
+    warn "Clone failed; git's message above says why. Check your internet connection${PA_REF:+ and that $PA_REF exists}, then re-run."
     exit 1
   fi
   if [[ -z "$PA_REF" && -n "$(git -C "$PA_DIR" tag --list 'v*')" ]]; then

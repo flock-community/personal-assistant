@@ -36,7 +36,7 @@ Say something into your phone on a walk or at your desk. The assistant argues wi
 The setup wizard (macOS on Apple Silicon, or Linux) checks your tools, fetches a model and builds everything. It asks before installing anything.
 
 ```bash
-bash -c "$(gh api repos/flock-community/personal-assistant/contents/install.sh -H 'Accept: application/vnd.github.raw')"
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/flock-community/personal-assistant/main/install.sh)"
 ```
 
 From a checkout:
