@@ -12,7 +12,10 @@ use std::{
 
 use serde::Serialize;
 
-use crate::stack::{CONTROL_PORT, Check, Stack};
+use crate::{
+    release::{Channel, Version},
+    stack::{CONTROL_PORT, Check, Stack},
+};
 
 /// What runs the stack: the desktop app or the headless runner.
 pub trait Host: Send + Sync + 'static {
@@ -33,6 +36,18 @@ struct DesktopState {
     relaunch_pending: bool,
     /// The step running now, while a start, restart or update holds the stack.
     busy: Option<String>,
+    channel: Channel,
+    version: Option<Version>,
+}
+
+fn state(stack: &Stack, host: &dyn Host) -> DesktopState {
+    DesktopState {
+        update_available: stack.update_available(),
+        relaunch_pending: host.relaunch_pending(),
+        busy: stack.busy(),
+        channel: stack.channel(),
+        version: stack.version(),
+    }
 }
 
 #[derive(Serialize)]
@@ -44,6 +59,7 @@ struct CheckReply {
 enum Route {
     State,
     Check,
+    Follow(Channel),
     Update,
     Relaunch,
     Restart,
@@ -74,14 +90,14 @@ fn answer(stack: &Arc<Stack>, host: &dyn Host, mut stream: TcpStream) -> io::Res
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     let (method, path, confirmed) = read_request(&mut BufReader::new(&stream))?;
     let (status, body) = match route(&method, &path, confirmed) {
-        Route::State => {
-            let state = DesktopState {
-                update_available: stack.update_available(),
-                relaunch_pending: host.relaunch_pending(),
-                busy: stack.busy(),
-            };
-            ("200 OK", Some(serde_json::to_string(&state)?))
-        }
+        Route::State => ("200 OK", Some(serde_json::to_string(&state(stack, host))?)),
+        Route::Follow(channel) => match stack.set_channel(channel) {
+            Ok(()) => ("200 OK", Some(serde_json::to_string(&state(stack, host))?)),
+            Err(e) => {
+                stack.note(&format!("could not save the update channel: {e}"));
+                ("500 Internal Server Error", None)
+            }
+        },
         Route::Check => {
             let outcome = stack.check_for_updates();
             ("200 OK", Some(serde_json::to_string(&CheckReply { outcome })?))
@@ -136,12 +152,18 @@ fn read_request(reader: &mut impl BufRead) -> io::Result<(String, String, bool)>
 fn route(method: &str, path: &str, confirmed: bool) -> Route {
     match (method, path) {
         ("GET", "/desktop/state") => Route::State,
-        ("POST", "/desktop/check" | "/desktop/update" | "/desktop/relaunch" | "/desktop/restart")
-            if !confirmed =>
-        {
-            Route::Forbidden
-        }
+        (
+            "POST",
+            "/desktop/check"
+            | "/desktop/channel/stable"
+            | "/desktop/channel/latest"
+            | "/desktop/update"
+            | "/desktop/relaunch"
+            | "/desktop/restart",
+        ) if !confirmed => Route::Forbidden,
         ("POST", "/desktop/check") => Route::Check,
+        ("POST", "/desktop/channel/stable") => Route::Follow(Channel::Stable),
+        ("POST", "/desktop/channel/latest") => Route::Follow(Channel::Latest),
         ("POST", "/desktop/update") => Route::Update,
         ("POST", "/desktop/relaunch") => Route::Relaunch,
         ("POST", "/desktop/restart") => Route::Restart,
@@ -166,7 +188,10 @@ mod tests {
         assert_eq!(route("POST", "/desktop/update", false), Route::Forbidden);
         assert_eq!(route("POST", "/desktop/relaunch", false), Route::Forbidden);
         assert_eq!(route("POST", "/desktop/restart", false), Route::Forbidden);
+        assert_eq!(route("POST", "/desktop/channel/latest", false), Route::Forbidden);
         assert_eq!(route("POST", "/desktop/restart", true), Route::Restart);
+        assert_eq!(route("POST", "/desktop/channel/latest", true), Route::Follow(Channel::Latest));
+        assert_eq!(route("POST", "/desktop/channel/nightly", true), Route::NotFound);
         assert_eq!(route("POST", "/desktop/update", true), Route::Update);
     }
 
@@ -211,7 +236,19 @@ mod tests {
         let state = request(port, "GET /desktop/state HTTP/1.1\r\n\r\n");
         assert!(state.starts_with("HTTP/1.1 200 OK\r\n"), "{state}");
         let body = state.split_once("\r\n\r\n").unwrap().1;
-        assert_eq!(body, r#"{"updateAvailable":false,"relaunchPending":true,"busy":null}"#);
+        assert_eq!(
+            body,
+            r#"{"updateAvailable":false,"relaunchPending":true,"busy":null,"channel":"stable","version":null}"#
+        );
+
+        let refused = request(port, "POST /desktop/channel/latest HTTP/1.1\r\n\r\n");
+        assert!(refused.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{refused}");
+        assert_eq!(Channel::read(&dir), Channel::Stable);
+
+        let chosen = request(port, "POST /desktop/channel/latest HTTP/1.1\r\nx-desktop-control: 1\r\n\r\n");
+        assert!(chosen.starts_with("HTTP/1.1 200 OK\r\n"), "{chosen}");
+        assert!(chosen.contains(r#""channel":"latest""#), "{chosen}");
+        assert_eq!(Channel::read(&dir), Channel::Latest);
 
         let refused = request(port, "POST /desktop/relaunch HTTP/1.1\r\n\r\n");
         assert!(refused.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{refused}");

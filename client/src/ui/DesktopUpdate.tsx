@@ -1,21 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { desktop, desktopPost, readDesktop } from "./desktop";
 
-/** The desktop app's control endpoint (ADR 0035), which `vite preview` proxies at /desktop. */
-export type DesktopState = { updateAvailable: boolean; relaunchPending: boolean; busy: string | null };
 export type CheckOutcome = "available" | "current" | "failed" | "busy";
 type Work = "checking" | "updating" | "restarting";
 
-const CONFIRM = { "x-desktop-control": "1" };
 const IDLE_POLL_MS = 60_000;
 const WORK_POLL_MS = 2_000;
 const OUTCOME_MS = 5_000;
-
-async function readState(): Promise<DesktopState | null> {
-  const response = await fetch("/desktop/state", { cache: "no-store" });
-  // Without the desktop app the path falls through to index.html.
-  if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) return null;
-  return (await response.json()) as DesktopState;
-}
 
 const outcomeText: Record<CheckOutcome, string> = {
   available: "Update available",
@@ -27,7 +18,7 @@ const outcomeText: Record<CheckOutcome, string> = {
 const outcomeTitle: Record<CheckOutcome, string> = {
   available: "Get the newest release, build it and restart",
   current: "Already up to date; check again",
-  failed: "Could not check for a release; the app's log says why. Check again",
+  failed: "Could not check for updates; the app's log says why. Check again",
   busy: "The app is starting or updating; check again when it is done",
 };
 
@@ -36,7 +27,7 @@ const outcomeTitle: Record<CheckOutcome, string> = {
  * when no desktop app answers. The outline runs only while a check, an update or a relaunch is under way.
  */
 export function DesktopUpdate() {
-  const [state, setState] = useState<DesktopState | null>(null);
+  const state = useSyncExternalStore(desktop.subscribe, desktop.state, desktop.state);
   const [work, setWork] = useState<Work | null>(null);
   const [outcome, setOutcome] = useState<CheckOutcome | null>(null);
   // The client restarts with the stack, so an update or relaunch is over once the app answered idle after going away.
@@ -45,13 +36,13 @@ export function DesktopUpdate() {
   const restarting = work === "updating" || work === "restarting";
 
   const poll = useCallback(async () => {
-    const next = await readState().catch(() => null);
+    const next = await readDesktop();
     if (!next) {
       if (restarting) interrupted.current = true;
-      else setState(null);
+      else desktop.set(null);
       return;
     }
-    setState(next);
+    desktop.set(next);
     if (next.busy) interrupted.current = true;
     else if (restarting && interrupted.current) location.reload();
   }, [restarting]);
@@ -69,13 +60,16 @@ export function DesktopUpdate() {
     return () => clearTimeout(timer);
   }, [outcome]);
 
+  const channel = state?.channel;
+  useEffect(() => setOutcome(null), [channel]);
+
   if (!state) return null;
 
   const start = (next: Work, path: string) => {
     interrupted.current = false;
     setOutcome(null);
     setWork(next);
-    fetch(path, { method: "POST", headers: CONFIRM }).then(
+    desktopPost(path).then(
       (response) => {
         if (!response.ok) setWork(null);
       },
@@ -88,34 +82,36 @@ export function DesktopUpdate() {
   const checkNow = () => {
     setOutcome(null);
     setWork("checking");
-    fetch("/desktop/check", { method: "POST", headers: CONFIRM })
+    desktopPost("check")
       .then((response) => (response.ok ? (response.json() as Promise<{ outcome: CheckOutcome }>) : { outcome: "failed" as const }))
       .catch(() => ({ outcome: "failed" as const }))
       .then(({ outcome }) => {
         setOutcome(outcome);
-        if (outcome === "available") setState((previous) => previous && { ...previous, updateAvailable: true });
+        const current = desktop.state();
+        if (outcome === "available" && current) desktop.set({ ...current, updateAvailable: true });
       })
       .finally(() => setWork(null));
   };
 
   const running = work ?? (state.busy ? "updating" : null);
   const available = state.updateAvailable;
+  const availableTitle = channel === "latest" ? "Get the newest changes, build them and restart" : outcomeTitle.available;
   const updateTitle =
     running === "checking"
       ? "Checking for updates"
       : running
         ? (state.busy ?? "Updating")
-        : outcome
-          ? outcomeTitle[outcome]
-          : available
-            ? outcomeTitle.available
+        : available
+          ? availableTitle
+          : outcome
+            ? outcomeTitle[outcome]
             : "Check for updates now";
 
   return (
     <>
       <button
         type="button"
-        onClick={running ? undefined : available ? () => start("updating", "/desktop/update") : checkNow}
+        onClick={running ? undefined : available ? () => start("updating", "update") : checkNow}
         aria-disabled={running !== null}
         aria-busy={running === "checking" || running === "updating"}
         aria-describedby={outcome ? "desktop-update-outcome" : undefined}
@@ -133,7 +129,7 @@ export function DesktopUpdate() {
       </span>
       <button
         type="button"
-        onClick={running ? undefined : () => start("restarting", state.relaunchPending ? "/desktop/relaunch" : "/desktop/restart")}
+        onClick={running ? undefined : () => start("restarting", state.relaunchPending ? "relaunch" : "restart")}
         aria-disabled={running !== null}
         aria-busy={running === "restarting"}
         className="hud-button hud-button-quiet min-w-11 flex-none"

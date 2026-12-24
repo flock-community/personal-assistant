@@ -16,7 +16,10 @@ use std::{
 
 use serde::Serialize;
 
-use crate::login_env::login_env;
+use crate::{
+    login_env::login_env,
+    release::{self, Channel, Version},
+};
 
 pub const BACKEND_PORT: u16 = 18080;
 pub const CLIENT_PORT: u16 = 14173;
@@ -90,6 +93,10 @@ pub struct Stack {
     show: Box<dyn Fn(Screen) + Send + Sync>,
     state: Mutex<State>,
     update_available: AtomicBool,
+    /// Held to read or write the channel together with what it makes available, so the two always agree.
+    channel: Mutex<()>,
+    /// The commit the running stack was started from. A failed update moves the checkout and not this.
+    running: Mutex<Option<String>>,
 }
 
 /// Stands on the status view while macOS may ask for the login password, once after each build (ADR 0030).
@@ -124,6 +131,8 @@ impl Stack {
                 asking_to_quit: false,
             }),
             update_available: AtomicBool::new(false),
+            channel: Mutex::new(()),
+            running: Mutex::new(None),
         }))
     }
 
@@ -185,7 +194,37 @@ impl Stack {
         self.update_available.load(Ordering::Relaxed)
     }
 
-    /// Looks for a new release now and then, so the client can offer Update when there is one.
+    /// Which versions Update moves to.
+    pub fn channel(&self) -> Channel {
+        Channel::read(&self.repo)
+    }
+
+    /// Saves the channel and compares the checkout with it, from what the last check fetched: a choice also works
+    /// offline.
+    pub fn set_channel(&self, channel: Channel) -> io::Result<()> {
+        let _held = self.channel.lock().unwrap();
+        channel.write(&self.repo)?;
+        self.log.line("desktop", &format!("updates follow {channel}"));
+        if let Err(reason) = self.compare_with_channel() {
+            self.log.line("desktop", &format!("could not compare with {channel}: {reason}"));
+        }
+        Ok(())
+    }
+
+    /// The version the running stack was started from. None before the first start, or without git.
+    pub fn version(&self) -> Option<Version> {
+        let commit = self.running.lock().unwrap().clone()?;
+        release::version(&self.repo, self.env(), &commit).ok()
+    }
+
+    /// Stores and returns the version Update would move to. The caller holds the channel.
+    fn compare_with_channel(&self) -> Result<Option<String>, String> {
+        let newer = release::newer(&self.repo, self.env(), self.channel());
+        self.update_available.store(matches!(newer, Ok(Some(_))), Ordering::Relaxed);
+        newer
+    }
+
+    /// Looks for a new version now and then, so the client can offer Update when there is one.
     pub fn watch_for_updates(self: &Arc<Self>) {
         let stack = self.clone();
         thread::spawn(move || {
@@ -196,25 +235,24 @@ impl Stack {
         });
     }
 
-    /// Looks for a new release now, unless a step is running (an update may be moving the checkout).
+    /// Looks for a new version now, unless a step is running (an update may be moving the checkout).
     pub fn check_for_updates(&self) -> Check {
         if self.busy().is_some() {
             return Check::Busy;
         }
         self.log.line("desktop", "checking for updates");
-        match newer_release(&self.repo, self.env()) {
-            Ok(release) => {
-                self.update_available.store(release.is_some(), Ordering::Relaxed);
-                match release {
-                    Some(release) => {
-                        self.log.line("desktop", &format!("{release} is available"));
-                        Check::Available
-                    }
-                    None => {
-                        self.log.line("desktop", "up to date");
-                        Check::Current
-                    }
-                }
+        let newer = release::fetch(&self.repo, self.env()).and_then(|()| {
+            let _held = self.channel.lock().unwrap();
+            self.compare_with_channel()
+        });
+        match newer {
+            Ok(Some(version)) => {
+                self.log.line("desktop", &format!("{version} is available"));
+                Check::Available
+            }
+            Ok(None) => {
+                self.log.line("desktop", "up to date");
+                Check::Current
             }
             Err(reason) => {
                 self.log.line("desktop", &format!("could not check for updates: {reason}"));
@@ -255,9 +293,19 @@ impl Stack {
 
     pub fn update(self: &Arc<Self>) {
         self.exclusive(Phase::Updating, |stack| {
-            stack.step(Phase::Updating, "Getting the newest release and building it");
-            stack.run("update", "make", &["desktop-update"])?;
-            stack.update_available.store(false, Ordering::Relaxed);
+            let channel = stack.channel();
+            stack.step(
+                Phase::Updating,
+                match channel {
+                    Channel::Stable => "Getting the newest release and building it",
+                    Channel::Latest => "Getting the newest changes and building them",
+                },
+            );
+            stack.run("update", "make", &["desktop-update", &format!("UPDATE_CHANNEL={channel}")])?;
+            {
+                let _held = stack.channel.lock().unwrap();
+                let _ = stack.compare_with_channel();
+            }
             stack.step(Phase::Updating, "Restarting with the new build");
             stack.stop();
             stack.bring_up()
@@ -345,6 +393,7 @@ impl Stack {
                 self.repo.display()
             ));
         }
+        *self.running.lock().unwrap() = release::head(&self.repo, self.env()).ok();
         self.step(Phase::Starting, "Building the client if its sources changed");
         self.run("build", "make", &["desktop-client"])?;
 
@@ -680,46 +729,6 @@ fn alive(pgid: i32) -> bool {
     unsafe { libc::kill(-pgid, 0) == 0 }
 }
 
-/// Whether a tag names a release (ADR 0091): `vX.Y.Z` and nothing after it, so a test tag is never offered.
-fn is_release(tag: &str) -> bool {
-    tag.strip_prefix('v').is_some_and(|version| {
-        let parts: Vec<_> = version.split('.').collect();
-        parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-    })
-}
-
-/// The newest release on origin, when the checkout does not contain it. The branch that is checked out plays no part.
-/// Err says why git failed (offline, no origin, a key that needs a passphrase).
-fn newer_release(repo: &Path, env: &[(String, String)]) -> Result<Option<String>, String> {
-    let git = |args: &[&str]| {
-        let output = Command::new("git")
-            .args(args)
-            .current_dir(repo)
-            .env_clear()
-            .envs(env.iter().cloned())
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("could not run git: {e}"))?;
-        if output.status.success() {
-            Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        } else {
-            Err(format!(
-                "`git {}` failed: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&output.stderr).trim()
-            ))
-        }
-    };
-    git(&["fetch", "--quiet", "--tags", "origin"])?;
-    let tags = git(&["tag", "--list", "v*", "--sort=-v:refname"])?;
-    let Some(newest) = tags.lines().find(|tag| is_release(tag)) else {
-        return Ok(None);
-    };
-    let missing = git(&["rev-list", "--count", &format!("HEAD..refs/tags/{newest}")])?;
-    Ok((missing != "0").then(|| newest.to_owned()))
-}
-
 /// The pid and command of the program that listens on a loopback port, as lsof reports them.
 fn holder(port: u16) -> Option<(i32, String)> {
     let output = Command::new("lsof")
@@ -828,54 +837,6 @@ mod tests {
     fn a_loading_model_server_is_not_up() {
         assert!(!model_up(answer("HTTP/1.1 503 Service Unavailable\r\n\r\n")));
         assert!(model_up(answer("HTTP/1.1 401 Unauthorized\r\n\r\n")));
-    }
-
-    #[test]
-    fn an_update_is_the_newest_release_the_checkout_lacks() {
-        let dir = env::temp_dir().join(format!("pa-desktop-update-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let env: Vec<_> = env::vars().collect();
-        let git = |cwd: &Path, args: &[&str]| {
-            let status = Command::new("git")
-                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
-                .args(args)
-                .current_dir(cwd)
-                .output()
-                .unwrap()
-                .status;
-            assert!(status.success(), "git {args:?}");
-        };
-        let (upstream, checkout) = (dir.join("upstream"), dir.join("checkout"));
-        git(&dir, &["init", "--quiet", "upstream"]);
-        git(&upstream, &["commit", "--quiet", "--allow-empty", "-m", "one"]);
-        git(&dir, &["clone", "--quiet", "upstream", "checkout"]);
-        assert_eq!(newer_release(&checkout, &env), Ok(None));
-
-        git(&upstream, &["commit", "--quiet", "--allow-empty", "-m", "two"]);
-        git(&upstream, &["tag", "v0.10.0-rc.1"]);
-        assert_eq!(newer_release(&checkout, &env), Ok(None));
-
-        git(&upstream, &["tag", "v0.9.0"]);
-        git(&upstream, &["commit", "--quiet", "--allow-empty", "-m", "three"]);
-        git(&upstream, &["tag", "v0.10.0"]);
-        git(&checkout, &["switch", "--quiet", "-c", "feature"]);
-        assert_eq!(newer_release(&checkout, &env), Ok(Some("v0.10.0".to_owned())));
-
-        git(&checkout, &["checkout", "--quiet", "--detach", "v0.10.0"]);
-        assert_eq!(newer_release(&checkout, &env), Ok(None));
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_checkout_without_an_origin_says_why_it_cannot_check() {
-        let dir = env::temp_dir().join(format!("pa-desktop-no-origin-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        assert!(Command::new("git").args(["init", "--quiet"]).current_dir(&dir).status().unwrap().success());
-        let env: Vec<_> = env::vars().collect();
-        assert!(newer_release(&dir, &env).is_err());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

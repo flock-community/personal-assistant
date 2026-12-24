@@ -47,3 +47,35 @@ assistant from that folder and develops in another one.
 - On macOS `make desktop-install` moves the app to `/Applications` and leaves no copy in `target/`. The app runs the
   stack of the checkout that built it, so the user installs it from the stable checkout.
 - We open this decision again when the app is given to people who do not build it.
+
+## Amendment: the user can follow `main` instead of the releases (2026-12-24)
+
+Some users want a change before it is in a release. Settings now has an update channel:
+
+- **Stable** is the default. Update moves the checkout to the newest release, as decided above.
+- **Latest** moves the checkout to the newest commit on `main`.
+
+The stack runner keeps the channel in `.update-channel`, beside `.model` in the checkout. The runner looks for updates
+also when the backend is down, so the channel is not a Harness Setting. A missing file or an unknown value is Stable.
+The control endpoint gives the channel and the version in its state. `POST /desktop/channel/stable` and
+`POST /desktop/channel/latest` change the channel. `make desktop-update` reads the same file.
+`UPDATE_CHANNEL=latest` replaces the file for one run, and `RELEASE=` replaces both.
+
+Update does not go back in either channel. After a change from Latest to Stable, the checkout stays where it is until
+there is a release that it does not contain. An older backend may not open a database that a newer one migrated.
+
+The version is the newest release that the running commit contains, and the number of commits after it:
+`v0.1.0 + 12 commits`. Without a release it is the short commit.
+
+We rejected these options:
+
+- **A third channel for `-rc` tags.** Latest gives the same changes without more release work.
+- **A channel for a feature branch.** Its migrations may never come to `main`. Use a development checkout with its own
+  database.
+
+Consequences:
+
+- A user of Latest runs each merge to `main` on their own data. CI does not check `client/`.
+- `make stable-checkout` does not copy the channel, so a new stable checkout follows the releases.
+- Update does not rebuild the desktop app. An app from before this change has no channel, and Settings does not show
+  the section until the user runs `make desktop-install` again.
