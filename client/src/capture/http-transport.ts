@@ -6,6 +6,8 @@
  * Foundation. Outlives this client slice (ADR 0009), same as port.ts.
  */
 
+import { wirespecFetchIr } from "@flock/wirespec/fetch";
+import { wirespecSerialization } from "@flock/wirespec/serialization";
 import type { Wirespec } from "../generated/Wirespec";
 import { client as wirespecClient } from "../generated/Client";
 import type {
@@ -84,28 +86,10 @@ import {
   type TaskBase,
 } from "./port";
 
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
-
-// Path and query values are bare text: JSON.stringify on a string adds quotes, so GET /sessions/{id} would request
-// /sessions/%22s-1%22.
-const toText = (value: unknown): string => (typeof value === "string" ? value : JSON.stringify(value));
-const fromText = (raw: string): never => {
-  try {
-    return JSON.parse(raw) as never;
-  } catch {
-    return raw as never;
-  }
-};
-
+/** Wirespec's JSON, but for a Bytes body, which it would write as JSON too: that one is sent as the bytes it is. */
 export const serialization: Wirespec.Serialization = {
-  serializeBody: (value, type) => (type === "Uint8Array" ? (value as Uint8Array) : encoder.encode(JSON.stringify(value))),
-  // A 204 has an empty body.
-  deserializeBody: (raw) => (raw.length === 0 ? undefined : JSON.parse(decoder.decode(raw))) as never,
-  serializePath: toText,
-  deserializePath: (raw, type) => (type === "string" ? raw : fromText(raw)) as never,
-  serializeParam: (value) => [toText(value)],
-  deserializeParam: (values, type) => (type === "string" ? values[0] : fromText(values[0] ?? "")) as never,
+  ...wirespecSerialization,
+  serializeBody: (value, type) => (value instanceof Uint8Array ? value : wirespecSerialization.serializeBody(value, type)),
 };
 
 function isAssistantMessage(message: WireMessage): message is AssistantMessage {
@@ -224,60 +208,36 @@ async function transcribeSpeech(wav: Blob): Promise<string> {
 
 const BACKEND_UNAVAILABLE = new Set<unknown>(["model-unavailable", "transcription-off", "transcription-unavailable"]);
 
-/** A body with a declared Content-Type is bytes (an upload, speech); any other body is JSON, sent as text. */
-function hasContentType(request: Wirespec.RawRequest): boolean {
-  return Object.entries(request.headers).some(([name, values]) => name.toLowerCase() === "content-type" && values.length > 0);
-}
-
-function problemCode(body: string): unknown {
+function problemCode(body: Uint8Array | undefined): unknown {
   try {
-    return (JSON.parse(body) as { code?: unknown }).code;
+    return serialization.deserializeBody<Problem>(body!, "Problem").code;
   } catch {
     return undefined;
   }
 }
 
-async function send(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse> {
-  const query = new URLSearchParams(
-    Object.entries(request.queries).flatMap(([name, values]) => values.map((value) => [name, value])),
-  ).toString();
-  const url = `/${request.path.join("/")}${query ? `?${query}` : ""}`;
-  let response: Response;
+/** Wirespec's fetch, with what a failure to answer means to the user. */
+async function transport(request: Wirespec.RawRequest): Promise<Wirespec.RawResponse> {
+  let response: Wirespec.RawResponse;
   try {
-    response = await fetch(url, {
-      method: request.method,
-      // The generated client writes an absent optional header as an empty list.
-      headers: Object.fromEntries(
-        Object.entries(request.headers)
-          .filter(([, values]) => values.length > 0)
-          .map(([name, values]) => [name, values.join(", ")]),
-      ),
-      body: request.body && (hasContentType(request) ? (request.body as Uint8Array<ArrayBuffer>) : decoder.decode(request.body)),
-    });
+    response = await wirespecFetchIr(request);
   } catch {
-    // A dead socket, DNS failure, CORS rejection or a client-side abort all
-    // throw here. None of them tell us anything the backend said, so all of
-    // them are Unreachable.
+    // A dead socket, DNS failure, CORS rejection, a client-side abort or an answer that was cut off all throw here.
+    // None of them tell us anything the backend said, so all of them are Unreachable.
     throw new Unreachable();
   }
   // A 5xx says the request failed, not what the backend thinks of it: a
   // proxy in front of a sleeping laptop answers 502. The contract declares
   // no other 5xx, so the generated client would throw a plain Error on one.
-  let body: string;
-  try {
-    body = await response.text();
-  } catch {
-    // The answer was cut off: we cannot tell what the backend did.
-    throw new Unreachable();
-  }
-  if (response.status === 500 && body !== "") throw new ServerFailed();
-  if (response.status >= 500 && response.status !== 503) throw new Unreachable();
+  const { statusCode, body } = response;
+  if (statusCode === 500 && body) throw new ServerFailed();
+  if (statusCode >= 500 && statusCode !== 503) throw new Unreachable();
   // The 503s the backend itself answers, with a Problem the user reads. Any other 503 is still Unreachable.
-  if (response.status === 503 && !BACKEND_UNAVAILABLE.has(problemCode(body))) throw new Unreachable();
-  return { statusCode: response.status, headers: {}, body: encoder.encode(body) };
+  if (statusCode === 503 && !BACKEND_UNAVAILABLE.has(problemCode(body))) throw new Unreachable();
+  return response;
 }
 
-const api = wirespecClient(serialization, { transport: send });
+const api = wirespecClient(serialization, { transport });
 
 /**
  * The generated client throws a plain Error on a status the contract does not
@@ -409,11 +369,11 @@ export function httpTransport(): Transport {
     },
 
     async addRelationAddress(relationId: string, address: string): Promise<RelationSummary> {
-      return ok(() => api.addRelationAddress({ id: relationId, address: encodeURIComponent(address) }));
+      return ok(() => api.addRelationAddress({ id: relationId, address }));
     },
 
     async removeRelationAddress(relationId: string, address: string): Promise<RelationSummary> {
-      return ok(() => api.removeRelationAddress({ id: relationId, address: encodeURIComponent(address) }));
+      return ok(() => api.removeRelationAddress({ id: relationId, address }));
     },
 
     async listProjects(): Promise<Project[]> {
@@ -545,11 +505,11 @@ export function httpTransport(): Transport {
     },
 
     async editCalendar(id: string, draft: CalendarDraft): Promise<CalendarInfo> {
-      return ok(() => api.editCalendar({ id: encodeURIComponent(id), body: { ...draft, colour: draft.colour, assistantReads: draft.assistantReads } }));
+      return ok(() => api.editCalendar({ id, body: { ...draft, colour: draft.colour, assistantReads: draft.assistantReads } }));
     },
 
     async deleteCalendar(id: string): Promise<void> {
-      await ok(() => api.deleteCalendar({ id: encodeURIComponent(id) }));
+      await ok(() => api.deleteCalendar({ id }));
     },
 
     async createEvent(draft: EventDraft): Promise<CalendarEvent> {
@@ -557,11 +517,11 @@ export function httpTransport(): Transport {
     },
 
     async editEvent(id: string, draft: EventDraft): Promise<CalendarEvent> {
-      return ok(() => api.editEvent({ id: encodeURIComponent(id), body: { ...draft, location: draft.location, notes: draft.notes } }));
+      return ok(() => api.editEvent({ id, body: { ...draft, location: draft.location, notes: draft.notes } }));
     },
 
     async deleteEvent(id: string): Promise<void> {
-      await ok(() => api.deleteEvent({ id: encodeURIComponent(id) }));
+      await ok(() => api.deleteEvent({ id }));
     },
 
     async listIcsCalendars(): Promise<IcsCalendar[]> {
@@ -573,7 +533,7 @@ export function httpTransport(): Transport {
     },
 
     async removeIcsCalendar(id: string): Promise<void> {
-      await ok(() => api.removeIcsCalendar({ id: encodeURIComponent(id) }));
+      await ok(() => api.removeIcsCalendar({ id }));
     },
 
     async listMail(query: string, after?: string): Promise<MailListing> {
@@ -589,62 +549,62 @@ export function httpTransport(): Transport {
     },
 
     async getMail(id: string): Promise<MailMessage | undefined> {
-      const response = await answered(() => api.getMail({ id: encodeURIComponent(id) }));
+      const response = await answered(() => api.getMail({ id }));
       if (response.status === 200) return response.body;
       if (response.status === 404) return undefined;
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async relatedPages(id: string): Promise<RelatedPages> {
-      return ok(() => api.relatedMailPages({ id: encodeURIComponent(id) }));
+      return ok(() => api.relatedMailPages({ id }));
     },
 
     async getMailAssist(id: string): Promise<MailAssist> {
-      return (await answered(() => api.getMailAssist({ id: encodeURIComponent(id) }))).body;
+      return (await answered(() => api.getMailAssist({ id }))).body;
     },
 
     async summarizeMail(id: string): Promise<string> {
-      return (await ok(() => api.summarizeMail({ id: encodeURIComponent(id) }))).summary;
+      return (await ok(() => api.summarizeMail({ id }))).summary;
     },
 
     async checkMail(id: string): Promise<MailVerdict> {
-      return ok(() => api.checkMail({ id: encodeURIComponent(id) }));
+      return ok(() => api.checkMail({ id }));
     },
 
     async reviseMailDraft(id: string, current?: string, instruction?: string): Promise<string> {
-      return (await ok(() => api.reviseMailDraft({ id: encodeURIComponent(id), body: { current, instruction } }))).body;
+      return (await ok(() => api.reviseMailDraft({ id, body: { current, instruction } }))).body;
     },
 
     async saveMailDraft(id: string, body: string): Promise<MailDraft> {
-      return ok(() => api.saveMailDraft({ id: encodeURIComponent(id), body: { body } }));
+      return ok(() => api.saveMailDraft({ id, body: { body } }));
     },
 
     async deleteMailDraft(id: string): Promise<void> {
-      await answered(() => api.deleteMailDraft({ id: encodeURIComponent(id) }));
+      await answered(() => api.deleteMailDraft({ id }));
     },
 
     async discussMail(id: string): Promise<SessionView> {
-      return toSessionView(await ok(() => api.discussMail({ id: encodeURIComponent(id) })));
+      return toSessionView(await ok(() => api.discussMail({ id })));
     },
 
     async proposeMailAct(id: string): Promise<MailProposal> {
-      return ok(() => api.proposeMailAct({ id: encodeURIComponent(id) }));
+      return ok(() => api.proposeMailAct({ id }));
     },
 
     async archiveMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
-      return ok(() => api.archiveMail({ id: encodeURIComponent(id), body: { choice } }));
+      return ok(() => api.archiveMail({ id, body: { choice } }));
     },
 
     async unarchiveMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
-      return ok(() => api.unarchiveMail({ id: encodeURIComponent(id), body: { choice } }));
+      return ok(() => api.unarchiveMail({ id, body: { choice } }));
     },
 
     async reportSpamMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
-      return ok(() => api.reportSpam({ id: encodeURIComponent(id), body: { choice } }));
+      return ok(() => api.reportSpam({ id, body: { choice } }));
     },
 
     async unreportSpamMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
-      return ok(() => api.unreportSpam({ id: encodeURIComponent(id), body: { choice } }));
+      return ok(() => api.unreportSpam({ id, body: { choice } }));
     },
 
     async runMailInbox(): Promise<MailRunReport> {
@@ -660,23 +620,23 @@ export function httpTransport(): Transport {
     },
 
     async closeMailRunRow(id: string, closed: "KEPT" | "SKIPPED"): Promise<MailRunReport> {
-      return ok(() => api.closeMailRunRow({ id: encodeURIComponent(id), body: { closed } }));
+      return ok(() => api.closeMailRunRow({ id, body: { closed } }));
     },
 
     async applyMailRunRow(id: string, tasks: MailRunTask[]): Promise<MailRunReport> {
-      return ok(() => api.applyMailRunRow({ id: encodeURIComponent(id), body: { tasks: tasks.map((task) => ({ ...task, due: task.due })) } }));
+      return ok(() => api.applyMailRunRow({ id, body: { tasks: tasks.map((task) => ({ ...task, due: task.due })) } }));
     },
 
     async undoMailRunRow(id: string): Promise<MailRunReport> {
-      return ok(() => api.undoMailRunRow({ id: encodeURIComponent(id) }));
+      return ok(() => api.undoMailRunRow({ id }));
     },
 
     async informMailRunRow(id: string, note: string, text: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
-      return ok(() => api.informMailRunRow({ id: encodeURIComponent(id), body: { note, text, choice } }));
+      return ok(() => api.informMailRunRow({ id, body: { note, text, choice } }));
     },
 
     async undoInformMailRunRow(id: string, choice?: ApprovalChoice): Promise<MailActOutcome> {
-      return ok(() => api.undoInformMailRunRow({ id: encodeURIComponent(id), body: { choice } }));
+      return ok(() => api.undoInformMailRunRow({ id, body: { choice } }));
     },
 
     async removeSessionMail(id: SessionId): Promise<SessionView> {

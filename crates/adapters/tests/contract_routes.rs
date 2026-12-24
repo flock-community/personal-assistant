@@ -1,8 +1,8 @@
-//! The routes name their paths and methods by hand, next to the ones Wirespec generates from `contract/session.ws`:
-//! each endpoint of the contract is served at its method and path, and nothing else is.
+//! Each endpoint of `contract/session.ws` is served at its method and path, and nothing else is. The routes take both
+//! from the code Wirespec generates, so this finds the endpoint that is not registered. The one path written by hand is
+//! the reply stream's.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use pa_adapters::inbound::http;
 use regex::Regex;
@@ -14,20 +14,9 @@ fn shape(path: &str) -> String {
 }
 
 fn contracted() -> BTreeSet<(String, String)> {
-    let endpoints = Path::new(pa_contract::GENERATED).join("endpoint");
-    let template = Regex::new(r#"fn path_template\(&self\) -> &'static str \{ "([^"]*)" \}"#).unwrap();
-    let method = Regex::new(r"fn method\(&self\) -> Method \{ Method::(\w+) \}").unwrap();
-    std::fs::read_dir(endpoints)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| !path.ends_with("mod.rs"))
-        .map(|path| {
-            let code = std::fs::read_to_string(&path).unwrap();
-            let first =
-                |pattern: &Regex| pattern.captures(&code).expect("a generated endpoint")[1].to_string();
-            (first(&method), shape(&first(&template)))
-        })
-        .collect()
+    let contract = include_str!("../../../contract/session.ws");
+    let endpoint = Regex::new(r"(?m)^endpoint \w+ (\w+) (?:\S+ )?(/(?:\{[^}]*\}|[^\s{])*)").unwrap();
+    endpoint.captures_iter(contract).map(|found| (found[1].to_string(), shape(&found[2]))).collect()
 }
 
 #[test]
