@@ -176,7 +176,7 @@ PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_M
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
 .PHONY: wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-metal check-kernels check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
-        desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli stack
+        desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli stack tag-release stable-checkout
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -646,7 +646,8 @@ gmail-consent: ## Run the one-time Gmail consent flow (ADR 0022); prints the ref
 
 # The desktop app (ADR 0029, ADR 0053): a macOS or Linux app that runs the model server, your own assistant
 # (`make assistant`) and the built client from this checkout, and shows the client. Its Update menu item runs
-# desktop-update. On Linux it is the release binary, which desktop-install adds to the application launcher.
+# desktop-update. desktop-install puts it in /Applications, or on Linux adds the release
+# binary to the application launcher.
 DESKTOP := desktop/src-tauri
 DESKTOP_BIN := $(CURDIR)/$(DESKTOP)/target/release/pa-desktop
 DESKTOP_ENTRY := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/applications/personal-assistant.desktop
@@ -654,13 +655,23 @@ DESKTOP_ENTRY := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/applications/person
 desktop: desktop-client tauri-cli ## Build the desktop app (macOS: target/release/bundle/macos, Linux: target/release/pa-desktop)
 	cd $(DESKTOP) && cargo tauri build $(if $(filter Darwin,$(UNAME_S)),--bundles app,--no-bundle)
 
-desktop-install: desktop ## Linux: build the desktop app and add it to the application launcher
-	@[ "$(UNAME_S)" = Linux ] || { echo "desktop-install is for Linux; on macOS copy the .app to /Applications"; exit 1; }
+ifeq ($(UNAME_S),Darwin)
+APPLICATIONS ?= /Applications
+DESKTOP_APP := Personal Assistant.app
+
+# Moves the bundle instead of copying it: a second copy in target/ shows up in Spotlight and gets opened by mistake.
+desktop-install: desktop ## Build the desktop app and put it in /Applications (macOS) or the application launcher (Linux)
+	rm -rf "$(APPLICATIONS)/$(DESKTOP_APP)"
+	mv "$(DESKTOP)/target/release/bundle/macos/$(DESKTOP_APP)" "$(APPLICATIONS)/"
+	@echo "==> installed $(APPLICATIONS)/$(DESKTOP_APP); it runs the stack from $(CURDIR)"
+else
+desktop-install: desktop
 	mkdir -p "$(dir $(DESKTOP_ENTRY))"
 	printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Personal Assistant' \
 	  'Exec="$(DESKTOP_BIN)"' 'Icon=$(CURDIR)/$(DESKTOP)/icons/icon.png' 'Categories=Office;' \
 	  'StartupWMClass=pa-desktop' > "$(DESKTOP_ENTRY)"
 	@echo "==> added Personal Assistant to the launcher ($(DESKTOP_ENTRY))"
+endif
 
 desktop-dev: tauri-cli ## Run the desktop app from its sources
 	cd $(DESKTOP) && cargo tauri dev
@@ -670,8 +681,17 @@ desktop-client: client/node_modules client/dist/index.html ## Build the client t
 client/dist/index.html: $(shell find client/src client/public -type f) contract/session.ws client/index.html client/vite.config.ts client/package-lock.json
 	cd client && npm run build
 
-desktop-update: ## Pull the latest sources and build what the desktop app runs (make assistant builds the backend too)
-	git pull --ff-only
+# ADR 0091: a release is a vX.Y.Z tag. Any other tag is yours to test with: Update never offers it.
+STABLE_DIR ?= $(HOME)/personal-assistant-stable
+
+tag-release: ## Release origin/main as RELEASE=v1.2.3: tag it and push the tag
+	@scripts/tag-release.sh "$(RELEASE)"
+
+stable-checkout: ## Clone the newest release into STABLE_DIR, to run your assistant apart from the checkout you develop in
+	@scripts/stable-checkout.sh "$(STABLE_DIR)"
+
+desktop-update: ## Move this checkout to the newest release (or RELEASE=v1.2.3) and build what the desktop app runs
+	scripts/checkout-release.sh "$(RELEASE)"
 	cargo build --release --bin personal-assistant --bin connector-gmail --bin pa-stack
 	@$(MAKE) --no-print-directory desktop-client
 

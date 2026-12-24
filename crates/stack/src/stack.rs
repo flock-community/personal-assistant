@@ -185,7 +185,7 @@ impl Stack {
         self.update_available.load(Ordering::Relaxed)
     }
 
-    /// Fetches the checkout's upstream now and then, so the client can offer Update when there is something to pull.
+    /// Looks for a new release now and then, so the client can offer Update when there is one.
     pub fn watch_for_updates(self: &Arc<Self>) {
         let stack = self.clone();
         thread::spawn(move || {
@@ -196,18 +196,25 @@ impl Stack {
         });
     }
 
-    /// Fetches the upstream now, unless a step is running (an update may be pulling).
+    /// Looks for a new release now, unless a step is running (an update may be moving the checkout).
     pub fn check_for_updates(&self) -> Check {
         if self.busy().is_some() {
             return Check::Busy;
         }
         self.log.line("desktop", "checking for updates");
-        match behind_upstream(&self.repo, self.env()) {
-            Ok(behind) => {
-                self.update_available.store(behind, Ordering::Relaxed);
-                let outcome = if behind { "an update is available" } else { "up to date" };
-                self.log.line("desktop", outcome);
-                if behind { Check::Available } else { Check::Current }
+        match newer_release(&self.repo, self.env()) {
+            Ok(release) => {
+                self.update_available.store(release.is_some(), Ordering::Relaxed);
+                match release {
+                    Some(release) => {
+                        self.log.line("desktop", &format!("{release} is available"));
+                        Check::Available
+                    }
+                    None => {
+                        self.log.line("desktop", "up to date");
+                        Check::Current
+                    }
+                }
             }
             Err(reason) => {
                 self.log.line("desktop", &format!("could not check for updates: {reason}"));
@@ -248,7 +255,7 @@ impl Stack {
 
     pub fn update(self: &Arc<Self>) {
         self.exclusive(Phase::Updating, |stack| {
-            stack.step(Phase::Updating, "Pulling the latest sources and building them");
+            stack.step(Phase::Updating, "Getting the newest release and building it");
             stack.run("update", "make", &["desktop-update"])?;
             stack.update_available.store(false, Ordering::Relaxed);
             stack.step(Phase::Updating, "Restarting with the new build");
@@ -673,9 +680,17 @@ fn alive(pgid: i32) -> bool {
     unsafe { libc::kill(-pgid, 0) == 0 }
 }
 
-/// Whether the checkout's upstream branch has commits the checkout lacks. Err says why the fetch or the count failed
-/// (offline, no upstream, a key that needs a passphrase).
-fn behind_upstream(repo: &Path, env: &[(String, String)]) -> Result<bool, String> {
+/// Whether a tag names a release (ADR 0091): `vX.Y.Z` and nothing after it, so a test tag is never offered.
+fn is_release(tag: &str) -> bool {
+    tag.strip_prefix('v').is_some_and(|version| {
+        let parts: Vec<_> = version.split('.').collect();
+        parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// The newest release on origin, when the checkout does not contain it. The branch that is checked out plays no part.
+/// Err says why git failed (offline, no origin, a key that needs a passphrase).
+fn newer_release(repo: &Path, env: &[(String, String)]) -> Result<Option<String>, String> {
     let git = |args: &[&str]| {
         let output = Command::new("git")
             .args(args)
@@ -696,9 +711,13 @@ fn behind_upstream(repo: &Path, env: &[(String, String)]) -> Result<bool, String
             ))
         }
     };
-    git(&["fetch", "--quiet"])?;
-    let count = git(&["rev-list", "--count", "HEAD..@{upstream}"])?;
-    count.parse::<u32>().map(|count| count > 0).map_err(|_| format!("unexpected count from git: {count:?}"))
+    git(&["fetch", "--quiet", "--tags", "origin"])?;
+    let tags = git(&["tag", "--list", "v*", "--sort=-v:refname"])?;
+    let Some(newest) = tags.lines().find(|tag| is_release(tag)) else {
+        return Ok(None);
+    };
+    let missing = git(&["rev-list", "--count", &format!("HEAD..refs/tags/{newest}")])?;
+    Ok((missing != "0").then(|| newest.to_owned()))
 }
 
 /// The pid and command of the program that listens on a loopback port, as lsof reports them.
@@ -812,7 +831,7 @@ mod tests {
     }
 
     #[test]
-    fn a_checkout_is_behind_once_its_upstream_has_a_new_commit() {
+    fn an_update_is_the_newest_release_the_checkout_lacks() {
         let dir = env::temp_dir().join(format!("pa-desktop-update-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -831,24 +850,31 @@ mod tests {
         git(&dir, &["init", "--quiet", "upstream"]);
         git(&upstream, &["commit", "--quiet", "--allow-empty", "-m", "one"]);
         git(&dir, &["clone", "--quiet", "upstream", "checkout"]);
-        assert_eq!(behind_upstream(&checkout, &env), Ok(false));
+        assert_eq!(newer_release(&checkout, &env), Ok(None));
 
         git(&upstream, &["commit", "--quiet", "--allow-empty", "-m", "two"]);
-        assert_eq!(behind_upstream(&checkout, &env), Ok(true));
+        git(&upstream, &["tag", "v0.10.0-rc.1"]);
+        assert_eq!(newer_release(&checkout, &env), Ok(None));
 
-        git(&checkout, &["pull", "--quiet", "--ff-only"]);
-        assert_eq!(behind_upstream(&checkout, &env), Ok(false));
+        git(&upstream, &["tag", "v0.9.0"]);
+        git(&upstream, &["commit", "--quiet", "--allow-empty", "-m", "three"]);
+        git(&upstream, &["tag", "v0.10.0"]);
+        git(&checkout, &["switch", "--quiet", "-c", "feature"]);
+        assert_eq!(newer_release(&checkout, &env), Ok(Some("v0.10.0".to_owned())));
+
+        git(&checkout, &["checkout", "--quiet", "--detach", "v0.10.0"]);
+        assert_eq!(newer_release(&checkout, &env), Ok(None));
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_checkout_without_an_upstream_says_why_it_cannot_check() {
-        let dir = env::temp_dir().join(format!("pa-desktop-no-upstream-{}", std::process::id()));
+    fn a_checkout_without_an_origin_says_why_it_cannot_check() {
+        let dir = env::temp_dir().join(format!("pa-desktop-no-origin-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         assert!(Command::new("git").args(["init", "--quiet"]).current_dir(&dir).status().unwrap().success());
         let env: Vec<_> = env::vars().collect();
-        assert!(behind_upstream(&dir, &env).is_err());
+        assert!(newer_release(&dir, &env).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 

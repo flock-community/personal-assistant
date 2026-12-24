@@ -36,7 +36,7 @@ Say something into your phone on a walk or at your desk. The assistant argues wi
 The setup wizard (macOS on Apple Silicon, or Linux) checks your tools, fetches a model and builds everything. It asks before installing anything.
 
 ```bash
-bash -c "$(gh api repos/flock-community/personal-assistant/contents/install.sh -H 'Accept: application/vnd.github.raw')"
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/flock-community/personal-assistant/main/install.sh)"
 ```
 
 From a checkout:
@@ -49,6 +49,17 @@ make assistant             # your own assistant on :18080, encrypted database
 ```
 
 `make help` lists every target. Configuration lives in [`config.example.toml`](config.example.toml).
+
+### Releases
+
+A release is a `vX.Y.Z` tag on `main`. Update in the app, and `make desktop-update`, move the checkout to the newest one, whatever branch it is on. Run your own assistant from a checkout of its own, so that the branches and tags you test do not touch it:
+
+```bash
+make tag-release RELEASE=v0.1.0   # tag origin/main and push the tag
+make stable-checkout              # clone the newest release into ~/personal-assistant-stable, with your .env, config.toml and .model
+```
+
+Start your assistant from that folder: `make desktop-install` puts the desktop app in `/Applications` (on Linux, in the launcher), and the app runs the stack of the checkout it was built from. Without the app, use `make stack` or `make assistant`. Update does not rebuild the app itself: run `make desktop-install` again for a change in `desktop/`. In the checkout you develop in, check out any branch or tag and run `make dev`: it has its own ports and `dev.db`. Update ignores a tag with another name, such as `v0.2.0-rc.1`. ([ADR-0091](docs/adr/0091-a-release-is-a-version-tag-and-update-moves-the-checkout-to-the-newest-one.md))
 
 ## 🏗️ Architecture
 
