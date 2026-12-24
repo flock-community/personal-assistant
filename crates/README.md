@@ -205,7 +205,7 @@ with `make eval-<suite> ARGS="..."`; `cargo run --bin pa-eval` lists the suites 
 | `extraction` | What Extraction stores and the session state it keeps (ADR 0012, 0014) | `extraction-results.md` |
 | `sparring` | Two Sessions per case, per context-part variant (PER-29) | `sparring-results.md` |
 | `recall` | Which seeded Facts reach parts 2 and 4, over a sweep of Recall settings (PER-67); no chat model | `recall-results.md` |
-| `backstory-cost` | Recitation of Backstory on unrelated questions and its use where it matters (PER-84) | `backstory-cost-results.md` |
+| `backstory-cost` | Recitation of Backstory on unrelated questions, false claims and Facts presented as said just now (PER-110), and its use where it matters (PER-84) | `backstory-cost-results.md` |
 | `prefix-reuse` | How much of each prompt a prefix cache reuses (PER-66); stub model, no server | report only |
 | `replay` | A recorded Session replayed on copies of a snapshot, per variant; Personal Data, stays under `target/` | report only |
 | `lookup`, `injection` | The Lookup decision and injection detection of the chat model (PER-118, ADR 0021) | `lookup-results.md`, `lookup-injection-results.md` |
