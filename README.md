@@ -17,10 +17,6 @@
 
 Say something into your phone on a walk or at your desk. The assistant argues with you about it and keeps what you landed on. Weeks later, when the subject comes back, the conversation opens where you left it.
 
-<p align="center">
-  <img src="docs/architecture.svg" alt="Architecture: clients talk to one Rust backend that owns an encrypted database, Markdown folders and a local model server; every outbound call passes one gated port">
-</p>
-
 ## ✨ What it does
 
 | | |
@@ -52,16 +48,41 @@ make assistant             # your own assistant on :18080, encrypted database
 
 ### Releases
 
-A release is a `vX.Y.Z` tag on `main`. Update in the app, and `make desktop-update`, move the checkout to the newest one, whatever branch it is on. Run your own assistant from a checkout of its own, so that the branches and tags you test do not touch it:
+A release is a `vX.Y.Z` tag on `main`. Update in the app moves the checkout to the newest one, whatever branch it is on.
 
-```bash
-make tag-release RELEASE=v0.1.0   # tag origin/main and push the tag
-make stable-checkout              # clone the newest release into ~/personal-assistant-stable, with your .env, config.toml and .model
-```
+**Run a stable version while you develop.** Give your own assistant a checkout of its own, so that the branches and tags you test do not touch it. Your conversations are not in a checkout, so it picks up the ones you already have.
 
-Start your assistant from that folder: `make desktop-install` puts the desktop app in `/Applications` (on Linux, in the launcher), and the app runs the stack of the checkout it was built from. Without the app, use `make stack` or `make assistant`. Update does not rebuild the app itself: run `make desktop-install` again for a change in `desktop/`. In the checkout you develop in, check out any branch or tag and run `make dev`: it has its own ports and `dev.db`. Update ignores a tag with another name, such as `v0.2.0-rc.1`.
+1. In the checkout you develop in, get the newest `main`:
+
+   ```bash
+   git switch main && git pull
+   ```
+
+2. In the same checkout, create the stable one. This makes the folder `~/personal-assistant-stable`, puts the newest release in it and copies your `.env`, `config.toml` and `.model`:
+
+   ```bash
+   make stable-checkout
+   ```
+
+3. Quit the assistant if it is running, then build the desktop app from the stable folder and install it:
+
+   ```bash
+   make -C ~/personal-assistant-stable desktop-install
+   ```
+
+4. Open Personal Assistant from `/Applications` (on Linux, from the launcher). It runs the version in the stable folder.
+
+Without the desktop app, use `make stack` or `make assistant` in the stable folder instead of steps 3 and 4. For another folder, add `STABLE_DIR=/path/you/want` to step 2.
+
+Keep developing in your first checkout: check out any branch or tag there and run `make dev`, which has its own ports and `dev.db`. Update does not rebuild the desktop app itself, so run step 3 again after a change in `desktop/`.
 
 **Settings → Updates** shows the version you run and chooses what Update installs. *Stable*, the default, is the newest release. *Latest* is the newest commit on `main`, before it is released: it may break. Update never goes back to an older version, so after a switch from Latest to Stable you keep what you have until the next release. Without the client, use `make desktop-update UPDATE_CHANNEL=latest`. ([ADR-0091](docs/adr/0091-a-release-is-a-version-tag-and-update-moves-the-checkout-to-the-newest-one.md))
+
+**Make a release.** Check that CI is green on `main`, then tag it. Update ignores a tag with another form, such as `v0.2.0-rc.1`.
+
+```bash
+make tag-release RELEASE=v0.2.0
+```
 
 ## 🏗️ Architecture
 
