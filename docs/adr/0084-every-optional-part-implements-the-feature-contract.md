@@ -32,16 +32,17 @@ Extension stays what joins one Connector, and the assistant shows it as a Featur
 3. **Client.** It can have a view with a row in the main menu, and a section on its Features page tab. Both are client
    code that the build ships.
 
-**UI changes.** A new Feature changes the client in two named places only: its view, opened from its menu row, and its
-section on the Features page. The client holds the label, the icon and the place of the row, and shows the row while
-the Feature is on. The backend does not describe the row.
+**UI changes.** A new Feature changes the client in two named places only: its view and its section on the Features
+page. The menu row, the command palette and a shortcut open the view. The client holds the label, the icon and the
+place of the row, and shows the row while the Feature is on. The backend does not describe the row.
 
 **Checklist for a new Feature.**
 
 - Implement `Feature`, or build a `HarnessFeature`, with its `FeatureDescription`, its overview and its icon. Put it in
   a crate of its own, as ADR 0069 asks.
 - List it in `features::registry` of the composition root.
-- If it has a view: add the view and its menu row to the client, as Scheduled tasks does.
+- If it has a view: add the view, its menu row, its command palette entry and its shortcut to the client, as
+  Scheduled tasks does.
 - If its settings need more than the fields: give it a section on the Features page, keyed by its id.
 
 ## Why
