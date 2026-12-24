@@ -3,6 +3,7 @@ docs/plans
 .idea
 vendor/
 .model
+.update-channel
 node_modules/
 # server/build/ of a checkout from before the Rust switch holds the Kotlin backend's database.
 build/

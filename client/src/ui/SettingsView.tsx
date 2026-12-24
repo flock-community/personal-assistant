@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useId,
   useState,
@@ -212,6 +213,7 @@ export function SettingsView({
   model,
   modes,
   phone,
+  updates,
   sync,
 }: {
   view?: HarnessView;
@@ -225,6 +227,8 @@ export function SettingsView({
   modes?: ModeActions;
   /** The settings of the phone, in the Android app (ADR 0044): they do not need the backend. */
   phone?: ReactNode;
+  /** The update channel, which the app that runs the stack keeps (ADR 0091): it does not need the backend. */
+  updates?: ReactNode;
   /**
    * The task Extensions that are not a Feature, such as one the build no longer ships (ADR 0046). The others, and Whisper
    * on the laptop, are on the Features page (ADR 0069).
@@ -293,6 +297,7 @@ export function SettingsView({
         {phone}
         {/* Keyed as in the loaded page, so an open model list stays open when the settings arrive. */}
         {model && <ModelSection key="model" {...model} />}
+        <Fragment key="updates">{updates}</Fragment>
         {loadError ? (
           <p role="alert" className="m-0 text-danger">
             {loadError}
@@ -423,6 +428,7 @@ export function SettingsView({
         </section>
       )}
       {model && <ModelSection key="model" {...model} />}
+      <Fragment key="updates">{updates}</Fragment>
       <form
         onSubmit={(event) => void save(event)}
         aria-label="Settings"

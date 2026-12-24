@@ -59,7 +59,9 @@ make tag-release RELEASE=v0.1.0   # tag origin/main and push the tag
 make stable-checkout              # clone the newest release into ~/personal-assistant-stable, with your .env, config.toml and .model
 ```
 
-Start your assistant from that folder: `make desktop-install` puts the desktop app in `/Applications` (on Linux, in the launcher), and the app runs the stack of the checkout it was built from. Without the app, use `make stack` or `make assistant`. Update does not rebuild the app itself: run `make desktop-install` again for a change in `desktop/`. In the checkout you develop in, check out any branch or tag and run `make dev`: it has its own ports and `dev.db`. Update ignores a tag with another name, such as `v0.2.0-rc.1`. ([ADR-0091](docs/adr/0091-a-release-is-a-version-tag-and-update-moves-the-checkout-to-the-newest-one.md))
+Start your assistant from that folder: `make desktop-install` puts the desktop app in `/Applications` (on Linux, in the launcher), and the app runs the stack of the checkout it was built from. Without the app, use `make stack` or `make assistant`. Update does not rebuild the app itself: run `make desktop-install` again for a change in `desktop/`. In the checkout you develop in, check out any branch or tag and run `make dev`: it has its own ports and `dev.db`. Update ignores a tag with another name, such as `v0.2.0-rc.1`.
+
+**Settings → Updates** shows the version you run and chooses what Update installs. *Stable*, the default, is the newest release. *Latest* is the newest commit on `main`, before it is released: it may break. Update never goes back to an older version, so after a switch from Latest to Stable you keep what you have until the next release. Without the client, use `make desktop-update UPDATE_CHANNEL=latest`. ([ADR-0091](docs/adr/0091-a-release-is-a-version-tag-and-update-moves-the-checkout-to-the-newest-one.md))
 
 ## 🏗️ Architecture
 

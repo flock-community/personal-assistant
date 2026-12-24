@@ -170,6 +170,7 @@ import {
   subscribeClientUpdate,
 } from "./update";
 import { PhoneSettingsSection } from "./PhoneSettingsSection";
+import { UpdatesSection } from "./UpdatesSection";
 import { ready as laptopReady } from "./transcription";
 import { canRecord } from "../capture/recorder";
 import { FailedReply } from "./FailedReply";
@@ -2725,6 +2726,7 @@ export function App() {
                         />
                       )
                     }
+                    updates={<UpdatesSection />}
                     sync={syncActions}
                   />
                 ) : open?.kind === "mail" ? (
