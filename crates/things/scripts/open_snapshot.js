@@ -4,6 +4,11 @@ function run() {
     var projItems = app.projects();
     var projects = projItems.map(function(p) { return serializeProject(p); });
 
+    var projIds = {};
+    for (var i = 0; i < projects.length; i++) {
+        projIds[projects[i].id] = true;
+    }
+
     var todos = [];
     var seenIds = {};
 
@@ -19,13 +24,16 @@ function run() {
         }
     }
 
-    var inboxTodos = app.lists.byName("Inbox").toDos.whose({status: {_equals: "open"}})();
-    for (var k = 0; k < inboxTodos.length; k++) {
-        var t = inboxTodos[k];
-        var id = t.id();
-        if (!seenIds[id]) {
-            seenIds[id] = true;
-            todos.push(serializeToDo(t));
+    var listNames = ["Inbox", "Today", "Upcoming", "Anytime", "Someday"];
+    for (var l = 0; l < listNames.length; l++) {
+        var listTodos = app.lists.byName(listNames[l]).toDos.whose({status: {_equals: "open"}})();
+        for (var k = 0; k < listTodos.length; k++) {
+            var t = listTodos[k];
+            var id = t.id();
+            if (!seenIds[id] && !projIds[id]) {
+                seenIds[id] = true;
+                todos.push(serializeToDo(t));
+            }
         }
     }
 
@@ -35,13 +43,9 @@ function run() {
         for (var b = 0; b < areaTodos.length; b++) {
             var t = areaTodos[b];
             var id = t.id();
-            if (!seenIds[id]) {
-                var hasProj = false;
-                try { var pr = t.project(); hasProj = pr && pr.id() !== undefined; } catch(e) {}
-                if (!hasProj) {
-                    seenIds[id] = true;
-                    todos.push(serializeToDo(t));
-                }
+            if (!seenIds[id] && !projIds[id]) {
+                seenIds[id] = true;
+                todos.push(serializeToDo(t));
             }
         }
     }
