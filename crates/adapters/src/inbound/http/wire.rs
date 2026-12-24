@@ -1,14 +1,15 @@
 //! The bridge between the router and the endpoint code Wirespec generates: a request goes in as a `RawRequest` and is
 //! read by the endpoint's `from_raw_request`; the answer is the endpoint's typed Response, written by its
-//! `to_raw_response`. The generated `Handler` traits are not used: their futures are not Send (wirespec#803, issue 8).
+//! `to_raw_response`. The generated `Handler` traits are not used: their futures were not Send (wirespec#803, issue 8)
+//! until the Wirespec this repository generates with since 2026-12-23.
 
 use std::any::TypeId;
 use std::collections::HashMap;
 
-use pa_contract::Wire;
 use pa_contract::endpoint::*;
 use pa_contract::model::problem::Problem;
 use pa_contract::wirespec::{BodySerializer, RawRequest, RawResponse, WirespecError};
+use pa_contract::{JSON, Wire};
 use topcoat::Result;
 use topcoat::context::Cx;
 use topcoat::router::error::bad_request_at;
@@ -151,16 +152,12 @@ pub(super) struct Out<A>(pub A);
 
 impl<A: Answer> IntoResponse for Out<A> {
     fn into_response(self, _: &Cx) -> Result<Response> {
-        let raw = self.0.to_raw();
+        let raw = JSON.label(self.0.to_raw());
         let mut response = Response::builder().status(u16::try_from(raw.status_code)?);
-        let typed = raw.headers.keys().any(|name| name.eq_ignore_ascii_case("content-type"));
         for (name, values) in raw.headers {
             for value in values {
                 response = response.header(&name, value);
             }
-        }
-        if raw.body.is_some() && !typed {
-            response = response.header("Content-Type", "application/json");
         }
         Ok(response.body(raw.body.map_or_else(Body::empty, Body::from))?)
     }

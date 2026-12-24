@@ -48,7 +48,7 @@ fn rust_models() -> BTreeMap<String, Model> {
     let pattern = Regex::new(r#"Regex::new\(r"(.*)"\)"#).unwrap();
     let variant = Regex::new(r"\n\s+(\w+)\(\w+\),").unwrap();
     let name = Regex::new(r"pub (?:struct|enum) (\w+)").unwrap();
-    let dir = root().join("crates/contract/src/generated/model");
+    let dir = Path::new(pa_contract::GENERATED).join("model");
     let mut models = BTreeMap::new();
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -77,6 +77,7 @@ fn ts_models() -> BTreeMap<String, Model> {
     let alias = Regex::new(r"export type (\w+) = (.+?);?\n").unwrap();
     let pattern = Regex::new(r"/(.*)/g\.test").unwrap();
     let dir = root().join("client/src/generated/model");
+    assert!(dir.exists(), "run `npm ci` or `npm run generate` in client/ first, as `make test` does");
     let mut models = BTreeMap::new();
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();

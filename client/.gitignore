@@ -3,3 +3,5 @@ dist/
 *.tsbuildinfo
 test-results/
 playwright-report/
+# scripts/generate.mjs writes it from ../contract/session.ws.
+src/generated/

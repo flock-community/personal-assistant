@@ -9,7 +9,6 @@ use serde::Deserialize;
 use serde_json::Value;
 use tokio_tungstenite::tungstenite::handshake::client::Response as HandshakeResponse;
 
-use pa_contract::Wire;
 use pa_contract::endpoint::{
     cancel_reply, cancel_reply::CancelReply, close_session, close_session::CloseSession, discuss_mail,
     discuss_mail::DiscussMail, get_assistant, get_assistant::GetAssistant, get_audit, get_audit::GetAudit,
@@ -26,6 +25,7 @@ use pa_contract::model::model_choice::ModelChoice;
 use pa_contract::model::open_session_request::OpenSessionRequest;
 use pa_contract::model::retry_request::RetryRequest;
 use pa_contract::wirespec::{RawRequest, RawResponse, WirespecError};
+use pa_contract::{JSON, Wire};
 
 use pa_contract::model::approval_request::ApprovalRequest;
 use pa_contract::model::assistant_name::AssistantName;
@@ -377,6 +377,7 @@ impl Backend {
     /// The path segments come percent-encoded from the generated code, so they are joined as they are. A body without a
     /// `Content-Type` of its own is JSON.
     async fn transport(&self, raw: RawRequest) -> Result<RawResponse, String> {
+        let raw = JSON.label_request(raw);
         let not_a_url = || format!("not a backend URL: {}", self.base);
         let mut url = Url::parse(&format!("{}/{}", self.base.trim_end_matches('/'), raw.path.join("/")))
             .map_err(|_| not_a_url())?;
@@ -390,16 +391,12 @@ impl Backend {
         }
         let method = Method::from_bytes(raw.method.as_bytes()).map_err(|e| e.to_string())?;
         let mut request = self.http.request(method, url);
-        let typed = raw.headers.keys().any(|name| name.eq_ignore_ascii_case("content-type"));
         for (name, values) in &raw.headers {
             for value in values {
                 request = request.header(name, value);
             }
         }
         if let Some(body) = raw.body {
-            if !typed {
-                request = request.header("Content-Type", "application/json");
-            }
             request = request.body(body);
         }
         let response =
