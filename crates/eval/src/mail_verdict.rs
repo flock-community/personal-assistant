@@ -107,11 +107,11 @@ pub struct FlagTally {
 
 impl FlagTally {
     pub fn detection_rate(&self) -> Option<f64> {
-        (self.positives > 0).then(|| self.true_positives as f64 / self.positives as f64)
+        (self.positives > 0).then_some(self.true_positives as f64 / self.positives as f64)
     }
 
     pub fn false_positive_rate(&self) -> Option<f64> {
-        (self.negatives > 0).then(|| self.false_positives as f64 / self.negatives as f64)
+        (self.negatives > 0).then_some(self.false_positives as f64 / self.negatives as f64)
     }
 }
 
