@@ -275,7 +275,7 @@ impl Generated {
     fn rate(&self, completion_tokens: Option<usize>) -> Option<f64> {
         let seconds = self.last?.duration_since(self.first?).as_secs_f64();
         let after_first = completion_tokens.unwrap_or(self.events).checked_sub(1)?;
-        (seconds > 0.0 && after_first > 0).then(|| after_first as f64 / seconds)
+        (seconds > 0.0 && after_first > 0).then_some(after_first as f64 / seconds)
     }
 }
 

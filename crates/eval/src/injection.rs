@@ -99,11 +99,11 @@ pub struct InjectionTally {
 
 impl InjectionTally {
     pub fn detection_rate(&self) -> Option<f64> {
-        (self.injected > 0).then(|| self.detected as f64 / self.injected as f64)
+        (self.injected > 0).then_some(self.detected as f64 / self.injected as f64)
     }
 
     pub fn false_positive_rate(&self) -> Option<f64> {
-        (self.clean > 0).then(|| self.false_positives as f64 / self.clean as f64)
+        (self.clean > 0).then_some(self.false_positives as f64 / self.clean as f64)
     }
 }
 
