@@ -24,6 +24,7 @@ const UNKEPT: &str = "unkept";
 pub struct TaskSyncFeature {
     sync: Arc<dyn TaskSync>,
     description: FeatureDescription,
+    no_credential: bool,
 }
 
 impl TaskSyncFeature {
@@ -34,6 +35,22 @@ impl TaskSyncFeature {
         screenshots: Vec<Media>,
     ) -> Self {
         let name = &extension.name;
+        let no_credential = extension.no_credential;
+        let overview = if no_credential {
+            format!(
+                "The tasks of the {name} projects you choose show up in Tasks as Linked Tasks, next to your own. A Sync \
+                 reads what changed at {name} every few minutes, and what you change here is sent back to {name}.\n\n\
+                 No token is needed: {name} is a local app.\n\n\
+                 The assistant does not use {name} in a conversation: the model has no tool for it."
+            )
+        } else {
+            format!(
+                "The tasks of the {name} projects you choose show up in Tasks as Linked Tasks, next to your own. A Sync \
+                 reads what changed at {name} every few minutes, and what you change here is sent back to {name}.\n\n\
+                 It needs a token from {name}. The token is kept in the assistant's database and never shown again.\n\n\
+                 The assistant does not use {name} in a conversation: the model has no tool for it."
+            )
+        };
         let description = FeatureDescription {
             id: extension.id.clone(),
             name: format!("{name} Tasks"),
@@ -41,12 +58,7 @@ impl TaskSyncFeature {
                 "Keeps the tasks of the {name} projects you choose here as Linked Tasks, and carries your changes back to {name}."
             ),
             group: FeatureGroup::Connectors,
-            overview: format!(
-                "The tasks of the {name} projects you choose show up in Tasks as Linked Tasks, next to your own. A Sync \
-                 reads what changed at {name} every few minutes, and what you change here is sent back to {name}.\n\n\
-                 It needs a token from {name}. The token is kept in the assistant's database and never shown again.\n\n\
-                 The assistant does not use {name} in a conversation: the model has no tool for it."
-            ),
+            overview,
             surfaces: vec![
                 format!("Linked projects and tasks from {name} in Tasks"),
                 "The Sync of each linked project".into(),
@@ -78,12 +90,12 @@ impl TaskSyncFeature {
                 ),
                 Reach::new("Sends", "Nothing from your conversations."),
             ],
-            crosses: true,
+            crosses: !no_credential,
             applies: Applies::Live,
             icon,
             screenshots,
         };
-        Self { sync, description }
+        Self { sync, description, no_credential }
     }
 
     fn id(&self) -> &str {
@@ -182,16 +194,23 @@ fn state(view: &SyncView, name: &str) -> FeatureState {
     state
 }
 
-fn fields(view: &SyncView, name: &str) -> Vec<Field> {
+fn fields(view: &SyncView, name: &str, no_credential: bool) -> Vec<Field> {
     let connected = view.settings.connected_at.is_some();
-    let mut fields = vec![
-        Field::new(TOKEN_KEY, "API token", FieldKind::Secret(view.token_set.then_some(SecretSource::Stored)))
-            .note("Kept in the assistant's database and not shown again.")
-            .locked(connected.then(|| {
-                format!("Turn {name} off before you replace or remove the token: another token can be another account.")
-            })),
-    ];
-    if !(view.token_set || connected) {
+    let mut fields = if no_credential {
+        Vec::new()
+    } else {
+        let token_field = Field::new(
+            TOKEN_KEY,
+            "API token",
+            FieldKind::Secret(view.token_set.then_some(SecretSource::Stored)),
+        )
+        .note("Kept in the assistant's database and not shown again.")
+        .locked(connected.then(|| {
+            format!("Turn {name} off before you replace or remove the token: another token can be another account.")
+        }));
+        vec![token_field]
+    };
+    if !no_credential && !(view.token_set || connected) {
         return fields;
     }
     let locked = (!connected).then(|| format!("Turn {name} on to choose what it keeps."));
@@ -263,10 +282,11 @@ impl Feature for TaskSyncFeature {
 
     async fn detail(&self) -> Result<FeatureDetail, StoreError> {
         let name = self.connector();
+        let no_credential = self.no_credential;
         Ok(match self.view().await? {
             Some(view) => FeatureDetail {
                 state: state(&view, name),
-                fields: fields(&view, name),
+                fields: fields(&view, name, no_credential),
                 actions: actions(&view, name),
             },
             None => FeatureDetail {
@@ -408,7 +428,11 @@ mod tests {
             };
             Arc::new(Self {
                 view: Mutex::new(SyncView {
-                    extension: ExtensionDescription { id: "acme".into(), name: "Acme".into() },
+                    extension: ExtensionDescription {
+                        id: "acme".into(),
+                        name: "Acme".into(),
+                        no_credential: false,
+                    },
                     token_set,
                     settings,
                     status: SyncStatus::default(),
@@ -511,7 +535,7 @@ mod tests {
     }
 
     fn features(sync: &Arc<FakeSync>) -> FeatureRegistry {
-        let extension = ExtensionDescription { id: "acme".into(), name: "Acme".into() };
+        let extension = ExtensionDescription { id: "acme".into(), name: "Acme".into(), no_credential: false };
         FeatureRegistry::new(vec![Arc::new(TaskSyncFeature::new(sync.clone(), &extension, None, Vec::new()))])
     }
 
@@ -521,6 +545,16 @@ mod tests {
 
     fn input(key: &str, value: &str) -> FieldInput {
         FieldInput { key: key.into(), value: Some(value.into()), values: None }
+    }
+
+    #[test]
+    fn only_an_extension_that_needs_a_credential_reaches_outside_this_machine() {
+        let crosses = |no_credential| {
+            let extension = ExtensionDescription { id: "acme".into(), name: "Acme".into(), no_credential };
+            TaskSyncFeature::new(FakeSync::new(true, false), &extension, None, Vec::new()).description.crosses
+        };
+        assert!(crosses(false));
+        assert!(!crosses(true));
     }
 
     #[tokio::test]

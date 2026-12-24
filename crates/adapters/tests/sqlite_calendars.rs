@@ -117,7 +117,7 @@ fn world() -> World {
     let first = Arc::new(Scripted::default());
     let second = Arc::new(Scripted::default());
     let registered = |id: &str, client: &Arc<Scripted>| RegisteredCalendarExtension {
-        description: ExtensionDescription { id: id.into(), name: id.into() },
+        description: ExtensionDescription { id: id.into(), name: id.into(), no_credential: false },
         client: client.clone(),
     };
     let sync = CalendarSync::new(

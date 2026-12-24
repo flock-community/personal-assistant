@@ -100,7 +100,7 @@ pub const ID: &str = "ics";
 pub const CALENDARS_KEY: &str = "calendars";
 
 pub fn description() -> ExtensionDescription {
-    ExtensionDescription { id: ID.into(), name: "ICS address".into() }
+    ExtensionDescription { id: ID.into(), name: "ICS address".into(), no_credential: false }
 }
 
 /// One calendar of the Extension: its id, its name and its secret address. No Debug: it would print the address.

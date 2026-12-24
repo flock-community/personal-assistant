@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{SyncChange, TaskSync, Tasks};
 use pa_application::port::outbound::{
-    Clock, DisclosureStore, ExtensionError, ExtensionStore, SyncStore, TOKEN_KEY, TaskStore,
+    Clock, DisclosureStore, ExtensionDescription, ExtensionError, ExtensionStore, RegisteredExtension,
+    SyncStore, TOKEN_KEY, TaskStore,
 };
 use pa_application::service::{Ports, Services};
 use pa_application::testing::{FakeTaskExtension, Fakes};
@@ -4422,4 +4423,73 @@ async fn a_delete_of_a_task_is_sent_when_only_the_edit_of_its_subtask_came_back(
         "the Sync's own write below the Task is no change: the delete is sent"
     );
     assert_eq!(sync.titles(), ["Buy bread"]);
+}
+
+#[tokio::test]
+async fn a_no_credential_extension_can_connect_without_a_stored_token() {
+    let fakes = Fakes::new();
+    let clock = Arc::new(TestClock(Mutex::new("2026-11-19T08:00:00Z".parse().unwrap())));
+    let ports = Ports {
+        clock: clock.clone(),
+        task_extensions: vec![RegisteredExtension {
+            description: ExtensionDescription {
+                id: "local-app".into(),
+                name: "Local App".into(),
+                no_credential: true,
+            },
+            client: Some(Arc::new(FakeTaskExtension::default())),
+        }],
+        ..fakes.ports()
+    };
+    let tokens: Arc<dyn TokenCounter> = Arc::new(estimate);
+    let services = Arc::new(Services::new(ports, support::settings(), tokens).unwrap());
+
+    let view_before = services.sync.get("local-app").unwrap().view().await.unwrap();
+    assert!(view_before.token_set, "no_credential means token is considered set");
+
+    let result = services.sync.get("local-app").unwrap().connect().await.unwrap();
+
+    assert!(matches!(result, SyncChange::Saved(_)), "connect succeeds without a token");
+    let view = services.sync.get("local-app").unwrap().view().await.unwrap();
+    assert!(view.settings.connected_at.is_some(), "connected_at is recorded");
+    assert!(view.token_set, "token still considered set after connect");
+}
+
+#[tokio::test]
+async fn a_no_credential_extension_is_ready_without_a_token() {
+    let fakes = Fakes::new();
+    let clock = Arc::new(TestClock(Mutex::new("2026-11-19T08:00:00Z".parse().unwrap())));
+    let fake_ext = Arc::new(FakeTaskExtension::default());
+    fake_ext.read(TaskChanges {
+        everything: true,
+        projects: Vec::new(),
+        tasks: Vec::new(),
+        next: "all".into(),
+        ..TaskChanges::default()
+    });
+    let ports = Ports {
+        clock: clock.clone(),
+        task_extensions: vec![RegisteredExtension {
+            description: ExtensionDescription {
+                id: "local-app".into(),
+                name: "Local App".into(),
+                no_credential: true,
+            },
+            client: Some(fake_ext.clone() as Arc<_>),
+        }],
+        ..fakes.ports()
+    };
+    let tokens: Arc<dyn TokenCounter> = Arc::new(estimate);
+    let services = Arc::new(Services::new(ports, support::settings(), tokens).unwrap());
+    let ext_settings = ExtensionSettings {
+        connected_at: Some(clock.now()),
+        consent: Some(Consent { id: ApprovalId::mint(), version: CONSENT_VERSION }),
+        kept: Kept::All,
+        interval_minutes: 5,
+    };
+    fakes.store.save_extension_settings("local-app", &ext_settings).unwrap();
+
+    services.sync.get("local-app").unwrap().run().await;
+
+    assert!(!fake_ext.asked_since().is_empty(), "sync ran without a token");
 }

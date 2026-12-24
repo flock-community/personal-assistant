@@ -207,6 +207,11 @@ url = "http://127.0.0.1:8888"
 [connectors.todoist]
 url = "https://api.todoist.com"
 
+# The Things 3 Extension (ADR 0090), one of the task Extensions the backend ships. It reads and writes your Things 3
+# tasks through JXA/osascript. No token is needed: the assistant connects to Things 3 on this machine directly.
+# Connect it in the client's Features page, and choose there which projects are kept as Linked Tasks. macOS only.
+# [connectors.things]  (no settings)
+
 # Your Vault (ADR 0037): your own folder of notes, such as an Obsidian vault, off while path is empty. The assistant
 # reads it (no Approval: the notes stay on this machine) and sees the notes you changed last on every turn. It writes
 # only new notes, only in writable_folder inside the Vault, and asks for an Approval for each. A Vault you choose on the

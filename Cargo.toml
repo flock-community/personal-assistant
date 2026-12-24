@@ -16,6 +16,8 @@ pa-domain = { path = "crates/domain" }
 pa-application = { path = "crates/application" }
 pa-adapters = { path = "crates/adapters" }
 pa-extension-todoist = { path = "crates/extension-todoist" }
+pa-extension-things = { path = "crates/extension-things" }
+pa-things = { path = "crates/things" }
 pa-web = { path = "crates/web" }
 pa-app = { path = "crates/app" }
 pa-contract = { path = "crates/contract" }
@@ -61,6 +63,7 @@ tempfile = "3"
 pdf-extract = "0.12"
 hayro = "0.10"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+clap = { version = "4", features = ["derive"] }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

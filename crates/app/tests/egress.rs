@@ -93,6 +93,8 @@ fn the_only_places_that_start_a_process_are_the_connector_process_and_the_whispe
         &[
             "crates/adapters/src/outbound/connector/process.rs",
             "crates/adapters/src/outbound/transcription/server.rs",
+            // The Things library spawns osascript; it is a local app on this machine, not a network call.
+            "crates/things/src/lib.rs",
         ],
     );
     assert!(found.is_empty(), "{found:?}");
@@ -326,6 +328,7 @@ fn only_the_sync_service_reads_from_a_task_extension() {
         "crates/application/src/service.rs",
         "crates/application/src/testing.rs",
         "crates/extension-todoist/src",
+        "crates/extension-things/src",
         // The demo task manager is an Extension in Todoist's place (ADR 0073).
         "crates/adapters/src/outbound/demo/tasks.rs",
         "crates/app/src/extensions.rs",
