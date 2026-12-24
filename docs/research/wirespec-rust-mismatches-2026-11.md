@@ -11,6 +11,14 @@ TypeScript for this contract, so every issue below stands upstream. 0.24.3, whic
 2026-12, fixes issues 6, 7, 12 and 13 in the Rust emitter; their tests now pin the fix. Issues 1 and 3 are
 handled in the contract as of 2026-12-21. The other issues stand.
 
+Rust is generated with 0.26.0 since 2026-12-23, with the shared types and the serialization traits from its
+`wirespec-serde` crate (ADR 0026). That fixes issue 8: the futures are Send. Issues 2 and 11 stand: the crate writes an
+absent field as null, and a Bytes body as base64 unless its content type is `application/octet-stream`.
+`pa_contract::Wire` still handles both.
+
+Both sides generate with 0.26.1 since 2026-12-24. Its TypeScript passes the strict tsconfig of the client, so the script
+that patched the output is gone.
+
 How we tested: we captured the real HTTP traffic of a backend whose wire the contract describes, 441 request and
 response exchanges from its test suite, covering 84 of its 86 endpoints (the other two, a bytes upload and download,
 by a separate live test). We kept the distinct JSON shapes per endpoint and status (227 response bodies, 42 request
@@ -557,9 +565,7 @@ does not percent-encode a path segment (issue 12), so the web client encodes eac
       clients, as the generated `Handler` and `Call` traits return futures that are not Send (issue 8);
   - the mapping between the domain types and the generated wire types, in `crates/adapters/src/inbound/http/dto.rs`
     and the clients: the contract describes the wire, not the domain;
-  - what the TypeScript emitter has to change first: the web client's percent-encoding of path segments (issue 12),
-    and `client/scripts/patch-generated.mjs`, as the TypeScript output still imports types as values and does not
-    pass a strict tsconfig;
+  - what the TypeScript emitter has to change first: the web client's percent-encoding of path segments (issue 12);
   - the Attachment-Name header and the filename of `Content-Disposition`: they are percent-encoded UTF-8, which the
     contract cannot express, so the side that writes one encodes it and the side that reads it decodes it;
   - out of scope:

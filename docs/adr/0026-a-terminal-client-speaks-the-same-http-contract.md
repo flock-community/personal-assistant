@@ -106,3 +106,26 @@ Two upstream issues handled in the contract:
 - **Issue 3 (Integer always i64):** `Position.position` is `Ordinal = Integer(0, _)` and
   `SyncSettings.intervalMinutes` is `SyncInterval = Integer(1, 1440)`. The backend calls the generated `validate()`
   instead of `usize::try_from` / `u32::try_from`, keeping the same Problem responses.
+
+## Amendment: the shared types and the serialization traits come from `wirespec-serde` (2026-12-23)
+
+Wirespec 0.26.0 publishes the `wirespec-serde` crate, which holds the shared types of the generated Rust code and
+implements the serialization traits for every `Format`. `pa_contract::Wire` is now such a `Format`, and both Rust sides
+let the crate add `application/json` to a message without a `Content-Type`. The wire is the same as before.
+
+`Wire` is not the crate's own `Json`, because that writes an absent `T?` as null, writes a Bytes body as a base64
+string, and reports an unreadable value as one text with the path and the reason. The Wirespec that generates the Rust
+and the crate in `Cargo.toml` have to be the same version. Since 0.26.0 the futures of the generated `Handler` and `Call`
+traits are Send; the routes and the terminal client do not use them yet.
+
+## Amendment: the generated code is not checked in (2026-12-24)
+
+Both sides generate their types from `contract/session.ws` when they are built, so a checkout cannot hold output that
+is behind the contract:
+
+- `crates/contract/build.rs` writes the Rust to Cargo's `OUT_DIR`, on the first build and after a change to the
+  contract. It replaces `make generate-rust`.
+- `client/scripts/generate.mjs` writes the TypeScript to `client/src/generated`, which Git ignores. `npm ci` and the npm
+  commands that read it run it first; it does nothing while the output is up to date.
+
+The cost: building the backend needs Node, and the first build needs the network to fetch the Wirespec compiler.
