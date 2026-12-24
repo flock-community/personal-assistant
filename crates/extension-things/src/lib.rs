@@ -1,4 +1,4 @@
-//! The Extension for Things 3 (ADR 0084): a full read of all open to-dos and projects through JXA/osascript in one
+//! The Extension for Things 3 (ADR 0090): a full read of all open to-dos and projects through JXA/osascript in one
 //! call, four writes (complete, change, create, delete), and no change feed. The read always returns everything. Things
 //! has no write key, so each write reads the task first and skips a write already carried out. No credential is needed:
 //! Things is a local app. Only macOS has osascript; other platforms answer a clear error on the first call.
@@ -25,8 +25,8 @@ pub fn description() -> ExtensionDescription {
     ExtensionDescription { id: "things".into(), name: "Things 3".into(), no_credential: true }
 }
 
-/// Synthetic project that holds to-dos from the Things Inbox and from areas (to-dos with no project).
-/// Things areas are not surfaced as projects; their to-dos join the Inbox project.
+/// Synthetic project that holds to-dos with no Things project: Inbox, stray scheduled lists
+/// (Today/Upcoming/Anytime/Someday), and areas. Things areas are not surfaced as projects.
 pub const INBOX_PROJECT_ID: &str = "things-inbox";
 const INBOX_PROJECT_NAME: &str = "Inbox";
 
@@ -128,12 +128,12 @@ impl<R: Runner + Send + Sync + 'static> TaskExtension for ThingsExtension<R> {
     /// `everything` is always true. The returned point is the constant `"all"`.
     ///
     /// Projects: all Things projects (open → not archived, completed/canceled → archived). The
-    /// synthetic Inbox project (id `"things-inbox"`) always appears first and holds to-dos from the
-    /// Things Inbox and from areas (to-dos with no project). Removed projects are not reported; with
-    /// `everything = true` the core removes any project absent from the returned list.
+    /// synthetic Inbox project (id `"things-inbox"`) always appears first and holds to-dos with no
+    /// Things project (Inbox, Today/Upcoming/Anytime/Someday stray lists, areas). Removed projects
+    /// are not reported; with `everything = true` the core removes any project absent from the list.
     ///
-    /// To-dos: all open to-dos from each project and project-less ones from Inbox and areas. Trash
-    /// and Logbook are excluded. Completion and deletion are found by the core's per-task lookup.
+    /// To-dos: all open to-dos from each project and project-less ones from stray lists and areas.
+    /// Trash and Logbook are excluded. Completion and deletion are found by the core's per-task lookup.
     async fn changes(&self, _since: Option<&str>) -> Result<TaskChanges, ExtensionError> {
         let things = Arc::clone(&self.things);
         let snapshot: Snapshot = tokio::task::spawn_blocking(move || things.open_snapshot())
