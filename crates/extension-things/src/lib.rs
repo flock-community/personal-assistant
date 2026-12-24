@@ -277,7 +277,8 @@ impl<R: Runner + Send + Sync + 'static> TaskExtension for ThingsExtension<R> {
                 let existing_id = existing_id.clone();
                 match things.todo(&existing_id) {
                     Ok(t) if !t.trashed => return Ok(Some(map_todo(&t))),
-                    _ => {}
+                    Ok(_) | Err(ThingsError::NotFound(_)) => {}
+                    Err(e) => return Err(map_error(e)),
                 }
                 idmap.retain(|(k, _)| k != &key);
                 save_idmap(&storage, idmap.clone());

@@ -515,6 +515,31 @@ async fn create_returns_none_when_project_not_found() {
     assert_eq!(result, None);
 }
 
+#[tokio::test]
+async fn create_transient_lookup_error_returns_err_and_keeps_key_in_idmap() {
+    let runner = FakeRunner::with(vec![Err(ThingsError::Script("timeout".into()))]);
+
+    let store: Arc<dyn ExtensionStore> = Arc::new(InMemoryStore::default());
+    let storage = ExtensionStorage::new(Arc::clone(&store), "things");
+    storage.set("idmap", &format!(r#"[["{KEY}","T_existing"]]"#)).unwrap();
+
+    let ext = ThingsExtension::new(runner, storage);
+
+    let new_task = pa_domain::tasks::NewTask {
+        project_id: INBOX_PROJECT_ID.into(),
+        parent: None,
+        title: "Task".into(),
+        description: String::new(),
+        due: None,
+    };
+    let result = ext.create(&new_task, KEY).await;
+
+    assert!(result.is_err());
+    let stored = store.get("things", "idmap").unwrap().unwrap();
+    let map: Vec<[String; 2]> = serde_json::from_str(&stored).unwrap();
+    assert!(map.iter().any(|[k, id]| k == KEY && id == "T_existing"), "key must stay in idmap on transient error");
+}
+
 // ---- delete() tests ----
 
 #[tokio::test]
