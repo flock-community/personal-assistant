@@ -60,7 +60,7 @@ Your data is readable only under your own custody. Your own assistant's database
 
 ## 🤝 Contributing
 
-Open questions are worked in Linear and decisions that are hard to reverse become ADRs. Before a PR, run `make check` (what CI runs) and `cd client && npm run check`.
+Open questions are worked in Linear and decisions that are hard to reverse become ADRs. The types of the HTTP contract are generated from `contract/session.ws` during the build, so building the backend needs Node as well as Rust. Before a PR, run `make check` (what CI runs) and `cd client && npm run check`.
 
 ## 📄 License
 

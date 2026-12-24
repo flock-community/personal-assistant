@@ -14,7 +14,7 @@ fn shape(path: &str) -> String {
 }
 
 fn contracted() -> BTreeSet<(String, String)> {
-    let endpoints = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract/src/generated/endpoint");
+    let endpoints = Path::new(pa_contract::GENERATED).join("endpoint");
     let template = Regex::new(r#"fn path_template\(&self\) -> &'static str \{ "([^"]*)" \}"#).unwrap();
     let method = Regex::new(r"fn method\(&self\) -> Method \{ Method::(\w+) \}").unwrap();
     std::fs::read_dir(endpoints)

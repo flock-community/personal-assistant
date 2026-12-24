@@ -5,14 +5,22 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
+    "predev": "npm run generate",
     "dev": "vite",
+    "prebuild": "npm run generate",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "pretest": "npm run generate",
     "test": "vitest run",
+    "pretest:watch": "npm run generate",
     "test:watch": "vitest",
-    "generate": "wirespec compile -i ../contract -o src/generated -l TypeScript --shared && node scripts/patch-generated.mjs",
+    "generate": "node scripts/generate.mjs",
+    "prepare": "npm run generate",
+    "precheck": "npm run generate",
     "check": "tsc --noEmit && vitest run && vite build",
+    "pree2e": "npm run generate",
     "e2e": "playwright test",
+    "pree2e:real": "npm run generate",
     "e2e:real": "playwright test -c playwright.real.config.ts"
   },
   "dependencies": {

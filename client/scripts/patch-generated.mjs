@@ -1,4 +1,4 @@
-// Runs after `wirespec compile`. Two problems in the emitter's output, fixed
+// Runs after `wirespec compile`, from generate.mjs. Two problems in the emitter's output, fixed
 // here instead of by hand so a regenerate stays a single command:
 //
 // - Most types (Wirespec, Role, MessageId, ...) are interfaces, type aliases
