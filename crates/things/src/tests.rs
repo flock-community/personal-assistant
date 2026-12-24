@@ -396,6 +396,7 @@ fn error_mapping_generic_script_error() {
 #[test]
 fn no_script_contains_interpolation() {
     let scripts = [
+        include_str!("../scripts/serialize.js"),
         include_str!("../scripts/list.js"),
         include_str!("../scripts/todos.js"),
         include_str!("../scripts/projects.js"),
