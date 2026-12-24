@@ -335,6 +335,10 @@ else
     warn "Clone failed. The repository is private: sign in first (for example 'gh auth login'), then re-run."
     exit 1
   fi
+  if [[ -z "$PA_REF" && -n "$(git -C "$PA_DIR" tag --list 'v*')" ]]; then
+    (cd "$PA_DIR" && scripts/checkout-release.sh "$(git tag --list 'v*' --sort=-v:refname | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | sed -n 1p)") \
+      || warn "Could not check out the newest release; staying on the default branch."
+  fi
 fi
 cd "$PA_DIR"
 ENV_FILE="$PA_DIR/.env"
@@ -640,7 +644,6 @@ pause
 # ── 12 ────────────────────────────────────────────────────────────────────
 stage "Desktop app"
 APP_NAME="Personal Assistant.app"
-APP_BUILT="desktop/src-tauri/target/release/bundle/macos/$APP_NAME"
 app=""
 if [[ "$OS" != Darwin ]]; then
   LINUX_APP="$PA_DIR/desktop/src-tauri/target/release/pa-desktop"
@@ -659,19 +662,13 @@ if [[ "$OS" != Darwin ]]; then
 else
   say "A Mac app that starts the model server, your assistant and the client from this checkout,"
   say "shows the client in its own window, and stops them when you quit, asking whether the model server keeps running."
-  say "Its Update menu pulls and rebuilds."
+  say "Its Update menu gets the newest release and builds it."
   [[ -d "/Applications/$APP_NAME" ]] && app="/Applications/$APP_NAME"
   if [[ -n "$app" ]] && ! confirm "It is in /Applications already. Rebuild it?"; then
     :
-  elif confirm "Build the desktop app? (installs tauri-cli once; several minutes)"; then
-    run_cmd "the desktop app" make desktop
-    if [[ -d "$APP_BUILT" ]]; then
-      app="$APP_BUILT"
-      if confirm "Copy it to /Applications, so it lives in Launchpad and the Dock?"; then
-        run_cmd "copy to /Applications" ditto "$APP_BUILT" "/Applications/$APP_NAME"
-        [[ -d "/Applications/$APP_NAME" ]] && app="/Applications/$APP_NAME"
-      fi
-    fi
+  elif confirm "Build the desktop app and put it in /Applications? (installs tauri-cli once; several minutes)"; then
+    run_cmd "the desktop app" make desktop-install
+    [[ -d "/Applications/$APP_NAME" ]] && app="/Applications/$APP_NAME"
   fi
 fi
 pause

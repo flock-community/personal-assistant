@@ -25,9 +25,9 @@ const outcomeText: Record<CheckOutcome, string> = {
 };
 
 const outcomeTitle: Record<CheckOutcome, string> = {
-  available: "Pull the latest sources, build them and restart",
+  available: "Get the newest release, build it and restart",
   current: "Already up to date; check again",
-  failed: "Could not reach the upstream; the app's log says why. Check again",
+  failed: "Could not check for a release; the app's log says why. Check again",
   busy: "The app is starting or updating; check again when it is done",
 };
 
