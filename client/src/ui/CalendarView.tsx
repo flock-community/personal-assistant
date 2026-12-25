@@ -29,7 +29,7 @@ import { useMediaQuery } from "./motion";
 import { SegmentedTabs, tabId } from "./SegmentedTabs";
 import { ConfirmDelete } from "./TasksView";
 
-/** What the Calendar tab asks of the backend (ADR 0076). */
+/** What the Calendar tab asks of the backend (ADR 0077). */
 export interface CalendarActions {
   /** The Events of the days `from` up to, not including, `to`. */
   onRange: (from: string, to: string) => Promise<CalendarListing>;
@@ -44,7 +44,7 @@ export interface CalendarActions {
 type Editing = { kind: "new"; draft: EventDraft } | { kind: "edit"; event: CalendarEvent };
 
 /**
- * The Calendar tab (ADR 0076): the Calendars by day, week, month or as a list, beside the list of Calendars. The user
+ * The Calendar tab (ADR 0077): the Calendars by day, week, month or as a list, beside the list of Calendars. The user
  * creates an Event by selecting a slot, drags or resizes one, and opens one to change or delete it. An Event of a
  * read-only Calendar only opens.
  */

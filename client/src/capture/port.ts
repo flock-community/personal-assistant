@@ -442,7 +442,7 @@ export interface Subtask {
   below?: string[];
 }
 
-/** One Event of a Calendar (ADR 0023, ADR 0076). `start` and `end` carry the offset of the configured place; `end`
+/** One Event of a Calendar (ADR 0023, ADR 0077). `start` and `end` carry the offset of the configured place; `end`
  * is exclusive. `writable` is false in a read-only Calendar, and for an Event with attendees in a Linked Calendar. */
 export interface CalendarEvent {
   id: string;
@@ -458,7 +458,7 @@ export interface CalendarEvent {
   attendees?: string[];
 }
 
-/** A Calendar (ADR 0076). `extension` names the Extension of a Linked Calendar; absent for a Local Calendar. `colour`
+/** A Calendar (ADR 0077). `extension` names the Extension of a Linked Calendar; absent for a Local Calendar. `colour`
  * is #rrggbb. `assistantReads`: the model and a Round read it. */
 export interface CalendarInfo {
   id: string;
@@ -1082,7 +1082,7 @@ export interface Transport {
   cancelReply(sessionId: SessionId): Promise<void>;
   /** The coming days, or the days `from` up to, not including, `to` (YYYY-MM-DD in the place's zone). */
   getCalendar(from?: string, to?: string): Promise<CalendarListing>;
-  /** The Calendars: the Local ones first, then each Extension's (ADR 0076). */
+  /** The Calendars: the Local ones first, then each Extension's (ADR 0077). */
   listCalendars(): Promise<CalendarInfo[]>;
   /** A new Local Calendar. Rejects with "invalid-fields". */
   createCalendar(draft: CalendarDraft): Promise<CalendarInfo>;

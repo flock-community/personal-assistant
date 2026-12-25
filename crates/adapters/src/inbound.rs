@@ -27,9 +27,9 @@ pub struct Inbound {
     pub models: Arc<dyn Models>,
     pub notebook: Arc<dyn Notebook>,
     pub calendar: Arc<dyn CalendarEvents>,
-    /// The Calendars and their Events (ADR 0076). None are listed until the composition root gives them.
+    /// The Calendars and their Events (ADR 0077). None are listed until the composition root gives them.
     pub calendars: Arc<dyn Calendars>,
-    /// The calendars the user adds by address to the ICS Extension (ADR 0076).
+    /// The calendars the user adds by address to the ICS Extension (ADR 0077).
     pub calendar_addresses: Arc<dyn CalendarAddresses>,
     pub voice_notes: Arc<dyn VoiceNotes>,
     pub transcription: Arc<dyn Transcription>,

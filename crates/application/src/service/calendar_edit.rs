@@ -1,4 +1,4 @@
-//! The Calendar tab's changes to the Calendars and their Local Events (ADR 0076).
+//! The Calendar tab's changes to the Calendars and their Local Events (ADR 0077).
 
 use std::sync::Arc;
 

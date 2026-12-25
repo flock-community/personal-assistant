@@ -1849,7 +1849,7 @@ export function App() {
     setCalendar(await transportRef.current.getCalendar());
   }
 
-  /** A change in the Calendar tab (ADR 0076). The Agenda and the list of Calendars are read again after it. */
+  /** A change in the Calendar tab (ADR 0077). The Agenda and the list of Calendars are read again after it. */
   async function calendarCall<T>(work: () => Promise<T>): Promise<Outcome<T>> {
     const outcome = await call(
       work,

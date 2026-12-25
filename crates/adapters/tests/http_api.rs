@@ -1705,7 +1705,7 @@ mod models {
     }
 }
 
-/// The listing reads the Calendars of the store (ADR 0076), which `crates/app/tests/calendars.rs` covers with the
+/// The listing reads the Calendars of the store (ADR 0077), which `crates/app/tests/calendars.rs` covers with the
 /// composed backend. Here, with none wired, the calendar is configured and empty, and a wrong span is refused.
 #[tokio::test]
 async fn the_calendar_with_no_calendars_wired_is_empty_and_a_wrong_span_is_refused() {
@@ -1749,7 +1749,7 @@ impl pa_application::port::inbound::CalendarAddresses for OneAddress {
     }
 }
 
-/// The Calendar routes over a real store (ADR 0076), so the wire samples hold every calendar type.
+/// The Calendar routes over a real store (ADR 0077), so the wire samples hold every calendar type.
 #[tokio::test]
 async fn the_calendar_routes_list_create_change_and_delete_calendars_and_events() {
     let api = api();

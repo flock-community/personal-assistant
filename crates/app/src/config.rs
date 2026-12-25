@@ -90,8 +90,8 @@ impl Default for NotebookConfig {
     }
 }
 
-/// The user's calendar (ADR 0023). Its secret address is a credential, so it comes from `CALENDAR_ICS_URL` only and is
-/// never in a file or a log. `days` is how far ahead the calendar block reads.
+/// The user's Calendars (ADR 0077). `days` is how far ahead the calendar block reads. `ics_url` is the address from
+/// `CALENDAR_ICS_URL`, which the ICS Extension adopts once; it is a credential, so it is never in a file or a log.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct CalendarConfig {
@@ -789,18 +789,11 @@ impl Config {
         let set = |name: &str| environment.var(name).is_some();
         let demo_source = |file: &str| format!("demo mode: {}", self.demo.fixtures.join(file).display());
         let model_key = if self.inference.engine == "omlx" { "OMLX_API_KEY" } else { "LLAMA_API_KEY" };
-        let mut secrets = vec![
-            SecretStatus {
-                name: "Model server API key".into(),
-                source: model_key.into(),
-                set: set(model_key),
-            },
-            SecretStatus {
-                name: "Calendar address".into(),
-                source: if demo { demo_source("calendar.json") } else { "CALENDAR_ICS_URL".into() },
-                set: demo || !self.calendar.ics_url.is_empty(),
-            },
-        ];
+        let mut secrets = vec![SecretStatus {
+            name: "Model server API key".into(),
+            source: model_key.into(),
+            set: set(model_key),
+        }];
         secrets.extend(GMAIL_CREDENTIALS.map(|name| {
             SecretStatus {
                 name: match name {

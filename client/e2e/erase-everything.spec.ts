@@ -21,7 +21,7 @@ test("Erase everything waits for the typed word, then leaves no Session or perso
   const section = page.getByRole("region", { name: "Erase everything" });
   const button = section.getByRole("button", { name: "Erase everything" });
   const field = section.getByLabel("Type ERASE to confirm.");
-  await expect(section.getByRole("list", { name: "Kept" })).toContainText("Gmail and the calendar");
+  await expect(section.getByRole("list", { name: "Kept" })).toContainText("The Calendars, without their Events");
   await expect(button).toBeDisabled();
   await field.fill("erase");
   await expect(button).toBeDisabled();

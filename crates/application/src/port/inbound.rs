@@ -780,7 +780,7 @@ pub trait CalendarEvents: Send + Sync {
     async fn between(&self, from: NaiveDate, until: NaiveDate) -> Upcoming;
 }
 
-/// Why a change to a Calendar or an Event was not made (ADR 0076).
+/// Why a change to a Calendar or an Event was not made (ADR 0077).
 #[derive(Debug, thiserror::Error)]
 pub enum CalendarRefusal {
     #[error("not found")]
@@ -813,7 +813,7 @@ pub struct EventInput {
     pub notes: String,
 }
 
-/// The Calendars and their Events, as the Calendar tab changes them (ADR 0076).
+/// The Calendars and their Events, as the Calendar tab changes them (ADR 0077).
 #[async_trait]
 pub trait Calendars: Send + Sync {
     /// The place's zone, in which the clients read the Events.
@@ -861,7 +861,7 @@ pub trait Calendars: Send + Sync {
     fn delete_event(&self, id: &str) -> Result<crate::port::outbound::ListedEvent, CalendarRefusal>;
 }
 
-/// The calendars of an Extension that the user adds by address, as the ICS Extension's are (ADR 0076). The address is
+/// The calendars of an Extension that the user adds by address, as the ICS Extension's are (ADR 0077). The address is
 /// secret: nothing here returns it.
 #[async_trait]
 pub trait CalendarAddresses: Send + Sync {

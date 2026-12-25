@@ -527,7 +527,7 @@ if confirm "Connect a calendar?"; then
   ask_secret CALENDAR_ICS_URL "Paste the address:"
   [[ -n "$CALENDAR_ICS_URL" ]] && write_env CALENDAR_ICS_URL "$CALENDAR_ICS_URL"
 else
-  note "Skipped. Re-run this wizard to add it later."
+  note "Skipped. Add one later in the client, under Features > Calendar."
   sleep 1
 fi
 
