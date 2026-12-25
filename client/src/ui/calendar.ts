@@ -1,6 +1,6 @@
 // The Calendar tab renders in UTC with offsets cut off, so FullCalendar shows the place's wall-clock times whatever
 // the browser's zone is, as the agenda does by slicing `start` (ADR 0023). An EventDraft takes the same wall times back
-// (ADR 0076).
+// (ADR 0077).
 
 import type { EventInput } from "@fullcalendar/react";
 import type { CalendarEvent, CalendarInfo, EventDraft } from "../capture/port";

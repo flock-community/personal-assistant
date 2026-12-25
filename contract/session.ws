@@ -703,7 +703,7 @@ endpoint RemoveSpeechModel DELETE /transcription/models/{name: String} -> {
   404 -> Problem
 }
 
-/* One Event of a Calendar (ADR 0023, ADR 0076). start carries the offset of place.zone, so a client reads the date
+/* One Event of a Calendar (ADR 0023, ADR 0077). start carries the offset of place.zone, so a client reads the date
    and time the event has there. An all-day event starts at midnight. end is exclusive and carries the same offset;
    it equals start for an event without length. calendarId names its Calendar. writable is false for an Event of a
    read-only Calendar, and for one with attendees in a Linked Calendar. attendees are read only. */
@@ -721,14 +721,14 @@ type CalendarEvent {
 }
 
 /* The Events of every Calendar over the next calendar.days days, or over the days from up to, not including, to
-   (YYYY-MM-DD in place.zone, at most 42 days apart), soonest first. configured is always true since ADR 0076: the
+   (YYYY-MM-DD in place.zone, at most 42 days apart), soonest first. configured is always true since ADR 0077: the
    Local Calendar Personal exists from the start. */
 type Calendar {
   configured: Boolean,
   events: CalendarEvent[]?
 }
 
-/* One Calendar (ADR 0076). extension is the id of the Extension that keeps a Linked Calendar, absent for a Local
+/* One Calendar (ADR 0077). extension is the id of the Extension that keeps a Linked Calendar, absent for a Local
    Calendar. colour is #rrggbb. assistantReads: whether the model and a Round read it. */
 type CalendarInfo {
   id: String,
@@ -826,7 +826,7 @@ endpoint DeleteEvent DELETE /calendar/events/{id: String} -> {
   409 -> Problem
 }
 
-/* The calendars of the ICS Extension (ADR 0076). Adding or removing one starts a Sync of the calendars. */
+/* The calendars of the ICS Extension (ADR 0077). Adding or removing one starts a Sync of the calendars. */
 endpoint ListIcsCalendars GET /calendars/ics -> {
   200 -> IcsCalendar[]
 }

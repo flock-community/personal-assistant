@@ -2,8 +2,9 @@
 # Environment overrides: PA_HOST, PA_PORT, PA_DB_PATH, PA_DB_ENCRYPTION, PA_DB_KEY_FILE, PA_ENGINE, PA_MODEL_URL, PA_EMBEDDING_URL, PA_MODEL,
 # PA_EMBEDDING_MODEL, PA_TRANSCRIPTION_URL, NOTEBOOK_PATH, PA_GMAIL_ENABLED, PA_WEB_SEARCH_ENABLED, PA_SEARXNG_URL,
 # PA_VAULT_PATH, PA_DEMO.
-# Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (the
-# calendar's secret address), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail Connector.
+# Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (a
+# first calendar address, see [calendar]), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail
+# Connector.
 # The client's settings page (the gear) stores values of [inference] enable_thinking, [place], [onboarding], [context],
 # [calendar], [mail_assist], [rounds], [approvals] and the Connectors' enabled over this file, in the database (ADR 0036).
 
@@ -82,7 +83,7 @@ min_turns = 8
 drop_block = 8
 part5_floor = 1500
 chunk = 2000
-# The calendar block (ADR 0023), at most 20 events. Part 5 keeps it when no calendar is configured.
+# The calendar block (ADR 0023), at most 20 events. Part 5 keeps it while the Calendar Feature is off.
 calendar = 400
 # The block of the notes you changed last in your Vault (ADR 0037). Part 5 keeps it while no Vault is in use.
 vault = 250
@@ -107,9 +108,9 @@ thread_summaries = true
 [notebook]
 path = "~/vaults/assistant"
 
-# The calendar (ADR 0023): its secret ICS address comes from CALENDAR_ICS_URL; unset switches it off. days is how far
-# ahead the block in the current Message reads. enabled is its switch on the client's Features page (ADR 0069): false
-# reads nothing and keeps the address.
+# The Calendars (ADR 0077): the assistant's own, and a read-only one for each secret ICS address the user adds on the
+# client's Features page, under Calendar. An address in CALENDAR_ICS_URL is adopted once, while none was added there.
+# days is how far ahead the block in the current Message reads. enabled is the switch on the Features page (ADR 0069).
 [calendar]
 enabled = true
 days = 7

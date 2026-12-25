@@ -282,7 +282,8 @@ async fn the_settings_say_whether_each_secret_is_set_and_hold_no_secret_value() 
     let set: Vec<(&str, bool)> =
         secrets.iter().map(|s| (s["source"].as_str().unwrap(), s["set"].as_bool().unwrap())).collect();
     assert!(set.contains(&("LLAMA_API_KEY", true)));
-    assert!(set.contains(&("CALENDAR_ICS_URL", true)));
+    // The calendar addresses are on the Features page (ADR 0077); the environment does not say which there are.
+    assert!(!text.contains("CALENDAR_ICS_URL"));
     assert!(set.contains(&("GMAIL_REFRESH_TOKEN", true)));
     assert_eq!(secrets.last().unwrap()["name"], "Database key");
     assert_eq!(secrets.last().unwrap()["set"], true);

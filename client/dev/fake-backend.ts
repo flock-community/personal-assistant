@@ -379,7 +379,7 @@ export function harnessView(store: Store): HarnessView {
     ],
     secrets: [
       { name: "Model server API key", source: "OMLX_API_KEY", set: true },
-      { name: "Calendar address", source: "CALENDAR_ICS_URL", set: false },
+      { name: "Gmail client id", source: "GMAIL_CLIENT_ID", set: false },
     ],
     unreachable: [],
   };

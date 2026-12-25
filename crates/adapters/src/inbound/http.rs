@@ -1248,7 +1248,7 @@ async fn get_calendar(cx: &Cx, request: api::get_calendar::Request) -> Result<ap
     Ok(api::get_calendar::Response200::new(dto::listed_calendar(&events, zone)).into())
 }
 
-/// A refused change to a Calendar or an Event as its Problem (ADR 0076).
+/// A refused change to a Calendar or an Event as its Problem (ADR 0077).
 fn calendar_answer<T, A>(result: Result<T, CalendarRefusal>, on_done: impl FnOnce(T) -> A) -> Result<A> {
     Ok(match result {
         Ok(done) => on_done(done),

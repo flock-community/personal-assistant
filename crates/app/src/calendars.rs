@@ -1,4 +1,4 @@
-//! The calendars the user adds to the ICS Extension by address (ADR 0076), on the Features page.
+//! The calendars the user adds to the ICS Extension by address (ADR 0077), on the Features page.
 
 use std::sync::Arc;
 

@@ -77,6 +77,7 @@ export function EraseEverything({
             <li>Every Session and its Messages, the focus of each day included</li>
             <li>Every Fact, Thread, Thread summary and person</li>
             <li>Every Project, Task and Subtask</li>
+            <li>Every Event in your Calendars; those of a calendar address are read again from it</li>
             <li>The mail summaries, verdicts and drafts, the Latest developments, and your Scheduled tasks and their runs</li>
             <li>Disclosures, Blocked Calls and Approvals asked or given for one Session</li>
             <li>The pages the assistant wrote in the Notebook folder</li>
@@ -86,7 +87,8 @@ export function EraseEverything({
         <div>
           <h3 className="hud-label m-0 mb-1">Stays</h3>
           <ul aria-label="Kept" className="m-0 list-disc pl-5">
-            <li>The Connectors, such as Gmail and the calendar, and their credentials</li>
+            <li>The Connectors, such as Gmail, and their credentials</li>
+            <li>The Calendars, without their Events, and the calendar addresses</li>
             <li>The tools you always allow</li>
             <li>Your settings, the Modes, the Vault and the assistant’s name</li>
             <li>Your own notes, in the Vault and in the Notebook folder</li>

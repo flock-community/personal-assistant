@@ -107,7 +107,7 @@ describe("settings", () => {
       restartPending: [],
       fixed: [],
       secrets: [
-        { name: "Calendar address", source: "CALENDAR_ICS_URL", set: true },
+        { name: "Gmail client id", source: "GMAIL_CLIENT_ID", set: true },
       ],
       unreachable: [],
     };
@@ -133,7 +133,7 @@ describe("settings", () => {
 
     expect(result.settings).toEqual({ "calendar.days": 3 });
     expect(result.secrets).toEqual([
-      { name: "Calendar address", source: "CALENDAR_ICS_URL", set: true },
+      { name: "Gmail client id", source: "GMAIL_CLIENT_ID", set: true },
     ]);
     expect(fetchMock.mock.calls[0]![0]).toBe("/harness");
     expect(fetchMock.mock.calls[0]![1]).toMatchObject({
