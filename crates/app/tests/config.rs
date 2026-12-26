@@ -311,3 +311,31 @@ fn the_todoist_token_is_in_no_configuration_and_the_address_is_fixed() {
     let fixed = config.fixed(&none());
     assert!(fixed.contains(&("connectors.todoist.url", Some("https://api.todoist.com".to_string()))));
 }
+
+#[test]
+fn the_makefile_hands_over_the_models_the_user_can_download() {
+    assert_eq!(Config::model_catalog(&none()).unwrap(), None);
+
+    let entries = "gemma|unsloth/gemma-GGUF|16.9 GB|Q4/a.gguf mmproj.gguf|The default.|Mac with 32 GB; qwen|mlx/qwen|16.1 GB| ||;";
+    let environment = Vars(HashMap::from([("PA_MODEL_DIR", "/models"), ("PA_MODEL_CATALOG", entries)]));
+    let (dir, models) = Config::model_catalog(&environment).unwrap().unwrap();
+    assert_eq!(dir, std::path::PathBuf::from("/models"));
+    assert_eq!((models[0].name.as_str(), models[0].size.as_str()), ("gemma", "16.9 GB"));
+    assert_eq!((models[0].note.as_str(), models[0].fits.as_str()), ("The default.", "Mac with 32 GB"));
+    assert_eq!(models[0].files, ["Q4/a.gguf", "mmproj.gguf"]);
+    assert_eq!((models[1].repo.as_str(), models[1].files.len()), ("mlx/qwen", 0));
+
+    let broken = Vars(HashMap::from([("PA_MODEL_DIR", "/models"), ("PA_MODEL_CATALOG", "gemma")]));
+    assert!(Config::model_catalog(&broken).is_err());
+}
+
+#[test]
+fn the_hugging_face_login_is_looked_up_where_the_hf_program_keeps_it() {
+    let file = |vars: &[(&'static str, &'static str)]| {
+        pa_app::config::hub_token(&Vars(vars.iter().copied().collect())).file.unwrap()
+    };
+    assert_eq!(file(&[("HOME", "/h")]), PathBuf::from("/h/.cache/huggingface/token"));
+    assert_eq!(file(&[("HOME", "/h"), ("HF_HOME", "/hf")]), PathBuf::from("/hf/token"));
+    let token = pa_app::config::hub_token(&Vars(HashMap::from([("HF_TOKEN", "hf_abc")])));
+    assert_eq!((token.value.as_deref(), token.file), (Some("hf_abc"), None));
+}

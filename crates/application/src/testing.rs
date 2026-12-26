@@ -4199,6 +4199,58 @@ impl crate::port::outbound::Transcriber for ScriptedTranscriber {
     }
 }
 
+/// Two models to download, "small" and "large"; "large" is on disk. A download stays at a quarter.
+#[derive(Default)]
+pub struct FakeModelDownloads {
+    running: Mutex<Option<String>>,
+    logging_in: Mutex<bool>,
+}
+
+#[async_trait]
+impl crate::port::outbound::ModelDownloads for FakeModelDownloads {
+    fn list(&self) -> crate::port::outbound::DownloadableModels {
+        use crate::port::outbound::{CatalogModel, DownloadableModels, HubLogin, ModelDownload, ModelOnDisk};
+        let model = |name: &str| CatalogModel {
+            name: name.into(),
+            repo: format!("org/{name}"),
+            size: "4 GB".into(),
+            files: Vec::new(),
+            note: "The default.".into(),
+            fits: "Mac with 16 GB".into(),
+        };
+        DownloadableModels {
+            models: vec![(model("small"), ModelOnDisk::Absent), (model("large"), ModelOnDisk::Ready)],
+            download: self.running.lock().unwrap().clone().map_or(ModelDownload::Idle, |model| {
+                ModelDownload::Running { model, done: 1_000_000_000, total: 4_000_000_000 }
+            }),
+            login: match *self.logging_in.lock().unwrap() {
+                true => {
+                    HubLogin::Waiting { url: "https://hf.co/oauth/device".into(), code: "ABCD-1234".into() }
+                }
+                false => HubLogin::LoggedOut { problem: None },
+            },
+        }
+    }
+
+    fn start(&self, model: &str) -> Result<(), crate::port::outbound::DownloadRefusal> {
+        use crate::port::outbound::DownloadRefusal;
+        let mut running = self.running.lock().unwrap();
+        match model {
+            "small" if running.is_some() => Err(DownloadRefusal::Running),
+            "small" => {
+                *running = Some(model.into());
+                Ok(())
+            }
+            "large" => Err(DownloadRefusal::OnDisk),
+            _ => Err(DownloadRefusal::NotInCatalog),
+        }
+    }
+
+    async fn log_in(&self) {
+        *self.logging_in.lock().unwrap() = true;
+    }
+}
+
 /// A Whisper server that starts and stops in memory (ADR 0068), and records the installs and removals asked of it.
 pub struct FakeSpeechServer {
     installed: Mutex<Vec<String>>,
@@ -4335,6 +4387,7 @@ pub struct Fakes {
     pub transcriber: Option<Arc<ScriptedTranscriber>>,
     /// The Whisper server (ADR 0068): by default one another program runs, so a voice note is transcribed at once.
     pub speech: Arc<FakeSpeechServer>,
+    pub model_downloads: Arc<FakeModelDownloads>,
     pub gmail: Option<Arc<FakeGmail>>,
     pub vault: Arc<InMemoryVault>,
     pub task_extension: Option<Arc<FakeTaskExtension>>,
@@ -4353,6 +4406,7 @@ impl Fakes {
             folder: None,
             transcriber: None,
             speech: Arc::new(FakeSpeechServer::elsewhere()),
+            model_downloads: Arc::new(FakeModelDownloads::default()),
             gmail: None,
             vault: Arc::new(InMemoryVault::default()),
             task_extension: None,
@@ -4451,6 +4505,7 @@ impl Fakes {
                 None => Arc::new(crate::port::outbound::NoTranscriber),
             },
             speech: self.speech.clone(),
+            model_downloads: self.model_downloads.clone(),
             connectors: self
                 .connectors
                 .iter()

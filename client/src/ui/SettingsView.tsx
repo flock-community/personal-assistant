@@ -6,8 +6,9 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import type { HarnessValues, HarnessView, ModelList } from "../capture/port";
+import type { DownloadableModels, HarnessValues, HarnessView, ModelList } from "../capture/port";
 import { ModelControl } from "./ModelControl";
+import { ModelDownloads } from "./ModelDownloads";
 import type { Outcome } from "./EraseView";
 import { InfoNote } from "./InfoDot";
 import { LoadingRows } from "./LoadingRows";
@@ -177,9 +178,12 @@ export interface ModelActions {
   models?: ModelList;
   onList: () => Promise<unknown>;
   onSwitch: (name: string) => Promise<unknown>;
+  onListDownloads: () => Promise<DownloadableModels>;
+  onDownload: (name: string) => Promise<DownloadableModels>;
+  onLogin: () => Promise<DownloadableModels>;
 }
 
-function ModelSection({ models, onList, onSwitch }: ModelActions) {
+function ModelSection({ models, onList, onSwitch, onListDownloads, onDownload, onLogin }: ModelActions) {
   return (
     <section aria-label="Model" className="settings-section">
       <h3 className="hud-label m-0 mb-2 text-accent">Model</h3>
@@ -195,6 +199,7 @@ function ModelSection({ models, onList, onSwitch }: ModelActions) {
           <ModelControl models={models} onList={onList} onSwitch={onSwitch} />
         </div>
       </div>
+      <ModelDownloads served={models} onList={onListDownloads} onDownload={onDownload} onLogin={onLogin} />
     </section>
   );
 }

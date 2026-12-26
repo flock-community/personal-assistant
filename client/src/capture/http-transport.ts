@@ -61,6 +61,7 @@ import {
   type MessageId,
   type ModeCatalog,
   type ModelHealth,
+  type DownloadableModels,
   type ModelList,
   type Project,
   type NotebookReading,
@@ -478,6 +479,20 @@ export function httpTransport(): Transport {
 
     async switchModel(name: string): Promise<ModelList> {
       return ok(() => api.switchModel({ body: { name } }));
+    },
+
+    async listDownloadableModels(): Promise<DownloadableModels> {
+      return ok(() => api.listDownloadableModels());
+    },
+
+    async downloadModel(name: string): Promise<DownloadableModels> {
+      const response = await answered(() => api.startModelDownload({ body: { name } }));
+      if (response.status === 202) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async startHubLogin(): Promise<DownloadableModels> {
+      return (await answered(() => api.startHubLogin())).body;
     },
 
     async getModelHealth(): Promise<ModelHealth> {

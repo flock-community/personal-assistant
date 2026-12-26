@@ -17,7 +17,19 @@ MODEL_API_KEY_VAR := OMLX_API_KEY
 # oMLX loads each model from a direct subdirectory of MODEL_DIR holding a config.json.
 MODEL_MARKER := config.json
 
-MODELS_ALL := Qwen3.8-27B-4bit gemma-4-26b-a4b-it-4bit Qwen4-35B-A3B-MLX-4bit
+# ADR 0092: chosen for this assistant, the default first. NOTE_ and FITS_ are what the client says about each; they hold
+# no quote, "|" or ";". On a Mac about three quarters of the memory can hold the model, its context and the embedding
+# model; the FITS_ below are estimates from the size.
+MODELS_ALL := Qwen3.6-35B-A3B-4bit Qwen4-35B-A3B-MLX-4bit
+
+NOTE_Qwen3.6-35B-A3B-4bit := Default
+FITS_Qwen3.6-35B-A3B-4bit := 36 GB Mac (estimate)
+NOTE_Qwen4-35B-A3B-MLX-4bit := Newer, larger
+# About 11 GB of it is an n-gram table that oMLX leaves on the SSD when the whole model does not fit in memory.
+FITS_Qwen4-35B-A3B-MLX-4bit := 48 GB Mac, tight on 36 GB (estimate)
+
+REPO_Qwen3.6-35B-A3B-4bit := mlx-community/Qwen3.6-35B-A3B-4bit
+SIZE_Qwen3.6-35B-A3B-4bit := 20.4 GB
 
 REPO_Qwen4-35B-A3B-MLX-4bit := unsloth/Qwen4-35B-A3B-MLX-4bit
 SIZE_Qwen4-35B-A3B-MLX-4bit := 35.5 GB
@@ -34,7 +46,7 @@ EMBED_MODEL   := Qwen3-Embedding-0.6B-8bit
 EMBED_REPO    := mlx-community/Qwen3-Embedding-0.6B-8bit
 EMBED_FILE    :=
 # The backend names both models in each request; oMLX serves every model in MODEL_DIR on one port.
-BACKEND_ENV = PA_ENGINE=omlx PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" \
+BACKEND_ENV = PA_ENGINE=omlx PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" $(CATALOG_ENV) \
               PA_EMBEDDING_URL=http://127.0.0.1:$(MODEL_PORT) PA_EMBEDDING_MODEL=$(EMBED_MODEL)
 else ifeq ($(UNAME_S),Linux)
 ENGINE      := llama-cpp
@@ -42,8 +54,17 @@ SERVE_PREREQ = $(LLAMA_SERVER)
 MODEL_API_KEY_VAR := LLAMA_API_KEY
 MODEL_MARKER := *.gguf
 
-# Gemma first: the MoE fits a 12 GB GPU with its expert tensors on the CPU. Qwen is dense and fits only partly (NGL_<name>).
-MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen4-35B-A3B-Q4_K_XL Qwen3.6-35B-A3B-Q4_K_M Qwen3.8-27B-Q4_K_M Inkling-2-Mini-Q4_K_M
+# ADR 0092: chosen for this assistant, the default first. NOTE_ and FITS_ are what the client says about each; they hold
+# no quote, "|" or ";". They
+# are MoE models, which fit a 12 GB GPU with expert tensors on the CPU.
+MODELS_ALL := Qwen3.6-35B-A3B-Q4_K_M Qwen4-35B-A3B-Q4_K_XL
+# No longer in the list above, and still served from the HF cache and fetched by name.
+MODELS_OLD := gemma-4-26b-a4b-it-Q4_K_M Qwen3.8-27B-Q4_K_M Inkling-2-Mini-Q4_K_M
+
+NOTE_Qwen3.6-35B-A3B-Q4_K_M := Default
+FITS_Qwen3.6-35B-A3B-Q4_K_M := 12 GB graphics card, 32 GB memory
+NOTE_Qwen4-35B-A3B-Q4_K_XL := Newer, larger
+FITS_Qwen4-35B-A3B-Q4_K_XL := 12 GB graphics card, 32 GB memory
 
 REPO_gemma-4-26b-a4b-it-Q4_K_M := unsloth/gemma-4-26B-A4B-it-GGUF
 FILE_gemma-4-26b-a4b-it-Q4_K_M := gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
@@ -74,16 +95,21 @@ SIZE_Inkling-2-Mini-Q4_K_M := 16.6 GB
 # A catalog model already fetched with a plain `hf download` sits in the HF cache; use it from there.
 HF_HUB ?= $(or $(HF_HUB_CACHE),$(HF_HOME:%=%/hub),$(HOME)/.cache/huggingface/hub)
 cached_gguf = $(firstword $(wildcard $(HF_HUB)/models--$(subst /,--,$(REPO_$(1)))/snapshots/*/$(FILE_$(1))))
-CACHED_NAMES := $(foreach m,$(MODELS_ALL),$(if $(call cached_gguf,$(m)),$(m)))
+CACHED_NAMES := $(foreach m,$(MODELS_ALL) $(MODELS_OLD),$(if $(call cached_gguf,$(m)),$(m)))
 
 # ADR 0017: the embedding model, served by a second llama-server on EMBED_PORT.
 EMBED_MODEL   := Qwen3-Embedding-0.6B-Q8_0
 EMBED_REPO    := Qwen/Qwen3-Embedding-0.6B-GGUF
 EMBED_FILE    := Qwen3-Embedding-0.6B-Q8_0.gguf
 # The backend names the model in each request; the router loads it (ADR 0024).
-BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" \
+BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" $(CATALOG_ENV) \
               PA_EMBEDDING_URL=http://127.0.0.1:$(EMBED_PORT)
 endif
+
+# ADR 0092: the models the user can download in the client, as name|repository|size|files|note|fits; no files means all of them. A
+# model that sits in the HF cache is left out: it is served from there.
+CATALOG_ENV = PA_MODEL_DIR="$(MODEL_DIR)" \
+              PA_MODEL_CATALOG='$(foreach m,$(filter-out $(CACHED_NAMES),$(MODELS_ALL)),$(m)|$(REPO_$(m))|$(SIZE_$(m))|$(FILE_$(m)) $(MMPROJ_$(m))|$(NOTE_$(m))|$(FITS_$(m));)'
 
 LLAMA_CPP_TAG := v1.1.1
 LLAMA_CPP_DIR := vendor/llama.cpp/$(LLAMA_CPP_TAG)

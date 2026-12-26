@@ -2328,6 +2328,7 @@ dependencies = [
  "rrule",
  "rusqlite",
  "rust-stemmers",
+ "rustix",
  "security-framework",
  "serde",
  "serde_json",
