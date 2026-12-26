@@ -81,7 +81,7 @@ the defaults trust `http://localhost:[*]`, `http://127.0.0.1:[*]` (the dev serve
 paths and wire types of `contract/session.ws` at the repository root.
 
 `make check` runs what CI runs: `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -D warnings`
-and `cargo test --workspace`. `rust-toolchain.toml` pins the stable channel with rustfmt and clippy.
+and `cargo test --workspace`. `rust-toolchain.toml` pins the Rust version, for CI too, with rustfmt and clippy.
 
 ## Architecture
 
