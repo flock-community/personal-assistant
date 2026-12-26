@@ -1,7 +1,6 @@
 //! ADR 0092: a chat model of the catalog is fetched with curl, resumed after an interruption, checked, and only then
 //! put where the model server looks.
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::time::Duration;
 
@@ -28,18 +27,9 @@ impl Hub {
             format!(r#"{{"sha":"c0ffee","siblings":[{files}]}}"#),
         )
         .unwrap();
-        let script = r#"#!/bin/sh
-here=$(dirname "$0")
-while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
-echo "$1" >> "$here/log"
-case "$1" in *'?blobs=true') exec /bin/cp "$here/list.json" "$out";; esac
-if [ -e "$here/cut" ]; then printf abc >> "$out"; echo "curl: (18) transfer closed" >&2; exit 18; fi
-at=$(/usr/bin/wc -c < "$out")
-printf abcdef | /usr/bin/tail -c +$((at + 1)) >> "$out"
-"#;
-        let curl = hub.bin.path().join("curl");
-        std::fs::write(&curl, script).unwrap();
-        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Linked, not written: a program that is written while another test starts one can fail with "text file busy".
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-curl.sh");
+        std::os::unix::fs::symlink(script, hub.bin.path().join("curl")).unwrap();
         hub
     }
 
