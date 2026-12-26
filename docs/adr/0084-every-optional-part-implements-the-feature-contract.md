@@ -11,31 +11,6 @@ Connectors, and nothing says what a new Feature may change in the client.
 - **Extension**: the code that syncs one kind of data with one Connector.
 - **Connector**: the outside service that holds the user's data.
 
-```mermaid
-flowchart LR
-    user([User])
-
-    subgraph features [Features: what the user switches on]
-        voice[Voice notes]
-        gmail[Gmail]
-        todoist[Todoist]
-    end
-
-    subgraph extensions [Extensions: the code that syncs]
-        todoistExtension[extension-todoist]
-    end
-
-    subgraph connectors [Connectors: outside services]
-        gmailService[(Gmail)]
-        todoistService[(Todoist)]
-    end
-
-    user -->|switches on| features
-    gmail -->|uses directly| gmailService
-    todoist -->|uses| todoistExtension
-    todoistExtension -->|syncs tasks with| todoistService
-```
-
 ## Decision
 
 **Every new optional part is a Feature.** It implements `Feature`, or uses `HarnessFeature`, in a crate of its own, and
