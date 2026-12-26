@@ -75,7 +75,7 @@ We rejected these options:
 
 Consequences:
 
-- A user of Latest runs each merge to `main` on their own data. CI does not check `client/`.
+- A user of Latest runs each merge to `main` on their own data. CI does not run the client's browser tests.
 - `make stable-checkout` does not copy the channel, so a new stable checkout follows the releases.
 - Update does not rebuild the desktop app. An app from before this change has no channel, and Settings does not show
   the section until the user runs `make desktop-install` again.

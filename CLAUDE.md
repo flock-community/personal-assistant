@@ -13,8 +13,9 @@ Single-context: `CONTEXT.md` at the root, ADRs in `docs/adr/`. See `docs/agents/
 
 ## Verification
 
-CI (`.github/workflows/rust.yml`) runs `make check` on pushes to `main` and on pull requests that touch the Rust side.
-Nothing in CI checks `client/`. Every change must still be supported by some form of local verification:
+CI runs `make check` (`.github/workflows/rust.yml`) and the client's `npm run check` (`.github/workflows/client.yml`) on
+every pull request. It does not run the browser tests (`npm run e2e` in `client/`). To run the real backend from a
+worktree, follow `docs/agents/manual-e2e.md`. Every change must still be supported by some form of local verification:
 automated tests (`make check`, and `npm run check` in `client/`), a manual test, or a dry run. Say in the report which
 one you ran and what it showed.
 
