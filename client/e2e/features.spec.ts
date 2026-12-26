@@ -24,7 +24,7 @@ async function openFeatures(page: Page) {
 function todoist(patch: object = {}) {
   return {
     id: "todoist",
-    name: "Todoist Tasks",
+    name: "Todoist",
     summary:
       "Keeps the tasks of the Todoist projects you choose here as Linked Tasks.",
     group: "CONNECTORS",
@@ -138,13 +138,13 @@ test("the Sessions rail opens the Features page: Voice notes is installed and To
   await expect(
     installed.getByRole("switch", { name: "Voice notes" }),
   ).toBeChecked();
-  await expect(installed.getByText("Todoist Tasks")).toHaveCount(0);
+  await expect(installed.getByText("Todoist")).toHaveCount(0);
 
   await features.getByRole("tab", { name: /^Available/ }).click();
   await expect(
     features
       .getByRole("navigation", { name: "Available Features" })
-      .getByRole("button", { name: "Set up Todoist Tasks" }),
+      .getByRole("button", { name: "Set up Todoist" }),
   ).toBeVisible();
 
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" }).click();
@@ -156,9 +156,9 @@ test("a token is stored, never shown again, and Forget setup removes it", async 
 }) => {
   const features = await openFeatures(page);
   await features.getByRole("tab", { name: /^Available/ }).click();
-  await features.getByRole("button", { name: "Set up Todoist Tasks" }).click();
+  await features.getByRole("button", { name: "Set up Todoist" }).click();
 
-  const detail = features.getByRole("region", { name: "Todoist Tasks" });
+  const detail = features.getByRole("region", { name: "Todoist" });
   const field = detail.getByLabel("API token");
   await expect(field).toHaveAttribute("type", "password");
   await expect(field).toHaveAttribute("autocomplete", "new-password");
@@ -171,7 +171,7 @@ test("a token is stored, never shown again, and Forget setup removes it", async 
   await expect(
     features
       .getByRole("navigation", { name: "Installed Features" })
-      .getByRole("switch", { name: "Todoist Tasks" }),
+      .getByRole("switch", { name: "Todoist" }),
   ).not.toBeChecked();
 
   await detail.getByRole("tab", { name: "Privacy" }).click();
@@ -183,7 +183,7 @@ test("a token is stored, never shown again, and Forget setup removes it", async 
   await expect(
     features
       .getByRole("navigation", { name: "Installed Features" })
-      .getByText("Todoist Tasks"),
+      .getByText("Todoist"),
   ).toHaveCount(0);
 });
 
@@ -203,9 +203,9 @@ test("turning Todoist on first shows what it reaches; Cancel sends nothing and T
       requests.push(new URL(request.url()).pathname);
   });
 
-  const toggle = features.getByRole("switch", { name: "Todoist Tasks" });
+  const toggle = features.getByRole("switch", { name: "Todoist" });
   await toggle.click();
-  const dialog = page.getByRole("dialog", { name: "Turn on Todoist Tasks" });
+  const dialog = page.getByRole("dialog", { name: "Turn on Todoist" });
   await expect(dialog).toContainText(
     "Your Todoist projects and all their tasks and sub-tasks",
   );
@@ -243,7 +243,7 @@ test("the user chooses a project and the interval; only what changed is saved", 
     },
   );
   const features = await openFeatures(page);
-  const detail = features.getByRole("region", { name: "Todoist Tasks" });
+  const detail = features.getByRole("region", { name: "Todoist" });
   await expect(detail.getByRole("status").first()).toContainText("Last Sync: ");
   await detail.getByRole("tab", { name: "Settings" }).click();
 
@@ -297,12 +297,12 @@ test("stopping keeping a project asks what happens to its tasks, and the answer 
     },
   );
   const features = await openFeatures(page);
-  const detail = features.getByRole("region", { name: "Todoist Tasks" });
+  const detail = features.getByRole("region", { name: "Todoist" });
   await detail.getByRole("tab", { name: "Settings" }).click();
 
   await detail.getByRole("checkbox", { name: "Shopping List" }).uncheck();
   await detail.getByRole("button", { name: "Save", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Todoist Tasks" });
+  const dialog = page.getByRole("dialog", { name: "Todoist" });
   await expect(dialog).toContainText(
     "You stop keeping Shopping List. Todoist keeps everything.",
   );
@@ -343,15 +343,15 @@ test("a Feature on under an earlier reach asks to be confirmed again, and confir
     },
   );
   const features = await openFeatures(page);
-  const detail = features.getByRole("region", { name: "Todoist Tasks" });
+  const detail = features.getByRole("region", { name: "Todoist" });
 
   await expect(detail).toContainText(
     "changes you make to Todoist tasks here wait and are not sent",
   );
   await detail
-    .getByRole("button", { name: "Confirm what Todoist Tasks reaches" })
+    .getByRole("button", { name: "Confirm what Todoist reaches" })
     .click();
-  const dialog = page.getByRole("dialog", { name: "Confirm Todoist Tasks" });
+  const dialog = page.getByRole("dialog", { name: "Confirm Todoist" });
   expect(switches).toEqual([]);
   await dialog.getByRole("button", { name: "Confirm", exact: true }).click();
 
@@ -409,7 +409,7 @@ test("every optional part is on the page: Gmail waits for its secrets, the rest 
   const available = features.getByRole("navigation", {
     name: "Available Features",
   });
-  for (const name of ["Gmail", "Todoist Tasks", "Vault"]) {
+  for (const name of ["Gmail", "Todoist", "Vault"]) {
     await expect(
       available.getByRole("button", { name: `Set up ${name}` }),
     ).toBeVisible();

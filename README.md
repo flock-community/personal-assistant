@@ -25,7 +25,7 @@ Say something into your phone on a walk or at your desk. The assistant argues wi
 | 📓 **Notebook** | A Markdown wiki the model writes from your conversations. Opens as an Obsidian vault. |
 | 🔒 **Sovereign** | Local model, encrypted SQLite, and every outbound call asks for your Approval. |
 | 📱 **At-hand** | PWA, desktop app, terminal client, and an Android side-button recorder for voice notes. |
-| 🔌 **Connectors** | Gmail, ICS calendar, SearXNG web search, Todoist and your own notes. All off until you switch them on. |
+| 🔌 **Connectors** | Gmail, ICS calendar, SearXNG web search, Todoist, Jira and your own notes. All off until you switch them on. |
 
 ## 🚀 Quick start
 

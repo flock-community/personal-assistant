@@ -9,6 +9,7 @@ use pa_application::port::outbound::{
     BlockedCallLog, ExtensionDescription, ExtensionStorage, ExtensionStore, RegisteredExtension, TOKEN_KEY,
     TaskExtension,
 };
+use pa_extension_jira::JiraExtension;
 use pa_extension_things::LiveThingsExtension;
 use pa_extension_todoist::TodoistExtension;
 
@@ -29,10 +30,11 @@ pub struct Shipped {
     connect: Connect,
 }
 
-/// Every shipped task Extension, with its configuration.
+/// Every shipped task Extension, with its configuration. Jira has no address of its own, so it is listed only once the
+/// user gave one.
 pub fn shipped(config: &Config) -> Vec<Shipped> {
     let todoist = config.connectors.todoist.clone();
-    vec![
+    let mut shipped = vec![
         Shipped {
             description: pa_extension_todoist::description(),
             settings: vec![("connectors.todoist.url", todoist.url.clone())],
@@ -49,7 +51,19 @@ pub fn shipped(config: &Config) -> Vec<Shipped> {
                 Ok(Arc::new(LiveThingsExtension::live(storage)) as Arc<dyn TaskExtension>)
             }),
         },
-    ]
+    ];
+    let jira = config.connectors.jira.clone();
+    if jira.is_set() {
+        shipped.push(Shipped {
+            description: pa_extension_jira::description(),
+            settings: vec![("connectors.jira.url", jira.url.clone())],
+            icon: Some(pa_extension_jira::ICON),
+            connect: Box::new(move |storage, blocked| {
+                Ok(Arc::new(JiraExtension::new(&jira, storage, blocked)?))
+            }),
+        });
+    }
+    shipped
 }
 
 /// The token a demo task manager is stored with, so the Features page offers to connect it (ADR 0073).

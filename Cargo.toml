@@ -15,6 +15,7 @@ publish = false
 pa-domain = { path = "crates/domain" }
 pa-application = { path = "crates/application" }
 pa-adapters = { path = "crates/adapters" }
+pa-extension-jira = { path = "crates/extension-jira" }
 pa-extension-todoist = { path = "crates/extension-todoist" }
 pa-extension-things = { path = "crates/extension-things" }
 pa-things = { path = "crates/things" }

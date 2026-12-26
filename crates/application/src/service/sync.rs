@@ -325,6 +325,16 @@ impl SyncService {
             }
         }
 
+        if self.description.shared {
+            // The parent went to someone else and its sub-task can still be the user's: it stands on its own from now on,
+            // so that it does not go with the parent.
+            for task in &mut changes.tasks {
+                let gone = |parent: &String| {
+                    changes.removed.iter().any(|(id, why)| id == parent && *why == Removal::Deleted)
+                };
+                task.parent.take_if(|parent| gone(parent));
+            }
+        }
         let Some((index, skipped)) = self.with_ancestors(extension, &settings, &mut changes).await? else {
             return Ok(None);
         };
@@ -952,6 +962,7 @@ impl SyncService {
                 let gone = [(change.external_id.clone(), Removal::Deleted)];
                 let rows = self.store.pending_changes()?;
                 if change.change == Change::Edit
+                    && !self.description.shared
                     && !self.add_again_with_subtasks(connector, &rows, &gone)?.is_empty()
                 {
                     return Ok(());
@@ -1010,9 +1021,10 @@ impl SyncService {
 
     /// The Connector deleted the task of an item the user changed here (ADR 0049: a change on one side and a delete on the
     /// other keeps the Task, decision D5). The item has been unlinked; a create adds it at the Connector again, with the
-    /// values here, when its Project is still linked.
+    /// values here, when its Project is still linked. At a shared Connector the task can be someone else's now, so none is
+    /// added: the item stays here with no link.
     fn add_again(&self, connector: &str, item: &LinkedItem, author: Author) -> Result<(), StoreError> {
-        if item.project.is_none() {
+        if item.project.is_none() || self.description.shared {
             return Ok(());
         }
         self.store.add_change(&PendingChange {
@@ -1534,7 +1546,8 @@ impl Syncs {
     /// A Sync for an Extension that stored rows name and the build does not register: listed under its id, with no
     /// client, so it can be seen, disconnected and its Projects stopped being kept, and nothing is read or sent.
     fn unregistered(&self, id: &str) -> SyncService {
-        let description = ExtensionDescription { id: id.into(), name: id.into(), no_credential: false };
+        let description =
+            ExtensionDescription { id: id.into(), name: id.into(), no_credential: false, shared: false };
         SyncService::new(&self.ports, &RegisteredExtension { description, client: None })
     }
 

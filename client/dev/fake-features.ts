@@ -156,7 +156,7 @@ function tasks(state: FakeFeatureState): FeatureView {
   const ready = tokenSet || on;
   return {
     id: "todoist",
-    name: "Todoist Tasks",
+    name: "Todoist",
     summary:
       "Keeps the tasks of the Todoist projects you choose here as Linked Tasks, and carries your changes back to Todoist.",
     group: "CONNECTORS",

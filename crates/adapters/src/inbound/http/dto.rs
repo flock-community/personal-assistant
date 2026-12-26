@@ -1037,6 +1037,7 @@ pub(super) fn sync(view: &SyncView) -> wire::sync_view::SyncView {
     wire::sync_view::SyncView {
         id: view.extension.id.clone(),
         name: view.extension.name.clone(),
+        shared: view.extension.shared,
         token_set: view.token_set,
         connected: view.settings.connected_at.is_some(),
         changes_approved: view.settings.approves_changes().is_some(),
