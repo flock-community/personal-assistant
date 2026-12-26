@@ -521,6 +521,34 @@ async fn the_users_jira_issues_become_linked_tasks_and_a_formatted_description_i
     assert_eq!(after[0]["replaced"]["description"], "My text");
     let sent = jira.received_requests().await.unwrap();
     assert!(sent.iter().all(|r| ["GET", "POST"].contains(&r.method.as_str())), "nothing was written");
+
+    let issue = |category: &str| {
+        json!({ "id": "1", "key": "ABC-1", "fields": {
+            "summary": "Fix the login", "status": { "statusCategory": { "key": category } },
+            "issuetype": { "subtask": false }, "project": { "id": "10", "key": "ABC", "name": "Apollo" },
+            "assignee": { "accountId": "me" }
+        }})
+    };
+    let ok = |body: Value| ResponseTemplate::new(200).set_body_json(body);
+    let get = |of: &str| Mock::given(method("GET")).and(path(format!("/rest/api/3/issue/{of}")));
+    get("1").respond_with(ok(issue("new"))).up_to_n_times(1).with_priority(1).mount(&jira).await;
+    get("1").respond_with(ok(issue("done"))).with_priority(2).mount(&jira).await;
+    let to_done = json!([{ "id": "4", "to": { "name": "Done", "statusCategory": { "key": "done" } } }]);
+    get("1/transitions").respond_with(ok(json!({ "transitions": to_done }))).mount(&jira).await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue/1/transitions"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&jira)
+        .await;
+    let done = format!("/tasks/{}/done", tasks[0]["taskId"].as_str().unwrap());
+    call(&app.router, "PUT", &done, Some(json!({ "done": true }))).await;
+    for _ in 0..2 {
+        sync.run().await;
+        let after = call(&app.router, "GET", "/tasks", None).await;
+        let login = after.as_array().unwrap().iter().find(|t| t["title"] == "ABC-1 Fix the login").unwrap();
+        assert_eq!(login["done"], true, "the search still has the issue as open");
+    }
 }
 
 #[tokio::test]

@@ -7,8 +7,9 @@
 
 mod adf;
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use pa_adapters::outbound::egress::{Blocked, Egress, GuardedClient};
@@ -34,6 +35,9 @@ const FIELDS: [&str; 8] =
 /// The key in the storage of the creates started: each write key with the id of its issue, or null while unknown.
 const CREATES_KEY: &str = "creates";
 const MAX_CREATES: usize = 200;
+
+/// How long the search is not believed about an issue written here: it can still give the issue as it was before.
+const SEARCH_LAG: Duration = Duration::from_secs(600);
 
 /// The point returned by every read. It is stored and ignored: every read returns everything.
 const SYNC_POINT: &str = "all";
@@ -71,6 +75,8 @@ pub struct JiraExtension {
     base: String,
     email: String,
     storage: ExtensionStorage,
+    /// The issues written lately. Lost at a restart, which only brings the lag of the search back.
+    written: Mutex<HashMap<String, Instant>>,
 }
 
 struct Answer {
@@ -141,7 +147,13 @@ impl JiraExtension {
                 builder.connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(30))
             })
             .map_err(|_| "could not build the HTTP client".to_string())?;
-        Ok(Self { client, base: base.into(), email: config.email.trim().into(), storage })
+        Ok(Self {
+            client,
+            base: base.into(),
+            email: config.email.trim().into(),
+            storage,
+            written: Mutex::default(),
+        })
     }
 
     fn get(&self, path: &str) -> Result<RequestBuilder, ExtensionError> {
@@ -217,6 +229,17 @@ impl JiraExtension {
         Ok(Some(types.swap_remove(preferred).id))
     }
 
+    fn mark_written(&self, id: &str) {
+        self.written.lock().expect("written lock").insert(id.into(), Instant::now());
+    }
+
+    /// Leaves out the issues written lately. The core asks for each open one by its id, and that answer has no lag.
+    fn drop_stale(&self, tasks: &mut Vec<RemoteTask>) {
+        let mut written = self.written.lock().expect("written lock");
+        written.retain(|_, at| at.elapsed() < SEARCH_LAG);
+        tasks.retain(|task| !written.contains_key(&task.id));
+    }
+
     fn creates(&self) -> Result<Vec<(String, Option<String>)>, ExtensionError> {
         match self.storage.get(CREATES_KEY).map_err(storage_failed)? {
             Some(stored) => serde_json::from_str(&stored).map_err(storage_failed),
@@ -231,8 +254,8 @@ impl JiraExtension {
     }
 }
 
-/// The transition that ends in a done or an open status. A done status can also mean that the work is refused, so with
-/// several and none of the usual names, none is chosen.
+/// The transition that ends in a done or an open status. A done status can also mean that the work is refused, so only
+/// the usual names are taken, also when there is one transition.
 fn transition(transitions: Vec<Transition>, done: bool) -> Option<String> {
     let in_category = |category: &str| -> Vec<&Transition> {
         transitions.iter().filter(|t| t.to.status_category.key == category).collect()
@@ -242,7 +265,6 @@ fn transition(transitions: Vec<Transition>, done: bool) -> Option<String> {
         ["Done", "Closed", "Resolved"]
             .iter()
             .find_map(|name| ends_done.iter().find(|t| t.to.name.eq_ignore_ascii_case(name)).copied())
-            .or(if let [only] = ends_done[..] { Some(only) } else { None })
     } else {
         in_category("new").into_iter().chain(in_category("indeterminate")).next()
     };
@@ -385,7 +407,10 @@ impl TaskExtension for JiraExtension {
                 changes.tasks.push(issue.into());
             }
             match (page.next_page_token, page.is_last) {
-                (_, Some(true)) | (None, None) => return Ok(changes),
+                (_, Some(true)) | (None, None) => {
+                    self.drop_stale(&mut changes.tasks);
+                    return Ok(changes);
+                }
                 (Some(token), _) => body["nextPageToken"] = token.into(),
                 (None, Some(false)) => return Err(ExtensionError("unreadable answer".into())),
             }
@@ -407,8 +432,9 @@ impl TaskExtension for JiraExtension {
         let path = format!("/rest/api/3/issue/{id}/transitions");
         let Some(body) = self.send(self.get(&path)?).await?.found()? else { return Ok(None) };
         let chosen = transition(parsed::<Transitions>(&body)?.transitions, done)
-            .ok_or_else(|| ExtensionError("no single transition to that state".into()))?;
+            .ok_or_else(|| ExtensionError("no transition to that state".into()))?;
         let request = self.post(&path, &json!({ "transition": { "id": chosen } }))?;
+        self.mark_written(id);
         if self.send(request).await?.found()?.is_none() {
             return Ok(None);
         }
@@ -451,6 +477,7 @@ impl TaskExtension for JiraExtension {
         let writes = !fields.is_empty();
         if writes {
             let request = self.put(&format!("/rest/api/3/issue/{id}"), &json!({ "fields": fields }))?;
+            self.mark_written(id);
             if self.send(request).await?.found()?.is_none() {
                 return Ok(None);
             }

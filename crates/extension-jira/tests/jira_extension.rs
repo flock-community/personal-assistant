@@ -213,15 +213,15 @@ async fn an_id_that_is_not_a_number_and_an_address_that_is_not_https_are_refused
 }
 
 #[tokio::test]
-async fn completing_takes_the_transition_to_done_and_refuses_to_guess_between_several_other_ends() {
+async fn completing_takes_the_transition_to_done_and_refuses_any_other_end() {
     let to = |id: &str, name: &str, category: &str| json!({ "id": id, "to": { "name": name, "statusCategory": { "key": category } } });
     let busy = to("1", "In progress", "indeterminate");
     let wont = to("2", "Won't do", "done");
     for (done, offered, chosen) in [
         (true, json!([busy, wont, to("3", "closed", "done"), to("4", "Done", "done")]), Some("4")),
         (true, json!([busy, wont, to("3", "closed", "done")]), Some("3")),
-        (true, json!([busy, to("5", "Shipped", "done")]), Some("5")),
-        (true, json!([wont, to("5", "Shipped", "done")]), None),
+        (true, json!([busy, wont]), None),
+        (true, json!([busy, to("5", "Shipped", "done")]), None),
         (true, json!([busy]), None),
         (false, json!([wont, busy, to("6", "To do", "new")]), Some("6")),
         (false, json!([wont, busy]), Some("1")),
@@ -246,6 +246,36 @@ async fn completing_takes_the_transition_to_done_and_refuses_to_guess_between_se
             }
             None => assert!(answer.is_err() && sent.is_empty(), "{offered}"),
         }
+    }
+}
+
+#[tokio::test]
+async fn a_read_leaves_out_an_issue_just_written_because_the_search_can_still_have_the_old_one() {
+    let jira = Jira::new().await;
+    jira.answer("POST", SEARCH, 200, json!({ "issues": [issue("1", "new"), issue("2", "new")] })).await;
+    jira.answer("GET", ISSUE, 200, issue("1", "new")).await;
+    let done = json!({ "id": "4", "to": { "name": "Done", "statusCategory": { "key": "done" } } });
+    jira.answer("GET", TRANSITIONS, 200, json!({ "transitions": [done] })).await;
+    jira.mount("POST", TRANSITIONS, ResponseTemplate::new(204), None).await;
+    jira.mount("PUT", ISSUE, ResponseTemplate::new(204), None).await;
+    let config = JiraConfig { url: jira.server.uri(), email: EMAIL.into() };
+    for completes in [true, false] {
+        let store = Arc::new(InMemoryStore::default());
+        store.set("jira", TOKEN_KEY, TOKEN).unwrap();
+        let storage = ExtensionStorage::new(store.clone(), "jira");
+        let extension = JiraExtension::new(&config, storage, store).unwrap();
+        assert_eq!(extension.changes(None).await.unwrap().tasks.len(), 2);
+
+        if completes {
+            extension.complete("1", true, "key").await.unwrap();
+        } else {
+            let change = TaskChange { title: was("New".into()), description: None, due: None };
+            extension.change("1", &change, "key").await.unwrap();
+        }
+
+        let changes = extension.changes(None).await.unwrap();
+        assert_eq!(changes.tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["2"]);
+        assert_eq!(changes.projects.len(), 1);
     }
 }
 

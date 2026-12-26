@@ -11,6 +11,7 @@ Amends ADR 0046 and ADR 0049.
 - Each project has its own workflow. An issue is completed by a transition, and a status in the category "done" can
   also mean that the work is refused.
 - A description is a document with formatting. A Task has plain text.
+- The search can lag behind a write by some minutes. A request for one issue does not.
 - Jira can answer a request with a refused token as if nobody is signed in: an empty search, or a 404 for an issue.
 
 ## Decision
@@ -22,6 +23,9 @@ The address of the site and the email of the account are configuration. The Exte
 The token is in the storage of the Extension (ADR 0051). Every read first asks Jira which account is signed in, so a
 refused token never looks like a deleted task.
 
+For ten minutes after a write, the Extension leaves the issue out of what the search returned. The Sync then asks for
+an open one by its id, so an old answer of the search does not undo what the user did here.
+
 An Extension says whether its Connector is shared with a team. When it is:
 
 - An issue that is gone is never created again. A Task that the user changed here stays, without its link.
@@ -30,8 +34,8 @@ An Extension says whether its Connector is shared with a team. When it is:
 
 Each write reads the issue first and sends only what differs.
 
-- **Complete.** The Extension takes the transition to a status named Done, Closed or Resolved, or the only transition
-  to a done status. With several others it refuses.
+- **Complete.** The Extension takes the transition to a status named Done, Closed or Resolved. It refuses any
+  other, also when it is the only one, because it can be "Won't do".
 - **Change.** The Extension writes a description only when the one in Jira is plain text. Otherwise it refuses, and
   after three attempts the Task has Jira's text again and shows which text was replaced.
 - **Create.** The new issue is assigned to the user. The Extension stores the write key before it sends the request
@@ -53,6 +57,7 @@ Each write reads the issue first and sends only what differs.
 
 ## Consequences
 
+- An issue in a workflow that ends in another name, such as "Shipped" or "Gereed", cannot be completed from here.
 - A create with no known answer leaves a Task here that was not sent. If Jira made the issue, the next Sync brings it
   in as a second Task here.
 - The title of a Linked Task starts with the key of the issue, such as "ABC-123 Fix the login". The key is not written
