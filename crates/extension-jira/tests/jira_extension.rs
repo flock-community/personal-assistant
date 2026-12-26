@@ -4,7 +4,7 @@ use chrono::NaiveDate;
 use pa_application::port::outbound::{ExtensionStorage, ExtensionStore, TOKEN_KEY, TaskExtension};
 use pa_application::testing::InMemoryStore;
 use pa_domain::tasks::{NewTask, TaskChange, Was};
-use pa_extension_jira::{JiraConfig, JiraExtension};
+use pa_extension_jira::{EMAIL_KEY, JiraExtension, SITE_KEY};
 use serde_json::{Value, json};
 use wiremock::matchers::{basic_auth, body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -17,8 +17,18 @@ const TRANSITIONS: &str = "/rest/api/3/issue/1/transitions";
 const CREATE: &str = "/rest/api/3/issue";
 const TYPES: &str = "/rest/api/3/issue/createmeta/10/issuetypes";
 
+fn signed_up(site: &str) -> (Arc<InMemoryStore>, JiraExtension) {
+    let store = Arc::new(InMemoryStore::default());
+    for (key, value) in [(SITE_KEY, site), (EMAIL_KEY, EMAIL), (TOKEN_KEY, TOKEN)] {
+        store.set("jira", key, value).unwrap();
+    }
+    let extension = JiraExtension::new(ExtensionStorage::new(store.clone(), "jira"), store.clone());
+    (store, extension)
+}
+
 struct Jira {
     server: MockServer,
+    store: Arc<InMemoryStore>,
     extension: JiraExtension,
 }
 
@@ -32,12 +42,8 @@ impl Jira {
 
     async fn signed_out() -> Self {
         let server = MockServer::start().await;
-        let store = Arc::new(InMemoryStore::default());
-        store.set("jira", TOKEN_KEY, TOKEN).unwrap();
-        let config = JiraConfig { url: server.uri(), email: EMAIL.into() };
-        let storage = ExtensionStorage::new(store.clone(), "jira");
-        let extension = JiraExtension::new(&config, storage, store).unwrap();
-        Self { server, extension }
+        let (store, extension) = signed_up(&server.uri());
+        Self { server, store, extension }
     }
 
     async fn answer(&self, verb: &str, at: &str, status: u16, body: Value) {
@@ -197,18 +203,81 @@ async fn each_refusal_has_its_kind_and_no_error_carries_the_token_the_email_or_a
 }
 
 #[tokio::test]
-async fn an_id_that_is_not_a_number_and_an_address_that_is_not_https_are_refused() {
+async fn an_id_that_is_not_a_number_is_refused() {
     let jira = Jira::new().await;
     for id in ["", "1/../2", "ABC-1", "1?x"] {
         assert_eq!(jira.extension.task(id).await.unwrap_err().0, "not an id");
     }
     assert!(jira.server.received_requests().await.unwrap().is_empty());
-    let store = Arc::new(InMemoryStore::default());
-    for url in ["http://jira.example", "jira.example", "http://127.0.0.1.example"] {
-        let config = JiraConfig { url: url.into(), email: EMAIL.into() };
-        assert!(
-            JiraExtension::new(&config, ExtensionStorage::new(store.clone(), "jira"), store.clone()).is_err()
-        );
+}
+
+#[test]
+fn the_address_is_kept_as_its_origin_and_an_address_or_email_that_cannot_be_used_is_refused() {
+    let (_, extension) = signed_up("https://acme.example");
+    let [site, email] = extension.account() else { panic!("not two fields") };
+    assert_eq!((site.key, email.key), (SITE_KEY, EMAIL_KEY));
+    for (entered, kept) in [
+        (" https://Acme.example/jira/your-work?x=1#y ", "https://acme.example"),
+        ("https://acme.example:8443/", "https://acme.example:8443"),
+        ("http://127.0.0.1:9000/x", "http://127.0.0.1:9000"),
+    ] {
+        assert_eq!((site.check)(entered).as_deref(), Ok(kept));
+    }
+    for entered in [
+        "",
+        "acme.example",
+        "http://acme.example",
+        "http://127.0.0.1.example",
+        "https://me:secret@acme.example",
+        "https://me@acme.example",
+        "ftp://acme.example",
+        "file:///etc/passwd",
+    ] {
+        let reason = (site.check)(entered).unwrap_err();
+        assert!(!reason.contains("secret"), "{entered}");
+    }
+    assert_eq!((email.check)(" me@acme.example\n").as_deref(), Ok(EMAIL));
+    for entered in ["", "me", "me@acme.example:x", "me @acme.example"] {
+        assert!((email.check)(entered).is_err(), "{entered}");
+    }
+}
+
+#[tokio::test]
+async fn another_stored_address_is_used_at_the_next_request_and_nothing_is_remembered_of_the_first() {
+    let first = Jira::new().await;
+    let second = Jira::new().await;
+    first.answer("GET", ISSUE, 200, issue("1", "new")).await;
+    first.mount("PUT", ISSUE, ResponseTemplate::new(204), None).await;
+    second.answer("POST", SEARCH, 200, json!({ "issues": [issue("1", "new")] })).await;
+    let change = TaskChange { title: was("New".into()), description: None, due: None };
+    first.extension.change("1", &change, "key").await.unwrap();
+    let before = first.server.received_requests().await.unwrap().len();
+
+    first.store.set("jira", SITE_KEY, &second.server.uri()).unwrap();
+
+    assert_eq!(first.extension.changes(None).await.unwrap().tasks.len(), 1);
+    assert_eq!(first.server.received_requests().await.unwrap().len(), before);
+}
+
+#[tokio::test]
+async fn a_redirect_is_not_followed() {
+    let other = MockServer::start().await;
+    let jira = Jira::signed_out().await;
+    let away = ResponseTemplate::new(302).insert_header("location", format!("{}/x", other.uri()));
+    jira.mount("GET", "/rest/api/3/myself", away, None).await;
+
+    assert!(jira.extension.changes(None).await.is_err());
+    assert!(other.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn nothing_is_sent_until_the_address_the_email_and_the_token_are_stored() {
+    for key in [SITE_KEY, EMAIL_KEY, TOKEN_KEY] {
+        let jira = Jira::new().await;
+        jira.store.remove("jira", key).unwrap();
+
+        assert!(jira.extension.changes(None).await.unwrap_err().is_credentials_refused(), "{key}");
+        assert!(jira.server.received_requests().await.unwrap().is_empty(), "{key}");
     }
 }
 
@@ -258,12 +327,8 @@ async fn a_read_leaves_out_an_issue_just_written_because_the_search_can_still_ha
     jira.answer("GET", TRANSITIONS, 200, json!({ "transitions": [done] })).await;
     jira.mount("POST", TRANSITIONS, ResponseTemplate::new(204), None).await;
     jira.mount("PUT", ISSUE, ResponseTemplate::new(204), None).await;
-    let config = JiraConfig { url: jira.server.uri(), email: EMAIL.into() };
     for completes in [true, false] {
-        let store = Arc::new(InMemoryStore::default());
-        store.set("jira", TOKEN_KEY, TOKEN).unwrap();
-        let storage = ExtensionStorage::new(store.clone(), "jira");
-        let extension = JiraExtension::new(&config, storage, store).unwrap();
+        let (_, extension) = signed_up(&jira.server.uri());
         assert_eq!(extension.changes(None).await.unwrap().tasks.len(), 2);
 
         if completes {

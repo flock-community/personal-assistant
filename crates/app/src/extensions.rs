@@ -30,8 +30,7 @@ pub struct Shipped {
     connect: Connect,
 }
 
-/// Every shipped task Extension, with its configuration. Jira has no address of its own, so it is listed only once the
-/// user gave one.
+/// Every shipped task Extension, with its configuration. The demo leaves Jira out: it reaches no account of the user.
 pub fn shipped(config: &Config) -> Vec<Shipped> {
     let todoist = config.connectors.todoist.clone();
     let mut shipped = vec![
@@ -52,15 +51,12 @@ pub fn shipped(config: &Config) -> Vec<Shipped> {
             }),
         },
     ];
-    let jira = config.connectors.jira.clone();
-    if jira.is_set() {
+    if !config.demo.enabled {
         shipped.push(Shipped {
             description: pa_extension_jira::description(),
-            settings: vec![("connectors.jira.url", jira.url.clone())],
+            settings: Vec::new(),
             icon: Some(pa_extension_jira::ICON),
-            connect: Box::new(move |storage, blocked| {
-                Ok(Arc::new(JiraExtension::new(&jira, storage, blocked)?))
-            }),
+            connect: Box::new(|storage, blocked| Ok(Arc::new(JiraExtension::new(storage, blocked)))),
         });
     }
     shipped
@@ -96,4 +92,18 @@ pub fn registered(
             Ok(RegisteredExtension { description: extension.description, client: Some(client) })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jira_is_always_shipped_and_the_demo_leaves_it_out() {
+        let ships_jira = |config: &Config| shipped(config).iter().any(|e| e.description.id == "jira");
+        let mut config = Config::default();
+        assert!(ships_jira(&config));
+        config.demo.enabled = true;
+        assert!(!ships_jira(&config));
+    }
 }

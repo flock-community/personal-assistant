@@ -37,7 +37,7 @@ use pa_domain::vault::{
 
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
-    AddressAdd, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
+    AccountField, AddressAdd, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
     CONNECTOR_REFUSED, Calendar, CalendarStore, Clock, Connector, ConnectorError, DisclosureStore,
     DocumentReader, ErasedData, EventChanges, EventFields, EventWindow, ExtensionDescription, ExtensionError,
     ExtensionStore, FactStore, HarnessStore, LinkedItem, LinkedProject, ListedEvent, ListedSession,
@@ -1620,9 +1620,15 @@ pub struct FakeTaskExtension {
     deleted: Mutex<Vec<(String, String)>>,
     hold: Mutex<Option<PageHold>>,
     during_complete: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    account: Mutex<&'static [AccountField]>,
 }
 
 impl FakeTaskExtension {
+    /// Asks for these beside the token.
+    pub fn needs_account(&self, account: &'static [AccountField]) {
+        *self.account.lock().unwrap() = account;
+    }
+
     /// The answer to the next read. A read with no script fails.
     pub fn read(&self, changes: TaskChanges) {
         self.reads.lock().unwrap().push_back(Ok(changes));
@@ -1707,6 +1713,10 @@ impl FakeTaskExtension {
 
 #[async_trait]
 impl TaskExtension for FakeTaskExtension {
+    fn account(&self) -> &'static [AccountField] {
+        *self.account.lock().unwrap()
+    }
+
     async fn changes(&self, since: Option<&str>) -> Result<TaskChanges, ExtensionError> {
         self.asked_since.lock().unwrap().push(since.map(str::to_string));
         let hold = self.hold.lock().unwrap().take();

@@ -1491,8 +1491,9 @@ type SyncProject {
 
 /* A task Extension and its Sync (ADR 0047). id is the Connector's name as a link stores it (the linked of a Project, Task
    or Subtask) and what the paths below take; name is what the client shows the user. tokenSet: a token is stored for the
-   Extension (ADR 0051); the value is never in a view. False: connect is refused. connected: the user confirmed what the Extension reads and changes. changesApproved: that answer covers
-   the current text; false for an answer given to an earlier text, and then nothing is sent, completions, new tasks
+   Extension (ADR 0051), with the account it is for when needsAccount; the token is never in a view. False: connect is refused.
+   needsAccount: the token needs an account beside it, which the user enters on the Features page.
+   connected: the user confirmed what the Extension reads and changes. changesApproved: that answer covers the current text; false for an answer given to an earlier text, and then nothing is sent, completions, new tasks
    and deletes included, until the user confirms again with ConnectSync. keepAll: every project is kept,
    also one created later. keptIds: the ids of the kept projects when keepAll is false, also those the Connector no
    longer lists. running: a Sync is requested or under way. problem: why the last Sync read nothing, one sentence.
@@ -1503,6 +1504,7 @@ type SyncView {
   name: String,
   shared: Boolean,
   tokenSet: Boolean,
+  needsAccount: Boolean,
   connected: Boolean,
   changesApproved: Boolean,
   syncedAt: Instant?,
@@ -1567,8 +1569,8 @@ type SyncToken {
 }
 
 /* Stores the token for the Extension, trimmed, in place of one stored before. 400 with code invalid-fields when it is
-   blank. 409 with code connected while the Extension is connected: a different token can be a different account, and the
-   links would then point at the wrong tasks. Disconnect first. */
+   blank, or when needsAccount and no account is stored. 409 with code connected while the Extension is
+   connected: a different token can be a different account, and the links would then point at the wrong tasks. Disconnect first. */
 endpoint SetSyncToken PUT SyncToken /sync/{extension: String}/token -> {
   200 -> SyncView
   400 -> Problem
@@ -1618,6 +1620,7 @@ enum FeatureFieldKind {
   LONG_TEXT,
   PATH,
   SECRET,
+  PASSWORD,
   FIXED,
   PROSE,
   LINK
@@ -1656,7 +1659,8 @@ type FeatureFieldCondition {
 
 /* One setting. value: of every kind but MULTI, which has values ("true" or "false" for a SWITCH). min, max and unit:
    of a NUMBER. secretSource: of a SECRET that is set, STORED or ENVIRONMENT; absent when none is set. A secret's value
-   is never sent. locked: why it cannot be changed now. FIXED, PROSE and LINK are shown, not changed; the value of a LINK is
+   is never sent. PASSWORD: a secret that SaveFeatureSettings takes with the other fields; its value is never sent either.
+   locked: why it cannot be changed now. FIXED, PROSE and LINK are shown, not changed; the value of a LINK is
    the https address it opens. section: the heading of
    the part of the settings it is in, saved on its own; absent for the one part without a heading. */
 type FeatureField {

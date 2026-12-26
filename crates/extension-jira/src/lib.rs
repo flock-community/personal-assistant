@@ -1,9 +1,8 @@
 //! The Extension for Jira Cloud (ADR 0093): a full read of the open issues assigned to the user, one read of one issue,
 //! and three writes (complete or reopen, change, create). It never deletes an issue. Jira has no change feed and no
-//! write key, so every read returns everything and each write reads the issue first. The token is read from the
-//! Extension's storage on each request (ADR 0051) and sent with the email of the configuration. No log line and no error
-//! names either, and the client reaches only the origin of the configured address, over HTTPS (or loopback, for tests),
-//! without redirects.
+//! write key, so every read returns everything and each write reads the issue first. The address of the site, the email
+//! and the token are read from the Extension's storage on each request (ADR 0051). No log line and no error names one, and
+//! the client reaches only the origin of the stored address, over HTTPS (or loopback, for tests), without redirects.
 
 mod adf;
 
@@ -15,10 +14,11 @@ use async_trait::async_trait;
 use pa_adapters::outbound::egress::{Blocked, Egress, GuardedClient};
 use pa_application::feature::Media;
 use pa_application::port::outbound::{
-    BlockedCallLog, ExtensionDescription, ExtensionError, ExtensionStorage, TOKEN_KEY, TaskExtension,
+    AccountField, BlockedCallLog, ExtensionDescription, ExtensionError, ExtensionStorage, TOKEN_KEY,
+    TaskExtension,
 };
 use pa_domain::tasks::{Completion, NewTask, RemoteProject, RemoteTask, TaskChange, TaskChanges};
-use reqwest::RequestBuilder;
+use reqwest::{RequestBuilder, Url};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -55,28 +55,64 @@ pub fn description() -> ExtensionDescription {
     ExtensionDescription { id: "jira".into(), name: "Jira".into(), no_credential: false, shared: true }
 }
 
-/// The configuration of the Jira Extension, the section `[connectors.jira]`: the address of the site and the email of the
-/// account the token belongs to. The Extension is shipped only when both are set.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct JiraConfig {
-    pub url: String,
-    pub email: String,
+pub const SITE_KEY: &str = "site";
+pub const EMAIL_KEY: &str = "email";
+
+const ACCOUNT: [AccountField; 2] = [
+    AccountField {
+        key: SITE_KEY,
+        label: "Site address",
+        note: "The address of your Jira Cloud site, such as https://your-site.atlassian.net.",
+        check: site,
+    },
+    AccountField {
+        key: EMAIL_KEY,
+        label: "Account email",
+        note: "The email of the Atlassian account the token belongs to.",
+        check: email,
+    },
+];
+
+/// The origin of the address: https, or http on a loopback host (for tests). A pasted path or query is left out.
+fn site(entered: &str) -> Result<String, String> {
+    let url = Url::parse(entered.trim())
+        .map_err(|_| "Enter the full address, such as https://your-site.atlassian.net.")?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("Leave the name and password out of the address.".into());
+    }
+    let loopback = url.host_str().is_some_and(|host| {
+        host == "localhost"
+            || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    });
+    if !(url.scheme() == "https" || url.scheme() == "http" && loopback) {
+        return Err("The address must start with https://.".into());
+    }
+    Ok(url.origin().ascii_serialization())
 }
 
-impl JiraConfig {
-    pub fn is_set(&self) -> bool {
-        !self.url.trim().is_empty() && !self.email.trim().is_empty()
+/// Basic authentication splits the email from the token at the first colon.
+fn email(entered: &str) -> Result<String, String> {
+    let email = entered.trim();
+    let odd = |c: char| c == ':' || c.is_whitespace() || c.is_control();
+    if !email.contains('@') || email.contains(odd) {
+        return Err("Enter the email of your Atlassian account.".into());
     }
+    Ok(email.into())
+}
+
+/// The site in use: a client that reaches only its origin, and what is remembered about its issues.
+struct Site {
+    base: String,
+    client: GuardedClient,
+    /// The issues written lately. Lost at a restart, which only brings the lag of the search back.
+    written: Mutex<HashMap<String, Instant>>,
 }
 
 pub struct JiraExtension {
-    client: GuardedClient,
-    base: String,
-    email: String,
     storage: ExtensionStorage,
-    /// The issues written lately. Lost at a restart, which only brings the lag of the search back.
-    written: Mutex<HashMap<String, Instant>>,
+    blocked: Arc<dyn BlockedCallLog>,
+    /// Built at the first request, and again when the stored address is another one.
+    site: Mutex<Option<Arc<Site>>>,
 }
 
 struct Answer {
@@ -127,57 +163,48 @@ fn check_id(id: &str) -> Result<(), ExtensionError> {
 }
 
 impl JiraExtension {
-    /// The address must be https, or http on a loopback host (for tests). The client reaches that origin only.
-    pub fn new(
-        config: &JiraConfig,
-        storage: ExtensionStorage,
-        blocked: Arc<dyn BlockedCallLog>,
-    ) -> Result<Self, String> {
-        let base = config.url.trim().trim_end_matches('/');
-        let url = reqwest::Url::parse(base).map_err(|_| "connectors.jira.url is not an address")?;
-        let loopback = url.host_str().is_some_and(|host| {
-            host == "localhost"
-                || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
-        });
-        if !(url.scheme() == "https" || url.scheme() == "http" && loopback) {
-            return Err("connectors.jira.url is not an https address".into());
+    pub fn new(storage: ExtensionStorage, blocked: Arc<dyn BlockedCallLog>) -> Self {
+        Self { storage, blocked, site: Mutex::default() }
+    }
+
+    /// A value the user entered. A missing one is the same as one the Connector refused.
+    fn stored(&self, key: &str) -> Result<String, ExtensionError> {
+        self.storage.get(key).map_err(storage_failed)?.ok_or_else(ExtensionError::credentials_refused)
+    }
+
+    fn site(&self) -> Result<Arc<Site>, ExtensionError> {
+        let base = self.stored(SITE_KEY)?;
+        let mut current = self.site.lock().expect("site lock");
+        if let Some(site) = current.as_ref().filter(|site| site.base == base) {
+            return Ok(site.clone());
         }
-        let client = Egress::allowing([base], blocked)
+        let client = Egress::allowing([base.as_str()], self.blocked.clone())
             .client(|builder| {
                 builder.connect_timeout(Duration::from_secs(5)).timeout(Duration::from_secs(30))
             })
-            .map_err(|_| "could not build the HTTP client".to_string())?;
-        Ok(Self {
-            client,
-            base: base.into(),
-            email: config.email.trim().into(),
-            storage,
-            written: Mutex::default(),
-        })
+            .map_err(|_| ExtensionError("no HTTP client".into()))?;
+        Ok(current.insert(Arc::new(Site { base, client, written: Mutex::default() })).clone())
     }
 
     fn get(&self, path: &str) -> Result<RequestBuilder, ExtensionError> {
-        self.client.get(format!("{}{path}", self.base)).map_err(blocked)
+        let site = self.site()?;
+        site.client.get(format!("{}{path}", site.base)).map_err(blocked)
     }
 
     fn post(&self, path: &str, body: &Value) -> Result<RequestBuilder, ExtensionError> {
-        Ok(self.client.post(format!("{}{path}", self.base)).map_err(blocked)?.json(body))
+        let site = self.site()?;
+        Ok(site.client.post(format!("{}{path}", site.base)).map_err(blocked)?.json(body))
     }
 
     fn put(&self, path: &str, body: &Value) -> Result<RequestBuilder, ExtensionError> {
-        Ok(self.client.put(format!("{}{path}", self.base)).map_err(blocked)?.json(body))
+        let site = self.site()?;
+        Ok(site.client.put(format!("{}{path}", site.base)).map_err(blocked)?.json(body))
     }
 
     /// Sends with the credentials. An error here means that Jira's answer is not known.
     async fn send(&self, request: RequestBuilder) -> Result<Answer, ExtensionError> {
-        // No token stored is the same as one the Connector refused.
-        let token = self
-            .storage
-            .get(TOKEN_KEY)
-            .map_err(storage_failed)?
-            .ok_or_else(ExtensionError::credentials_refused)?;
         let mut response = request
-            .basic_auth(&self.email, Some(token))
+            .basic_auth(self.stored(EMAIL_KEY)?, Some(self.stored(TOKEN_KEY)?))
             .header("Accept", "application/json")
             .send()
             .await
@@ -229,15 +256,18 @@ impl JiraExtension {
         Ok(Some(types.swap_remove(preferred).id))
     }
 
-    fn mark_written(&self, id: &str) {
-        self.written.lock().expect("written lock").insert(id.into(), Instant::now());
+    fn mark_written(&self, id: &str) -> Result<(), ExtensionError> {
+        self.site()?.written.lock().expect("written lock").insert(id.into(), Instant::now());
+        Ok(())
     }
 
     /// Leaves out the issues written lately. The core asks for each open one by its id, and that answer has no lag.
-    fn drop_stale(&self, tasks: &mut Vec<RemoteTask>) {
-        let mut written = self.written.lock().expect("written lock");
+    fn drop_stale(&self, tasks: &mut Vec<RemoteTask>) -> Result<(), ExtensionError> {
+        let site = self.site()?;
+        let mut written = site.written.lock().expect("written lock");
         written.retain(|_, at| at.elapsed() < SEARCH_LAG);
         tasks.retain(|task| !written.contains_key(&task.id));
+        Ok(())
     }
 
     fn creates(&self) -> Result<Vec<(String, Option<String>)>, ExtensionError> {
@@ -386,6 +416,10 @@ impl From<Issue> for RemoteTask {
 
 #[async_trait]
 impl TaskExtension for JiraExtension {
+    fn account(&self) -> &'static [AccountField] {
+        &ACCOUNT
+    }
+
     /// Every open issue assigned to the user, and the projects they are in. Jira reports no changes since a point, so
     /// `since` is ignored. An issue that is missing is asked for by the core, one by one.
     async fn changes(&self, _since: Option<&str>) -> Result<TaskChanges, ExtensionError> {
@@ -408,7 +442,7 @@ impl TaskExtension for JiraExtension {
             }
             match (page.next_page_token, page.is_last) {
                 (_, Some(true)) | (None, None) => {
-                    self.drop_stale(&mut changes.tasks);
+                    self.drop_stale(&mut changes.tasks)?;
                     return Ok(changes);
                 }
                 (Some(token), _) => body["nextPageToken"] = token.into(),
@@ -434,7 +468,7 @@ impl TaskExtension for JiraExtension {
         let chosen = transition(parsed::<Transitions>(&body)?.transitions, done)
             .ok_or_else(|| ExtensionError("no transition to that state".into()))?;
         let request = self.post(&path, &json!({ "transition": { "id": chosen } }))?;
-        self.mark_written(id);
+        self.mark_written(id)?;
         if self.send(request).await?.found()?.is_none() {
             return Ok(None);
         }
@@ -477,7 +511,7 @@ impl TaskExtension for JiraExtension {
         let writes = !fields.is_empty();
         if writes {
             let request = self.put(&format!("/rest/api/3/issue/{id}"), &json!({ "fields": fields }))?;
-            self.mark_written(id);
+            self.mark_written(id)?;
             if self.send(request).await?.found()?.is_none() {
                 return Ok(None);
             }

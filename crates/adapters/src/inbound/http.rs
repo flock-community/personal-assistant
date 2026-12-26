@@ -1890,6 +1890,10 @@ fn sync_change<A>(change: SyncChange, saved: impl FnOnce(WireSyncView) -> A) -> 
         SyncChange::Invalid => {
             problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("intervalMinutes".into()))?
         }
+        SyncChange::InvalidAccount { key, reason } => {
+            problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(format!("{key}: {reason}")))?
+        }
+        SyncChange::AccountInUse => problem(StatusCode::CONFLICT, "account-in-use", None)?,
     })
 }
 

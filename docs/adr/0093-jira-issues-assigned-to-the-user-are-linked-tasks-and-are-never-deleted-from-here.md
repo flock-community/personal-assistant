@@ -66,3 +66,24 @@ Each write reads the issue first and sends only what differs.
 - The view of a Sync says whether the Connector is shared, so the client says before a delete that the Task comes back.
 - Each refused delete writes a Disclosure, although nothing is sent to Jira.
 - The tests use a fake Jira. The Extension has not run against a real site yet.
+
+## Amendment: the user sets up Jira on the Features page (2026-12-26)
+
+The address and the email in `.env` needed a file edit and a restart, and until then nothing in the app named Jira. The
+other Connectors are set up on the Features page (ADR 0088).
+
+Jira is always listed, except in the demo. One form takes the address of the site, the email and the token. All three are
+in the storage of the Extension (ADR 0051), and only the token is never shown again. A save takes effect at once.
+`PA_JIRA_URL`, `PA_JIRA_EMAIL` and `[connectors.jira]` are ignored, and the backend logs a warning when one is there.
+
+- The address is kept as its origin and must be https. The Extension reaches that origin only.
+- Another address or email needs its token in the same save. The backend has no authentication, so without this rule a
+  local program could send the stored token to an address of its own.
+- The account can change only while Jira is off and no Linked Tasks of it are here: the id of an issue names another issue
+  at another site. The user removes the data first. The chosen projects are then cleared too.
+- The change waits for a Sync under way.
+- Forget setup removes the address and the email too, unless Linked Tasks still belong to them.
+
+An Extension names the values it needs beside its token, so the core knows no Jira.
+
+We rejected keeping the environment variables next to the form: two places for one value, and a restart for one of them.

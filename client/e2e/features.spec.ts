@@ -263,6 +263,66 @@ test("the user chooses a project and the interval; only what changed is saved", 
   );
 });
 
+test("an address, an email and a token are saved as one form, and a refused address keeps what was typed", async ({
+  page,
+}) => {
+  const field = (key: string, label: string, kind: string, value?: string) => ({
+    key,
+    label,
+    kind,
+    value,
+    values: [],
+    options: [],
+  });
+  const form = (site?: string, email?: string) => [
+    field("site", "Site address", "TEXT", site),
+    field("email", "Account email", "TEXT", email),
+    field("token", "API token", "PASSWORD"),
+  ];
+  let current = todoist({ stage: "NOT_SET_UP", on: false, confirmed: false, fields: form(), actions: [] });
+  const saved: unknown[] = [];
+  await serve(
+    page,
+    () => current,
+    (method, _, body) => {
+      if (method !== "PUT") return;
+      saved.push(body);
+      if (saved.length === 1)
+        return {
+          status: 400,
+          json: { code: "invalid-fields", description: "site: The address must start with https://." },
+        };
+      current = todoist({ on: false, confirmed: false, fields: form("https://acme.example", "me@acme.example"), actions: [] });
+    },
+  );
+  const features = await openFeatures(page);
+  await features.getByRole("tab", { name: /^Available/ }).click();
+  await features.getByRole("button", { name: "Set up Todoist" }).click();
+  const detail = features.getByRole("region", { name: "Todoist" });
+  await expect(detail.getByLabel("API token")).toHaveAttribute("type", "password");
+
+  await detail.getByLabel("Site address").fill("http://acme.example");
+  await detail.getByLabel("Account email").fill("me@acme.example");
+  await detail.getByLabel("API token").fill("secret-value");
+  await detail.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(detail.getByText("The address must start with https://.")).toBeVisible();
+  await expect(detail.getByLabel("API token")).toHaveValue("secret-value");
+  await detail.getByLabel("Site address").fill("https://acme.example/jira");
+  await detail.getByRole("button", { name: "Save", exact: true }).click();
+
+  await expect
+    .poll(() => saved[1])
+    .toEqual({
+      values: [
+        { key: "site", value: "https://acme.example/jira", values: [] },
+        { key: "email", value: "me@acme.example", values: [] },
+        { key: "token", value: "secret-value", values: [] },
+      ],
+    });
+  await expect(detail.getByLabel("Site address")).toHaveValue("https://acme.example");
+  await expect(detail.getByLabel("API token")).toHaveValue("");
+});
+
 test("stopping keeping a project asks what happens to its tasks, and the answer is saved with the change", async ({
   page,
 }) => {

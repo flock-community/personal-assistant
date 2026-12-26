@@ -489,11 +489,18 @@ async fn the_users_jira_issues_become_linked_tasks_and_a_formatted_description_i
     let mut config = Config::default();
     config.database.path = dir.path().join("e2e.db");
     config.notebook.path = String::new();
-    config.connectors.jira.url = jira.uri();
-    config.connectors.jira.email = "me@acme.example".into();
     let app = pa_app::compose(&config, &NoVars).unwrap();
     let sync = app.services.sync.get("jira").unwrap();
-    call(&app.router, "PUT", "/sync/jira/token", Some(json!({ "token": "test-token" }))).await;
+    let feature = call(&app.router, "GET", "/features/jira", None).await;
+    assert_eq!((&feature["stage"], feature["fields"].as_array().unwrap().len()), (&json!("NOT_SET_UP"), 3));
+    let account = json!({ "values": [
+        { "key": "site", "value": format!("{}/jira/your-work", jira.uri()) },
+        { "key": "email", "value": "me@acme.example" },
+        { "key": "token", "value": "test-token" }
+    ]});
+    let feature = call(&app.router, "PUT", "/features/jira/settings", Some(account)).await;
+    assert_eq!((&feature["stage"], &feature["fields"][0]["value"]), (&json!("READY"), &json!(jira.uri())));
+    assert!(!feature.to_string().contains("test-token"), "{feature}");
     call(&app.router, "POST", "/sync/jira/connect", None).await;
     sync.run().await;
     let settings = json!({ "keepAll": false, "projectIds": ["10"], "intervalMinutes": 5 });

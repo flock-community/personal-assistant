@@ -313,20 +313,12 @@ fn the_todoist_token_is_in_no_configuration_and_the_address_is_fixed() {
 }
 
 #[test]
-fn jira_is_shipped_only_with_an_address_and_an_email_and_the_client_is_shown_the_address_alone() {
-    let shown = |config: &Config| format!("{:?}", config.fixed(&none()));
-    let load = |vars: &[(&'static str, &'static str)]| {
-        Config::load(&Vars(vars.iter().copied().collect::<HashMap<_, _>>())).unwrap()
-    };
-    let (url, email) = (("PA_JIRA_URL", "https://acme.example"), ("PA_JIRA_EMAIL", "me@acme.example"));
-    assert!(Config::parse("[connectors.jira]\ntoken = \"x\"\n").is_err());
-    for off in [load(&[]), load(&[url]), load(&[email]), load(&[url, email, ("PA_DEMO", "true")])] {
-        assert!(!shown(&off).contains("connectors.jira"));
-    }
-
-    let on = shown(&load(&[url, email]));
-
-    assert!(on.contains("https://acme.example") && !on.contains("me@acme.example"), "{on}");
+fn the_settings_jira_had_in_the_configuration_are_ignored_so_an_old_file_still_starts() {
+    let old =
+        Config::parse("[connectors.jira]\nurl = \"https://acme.example\"\nemail = \"me@acme.example\"\n");
+    let shown = format!("{:?}", old.unwrap().fixed(&none()));
+    assert!(!shown.contains("acme.example"), "{shown}");
+    assert!(Config::parse("[connectors.gira]\nurl = \"\"\n").is_err());
 }
 
 #[test]
