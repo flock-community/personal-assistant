@@ -445,6 +445,112 @@ async fn with_no_token_or_while_not_connected_nothing_is_sent_to_todoist() {
     assert!(todoist.received_requests().await.unwrap().is_empty());
 }
 
+/// Jira with three open issues of the user: one with a formatted description, one in another project, and a sub-task of
+/// issue 90, which is someone else's.
+async fn fake_jira() -> MockServer {
+    let issue = |id: &str, project: &str, summary: &str| {
+        json!({ "id": id, "key": format!("{project}-{id}"), "fields": {
+            "summary": summary, "description": null, "duedate": "2026-12-30",
+            "status": { "name": "To Do", "statusCategory": { "key": "new" } },
+            "issuetype": { "subtask": false },
+            "project": { "id": if project == "ABC" { "10" } else { "20" }, "key": project, "name": "Apollo" },
+            "assignee": { "accountId": "me" }
+        }})
+    };
+    let mut login = issue("1", "ABC", "Fix the login");
+    login["fields"]["description"] = json!({ "type": "doc", "version": 1, "content": [
+        { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Steps" }] }
+    ]});
+    let mut tests = issue("2", "ABC", "Write the tests");
+    tests["fields"]["issuetype"]["subtask"] = true.into();
+    tests["fields"]["parent"] = json!({ "id": "90" });
+    let mut parent = issue("90", "ABC", "Someone else's story");
+    parent["fields"]["assignee"]["accountId"] = "other".into();
+    let elsewhere = issue("3", "XYZ", "Not kept");
+
+    let server = MockServer::start().await;
+    let ok = |body: Value| ResponseTemplate::new(200).set_body_json(body);
+    let get = |of: &str| Mock::given(method("GET")).and(path(format!("/rest/api/3/{of}")));
+    get("myself").respond_with(ok(json!({ "accountId": "me" }))).mount(&server).await;
+    get("issue/1").respond_with(ok(login.clone())).mount(&server).await;
+    get("issue/90").respond_with(ok(parent)).mount(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/jql"))
+        .respond_with(ok(json!({ "issues": [login, tests, elsewhere], "isLast": true })))
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_users_jira_issues_become_linked_tasks_and_a_formatted_description_is_never_overwritten() {
+    let jira = fake_jira().await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("e2e.db");
+    config.notebook.path = String::new();
+    config.connectors.jira.url = jira.uri();
+    config.connectors.jira.email = "me@acme.example".into();
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+    let sync = app.services.sync.get("jira").unwrap();
+    call(&app.router, "PUT", "/sync/jira/token", Some(json!({ "token": "test-token" }))).await;
+    call(&app.router, "POST", "/sync/jira/connect", None).await;
+    sync.run().await;
+    let settings = json!({ "keepAll": false, "projectIds": ["10"], "intervalMinutes": 5 });
+    let view = call(&app.router, "PUT", "/sync/jira/settings", Some(settings)).await;
+    assert!(view.to_string().contains("Apollo (ABC)") && view.to_string().contains("Apollo (XYZ)"), "{view}");
+
+    sync.run().await;
+    let first = call(&app.router, "GET", "/tasks", None).await;
+    sync.run().await;
+    let tasks = call(&app.router, "GET", "/tasks", None).await;
+
+    assert_eq!(first, tasks, "a second Sync changes nothing");
+    let titles: Vec<&str> = tasks.as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["ABC-1 Fix the login", "ABC-2 Write the tests"]);
+    assert_eq!((&tasks[0]["linked"], &tasks[0]["due"]), (&json!("jira"), &json!("2026-12-30")));
+
+    let edit = json!({ "title": "ABC-1 Fix the login", "description": "My text", "due": "2026-12-30" });
+    call(&app.router, "PUT", &format!("/tasks/{}", tasks[0]["taskId"].as_str().unwrap()), Some(edit)).await;
+    for _ in 0..4 {
+        sync.run().await;
+    }
+
+    let after = call(&app.router, "GET", "/tasks", None).await;
+    assert_eq!(after[0]["description"], "Steps");
+    assert_eq!(after[0]["replaced"]["description"], "My text");
+    let sent = jira.received_requests().await.unwrap();
+    assert!(sent.iter().all(|r| ["GET", "POST"].contains(&r.method.as_str())), "nothing was written");
+
+    let issue = |category: &str| {
+        json!({ "id": "1", "key": "ABC-1", "fields": {
+            "summary": "Fix the login", "status": { "statusCategory": { "key": category } },
+            "issuetype": { "subtask": false }, "project": { "id": "10", "key": "ABC", "name": "Apollo" },
+            "assignee": { "accountId": "me" }
+        }})
+    };
+    let ok = |body: Value| ResponseTemplate::new(200).set_body_json(body);
+    let get = |of: &str| Mock::given(method("GET")).and(path(format!("/rest/api/3/issue/{of}")));
+    get("1").respond_with(ok(issue("new"))).up_to_n_times(1).with_priority(1).mount(&jira).await;
+    get("1").respond_with(ok(issue("done"))).with_priority(2).mount(&jira).await;
+    let to_done = json!([{ "id": "4", "to": { "name": "Done", "statusCategory": { "key": "done" } } }]);
+    get("1/transitions").respond_with(ok(json!({ "transitions": to_done }))).mount(&jira).await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue/1/transitions"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&jira)
+        .await;
+    let done = format!("/tasks/{}/done", tasks[0]["taskId"].as_str().unwrap());
+    call(&app.router, "PUT", &done, Some(json!({ "done": true }))).await;
+    for _ in 0..2 {
+        sync.run().await;
+        let after = call(&app.router, "GET", "/tasks", None).await;
+        let login = after.as_array().unwrap().iter().find(|t| t["title"] == "ABC-1 Fix the login").unwrap();
+        assert_eq!(login["done"], true, "the search still has the issue as open");
+    }
+}
+
 #[tokio::test]
 async fn a_merge_of_a_conflict_copy_is_asked_with_its_diff_and_changes_and_trashes_the_notes_on_disk() {
     let dir = tempfile::TempDir::new().unwrap();

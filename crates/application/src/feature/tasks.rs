@@ -36,16 +36,39 @@ impl TaskSyncFeature {
     ) -> Self {
         let name = &extension.name;
         let no_credential = extension.no_credential;
+        let tasks = if extension.shared { "open tasks assigned to you in" } else { "tasks of" };
+        let reads = if extension.shared {
+            format!(
+                "The open tasks assigned to you at {name}, in every project, on every Sync. It keeps here only those of \
+                 the projects you choose."
+            )
+        } else {
+            format!(
+                "Your {name} projects and all their tasks and sub-tasks, on every Sync. It keeps here only those of \
+                 the projects you choose."
+            )
+        };
+        let adds_and_deletes = if extension.shared {
+            format!(
+                "A task or sub-task you add to a kept project here is added at {name}, assigned to you, where your team \
+                 sees it. A task you delete here is not deleted at {name}: it comes back here after a few Syncs."
+            )
+        } else {
+            format!(
+                "A task or sub-task you add to a kept project here is added at {name}, and one you delete here is \
+                 deleted at {name}, with its sub-tasks."
+            )
+        };
         let overview = if no_credential {
             format!(
-                "The tasks of the {name} projects you choose show up in Tasks as Linked Tasks, next to your own. A Sync \
+                "The {tasks} the {name} projects you choose show up in Tasks as Linked Tasks, next to your own. A Sync \
                  reads what changed at {name} every few minutes, and what you change here is sent back to {name}.\n\n\
                  No token is needed: {name} is a local app.\n\n\
                  The assistant does not use {name} in a conversation: the model has no tool for it."
             )
         } else {
             format!(
-                "The tasks of the {name} projects you choose show up in Tasks as Linked Tasks, next to your own. A Sync \
+                "The {tasks} the {name} projects you choose show up in Tasks as Linked Tasks, next to your own. A Sync \
                  reads what changed at {name} every few minutes, and what you change here is sent back to {name}.\n\n\
                  It needs a token from {name}. The token is kept in the assistant's database and never shown again.\n\n\
                  The assistant does not use {name} in a conversation: the model has no tool for it."
@@ -55,7 +78,7 @@ impl TaskSyncFeature {
             id: extension.id.clone(),
             name: format!("{name} Tasks"),
             summary: format!(
-                "Keeps the tasks of the {name} projects you choose here as Linked Tasks, and carries your changes back to {name}."
+                "Keeps the {tasks} the {name} projects you choose here as Linked Tasks, and carries your changes back to {name}."
             ),
             group: FeatureGroup::Connectors,
             overview,
@@ -65,13 +88,7 @@ impl TaskSyncFeature {
             ],
             requires: Vec::new(),
             reach: vec![
-                Reach::new(
-                    "Reads",
-                    format!(
-                        "Your {name} projects and all their tasks and sub-tasks, on every Sync. It keeps here only those of \
-                         the projects you choose."
-                    ),
-                ),
+                Reach::new("Reads", reads),
                 Reach::new(
                     "Changes",
                     format!(
@@ -81,13 +98,7 @@ impl TaskSyncFeature {
                          changed at {name}, {name}'s value is kept and you are told."
                     ),
                 ),
-                Reach::new(
-                    "Adds and deletes",
-                    format!(
-                        "A task or sub-task you add to a kept project here is added at {name}, and one you delete here is \
-                         deleted at {name}, with its sub-tasks."
-                    ),
-                ),
+                Reach::new("Adds and deletes", adds_and_deletes),
                 Reach::new("Sends", "Nothing from your conversations."),
             ],
             crosses: !no_credential,
@@ -432,6 +443,7 @@ mod tests {
                         id: "acme".into(),
                         name: "Acme".into(),
                         no_credential: false,
+                        shared: false,
                     },
                     token_set,
                     settings,
@@ -535,7 +547,12 @@ mod tests {
     }
 
     fn features(sync: &Arc<FakeSync>) -> FeatureRegistry {
-        let extension = ExtensionDescription { id: "acme".into(), name: "Acme".into(), no_credential: false };
+        let extension = ExtensionDescription {
+            id: "acme".into(),
+            name: "Acme".into(),
+            no_credential: false,
+            shared: false,
+        };
         FeatureRegistry::new(vec![Arc::new(TaskSyncFeature::new(sync.clone(), &extension, None, Vec::new()))])
     }
 
@@ -550,11 +567,25 @@ mod tests {
     #[test]
     fn only_an_extension_that_needs_a_credential_reaches_outside_this_machine() {
         let crosses = |no_credential| {
-            let extension = ExtensionDescription { id: "acme".into(), name: "Acme".into(), no_credential };
+            let extension =
+                ExtensionDescription { id: "acme".into(), name: "Acme".into(), no_credential, shared: false };
             TaskSyncFeature::new(FakeSync::new(true, false), &extension, None, Vec::new()).description.crosses
         };
         assert!(crosses(false));
         assert!(!crosses(true));
+    }
+
+    #[test]
+    fn a_shared_connector_says_that_a_delete_is_not_carried_out_there_and_that_it_reads_your_own_tasks() {
+        let reach = |shared| {
+            let extension =
+                ExtensionDescription { id: "acme".into(), name: "Acme".into(), no_credential: false, shared };
+            let feature = TaskSyncFeature::new(FakeSync::new(true, false), &extension, None, Vec::new());
+            format!("{:?}", feature.description.reach)
+        };
+        assert!(reach(false).contains("one you delete here is deleted at Acme"));
+        assert!(reach(true).contains("not deleted at Acme") && !reach(true).contains("is deleted at Acme"));
+        assert!(reach(true).contains("open tasks assigned to you"));
     }
 
     #[tokio::test]

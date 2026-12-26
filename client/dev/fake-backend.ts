@@ -2029,6 +2029,7 @@ function todoistView() {
   return {
     id: "todoist",
     name: "Todoist",
+    shared: false,
     tokenSet: todoistTokenSet,
     connected: false,
     changesApproved: false,

@@ -1142,6 +1142,7 @@
     "name": "Bolt Tasks",
     "projects": [],
     "running": true,
+    "shared": false,
     "tokenSet": true
    },
    "status": 200,
@@ -1458,6 +1459,7 @@
      }
     ],
     "running": false,
+    "shared": false,
     "syncedAt": "2026-09-24T10:00:05Z",
     "tokenSet": true
    },
@@ -1477,6 +1479,7 @@
     "name": "Acme",
     "projects": [],
     "running": false,
+    "shared": false,
     "tokenSet": false
    },
    "status": 200,
@@ -2717,6 +2720,7 @@
      "name": "Acme",
      "projects": [],
      "running": false,
+     "shared": false,
      "tokenSet": true
     },
     {
@@ -2730,6 +2734,7 @@
      "name": "Bolt Tasks",
      "projects": [],
      "running": false,
+     "shared": false,
      "tokenSet": true
     }
    ],
@@ -2763,6 +2768,7 @@
       }
      ],
      "running": false,
+     "shared": false,
      "syncedAt": "2026-09-24T10:00:05Z",
      "tokenSet": true
     }
@@ -2795,6 +2801,7 @@
       }
      ],
      "running": false,
+     "shared": false,
      "syncedAt": "2026-09-24T10:00:03Z",
      "tokenSet": true
     }
@@ -2818,6 +2825,7 @@
      "name": "Acme",
      "projects": [],
      "running": false,
+     "shared": false,
      "syncedAt": "2026-09-24T10:00:05Z",
      "tokenSet": true
     }
@@ -4345,6 +4353,7 @@
     "name": "Acme",
     "projects": [],
     "running": false,
+    "shared": false,
     "tokenSet": false
    },
    "status": 200,
@@ -4815,6 +4824,7 @@
      }
     ],
     "running": true,
+    "shared": false,
     "syncedAt": "2026-09-24T10:00:05Z",
     "tokenSet": true
    },
@@ -5268,6 +5278,7 @@
      }
     ],
     "running": true,
+    "shared": false,
     "syncedAt": "2026-09-24T10:00:03Z",
     "tokenSet": true
    },
@@ -5298,6 +5309,7 @@
      }
     ],
     "running": true,
+    "shared": false,
     "syncedAt": "2026-09-24T10:00:05Z",
     "tokenSet": true
    },
@@ -5319,6 +5331,7 @@
     "name": "Acme",
     "projects": [],
     "running": true,
+    "shared": false,
     "syncedAt": "2026-09-24T10:00:05Z",
     "tokenSet": true
    },
@@ -5396,6 +5409,7 @@
     "name": "Acme",
     "projects": [],
     "running": true,
+    "shared": false,
     "tokenSet": true
    },
    "status": 200,

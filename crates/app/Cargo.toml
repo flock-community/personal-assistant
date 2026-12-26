@@ -15,6 +15,7 @@ uuid.workspace = true
 pa-domain.workspace = true
 pa-application.workspace = true
 pa-adapters.workspace = true
+pa-extension-jira.workspace = true
 pa-extension-todoist.workspace = true
 pa-extension-things.workspace = true
 pa-web.workspace = true

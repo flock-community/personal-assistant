@@ -109,6 +109,8 @@ pub struct ConnectorsConfig {
     pub web_search: WebSearchConfig,
     /// The section of the Todoist Extension; another task Extension adds its own next to it.
     pub todoist: pa_extension_todoist::TodoistConfig,
+    /// The section of the Jira Extension, left out of the build while its address or email is blank (ADR 0092).
+    pub jira: pa_extension_jira::JiraConfig,
 }
 
 /// The web search Connector (ADR 0054), off by default: a SearXNG instance at `url`.
@@ -504,6 +506,12 @@ impl Config {
         if let Some(url) = environment.var("PA_SEARXNG_URL") {
             self.connectors.web_search.url = url;
         }
+        if let Some(url) = environment.var("PA_JIRA_URL") {
+            self.connectors.jira.url = url;
+        }
+        if let Some(email) = environment.var("PA_JIRA_EMAIL") {
+            self.connectors.jira.email = email;
+        }
         if let Some(path) = environment.var("PA_VAULT_PATH") {
             self.vault.path = path;
         }
@@ -516,8 +524,8 @@ impl Config {
     }
 
     /// In demo mode (ADR 0073), this configuration with every place that can hold the user's data moved into the demo
-    /// folder: the database (plain), the Notebook and the Vault. The calendar address and speech to text are switched
-    /// off. Set after the environment overrides, so no `PA_DB_PATH`, `NOTEBOOK_PATH` or `PA_VAULT_PATH` reaches past
+    /// folder: the database (plain), the Notebook and the Vault. The calendar address, Jira and speech to text are
+    /// switched off. Set after the environment overrides, so no `PA_DB_PATH`, `NOTEBOOK_PATH` or `PA_VAULT_PATH` reaches past
     /// it. Out of demo mode, the configuration as it is.
     pub fn with_demo(&self) -> Config {
         let mut config = self.clone();
@@ -532,6 +540,7 @@ impl Config {
         config.notebook.path = folder.join("notebook").display().to_string();
         config.vault.path = folder.join("vault").display().to_string();
         config.calendar.ics_url = String::new();
+        config.connectors.jira = Default::default();
         config.transcription.base_url = String::new();
         config
     }

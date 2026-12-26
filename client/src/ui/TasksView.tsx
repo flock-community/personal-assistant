@@ -53,11 +53,13 @@ export interface TasksActions {
   onDeleteSubtask: (subtaskId: string) => Promise<Outcome<void>>;
   /** What the user calls each task Extension, by id: the names of the Connectors the items come from. */
   names: ExtensionNames;
+  /** The ids of the task Extensions that do not carry out a delete made here. */
+  shared: string[];
 }
 
 /** The user's Projects in priority order, and every Task in one global rank; an opened Project shows its own Tasks in it. A
  * Task shows its Subtasks under it. */
-export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onListArchivedTasks, onArchiveProject, onCreateTask, onMoveTask, onAssignTask, onEditProject, onDeleteProject, onEditTask, onDeleteTask, onSetTaskDone, onListSubtasks, onCreateSubtask, onEditSubtask, onDismissReplaced, onDismissReplacedSubtask, onSetSubtaskDone, onMoveSubtask, onDeleteSubtask, names, openId }: TasksActions) {
+export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onListArchivedTasks, onArchiveProject, onCreateTask, onMoveTask, onAssignTask, onEditProject, onDeleteProject, onEditTask, onDeleteTask, onSetTaskDone, onListSubtasks, onCreateSubtask, onEditSubtask, onDismissReplaced, onDismissReplacedSubtask, onSetSubtaskDone, onMoveSubtask, onDeleteSubtask, names, shared, openId }: TasksActions) {
   const [state, setState] = useState<TasksState>(initialTasksState);
   const [busy, setBusy] = useState(false);
   const [drafting, setDrafting] = useState(false);
@@ -358,7 +360,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                       <NoticeNote item={subtask} names={names} busy={busy} onDismiss={() => void dismissSubtask(subtask.subtaskId)} />
                       {subtask.due && <DueDay task={subtask} />}
                       {confirming === subtask.subtaskId && (
-                        <ConfirmDelete question={deleteSubtaskQuestion(subtask, subtasksBelow(state.subtasks ?? [], subtask), names)} onDelete={() => void deleteSubtask(subtask)} onCancel={() => setConfirming(undefined)} />
+                        <ConfirmDelete question={deleteSubtaskQuestion(subtask, subtasksBelow(state.subtasks ?? [], subtask), names, shared)} onDelete={() => void deleteSubtask(subtask)} onCancel={() => setConfirming(undefined)} />
                       )}
                     </Entry>
                     <div className="flex flex-none gap-1">
@@ -418,7 +420,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
           <NoticeNote item={task} names={names} busy={busy} onDismiss={() => void dismissTask(task.taskId)} />
           {task.due && <DueDay task={task} />}
           {confirming === task.taskId && (
-            <ConfirmDelete question={deleteTaskQuestion(task, subtasksOf(state.subtasks ?? [], task.taskId), names)} onDelete={() => void deleteTask(task.taskId)} onCancel={() => setConfirming(undefined)} />
+            <ConfirmDelete question={deleteTaskQuestion(task, subtasksOf(state.subtasks ?? [], task.taskId), names, shared)} onDelete={() => void deleteTask(task.taskId)} onCancel={() => setConfirming(undefined)} />
           )}
           {subtaskBlock(task)}
         </Entry>

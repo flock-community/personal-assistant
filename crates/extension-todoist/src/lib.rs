@@ -30,7 +30,7 @@ pub const ICON: Media = Media {
 
 /// How Todoist describes itself to the core. The id is what a link, a setting and a Sync point store.
 pub fn description() -> ExtensionDescription {
-    ExtensionDescription { id: "todoist".into(), name: "Todoist".into(), no_credential: false }
+    ExtensionDescription { id: "todoist".into(), name: "Todoist".into(), no_credential: false, shared: false }
 }
 
 /// The configuration of the Todoist Extension, the section `[connectors.todoist]`. The token is not here: the user sets it,
