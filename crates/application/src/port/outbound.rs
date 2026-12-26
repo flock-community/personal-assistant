@@ -1823,6 +1823,10 @@ pub struct CatalogModel {
     pub size: String,
     /// The files to fetch from the repository; empty for all of them.
     pub files: Vec<String>,
+    /// Why it is in the catalog, in a sentence for the user.
+    pub note: String,
+    /// The machine it runs well on, for the user.
+    pub fits: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

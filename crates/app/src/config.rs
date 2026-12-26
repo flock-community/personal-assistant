@@ -709,13 +709,19 @@ impl Config {
             .map(str::trim)
             .filter(|entry| !entry.is_empty())
             .map(|entry| match entry.split('|').map(str::trim).collect::<Vec<_>>()[..] {
-                [name, repo, size, files] if !name.is_empty() && !repo.is_empty() => Ok(CatalogModel {
-                    name: name.into(),
-                    repo: repo.into(),
-                    size: size.into(),
-                    files: files.split_whitespace().map(Into::into).collect(),
-                }),
-                _ => bail!("PA_MODEL_CATALOG has an entry that is not name|repository|size|files: {entry}"),
+                [name, repo, size, files, note, fits] if !name.is_empty() && !repo.is_empty() => {
+                    Ok(CatalogModel {
+                        name: name.into(),
+                        repo: repo.into(),
+                        size: size.into(),
+                        files: files.split_whitespace().map(Into::into).collect(),
+                        note: note.into(),
+                        fits: fits.into(),
+                    })
+                }
+                _ => bail!(
+                    "PA_MODEL_CATALOG has an entry that is not name|repository|size|files|note|fits: {entry}"
+                ),
             })
             .collect::<anyhow::Result<_>>()?;
         Ok(expand_home(&dir, environment).map(|dir| (dir, models)))

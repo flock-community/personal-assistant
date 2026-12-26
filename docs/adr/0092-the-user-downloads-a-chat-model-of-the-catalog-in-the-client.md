@@ -7,7 +7,7 @@ Amends ADR 0024 and ADR 0031.
 - The Makefile holds the catalog of chat models: for each one its repository on Hugging Face, its files and its size.
   It differs for oMLX and llama.cpp. `make serve` and `make download` fetch a model with the `hf` program.
 - To get another model, the user stops the stack or opens a terminal, and answers the question of `make`.
-- A chat model is 15 to 36 GB. A download takes long, and a closed laptop or a restart interrupts it.
+- A chat model is 7 to 36 GB. A download takes long, and a closed laptop or a restart interrupts it.
 - Hugging Face redirects a file to a download host. The backend's HTTP clients follow no redirect (ADR 0031).
 - Hugging Face publishes, for a commit of a repository, the size of each file and the SHA-256 of each large file.
 - The install of Whisper downloads a model with `curl`, outside the Egress Allowlist (ADR 0068).
@@ -18,6 +18,10 @@ Amends ADR 0024 and ADR 0031.
 The Model section of Settings lists the models of the catalog, each with its size and whether it is on disk. The user
 starts the download of one there. The Makefile gives the catalog and the folder of the models to the backend in
 `PA_MODEL_CATALOG` and `PA_MODEL_DIR`.
+
+The catalog is a short list that we choose for this assistant, with the default first: Qwen3.6 35B-A3B on both platforms.
+Each model has a note on why it is there and the machine it fits. The client shows both, with a short text on how to
+choose. A speed is a measurement on the machine it names. A value without a measurement is marked as an estimate.
 
 The backend runs `curl` in the background, one model at a time. It reads the list of files of the repository, then
 fetches each file of that commit. It checks the size of each file, and the SHA-256 of each large file. The files are put
@@ -52,9 +56,14 @@ backend and a new download never write to the same file.
 - **The size and the SHA-256 in the catalog.** Rejected for now. An MLX repository has many files, and the values change
   with each new upload.
 - **A Feature on the Features page.** Rejected. A Feature has a switch, and the chat model is not optional.
+- **Qwen4 35B-A3B as the default.** Rejected. It takes 36 GB, so a Mac needs 64 GB of memory. It is in the list.
+- **Inkling 2 Mini in the list.** Rejected. It is made for coding, and it always thinks before it answers.
+- **Find the hardware and recommend a model.** Rejected for now. It needs a probe for each platform.
 
 ## Consequences
 
+- We chose the models by hand. No evaluation in the repository compares their replies or their Facts. A model that
+  leaves the list stays usable: `make serve` still serves it from disk.
 - The checksums come from the same host as the files. They find a broken download. They do not find a repository that
   its owner changed, and neither does `make download`. A small file, such as `config.json`, is checked by its size only.
 - The model server serves the new model from its next start. The page says so. The switch of ADR 0024 then lists it.

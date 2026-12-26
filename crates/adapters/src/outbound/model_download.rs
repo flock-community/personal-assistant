@@ -374,8 +374,14 @@ mod tests {
                 sha: "c0".into(),
                 siblings: vec![RemoteFile { rfilename: name.into(), size: 1, lfs: None }],
             };
-            let model =
-                CatalogModel { name: "m".into(), repo: "o/m".into(), size: String::new(), files: vec![] };
+            let model = CatalogModel {
+                name: "m".into(),
+                repo: "o/m".into(),
+                size: String::new(),
+                files: vec![],
+                note: String::new(),
+                fits: String::new(),
+            };
             assert!(name.is_empty() || wanted(&model, &repository).is_err(), "{name}");
         }
     }

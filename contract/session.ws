@@ -444,10 +444,12 @@ enum ModelOnDisk {
   READY
 }
 
-/* size is for the user, such as "16.9 GB". */
+/* For the user: size, such as "16.9 GB"; note, why the model is in the catalog; fits, the machine it runs well on. */
 type DownloadableModel {
   name: String,
   size: String,
+  note: String,
+  fits: String,
   onDisk: ModelOnDisk
 }
 
@@ -459,7 +461,7 @@ type ModelDownload {
   problem: String?
 }
 
-/* models: the catalog of the Makefile, empty when the backend was started without it. download: the one that runs, or
+/* models: the catalog of the Makefile, the default first, empty when the backend was started without it. download: the one that runs, or
    the last one when it stopped; absent when none runs and the last one finished. */
 type DownloadableModels {
   models: DownloadableModel[],

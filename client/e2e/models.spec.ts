@@ -83,7 +83,7 @@ test("downloads a model from the Settings page, shows the progress, and says how
   await page.goto("/");
   const panel = await modelSection(page);
   const downloads = panel.getByRole("group", { name: "Downloads" });
-  await downloads.getByRole("button", { name: "Download Qwen4-35B-A3B-MLX-4bit" }).click();
+  await downloads.getByRole("button", { name: "Download Qwen3.6-35B-A3B-4bit" }).click();
 
   await expect(downloads.getByRole("status")).toContainText(/Downloading: \d+%/);
   await expect(downloads).toContainText("On disk. Start the model server again to use it.", { timeout: 10_000 });

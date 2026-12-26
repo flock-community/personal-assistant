@@ -49,6 +49,8 @@ printf abcdef | /usr/bin/tail -c +$((at + 1)) >> "$out"
             repo: "org/gemma-GGUF".into(),
             size: "6 B".into(),
             files: files.iter().map(ToString::to_string).collect(),
+            note: String::new(),
+            fits: String::new(),
         };
         let path = vec![self.bin.path().into(), "/usr/bin".into(), "/bin".into()];
         HubDownloads::new(vec![model], self.models.path().into(), path)

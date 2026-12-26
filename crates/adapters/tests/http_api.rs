@@ -1710,8 +1710,8 @@ mod models {
 async fn a_model_of_the_catalog_is_downloaded_once_and_its_progress_is_in_the_list() {
     let api = api();
     let models = json!([
-        { "name": "small", "size": "4 GB", "onDisk": "ABSENT" },
-        { "name": "large", "size": "4 GB", "onDisk": "READY" },
+        { "name": "small", "size": "4 GB", "note": "The default.", "fits": "Mac with 16 GB", "onDisk": "ABSENT" },
+        { "name": "large", "size": "4 GB", "note": "The default.", "fits": "Mac with 16 GB", "onDisk": "READY" },
     ]);
     assert_eq!(api.call("GET", "/models/downloads", None).await, (200, json!({ "models": models })));
 

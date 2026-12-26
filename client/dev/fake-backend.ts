@@ -189,8 +189,20 @@ export function createStore(): Store {
     },
     downloads: {
       models: [
-        { name: "Qwen3.8-27B-4bit", size: "16.1 GB", onDisk: "READY" },
-        { name: "Qwen4-35B-A3B-MLX-4bit", size: "35.5 GB", onDisk: "ABSENT" },
+        {
+          name: "Qwen3.6-35B-A3B-4bit",
+          size: "20.4 GB",
+          note: "The default.",
+          fits: "Mac with 36 GB of memory (estimate)",
+          onDisk: "ABSENT",
+        },
+        {
+          name: "Qwen3.8-27B-4bit",
+          size: "16.1 GB",
+          note: "For a Mac with less memory than the default needs.",
+          fits: "Mac with 32 GB of memory (estimate)",
+          onDisk: "READY",
+        },
       ],
       download: undefined,
     },
@@ -1913,7 +1925,7 @@ export function renameAssistant(
   return { status: 200, body: { name: wanted } };
 }
 
-const FAKE_MODEL_BYTES = 35_500_000_000;
+const FAKE_MODEL_BYTES = 20_400_000_000;
 
 export function readDownloads(store: Store): DownloadableModels {
   const { models, download } = store.downloads;

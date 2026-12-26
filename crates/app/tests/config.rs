@@ -316,11 +316,12 @@ fn the_todoist_token_is_in_no_configuration_and_the_address_is_fixed() {
 fn the_makefile_hands_over_the_models_the_user_can_download() {
     assert_eq!(Config::model_catalog(&none()).unwrap(), None);
 
-    let entries = "gemma|unsloth/gemma-GGUF|16.9 GB|Q4/a.gguf mmproj.gguf; qwen|mlx/qwen|16.1 GB| ;";
+    let entries = "gemma|unsloth/gemma-GGUF|16.9 GB|Q4/a.gguf mmproj.gguf|The default.|Mac with 32 GB; qwen|mlx/qwen|16.1 GB| ||;";
     let environment = Vars(HashMap::from([("PA_MODEL_DIR", "/models"), ("PA_MODEL_CATALOG", entries)]));
     let (dir, models) = Config::model_catalog(&environment).unwrap().unwrap();
     assert_eq!(dir, std::path::PathBuf::from("/models"));
     assert_eq!((models[0].name.as_str(), models[0].size.as_str()), ("gemma", "16.9 GB"));
+    assert_eq!((models[0].note.as_str(), models[0].fits.as_str()), ("The default.", "Mac with 32 GB"));
     assert_eq!(models[0].files, ["Q4/a.gguf", "mmproj.gguf"]);
     assert_eq!((models[1].repo.as_str(), models[1].files.len()), ("mlx/qwen", 0));
 

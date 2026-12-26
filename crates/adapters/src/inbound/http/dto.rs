@@ -544,6 +544,8 @@ pub(super) fn downloadable_models(
             .map(|(model, on_disk)| wire::downloadable_model::DownloadableModel {
                 name: model.name.clone(),
                 size: model.size.clone(),
+                note: model.note.clone(),
+                fits: model.fits.clone(),
                 on_disk: match on_disk {
                     ModelOnDisk::Absent => Wire::ABSENT,
                     ModelOnDisk::Partial => Wire::PARTIAL,

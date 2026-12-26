@@ -184,6 +184,9 @@ export interface ModelList {
 export interface DownloadableModel {
   name: string;
   size: string;
+  /** Why it is in the catalog, and the machine it runs well on. */
+  note: string;
+  fits: string;
   /** PARTIAL: the next download goes on from what is there. UNMANAGED: put there by hand or by an unfinished make. */
   onDisk: "ABSENT" | "PARTIAL" | "UNMANAGED" | "READY";
 }

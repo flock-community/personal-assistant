@@ -4213,6 +4213,8 @@ impl crate::port::outbound::ModelDownloads for FakeModelDownloads {
             repo: format!("org/{name}"),
             size: "4 GB".into(),
             files: Vec::new(),
+            note: "The default.".into(),
+            fits: "Mac with 16 GB".into(),
         };
         DownloadableModels {
             models: vec![(model("small"), ModelOnDisk::Absent), (model("large"), ModelOnDisk::Ready)],
