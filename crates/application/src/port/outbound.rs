@@ -1812,6 +1812,113 @@ impl SpeechServer for NoSpeechServer {
     }
 }
 
+/// A chat model the user can download (ADR 0092), as the Makefile's catalog names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogModel {
+    /// The name of its folder, and what the model server calls it.
+    pub name: String,
+    /// Its repository on Hugging Face.
+    pub repo: String,
+    /// Its size for the user, such as "16.9 GB".
+    pub size: String,
+    /// The files to fetch from the repository; empty for all of them.
+    pub files: Vec<String>,
+    /// Why it is in the catalog, in a sentence for the user.
+    pub note: String,
+    /// The machine it runs well on, for the user.
+    pub fits: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelOnDisk {
+    Absent,
+    /// A download from here stopped part way. The next one goes on from there.
+    Partial,
+    /// Its folder exists without the mark of a finished download: put there by hand, or by a `make` that did not
+    /// finish. A download from here leaves it alone.
+    Unmanaged,
+    Ready,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelDownload {
+    Idle,
+    /// `total` is 0 until the size of the files is known.
+    Running {
+        model: String,
+        done: u64,
+        total: u64,
+    },
+    /// The words are for the user.
+    Failed {
+        model: String,
+        problem: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadableModels {
+    pub models: Vec<(CatalogModel, ModelOnDisk)>,
+    pub download: ModelDownload,
+    pub login: HubLogin,
+}
+
+/// The user's login at Hugging Face, which makes the downloads faster (ADR 0092).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HubLogin {
+    LoggedOut {
+        /// Why the last login did not work, for the user.
+        problem: Option<String>,
+    },
+    /// The user opens `url` in a browser and enters `code` there.
+    Waiting {
+        url: String,
+        code: String,
+    },
+    LoggedIn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadRefusal {
+    NotInCatalog,
+    /// One download runs at a time.
+    Running,
+    /// It is on disk, or its folder is not one this can touch.
+    OnDisk,
+}
+
+/// Fetches the chat models of a fixed catalog into the folder the model server reads (ADR 0092).
+#[async_trait]
+pub trait ModelDownloads: Send + Sync {
+    fn list(&self) -> DownloadableModels;
+
+    /// Starts the download in the background.
+    fn start(&self, model: &str) -> Result<(), DownloadRefusal>;
+
+    /// Starts a login and returns once `list` says how it goes on. A login that waits already is replaced.
+    async fn log_in(&self);
+}
+
+/// The backend was started without a catalog.
+pub struct NoModelDownloads;
+
+#[async_trait]
+impl ModelDownloads for NoModelDownloads {
+    fn list(&self) -> DownloadableModels {
+        DownloadableModels {
+            models: Vec::new(),
+            download: ModelDownload::Idle,
+            login: HubLogin::LoggedOut { problem: None },
+        }
+    }
+
+    fn start(&self, _: &str) -> Result<(), DownloadRefusal> {
+        Err(DownloadRefusal::NotInCatalog)
+    }
+
+    async fn log_in(&self) {}
+}
+
 /// The folder the Notebook is kept in, such as an Obsidian vault (ADR 0025). Paths are relative to it. A file is
 /// owned when the folder wrote it; the folder never writes over or deletes a file it does not own.
 pub trait NotebookFolder: Send + Sync {

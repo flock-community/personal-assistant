@@ -435,6 +435,74 @@ endpoint SwitchModel PUT ModelChoice /models/current -> {
   503 -> Problem
 }
 
+/* PARTIAL: a download stopped part way, and the next one goes on from there. UNMANAGED: its folder is there without the
+   mark of a finished download, put there by hand or by make; StartModelDownload leaves it alone. */
+enum ModelOnDisk {
+  ABSENT,
+  PARTIAL,
+  UNMANAGED,
+  READY
+}
+
+/* For the user: size, such as "16.9 GB"; note, why the model is in the catalog; fits, the machine it runs well on. */
+type DownloadableModel {
+  name: String,
+  size: String,
+  note: String,
+  fits: String,
+  onDisk: ModelOnDisk
+}
+
+/* totalBytes is 0 until the size of the files is known. problem is set when the download stopped, in words for the user. */
+type ModelDownload {
+  model: String,
+  doneBytes: Integer,
+  totalBytes: Integer,
+  problem: String?
+}
+
+/* models: the catalog of the Makefile, the default first, empty when the backend was started without it. download: the one that runs, or
+   the last one when it stopped; absent when none runs and the last one finished. */
+type DownloadableModels {
+  models: DownloadableModel[],
+  download: ModelDownload?,
+  login: HubLogin
+}
+
+enum HubLoginState {
+  LOGGED_OUT,
+  WAITING,
+  LOGGED_IN
+}
+
+/* The user's login at Hugging Face, which makes the downloads faster. WAITING: the user opens url, an https address at
+   Hugging Face, and enters code there. problem: why the last login did not work, in words for the user. */
+type HubLogin {
+  state: HubLoginState,
+  url: String?,
+  code: String?,
+  problem: String?
+}
+
+endpoint ListDownloadableModels GET /models/downloads -> {
+  200 -> DownloadableModels
+}
+
+/* Starts a login with the hf program of Hugging Face; the token stays where hf keeps it. Poll ListDownloadableModels while
+   it is WAITING. A login that waits already is replaced. */
+endpoint StartHubLogin POST /models/downloads/login -> {
+  202 -> DownloadableModels
+}
+
+/* Downloads a model of the catalog from Hugging Face in the background (ADR 0092). Poll ListDownloadableModels for its
+   progress. The model server serves it from its next start. 400 model-not-in-catalog. 409 download-running: one runs;
+   409 model-on-disk. */
+endpoint StartModelDownload POST ModelChoice /models/downloads -> {
+  202 -> DownloadableModels
+  400 -> Problem
+  409 -> Problem
+}
+
 /* Harness Settings (ADR 0036): the values of config.toml the user may change in the client, nested and named as there
    in camelCase. Every field of a body is optional: a PUT sets the fields it carries over what is saved. */
 type InferenceSettings {
