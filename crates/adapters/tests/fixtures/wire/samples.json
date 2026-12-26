@@ -1140,6 +1140,7 @@
     "keepAll": false,
     "keptIds": [],
     "name": "Bolt Tasks",
+    "needsAccount": false,
     "projects": [],
     "running": true,
     "shared": false,
@@ -1446,6 +1447,7 @@
      "p1"
     ],
     "name": "Acme",
+    "needsAccount": false,
     "projects": [
      {
       "chosen": false,
@@ -1477,6 +1479,7 @@
     "keepAll": true,
     "keptIds": [],
     "name": "Acme",
+    "needsAccount": false,
     "projects": [],
     "running": false,
     "shared": false,
@@ -2718,6 +2721,7 @@
      "keepAll": false,
      "keptIds": [],
      "name": "Acme",
+     "needsAccount": false,
      "projects": [],
      "running": false,
      "shared": false,
@@ -2732,6 +2736,7 @@
      "keepAll": false,
      "keptIds": [],
      "name": "Bolt Tasks",
+     "needsAccount": false,
      "projects": [],
      "running": false,
      "shared": false,
@@ -2755,6 +2760,7 @@
       "p1"
      ],
      "name": "Acme",
+     "needsAccount": false,
      "projects": [
       {
        "chosen": false,
@@ -2788,6 +2794,7 @@
      "keepAll": false,
      "keptIds": [],
      "name": "Acme",
+     "needsAccount": false,
      "projects": [
       {
        "chosen": false,
@@ -2823,6 +2830,7 @@
       "p1"
      ],
      "name": "Acme",
+     "needsAccount": false,
      "projects": [],
      "running": false,
      "shared": false,
@@ -4351,6 +4359,7 @@
     "keepAll": false,
     "keptIds": [],
     "name": "Acme",
+    "needsAccount": false,
     "projects": [],
     "running": false,
     "shared": false,
@@ -4811,6 +4820,7 @@
      "p1"
     ],
     "name": "Acme",
+    "needsAccount": false,
     "projects": [
      {
       "chosen": false,
@@ -5265,6 +5275,7 @@
      "p1"
     ],
     "name": "Acme",
+    "needsAccount": false,
     "projects": [
      {
       "chosen": false,
@@ -5296,6 +5307,7 @@
     "keepAll": false,
     "keptIds": [],
     "name": "Acme",
+    "needsAccount": false,
     "projects": [
      {
       "chosen": false,
@@ -5329,6 +5341,7 @@
      "p1"
     ],
     "name": "Acme",
+    "needsAccount": false,
     "projects": [],
     "running": true,
     "shared": false,
@@ -5407,6 +5420,7 @@
     "keepAll": false,
     "keptIds": [],
     "name": "Acme",
+    "needsAccount": false,
     "projects": [],
     "running": true,
     "shared": false,

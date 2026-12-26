@@ -141,6 +141,14 @@ impl TaskSyncFeature {
                 ),
             }),
             SyncChange::Invalid => Err(Refusal::Invalid { key: INTERVAL.into(), reason: interval_rule() }),
+            SyncChange::InvalidAccount { key, reason } => Err(Refusal::Invalid { key: key.into(), reason }),
+            SyncChange::AccountInUse => Err(Refusal::Conflict {
+                code: "account-in-use".into(),
+                reason: format!(
+                    "The {name} tasks kept here belong to the account you had. Choose Remove its data on the Privacy \
+                     tab first."
+                ),
+            }),
             // Answered by `save`, which knows the names to ask about.
             SyncChange::ChoiceNeeded => {
                 Err(Refusal::Conflict { code: "choice-needed".into(), reason: String::new() })
@@ -219,7 +227,30 @@ fn fields(view: &SyncView, name: &str, no_credential: bool) -> Vec<Field> {
         .locked(connected.then(|| {
             format!("Turn {name} off before you replace or remove the token: another token can be another account.")
         }));
-        vec![token_field]
+        let why = connected.then(|| {
+            format!("Turn {name} off before you change this: the tasks kept here belong to this account.")
+        });
+        let mut account: Vec<Field> = view
+            .account
+            .iter()
+            .map(|entry| {
+                Field::new(entry.key, entry.label, FieldKind::Text)
+                    .value(entry.value.clone().unwrap_or_default())
+                    .note(entry.note)
+                    .locked(why.clone())
+            })
+            .collect();
+        if account.is_empty() {
+            vec![token_field]
+        } else {
+            let note = if view.token_set {
+                "A token is stored and not shown again. Enter one to replace it."
+            } else {
+                "Kept in the assistant's database and not shown again."
+            };
+            account.push(Field::new(TOKEN_KEY, "API token", FieldKind::Password).note(note).locked(why));
+            account
+        }
     };
     if !no_credential && !(view.token_set || connected) {
         return fields;
@@ -258,13 +289,17 @@ fn fields(view: &SyncView, name: &str, no_credential: bool) -> Vec<Field> {
 
 fn actions(view: &SyncView, name: &str) -> Vec<Action> {
     let connected = view.settings.connected_at.is_some();
+    let forgets = if view.account.is_empty() {
+        "The kept projects, the interval and the Linked Tasks stay."
+    } else {
+        "The kept projects, the interval and the Linked Tasks stay, and the account too while there are Linked Tasks."
+    };
     vec![
         Action::new("sync", "Sync now", ActionPlace::Settings).enabled(connected && !view.status.running),
         Action::new("forget", "Forget setup", ActionPlace::Remove)
-            .note(format!("Turns {name} off and removes its token. The kept projects, the interval and the Linked Tasks stay."))
+            .note(format!("Turns {name} off and removes its token. {forgets}"))
             .confirm(format!(
-                "Forget the setup of {name}? It is turned off and its token is removed. The kept projects, the interval \
-                 and the Linked Tasks stay."
+                "Forget the setup of {name}? It is turned off and its token is removed. {forgets}"
             ))
             .enabled(connected || view.token_set),
         Action::new("remove-data", "Remove its data", ActionPlace::Remove)
@@ -320,6 +355,27 @@ impl Feature for TaskSyncFeature {
 
     async fn save(&self, inputs: &[FieldInput]) -> Result<Outcome, StoreError> {
         let Some(view) = self.view().await? else { return Ok(self.changed(SyncChange::UnknownExtension)) };
+        let (account, inputs): (Vec<&FieldInput>, Vec<&FieldInput>) = inputs.iter().partition(|input| {
+            !view.account.is_empty()
+                && (input.key == TOKEN_KEY || view.account.iter().any(|entry| entry.key == input.key))
+        });
+        if !account.is_empty() {
+            // The account is saved while off and the rest while on, so no save can hold both.
+            if !inputs.is_empty() {
+                let connected = view.settings.connected_at.is_some();
+                return Ok(self.changed(if connected {
+                    SyncChange::Connected
+                } else {
+                    SyncChange::NotConnected
+                }));
+            }
+            let (token, values): (Vec<_>, Vec<_>) = account
+                .into_iter()
+                .map(|input| (input.key.clone(), input.value.clone().unwrap_or_default()))
+                .partition(|(key, _)| key == TOKEN_KEY);
+            let token = token.first().map(|(_, token)| token.as_str());
+            return Ok(self.changed(self.sync.set_account(self.id(), &values, token).await?));
+        }
         let mut kept = view.settings.kept.clone();
         let mut interval = view.settings.interval_minutes;
         let mut unkept = None;
@@ -419,7 +475,7 @@ mod tests {
 
     use super::*;
     use crate::feature::{FeatureChange, FeatureRegistry, Features};
-    use crate::port::inbound::SyncStatus;
+    use crate::port::inbound::{AccountValue, SyncStatus};
 
     /// The task Syncs of one Extension, kept in memory: what `Syncs` answers, without a Connector.
     struct FakeSync {
@@ -446,6 +502,7 @@ mod tests {
                         shared: false,
                     },
                     token_set,
+                    account: Vec::new(),
                     settings,
                     status: SyncStatus::default(),
                     projects: vec![
@@ -503,6 +560,23 @@ mod tests {
             let mut view = self.view.lock().unwrap();
             view.settings.kept = kept;
             view.settings.interval_minutes = interval_minutes;
+            drop(view);
+            Ok(self.saved())
+        }
+
+        async fn set_account(
+            &self,
+            _: &str,
+            values: &[(String, String)],
+            token: Option<&str>,
+        ) -> Result<SyncChange, StoreError> {
+            let mut view = self.view.lock().unwrap();
+            for entry in &mut view.account {
+                if let Some((_, value)) = values.iter().find(|(key, _)| key == entry.key) {
+                    entry.value = Some(value.clone());
+                }
+            }
+            view.token_set |= token.is_some();
             drop(view);
             Ok(self.saved())
         }
@@ -706,5 +780,34 @@ mod tests {
         let state = view(&features).await.detail.state;
         assert!(state.on && !state.confirmed);
         assert!(state.problem.unwrap().starts_with("What Acme changes has grown"));
+    }
+
+    #[tokio::test]
+    async fn an_extension_that_needs_an_account_takes_it_and_the_token_as_fields_of_one_form() {
+        let sync = FakeSync::new(false, false);
+        sync.view.lock().unwrap().account =
+            vec![AccountValue { key: "site", label: "Site", note: "Where.", value: None }];
+        let extension = sync.view.lock().unwrap().extension.clone();
+        let feature = TaskSyncFeature::new(sync.clone(), &extension, None, Vec::new());
+        let input =
+            |key: &str, value: &str| FieldInput { key: key.into(), value: Some(value.into()), values: None };
+        let kinds = |detail: &FeatureDetail| -> Vec<(String, FieldKind)> {
+            detail.fields.iter().take(2).map(|field| (field.key.clone(), field.kind.clone())).collect()
+        };
+        let form = [("site".to_string(), FieldKind::Text), (TOKEN_KEY.to_string(), FieldKind::Password)];
+        let before = feature.detail().await.unwrap();
+        assert_eq!((kinds(&before), before.fields.len()), (form.to_vec(), 2));
+
+        let mixed = [input("site", "one"), input(INTERVAL, "9")];
+        assert!(matches!(feature.save(&mixed).await.unwrap(), Err(Refusal::Conflict { .. })));
+        assert_eq!(sync.view.lock().unwrap().account[0].value, None);
+        assert_eq!(feature.save(&[input("site", "one"), input(TOKEN_KEY, "t")]).await.unwrap(), Ok(()));
+
+        let after = feature.detail().await.unwrap();
+        assert_eq!(after.state.stage, Stage::Ready);
+        assert_eq!((after.fields[0].value.as_deref(), after.fields[1].value.as_deref()), (Some("one"), None));
+        assert!(after.fields[..2].iter().all(|field| field.locked.is_none()));
+        feature.switch(true).await.unwrap().unwrap();
+        assert!(feature.detail().await.unwrap().fields[..2].iter().all(|field| field.locked.is_some()));
     }
 }

@@ -159,6 +159,8 @@ pub enum FieldKind {
     Path,
     /// Write-only: the value never comes back, only whether one is set and from where.
     Secret(Option<SecretSource>),
+    /// A secret saved with the other fields of the form, because it belongs with them. Write-only too.
+    Password,
     /// Shown, not changed here.
     Fixed,
     /// Shown as prose under its label, not changed here.

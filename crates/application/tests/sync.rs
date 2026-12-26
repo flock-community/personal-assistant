@@ -3,10 +3,10 @@ mod support;
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, Utc};
-use pa_application::port::inbound::{SyncChange, TaskSync, Tasks};
+use pa_application::port::inbound::{SyncChange, SyncStatus, TaskSync, Tasks};
 use pa_application::port::outbound::{
-    Clock, DisclosureStore, ExtensionDescription, ExtensionError, ExtensionStore, RegisteredExtension,
-    SyncStore, TOKEN_KEY, TaskStore,
+    AccountField, Clock, DisclosureStore, ExtensionDescription, ExtensionError, ExtensionStore,
+    RegisteredExtension, SyncStore, TOKEN_KEY, TaskStore,
 };
 use pa_application::service::{Ports, Services};
 use pa_application::testing::{FakeTaskExtension, Fakes};
@@ -1007,6 +1007,144 @@ async fn a_token_for_an_extension_the_build_does_not_have_is_not_taken_but_can_b
     assert_eq!(sync.fakes.store.get("gone", TOKEN_KEY).unwrap().as_deref(), Some("old"));
     assert!(matches!(sync.services.sync.remove_token("gone").await.unwrap(), SyncChange::Saved(_)));
     assert_eq!(sync.fakes.store.get("gone", TOKEN_KEY).unwrap(), None);
+}
+
+const SITE: [AccountField; 1] = [AccountField {
+    key: "site",
+    label: "Site",
+    note: "",
+    check: |entered| match entered.trim() {
+        "" => Err("Enter the site.".into()),
+        site => Ok(site.to_lowercase()),
+    },
+}];
+
+/// Not connected, for an Extension that needs a site beside the token.
+fn needing_a_site(token: Option<&str>) -> Sync {
+    let sync = Sync::not_connected();
+    sync.fake.needs_account(&SITE);
+    if token.is_none() {
+        sync.fakes.store.remove("acme", TOKEN_KEY).unwrap();
+    }
+    sync
+}
+
+fn at(site: &str) -> Vec<(String, String)> {
+    vec![("site".into(), site.into())]
+}
+
+fn stored(sync: &Sync) -> (Option<String>, Option<String>) {
+    let get = |key| sync.fakes.store.get("acme", key).unwrap();
+    (get("site"), get(TOKEN_KEY))
+}
+
+fn pair(site: &str, token: &str) -> (Option<String>, Option<String>) {
+    (Some(site.into()), Some(token.into()))
+}
+
+#[tokio::test]
+async fn an_account_is_stored_whole_or_not_at_all_and_only_then_can_the_extension_connect() {
+    let sync = needing_a_site(None);
+    let service = &sync.services.sync;
+    let refused = |key, reason: &str| SyncChange::InvalidAccount { key, reason: reason.into() };
+
+    let no_token = refused(TOKEN_KEY, "Enter the token of this account too.");
+    assert_eq!(service.set_account("acme", &at("one"), None).await.unwrap(), no_token);
+    let no_site = refused("site", "Enter the site.");
+    assert_eq!(service.set_account("acme", &[], Some("t1")).await.unwrap(), no_site);
+    assert_eq!(service.set_account("acme", &at(" "), Some("t1")).await.unwrap(), no_site);
+    assert_eq!(service.set_token("acme", "t1").await.unwrap(), no_site);
+    let blank = refused(TOKEN_KEY, "The token is blank.");
+    assert_eq!(service.set_account("acme", &at("one"), Some(" ")).await.unwrap(), blank);
+    assert_eq!(stored(&sync), (None, None));
+    assert_eq!(service.connect("acme").await.unwrap(), SyncChange::NoToken);
+
+    let SyncChange::Saved(view) = service.set_account("acme", &at(" ONE "), Some(" t1\n")).await.unwrap()
+    else {
+        panic!("not saved")
+    };
+
+    assert!(view.token_set);
+    assert_eq!(view.account[0].value.as_deref(), Some("one"));
+    assert_eq!(stored(&sync), pair("one", "t1"));
+    assert!(matches!(service.connect("acme").await.unwrap(), SyncChange::Saved(_)));
+}
+
+#[tokio::test]
+async fn a_token_stored_without_its_account_is_not_used() {
+    let sync = needing_a_site(Some("acme-token"));
+    sync.connected_keeping_all();
+
+    sync.services.sync.get("acme").unwrap().run().await;
+
+    assert!(sync.fake.asked_since().is_empty());
+    assert!(!sync.services.sync.get("acme").unwrap().view().await.unwrap().token_set);
+}
+
+#[tokio::test]
+async fn another_account_needs_its_token_and_is_refused_while_connected_or_while_linked_tasks_are_here() {
+    let sync = needing_a_site(None);
+    let service = &sync.services.sync;
+    service.set_account("acme", &at("one"), Some("t1")).await.unwrap();
+    service.connect("acme").await.unwrap();
+    assert_eq!(service.set_account("acme", &at("two"), Some("t2")).await.unwrap(), SyncChange::Connected);
+    assert_eq!(service.set_account("acme", &at("one"), Some("t2")).await.unwrap(), SyncChange::Connected);
+    sync.connected_keeping_all();
+    first_read(&sync);
+    service.get("acme").unwrap().run().await;
+    assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
+    service.disconnect("acme").await.unwrap();
+
+    let no_token = service.set_account("acme", &at("two"), None).await.unwrap();
+    assert!(matches!(no_token, SyncChange::InvalidAccount { key: TOKEN_KEY, .. }));
+    assert_eq!(service.set_account("acme", &at("two"), Some("t2")).await.unwrap(), SyncChange::AccountInUse);
+    assert_eq!(stored(&sync), pair("one", "t1"));
+    // The same account takes a new token, and Forget setup keeps what the Linked Tasks belong to.
+    assert!(matches!(
+        service.set_account("acme", &at("one"), Some("t3")).await.unwrap(),
+        SyncChange::Saved(_)
+    ));
+    service.remove_token("acme").await.unwrap();
+    assert_eq!(stored(&sync), (Some("one".into()), None));
+
+    service.remove_local("acme").await.unwrap();
+    let SyncChange::Saved(view) = service.set_account("acme", &at("two"), Some("t2")).await.unwrap() else {
+        panic!("not saved")
+    };
+
+    assert_eq!(stored(&sync), pair("two", "t2"));
+    assert_eq!((view.settings.kept, view.projects.len()), (Kept::Some(Vec::new()), 0));
+    assert_eq!(view.status, SyncStatus::default());
+    assert_eq!(sync.fakes.store.sync_point("acme").unwrap(), None);
+    service.remove_token("acme").await.unwrap();
+    assert_eq!(stored(&sync), (None, None));
+}
+
+#[tokio::test]
+async fn another_account_waits_for_the_sync_under_way_so_no_request_mixes_two_accounts() {
+    let sync = needing_a_site(None);
+    let service = &sync.services.sync;
+    service.set_account("acme", &at("one"), Some("t1")).await.unwrap();
+    service.connect("acme").await.unwrap();
+    first_read(&sync);
+    let hold = sync.fake.hold_next_read();
+    let running = tokio::spawn({
+        let acme = service.get("acme").unwrap().clone();
+        async move { acme.run().await }
+    });
+    hold.started.notified().await;
+    service.disconnect("acme").await.unwrap();
+
+    let values = at("two");
+    let mut change = Box::pin(service.set_account("acme", &values, Some("t2")));
+    let early = tokio::time::timeout(std::time::Duration::from_millis(50), &mut change).await;
+    assert!(early.is_err());
+    assert_eq!(stored(&sync), pair("one", "t1"));
+
+    hold.released.notify_one();
+    running.await.unwrap();
+    assert!(matches!(change.await.unwrap(), SyncChange::Saved(_)));
+    assert_eq!(stored(&sync), pair("two", "t2"));
 }
 
 struct BrokenStorage;

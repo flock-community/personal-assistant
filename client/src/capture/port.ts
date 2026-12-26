@@ -787,6 +787,8 @@ export interface SyncView {
   /** The items belong to a team: a delete here is not carried out at the Connector. */
   shared?: boolean;
   tokenSet: boolean;
+  /** The token needs an account beside it, which the user enters on the Features page. */
+  needsAccount?: boolean;
   connected: boolean;
   /** The user's answer covers what the dialog says now. False for an answer to an earlier text: nothing is sent until they confirm again. */
   changesApproved: boolean;
@@ -858,6 +860,7 @@ export type FeatureFieldKind =
   | "LONG_TEXT"
   | "PATH"
   | "SECRET"
+  | "PASSWORD"
   | "FIXED"
   | "PROSE"
   | "LINK";

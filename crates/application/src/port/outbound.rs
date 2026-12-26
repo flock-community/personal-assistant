@@ -1382,6 +1382,17 @@ pub struct ExtensionDescription {
 /// The key under which an Extension's storage holds the token for its Connector (ADR 0051). Part of the contract.
 pub const TOKEN_KEY: &str = "token";
 
+/// One value the user enters beside the token, kept in the Extension's storage under `key`, such as the address of a
+/// site. Unlike the token it is shown to the user again.
+#[derive(Clone, Copy, Debug)]
+pub struct AccountField {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub note: &'static str,
+    /// The value as it is stored, or why it is refused, in words for the user.
+    pub check: fn(&str) -> Result<String, String>,
+}
+
 /// The key-value rows of every Extension (ADR 0051). Every value is secret: nothing that reads one shows it, and no
 /// error names one. Reached through an `ExtensionStorage`, which names the Extension.
 pub trait ExtensionStore: Send + Sync {
@@ -1435,6 +1446,12 @@ pub struct RegisteredExtension {
 /// The contract for Tasks (ADR 0046, ADR 0050), read part. A fixed Lookup: nothing from a Session is sent.
 #[async_trait]
 pub trait TaskExtension: Send + Sync {
+    /// What says which account the token is for, when the token alone does not. The core stores these with the token,
+    /// never while a Sync runs, so an Extension that reads both on each request reads one account.
+    fn account(&self) -> &'static [AccountField] {
+        &[]
+    }
+
     /// The changes since `since`, or every open task for None. The answer says which of the two it is: a point the
     /// Connector no longer accepts is answered with everything.
     async fn changes(&self, since: Option<&str>) -> Result<TaskChanges, ExtensionError>;

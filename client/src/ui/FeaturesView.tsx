@@ -1172,10 +1172,12 @@ export function FieldRow({
       break;
     case "TEXT":
     case "PATH":
+    case "PASSWORD":
       control = (
         <input
           id={id}
-          type="text"
+          type={field.kind === "PASSWORD" ? "password" : "text"}
+          autoComplete={field.kind === "PASSWORD" ? "new-password" : undefined}
           value={value}
           disabled={busy || locked}
           aria-invalid={problem ? true : undefined}

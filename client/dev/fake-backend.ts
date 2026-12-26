@@ -2105,6 +2105,7 @@ function todoistView() {
     name: "Todoist",
     shared: false,
     tokenSet: todoistTokenSet,
+    needsAccount: false,
     connected: false,
     changesApproved: false,
     syncedAt: null,

@@ -5,6 +5,7 @@ Amended by ADR 0069: the storage is for each Feature; a task Extension's token i
 
 Amended by ADR 0089: the storage of Gmail can hold an address and an app password.
 Amended by ADR 0088: the storage of Gmail also holds a client id and a client secret.
+Amended by ADR 0093: an Extension can keep the account its token is for, which is shown to the user again.
 
 ## Context
 
