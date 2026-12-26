@@ -1705,6 +1705,38 @@ mod models {
     }
 }
 
+/// ADR 0092.
+#[tokio::test]
+async fn a_model_of_the_catalog_is_downloaded_once_and_its_progress_is_in_the_list() {
+    let api = api();
+    let models = json!([
+        { "name": "small", "size": "4 GB", "note": "The default.", "fits": "Mac with 16 GB", "onDisk": "ABSENT" },
+        { "name": "large", "size": "4 GB", "note": "The default.", "fits": "Mac with 16 GB", "onDisk": "READY" },
+    ]);
+    assert_eq!(
+        api.call("GET", "/models/downloads", None).await,
+        (200, json!({ "models": models, "login": { "state": "LOGGED_OUT" } }))
+    );
+
+    let (status, list) = api.call("POST", "/models/downloads/login", None).await;
+    let waiting = json!({ "state": "WAITING", "url": "https://hf.co/oauth/device", "code": "ABCD-1234" });
+    assert_eq!((status, list["login"].clone()), (202, waiting));
+
+    let start = |name: &str| Some(json!({ "name": name }));
+    let (status, list) = api.call("POST", "/models/downloads", start("small")).await;
+    let running = json!({ "model": "small", "doneBytes": 1_000_000_000u64, "totalBytes": 4_000_000_000u64 });
+    assert_eq!((status, list["download"].clone()), (202, running));
+
+    for (name, status, code) in [
+        ("small", 409, "download-running"),
+        ("large", 409, "model-on-disk"),
+        ("../x", 400, "model-not-in-catalog"),
+    ] {
+        let (answered, problem) = api.call("POST", "/models/downloads", start(name)).await;
+        assert_eq!((answered, problem["code"].as_str()), (status, Some(code)));
+    }
+}
+
 /// The listing reads the Calendars of the store (ADR 0076), which `crates/app/tests/calendars.rs` covers with the
 /// composed backend. Here, with none wired, the calendar is configured and empty, and a wrong span is refused.
 #[tokio::test]

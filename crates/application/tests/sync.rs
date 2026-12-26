@@ -4511,7 +4511,7 @@ async fn a_no_credential_extension_is_ready_without_a_token() {
     assert!(!fake_ext.asked_since().is_empty(), "sync ran without a token");
 }
 
-// ---- A shared Connector (ADR 0092): a task that is gone there can be someone else's now.
+// ---- A shared Connector (ADR 0093): a task that is gone there can be someone else's now.
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_changed_task_that_is_gone_at_a_shared_connector_stays_here_unlinked_and_is_never_created_again() {

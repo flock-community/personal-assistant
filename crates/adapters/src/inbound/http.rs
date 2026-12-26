@@ -15,7 +15,7 @@ use pa_application::port::inbound::{
     SubtaskCreation, SyncChange, SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError, UndoOutcome,
     Upload, UploadOutcome, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
-use pa_application::port::outbound::{InstallRefusal, ModelSwitch, TranscriptionError};
+use pa_application::port::outbound::{DownloadRefusal, InstallRefusal, ModelSwitch, TranscriptionError};
 use pa_contract::Wire;
 use pa_contract::endpoint as api;
 use pa_contract::endpoint::open_reply_stream::OpenReplyStream;
@@ -92,6 +92,9 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         get_model_health::GetModelHealth,
         list_models::ListModels,
         switch_model::SwitchModel,
+        list_downloadable_models::ListDownloadableModels,
+        start_model_download::StartModelDownload,
+        start_hub_login::StartHubLogin,
         get_harness::GetHarness,
         save_harness::SaveHarness,
         reset_harness::ResetHarness,
@@ -1113,6 +1116,44 @@ async fn switch_model(cx: &Cx, request: api::switch_model::Request) -> Result<ap
             Some("The model server serves only the model it started with".into()),
         )?,
         Err(_) => models_unavailable()?,
+    })
+}
+
+async fn list_downloadable_models(
+    cx: &Cx,
+    _: api::list_downloadable_models::Request,
+) -> Result<api::list_downloadable_models::Response> {
+    let models = dto::downloadable_models(&inbound(cx).models.downloadable());
+    Ok(api::list_downloadable_models::Response200::new(models).into())
+}
+
+async fn start_hub_login(
+    cx: &Cx,
+    _: api::start_hub_login::Request,
+) -> Result<api::start_hub_login::Response> {
+    let models = dto::downloadable_models(&inbound(cx).models.log_in_to_hub().await);
+    Ok(api::start_hub_login::Response202::new(models).into())
+}
+
+/// Starts the download of a chat model in the background (ADR 0092).
+async fn start_model_download(
+    cx: &Cx,
+    request: api::start_model_download::Request,
+) -> Result<api::start_model_download::Response> {
+    let name = request.body.name;
+    Ok(match inbound(cx).models.download(&name) {
+        Ok(models) => api::start_model_download::Response202::new(dto::downloadable_models(&models)).into(),
+        Err(DownloadRefusal::NotInCatalog) => problem(
+            StatusCode::BAD_REQUEST,
+            "model-not-in-catalog",
+            Some(format!("No model named {name} can be downloaded")),
+        )?,
+        Err(DownloadRefusal::Running) => {
+            problem(StatusCode::CONFLICT, "download-running", Some("A download is already running".into()))?
+        }
+        Err(DownloadRefusal::OnDisk) => {
+            problem(StatusCode::CONFLICT, "model-on-disk", Some(format!("{name} is already on disk")))?
+        }
     })
 }
 

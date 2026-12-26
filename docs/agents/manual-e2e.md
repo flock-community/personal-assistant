@@ -32,7 +32,7 @@ Copy it from the main checkout. sqlite-vec is compiled into the backend; there i
 
 ```bash
 WT=<your worktree path>
-cp /Users/julius.van.dis/IdeaProjects/Flock/personal-assistant/.model "$WT/.model"
+cp "$(git worktree list --porcelain | sed -n '1s/^worktree //p')/.model" "$WT/.model"
 ```
 
 ## Start the backend on your own port and store

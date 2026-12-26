@@ -212,7 +212,7 @@ url = "https://api.todoist.com"
 # Connect it in the client's Features page, and choose there which projects are kept as Linked Tasks. macOS only.
 # [connectors.things]  (no settings)
 
-# The Jira Extension (ADR 0092), one of the task Extensions the backend ships. It keeps the open issues assigned to you
+# The Jira Extension (ADR 0093), one of the task Extensions the backend ships. It keeps the open issues assigned to you
 # as Linked Tasks. It is left out while url or email is blank. url is the address of your Jira Cloud site, such as
 # https://your-site.atlassian.net, and email is the one of your Atlassian account. Set them in .env as PA_JIRA_URL and
 # PA_JIRA_EMAIL, which override these, to keep them out of a file that you share. You enter the API token on the client's

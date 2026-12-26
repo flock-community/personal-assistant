@@ -1,4 +1,4 @@
-//! The Extension for Jira Cloud (ADR 0092): a full read of the open issues assigned to the user, one read of one issue,
+//! The Extension for Jira Cloud (ADR 0093): a full read of the open issues assigned to the user, one read of one issue,
 //! and three writes (complete or reopen, change, create). It never deletes an issue. Jira has no change feed and no
 //! write key, so every read returns everything and each write reads the issue first. The token is read from the
 //! Extension's storage on each request (ADR 0051) and sent with the email of the configuration. No log line and no error
