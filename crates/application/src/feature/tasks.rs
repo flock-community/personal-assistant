@@ -76,7 +76,7 @@ impl TaskSyncFeature {
         };
         let description = FeatureDescription {
             id: extension.id.clone(),
-            name: format!("{name} Tasks"),
+            name: name.clone(),
             summary: format!(
                 "Keeps the {tasks} the {name} projects you choose here as Linked Tasks, and carries your changes back to {name}."
             ),
@@ -115,7 +115,7 @@ impl TaskSyncFeature {
 
     /// The Connector's own name, as the Extension gave it.
     fn connector(&self) -> &str {
-        self.description.name.strip_suffix(" Tasks").unwrap_or(&self.description.name)
+        &self.description.name
     }
 
     async fn view(&self) -> Result<Option<SyncView>, StoreError> {
@@ -595,7 +595,7 @@ mod tests {
         let features = features(&sync);
 
         let first = view(&features).await;
-        assert_eq!(first.description.name, "Acme Tasks");
+        assert_eq!(first.description.name, "Acme");
         assert_eq!(first.detail.state.stage, Stage::NotSetUp);
         assert_eq!(first.detail.fields.len(), 1, "only the token until there is one");
 
