@@ -56,7 +56,8 @@ backend and a new download never write to the same file.
 - **The size and the SHA-256 in the catalog.** Rejected for now. An MLX repository has many files, and the values change
   with each new upload.
 - **A Feature on the Features page.** Rejected. A Feature has a switch, and the chat model is not optional.
-- **Qwen4 35B-A3B as the default.** Rejected. It takes 36 GB, so a Mac needs 64 GB of memory. It is in the list.
+- **Qwen4 35B-A3B as the default.** Rejected. It is a download of 36 GB. oMLX leaves its n-gram
+  table of about 11 GB on the SSD when memory is short, and the rest is still larger than Qwen3.6. It is in the list.
 - **Qwen3.8 27B in the list.** Rejected. It is a dense model, and it wrote 5 to 8 tokens per second on a 12 GB graphics
   card.
 - **Inkling 2 Mini in the list.** Rejected. It is made for coding, and it always thinks before it answers.

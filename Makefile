@@ -25,7 +25,8 @@ MODELS_ALL := Qwen3.6-35B-A3B-4bit Qwen4-35B-A3B-MLX-4bit gemma-4-26b-a4b-it-4bi
 NOTE_Qwen3.6-35B-A3B-4bit := Default
 FITS_Qwen3.6-35B-A3B-4bit := 36 GB Mac (estimate)
 NOTE_Qwen4-35B-A3B-MLX-4bit := Newer, larger
-FITS_Qwen4-35B-A3B-MLX-4bit := 64 GB Mac (estimate)
+# About 11 GB of it is an n-gram table that oMLX leaves on the SSD when the whole model does not fit in memory.
+FITS_Qwen4-35B-A3B-MLX-4bit := 48 GB Mac, tight on 36 GB (estimate)
 NOTE_gemma-4-26b-a4b-it-4bit := Smaller
 FITS_gemma-4-26b-a4b-it-4bit := 32 GB Mac (estimate)
 NOTE_gemma-4-12B-it-4bit := Smallest, not tested yet
