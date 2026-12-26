@@ -66,7 +66,7 @@ export function ModelDownloads({
             <div className="settings-label block min-w-0">
               <span className="break-words text-ink">{model.name}</span>
               <p className="m-0 text-sm text-muted">
-                {model.note} · {model.fits}
+                {model.note} · Recommended: {model.fits}
               </p>
               <p role={running ? "status" : undefined} className={`m-0 text-xs ${running ? "text-pending" : "text-muted"}`}>
                 {downloadLine(model, list, served)}
