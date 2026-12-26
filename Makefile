@@ -20,18 +20,16 @@ MODEL_MARKER := config.json
 # ADR 0092: chosen for this assistant, the default first. NOTE_ and FITS_ are what the client says about each; they hold
 # no quote, "|" or ";". On a Mac about three quarters of the memory can hold the model, its context and the embedding
 # model; the FITS_ below are estimates from the size.
-MODELS_ALL := Qwen3.6-35B-A3B-4bit Qwen4-35B-A3B-MLX-4bit Qwen3.8-27B-4bit gemma-4-26b-a4b-it-4bit gemma-4-12B-it-4bit
+MODELS_ALL := Qwen3.6-35B-A3B-4bit Qwen4-35B-A3B-MLX-4bit gemma-4-26b-a4b-it-4bit gemma-4-12B-it-4bit
 
-NOTE_Qwen3.6-35B-A3B-4bit := The default.
-FITS_Qwen3.6-35B-A3B-4bit := Mac with 36 GB of memory (estimate)
-NOTE_Qwen4-35B-A3B-MLX-4bit := Newer than the default, for a Mac with a lot of memory.
-FITS_Qwen4-35B-A3B-MLX-4bit := Mac with 64 GB of memory (estimate)
-NOTE_Qwen3.8-27B-4bit := For a Mac with less memory than the default needs.
-FITS_Qwen3.8-27B-4bit := Mac with 32 GB of memory (estimate)
-NOTE_gemma-4-26b-a4b-it-4bit := Lighter to run than Qwen3.8 27B at about the same size.
-FITS_gemma-4-26b-a4b-it-4bit := Mac with 32 GB of memory (estimate)
-NOTE_gemma-4-12B-it-4bit := For a small machine. Not tried with this assistant yet.
-FITS_gemma-4-12B-it-4bit := Mac with 16 GB of memory (estimate)
+NOTE_Qwen3.6-35B-A3B-4bit := Default
+FITS_Qwen3.6-35B-A3B-4bit := 36 GB Mac (estimate)
+NOTE_Qwen4-35B-A3B-MLX-4bit := Newer, larger
+FITS_Qwen4-35B-A3B-MLX-4bit := 64 GB Mac (estimate)
+NOTE_gemma-4-26b-a4b-it-4bit := Smaller
+FITS_gemma-4-26b-a4b-it-4bit := 32 GB Mac (estimate)
+NOTE_gemma-4-12B-it-4bit := Smallest, not tested yet
+FITS_gemma-4-12B-it-4bit := 16 GB Mac (estimate)
 
 REPO_Qwen3.6-35B-A3B-4bit := mlx-community/Qwen3.6-35B-A3B-4bit
 SIZE_Qwen3.6-35B-A3B-4bit := 20.4 GB
@@ -63,21 +61,19 @@ MODEL_API_KEY_VAR := LLAMA_API_KEY
 MODEL_MARKER := *.gguf
 
 # ADR 0092: chosen for this assistant, the default first. NOTE_ and FITS_ are what the client says about each; they hold
-# no quote, "|" or ";". The speeds are the measurements next to each model's flags below (RTX 4070 12 GB, 32 GB RAM). The
-# MoE models fit a 12 GB GPU with expert tensors on the CPU. Qwen3.8 is dense and fits only partly (NGL_<name>).
-MODELS_ALL := Qwen3.6-35B-A3B-Q4_K_M Qwen4-35B-A3B-Q4_K_XL gemma-4-26b-a4b-it-Q4_K_M Qwen3.8-27B-Q4_K_M gemma-4-12b-it-qat-Q4_K_XL
+# no quote, "|" or ";". They
+# are MoE models, which fit a 12 GB GPU with expert tensors on the CPU, except Gemma 4 12B.
+MODELS_ALL := Qwen3.6-35B-A3B-Q4_K_M Qwen4-35B-A3B-Q4_K_XL gemma-4-26b-a4b-it-Q4_K_M gemma-4-12b-it-qat-Q4_K_XL
 # No longer in the list above, and still served from the HF cache and fetched by name.
-MODELS_OLD := Inkling-2-Mini-Q4_K_M
+MODELS_OLD := Qwen3.8-27B-Q4_K_M Inkling-2-Mini-Q4_K_M
 
-NOTE_Qwen3.6-35B-A3B-Q4_K_M := The default.
-FITS_Qwen3.6-35B-A3B-Q4_K_M := 12 GB graphics card and 32 GB of memory. Measured there: 55 to 64 tokens per second
-NOTE_Qwen4-35B-A3B-Q4_K_XL := Newer and larger than the default.
-FITS_Qwen4-35B-A3B-Q4_K_XL := 12 GB graphics card and 32 GB of memory. Measured there: about 50 tokens per second
-NOTE_gemma-4-26b-a4b-it-Q4_K_M := A smaller download than the default.
-FITS_gemma-4-26b-a4b-it-Q4_K_M := 12 GB graphics card and 32 GB of memory
-NOTE_Qwen3.8-27B-Q4_K_M := For a larger graphics card. Slow on 12 GB.
-FITS_Qwen3.8-27B-Q4_K_M := 24 GB graphics card (estimate). Measured on 12 GB: 5 to 8 tokens per second
-NOTE_gemma-4-12b-it-qat-Q4_K_XL := For a small machine. Not tried with this assistant yet.
+NOTE_Qwen3.6-35B-A3B-Q4_K_M := Default
+FITS_Qwen3.6-35B-A3B-Q4_K_M := 12 GB graphics card, 32 GB memory
+NOTE_Qwen4-35B-A3B-Q4_K_XL := Newer, larger
+FITS_Qwen4-35B-A3B-Q4_K_XL := 12 GB graphics card, 32 GB memory
+NOTE_gemma-4-26b-a4b-it-Q4_K_M := Smaller
+FITS_gemma-4-26b-a4b-it-Q4_K_M := 12 GB graphics card, 32 GB memory
+NOTE_gemma-4-12b-it-qat-Q4_K_XL := Smallest, not tested yet
 FITS_gemma-4-12b-it-qat-Q4_K_XL := 12 GB graphics card (estimate)
 
 REPO_gemma-4-12b-it-qat-Q4_K_XL := unsloth/gemma-4-12B-it-qat-GGUF

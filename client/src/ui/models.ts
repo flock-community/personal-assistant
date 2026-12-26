@@ -32,18 +32,18 @@ export function downloading(list?: DownloadableModels): boolean {
 export function downloadLine(model: DownloadableModel, list: DownloadableModels, served?: ModelList): string {
   const { download } = list;
   if (download?.model === model.name && download.problem === undefined) {
-    if (download.totalBytes === 0) return "Starting the download.";
+    if (download.totalBytes === 0) return "Starting…";
     const percent = Math.floor((download.doneBytes / download.totalBytes) * 100);
-    return `Downloading: ${percent}% (${size(download.doneBytes)} of ${size(download.totalBytes)}).`;
+    return `Downloading: ${percent}% of ${size(download.totalBytes)}`;
   }
-  if (served?.available.includes(model.name)) return "On disk, and in the list above.";
+  if (served?.available.includes(model.name)) return "On disk";
   switch (model.onDisk) {
     case "READY":
-      return "On disk. Start the model server again to use it.";
+      return "On disk. Restart the model server to use it.";
     case "UNMANAGED":
-      return `Its folder is there, and the download was not finished. Finish it with make fetch MODEL=${model.name}.`;
+      return `Not finished. Run make fetch MODEL=${model.name}.`;
     case "PARTIAL":
-      return `${model.size}. A part of it is here, and the download goes on from there.`;
+      return `${model.size}, partly downloaded`;
     case "ABSENT":
       return model.size;
   }

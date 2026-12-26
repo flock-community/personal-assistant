@@ -86,7 +86,7 @@ test("downloads a model from the Settings page, shows the progress, and says how
   await downloads.getByRole("button", { name: "Download Qwen3.6-35B-A3B-4bit" }).click();
 
   await expect(downloads.getByRole("status")).toContainText(/Downloading: \d+%/);
-  await expect(downloads).toContainText("On disk. Start the model server again to use it.", { timeout: 10_000 });
+  await expect(downloads).toContainText("On disk. Restart the model server to use it.", { timeout: 10_000 });
   await expect(downloads.getByRole("button")).toHaveCount(0);
 });
 

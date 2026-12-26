@@ -21,7 +21,7 @@ starts the download of one there. The Makefile gives the catalog and the folder 
 
 The catalog is a short list that we choose for this assistant, with the default first: Qwen3.6 35B-A3B on both platforms.
 Each model has a note on why it is there and the machine it fits. The client shows both, with a short text on how to
-choose. A speed is a measurement on the machine it names. A value without a measurement is marked as an estimate.
+choose. A value without a measurement is marked as an estimate.
 
 The backend runs `curl` in the background, one model at a time. It reads the list of files of the repository, then
 fetches each file of that commit. It checks the size of each file, and the SHA-256 of each large file. The files are put
@@ -57,6 +57,8 @@ backend and a new download never write to the same file.
   with each new upload.
 - **A Feature on the Features page.** Rejected. A Feature has a switch, and the chat model is not optional.
 - **Qwen4 35B-A3B as the default.** Rejected. It takes 36 GB, so a Mac needs 64 GB of memory. It is in the list.
+- **Qwen3.8 27B in the list.** Rejected. It is a dense model, and it wrote 5 to 8 tokens per second on a 12 GB graphics
+  card.
 - **Inkling 2 Mini in the list.** Rejected. It is made for coding, and it always thinks before it answers.
 - **Find the hardware and recommend a model.** Rejected for now. It needs a probe for each platform.
 

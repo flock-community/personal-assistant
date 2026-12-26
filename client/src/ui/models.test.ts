@@ -30,13 +30,13 @@ describe("downloadLine", () => {
 
   it("says how far the download is, and that it starts before the size is known", () => {
     const running = { model: "gemma", doneBytes: 4_225_000_000, totalBytes: 16_900_000_000 };
-    expect(downloadLine(model("PARTIAL"), list(running))).toBe("Downloading: 25% (4.2 GB of 16.9 GB).");
-    expect(downloadLine(model("ABSENT"), list({ ...running, totalBytes: 0 }))).toBe("Starting the download.");
-    expect(downloadLine(model("PARTIAL"), list({ ...running, problem: "curl failed" }))).toMatch(/goes on from there/);
+    expect(downloadLine(model("PARTIAL"), list(running))).toBe("Downloading: 25% of 16.9 GB");
+    expect(downloadLine(model("ABSENT"), list({ ...running, totalBytes: 0 }))).toBe("Starting…");
+    expect(downloadLine(model("PARTIAL"), list({ ...running, problem: "curl failed" }))).toMatch(/partly downloaded/);
   });
 
   it("asks for a start of the model server only while it does not serve a model on disk", () => {
-    expect(downloadLine(model("READY"), list())).toMatch(/Start the model server again/);
-    expect(downloadLine(model("READY"), list(), { available: ["gemma"] })).toBe("On disk, and in the list above.");
+    expect(downloadLine(model("READY"), list())).toMatch(/Restart the model server/);
+    expect(downloadLine(model("READY"), list(), { available: ["gemma"] })).toBe("On disk");
   });
 });
