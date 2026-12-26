@@ -393,7 +393,7 @@ impl Install {
     }
 
     async fn command(&self, program: &Path, args: &[&str]) -> Result<(), String> {
-        program::run(&self.search_path, program, args, Stdio::null()).await
+        program::run(&self.search_path, program, args, "", Stdio::null()).await
     }
 
     async fn download(&self) -> Result<(), String> {

@@ -328,3 +328,14 @@ fn the_makefile_hands_over_the_models_the_user_can_download() {
     let broken = Vars(HashMap::from([("PA_MODEL_DIR", "/models"), ("PA_MODEL_CATALOG", "gemma")]));
     assert!(Config::model_catalog(&broken).is_err());
 }
+
+#[test]
+fn the_hugging_face_login_is_looked_up_where_the_hf_program_keeps_it() {
+    let file = |vars: &[(&'static str, &'static str)]| {
+        pa_app::config::hub_token(&Vars(vars.iter().copied().collect())).file.unwrap()
+    };
+    assert_eq!(file(&[("HOME", "/h")]), PathBuf::from("/h/.cache/huggingface/token"));
+    assert_eq!(file(&[("HOME", "/h"), ("HF_HOME", "/hf")]), PathBuf::from("/hf/token"));
+    let token = pa_app::config::hub_token(&Vars(HashMap::from([("HF_TOKEN", "hf_abc")])));
+    assert_eq!((token.value.as_deref(), token.file), (Some("hf_abc"), None));
+}

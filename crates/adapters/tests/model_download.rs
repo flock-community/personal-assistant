@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use pa_adapters::outbound::model_download::HubDownloads;
+use pa_adapters::outbound::model_download::{HubDownloads, HubToken};
 use pa_application::port::outbound::{
     CatalogModel, DownloadRefusal, ModelDownload, ModelDownloads, ModelOnDisk,
 };
@@ -43,7 +43,8 @@ impl Hub {
             fits: String::new(),
         };
         let path = vec![self.bin.path().into(), "/usr/bin".into(), "/bin".into()];
-        HubDownloads::new(vec![model], self.models.path().into(), path)
+        let token = HubToken { value: None, file: Some(self.bin.path().join("token")) };
+        HubDownloads::new(vec![model], self.models.path().into(), path, token)
     }
 
     fn cut(&self, cut: bool) {
@@ -132,6 +133,23 @@ async fn an_interrupted_download_goes_on_after_a_restart_from_the_byte_it_stoppe
     assert_eq!(finished(&restarted).await, ModelDownload::Idle);
     assert_eq!(hub.read("gemma/model.safetensors").as_deref(), Some("abcdef"));
     assert_eq!(hub.read("gemma/config.json").as_deref(), Some("abcdef"));
+}
+
+#[tokio::test]
+async fn the_login_at_hugging_face_is_sent_out_of_sight_and_a_refused_one_is_left_out() {
+    let hub = Hub::new(&weights("a.gguf", SHA));
+    let read = |name: &str| std::fs::read_to_string(hub.bin.path().join(name)).unwrap_or_default();
+    std::fs::write(hub.bin.path().join("token"), "hf_secret\n").unwrap();
+    let downloads = hub.downloads(&["a.gguf"]);
+    downloads.start("gemma").unwrap();
+    assert_eq!(finished(&downloads).await, ModelDownload::Idle);
+    assert_eq!(read("input").matches("header = \"Authorization: Bearer hf_secret\"").count(), 2);
+    assert!(!read("args").contains("hf_secret"), "the list of processes shows the arguments");
+
+    std::fs::remove_dir_all(hub.models.path().join("gemma")).unwrap();
+    std::fs::write(hub.bin.path().join("refuse"), "").unwrap();
+    downloads.start("gemma").unwrap();
+    assert_eq!(finished(&downloads).await, ModelDownload::Idle);
 }
 
 #[tokio::test]

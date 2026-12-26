@@ -1,7 +1,7 @@
 //! Downloads a chat model of the catalog from Hugging Face into the folder the model server reads (ADR 0092). `curl`
 //! does the transfer, outside the Egress Allowlist, as in the install of Whisper (ADR 0068): Hugging Face redirects to
 //! its download hosts, and the backend's own clients follow no redirect. Only a download the user starts runs it. The
-//! requests carry the name of the model's repository and nothing of the user.
+//! requests carry the name of the model's repository, and the user's Hugging Face token when they are logged in there.
 
 use std::fs::{self, File};
 use std::path::{Component, Path, PathBuf};
@@ -27,17 +27,47 @@ const STAGING: &str = ".downloads";
 /// Left free on the disk: the database is often on the same one.
 const HEADROOM: u64 = 2_000_000_000;
 
+/// The user's login at Hugging Face, where its own `hf` program keeps it. Without one, Hugging Face limits the downloads.
+#[derive(Clone, Debug, Default)]
+pub struct HubToken {
+    /// From the environment; it wins over the file.
+    pub value: Option<String>,
+    /// Where `hf auth login` writes it. Read at each download, so a login needs no restart.
+    pub file: Option<PathBuf>,
+}
+
+impl HubToken {
+    fn read(&self) -> Option<String> {
+        let stored = || fs::read_to_string(self.file.as_ref()?).ok();
+        let token = self.value.clone().or_else(stored)?.trim().to_string();
+        // It becomes a line of curl's configuration.
+        let plain = token.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c));
+        (plain && !token.is_empty()).then_some(token)
+    }
+}
+
 pub struct HubDownloads {
     catalog: Vec<CatalogModel>,
     models_dir: PathBuf,
     search_path: Vec<PathBuf>,
+    token: HubToken,
     state: Arc<Mutex<ModelDownload>>,
 }
 
 impl HubDownloads {
-    pub fn new(catalog: Vec<CatalogModel>, models_dir: PathBuf, search_path: Vec<PathBuf>) -> Self {
-        let downloads =
-            Self { catalog, models_dir, search_path, state: Arc::new(Mutex::new(ModelDownload::Idle)) };
+    pub fn new(
+        catalog: Vec<CatalogModel>,
+        models_dir: PathBuf,
+        search_path: Vec<PathBuf>,
+        token: HubToken,
+    ) -> Self {
+        let downloads = Self {
+            catalog,
+            models_dir,
+            search_path,
+            token,
+            state: Arc::new(Mutex::new(ModelDownload::Idle)),
+        };
         downloads.clear_left_over();
         downloads
     }
@@ -95,6 +125,7 @@ impl ModelDownloads for HubDownloads {
             model: model.clone(),
             models_dir: self.models_dir.clone(),
             search_path: self.search_path.clone(),
+            token: Mutex::new(self.token.read()),
             state: self.state.clone(),
         };
         tokio::spawn(async move {
@@ -135,6 +166,8 @@ struct Download {
     model: CatalogModel,
     models_dir: PathBuf,
     search_path: Vec<PathBuf>,
+    /// Dropped when Hugging Face refuses it: the models are public.
+    token: Mutex<Option<String>>,
     state: Arc<Mutex<ModelDownload>>,
 }
 
@@ -240,11 +273,28 @@ impl Download {
     }
 
     async fn curl(&self, lock: &File, args: &[&str]) -> Result<(), String> {
+        let token = self.token.lock().expect("token").clone();
+        let answer = self.curl_with(lock, args, token.as_deref()).await;
+        match &answer {
+            Err(problem) if token.is_some() && problem.ends_with("error: 401") => {
+                tracing::warn!("Hugging Face refused the token, so the download goes on without it");
+                *self.token.lock().expect("token") = None;
+                self.curl_with(lock, args, None).await
+            }
+            _ => answer,
+        }
+    }
+
+    async fn curl_with(&self, lock: &File, args: &[&str], token: Option<&str>) -> Result<(), String> {
         let curl = find(&self.search_path, "curl").ok_or("curl is not installed")?;
-        let stdin = lock.try_clone().map_err(|_| "could not share the lock of the download folder")?;
+        let lock = lock.try_clone().map_err(|_| "could not share the lock of the download folder")?;
+        // curl drops this header when Hugging Face redirects to its download hosts.
+        let config = token.map(|token| format!("header = \"Authorization: Bearer {token}\"\n"));
         // -q leaves out ~/.curlrc, which can hold headers and cookies. A transfer under 1 kB/s for a minute has stalled.
         let fixed = [
             "-q",
+            "-K",
+            "-",
             "-L",
             "--fail",
             "--silent",
@@ -262,7 +312,8 @@ impl Download {
             "--speed-time",
             "60",
         ];
-        program::run(&self.search_path, &curl, &[&fixed[..], args].concat(), stdin.into()).await
+        let args = [&fixed[..], args].concat();
+        program::run(&self.search_path, &curl, &args, config.as_deref().unwrap_or("\n"), lock.into()).await
     }
 }
 

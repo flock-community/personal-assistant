@@ -20,8 +20,8 @@ starts the download of one there. The Makefile gives the catalog and the folder 
 `PA_MODEL_CATALOG` and `PA_MODEL_DIR`.
 
 The catalog is a short list that we choose for this assistant, with the default first: Qwen3.6 35B-A3B on both platforms.
-Each model has a note on why it is there and the machine it fits. The client shows both, with a short text on how to
-choose. A value without a measurement is marked as an estimate.
+Each model has a note on why it is there and the machine it fits. The client shows both. A value without a
+measurement is marked as an estimate.
 
 The backend runs `curl` in the background, one model at a time. It reads the list of files of the repository, then
 fetches each file of that commit. It checks the size of each file, and the SHA-256 of each large file. The files are put
@@ -42,8 +42,12 @@ backend and a new download never write to the same file.
 ## What leaves the machine
 
 - The requests go to `huggingface.co` and the download hosts it redirects to, over HTTPS only. They hold the name of the
-  repository, the commit and the names of files. They hold no Personal Data and no token, and
-  `curl` does not read the user's `~/.curlrc`.
+  repository, the commit and the names of files. They hold no Personal Data, and `curl` does
+  not read the user's `~/.curlrc`.
+- When the user is logged in at Hugging Face (`hf auth login`, or `HF_TOKEN`), the requests to `huggingface.co` hold that
+  token, as with `make download`. Hugging Face limits downloads without one. It then sees which account fetches the
+  model. `curl` gets the token on its input and drops it at the redirect. It is in no log and not in the list of
+  processes. The backend does not store it. A token that Hugging Face refuses is left out.
 - Hugging Face sees the IP address of the user and which model they fetch, as it does with `make download`.
 - Only the button starts a download. The model has no tool for it, and the backend does not look for new models.
 

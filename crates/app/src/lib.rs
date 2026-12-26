@@ -116,7 +116,12 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
             }
         };
     let model_downloads: Arc<dyn ModelDownloads> = match Config::model_catalog(environment)? {
-        Some((dir, catalog)) => Arc::new(HubDownloads::new(catalog, dir, search_path(environment))),
+        Some((dir, catalog)) => Arc::new(HubDownloads::new(
+            catalog,
+            dir,
+            search_path(environment),
+            config::hub_token(environment),
+        )),
         None => Arc::new(NoModelDownloads),
     };
     let mut connectors: Vec<Arc<dyn Connector>> = Vec::new();

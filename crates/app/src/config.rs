@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
 use pa_adapters::outbound::model::{Engine, ModelServer};
+use pa_adapters::outbound::model_download::HubToken;
 use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
 use pa_application::port::outbound::CatalogModel;
@@ -860,6 +861,16 @@ impl Config {
         secrets.push(SecretStatus { name: "Database key".into(), source: source.into(), set: encrypted });
         secrets
     }
+}
+
+/// The user's login at Hugging Face (ADR 0092), from the places its `hf` program uses.
+pub fn hub_token(environment: &dyn Environment) -> HubToken {
+    let path = |name: &str| environment.var(name).and_then(|path| expand_home(&path, environment));
+    let file = path("HF_TOKEN_PATH")
+        .or_else(|| path("HF_HOME").map(|home| home.join("token")))
+        .or_else(|| path("XDG_CACHE_HOME").map(|cache| cache.join("huggingface/token")))
+        .or_else(|| expand_home("~/.cache/huggingface/token", environment));
+    HubToken { value: environment.var("HF_TOKEN"), file }
 }
 
 fn expand_home(path: &str, environment: &dyn Environment) -> Option<PathBuf> {

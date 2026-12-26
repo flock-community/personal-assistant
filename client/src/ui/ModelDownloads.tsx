@@ -50,14 +50,9 @@ export function ModelDownloads({
   const failed = list.download?.problem;
   return (
     <div role="group" aria-label="Downloads" className="mt-4">
-      <p className="m-0 mb-2 text-sm text-muted">Download from Hugging Face. Restart the model server to use a new model.</p>
-      <details className="mb-2 text-sm text-muted">
-        <summary className="cursor-pointer text-ink">Which model fits?</summary>
-        <p className="m-0 mt-2">
-          Mac: up to about three quarters of the memory, minus a few GB. Linux: graphics card first; the rest in normal
-          memory is slower.
-        </p>
-      </details>
+      <p className="m-0 mb-2 text-sm text-muted">
+        Download from Hugging Face, faster after <code>hf auth login</code>. Restart the model server to use a new model.
+      </p>
       {list.models.map((model) => {
         const offered = model.onDisk === "ABSENT" || model.onDisk === "PARTIAL";
         const running = busy && list.download?.model === model.name;

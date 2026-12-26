@@ -6,23 +6,35 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt as _, BufReader};
 use tokio::process::Command;
 
-/// Runs `program` with `search_path` as its `PATH`. A lock on `stdin` holds for as long as the program lives, also when
+/// Runs `program` with `search_path` as its `PATH`. A lock on `stdout` holds for as long as the program lives, also when
 /// the backend is killed and the program is not. A failure names the program and its last line of errors.
-pub async fn run(search_path: &[PathBuf], program: &Path, args: &[&str], stdin: Stdio) -> Result<(), String> {
+///
+/// `input` is what the program reads: a secret goes there, since the list of processes shows `args`.
+pub async fn run(
+    search_path: &[PathBuf],
+    program: &Path,
+    args: &[&str],
+    input: &str,
+    stdout: Stdio,
+) -> Result<(), String> {
     let name = program.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let path = std::env::join_paths(search_path).map_err(|_| "the search path holds a colon".to_string())?;
     let mut child = Command::new(program)
         .args(args)
         .env("PATH", path)
-        .stdin(stdin)
-        .stdout(Stdio::null())
+        .stdin(if input.is_empty() { Stdio::null() } else { Stdio::piped() })
+        .stdout(stdout)
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .map_err(|_| format!("{name} did not start"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        // A program that stopped before it read this says why itself.
+        let _ = stdin.write_all(input.as_bytes()).await;
+    }
     let mut last = String::new();
     if let Some(stderr) = child.stderr.take() {
         let mut lines = BufReader::new(stderr).lines();
