@@ -79,6 +79,17 @@ test("a model name longer than the Settings page is wide stays inside it", async
   }
 });
 
+test("downloads a model from the Settings page, shows the progress, and says how to use it", async ({ page }) => {
+  await page.goto("/");
+  const panel = await modelSection(page);
+  const downloads = panel.getByRole("group", { name: "Downloads" });
+  await downloads.getByRole("button", { name: "Download Qwen4-35B-A3B-MLX-4bit" }).click();
+
+  await expect(downloads.getByRole("status")).toContainText(/Downloading: \d+%/);
+  await expect(downloads).toContainText("On disk. Start the model server again to use it.", { timeout: 10_000 });
+  await expect(downloads.getByRole("button")).toHaveCount(0);
+});
+
 test("the Sessions panel no longer holds the model switcher", async ({ page }) => {
   await page.goto("/");
   const panel = page.getByRole("navigation", { name: "Sessions" });

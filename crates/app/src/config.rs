@@ -7,6 +7,7 @@ use anyhow::{Context as _, bail};
 use pa_adapters::outbound::model::{Engine, ModelServer};
 use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
+use pa_application::port::outbound::CatalogModel;
 use pa_application::settings::{
     ApprovalSettings, AttachmentSettings, ContextParts, MailAssistSettings, MailInboxRunSettings,
     RecallSettings, RoundSettings, Settings, check_hours,
@@ -691,6 +692,33 @@ impl Config {
     /// without a home folder.
     pub fn speech_models_dir(&self, environment: &dyn Environment) -> Option<PathBuf> {
         expand_home(&self.transcription.models_dir, environment)
+    }
+
+    /// The folder of the chat models and the ones the user can download into it (ADR 0092), as the Makefile hands them
+    /// over in `PA_MODEL_DIR` and `PA_MODEL_CATALOG`. None when the backend was not started by it.
+    pub fn model_catalog(
+        environment: &dyn Environment,
+    ) -> anyhow::Result<Option<(PathBuf, Vec<CatalogModel>)>> {
+        let (Some(dir), Some(catalog)) =
+            (environment.var("PA_MODEL_DIR"), environment.var("PA_MODEL_CATALOG"))
+        else {
+            return Ok(None);
+        };
+        let models = catalog
+            .split(';')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| match entry.split('|').map(str::trim).collect::<Vec<_>>()[..] {
+                [name, repo, size, files] if !name.is_empty() && !repo.is_empty() => Ok(CatalogModel {
+                    name: name.into(),
+                    repo: repo.into(),
+                    size: size.into(),
+                    files: files.split_whitespace().map(Into::into).collect(),
+                }),
+                _ => bail!("PA_MODEL_CATALOG has an entry that is not name|repository|size|files: {entry}"),
+            })
+            .collect::<anyhow::Result<_>>()?;
+        Ok(expand_home(&dir, environment).map(|dir| (dir, models)))
     }
 
     /// The configured Vault, or None when `vault.path` is blank.

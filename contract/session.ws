@@ -435,6 +435,50 @@ endpoint SwitchModel PUT ModelChoice /models/current -> {
   503 -> Problem
 }
 
+/* PARTIAL: a download stopped part way, and the next one goes on from there. UNMANAGED: its folder is there without the
+   mark of a finished download, put there by hand or by make; StartModelDownload leaves it alone. */
+enum ModelOnDisk {
+  ABSENT,
+  PARTIAL,
+  UNMANAGED,
+  READY
+}
+
+/* size is for the user, such as "16.9 GB". */
+type DownloadableModel {
+  name: String,
+  size: String,
+  onDisk: ModelOnDisk
+}
+
+/* totalBytes is 0 until the size of the files is known. problem is set when the download stopped, in words for the user. */
+type ModelDownload {
+  model: String,
+  doneBytes: Integer,
+  totalBytes: Integer,
+  problem: String?
+}
+
+/* models: the catalog of the Makefile, empty when the backend was started without it. download: the one that runs, or
+   the last one when it stopped; absent when none runs and the last one finished. */
+type DownloadableModels {
+  models: DownloadableModel[],
+  download: ModelDownload?
+}
+
+endpoint ListDownloadableModels GET /models/downloads -> {
+  200 -> DownloadableModels
+}
+
+/* Downloads a model of the catalog from Hugging Face in the background (ADR 0092). Poll ListDownloadableModels for its
+   progress. The model server serves it from its next start. 400 model-not-in-catalog. 409 download-running: one runs;
+   409 model-on-disk. */
+endpoint StartModelDownload POST ModelChoice /models/downloads -> {
+  202 -> DownloadableModels
+  400 -> Problem
+  409 -> Problem
+}
+
 /* Harness Settings (ADR 0036): the values of config.toml the user may change in the client, nested and named as there
    in camelCase. Every field of a body is optional: a PUT sets the fields it carries over what is saved. */
 type InferenceSettings {

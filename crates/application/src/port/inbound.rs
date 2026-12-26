@@ -24,8 +24,8 @@ use pa_domain::tasks::{ExtensionSettings, Fields, Kept, Project, RemoteProject, 
 
 use crate::harness::{Harness, InvalidSetting};
 use crate::port::outbound::{
-    ErasedData, ErasedVaultNotes, ExtensionDescription, InstallRefusal, MemoryShortfall, ModelError,
-    ModelSwitch, ServedModels, SpeechStatus, StoreError, TranscriptionError,
+    DownloadRefusal, DownloadableModels, ErasedData, ErasedVaultNotes, ExtensionDescription, InstallRefusal,
+    MemoryShortfall, ModelError, ModelSwitch, ServedModels, SpeechStatus, StoreError, TranscriptionError,
 };
 pub use crate::port::outbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
 use crate::transcription::TranscriptionSettings;
@@ -644,6 +644,11 @@ pub trait Models: Send + Sync {
 
     /// Whether the model server has memory for the model, and how much background work waits for it (ADR 0052).
     async fn health(&self) -> Result<ModelHealth, StoreError>;
+
+    /// The chat models the user can download, and the download that runs (ADR 0092).
+    fn downloadable(&self) -> DownloadableModels;
+
+    fn download(&self, name: &str) -> Result<DownloadableModels, DownloadRefusal>;
 }
 
 /// The Harness Settings as the client shows them (ADR 0036). `saved` is what the user saved over `defaults`, the

@@ -2716,7 +2716,13 @@ export function App() {
                       harnessCall(() => transportRef.current.resetHarness())
                     }
                     onRenameAssistant={renameAssistant}
-                    model={{ models, onList: listModels, onSwitch: switchModel }}
+                    model={{
+                      models,
+                      onList: listModels,
+                      onSwitch: switchModel,
+                      onListDownloads: () => transportRef.current.listDownloadableModels(),
+                      onDownload: (name) => transportRef.current.downloadModel(name),
+                    }}
                     modes={modeActions}
                     phone={
                       android && (

@@ -10,7 +10,10 @@ use pa_application::port::inbound::{
     SendMessages, SessionListItem, SessionView, StoredAssist, SyncView, TranscriptionView, VaultSource,
     VaultView,
 };
-use pa_application::port::outbound::{InstallState, MemoryShortfall, ServedModels, SpeechServerState};
+use pa_application::port::outbound::{
+    DownloadableModels, InstallState, MemoryShortfall, ModelDownload, ModelOnDisk, ServedModels,
+    SpeechServerState,
+};
 use pa_application::transcription::SPEECH_MODELS;
 use pa_contract::Wire;
 use pa_contract::model as wire;
@@ -520,6 +523,41 @@ pub(super) fn blocked_call(call: &BlockedCall) -> wire::blocked_call::BlockedCal
 
 pub(super) fn model_list(models: &ServedModels) -> wire::model_list::ModelList {
     wire::model_list::ModelList { current: models.current.clone(), available: models.available.clone() }
+}
+
+pub(super) fn downloadable_models(
+    list: &DownloadableModels,
+) -> wire::downloadable_models::DownloadableModels {
+    use wire::model_on_disk::ModelOnDisk as Wire;
+    let download = |model: &str, done: u64, total: u64, problem: Option<&String>| {
+        Some(wire::model_download::ModelDownload {
+            model: model.into(),
+            done_bytes: done as i64,
+            total_bytes: total as i64,
+            problem: problem.cloned(),
+        })
+    };
+    wire::downloadable_models::DownloadableModels {
+        models: list
+            .models
+            .iter()
+            .map(|(model, on_disk)| wire::downloadable_model::DownloadableModel {
+                name: model.name.clone(),
+                size: model.size.clone(),
+                on_disk: match on_disk {
+                    ModelOnDisk::Absent => Wire::ABSENT,
+                    ModelOnDisk::Partial => Wire::PARTIAL,
+                    ModelOnDisk::Unmanaged => Wire::UNMANAGED,
+                    ModelOnDisk::Ready => Wire::READY,
+                },
+            })
+            .collect(),
+        download: match &list.download {
+            ModelDownload::Idle => None,
+            ModelDownload::Running { model, done, total } => download(model, *done, *total, None),
+            ModelDownload::Failed { model, problem } => download(model, 0, 0, Some(problem)),
+        },
+    }
 }
 
 /// A refusal for memory as the contract's MemoryShortfall (ADR 0052).

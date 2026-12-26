@@ -180,6 +180,20 @@ export interface ModelList {
   available: string[];
 }
 
+/** A chat model of the catalog (ADR 0092). `size` is for the user, such as "16.9 GB". */
+export interface DownloadableModel {
+  name: string;
+  size: string;
+  /** PARTIAL: the next download goes on from what is there. UNMANAGED: put there by hand or by an unfinished make. */
+  onDisk: "ABSENT" | "PARTIAL" | "UNMANAGED" | "READY";
+}
+
+export interface DownloadableModels {
+  models: DownloadableModel[];
+  /** The one that runs, or the last one when it stopped with a problem. `totalBytes` is 0 until the size is known. */
+  download?: { model: string; doneBytes: number; totalBytes: number; problem?: string };
+}
+
 /** The meters of one reply (docs/spec/streaming.md). */
 export interface ReplyStats {
   /** The model input: the backend's estimate until the model reports its own count at "done". */
@@ -1072,6 +1086,9 @@ export interface Transport {
   listModels(): Promise<ModelList>;
   /** Replies use the model from the next one on, until the backend restarts (ADR 0024). */
   switchModel(name: string): Promise<ModelList>;
+  listDownloadableModels(): Promise<DownloadableModels>;
+  /** Rejects with BackendRejected "download-running" or "model-on-disk". */
+  downloadModel(name: string): Promise<DownloadableModels>;
   getModelHealth(): Promise<ModelHealth>;
   /**
    * Asks for a failed reply again (ADR 0052). Resolves to the Messages it answers; rejects with BackendRejected

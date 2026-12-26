@@ -18,6 +18,7 @@ use pa_adapters::outbound::connector::{
 use pa_adapters::outbound::demo::{self, Demo};
 use pa_adapters::outbound::documents::DocumentText;
 use pa_adapters::outbound::model::{EstimatedTokenCounter, ModelServerGateway};
+use pa_adapters::outbound::model_download::HubDownloads;
 use pa_adapters::outbound::notebook::NotebookDirectory;
 #[cfg(target_os = "macos")]
 use pa_adapters::outbound::persistence::Keychain;
@@ -28,8 +29,9 @@ use pa_application::harness::Harness;
 use pa_application::port::inbound::HarnessSettings;
 use pa_application::port::inbound::{Consolidation, Mail, Notebook};
 use pa_application::port::outbound::{
-    BlockedCallLog, CalendarExtension, Connector, ConnectorSignIn, ExtensionStorage, NoSpeechServer,
-    NoTranscriber, NotebookFolder, RegisteredCalendarExtension, SpeechServer, SystemClock, Transcriber,
+    BlockedCallLog, CalendarExtension, Connector, ConnectorSignIn, ExtensionStorage, ModelDownloads,
+    NoModelDownloads, NoSpeechServer, NoTranscriber, NotebookFolder, RegisteredCalendarExtension,
+    SpeechServer, SystemClock, Transcriber,
 };
 use pa_application::port::outbound::{ExtensionStore, HarnessStore};
 use pa_application::service::{CalendarSync, HarnessStart, Ports, Services, StoredCalendars};
@@ -113,6 +115,10 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
                 )
             }
         };
+    let model_downloads: Arc<dyn ModelDownloads> = match Config::model_catalog(environment)? {
+        Some((dir, catalog)) => Arc::new(HubDownloads::new(catalog, dir, search_path(environment))),
+        None => Arc::new(NoModelDownloads),
+    };
     let mut connectors: Vec<Arc<dyn Connector>> = Vec::new();
     let mut gmail = None;
     if let Some(mailbox) = demo_mailbox.filter(|_| config.connectors.gmail.enabled) {
@@ -180,6 +186,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         calendars: Arc::new(store.clone()),
         transcriber,
         speech,
+        model_downloads,
         connectors,
         notebook,
         vault: Arc::new(vault),
@@ -210,7 +217,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     Ok(App { router, services, calendar_sync })
 }
 
-/// Where the backend looks for `whisper-server` and the programs of its install (ADR 0068): its `PATH`, then the
+/// Where the backend looks for `whisper-server`, the programs of its install (ADR 0068) and `curl` (ADR 0092): its `PATH`, then the
 /// Homebrew folders, which the `PATH` of a program that launchd started leaves out.
 fn search_path(environment: &dyn Environment) -> Vec<std::path::PathBuf> {
     let mut dirs: Vec<std::path::PathBuf> =

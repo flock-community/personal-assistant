@@ -34,7 +34,7 @@ EMBED_MODEL   := Qwen3-Embedding-0.6B-8bit
 EMBED_REPO    := mlx-community/Qwen3-Embedding-0.6B-8bit
 EMBED_FILE    :=
 # The backend names both models in each request; oMLX serves every model in MODEL_DIR on one port.
-BACKEND_ENV = PA_ENGINE=omlx PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" \
+BACKEND_ENV = PA_ENGINE=omlx PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" $(CATALOG_ENV) \
               PA_EMBEDDING_URL=http://127.0.0.1:$(MODEL_PORT) PA_EMBEDDING_MODEL=$(EMBED_MODEL)
 else ifeq ($(UNAME_S),Linux)
 ENGINE      := llama-cpp
@@ -81,9 +81,14 @@ EMBED_MODEL   := Qwen3-Embedding-0.6B-Q8_0
 EMBED_REPO    := Qwen/Qwen3-Embedding-0.6B-GGUF
 EMBED_FILE    := Qwen3-Embedding-0.6B-Q8_0.gguf
 # The backend names the model in each request; the router loads it (ADR 0024).
-BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" \
+BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" $(CATALOG_ENV) \
               PA_EMBEDDING_URL=http://127.0.0.1:$(EMBED_PORT)
 endif
+
+# ADR 0092: the models the user can download in the client, as name|repository|size|files; no files means all of them. A
+# model that sits in the HF cache is left out: it is served from there.
+CATALOG_ENV = PA_MODEL_DIR="$(MODEL_DIR)" \
+              PA_MODEL_CATALOG='$(foreach m,$(filter-out $(CACHED_NAMES),$(MODELS_ALL)),$(m)|$(REPO_$(m))|$(SIZE_$(m))|$(FILE_$(m)) $(MMPROJ_$(m));)'
 
 LLAMA_CPP_TAG := v1.1.1
 LLAMA_CPP_DIR := vendor/llama.cpp/$(LLAMA_CPP_TAG)

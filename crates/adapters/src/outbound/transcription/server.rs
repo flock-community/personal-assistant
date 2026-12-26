@@ -1,9 +1,8 @@
-//! whisper.cpp's `whisper-server` on this machine, started on demand and installed from Settings (ADR 0068). This is
-//! the one module besides the Connector process that starts programs: the server itself, and for the install
+//! whisper.cpp's `whisper-server` on this machine, started on demand and installed from Settings (ADR 0068). It
+//! starts the server itself, and for the install
 //! Homebrew or `git` and `cmake`, and `curl`. Those reach the network on their own, outside the Egress Allowlist; only
 //! the install starts them. The server's own origin is on the allowlist, for the health probe.
 
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,11 +15,10 @@ use pa_application::port::outbound::{
     StoreError,
 };
 use pa_application::transcription::{SPEECH_MODELS, SpeechModel};
-use sha2::{Digest, Sha256};
-use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
 use super::super::egress::{Egress, GuardedClient};
+use super::super::program::{self, executable, find, sha256_of};
 
 /// The whisper.cpp release the install builds on Linux. Homebrew installs its own current release on macOS.
 pub const WHISPER_CPP_TAG: &str = "v1.9.5";
@@ -394,37 +392,8 @@ impl Install {
         self.command(&cmake, &["--build", &build, "--target", "whisper-server", "-j"]).await
     }
 
-    /// Runs `program` with the search path as its `PATH`. A failure names the program and its last line of errors.
     async fn command(&self, program: &Path, args: &[&str]) -> Result<(), String> {
-        let name = program.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let path = std::env::join_paths(&self.search_path)
-            .map_err(|_| "the search path holds a colon".to_string())?;
-        let mut child = Command::new(program)
-            .args(args)
-            .env("PATH", path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|_| format!("{name} did not start"))?;
-        let mut last = String::new();
-        if let Some(stderr) = child.stderr.take() {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if !line.trim().is_empty() {
-                    last = line.trim().chars().take(200).collect();
-                }
-            }
-        }
-        let status = child.wait().await.map_err(|_| format!("{name} did not finish"))?;
-        if status.success() {
-            Ok(())
-        } else if last.is_empty() {
-            Err(format!("{name} failed"))
-        } else {
-            Err(format!("{name} failed: {last}"))
-        }
+        program::run(&self.search_path, program, args, Stdio::null()).await
     }
 
     async fn download(&self) -> Result<(), String> {
@@ -467,33 +436,6 @@ impl Install {
     }
 }
 
-/// The size and the SHA-256 in lowercase hex of a file.
-fn sha256_of(path: &Path) -> Option<(u64, String)> {
-    let mut file = std::fs::File::open(path).ok()?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; 1 << 20];
-    let mut bytes = 0u64;
-    loop {
-        let read = file.read(&mut buffer).ok()?;
-        if read == 0 {
-            break;
-        }
-        bytes += read as u64;
-        hasher.update(&buffer[..read]);
-    }
-    let digest = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    Some((bytes, digest))
-}
-
-fn executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-}
-
-fn find(search_path: &[PathBuf], name: &str) -> Option<PathBuf> {
-    search_path.iter().map(|dir| dir.join(name)).find(|path| executable(path))
-}
-
 struct Address {
     host: String,
     port: u16,
@@ -523,16 +465,5 @@ mod tests {
         assert_eq!((local.host.as_str(), local.port, local.loopback), ("127.0.0.1", 8002, true));
         assert!(!address_of("http://studio.tailnet.ts.net:8002").unwrap().loopback);
         assert!(address_of("https://127.0.0.1:8002").is_none());
-    }
-
-    #[test]
-    fn a_file_is_hashed_in_full() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("f");
-        std::fs::write(&path, b"abc").unwrap();
-        assert_eq!(
-            sha256_of(&path).unwrap(),
-            (3, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_string())
-        );
     }
 }

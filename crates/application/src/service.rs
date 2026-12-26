@@ -70,7 +70,7 @@ use crate::harness::Harness;
 use crate::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, CalendarStore,
     Clock, Connector, DisclosureStore, DocumentReader, ExtensionStore, FactStore, HarnessStore,
-    MailAssistStore, MailInboxRunStore, ModeStore, ModelGateway, NotebookFolder, PageSources,
+    MailAssistStore, MailInboxRunStore, ModeStore, ModelDownloads, ModelGateway, NotebookFolder, PageSources,
     PersonalDataStore, RegisteredExtension, RelationStore, ReplyStreams, RoundStore, SessionRepository,
     SessionStateStore, SpeechServer, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions,
     Transcriber, VaultFolder, VaultSettingStore,
@@ -116,6 +116,7 @@ pub struct Ports {
     pub transcriber: Arc<dyn Transcriber>,
     /// Starts, stops and installs the Whisper server on this machine (ADR 0068).
     pub speech: Arc<dyn SpeechServer>,
+    pub model_downloads: Arc<dyn ModelDownloads>,
     /// The Connectors the user connected. Empty: the model is offered no tools.
     pub connectors: Vec<Arc<dyn Connector>>,
     /// None turns the Notebook off.

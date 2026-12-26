@@ -45,6 +45,7 @@ import type {
   ModeCatalogInput,
   ModelChoice,
   ModelHealth,
+  DownloadableModels,
   ModelList,
   OpenSessionRequest,
   Problem,
@@ -102,6 +103,8 @@ export interface Store {
   disclosures: Disclosure[];
   nextApprovalSeq: number;
   models: ModelList;
+  /** The models to download (ADR 0092). Each read of a running download moves it on; the third finishes it. */
+  downloads: DownloadableModels;
   assistantName: string;
   /** The Modes (ADR 0043), as GET /modes reports them. */
   modes: ModeCatalog;
@@ -183,6 +186,13 @@ export function createStore(): Store {
     models: {
       current: "Qwen3.8-27B-4bit",
       available: ["Qwen3.8-27B-4bit", "gemma-4-26b-a4b-it-4bit"],
+    },
+    downloads: {
+      models: [
+        { name: "Qwen3.8-27B-4bit", size: "16.1 GB", onDisk: "READY" },
+        { name: "Qwen4-35B-A3B-MLX-4bit", size: "35.5 GB", onDisk: "ABSENT" },
+      ],
+      download: undefined,
     },
     assistantName: "Milo",
     modes: builtInModes(),
@@ -1903,6 +1913,35 @@ export function renameAssistant(
   return { status: 200, body: { name: wanted } };
 }
 
+const FAKE_MODEL_BYTES = 35_500_000_000;
+
+export function readDownloads(store: Store): DownloadableModels {
+  const { models, download } = store.downloads;
+  if (!download) return store.downloads;
+  const doneBytes = download.doneBytes + FAKE_MODEL_BYTES / 4;
+  store.downloads =
+    doneBytes < FAKE_MODEL_BYTES
+      ? { models, download: { ...download, doneBytes } }
+      : {
+          models: models.map((model) => (model.name === download.model ? { ...model, onDisk: "READY" } : model)),
+          download: undefined,
+        };
+  return store.downloads;
+}
+
+export function startDownload(store: Store, name: string): { status: number; body: unknown } {
+  const { models, download } = store.downloads;
+  const model = models.find((known) => known.name === name);
+  if (!model) return { status: 400, body: problem("model-not-in-catalog") };
+  if (model.onDisk === "READY") return { status: 409, body: problem("model-on-disk") };
+  if (download) return { status: 409, body: problem("download-running") };
+  store.downloads = {
+    models,
+    download: { model: name, doneBytes: 0, totalBytes: FAKE_MODEL_BYTES, problem: undefined },
+  };
+  return { status: 202, body: store.downloads };
+}
+
 /** The fake serves a fixed pair of models, as oMLX serves every model on disk (ADR 0024). */
 export function switchModel(
   store: Store,
@@ -2613,6 +2652,7 @@ export function fakeBackend(): Plugin {
         const isModelsRoute =
           url === "/models" ||
           url === "/models/current" ||
+          url === "/models/downloads" ||
           url === "/models/health";
         const isCalendarRoute = /^\/calendars?(\/|\?|$)/.test(url);
         const isAssistantRoute =
@@ -2955,6 +2995,18 @@ export function fakeBackend(): Plugin {
         }
         if (method === "PUT" && url === "/models/current") {
           void handleSwitchModel(req, res);
+          return;
+        }
+        if (method === "GET" && url === "/models/downloads") {
+          sendJson(res, 200, readDownloads(store));
+          return;
+        }
+        if (method === "POST" && url === "/models/downloads") {
+          void readBody(req).then((body) => {
+            const result = startDownload(store, (JSON.parse(body) as ModelChoice).name);
+            sendJson(res, result.status, result.body);
+            log({ method, path: url, status: result.status });
+          });
           return;
         }
         if (method === "GET" && url === "/models/health") {

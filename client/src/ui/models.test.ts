@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { BackendRejected, Unreachable } from "../capture/port";
-import { modelProblem } from "./models";
+import { BackendRejected, Unreachable, type DownloadableModel, type DownloadableModels } from "../capture/port";
+import { downloadLine, modelProblem } from "./models";
 
 describe("modelProblem", () => {
   it("claims no more than that nothing answered", () => {
@@ -21,5 +21,22 @@ describe("modelProblem", () => {
 
   it("rethrows an error that is not the backend's", () => {
     expect(() => modelProblem(new TypeError("bug"))).toThrow(TypeError);
+  });
+});
+
+describe("downloadLine", () => {
+  const model = (onDisk: DownloadableModel["onDisk"]): DownloadableModel => ({ name: "gemma", size: "16.9 GB", onDisk });
+  const list = (download?: DownloadableModels["download"]): DownloadableModels => ({ models: [], download });
+
+  it("says how far the download is, and that it starts before the size is known", () => {
+    const running = { model: "gemma", doneBytes: 4_225_000_000, totalBytes: 16_900_000_000 };
+    expect(downloadLine(model("PARTIAL"), list(running))).toBe("Downloading: 25% (4.2 GB of 16.9 GB).");
+    expect(downloadLine(model("ABSENT"), list({ ...running, totalBytes: 0 }))).toBe("Starting the download.");
+    expect(downloadLine(model("PARTIAL"), list({ ...running, problem: "curl failed" }))).toMatch(/goes on from there/);
+  });
+
+  it("asks for a start of the model server only while it does not serve a model on disk", () => {
+    expect(downloadLine(model("READY"), list())).toMatch(/Start the model server again/);
+    expect(downloadLine(model("READY"), list(), { available: ["gemma"] })).toBe("On disk, and in the list above.");
   });
 });

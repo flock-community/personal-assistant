@@ -16,7 +16,7 @@ const OUTBOUND: [&str; 7] =
     ["reqwest", "TcpStream", "UdpSocket", "hyper::client", "ureq", "connect_async", "std::net::TcpStream"];
 
 // The ways it could start a process.
-const PROCESS: [&str; 3] = ["process::Command", "Command::new", "tokio::process"];
+const PROCESS: [&str; 4] = ["process::Command", "Command::new", "tokio::process", "program::run"];
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -85,14 +85,18 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// ADR 0068: the Whisper server and its install are the only programs the backend starts besides a Connector.
+/// ADR 0068, ADR 0092: the Whisper server, its install and the download of a chat model are the only programs the backend
+/// starts besides a Connector.
 #[test]
-fn the_only_places_that_start_a_process_are_the_connector_process_and_the_whisper_server() {
+fn the_only_places_that_start_a_process_are_the_connector_process_the_whisper_server_and_the_model_download()
+{
     let found = offenders(
         &PROCESS,
         &[
             "crates/adapters/src/outbound/connector/process.rs",
             "crates/adapters/src/outbound/transcription/server.rs",
+            "crates/adapters/src/outbound/model_download.rs",
+            "crates/adapters/src/outbound/program.rs",
             // The Things library spawns osascript; it is a local app on this machine, not a network call.
             "crates/things/src/lib.rs",
         ],
