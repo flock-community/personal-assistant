@@ -465,11 +465,33 @@ type ModelDownload {
    the last one when it stopped; absent when none runs and the last one finished. */
 type DownloadableModels {
   models: DownloadableModel[],
-  download: ModelDownload?
+  download: ModelDownload?,
+  login: HubLogin
+}
+
+enum HubLoginState {
+  LOGGED_OUT,
+  WAITING,
+  LOGGED_IN
+}
+
+/* The user's login at Hugging Face, which makes the downloads faster. WAITING: the user opens url, an https address at
+   Hugging Face, and enters code there. problem: why the last login did not work, in words for the user. */
+type HubLogin {
+  state: HubLoginState,
+  url: String?,
+  code: String?,
+  problem: String?
 }
 
 endpoint ListDownloadableModels GET /models/downloads -> {
   200 -> DownloadableModels
+}
+
+/* Starts a login with the hf program of Hugging Face; the token stays where hf keeps it. Poll ListDownloadableModels while
+   it is WAITING. A login that waits already is replaced. */
+endpoint StartHubLogin POST /models/downloads/login -> {
+  202 -> DownloadableModels
 }
 
 /* Downloads a model of the catalog from Hugging Face in the background (ADR 0092). Poll ListDownloadableModels for its

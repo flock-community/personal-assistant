@@ -4,25 +4,67 @@ import { downloadLine, downloading, modelProblem } from "./models";
 
 const PROGRESS_READ_MS = 1000;
 
+/** The optional login at Hugging Face: `hf` gives a code, and the user enters it in the browser. */
+function HubLogin({
+  login,
+  asking,
+  onLogin,
+}: {
+  login: DownloadableModels["login"];
+  asking: boolean;
+  onLogin: () => void;
+}) {
+  if (login.state === "LOGGED_IN") return <p className="m-0 mb-2 text-sm text-muted">Logged in to Hugging Face.</p>;
+  if (login.state === "WAITING") {
+    return (
+      <div role="status" className="mb-2 flex flex-wrap items-center gap-3 text-sm text-muted">
+        <span>
+          Your code: <strong className="font-mono text-ink">{login.code}</strong>
+        </span>
+        <a href={login.url} target="_blank" rel="noopener noreferrer" className="hud-button hud-button-primary">
+          Enter it at Hugging Face
+        </a>
+      </div>
+    );
+  }
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-3 text-sm text-muted">
+      <button type="button" className="hud-button" disabled={asking} onClick={onLogin}>
+        Log in to Hugging Face
+      </button>
+      <span>Optional, for faster downloads.</span>
+      {login.problem && (
+        <p role="alert" className="m-0 basis-full text-danger">
+          {login.problem}.
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** The chat models the user can download from Hugging Face (ADR 0092). Shows nothing without a catalog. */
 export function ModelDownloads({
   served,
   onList,
   onDownload,
+  onLogin,
 }: {
   served?: ModelList;
   onList: () => Promise<DownloadableModels>;
   onDownload: (name: string) => Promise<DownloadableModels>;
+  onLogin: () => Promise<DownloadableModels>;
 }) {
   const [list, setList] = useState<DownloadableModels | undefined>(undefined);
   const [problem, setProblem] = useState<string | undefined>(undefined);
+  const [askingLogin, setAskingLogin] = useState(false);
   const busy = downloading(list);
+  const changing = busy || list?.login.state === "WAITING";
 
   useEffect(() => {
     let gone = false;
     // A read that fails keeps what is shown: the next one, or the next visit, repairs it.
     const read = () => onList().then((next) => !gone && setList(next)).catch(() => undefined);
-    if (!busy) {
+    if (!changing) {
       void read();
       return () => void (gone = true);
     }
@@ -34,25 +76,33 @@ export function ModelDownloads({
       clearInterval(handle);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busy]);
+  }, [changing]);
 
   if (!list || list.models.length === 0) return null;
 
-  async function start(name: string) {
+  async function run(call: () => Promise<DownloadableModels>) {
     setProblem(undefined);
     try {
-      setList(await onDownload(name));
+      setList(await call());
     } catch (error) {
       setProblem(modelProblem(error));
     }
+  }
+
+  async function logIn() {
+    setAskingLogin(true);
+    await run(onLogin);
+    setAskingLogin(false);
   }
 
   const failed = list.download?.problem;
   return (
     <div role="group" aria-label="Downloads" className="mt-4">
       <p className="m-0 mb-2 text-sm text-muted">
-        Download from Hugging Face, faster after <code>hf auth login</code>. Restart the model server to use a new model.
+        Download from Hugging Face, or put your own model&apos;s folder in <code>~/models</code>. Restart the model server to
+        use a new model.
       </p>
+      <HubLogin login={list.login} asking={askingLogin} onLogin={() => void logIn()} />
       {list.models.map((model) => {
         const offered = model.onDisk === "ABSENT" || model.onDisk === "PARTIAL";
         const running = busy && list.download?.model === model.name;
@@ -74,7 +124,7 @@ export function ModelDownloads({
                   className="hud-button"
                   disabled={busy}
                   aria-label={`${model.onDisk === "PARTIAL" ? "Resume" : "Download"} ${model.name}`}
-                  onClick={() => void start(model.name)}
+                  onClick={() => void run(() => onDownload(model.name))}
                 >
                   {model.onDisk === "PARTIAL" ? "Resume" : "Download"}
                 </button>
@@ -83,9 +133,6 @@ export function ModelDownloads({
           </div>
         );
       })}
-      <p className="m-0 mt-2 text-sm text-muted">
-        Another model? Put its folder in <code>~/models</code> and restart the model server.
-      </p>
       {(problem ?? failed) && (
         <p role="alert" className="m-0 mt-2 text-sm break-words text-danger">
           {problem ?? `The download of ${list.download?.model} stopped: ${failed}.`}

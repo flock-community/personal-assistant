@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use pa_adapters::outbound::model_download::{HubDownloads, HubToken};
 use pa_application::port::outbound::{
-    CatalogModel, DownloadRefusal, ModelDownload, ModelDownloads, ModelOnDisk,
+    CatalogModel, DownloadRefusal, HubLogin, ModelDownload, ModelDownloads, ModelOnDisk,
 };
 
 /// The SHA-256 of "abcdef".
@@ -30,6 +30,8 @@ impl Hub {
         // Linked, not written: a program that is written while another test starts one can fail with "text file busy".
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-curl.sh");
         std::os::unix::fs::symlink(script, hub.bin.path().join("curl")).unwrap();
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-hf.sh");
+        std::os::unix::fs::symlink(script, hub.bin.path().join("hf")).unwrap();
         hub
     }
 
@@ -150,6 +152,61 @@ async fn the_login_at_hugging_face_is_sent_out_of_sight_and_a_refused_one_is_lef
     std::fs::write(hub.bin.path().join("refuse"), "").unwrap();
     downloads.start("gemma").unwrap();
     assert_eq!(finished(&downloads).await, ModelDownload::Idle);
+}
+
+async fn login_after(downloads: &HubDownloads) -> HubLogin {
+    for _ in 0..200 {
+        let login = downloads.list().login;
+        if !matches!(login, HubLogin::Waiting { .. }) {
+            return login;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the login did not finish");
+}
+
+#[tokio::test]
+async fn the_user_logs_in_with_a_code_in_the_browser_and_the_next_download_uses_the_login() {
+    let hub = Hub::new(&weights("a.gguf", SHA));
+    let mark = |name: &str| std::fs::write(hub.bin.path().join(name), "hf_renewed\n").unwrap();
+    let downloads = hub.downloads(&["a.gguf"]);
+    assert_eq!(downloads.list().login, HubLogin::LoggedOut { problem: None });
+
+    downloads.log_in().await;
+    let waiting = HubLogin::Waiting { url: "https://hf.co/oauth/device".into(), code: "ABCD-1234".into() };
+    assert_eq!(downloads.list().login, waiting);
+    downloads.log_in().await;
+    assert_eq!(downloads.list().login, waiting, "a second click asks again");
+
+    mark("approved");
+    assert_eq!(login_after(&downloads).await, HubLogin::LoggedIn);
+
+    mark("renewed");
+    downloads.start("gemma").unwrap();
+    assert_eq!(finished(&downloads).await, ModelDownload::Idle);
+    let sent = std::fs::read_to_string(hub.bin.path().join("input")).unwrap();
+    assert!(sent.contains("Bearer hf_renewed"), "hf renews the token: {sent}");
+}
+
+#[tokio::test]
+async fn a_login_that_does_not_work_says_why() {
+    let hub = Hub::new("");
+    let downloads = hub.downloads(&[]);
+    std::fs::write(hub.bin.path().join("old"), "").unwrap();
+    downloads.log_in().await;
+    let HubLogin::LoggedOut { problem: Some(problem) } = downloads.list().login else { panic!() };
+    assert!(problem.contains("Update it"), "{problem}");
+
+    std::fs::remove_file(hub.bin.path().join("old")).unwrap();
+    downloads.log_in().await;
+    std::fs::write(hub.bin.path().join("expired"), "").unwrap();
+    let problem = Some("The login was not finished. Try again".to_string());
+    assert_eq!(login_after(&downloads).await, HubLogin::LoggedOut { problem });
+
+    std::fs::remove_file(hub.bin.path().join("hf")).unwrap();
+    downloads.log_in().await;
+    let HubLogin::LoggedOut { problem: Some(problem) } = downloads.list().login else { panic!() };
+    assert!(problem.contains("not installed"), "{problem}");
 }
 
 #[tokio::test]

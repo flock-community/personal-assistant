@@ -86,8 +86,19 @@ test("downloads a model from the Settings page, shows the progress, and says how
   await downloads.getByRole("button", { name: "Download Qwen3.6-35B-A3B-4bit" }).click();
 
   await expect(downloads.getByRole("status")).toContainText(/Downloading: \d+%/);
-  await expect(downloads).toContainText("On disk. Restart the model server to use it.", { timeout: 10_000 });
-  await expect(downloads.getByRole("button")).toHaveCount(0);
+  await expect(downloads.getByRole("status")).toHaveCount(0, { timeout: 10_000 });
+  await expect(downloads.getByText("On disk. Restart the model server to use it.")).toHaveCount(2);
+  await expect(downloads.getByRole("button", { name: /^Download/ })).toHaveCount(0);
+});
+
+test("logs in to Hugging Face with a code, and says so once the user entered it", async ({ page }) => {
+  await page.goto("/");
+  const downloads = (await modelSection(page)).getByRole("group", { name: "Downloads" });
+  await downloads.getByRole("button", { name: "Log in to Hugging Face" }).click();
+
+  await expect(downloads.getByRole("status")).toContainText("ABCD-1234");
+  await expect(downloads.getByRole("link", { name: "Enter it at Hugging Face" })).toHaveAttribute("href", "https://hf.co/oauth/device");
+  await expect(downloads).toContainText("Logged in to Hugging Face.", { timeout: 10_000 });
 });
 
 test("the Sessions panel no longer holds the model switcher", async ({ page }) => {

@@ -16,7 +16,8 @@ const OUTBOUND: [&str; 7] =
     ["reqwest", "TcpStream", "UdpSocket", "hyper::client", "ureq", "connect_async", "std::net::TcpStream"];
 
 // The ways it could start a process.
-const PROCESS: [&str; 4] = ["process::Command", "Command::new", "tokio::process", "program::run"];
+const PROCESS: [&str; 5] =
+    ["process::Command", "Command::new", "tokio::process", "program::run", "program::start"];
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -96,6 +97,7 @@ fn the_only_places_that_start_a_process_are_the_connector_process_the_whisper_se
             "crates/adapters/src/outbound/connector/process.rs",
             "crates/adapters/src/outbound/transcription/server.rs",
             "crates/adapters/src/outbound/model_download.rs",
+            "crates/adapters/src/outbound/model_download",
             "crates/adapters/src/outbound/program.rs",
             // The Things library spawns osascript; it is a local app on this machine, not a network call.
             "crates/things/src/lib.rs",

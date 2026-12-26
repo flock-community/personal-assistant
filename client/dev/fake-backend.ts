@@ -205,6 +205,7 @@ export function createStore(): Store {
         },
       ],
       download: undefined,
+      login: loginState("LOGGED_OUT"),
     },
     assistantName: "Milo",
     modes: builtInModes(),
@@ -1927,14 +1928,36 @@ export function renameAssistant(
 
 const FAKE_MODEL_BYTES = 20_400_000_000;
 
+function loginState(state: DownloadableModels["login"]["state"]): DownloadableModels["login"] {
+  const waiting = state === "WAITING";
+  return {
+    state,
+    url: waiting ? "https://hf.co/oauth/device" : undefined,
+    code: waiting ? "ABCD-1234" : undefined,
+    problem: undefined,
+  };
+}
+
+/** The third read of a login that waits finds the user logged in. */
+let loginReads = 0;
+
+export function startLogin(store: Store): DownloadableModels {
+  loginReads = 0;
+  store.downloads = { ...store.downloads, login: loginState("WAITING") };
+  return store.downloads;
+}
+
 export function readDownloads(store: Store): DownloadableModels {
+  if (store.downloads.login.state === "WAITING" && ++loginReads === 3)
+    store.downloads = { ...store.downloads, login: loginState("LOGGED_IN") };
   const { models, download } = store.downloads;
   if (!download) return store.downloads;
   const doneBytes = download.doneBytes + FAKE_MODEL_BYTES / 4;
   store.downloads =
     doneBytes < FAKE_MODEL_BYTES
-      ? { models, download: { ...download, doneBytes } }
+      ? { ...store.downloads, download: { ...download, doneBytes } }
       : {
+          ...store.downloads,
           models: models.map((model) => (model.name === download.model ? { ...model, onDisk: "READY" } : model)),
           download: undefined,
         };
@@ -1948,7 +1971,7 @@ export function startDownload(store: Store, name: string): { status: number; bod
   if (model.onDisk === "READY") return { status: 409, body: problem("model-on-disk") };
   if (download) return { status: 409, body: problem("download-running") };
   store.downloads = {
-    models,
+    ...store.downloads,
     download: { model: name, doneBytes: 0, totalBytes: FAKE_MODEL_BYTES, problem: undefined },
   };
   return { status: 202, body: store.downloads };
@@ -2665,6 +2688,7 @@ export function fakeBackend(): Plugin {
           url === "/models" ||
           url === "/models/current" ||
           url === "/models/downloads" ||
+          url === "/models/downloads/login" ||
           url === "/models/health";
         const isCalendarRoute = /^\/calendars?(\/|\?|$)/.test(url);
         const isAssistantRoute =
@@ -3011,6 +3035,11 @@ export function fakeBackend(): Plugin {
         }
         if (method === "GET" && url === "/models/downloads") {
           sendJson(res, 200, readDownloads(store));
+          return;
+        }
+        if (method === "POST" && url === "/models/downloads/login") {
+          sendJson(res, 202, startLogin(store));
+          log({ method, path: url, status: 202 });
           return;
         }
         if (method === "POST" && url === "/models/downloads") {

@@ -50,4 +50,9 @@ impl Models for ModelService {
         self.ports.model_downloads.start(name)?;
         Ok(self.downloadable())
     }
+
+    async fn log_in_to_hub(&self) -> DownloadableModels {
+        self.ports.model_downloads.log_in().await;
+        self.downloadable()
+    }
 }

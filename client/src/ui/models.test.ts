@@ -26,7 +26,7 @@ describe("modelProblem", () => {
 
 describe("downloadLine", () => {
   const model = (onDisk: DownloadableModel["onDisk"]): DownloadableModel => ({ name: "gemma", size: "16.9 GB", note: "", fits: "", onDisk });
-  const list = (download?: DownloadableModels["download"]): DownloadableModels => ({ models: [], download });
+  const list = (download?: DownloadableModels["download"]): DownloadableModels => ({ models: [], download, login: { state: "LOGGED_OUT" } });
 
   it("says how far the download is, and that it starts before the size is known", () => {
     const running = { model: "gemma", doneBytes: 4_225_000_000, totalBytes: 16_900_000_000 };

@@ -195,6 +195,8 @@ export interface DownloadableModels {
   models: DownloadableModel[];
   /** The one that runs, or the last one when it stopped with a problem. `totalBytes` is 0 until the size is known. */
   download?: { model: string; doneBytes: number; totalBytes: number; problem?: string };
+  /** The login at Hugging Face. WAITING: the user opens `url` and enters `code` there. */
+  login: { state: "LOGGED_OUT" | "WAITING" | "LOGGED_IN"; url?: string; code?: string; problem?: string };
 }
 
 /** The meters of one reply (docs/spec/streaming.md). */
@@ -1092,6 +1094,8 @@ export interface Transport {
   listDownloadableModels(): Promise<DownloadableModels>;
   /** Rejects with BackendRejected "download-running" or "model-on-disk". */
   downloadModel(name: string): Promise<DownloadableModels>;
+  /** Resolves once the login waits for the user, or says why it cannot. */
+  startHubLogin(): Promise<DownloadableModels>;
   getModelHealth(): Promise<ModelHealth>;
   /**
    * Asks for a failed reply again (ADR 0052). Resolves to the Messages it answers; rejects with BackendRejected

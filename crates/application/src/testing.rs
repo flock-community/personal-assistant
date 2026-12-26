@@ -4203,11 +4203,13 @@ impl crate::port::outbound::Transcriber for ScriptedTranscriber {
 #[derive(Default)]
 pub struct FakeModelDownloads {
     running: Mutex<Option<String>>,
+    logging_in: Mutex<bool>,
 }
 
+#[async_trait]
 impl crate::port::outbound::ModelDownloads for FakeModelDownloads {
     fn list(&self) -> crate::port::outbound::DownloadableModels {
-        use crate::port::outbound::{CatalogModel, DownloadableModels, ModelDownload, ModelOnDisk};
+        use crate::port::outbound::{CatalogModel, DownloadableModels, HubLogin, ModelDownload, ModelOnDisk};
         let model = |name: &str| CatalogModel {
             name: name.into(),
             repo: format!("org/{name}"),
@@ -4221,6 +4223,12 @@ impl crate::port::outbound::ModelDownloads for FakeModelDownloads {
             download: self.running.lock().unwrap().clone().map_or(ModelDownload::Idle, |model| {
                 ModelDownload::Running { model, done: 1_000_000_000, total: 4_000_000_000 }
             }),
+            login: match *self.logging_in.lock().unwrap() {
+                true => {
+                    HubLogin::Waiting { url: "https://hf.co/oauth/device".into(), code: "ABCD-1234".into() }
+                }
+                false => HubLogin::LoggedOut { problem: None },
+            },
         }
     }
 
@@ -4236,6 +4244,10 @@ impl crate::port::outbound::ModelDownloads for FakeModelDownloads {
             "large" => Err(DownloadRefusal::OnDisk),
             _ => Err(DownloadRefusal::NotInCatalog),
         }
+    }
+
+    async fn log_in(&self) {
+        *self.logging_in.lock().unwrap() = true;
     }
 }
 

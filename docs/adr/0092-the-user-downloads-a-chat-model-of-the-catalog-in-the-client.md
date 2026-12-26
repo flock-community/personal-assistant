@@ -49,6 +49,9 @@ backend and a new download never write to the same file.
   model. `curl` gets the token on its input and drops it at the redirect. It is in no log and not in the list of
   processes. The backend does not store it. A token that Hugging Face refuses is left out.
 - Hugging Face sees the IP address of the user and which model they fetch, as it does with `make download`.
+- The user can log in there with a button. The backend runs `hf auth login`, and the page shows the link and the code
+  that Hugging Face gives. The user enters the code in a browser. `hf` keeps the token in its own file, and `make` uses
+  it too. Before a download, the backend asks `hf auth token`, which renews a token that is about to end.
 - Only the button starts a download. The model has no tool for it, and the backend does not look for new models.
 
 ## Considered options
@@ -67,9 +70,12 @@ backend and a new download never write to the same file.
   card.
 - **Inkling 2 Mini in the list.** Rejected. It is made for coding, and it always thinks before it answers.
 - **Find the hardware and recommend a model.** Rejected for now. It needs a probe for each platform.
+- **A field for a token in Settings.** Rejected. The user would copy a secret, and the backend would store it.
 
 ## Consequences
 
+- The login reads the link and the code from a line that `hf` prints for agents. Only a link at Hugging Face is shown. When
+  `hf` changes that line, the page tells the user to log in in a terminal.
 - We chose the models by hand. No evaluation in the repository compares their replies or their Facts. A model that
   leaves the list stays usable: `make serve` still serves it from disk.
 - The checksums come from the same host as the files. They find a broken download. They do not find a repository that

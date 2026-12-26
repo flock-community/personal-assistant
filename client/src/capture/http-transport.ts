@@ -491,6 +491,10 @@ export function httpTransport(): Transport {
       throw new BackendRejected(response.body.code, response.body.description);
     },
 
+    async startHubLogin(): Promise<DownloadableModels> {
+      return (await answered(() => api.startHubLogin())).body;
+    },
+
     async getModelHealth(): Promise<ModelHealth> {
       return (await answered(() => api.getModelHealth())).body;
     },

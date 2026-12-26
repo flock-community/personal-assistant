@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt as _, BufReader};
-use tokio::process::Command;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt as _, BufReader, Lines};
+use tokio::process::{Child, ChildStdout, Command};
 
 /// Runs `program` with `search_path` as its `PATH`. A lock on `stdout` holds for as long as the program lives, also when
 /// the backend is killed and the program is not. A failure names the program and its last line of errors.
@@ -52,6 +52,27 @@ pub async fn run(
     } else {
         Err(format!("{name} failed: {last}"))
     }
+}
+
+/// Starts a program of Hugging Face, such as `hf auth login`, whose answers come line by line on its output. Dropping the
+/// child stops it.
+pub fn start(
+    search_path: &[PathBuf],
+    program: &Path,
+    args: &[&str],
+) -> Option<(Child, Lines<BufReader<ChildStdout>>)> {
+    let mut child = Command::new(program)
+        .args(args)
+        .env("PATH", std::env::join_paths(search_path).ok()?)
+        .envs([("PYTHONUNBUFFERED", "1"), ("HF_HUB_DISABLE_TELEMETRY", "1"), ("DO_NOT_TRACK", "1")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let lines = BufReader::new(child.stdout.take()?).lines();
+    Some((child, lines))
 }
 
 /// The size and the SHA-256 in lowercase hex of a file.

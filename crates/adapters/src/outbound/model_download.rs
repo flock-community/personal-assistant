@@ -8,12 +8,18 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use pa_application::port::outbound::{
     CatalogModel, DownloadRefusal, DownloadableModels, ModelDownload, ModelDownloads, ModelOnDisk,
 };
 use serde::Deserialize;
 
 use super::program::{self, find, sha256_of};
+
+mod login;
+
+pub use login::HubToken;
+use login::Login;
 
 const HUB: &str = "https://huggingface.co";
 
@@ -27,30 +33,11 @@ const STAGING: &str = ".downloads";
 /// Left free on the disk: the database is often on the same one.
 const HEADROOM: u64 = 2_000_000_000;
 
-/// The user's login at Hugging Face, where its own `hf` program keeps it. Without one, Hugging Face limits the downloads.
-#[derive(Clone, Debug, Default)]
-pub struct HubToken {
-    /// From the environment; it wins over the file.
-    pub value: Option<String>,
-    /// Where `hf auth login` writes it. Read at each download, so a login needs no restart.
-    pub file: Option<PathBuf>,
-}
-
-impl HubToken {
-    fn read(&self) -> Option<String> {
-        let stored = || fs::read_to_string(self.file.as_ref()?).ok();
-        let token = self.value.clone().or_else(stored)?.trim().to_string();
-        // It becomes a line of curl's configuration.
-        let plain = token.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c));
-        (plain && !token.is_empty()).then_some(token)
-    }
-}
-
 pub struct HubDownloads {
     catalog: Vec<CatalogModel>,
     models_dir: PathBuf,
     search_path: Vec<PathBuf>,
-    token: HubToken,
+    login: Login,
     state: Arc<Mutex<ModelDownload>>,
 }
 
@@ -61,13 +48,9 @@ impl HubDownloads {
         search_path: Vec<PathBuf>,
         token: HubToken,
     ) -> Self {
-        let downloads = Self {
-            catalog,
-            models_dir,
-            search_path,
-            token,
-            state: Arc::new(Mutex::new(ModelDownload::Idle)),
-        };
+        let login = Login::new(token, search_path.clone());
+        let state = Arc::new(Mutex::new(ModelDownload::Idle));
+        let downloads = Self { catalog, models_dir, search_path, login, state };
         downloads.clear_left_over();
         downloads
     }
@@ -101,11 +84,13 @@ impl HubDownloads {
     }
 }
 
+#[async_trait]
 impl ModelDownloads for HubDownloads {
     fn list(&self) -> DownloadableModels {
         DownloadableModels {
             models: self.catalog.iter().map(|model| (model.clone(), self.on_disk(model))).collect(),
             download: self.state.lock().expect("download state").clone(),
+            login: self.login.state(),
         }
     }
 
@@ -125,7 +110,8 @@ impl ModelDownloads for HubDownloads {
             model: model.clone(),
             models_dir: self.models_dir.clone(),
             search_path: self.search_path.clone(),
-            token: Mutex::new(self.token.read()),
+            login: self.login.token.clone(),
+            token: Mutex::new(None),
             state: self.state.clone(),
         };
         tokio::spawn(async move {
@@ -139,6 +125,10 @@ impl ModelDownloads for HubDownloads {
             });
         });
         Ok(())
+    }
+
+    async fn log_in(&self) {
+        self.login.start().await;
     }
 }
 
@@ -166,6 +156,7 @@ struct Download {
     model: CatalogModel,
     models_dir: PathBuf,
     search_path: Vec<PathBuf>,
+    login: HubToken,
     /// Dropped when Hugging Face refuses it: the models are public.
     token: Mutex<Option<String>>,
     state: Arc<Mutex<ModelDownload>>,
@@ -187,6 +178,8 @@ impl Download {
             .map_err(|_| format!("could not create a folder in {}", self.models_dir.display()))?;
         let lock = lock(&staging)?;
 
+        let token = self.login.fresh(&self.search_path).await;
+        *self.token.lock().expect("token") = token;
         let repository = self.repository(&lock, &folder).await?;
         let files = wanted(&self.model, &repository)?;
         same_commit(&folder, &repository.sha, &files)

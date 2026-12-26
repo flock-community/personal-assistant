@@ -1860,6 +1860,22 @@ pub enum ModelDownload {
 pub struct DownloadableModels {
     pub models: Vec<(CatalogModel, ModelOnDisk)>,
     pub download: ModelDownload,
+    pub login: HubLogin,
+}
+
+/// The user's login at Hugging Face, which makes the downloads faster (ADR 0092).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HubLogin {
+    LoggedOut {
+        /// Why the last login did not work, for the user.
+        problem: Option<String>,
+    },
+    /// The user opens `url` in a browser and enters `code` there.
+    Waiting {
+        url: String,
+        code: String,
+    },
+    LoggedIn,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1872,24 +1888,35 @@ pub enum DownloadRefusal {
 }
 
 /// Fetches the chat models of a fixed catalog into the folder the model server reads (ADR 0092).
+#[async_trait]
 pub trait ModelDownloads: Send + Sync {
     fn list(&self) -> DownloadableModels;
 
     /// Starts the download in the background.
     fn start(&self, model: &str) -> Result<(), DownloadRefusal>;
+
+    /// Starts a login and returns once `list` says how it goes on. A login that waits already is replaced.
+    async fn log_in(&self);
 }
 
 /// The backend was started without a catalog.
 pub struct NoModelDownloads;
 
+#[async_trait]
 impl ModelDownloads for NoModelDownloads {
     fn list(&self) -> DownloadableModels {
-        DownloadableModels { models: Vec::new(), download: ModelDownload::Idle }
+        DownloadableModels {
+            models: Vec::new(),
+            download: ModelDownload::Idle,
+            login: HubLogin::LoggedOut { problem: None },
+        }
     }
 
     fn start(&self, _: &str) -> Result<(), DownloadRefusal> {
         Err(DownloadRefusal::NotInCatalog)
     }
+
+    async fn log_in(&self) {}
 }
 
 /// The folder the Notebook is kept in, such as an Obsidian vault (ADR 0025). Paths are relative to it. A file is

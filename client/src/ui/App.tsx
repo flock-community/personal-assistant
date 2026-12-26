@@ -2722,6 +2722,7 @@ export function App() {
                       onSwitch: switchModel,
                       onListDownloads: () => transportRef.current.listDownloadableModels(),
                       onDownload: (name) => transportRef.current.downloadModel(name),
+                      onLogin: () => transportRef.current.startHubLogin(),
                     }}
                     modes={modeActions}
                     phone={

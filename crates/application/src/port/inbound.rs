@@ -649,6 +649,9 @@ pub trait Models: Send + Sync {
     fn downloadable(&self) -> DownloadableModels;
 
     fn download(&self, name: &str) -> Result<DownloadableModels, DownloadRefusal>;
+
+    /// Starts a login at Hugging Face.
+    async fn log_in_to_hub(&self) -> DownloadableModels;
 }
 
 /// The Harness Settings as the client shows them (ADR 0036). `saved` is what the user saved over `defaults`, the

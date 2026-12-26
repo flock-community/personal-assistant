@@ -1713,7 +1713,14 @@ async fn a_model_of_the_catalog_is_downloaded_once_and_its_progress_is_in_the_li
         { "name": "small", "size": "4 GB", "note": "The default.", "fits": "Mac with 16 GB", "onDisk": "ABSENT" },
         { "name": "large", "size": "4 GB", "note": "The default.", "fits": "Mac with 16 GB", "onDisk": "READY" },
     ]);
-    assert_eq!(api.call("GET", "/models/downloads", None).await, (200, json!({ "models": models })));
+    assert_eq!(
+        api.call("GET", "/models/downloads", None).await,
+        (200, json!({ "models": models, "login": { "state": "LOGGED_OUT" } }))
+    );
+
+    let (status, list) = api.call("POST", "/models/downloads/login", None).await;
+    let waiting = json!({ "state": "WAITING", "url": "https://hf.co/oauth/device", "code": "ABCD-1234" });
+    assert_eq!((status, list["login"].clone()), (202, waiting));
 
     let start = |name: &str| Some(json!({ "name": name }));
     let (status, list) = api.call("POST", "/models/downloads", start("small")).await;

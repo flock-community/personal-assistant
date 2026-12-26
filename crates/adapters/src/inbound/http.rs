@@ -94,6 +94,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         switch_model::SwitchModel,
         list_downloadable_models::ListDownloadableModels,
         start_model_download::StartModelDownload,
+        start_hub_login::StartHubLogin,
         get_harness::GetHarness,
         save_harness::SaveHarness,
         reset_harness::ResetHarness,
@@ -1124,6 +1125,14 @@ async fn list_downloadable_models(
 ) -> Result<api::list_downloadable_models::Response> {
     let models = dto::downloadable_models(&inbound(cx).models.downloadable());
     Ok(api::list_downloadable_models::Response200::new(models).into())
+}
+
+async fn start_hub_login(
+    cx: &Cx,
+    _: api::start_hub_login::Request,
+) -> Result<api::start_hub_login::Response> {
+    let models = dto::downloadable_models(&inbound(cx).models.log_in_to_hub().await);
+    Ok(api::start_hub_login::Response202::new(models).into())
 }
 
 /// Starts the download of a chat model in the background (ADR 0092).

@@ -180,9 +180,10 @@ export interface ModelActions {
   onSwitch: (name: string) => Promise<unknown>;
   onListDownloads: () => Promise<DownloadableModels>;
   onDownload: (name: string) => Promise<DownloadableModels>;
+  onLogin: () => Promise<DownloadableModels>;
 }
 
-function ModelSection({ models, onList, onSwitch, onListDownloads, onDownload }: ModelActions) {
+function ModelSection({ models, onList, onSwitch, onListDownloads, onDownload, onLogin }: ModelActions) {
   return (
     <section aria-label="Model" className="settings-section">
       <h3 className="hud-label m-0 mb-2 text-accent">Model</h3>
@@ -198,7 +199,7 @@ function ModelSection({ models, onList, onSwitch, onListDownloads, onDownload }:
           <ModelControl models={models} onList={onList} onSwitch={onSwitch} />
         </div>
       </div>
-      <ModelDownloads served={models} onList={onListDownloads} onDownload={onDownload} />
+      <ModelDownloads served={models} onList={onListDownloads} onDownload={onDownload} onLogin={onLogin} />
     </section>
   );
 }

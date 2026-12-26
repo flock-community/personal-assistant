@@ -11,7 +11,7 @@ use pa_application::port::inbound::{
     VaultView,
 };
 use pa_application::port::outbound::{
-    DownloadableModels, InstallState, MemoryShortfall, ModelDownload, ModelOnDisk, ServedModels,
+    DownloadableModels, HubLogin, InstallState, MemoryShortfall, ModelDownload, ModelOnDisk, ServedModels,
     SpeechServerState,
 };
 use pa_application::transcription::SPEECH_MODELS;
@@ -525,6 +525,22 @@ pub(super) fn model_list(models: &ServedModels) -> wire::model_list::ModelList {
     wire::model_list::ModelList { current: models.current.clone(), available: models.available.clone() }
 }
 
+fn hub_login(login: &HubLogin) -> wire::hub_login::HubLogin {
+    use wire::hub_login_state::HubLoginState as State;
+    let of = |state| wire::hub_login::HubLogin { state, url: None, code: None, problem: None };
+    match login {
+        HubLogin::LoggedOut { problem } => {
+            wire::hub_login::HubLogin { problem: problem.clone(), ..of(State::LOGGEDOUT) }
+        }
+        HubLogin::Waiting { url, code } => wire::hub_login::HubLogin {
+            url: Some(url.clone()),
+            code: Some(code.clone()),
+            ..of(State::WAITING)
+        },
+        HubLogin::LoggedIn => of(State::LOGGEDIN),
+    }
+}
+
 pub(super) fn downloadable_models(
     list: &DownloadableModels,
 ) -> wire::downloadable_models::DownloadableModels {
@@ -559,6 +575,7 @@ pub(super) fn downloadable_models(
             ModelDownload::Running { model, done, total } => download(model, *done, *total, None),
             ModelDownload::Failed { model, problem } => download(model, 0, 0, Some(problem)),
         },
+        login: hub_login(&list.login),
     }
 }
 
