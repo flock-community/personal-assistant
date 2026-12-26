@@ -1,7 +1,7 @@
 # Copy to config.toml (git-ignored) or point PA_CONFIG at a file. Every field is optional; these are the defaults.
 # Environment overrides: PA_HOST, PA_PORT, PA_DB_PATH, PA_DB_ENCRYPTION, PA_DB_KEY_FILE, PA_ENGINE, PA_MODEL_URL, PA_EMBEDDING_URL, PA_MODEL,
 # PA_EMBEDDING_MODEL, PA_TRANSCRIPTION_URL, NOTEBOOK_PATH, PA_GMAIL_ENABLED, PA_WEB_SEARCH_ENABLED, PA_SEARXNG_URL,
-# PA_VAULT_PATH, PA_DEMO.
+# PA_JIRA_URL, PA_JIRA_EMAIL, PA_VAULT_PATH, PA_DEMO.
 # Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (the
 # calendar's secret address), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail Connector.
 # The client's settings page (the gear) stores values of [inference] enable_thinking, [place], [onboarding], [context],
@@ -211,6 +211,15 @@ url = "https://api.todoist.com"
 # tasks through JXA/osascript. No token is needed: the assistant connects to Things 3 on this machine directly.
 # Connect it in the client's Features page, and choose there which projects are kept as Linked Tasks. macOS only.
 # [connectors.things]  (no settings)
+
+# The Jira Extension (ADR 0092), one of the task Extensions the backend ships. It keeps the open issues assigned to you
+# as Linked Tasks. It is left out while url or email is blank. url is the address of your Jira Cloud site, such as
+# https://your-site.atlassian.net, and email is the one of your Atlassian account. Set them in .env as PA_JIRA_URL and
+# PA_JIRA_EMAIL, which override these, to keep them out of a file that you share. You enter the API token on the client's
+# Features page; the assistant keeps it in its database (ADR 0051), never in this file or in .env.
+[connectors.jira]
+url = ""
+email = ""
 
 # Your Vault (ADR 0037): your own folder of notes, such as an Obsidian vault, off while path is empty. The assistant
 # reads it (no Approval: the notes stay on this machine) and sees the notes you changed last on every turn. It writes

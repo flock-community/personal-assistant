@@ -110,9 +110,14 @@ export function unsentTo(task: Pick<Task, "projectId">, projects: Project[], nam
   return linked ? nameOf(linked, names) : "the Connector";
 }
 
+function notDeletedThere(title: string, name: string): string {
+  return `Delete ${title}? It is not deleted at ${name}, so it comes back here after a few Syncs.`;
+}
+
 /** The question before a Task is deleted: how many Subtasks go with it. A Linked Task is deleted at its Connector too,
  * and the question names the Subtasks that go with it there. */
-export function deleteTaskQuestion(task: Task, subtasks: Subtask[], names: ExtensionNames = {}): string {
+export function deleteTaskQuestion(task: Task, subtasks: Subtask[], names: ExtensionNames = {}, shared: string[] = []): string {
+  if (task.linked && shared.includes(task.linked)) return notDeletedThere(task.title, nameOf(task.linked, names));
   const count = subtasks.length;
   if (task.linked) {
     const where = `${nameOf(task.linked, names)} too`;
@@ -138,8 +143,9 @@ export function withoutDeleted(subtasks: Subtask[], subtask: Subtask): Subtask[]
 
 /** The question before a Subtask is deleted. A linked Subtask is deleted at its Connector with the sub-tasks below it,
  * and the question names them. */
-export function deleteSubtaskQuestion(subtask: Subtask, below: Subtask[] = [], names: ExtensionNames = {}): string {
+export function deleteSubtaskQuestion(subtask: Subtask, below: Subtask[] = [], names: ExtensionNames = {}, shared: string[] = []): string {
   if (!subtask.linked) return `Delete ${subtask.title}?`;
+  if (shared.includes(subtask.linked)) return notDeletedThere(subtask.title, nameOf(subtask.linked, names));
   const where = `Delete ${subtask.title}? It is deleted at ${nameOf(subtask.linked, names)} too`;
   if (below.length === 0) return `${where}.`;
   return `${where}, with its ${below.length} ${below.length === 1 ? "sub-task" : "sub-tasks"}: ${below.map((each) => each.title).join(", ")}.`;

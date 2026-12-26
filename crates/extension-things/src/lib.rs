@@ -22,7 +22,7 @@ pub const ICON: Media = Media {
 
 /// The id the Extension stores links and settings under, and the name the user reads.
 pub fn description() -> ExtensionDescription {
-    ExtensionDescription { id: "things".into(), name: "Things 3".into(), no_credential: true }
+    ExtensionDescription { id: "things".into(), name: "Things 3".into(), no_credential: true, shared: false }
 }
 
 /// Synthetic project that holds to-dos with no Things project: Inbox, stray scheduled lists

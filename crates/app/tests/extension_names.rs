@@ -1,5 +1,5 @@
-//! ADR 0046: the core knows task Extensions only through their port, so it names none. The Todoist Extension's own
-//! crate, the composition root, the example configuration, the documents and the scripts are where its name belongs.
+//! ADR 0046: the core knows task Extensions only through their port, so it names none. The own crate of each, the
+//! composition root, the example configuration, the documents and the scripts are where its name belongs.
 
 use std::path::{Path, PathBuf};
 
@@ -41,7 +41,7 @@ fn lines_with(word: &str, file: &Path, text: &str, root: &Path) -> Vec<String> {
 }
 
 #[test]
-fn the_word_todoist_is_in_no_file_of_the_core() {
+fn the_name_of_a_task_extension_is_in_no_file_of_the_core() {
     let root = workspace();
     let mut found = Vec::new();
     for dir in CORE {
@@ -51,7 +51,9 @@ fn the_word_todoist_is_in_no_file_of_the_core() {
         for file in all {
             // A file that is not text (an image, a database) cannot hold a name in a text.
             if let Ok(text) = std::fs::read_to_string(&file) {
-                found.extend(lines_with("todoist", &file, &text, &root));
+                for name in ["todoist", "jira"] {
+                    found.extend(lines_with(name, &file, &text, &root));
+                }
             }
         }
     }

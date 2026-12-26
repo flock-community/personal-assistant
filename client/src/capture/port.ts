@@ -765,6 +765,8 @@ export interface SyncProject {
 export interface SyncView {
   id: string;
   name: string;
+  /** The items belong to a team: a delete here is not carried out at the Connector. */
+  shared?: boolean;
   tokenSet: boolean;
   connected: boolean;
   /** The user's answer covers what the dialog says now. False for an answer to an earlier text: nothing is sent until they confirm again. */

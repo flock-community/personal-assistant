@@ -316,6 +316,7 @@ export function App() {
   const [calendars, setCalendars] = useState<CalendarInfo[]>([]);
   /** What the Tasks view calls each Connector its items come from: the names of the task Extensions, by id. */
   const [extensionNames, setExtensionNames] = useState<ExtensionNames>({});
+  const [sharedExtensions, setSharedExtensions] = useState<string[]>([]);
   // The mail or task in the address (#/mail/<id>, #/tasks/<id>), from a link in a chat or a reload.
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
   const routeShown = useRef(false);
@@ -438,11 +439,15 @@ export function App() {
     if (open?.kind !== "tasks") return;
     let current = true;
     transportRef.current.listSyncs().then(
-      (views) =>
-        current &&
+      (views) => {
+        if (!current) return;
         setExtensionNames(
           Object.fromEntries(views.map((view) => [view.id, view.name])),
-        ),
+        );
+        setSharedExtensions(
+          views.filter((view) => view.shared).map((view) => view.id),
+        );
+      },
       () => undefined,
     );
     return () => {
@@ -2748,6 +2753,7 @@ export function App() {
                   <TasksView
                     openId={route && "task" in route ? route.task : undefined}
                     names={extensionNames}
+                    shared={sharedExtensions}
                     onListProjects={() =>
                       taskCall(() => transportRef.current.listProjects())
                     }

@@ -47,9 +47,21 @@ impl Sync {
         Self::on(fakes)
     }
 
+    /// Connected to a Connector whose items belong to a team.
+    fn shared() -> Self {
+        let sync = Self::with(Fakes::new().with_task_extension(), true);
+        sync.connected_keeping_all();
+        sync
+    }
+
     fn on(fakes: Fakes) -> Self {
+        Self::with(fakes, false)
+    }
+
+    fn with(fakes: Fakes, shared: bool) -> Self {
         let clock = Arc::new(TestClock(Mutex::new("2026-11-19T08:00:00Z".parse().unwrap())));
-        let ports = Ports { clock: clock.clone(), ..fakes.ports() };
+        let mut ports = Ports { clock: clock.clone(), ..fakes.ports() };
+        ports.task_extensions[0].description.shared = shared;
         let tokens: Arc<dyn TokenCounter> = Arc::new(estimate);
         let services = Arc::new(Services::new(ports, support::settings(), tokens).unwrap());
         let fake = fakes.task_extension.clone();
@@ -1381,7 +1393,10 @@ async fn saving_and_running_now_answer_while_a_read_is_under_way_and_the_read_ma
 
 /// Connected as the page leaves it, with the Linked Tasks "Buy milk" (with the linked Subtask "Oat") and "Buy bread".
 async fn with_milk_and_bread() -> Sync {
-    let sync = Sync::new();
+    milk_and_bread_on(Sync::new()).await
+}
+
+async fn milk_and_bread_on(sync: Sync) -> Sync {
     sync.fake.read(everything(
         vec![project("p1", "Shopping")],
         vec![task("t1", "p1", "Buy milk"), under("s1", "t1", "Oat"), task("t2", "p1", "Buy bread")],
@@ -4436,6 +4451,7 @@ async fn a_no_credential_extension_can_connect_without_a_stored_token() {
                 id: "local-app".into(),
                 name: "Local App".into(),
                 no_credential: true,
+                shared: false,
             },
             client: Some(Arc::new(FakeTaskExtension::default())),
         }],
@@ -4474,6 +4490,7 @@ async fn a_no_credential_extension_is_ready_without_a_token() {
                 id: "local-app".into(),
                 name: "Local App".into(),
                 no_credential: true,
+                shared: false,
             },
             client: Some(fake_ext.clone() as Arc<_>),
         }],
@@ -4492,4 +4509,53 @@ async fn a_no_credential_extension_is_ready_without_a_token() {
     services.sync.get("local-app").unwrap().run().await;
 
     assert!(!fake_ext.asked_since().is_empty(), "sync ran without a token");
+}
+
+// ---- A shared Connector (ADR 0092): a task that is gone there can be someone else's now.
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_task_that_is_gone_at_a_shared_connector_stays_here_unlinked_and_is_never_created_again() {
+    for gone_in_the_read in [true, false] {
+        let sync = milk_and_bread_on(Sync::shared()).await;
+        sync.edit("Buy milk", "Buy oat milk", "", None).await;
+        sync.add_subtask(sync.id_of("Buy bread"), "Rye").await;
+        if gone_in_the_read {
+            let gone = ["t1", "s1", "t2"].map(|id| (id.to_string(), Removal::Deleted));
+            sync.fake.read(removing("token-2", gone.to_vec()));
+        } else {
+            sync.fake.read(removing("token-2", vec![("t2".into(), Removal::Deleted)]));
+            sync.fake.change_with(Ok(None));
+        }
+
+        sync.services.sync.get("acme").unwrap().run().await;
+
+        assert!(sync.fake.created().is_empty(), "{gone_in_the_read}");
+        assert_eq!(sync.titles(), ["Buy oat milk", "Buy bread"]);
+        assert_eq!(sync.linked_count("t1") + sync.linked_count("t2"), 0);
+        assert!(sync.subtask_titles().contains(&"Rye".to_string()));
+        assert!(sync.fakes.store.pending_changes().unwrap().is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subtask_whose_task_went_to_someone_else_becomes_a_task_of_its_own_and_keeps_the_users_edit() {
+    let sync = milk_and_bread_on(Sync::shared()).await;
+    let oat = sync.fakes.store.all_subtasks().unwrap().remove(0);
+    sync.services.tasks.edit_subtask(oat.id, "Oat drink", "", None).await.unwrap();
+    sync.fake.answer_task("t1", Ok(None));
+    sync.fake.change_with(Ok(Some(under("s1", "t1", "Oat drink"))));
+    let mut ids = Vec::new();
+    for title in ["Oat", "Oat drink", "Oat drink"] {
+        let tasks = vec![under("s1", "t1", title), task("t2", "p1", "Buy bread")];
+        sync.fake.read(everything(vec![project("p1", "Shopping")], tasks, "token"));
+
+        sync.services.sync.get("acme").unwrap().run().await;
+
+        assert_eq!(sync.titles(), ["Buy bread", "Oat drink"]);
+        assert!(sync.subtask_titles().is_empty());
+        ids.push(sync.id_of("Oat drink"));
+    }
+    assert!(ids.iter().all(|id| *id == ids[0]));
+    assert_eq!(sync.fake.changed().len(), 1);
+    assert!(sync.fake.created().is_empty());
 }

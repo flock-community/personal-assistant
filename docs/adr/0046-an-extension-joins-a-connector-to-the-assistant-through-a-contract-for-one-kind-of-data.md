@@ -5,6 +5,7 @@ Amended by ADR 0050: the completion returns the task, and a removed task has a r
 Amended by ADR 0051: the Extension keeps its token in its own storage in the database, not in an environment variable.
 Amended by ADR 0069: a task Extension is a Feature, set up on the Features page.
 Amended by ADR 0077: a second contract, for calendars, and one Extension serves several calendars.
+Amended by ADR 0092: an Extension says whether its Connector is shared with a team, and one can refuse every delete.
 
 ## Context
 

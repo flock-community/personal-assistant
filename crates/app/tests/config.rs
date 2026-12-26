@@ -311,3 +311,20 @@ fn the_todoist_token_is_in_no_configuration_and_the_address_is_fixed() {
     let fixed = config.fixed(&none());
     assert!(fixed.contains(&("connectors.todoist.url", Some("https://api.todoist.com".to_string()))));
 }
+
+#[test]
+fn jira_is_shipped_only_with_an_address_and_an_email_and_the_client_is_shown_the_address_alone() {
+    let shown = |config: &Config| format!("{:?}", config.fixed(&none()));
+    let load = |vars: &[(&'static str, &'static str)]| {
+        Config::load(&Vars(vars.iter().copied().collect::<HashMap<_, _>>())).unwrap()
+    };
+    let (url, email) = (("PA_JIRA_URL", "https://acme.example"), ("PA_JIRA_EMAIL", "me@acme.example"));
+    assert!(Config::parse("[connectors.jira]\ntoken = \"x\"\n").is_err());
+    for off in [load(&[]), load(&[url]), load(&[email]), load(&[url, email, ("PA_DEMO", "true")])] {
+        assert!(!shown(&off).contains("connectors.jira"));
+    }
+
+    let on = shown(&load(&[url, email]));
+
+    assert!(on.contains("https://acme.example") && !on.contains("me@acme.example"), "{on}");
+}

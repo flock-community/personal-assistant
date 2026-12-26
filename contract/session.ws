@@ -1428,10 +1428,12 @@ type SyncProject {
    and deletes included, until the user confirms again with ConnectSync. keepAll: every project is kept,
    also one created later. keptIds: the ids of the kept projects when keepAll is false, also those the Connector no
    longer lists. running: a Sync is requested or under way. problem: why the last Sync read nothing, one sentence.
-   deletesWaiting: Tasks the Connector named as deleted that the next Sync deletes. */
+   deletesWaiting: Tasks the Connector named as deleted that the next Sync deletes. shared: the items belong to a team, and
+   a delete here is not carried out at the Connector. */
 type SyncView {
   id: String,
   name: String,
+  shared: Boolean,
   tokenSet: Boolean,
   connected: Boolean,
   changesApproved: Boolean,

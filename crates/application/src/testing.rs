@@ -4468,7 +4468,12 @@ impl Fakes {
             // The second is listed only when asked for; the first always, as a token that is not set.
             .filter(|(id, _, client)| *id == "acme" || client.is_some())
             .map(|(id, name, client)| RegisteredExtension {
-                description: ExtensionDescription { id: id.into(), name: name.into(), no_credential: false },
+                description: ExtensionDescription {
+                    id: id.into(),
+                    name: name.into(),
+                    no_credential: false,
+                    shared: false,
+                },
                 client: client.as_ref().map(|e| e.clone() as Arc<dyn TaskExtension>),
             })
             .collect(),
