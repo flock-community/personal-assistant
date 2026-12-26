@@ -88,6 +88,9 @@ export function ModelDownloads({
           </div>
         );
       })}
+      <p className="m-0 mt-2 text-sm text-muted">
+        Another model? Put its folder in <code>~/models</code> and restart the model server.
+      </p>
       {(problem ?? failed) && (
         <p role="alert" className="m-0 mt-2 text-sm break-words text-danger">
           {problem ?? `The download of ${list.download?.model} stopped: ${failed}.`}

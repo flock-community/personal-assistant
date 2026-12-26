@@ -7,7 +7,7 @@ Amends ADR 0024 and ADR 0031.
 - The Makefile holds the catalog of chat models: for each one its repository on Hugging Face, its files and its size.
   It differs for oMLX and llama.cpp. `make serve` and `make download` fetch a model with the `hf` program.
 - To get another model, the user stops the stack or opens a terminal, and answers the question of `make`.
-- A chat model is 7 to 36 GB. A download takes long, and a closed laptop or a restart interrupts it.
+- A chat model is 15 to 36 GB. A download takes long, and a closed laptop or a restart interrupts it.
 - Hugging Face redirects a file to a download host. The backend's HTTP clients follow no redirect (ADR 0031).
 - Hugging Face publishes, for a commit of a repository, the size of each file and the SHA-256 of each large file.
 - The install of Whisper downloads a model with `curl`, outside the Egress Allowlist (ADR 0068).
@@ -58,6 +58,7 @@ backend and a new download never write to the same file.
 - **A Feature on the Features page.** Rejected. A Feature has a switch, and the chat model is not optional.
 - **Qwen4 35B-A3B as the default.** Rejected. It is a download of 36 GB. oMLX leaves its n-gram
   table of about 11 GB on the SSD when memory is short, and the rest is still larger than Qwen3.6. It is in the list.
+- **Gemma 4 in the list.** Rejected. We keep the list to Qwen3.6 and Qwen4.
 - **Qwen3.8 27B in the list.** Rejected. It is a dense model, and it wrote 5 to 8 tokens per second on a 12 GB graphics
   card.
 - **Inkling 2 Mini in the list.** Rejected. It is made for coding, and it always thinks before it answers.
