@@ -1025,6 +1025,21 @@ pub trait Connector: Send + Sync {
     }
 }
 
+/// The Connectors the user adds while the backend runs, such as MCP servers (ADR 0094). We did not write their tools, so
+/// the OutboundPort asks again for each of their calls while the model reads Connector content, Lookups included.
+pub trait AddedConnectors: Send + Sync {
+    /// The ones in use now, each with only the tools the user left on.
+    fn current(&self) -> Vec<Arc<dyn Connector>>;
+}
+
+pub struct NoAddedConnectors;
+
+impl AddedConnectors for NoAddedConnectors {
+    fn current(&self) -> Vec<Arc<dyn Connector>> {
+        Vec::new()
+    }
+}
+
 /// How far the user's sign-in to a Connector is (ADR 0088, ADR 0089). It holds no credential. There are two ways in: an
 /// OAuth client with a token, or an address with an app password. The credentials of one way never go with the other.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -846,3 +846,83 @@ async fn the_user_connects_gmail_with_an_app_password_that_is_tried_first_and_ne
     let after = call(&app.router, "GET", "/mail", None).await;
     assert!(after["messages"].is_null(), "the running Connector has no credentials left: {after}");
 }
+
+/// A fake MCP server with one tool, which keeps no sessions.
+async fn fake_mcp() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .respond_with(|request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let result = match body["method"].as_str().unwrap() {
+                "tools/list" => {
+                    json!({ "tools": [{ "name": "lights", "description": "Read the lights.", "inputSchema": { "type": "object" } }] })
+                }
+                "tools/call" => json!({ "content": [{ "type": "text", "text": "The hall is on." }] }),
+                "initialize" => json!({ "protocolVersion": "2025-06-18", "capabilities": {} }),
+                _ => return ResponseTemplate::new(202),
+            };
+            ResponseTemplate::new(200).set_body_json(json!({ "jsonrpc": "2.0", "id": body["id"], "result": result }))
+        })
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn a_tool_of_an_mcp_server_the_user_added_is_called_after_an_approval_without_a_restart() {
+    let mcp = fake_mcp().await;
+    let model = MockServer::start().await;
+    Mock::given(path("/v1/chat/completions"))
+        .respond_with(|request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            if body.get("stream").is_none() {
+                return ResponseTemplate::new(500);
+            }
+            let text = body.to_string();
+            let delta = if text.contains("The hall is on.") {
+                json!({ "content": "Yes, the hall is on." })
+            } else {
+                assert!(body["tools"].to_string().contains("mcp-home_lights"));
+                json!({ "tool_calls": [{ "index": 0, "id": "c1", "function": { "name": "mcp-home_lights", "arguments": "{\"room\":\"hall\"}" } }] })
+            };
+            let chunk = json!({ "choices": [{ "delta": delta, "finish_reason": "stop" }] });
+            ResponseTemplate::new(200).set_body_raw(format!("data: {chunk}\n\ndata: [DONE]\n\n"), "text/event-stream")
+        })
+        .mount(&model)
+        .await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("e2e.db");
+    config.inference.base_url = model.uri();
+    config.inference.embedding_base_url = model.uri();
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+
+    let server = json!({ "values": [{ "key": "name", "value": "home" }, { "key": "url", "value": format!("{}/mcp", mcp.uri()) }] });
+    let added = call(&app.router, "PUT", "/features/mcp-servers/settings", Some(server)).await;
+    assert_eq!(added["stage"], "READY", "{added}");
+    let on = json!({ "on": true, "confirmed": true });
+    let on = call(&app.router, "POST", "/features/mcp-servers/switch", Some(on)).await;
+    assert_eq!(on["on"], true, "{on}");
+    let message = json!({ "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00Z", "text": "Is the hall light on?" }] });
+    let receipt = call(&app.router, "POST", "/messages", Some(message)).await;
+    let session = SessionId(receipt["sessionId"].as_str().unwrap().to_string());
+    app.services.replies.idle(&session).await;
+
+    let calls = |requests: Vec<wiremock::Request>| {
+        requests.iter().filter(|r| String::from_utf8_lossy(&r.body).contains("tools/call")).count()
+    };
+    assert_eq!(calls(mcp.received_requests().await.unwrap()), 0);
+    let approvals = &app.services.approvals;
+    let pending = pa_application::port::inbound::Approvals::pending(approvals.as_ref()).await.unwrap();
+    assert_eq!((pending[0].connector.as_str(), pending[0].tool.as_str()), ("mcp-home", "lights"));
+    let once = pa_domain::connector::ApprovalChoice::Once;
+    pa_application::port::inbound::Approvals::answer(approvals.as_ref(), pending[0].id, once, None)
+        .await
+        .unwrap();
+    app.services.replies.all_idle().await;
+
+    assert_eq!(calls(mcp.received_requests().await.unwrap()), 1);
+    let stored = call(&app.router, "GET", &format!("/sessions/{}", session.0), None).await;
+    assert_eq!(stored["messages"][1]["text"], "Yes, the hall is on.", "{stored}");
+}

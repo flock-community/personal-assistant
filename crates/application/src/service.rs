@@ -27,6 +27,7 @@ mod round;
 mod sessions;
 mod sync;
 mod tasks;
+mod tool_choice;
 mod transcription;
 mod vault;
 mod voice_notes;
@@ -68,12 +69,12 @@ use pa_domain::context::TokenCounter;
 
 use crate::harness::Harness;
 use crate::port::outbound::{
-    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, CalendarStore,
-    Clock, Connector, DisclosureStore, DocumentReader, ExtensionStore, FactStore, HarnessStore,
-    MailAssistStore, MailInboxRunStore, ModeStore, ModelDownloads, ModelGateway, NotebookFolder, PageSources,
-    PersonalDataStore, RegisteredExtension, RelationStore, ReplyStreams, RoundStore, SessionRepository,
-    SessionStateStore, SpeechServer, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions,
-    Transcriber, VaultFolder, VaultSettingStore,
+    AddedConnectors, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
+    Calendar, CalendarStore, Clock, Connector, DisclosureStore, DocumentReader, ExtensionStore, FactStore,
+    HarnessStore, MailAssistStore, MailInboxRunStore, ModeStore, ModelDownloads, ModelGateway,
+    NotebookFolder, PageSources, PersonalDataStore, RegisteredExtension, RelationStore, ReplyStreams,
+    RoundStore, SessionRepository, SessionStateStore, SpeechServer, SyncStore, TaskStore, ThreadStore,
+    ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -119,6 +120,8 @@ pub struct Ports {
     pub model_downloads: Arc<dyn ModelDownloads>,
     /// The Connectors the user connected. Empty: the model is offered no tools.
     pub connectors: Vec<Arc<dyn Connector>>,
+    /// The Connectors the user adds while the backend runs (ADR 0094).
+    pub added_connectors: Arc<dyn AddedConnectors>,
     /// None turns the Notebook off.
     pub notebook: Option<Arc<dyn NotebookFolder>>,
     /// The user's Vault on this machine (ADR 0037).
@@ -214,13 +217,16 @@ impl Services {
         );
         let mut connectors = ports.connectors.clone();
         connectors.push(Arc::new(VaultTools::new(vault.clone())));
-        let outbound = Arc::new(OutboundPort::new(
-            &connectors,
-            ports.approvals.clone(),
-            ports.disclosures.clone(),
-            ports.blocked.clone(),
-            ports.clock.clone(),
-        )?);
+        let outbound = Arc::new(
+            OutboundPort::new(
+                &connectors,
+                ports.approvals.clone(),
+                ports.disclosures.clone(),
+                ports.blocked.clone(),
+                ports.clock.clone(),
+            )?
+            .with_added(ports.added_connectors.clone()),
+        );
         let calendar =
             Arc::new(CalendarService::new(addressed_calendar, ports.clock.clone(), settings.clone()));
         let mail = Arc::new(MailService::new(&ports.connectors));

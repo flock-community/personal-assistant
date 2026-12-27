@@ -26,6 +26,7 @@ use super::assistant::RENAME_TOOL;
 use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress};
 use super::page_images::{PDFS_KEPT, PageImages, Pages};
 use super::tasks::TASKS_APPROVAL;
+use super::tool_choice::ToolChoice;
 use super::{
     AssistantService, ConsolidationService, MemoryWatch, ModeService, Ports, TaskService, VaultService, kind,
 };
@@ -77,6 +78,7 @@ struct Core {
     settings: LiveSettings,
     tokens: Arc<dyn TokenCounter>,
     consolidation: ConsolidationService,
+    tool_choice: ToolChoice,
     outbound: Arc<OutboundPort>,
     memory: Arc<MemoryWatch>,
     assistant: Arc<AssistantService>,
@@ -148,6 +150,7 @@ impl ReplyService {
         Self {
             core: Arc::new(Core {
                 pages: PageImages::new(ports.attachments.clone(), ports.documents.clone()),
+                tool_choice: ToolChoice::new(ports.model.clone()),
                 ports,
                 settings,
                 tokens,
@@ -765,6 +768,7 @@ impl Core {
         on_delta: &(dyn for<'p> Fn(&'p str) + Send + Sync),
     ) -> Result<Conversation, Failure> {
         let mut tools = self.outbound.tools();
+        tools.extend(self.tool_choice.choose(self.outbound.added_tools(), &context.messages).await);
         tools.push(AssistantService::tool());
         tools.extend(TaskService::tools());
         let mut exchanges = carried;
