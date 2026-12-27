@@ -349,6 +349,10 @@ impl ApprovalStore for SqliteStore {
             .map(drop)
     }
 
+    fn end_connector_approvals(&self, connector: &str) -> Result<(), StoreError> {
+        self.with(|c| c.execute("DELETE FROM standing_approvals WHERE connector = ?1", [connector])).map(drop)
+    }
+
     fn mark_resumed(&self, id: ApprovalId) -> Result<(), StoreError> {
         self.with(|c| {
             c.execute(

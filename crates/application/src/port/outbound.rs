@@ -627,6 +627,9 @@ pub trait ApprovalStore: Send + Sync {
     /// The Session closed: its Session Approvals end.
     fn end_session_approvals(&self, session_id: &SessionId) -> Result<(), StoreError>;
 
+    /// The Connector changed, such as an MCP server the user added (ADR 0094): every standing Approval for it ends.
+    fn end_connector_approvals(&self, connector: &str) -> Result<(), StoreError>;
+
     /// The turn that followed the answer is over: what it held of the Connector's content is dropped.
     fn mark_resumed(&self, id: ApprovalId) -> Result<(), StoreError>;
 

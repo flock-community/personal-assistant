@@ -12,17 +12,19 @@ use pa_application::feature::{
     Field, FieldInput, FieldKind, FieldOption, Media, Outcome, Reach, Refusal, SecretSource, Stage,
 };
 use pa_application::port::outbound::{
-    AddedConnectors, BlockedCallLog, Connector, ExtensionStorage, StoreError,
+    AddedConnectors, ApprovalStore, BlockedCallLog, Connector, ExtensionStorage, StoreError,
 };
 use serde::{Deserialize, Serialize};
 
 use client::McpError;
-use server::{Record, Server, Use, checked_name, checked_url, origin};
+use server::{Record, Server, Use, checked_name, checked_url};
 
 /// Whose storage holds the servers, and the Feature's id.
 pub const ID: &str = "mcp-servers";
 
 const STATE: &str = "state";
+
+const UNREADABLE: &str = "The stored MCP servers cannot be read, so none is in use. Start again under Privacy, or go back to the version that stored them.";
 
 const ADD: &str = "Add a server";
 const NAME: &str = "name";
@@ -35,129 +37,159 @@ struct Stored {
     on: bool,
     confirmed: bool,
     servers: Vec<Record>,
-    /// The name and origin of each server the user removed. An Approval for a Session names a Connector, so another server
-    /// cannot take the name.
-    removed: Vec<(String, String)>,
 }
 
+#[derive(Clone, Default)]
 struct State {
     on: bool,
     confirmed: bool,
     servers: Vec<Arc<Server>>,
-    removed: Vec<(String, String)>,
+    /// The stored value cannot be read, so nothing is written over it until the user starts again.
+    unreadable: bool,
 }
 
 pub struct McpServers {
     description: FeatureDescription,
     storage: ExtensionStorage,
+    approvals: Arc<dyn ApprovalStore>,
     blocked: Arc<dyn BlockedCallLog>,
     /// The database that keeps the tokens is encrypted.
     encrypted: bool,
+    /// Never held while a server is asked, so a slow one does not keep the user from switching off or removing.
     state: Mutex<State>,
-    /// One change at a time: a change waits for the server.
-    changing: tokio::sync::Mutex<()>,
+}
+
+fn invalid(key: &str, reason: impl Into<String>) -> Refusal {
+    Refusal::Invalid { key: key.into(), reason: reason.into() }
+}
+
+fn gone(name: &str) -> Refusal {
+    Refusal::Conflict {
+        code: "mcp-server-changed".into(),
+        reason: format!("{name} was removed or changed meanwhile."),
+    }
 }
 
 impl McpServers {
     pub fn new(
         storage: ExtensionStorage,
+        approvals: Arc<dyn ApprovalStore>,
         blocked: Arc<dyn BlockedCallLog>,
         encrypted: bool,
-    ) -> Result<Self, String> {
-        let stored: Stored = match storage.get(STATE).map_err(|e| e.to_string())? {
-            Some(text) => serde_json::from_str(&text)
-                .map_err(|_| "the stored MCP servers cannot be read".to_string())?,
-            None => Stored::default(),
+    ) -> Result<Self, StoreError> {
+        let state = match storage.get(STATE)? {
+            Some(text) => read(&text, &blocked).unwrap_or_else(|| {
+                tracing::warn!("the stored MCP servers cannot be read, so none is in use");
+                State { unreadable: true, ..State::default() }
+            }),
+            None => State::default(),
         };
-        let servers = stored
-            .servers
-            .into_iter()
-            .map(|record| Server::new(record, blocked.clone()).map(Arc::new))
-            .collect::<Result<_, _>>()?;
-        let state = State { on: stored.on, confirmed: stored.confirmed, servers, removed: stored.removed };
-        Ok(Self {
-            description: description(),
-            storage,
-            blocked,
-            encrypted,
-            state: Mutex::new(state),
-            changing: tokio::sync::Mutex::default(),
-        })
+        let state = Mutex::new(state);
+        Ok(Self { description: description(), storage, approvals, blocked, encrypted, state })
     }
 
-    fn servers(&self) -> Vec<Arc<Server>> {
-        self.state.lock().expect("the lock is not poisoned").servers.clone()
+    fn state(&self) -> State {
+        self.state.lock().expect("the lock is not poisoned").clone()
     }
 
-    fn server(&self, name: &str) -> Option<Arc<Server>> {
-        self.servers().into_iter().find(|server| server.record.name == name)
-    }
-
-    /// Stores the changed state, then uses it.
-    fn change(&self, change: impl FnOnce(&mut State)) -> Result<(), StoreError> {
+    /// Stores the changed state, then uses it. A refused change changes nothing. A Session Approval was given for a server
+    /// as it was, so it ends with any change to the server.
+    fn change(&self, change: impl FnOnce(&mut State) -> Outcome) -> Result<Outcome, StoreError> {
         let mut state = self.state.lock().expect("the lock is not poisoned");
-        let mut next = State {
-            on: state.on,
-            confirmed: state.confirmed,
-            servers: state.servers.clone(),
-            removed: state.removed.clone(),
-        };
-        change(&mut next);
+        if state.unreadable {
+            return Ok(Err(Refusal::NotReady(UNREADABLE.into())));
+        }
+        let mut next = state.clone();
+        if let Err(refusal) = change(&mut next) {
+            return Ok(Err(refusal));
+        }
+        let kept = |server: &Arc<Server>| next.servers.iter().any(|now| Arc::ptr_eq(now, server));
+        for changed in state.servers.iter().filter(|server| !kept(server)) {
+            self.approvals.end_connector_approvals(changed.connector())?;
+        }
         let stored = Stored {
             on: next.on,
             confirmed: next.confirmed,
             servers: next.servers.iter().map(|server| server.record.clone()).collect(),
-            removed: next.removed.clone(),
         };
         self.storage.set(STATE, &serde_json::to_string(&stored).expect("the state serialises"))?;
         *state = next;
-        Ok(())
+        Ok(Ok(()))
     }
 
-    /// Puts the server in the place of the one with its name, or last.
-    fn put(&self, server: Server) -> Result<(), StoreError> {
-        self.change(|state| {
-            let server = Arc::new(server);
-            match state.servers.iter_mut().find(|known| known.record.name == server.record.name) {
-                Some(known) => *known = server,
-                None => state.servers.push(server),
-            }
-        })
-    }
-
-    /// Adds the server once it listed its tools. With the name of a server at the same origin it takes its place, so the
-    /// user can enter another token.
+    /// Adds the server once it listed its tools. With the name and the address of a server it takes its place, so the user
+    /// can enter another token.
     async fn add(&self, name: &str, url: &str, token: &str) -> Result<Outcome, StoreError> {
-        let invalid = |key: &str, reason: String| Ok(Err(Refusal::Invalid { key: key.into(), reason }));
         let name = match checked_name(name) {
             Ok(name) => name,
-            Err(reason) => return invalid(NAME, reason),
+            Err(reason) => return Ok(Err(invalid(NAME, reason))),
         };
         let url = match checked_url(url) {
             Ok(url) => url,
-            Err(reason) => return invalid(URL, reason),
+            Err(reason) => return Ok(Err(invalid(URL, reason))),
         };
-        let known = self.server(&name);
-        let taken = {
-            let state = self.state.lock().expect("the lock is not poisoned");
-            let mut used = state.removed.iter().filter(|(used, _)| *used == name).map(|(_, at)| at.clone());
-            used.any(|at| at != origin(&url))
+        let taken = |state: &State| {
+            let other = |known: &Arc<Server>| known.record.name == name && known.record.url != url;
+            state.servers.iter().any(other).then(|| {
+                invalid(
+                    NAME,
+                    "A server at another address has this name. Choose another, or remove that one first.",
+                )
+            })
         };
-        if taken || known.as_ref().is_some_and(|known| known.origin() != origin(&url)) {
-            return invalid(NAME, "A server at another address has or had this name. Choose another.".into());
+        if let Some(refusal) = taken(&self.state()) {
+            return Ok(Err(refusal));
         }
         let token = Some(token.trim()).filter(|token| !token.is_empty()).map(Into::into);
-        let tools = known.map(|known| known.record.tools.clone()).unwrap_or_default();
-        let record = Record { name, url, token, tools, left_out: 0 };
+        let record = Record { name: name.clone(), url: url.clone(), token, tools: Vec::new(), left_out: 0 };
         let Ok(server) = Server::new(record, self.blocked.clone()) else {
-            return invalid(URL, "This address cannot be used.".into());
+            return Ok(Err(invalid(URL, "This address cannot be used.")));
         };
-        match server.with_tools_read().await {
-            Ok(server) => self.put(server).map(Ok),
-            Err(e @ McpError::Unauthorized) => invalid(TOKEN, format!("{e}.")),
-            Err(e) => invalid(URL, format!("{e}.")),
-        }
+        let listed = match server.list_tools().await {
+            Ok(listed) => listed,
+            Err(e @ McpError::Unauthorized) => return Ok(Err(invalid(TOKEN, format!("{e}.")))),
+            Err(e) => return Ok(Err(invalid(URL, format!("{e}.")))),
+        };
+        self.change(|state| {
+            if let Some(refusal) = taken(state) {
+                return Err(refusal);
+            }
+            match state.servers.iter_mut().find(|known| known.record.name == name) {
+                Some(known) => *known = Arc::new(server.with_tools(&listed, &known.record.tools)),
+                None => state.servers.push(Arc::new(server.with_tools(&listed, &[]))),
+            }
+            Ok(())
+        })
     }
+
+    async fn read_tools(&self, name: &str) -> Result<Outcome, StoreError> {
+        let Some(asked) = self.state().servers.into_iter().find(|server| server.record.name == name) else {
+            return Ok(Err(Refusal::UnknownAction));
+        };
+        let listed = match asked.list_tools().await {
+            Ok(listed) => listed,
+            Err(e) => {
+                return Ok(Err(Refusal::Conflict {
+                    code: "mcp-server-failed".into(),
+                    reason: format!("{e}. The tools stay as they were."),
+                }));
+            }
+        };
+        self.change(|state| {
+            let same =
+                |known: &&mut Arc<Server>| known.record.name == name && known.record.url == asked.record.url;
+            let known = state.servers.iter_mut().find(same).ok_or_else(|| gone(name))?;
+            *known = Arc::new(known.with_tools(&listed, &known.record.tools));
+            Ok(())
+        })
+    }
+}
+
+fn read(text: &str, blocked: &Arc<dyn BlockedCallLog>) -> Option<State> {
+    let stored: Stored = serde_json::from_str(text).ok()?;
+    let servers = stored.servers.into_iter().map(|record| Server::new(record, blocked.clone()).map(Arc::new));
+    let servers = servers.collect::<Result<_, _>>().ok()?;
+    Some(State { on: stored.on, confirmed: stored.confirmed, servers, unreadable: false })
 }
 
 fn description() -> FeatureDescription {
@@ -237,7 +269,7 @@ fn server_fields(server: &Server) -> Vec<Field> {
                 FieldOption::new(Use::Lookup.value(), "Only reads"),
                 FieldOption::new(Use::Off.value(), "Off"),
             ])
-            .note(format!("{says}{}", tool.description))
+            .note(format!("{says}{}\nArguments, as the model reads them: {}", tool.description, tool.schema))
             .section(name)
     }));
     if server.record.left_out > 0 {
@@ -261,13 +293,16 @@ impl Feature for McpServers {
     }
 
     async fn detail(&self) -> Result<FeatureDetail, StoreError> {
-        let (on, confirmed) = {
-            let state = self.state.lock().expect("the lock is not poisoned");
-            (state.on, state.confirmed)
-        };
-        let servers = self.servers();
+        let State { on, confirmed, servers, unreadable } = self.state();
         let stage = if servers.is_empty() { Stage::NotSetUp } else { Stage::Ready };
         let mut state = FeatureState { confirmed, ..FeatureState::new(stage, on) };
+        if unreadable {
+            state.problem = Some(UNREADABLE.into());
+            let start_again = Action::new("start-again", "Start again", ActionPlace::Remove)
+                .note("Removes the stored servers that cannot be read.")
+                .confirm("Remove every stored MCP server and its access token from this machine?");
+            return Ok(FeatureDetail { state, fields: Vec::new(), actions: vec![start_again] });
+        }
         if servers.is_empty() {
             state.status = Some("Needs a server. Add one under Settings.".into());
         }
@@ -295,51 +330,42 @@ impl Feature for McpServers {
     }
 
     async fn switch(&self, on: bool) -> Result<Outcome, StoreError> {
-        let _changing = self.changing.lock().await;
         self.change(|state| {
             state.on = on;
             state.confirmed |= on;
-        })?;
-        Ok(Ok(()))
+            Ok(())
+        })
     }
 
     /// Saves one part of the settings: a new server, or the use of the tools of one.
     async fn save(&self, inputs: &[FieldInput]) -> Result<Outcome, StoreError> {
-        let _changing = self.changing.lock().await;
-        let value =
-            |key: &str| inputs.iter().find(|input| input.key == key).and_then(|input| input.value.as_deref());
-        let mut changed: Vec<Server> = Vec::new();
-        for input in inputs.iter().filter(|input| ![NAME, URL, TOKEN].contains(&input.key.as_str())) {
-            let named = input.key.split_once('/').and_then(|(server, tool)| {
-                let server = self.server(server)?;
-                server.record.tools.iter().any(|known| known.name == tool).then_some((server, tool))
-            });
-            let Some((server, tool)) = named else {
-                return Ok(Err(Refusal::UnknownField(input.key.clone())));
-            };
-            let Some(used) = input.value.as_deref().and_then(Use::parse) else {
-                let reason = "Choose one of the options.".into();
-                return Ok(Err(Refusal::Invalid { key: input.key.clone(), reason }));
-            };
-            let uses = [(tool.to_string(), used)];
-            match changed.iter_mut().find(|known| known.record.name == server.record.name) {
-                Some(known) => *known = known.with_uses(&uses),
-                None => changed.push(server.with_uses(&uses)),
+        let (adding, uses): (Vec<&FieldInput>, Vec<&FieldInput>) =
+            inputs.iter().partition(|input| [NAME, URL, TOKEN].contains(&input.key.as_str()));
+        if !adding.is_empty() {
+            if !uses.is_empty() {
+                return Ok(Err(invalid(NAME, "Add a server apart from other changes.")));
             }
-        }
-        let adds = [NAME, URL, TOKEN].iter().any(|key| value(key).is_some());
-        if adds && !changed.is_empty() {
-            let reason = "Add a server apart from other changes.".into();
-            return Ok(Err(Refusal::Invalid { key: NAME.into(), reason }));
-        }
-        if adds {
-            let entered = |key| value(key).unwrap_or_default();
+            let entered = |key: &str| {
+                let input = adding.iter().find(|input| input.key == key);
+                input.and_then(|input| input.value.as_deref()).unwrap_or_default()
+            };
             return self.add(entered(NAME), entered(URL), entered(TOKEN)).await;
         }
-        for server in changed {
-            self.put(server)?;
-        }
-        Ok(Ok(()))
+        self.change(|state| {
+            for input in uses {
+                let unknown = || Refusal::UnknownField(input.key.clone());
+                let (name, tool) = input.key.split_once('/').ok_or_else(unknown)?;
+                let server = state.servers.iter_mut().find(|server| server.record.name == name);
+                let server = server.ok_or_else(unknown)?;
+                if !server.record.tools.iter().any(|known| known.name == tool) {
+                    return Err(unknown());
+                }
+                let used = input.value.as_deref().and_then(Use::parse);
+                let used = used.ok_or_else(|| invalid(&input.key, "Choose one of the options."))?;
+                *server = Arc::new(server.with_use(tool, used));
+            }
+            Ok(())
+        })
     }
 
     async fn set_secret(&self, key: &str, _: &str) -> Result<Outcome, StoreError> {
@@ -351,31 +377,27 @@ impl Feature for McpServers {
     }
 
     async fn act(&self, action: &str, argument: Option<&str>) -> Result<Outcome, StoreError> {
-        let _changing = self.changing.lock().await;
-        let Some(server) = argument.and_then(|name| self.server(name)) else {
-            return Ok(Err(Refusal::UnknownAction));
-        };
-        match action {
-            "read-tools" => match server.with_tools_read().await {
-                Ok(read) => self.put(read).map(Ok),
-                Err(e) => Ok(Err(Refusal::Conflict {
-                    code: "mcp-server-failed".into(),
-                    reason: format!("{e}. The tools stay as they were."),
-                })),
-            },
-            "remove" => {
-                let name = server.record.name.clone();
-                self.change(|state| {
-                    state.servers.retain(|known| known.record.name != name);
-                    let gone = (name.clone(), server.origin());
-                    if !state.removed.contains(&gone) {
-                        state.removed.push(gone);
-                    }
-                    // Switching it on again asks for the confirmation again.
-                    if state.servers.is_empty() {
-                        (state.on, state.confirmed) = (false, false);
-                    }
-                })?;
+        match (action, argument) {
+            ("read-tools", Some(name)) => self.read_tools(name).await,
+            ("remove", Some(name)) => self.change(|state| {
+                let before = state.servers.len();
+                state.servers.retain(|known| known.record.name != name);
+                if state.servers.len() == before {
+                    return Err(gone(name));
+                }
+                // Switching it on with other servers asks for the confirmation again.
+                if state.servers.is_empty() {
+                    (state.on, state.confirmed) = (false, false);
+                }
+                Ok(())
+            }),
+            ("start-again", _) => {
+                let mut state = self.state.lock().expect("the lock is not poisoned");
+                if !state.unreadable {
+                    return Ok(Err(Refusal::UnknownAction));
+                }
+                self.storage.remove(STATE)?;
+                *state = State::default();
                 Ok(Ok(()))
             }
             _ => Ok(Err(Refusal::UnknownAction)),
@@ -385,10 +407,8 @@ impl Feature for McpServers {
 
 impl AddedConnectors for McpServers {
     fn current(&self) -> Vec<Arc<dyn Connector>> {
-        let state = self.state.lock().expect("the lock is not poisoned");
-        if !state.on {
-            return Vec::new();
-        }
-        state.servers.iter().map(|server| server.clone() as Arc<dyn Connector>).collect()
+        let state = self.state();
+        let servers = state.servers.into_iter().filter(|_| state.on);
+        servers.map(|server| server as Arc<dyn Connector>).collect()
     }
 }

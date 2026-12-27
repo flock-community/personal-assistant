@@ -1,11 +1,13 @@
 //! The Feature against a fake MCP server: what is sent, what is kept, and what the OutboundPort is given.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use pa_application::feature::{Feature, FieldInput, FieldKind, Refusal, Stage};
-use pa_application::port::outbound::{AddedConnectors, Connector, ExtensionStorage};
+use pa_application::port::outbound::{AddedConnectors, ApprovalStore, Connector, ExtensionStorage};
 use pa_application::testing::InMemoryStore;
-use pa_domain::connector::{ApprovalChoice, ToolKind};
+use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval, ToolKind};
+use pa_domain::model::{ApprovalId, SessionId};
 use pa_feature_mcp::{ID, McpServers};
 use serde_json::{Value, json};
 use wiremock::matchers::method;
@@ -18,6 +20,9 @@ struct Script {
     token: Option<&'static str>,
     events: bool,
     session: u32,
+    /// The status for a session it does not know.
+    unknown_session: u16,
+    delay: Duration,
 }
 
 type Shared = Arc<Mutex<Script>>;
@@ -38,6 +43,8 @@ async fn fake() -> (MockServer, Shared) {
         token: None,
         events: false,
         session: 1,
+        unknown_session: 404,
+        delay: Duration::ZERO,
     }));
     let server = MockServer::start().await;
     let shared = script.clone();
@@ -62,7 +69,7 @@ fn respond(script: &Shared, request: &Request) -> ResponseTemplate {
     let session = format!("s{}", script.session);
     let asked = body["method"].as_str().unwrap();
     if asked != "initialize" && header(request, "mcp-session-id") != Some(session.clone()) {
-        return ResponseTemplate::new(404);
+        return ResponseTemplate::new(script.unknown_session);
     }
     let result = match asked {
         "initialize" => json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {} }),
@@ -76,7 +83,8 @@ fn respond(script: &Shared, request: &Request) -> ResponseTemplate {
         other => panic!("{other}"),
     };
     let answer = json!({ "jsonrpc": "2.0", "id": body["id"], "result": result });
-    let response = ResponseTemplate::new(200).insert_header("Mcp-Session-Id", session);
+    let response =
+        ResponseTemplate::new(200).insert_header("Mcp-Session-Id", session).set_delay(script.delay);
     if script.events {
         let progress = json!({ "jsonrpc": "2.0", "method": "notifications/progress" });
         let stream = format!("event: message\r\ndata: {progress}\r\n\r\ndata: {answer}\r\n\r\n: open\r\n");
@@ -86,7 +94,7 @@ fn respond(script: &Shared, request: &Request) -> ResponseTemplate {
 }
 
 fn feature(store: &Arc<InMemoryStore>) -> McpServers {
-    McpServers::new(ExtensionStorage::new(store.clone(), ID), store.clone(), true).unwrap()
+    McpServers::new(ExtensionStorage::new(store.clone(), ID), store.clone(), store.clone(), true).unwrap()
 }
 
 fn input(key: &str, value: &str) -> FieldInput {
@@ -129,7 +137,9 @@ async fn an_added_server_offers_its_tools_once_the_feature_is_on_and_every_tool_
     assert_eq!(connector.name(), "mcp-home");
     assert_eq!(connector.tools()[0].choices, [ApprovalChoice::Once, ApprovalChoice::Session]);
     let field = detail.fields.iter().find(|field| field.key == "home/lights").unwrap();
-    assert!(field.note.as_ref().unwrap().starts_with("The server says that it only reads."));
+    let note = field.note.as_ref().unwrap();
+    assert!(note.starts_with("The server says that it only reads."));
+    assert!(note.contains(r#"{"type":"object"}"#), "the user sees all the model reads: {note}");
 }
 
 #[tokio::test]
@@ -246,8 +256,44 @@ async fn tools_change_only_when_read_again_and_a_changed_one_loses_the_users_cho
     assert!(fields.iter().any(|field| field.kind == FieldKind::Prose && field.label == "Left out"));
 }
 
+fn granted(store: &InMemoryStore, session: &SessionId) -> bool {
+    store.standing("mcp-home", "lights", session).unwrap().is_some()
+}
+
+fn grant(store: &InMemoryStore, session: &SessionId) {
+    let approval = StandingApproval {
+        id: ApprovalId::mint(),
+        connector: "mcp-home".into(),
+        tool: "lights".into(),
+        session_id: Some(session.clone()),
+        origin: ApprovalOrigin::Model,
+        granted_at: "2026-12-27T10:00:00Z".parse().unwrap(),
+    };
+    store.grant(&approval).unwrap();
+}
+
 #[tokio::test]
-async fn a_removed_server_is_gone_with_its_token_and_its_name_is_not_given_to_another_address() {
+async fn any_change_to_a_server_ends_its_session_approvals_and_a_switch_does_not() {
+    let ((server, _), store) = (fake().await, Arc::new(InMemoryStore::default()));
+    let feature = feature(&store);
+    let session = SessionId::mint();
+    add(&feature, &server, "").await.unwrap();
+
+    grant(&store, &session);
+    feature.switch(true).await.unwrap().unwrap();
+    assert!(granted(&store, &session));
+    feature.save(&[input("home/switch", "off")]).await.unwrap().unwrap();
+    assert!(!granted(&store, &session));
+
+    for action in ["read-tools", "remove"] {
+        grant(&store, &session);
+        feature.act(action, Some("home")).await.unwrap().unwrap();
+        assert!(!granted(&store, &session), "{action}");
+    }
+}
+
+#[tokio::test]
+async fn a_removed_server_is_gone_with_its_token_and_switching_on_asks_for_the_confirmation_again() {
     let ((server, script), store) = (fake().await, Arc::new(InMemoryStore::default()));
     script.lock().unwrap().token = Some("t0ken");
     let feature = feature(&store);
@@ -261,8 +307,106 @@ async fn a_removed_server_is_gone_with_its_token_and_its_name_is_not_given_to_an
     assert!(!stored.contains("t0ken") && !stored.contains("address-secret"));
     let state = feature.detail().await.unwrap().state;
     assert_eq!((state.on, state.confirmed), (false, false));
+}
 
-    let (other, _) = fake().await;
-    assert!(matches!(add(&feature, &other, "").await, Err(Refusal::Invalid { key, .. }) if key == "name"));
-    add(&feature, &server, "t0ken").await.unwrap();
+#[tokio::test]
+async fn another_address_at_the_same_host_does_not_take_the_name_of_a_server() {
+    let ((server, _), store) = (fake().await, Arc::new(InMemoryStore::default()));
+    let feature = feature(&store);
+    add(&feature, &server, "").await.unwrap();
+
+    let other = [input("name", "home"), input("url", &format!("{}/other", server.uri()))];
+
+    assert!(
+        matches!(feature.save(&other).await.unwrap(), Err(Refusal::Invalid { key, .. }) if key == "name")
+    );
+    add(&feature, &server, "").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_server_that_answers_an_unknown_session_with_400_works_again_at_the_next_call() {
+    let ((server, script), store) = (fake().await, Arc::new(InMemoryStore::default()));
+    let feature = feature(&store);
+    add(&feature, &server, "").await.unwrap();
+    feature.switch(true).await.unwrap().unwrap();
+    {
+        let mut script = script.lock().unwrap();
+        (script.session, script.unknown_session) = (2, 400);
+    }
+
+    assert!(call(&feature).await.is_err());
+    assert_eq!(call(&feature).await.unwrap(), "The hall is on.");
+}
+
+#[tokio::test]
+async fn every_request_of_a_session_has_an_id_of_its_own() {
+    let ((server, _), store) = (fake().await, Arc::new(InMemoryStore::default()));
+    let feature = feature(&store);
+    add(&feature, &server, "").await.unwrap();
+    feature.switch(true).await.unwrap().unwrap();
+    let (one, two) = tokio::join!(call(&feature), call(&feature));
+    assert!(one.is_ok() && two.is_ok());
+
+    let requests = server.received_requests().await.unwrap();
+    let ids: Vec<u64> = requests
+        .iter()
+        .filter_map(|r| serde_json::from_slice::<Value>(&r.body).unwrap()["id"].as_u64())
+        .collect();
+
+    assert_eq!(ids.iter().collect::<std::collections::HashSet<_>>().len(), ids.len(), "{ids:?}");
+}
+
+#[tokio::test]
+async fn a_long_result_is_cut_with_a_note() {
+    let ((server, script), store) = (fake().await, Arc::new(InMemoryStore::default()));
+    let feature = feature(&store);
+    add(&feature, &server, "").await.unwrap();
+    feature.switch(true).await.unwrap().unwrap();
+    script.lock().unwrap().result = json!({ "content": [{ "type": "text", "text": "é".repeat(500_000) }] });
+
+    let told = call(&feature).await.unwrap();
+
+    assert!(
+        told.chars().count() < 12_100
+            && told.ends_with("[Cut here: the result was longer than the assistant reads.]")
+    );
+}
+
+#[tokio::test]
+async fn the_user_can_switch_off_while_a_server_does_not_answer() {
+    let ((server, script), store) = (fake().await, Arc::new(InMemoryStore::default()));
+    let feature = Arc::new(feature(&store));
+    add(&feature, &server, "").await.unwrap();
+    feature.switch(true).await.unwrap().unwrap();
+    script.lock().unwrap().delay = Duration::from_secs(2);
+    let reading = tokio::spawn({
+        let feature = feature.clone();
+        async move { feature.act("read-tools", Some("home")).await.unwrap() }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    tokio::time::timeout(Duration::from_millis(500), feature.switch(false)).await.unwrap().unwrap().unwrap();
+
+    assert!(feature.current().is_empty());
+    feature.act("remove", Some("home")).await.unwrap().unwrap();
+    assert!(
+        matches!(reading.await.unwrap(), Err(Refusal::Conflict { .. })),
+        "a removed server does not come back"
+    );
+    assert_eq!(feature.detail().await.unwrap().state.stage, Stage::NotSetUp);
+}
+
+#[tokio::test]
+async fn stored_servers_that_cannot_be_read_stay_as_they_are_until_the_user_starts_again() {
+    let store = Arc::new(InMemoryStore::default());
+    let storage = ExtensionStorage::new(store.clone(), ID);
+    storage.set("state", "from a later version").unwrap();
+    let feature = feature(&store);
+
+    assert!(feature.detail().await.unwrap().state.problem.is_some());
+    assert!(matches!(feature.switch(true).await.unwrap(), Err(Refusal::NotReady(_))));
+    assert_eq!(storage.get("state").unwrap().as_deref(), Some("from a later version"));
+
+    feature.act("start-again", None).await.unwrap().unwrap();
+    assert_eq!(feature.detail().await.unwrap().state.problem, None);
 }

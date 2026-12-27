@@ -19,6 +19,8 @@ const MAX_MODEL_NAME_CHARS: usize = 64;
 /// A longer description is cut, and a tool with a longer schema is left out: both take room in the Context.
 const MAX_DESCRIPTION_CHARS: usize = 600;
 const MAX_SCHEMA_BYTES: usize = 4_000;
+/// A longer result is cut: the model reads it whole in the turn that made the call.
+const MAX_RESULT_CHARS: usize = 12_000;
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,32 +115,38 @@ impl Server {
         origin(&self.record.url)
     }
 
-    /// The same server with the use of some tools changed.
-    pub fn with_uses(&self, uses: &[(String, Use)]) -> Self {
-        let mut record = self.record.clone();
-        for tool in &mut record.tools {
-            if let Some((_, used)) = uses.iter().find(|(name, _)| *name == tool.name) {
-                tool.used = *used;
-            }
-        }
+    pub fn connector(&self) -> &str {
+        &self.connector
+    }
+
+    fn with_record(&self, record: Record) -> Self {
         Self { record, connector: self.connector.clone(), client: self.client.clone() }
     }
 
-    /// The same server with the tools it lists now. One the server describes as before keeps the user's choice.
-    pub async fn with_tools_read(&self) -> Result<Self, McpError> {
-        let listed = self.client.list_tools().await?;
+    pub fn with_use(&self, tool: &str, used: Use) -> Self {
+        let mut record = self.record.clone();
+        record.tools.iter_mut().filter(|known| known.name == tool).for_each(|known| known.used = used);
+        self.with_record(record)
+    }
+
+    /// The tools the server lists now, for `with_tools`.
+    pub async fn list_tools(&self) -> Result<Vec<Value>, McpError> {
+        self.client.list_tools().await
+    }
+
+    /// The same server with the tools it listed. One it describes as in `before` keeps the user's choice.
+    pub fn with_tools(&self, listed: &[Value], before: &[Tool]) -> Self {
         let mut names = HashSet::new();
         let mut tools: Vec<Tool> =
             listed.iter().filter_map(|tool| Tool::read(&self.connector, tool)).collect();
         tools.retain(|tool| names.insert(tool.name.clone()));
         for tool in &mut tools {
-            if let Some(before) = self.record.tools.iter().find(|before| before.same_as(tool)) {
+            if let Some(before) = before.iter().find(|before| before.same_as(tool)) {
                 tool.used = before.used;
             }
         }
         let left_out = listed.len() - tools.len();
-        let record = Record { tools, left_out, ..self.record.clone() };
-        Ok(Self { record, connector: self.connector.clone(), client: self.client.clone() })
+        self.with_record(Record { tools, left_out, ..self.record.clone() })
     }
 }
 
@@ -187,7 +195,15 @@ fn text(result: &Value) -> String {
     if parts.is_empty() && !result["structuredContent"].is_null() {
         lines.push(result["structuredContent"].to_string());
     }
-    if lines.is_empty() { "The tool returned nothing.".into() } else { lines.join("\n") }
+    if lines.is_empty() {
+        return "The tool returned nothing.".into();
+    }
+    let mut text = lines.join("\n");
+    if let Some((end, _)) = text.char_indices().nth(MAX_RESULT_CHARS) {
+        text.truncate(end);
+        text.push_str("\n[Cut here: the result was longer than the assistant reads.]");
+    }
+    text
 }
 
 /// The name as the user reads it in an Approval: at most 20 lowercase letters, digits and dashes.

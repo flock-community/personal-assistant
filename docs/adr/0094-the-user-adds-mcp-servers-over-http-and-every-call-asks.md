@@ -22,14 +22,17 @@ the tools of the server to the model through the outbound port (ADR 0020), and e
 - **Transport.** Streamable HTTP only, with an optional bearer token. The address is https, or http on this machine or the
   local network. The Egress Allowlist of the client holds the one origin of the server.
 - **Name.** The Connector is named `mcp-` and the name the user gave. A tool of a Connector that we ship always comes
-  first. A name that a server at one origin had is not given to a server at another origin.
+  first. A server at another address does not take the name of a server that is there.
 - **Tools.** The assistant keeps the tools as the server described them when the user added it. They change only when
-  the user reads them again, and a changed tool loses the choice the user made for it.
+  the user reads them again, and a changed tool loses the choice the user made for it. The page shows the description and
+  the arguments of each tool as the model reads them.
 - **Kind.** The user marks each tool as an Outward Act, as a Lookup, or as off. Every new tool is an Outward Act. The page
   shows the `readOnlyHint` of the server, and nothing follows from it.
 - **Approval.** A tool offers Once and Session, never Always. While the model reads Connector content, every call asks
-  again, also a Lookup under a Session Approval.
-- **Choice of tools.** A turn offers at most 8 tools of added servers. When more are on, it offers the ones whose name and
+  again, also a Lookup under a Session Approval. Any change to a server, its tools or their kinds ends its Session
+  Approvals.
+- **Choice of tools.** A turn offers at most 8 tools of added servers, with definitions of at most 5,000 characters
+  together. When more are on, it offers the ones whose name and
   description are closest to the last 3 Messages of the user, by the embedding model.
 
 ## Why
@@ -58,11 +61,14 @@ the tools of the server to the model through the outbound port (ADR 0020), and e
 - Accepted cost: the user marks a tool that changes something as a Lookup. A failed call then tells the model nothing about
   a change that may have been made.
 - The address and the token of a server are in the storage of the Feature (ADR 0051), and the page shows the origin only.
-  After a server is removed, its name and origin stay there.
 - The Disclosure says what the server received. What the server sends on is not known.
 - A tool is left out when its name does not fit a function name of the model server, or when its schema is longer than 4,000
   bytes. A description is cut at 600 characters.
-- Without the embedding model, a turn offers the first 8 tools.
+- A result is cut at 12,000 characters.
+- Context Assembly has no budget for tool definitions, of shipped tools or of added ones. The limit on characters keeps
+  the added ones small. A budget for tools is a later change.
+- Without the embedding model, a turn offers the first tools that fit.
+- When the stored servers cannot be read, the backend starts without them and the page says so.
 - The choice of tools has no evaluation with a real model yet. The limit of 8 is an estimate.
 - The backend speaks revision `2025-06-18` of MCP, as it does with the Gmail Connector. A server that supports only a
   revision without the `initialize` request does not work.

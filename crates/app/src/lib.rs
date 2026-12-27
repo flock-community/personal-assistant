@@ -162,14 +162,12 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     let blocked: Arc<dyn BlockedCallLog> = Arc::new(store.clone());
     let extension_storage: Arc<dyn ExtensionStore> = Arc::new(store.clone());
     let task_extensions = extensions::registered(config, &extension_storage, &blocked, demo_tasks)?;
-    let mcp_servers = Arc::new(
-        McpServers::new(
-            ExtensionStorage::new(extension_storage.clone(), pa_feature_mcp::ID),
-            blocked.clone(),
-            config.database.encryption != Encryption::Off,
-        )
-        .map_err(anyhow::Error::msg)?,
-    );
+    let mcp_servers = Arc::new(McpServers::new(
+        ExtensionStorage::new(extension_storage.clone(), pa_feature_mcp::ID),
+        Arc::new(store.clone()),
+        blocked.clone(),
+        config.database.encryption != Encryption::Off,
+    )?);
     let ports = Ports {
         sessions: Arc::new(store.clone()),
         session_states: Arc::new(store.clone()),

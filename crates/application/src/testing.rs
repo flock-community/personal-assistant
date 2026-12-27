@@ -2050,6 +2050,11 @@ impl ApprovalStore for InMemoryStore {
         Ok(())
     }
 
+    fn end_connector_approvals(&self, connector: &str) -> Result<(), StoreError> {
+        self.with(|s| s.standing.retain(|a| a.connector != connector));
+        Ok(())
+    }
+
     fn mark_resumed(&self, id: ApprovalId) -> Result<(), StoreError> {
         self.with(|s| {
             s.approvals.iter_mut().filter(|a| a.id == id).for_each(|a| {

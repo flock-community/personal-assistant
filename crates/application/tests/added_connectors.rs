@@ -169,3 +169,17 @@ async fn without_the_embedding_model_a_turn_offers_the_first_eight() {
     assert_eq!(offered(&app).len(), 8);
     assert_eq!(offered(&app)[0], "mcp-home_tool-00");
 }
+
+#[tokio::test]
+async fn long_tool_definitions_are_offered_only_while_they_fit() {
+    let mut tools: Vec<ConnectorTool> =
+        ["a", "b", "c"].map(|name| tool(name, "Something.", ToolKind::Lookup)).to_vec();
+    for tool in &mut tools {
+        tool.parameters_schema = format!(r#"{{"description":"{}"}}"#, "x".repeat(2_300));
+    }
+    let app = app_with(&Arc::new(StubConnector::with_tools("mcp-home", tools)));
+
+    first_turn(&app).await;
+
+    assert_eq!(offered(&app), ["mcp-home_a", "mcp-home_b"]);
+}
