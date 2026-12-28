@@ -17,6 +17,9 @@ pub const MAX_ADDED_CHARS: usize = 5_000;
 /// How many of the user's last Messages say what the turn is about: "yes, do that" alone names no tool.
 const MESSAGES_READ: usize = 3;
 
+/// How many characters of each of them are read, so the query fits the window of the embedding model.
+const MESSAGE_CHARS: usize = 1_000;
+
 /// How many tool texts go to the embedding model at once, so one request stays short.
 const BATCH: usize = 16;
 
@@ -61,12 +64,12 @@ impl ToolChoice {
     }
 
     async fn distances(&self, tools: &[ModelTool], messages: &[Message]) -> Result<Vec<f32>, ModelError> {
-        let mut said: Vec<&str> = messages
+        let mut said: Vec<String> = messages
             .iter()
             .rev()
             .filter_map(Message::as_user)
             .take(MESSAGES_READ)
-            .map(|message| message.text.as_str())
+            .map(|message| message.text.chars().take(MESSAGE_CHARS).collect())
             .collect();
         said.reverse();
         let query = self.model.embed_query(&said.join("\n")).await?;

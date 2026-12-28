@@ -161,6 +161,19 @@ async fn of_many_added_tools_a_turn_offers_the_eight_closest_to_the_last_message
 }
 
 #[tokio::test]
+async fn a_long_message_still_ranks_the_tools_by_how_it_starts() {
+    let app = app_with(&many());
+    app.fakes.model.embed_with(|text| {
+        let fits = text.chars().count() <= 1_000;
+        if fits && text.contains("lights") { vec![1.0, 0.0] } else { vec![0.0, 1.0] }
+    });
+
+    app.send(None, &format!("are the lights on? {}", "é".repeat(5_000))).await;
+
+    assert_eq!(offered(&app).last().unwrap(), "mcp-home_lights");
+}
+
+#[tokio::test]
 async fn without_the_embedding_model_a_turn_offers_the_first_eight() {
     let app = app_with(&many());
 

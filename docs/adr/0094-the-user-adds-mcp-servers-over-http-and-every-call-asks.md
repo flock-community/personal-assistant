@@ -32,8 +32,8 @@ the tools of the server to the model through the outbound port (ADR 0020), and e
   again, also a Lookup under a Session Approval. Any change to a server, its tools or their kinds ends its Session
   Approvals.
 - **Choice of tools.** A turn offers at most 8 tools of added servers, with definitions of at most 5,000 characters
-  together. When more are on, it offers the ones whose name and
-  description are closest to the last 3 Messages of the user, by the embedding model.
+  together. When more are on, it offers the ones whose name and description
+  are closest to the first 1,000 characters of each of the last 3 Messages of the user, by the embedding model.
 
 ## Why
 
