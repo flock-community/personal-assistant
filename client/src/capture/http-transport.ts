@@ -207,13 +207,11 @@ async function transcribeSpeech(wav: Blob): Promise<string> {
   return (await ok(() => api.postTranscription({ contentType: "audio/wav", body }))).text;
 }
 
-const BACKEND_UNAVAILABLE = new Set<unknown>(["model-unavailable", "transcription-off", "transcription-unavailable"]);
-
-function problemCode(body: Uint8Array | undefined): unknown {
+function isProblem(body: Uint8Array | undefined): boolean {
   try {
-    return serialization.deserializeBody<Problem>(body!, "Problem").code;
+    return typeof serialization.deserializeBody<Problem>(body!, "Problem").code === "string";
   } catch {
-    return undefined;
+    return false;
   }
 }
 
@@ -227,15 +225,11 @@ async function transport(request: Wirespec.RawRequest): Promise<Wirespec.RawResp
     // None of them tell us anything the backend said, so all of them are Unreachable.
     throw new Unreachable();
   }
-  // A 5xx says the request failed, not what the backend thinks of it: a
-  // proxy in front of a sleeping laptop answers 502. The contract declares
-  // no other 5xx, so the generated client would throw a plain Error on one.
+  // A 5xx without a Problem says the request failed, not what the backend
+  // thinks of it: a proxy in front of a sleeping laptop answers 502.
   const { statusCode, body } = response;
-  if (statusCode === 500 && body) throw new ServerFailed();
-  if (statusCode >= 500 && statusCode !== 503) throw new Unreachable();
-  // The 503s the backend itself answers, with a Problem the user reads. Any other 503 is still Unreachable.
-  if (statusCode === 503 && !BACKEND_UNAVAILABLE.has(problemCode(body))) throw new Unreachable();
-  return response;
+  if (statusCode < 500 || isProblem(body)) return response;
+  throw statusCode === 500 && body ? new ServerFailed() : new Unreachable();
 }
 
 const api = wirespecClient(serialization, { transport });
@@ -267,25 +261,21 @@ async function ok<R extends { status: number; body: unknown }>(
 export function httpTransport(): Transport {
   return {
     async postMessages(batch: Batch): Promise<Receipt> {
-      const response = await api.postMessages({
-        body: {
-          sessionId: batch.sessionId,
-          clientGroupRef: batch.clientGroupRef,
-          messages: batch.messages.map(toUserMessage),
-        },
-      });
-      if (response.status === 200) {
-        return response.body;
-      }
-      throw new BackendRejected(response.body.code, response.body.description);
+      return ok(() =>
+        api.postMessages({
+          body: {
+            sessionId: batch.sessionId,
+            clientGroupRef: batch.clientGroupRef,
+            messages: batch.messages.map(toUserMessage),
+          },
+        }),
+      );
     },
 
     uploadAttachment: upload,
 
     async openSession(onboarding: boolean): Promise<SessionView> {
-      const response = await api.openSession({ body: { onboarding } });
-      if (response.status === 200) return toSessionView(response.body);
-      throw new BackendRejected(response.body.code, response.body.description);
+      return toSessionView(await ok(() => api.openSession({ body: { onboarding } })));
     },
 
     async listSessions(): Promise<SessionSummary[]> {
@@ -293,15 +283,11 @@ export function httpTransport(): Transport {
     },
 
     async getSession(id: SessionId): Promise<SessionView> {
-      const response = await api.getSession({ id });
-      if (response.status === 200) return toSessionView(response.body);
-      throw new BackendRejected(response.body.code, response.body.description);
+      return toSessionView(await ok(() => api.getSession({ id })));
     },
 
     async closeSession(id: SessionId): Promise<SessionView> {
-      const response = await api.closeSession({ id });
-      if (response.status === 200) return toSessionView(response.body);
-      throw new BackendRejected(response.body.code, response.body.description);
+      return toSessionView(await ok(() => api.closeSession({ id })));
     },
 
     async getNotebook(): Promise<NotebookReading> {

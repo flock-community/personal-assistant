@@ -59,6 +59,25 @@ describe("httpTransport", () => {
     await expect(httpTransport().postMessages(batch)).rejects.toBeInstanceOf(Unreachable);
   });
 
+  it("passes on every 5xx the backend answers with a Problem", async () => {
+    const answers = (status: number, code: string) =>
+      vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(JSON.stringify({ code }), { status })));
+
+    answers(500, "mail-run-undo-failed");
+    await expect(httpTransport().undoMailRunRow("m1")).rejects.toMatchObject({ code: "mail-run-undo-failed" });
+    answers(503, "models-unavailable");
+    await expect(httpTransport().switchModel("qwen")).rejects.toMatchObject({ code: "models-unavailable" });
+  });
+
+  it("throws BackendRejected on an answer the contract does not declare for the Session calls", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("Payload Too Large", { status: 413 })));
+
+    const transport = httpTransport();
+    for (const call of [transport.postMessages(batch), transport.openSession(false), transport.getSession("s1"), transport.closeSession("s1")]) {
+      await expect(call).rejects.toMatchObject({ code: "unexpected-response" });
+    }
+  });
+
   it("throws BackendRejected, not Unreachable, on a 400 from a backend that answered", async () => {
     vi.stubGlobal(
       "fetch",

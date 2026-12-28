@@ -2,13 +2,15 @@ import { BackendRejected, Unreachable, type DownloadableModel, type Downloadable
 import { size } from "./transcription";
 
 /**
- * What the model switcher says when listing or switching failed (ADR 0024). The transport reads a 5xx as
- * Unreachable, so a model server that did not answer and a backend that did not are one case here.
+ * What the model switcher says when listing or switching failed (ADR 0024). A 503 without a Problem is Unreachable and
+ * can come from either server; models-unavailable is the backend saying that the model server did not answer.
  */
 export function modelProblem(error: unknown): string {
   if (error instanceof Unreachable) return "No answer from the backend or the model server.";
   if (error instanceof BackendRejected) {
     switch (error.code) {
+      case "models-unavailable":
+        return "The model server did not answer.";
       case "model-not-served":
         return "The model server does not serve that model.";
       case "model-fixed":
