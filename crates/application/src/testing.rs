@@ -37,7 +37,7 @@ use pa_domain::vault::{
 
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
-    AddressAdd, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
+    AccountField, AddressAdd, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
     CONNECTOR_REFUSED, Calendar, CalendarStore, Clock, Connector, ConnectorError, DisclosureStore,
     DocumentReader, ErasedData, EventChanges, EventFields, EventWindow, ExtensionDescription, ExtensionError,
     ExtensionStore, FactStore, HarnessStore, LinkedItem, LinkedProject, ListedEvent, ListedSession,
@@ -1620,9 +1620,15 @@ pub struct FakeTaskExtension {
     deleted: Mutex<Vec<(String, String)>>,
     hold: Mutex<Option<PageHold>>,
     during_complete: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    account: Mutex<&'static [AccountField]>,
 }
 
 impl FakeTaskExtension {
+    /// Asks for these beside the token.
+    pub fn needs_account(&self, account: &'static [AccountField]) {
+        *self.account.lock().unwrap() = account;
+    }
+
     /// The answer to the next read. A read with no script fails.
     pub fn read(&self, changes: TaskChanges) {
         self.reads.lock().unwrap().push_back(Ok(changes));
@@ -1707,6 +1713,10 @@ impl FakeTaskExtension {
 
 #[async_trait]
 impl TaskExtension for FakeTaskExtension {
+    fn account(&self) -> &'static [AccountField] {
+        *self.account.lock().unwrap()
+    }
+
     async fn changes(&self, since: Option<&str>) -> Result<TaskChanges, ExtensionError> {
         self.asked_since.lock().unwrap().push(since.map(str::to_string));
         let hold = self.hold.lock().unwrap().take();
@@ -4199,6 +4209,58 @@ impl crate::port::outbound::Transcriber for ScriptedTranscriber {
     }
 }
 
+/// Two models to download, "small" and "large"; "large" is on disk. A download stays at a quarter.
+#[derive(Default)]
+pub struct FakeModelDownloads {
+    running: Mutex<Option<String>>,
+    logging_in: Mutex<bool>,
+}
+
+#[async_trait]
+impl crate::port::outbound::ModelDownloads for FakeModelDownloads {
+    fn list(&self) -> crate::port::outbound::DownloadableModels {
+        use crate::port::outbound::{CatalogModel, DownloadableModels, HubLogin, ModelDownload, ModelOnDisk};
+        let model = |name: &str| CatalogModel {
+            name: name.into(),
+            repo: format!("org/{name}"),
+            size: "4 GB".into(),
+            files: Vec::new(),
+            note: "The default.".into(),
+            fits: "Mac with 16 GB".into(),
+        };
+        DownloadableModels {
+            models: vec![(model("small"), ModelOnDisk::Absent), (model("large"), ModelOnDisk::Ready)],
+            download: self.running.lock().unwrap().clone().map_or(ModelDownload::Idle, |model| {
+                ModelDownload::Running { model, done: 1_000_000_000, total: 4_000_000_000 }
+            }),
+            login: match *self.logging_in.lock().unwrap() {
+                true => {
+                    HubLogin::Waiting { url: "https://hf.co/oauth/device".into(), code: "ABCD-1234".into() }
+                }
+                false => HubLogin::LoggedOut { problem: None },
+            },
+        }
+    }
+
+    fn start(&self, model: &str) -> Result<(), crate::port::outbound::DownloadRefusal> {
+        use crate::port::outbound::DownloadRefusal;
+        let mut running = self.running.lock().unwrap();
+        match model {
+            "small" if running.is_some() => Err(DownloadRefusal::Running),
+            "small" => {
+                *running = Some(model.into());
+                Ok(())
+            }
+            "large" => Err(DownloadRefusal::OnDisk),
+            _ => Err(DownloadRefusal::NotInCatalog),
+        }
+    }
+
+    async fn log_in(&self) {
+        *self.logging_in.lock().unwrap() = true;
+    }
+}
+
 /// A Whisper server that starts and stops in memory (ADR 0068), and records the installs and removals asked of it.
 pub struct FakeSpeechServer {
     installed: Mutex<Vec<String>>,
@@ -4335,6 +4397,7 @@ pub struct Fakes {
     pub transcriber: Option<Arc<ScriptedTranscriber>>,
     /// The Whisper server (ADR 0068): by default one another program runs, so a voice note is transcribed at once.
     pub speech: Arc<FakeSpeechServer>,
+    pub model_downloads: Arc<FakeModelDownloads>,
     pub gmail: Option<Arc<FakeGmail>>,
     pub vault: Arc<InMemoryVault>,
     pub task_extension: Option<Arc<FakeTaskExtension>>,
@@ -4353,6 +4416,7 @@ impl Fakes {
             folder: None,
             transcriber: None,
             speech: Arc::new(FakeSpeechServer::elsewhere()),
+            model_downloads: Arc::new(FakeModelDownloads::default()),
             gmail: None,
             vault: Arc::new(InMemoryVault::default()),
             task_extension: None,
@@ -4451,6 +4515,7 @@ impl Fakes {
                 None => Arc::new(crate::port::outbound::NoTranscriber),
             },
             speech: self.speech.clone(),
+            model_downloads: self.model_downloads.clone(),
             connectors: self
                 .connectors
                 .iter()
@@ -4468,7 +4533,12 @@ impl Fakes {
             // The second is listed only when asked for; the first always, as a token that is not set.
             .filter(|(id, _, client)| *id == "acme" || client.is_some())
             .map(|(id, name, client)| RegisteredExtension {
-                description: ExtensionDescription { id: id.into(), name: name.into(), no_credential: false },
+                description: ExtensionDescription {
+                    id: id.into(),
+                    name: name.into(),
+                    no_credential: false,
+                    shared: false,
+                },
                 client: client.as_ref().map(|e| e.clone() as Arc<dyn TaskExtension>),
             })
             .collect(),

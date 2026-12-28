@@ -1374,10 +1374,24 @@ pub struct ExtensionDescription {
     /// True when the Extension needs no credential: the connect flow stores the connected state without
     /// asking for a token, and the Features page shows no token field.
     pub no_credential: bool,
+    /// True when the items belong to a team, of which the user sees their own. A delete here is not carried out at the
+    /// Connector, and an item that is gone there is never created again: it can be someone else's now.
+    pub shared: bool,
 }
 
 /// The key under which an Extension's storage holds the token for its Connector (ADR 0051). Part of the contract.
 pub const TOKEN_KEY: &str = "token";
+
+/// One value the user enters beside the token, kept in the Extension's storage under `key`, such as the address of a
+/// site. Unlike the token it is shown to the user again.
+#[derive(Clone, Copy, Debug)]
+pub struct AccountField {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub note: &'static str,
+    /// The value as it is stored, or why it is refused, in words for the user.
+    pub check: fn(&str) -> Result<String, String>,
+}
 
 /// The key-value rows of every Extension (ADR 0051). Every value is secret: nothing that reads one shows it, and no
 /// error names one. Reached through an `ExtensionStorage`, which names the Extension.
@@ -1432,6 +1446,12 @@ pub struct RegisteredExtension {
 /// The contract for Tasks (ADR 0046, ADR 0050), read part. A fixed Lookup: nothing from a Session is sent.
 #[async_trait]
 pub trait TaskExtension: Send + Sync {
+    /// What says which account the token is for, when the token alone does not. The core stores these with the token,
+    /// never while a Sync runs, so an Extension that reads both on each request reads one account.
+    fn account(&self) -> &'static [AccountField] {
+        &[]
+    }
+
     /// The changes since `since`, or every open task for None. The answer says which of the two it is: a point the
     /// Connector no longer accepts is answered with everything.
     async fn changes(&self, since: Option<&str>) -> Result<TaskChanges, ExtensionError>;
@@ -1810,6 +1830,113 @@ impl SpeechServer for NoSpeechServer {
     async fn remove(&self, _: &'static SpeechModel) -> Result<(), StoreError> {
         Ok(())
     }
+}
+
+/// A chat model the user can download (ADR 0092), as the Makefile's catalog names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogModel {
+    /// The name of its folder, and what the model server calls it.
+    pub name: String,
+    /// Its repository on Hugging Face.
+    pub repo: String,
+    /// Its size for the user, such as "16.9 GB".
+    pub size: String,
+    /// The files to fetch from the repository; empty for all of them.
+    pub files: Vec<String>,
+    /// Why it is in the catalog, in a sentence for the user.
+    pub note: String,
+    /// The machine it runs well on, for the user.
+    pub fits: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelOnDisk {
+    Absent,
+    /// A download from here stopped part way. The next one goes on from there.
+    Partial,
+    /// Its folder exists without the mark of a finished download: put there by hand, or by a `make` that did not
+    /// finish. A download from here leaves it alone.
+    Unmanaged,
+    Ready,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelDownload {
+    Idle,
+    /// `total` is 0 until the size of the files is known.
+    Running {
+        model: String,
+        done: u64,
+        total: u64,
+    },
+    /// The words are for the user.
+    Failed {
+        model: String,
+        problem: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadableModels {
+    pub models: Vec<(CatalogModel, ModelOnDisk)>,
+    pub download: ModelDownload,
+    pub login: HubLogin,
+}
+
+/// The user's login at Hugging Face, which makes the downloads faster (ADR 0092).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HubLogin {
+    LoggedOut {
+        /// Why the last login did not work, for the user.
+        problem: Option<String>,
+    },
+    /// The user opens `url` in a browser and enters `code` there.
+    Waiting {
+        url: String,
+        code: String,
+    },
+    LoggedIn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadRefusal {
+    NotInCatalog,
+    /// One download runs at a time.
+    Running,
+    /// It is on disk, or its folder is not one this can touch.
+    OnDisk,
+}
+
+/// Fetches the chat models of a fixed catalog into the folder the model server reads (ADR 0092).
+#[async_trait]
+pub trait ModelDownloads: Send + Sync {
+    fn list(&self) -> DownloadableModels;
+
+    /// Starts the download in the background.
+    fn start(&self, model: &str) -> Result<(), DownloadRefusal>;
+
+    /// Starts a login and returns once `list` says how it goes on. A login that waits already is replaced.
+    async fn log_in(&self);
+}
+
+/// The backend was started without a catalog.
+pub struct NoModelDownloads;
+
+#[async_trait]
+impl ModelDownloads for NoModelDownloads {
+    fn list(&self) -> DownloadableModels {
+        DownloadableModels {
+            models: Vec::new(),
+            download: ModelDownload::Idle,
+            login: HubLogin::LoggedOut { problem: None },
+        }
+    }
+
+    fn start(&self, _: &str) -> Result<(), DownloadRefusal> {
+        Err(DownloadRefusal::NotInCatalog)
+    }
+
+    async fn log_in(&self) {}
 }
 
 /// The folder the Notebook is kept in, such as an Obsidian vault (ADR 0025). Paths are relative to it. A file is

@@ -213,6 +213,10 @@ url = "https://api.todoist.com"
 # Connect it in the client's Features page, and choose there which projects are kept as Linked Tasks. macOS only.
 # [connectors.things]  (no settings)
 
+# The Jira Extension (ADR 0093), one of the task Extensions the backend ships. It keeps the open issues assigned to you
+# as Linked Tasks. Set it up on the client's Features page, with the address of your Jira Cloud site, the email of your
+# Atlassian account and an API token. The assistant keeps the three in its database. It has no settings here.
+
 # Your Vault (ADR 0037): your own folder of notes, such as an Obsidian vault, off while path is empty. The assistant
 # reads it (no Approval: the notes stay on this machine) and sees the notes you changed last on every turn. It writes
 # only new notes, only in writable_folder inside the Vault, and asks for an Approval for each. A Vault you choose on the

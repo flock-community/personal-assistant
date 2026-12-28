@@ -28,6 +28,7 @@ interface SectionActions {
 }
 
 export function noTokenText(view: SyncView): string {
+  if (view.needsAccount) return `${view.name} is not set up. Set it up on the Features page.`;
   return `${view.name} needs a token. The token is stored in the assistant's database and is not shown again.`;
 }
 
@@ -257,7 +258,7 @@ export function ExtensionSection({ onLoad, onConnect, onDisconnect, onSave, onRu
     <section aria-label={name} className="settings-section">
       <h3 className="hud-label m-0 mb-2 text-accent">{name}</h3>
       {where === "no-token" && <p className="m-0 mb-2 text-sm text-muted">{noTokenText(view)}</p>}
-      {(where === "no-token" || (where === "connected" && !view.tokenSet)) && tokenForm}
+      {!view.needsAccount && (where === "no-token" || (where === "connected" && !view.tokenSet)) && tokenForm}
       {where === "offer" && (
         <>
           <p className="m-0 mb-2 text-sm text-muted">

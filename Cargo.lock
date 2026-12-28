@@ -2328,6 +2328,7 @@ dependencies = [
  "rrule",
  "rusqlite",
  "rust-stemmers",
+ "rustix",
  "security-framework",
  "serde",
  "serde_json",
@@ -2354,6 +2355,7 @@ dependencies = [
  "pa-adapters",
  "pa-application",
  "pa-domain",
+ "pa-extension-jira",
  "pa-extension-things",
  "pa-extension-todoist",
  "pa-web",
@@ -2450,6 +2452,22 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "pa-extension-jira"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "pa-adapters",
+ "pa-application",
+ "pa-domain",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "wiremock",
 ]
 
 [[package]]

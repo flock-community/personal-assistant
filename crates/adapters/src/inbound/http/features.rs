@@ -200,12 +200,17 @@ fn field(field: &Field) -> wire::feature_field::FeatureField {
                 SecretSource::Environment => "ENVIRONMENT".to_string(),
             }),
         ),
+        FieldKind::Password => (FeatureFieldKind::PASSWORD, None, None, None, None),
         FieldKind::Fixed => (FeatureFieldKind::FIXED, None, None, None, None),
         FieldKind::Prose => (FeatureFieldKind::PROSE, None, None, None, None),
         FieldKind::Link => (FeatureFieldKind::LINK, None, None, None, None),
     };
     // A secret's value never leaves the backend, whatever a Feature put in its field.
-    let value = if matches!(field.kind, FieldKind::Secret(_)) { None } else { field.value.clone() };
+    let value = if matches!(field.kind, FieldKind::Secret(_) | FieldKind::Password) {
+        None
+    } else {
+        field.value.clone()
+    };
     wire::feature_field::FeatureField {
         key: field.key.clone(),
         label: field.label.clone(),

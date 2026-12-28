@@ -1,4 +1,5 @@
-import { BackendRejected, Unreachable } from "../capture/port";
+import { BackendRejected, Unreachable, type DownloadableModel, type DownloadableModels, type ModelList } from "../capture/port";
+import { size } from "./transcription";
 
 /**
  * What the model switcher says when listing or switching failed (ADR 0024). The transport reads a 5xx as
@@ -12,9 +13,38 @@ export function modelProblem(error: unknown): string {
         return "The model server does not serve that model.";
       case "model-fixed":
         return "The model server serves only the model it started with. Pick another with make forget-model and make serve.";
+      case "download-running":
+        return "Another model is being downloaded. Wait until it is done.";
+      case "model-on-disk":
+        return "That model is already on disk.";
       default:
         return `The backend rejected the request: ${error.message}`;
     }
   }
   throw error;
+}
+
+export function downloading(list?: DownloadableModels): boolean {
+  return list?.download !== undefined && list.download.problem === undefined;
+}
+
+/** What the row of a model says under its name (ADR 0092). */
+export function downloadLine(model: DownloadableModel, list: DownloadableModels, served?: ModelList): string {
+  const { download } = list;
+  if (download?.model === model.name && download.problem === undefined) {
+    if (download.totalBytes === 0) return "Starting…";
+    const percent = Math.floor((download.doneBytes / download.totalBytes) * 100);
+    return `Downloading: ${percent}% of ${size(download.totalBytes)}`;
+  }
+  if (served?.available.includes(model.name)) return "On disk";
+  switch (model.onDisk) {
+    case "READY":
+      return "On disk. Restart the model server to use it.";
+    case "UNMANAGED":
+      return `Not finished. Run make fetch MODEL=${model.name}.`;
+    case "PARTIAL":
+      return `${model.size}, partly downloaded`;
+    case "ABSENT":
+      return model.size;
+  }
 }

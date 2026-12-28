@@ -3,10 +3,10 @@ mod support;
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, Utc};
-use pa_application::port::inbound::{SyncChange, TaskSync, Tasks};
+use pa_application::port::inbound::{SyncChange, SyncStatus, TaskSync, Tasks};
 use pa_application::port::outbound::{
-    Clock, DisclosureStore, ExtensionDescription, ExtensionError, ExtensionStore, RegisteredExtension,
-    SyncStore, TOKEN_KEY, TaskStore,
+    AccountField, Clock, DisclosureStore, ExtensionDescription, ExtensionError, ExtensionStore,
+    RegisteredExtension, SyncStore, TOKEN_KEY, TaskStore,
 };
 use pa_application::service::{Ports, Services};
 use pa_application::testing::{FakeTaskExtension, Fakes};
@@ -47,9 +47,21 @@ impl Sync {
         Self::on(fakes)
     }
 
+    /// Connected to a Connector whose items belong to a team.
+    fn shared() -> Self {
+        let sync = Self::with(Fakes::new().with_task_extension(), true);
+        sync.connected_keeping_all();
+        sync
+    }
+
     fn on(fakes: Fakes) -> Self {
+        Self::with(fakes, false)
+    }
+
+    fn with(fakes: Fakes, shared: bool) -> Self {
         let clock = Arc::new(TestClock(Mutex::new("2026-11-19T08:00:00Z".parse().unwrap())));
-        let ports = Ports { clock: clock.clone(), ..fakes.ports() };
+        let mut ports = Ports { clock: clock.clone(), ..fakes.ports() };
+        ports.task_extensions[0].description.shared = shared;
         let tokens: Arc<dyn TokenCounter> = Arc::new(estimate);
         let services = Arc::new(Services::new(ports, support::settings(), tokens).unwrap());
         let fake = fakes.task_extension.clone();
@@ -997,6 +1009,144 @@ async fn a_token_for_an_extension_the_build_does_not_have_is_not_taken_but_can_b
     assert_eq!(sync.fakes.store.get("gone", TOKEN_KEY).unwrap(), None);
 }
 
+const SITE: [AccountField; 1] = [AccountField {
+    key: "site",
+    label: "Site",
+    note: "",
+    check: |entered| match entered.trim() {
+        "" => Err("Enter the site.".into()),
+        site => Ok(site.to_lowercase()),
+    },
+}];
+
+/// Not connected, for an Extension that needs a site beside the token.
+fn needing_a_site(token: Option<&str>) -> Sync {
+    let sync = Sync::not_connected();
+    sync.fake.needs_account(&SITE);
+    if token.is_none() {
+        sync.fakes.store.remove("acme", TOKEN_KEY).unwrap();
+    }
+    sync
+}
+
+fn at(site: &str) -> Vec<(String, String)> {
+    vec![("site".into(), site.into())]
+}
+
+fn stored(sync: &Sync) -> (Option<String>, Option<String>) {
+    let get = |key| sync.fakes.store.get("acme", key).unwrap();
+    (get("site"), get(TOKEN_KEY))
+}
+
+fn pair(site: &str, token: &str) -> (Option<String>, Option<String>) {
+    (Some(site.into()), Some(token.into()))
+}
+
+#[tokio::test]
+async fn an_account_is_stored_whole_or_not_at_all_and_only_then_can_the_extension_connect() {
+    let sync = needing_a_site(None);
+    let service = &sync.services.sync;
+    let refused = |key, reason: &str| SyncChange::InvalidAccount { key, reason: reason.into() };
+
+    let no_token = refused(TOKEN_KEY, "Enter the token of this account too.");
+    assert_eq!(service.set_account("acme", &at("one"), None).await.unwrap(), no_token);
+    let no_site = refused("site", "Enter the site.");
+    assert_eq!(service.set_account("acme", &[], Some("t1")).await.unwrap(), no_site);
+    assert_eq!(service.set_account("acme", &at(" "), Some("t1")).await.unwrap(), no_site);
+    assert_eq!(service.set_token("acme", "t1").await.unwrap(), no_site);
+    let blank = refused(TOKEN_KEY, "The token is blank.");
+    assert_eq!(service.set_account("acme", &at("one"), Some(" ")).await.unwrap(), blank);
+    assert_eq!(stored(&sync), (None, None));
+    assert_eq!(service.connect("acme").await.unwrap(), SyncChange::NoToken);
+
+    let SyncChange::Saved(view) = service.set_account("acme", &at(" ONE "), Some(" t1\n")).await.unwrap()
+    else {
+        panic!("not saved")
+    };
+
+    assert!(view.token_set);
+    assert_eq!(view.account[0].value.as_deref(), Some("one"));
+    assert_eq!(stored(&sync), pair("one", "t1"));
+    assert!(matches!(service.connect("acme").await.unwrap(), SyncChange::Saved(_)));
+}
+
+#[tokio::test]
+async fn a_token_stored_without_its_account_is_not_used() {
+    let sync = needing_a_site(Some("acme-token"));
+    sync.connected_keeping_all();
+
+    sync.services.sync.get("acme").unwrap().run().await;
+
+    assert!(sync.fake.asked_since().is_empty());
+    assert!(!sync.services.sync.get("acme").unwrap().view().await.unwrap().token_set);
+}
+
+#[tokio::test]
+async fn another_account_needs_its_token_and_is_refused_while_connected_or_while_linked_tasks_are_here() {
+    let sync = needing_a_site(None);
+    let service = &sync.services.sync;
+    service.set_account("acme", &at("one"), Some("t1")).await.unwrap();
+    service.connect("acme").await.unwrap();
+    assert_eq!(service.set_account("acme", &at("two"), Some("t2")).await.unwrap(), SyncChange::Connected);
+    assert_eq!(service.set_account("acme", &at("one"), Some("t2")).await.unwrap(), SyncChange::Connected);
+    sync.connected_keeping_all();
+    first_read(&sync);
+    service.get("acme").unwrap().run().await;
+    assert_eq!(sync.titles(), ["Buy milk", "Buy bread"]);
+    service.disconnect("acme").await.unwrap();
+
+    let no_token = service.set_account("acme", &at("two"), None).await.unwrap();
+    assert!(matches!(no_token, SyncChange::InvalidAccount { key: TOKEN_KEY, .. }));
+    assert_eq!(service.set_account("acme", &at("two"), Some("t2")).await.unwrap(), SyncChange::AccountInUse);
+    assert_eq!(stored(&sync), pair("one", "t1"));
+    // The same account takes a new token, and Forget setup keeps what the Linked Tasks belong to.
+    assert!(matches!(
+        service.set_account("acme", &at("one"), Some("t3")).await.unwrap(),
+        SyncChange::Saved(_)
+    ));
+    service.remove_token("acme").await.unwrap();
+    assert_eq!(stored(&sync), (Some("one".into()), None));
+
+    service.remove_local("acme").await.unwrap();
+    let SyncChange::Saved(view) = service.set_account("acme", &at("two"), Some("t2")).await.unwrap() else {
+        panic!("not saved")
+    };
+
+    assert_eq!(stored(&sync), pair("two", "t2"));
+    assert_eq!((view.settings.kept, view.projects.len()), (Kept::Some(Vec::new()), 0));
+    assert_eq!(view.status, SyncStatus::default());
+    assert_eq!(sync.fakes.store.sync_point("acme").unwrap(), None);
+    service.remove_token("acme").await.unwrap();
+    assert_eq!(stored(&sync), (None, None));
+}
+
+#[tokio::test]
+async fn another_account_waits_for_the_sync_under_way_so_no_request_mixes_two_accounts() {
+    let sync = needing_a_site(None);
+    let service = &sync.services.sync;
+    service.set_account("acme", &at("one"), Some("t1")).await.unwrap();
+    service.connect("acme").await.unwrap();
+    first_read(&sync);
+    let hold = sync.fake.hold_next_read();
+    let running = tokio::spawn({
+        let acme = service.get("acme").unwrap().clone();
+        async move { acme.run().await }
+    });
+    hold.started.notified().await;
+    service.disconnect("acme").await.unwrap();
+
+    let values = at("two");
+    let mut change = Box::pin(service.set_account("acme", &values, Some("t2")));
+    let early = tokio::time::timeout(std::time::Duration::from_millis(50), &mut change).await;
+    assert!(early.is_err());
+    assert_eq!(stored(&sync), pair("one", "t1"));
+
+    hold.released.notify_one();
+    running.await.unwrap();
+    assert!(matches!(change.await.unwrap(), SyncChange::Saved(_)));
+    assert_eq!(stored(&sync), pair("two", "t2"));
+}
+
 struct BrokenStorage;
 
 impl ExtensionStore for BrokenStorage {
@@ -1381,7 +1531,10 @@ async fn saving_and_running_now_answer_while_a_read_is_under_way_and_the_read_ma
 
 /// Connected as the page leaves it, with the Linked Tasks "Buy milk" (with the linked Subtask "Oat") and "Buy bread".
 async fn with_milk_and_bread() -> Sync {
-    let sync = Sync::new();
+    milk_and_bread_on(Sync::new()).await
+}
+
+async fn milk_and_bread_on(sync: Sync) -> Sync {
     sync.fake.read(everything(
         vec![project("p1", "Shopping")],
         vec![task("t1", "p1", "Buy milk"), under("s1", "t1", "Oat"), task("t2", "p1", "Buy bread")],
@@ -4436,6 +4589,7 @@ async fn a_no_credential_extension_can_connect_without_a_stored_token() {
                 id: "local-app".into(),
                 name: "Local App".into(),
                 no_credential: true,
+                shared: false,
             },
             client: Some(Arc::new(FakeTaskExtension::default())),
         }],
@@ -4474,6 +4628,7 @@ async fn a_no_credential_extension_is_ready_without_a_token() {
                 id: "local-app".into(),
                 name: "Local App".into(),
                 no_credential: true,
+                shared: false,
             },
             client: Some(fake_ext.clone() as Arc<_>),
         }],
@@ -4492,4 +4647,53 @@ async fn a_no_credential_extension_is_ready_without_a_token() {
     services.sync.get("local-app").unwrap().run().await;
 
     assert!(!fake_ext.asked_since().is_empty(), "sync ran without a token");
+}
+
+// ---- A shared Connector (ADR 0093): a task that is gone there can be someone else's now.
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_changed_task_that_is_gone_at_a_shared_connector_stays_here_unlinked_and_is_never_created_again() {
+    for gone_in_the_read in [true, false] {
+        let sync = milk_and_bread_on(Sync::shared()).await;
+        sync.edit("Buy milk", "Buy oat milk", "", None).await;
+        sync.add_subtask(sync.id_of("Buy bread"), "Rye").await;
+        if gone_in_the_read {
+            let gone = ["t1", "s1", "t2"].map(|id| (id.to_string(), Removal::Deleted));
+            sync.fake.read(removing("token-2", gone.to_vec()));
+        } else {
+            sync.fake.read(removing("token-2", vec![("t2".into(), Removal::Deleted)]));
+            sync.fake.change_with(Ok(None));
+        }
+
+        sync.services.sync.get("acme").unwrap().run().await;
+
+        assert!(sync.fake.created().is_empty(), "{gone_in_the_read}");
+        assert_eq!(sync.titles(), ["Buy oat milk", "Buy bread"]);
+        assert_eq!(sync.linked_count("t1") + sync.linked_count("t2"), 0);
+        assert!(sync.subtask_titles().contains(&"Rye".to_string()));
+        assert!(sync.fakes.store.pending_changes().unwrap().is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_subtask_whose_task_went_to_someone_else_becomes_a_task_of_its_own_and_keeps_the_users_edit() {
+    let sync = milk_and_bread_on(Sync::shared()).await;
+    let oat = sync.fakes.store.all_subtasks().unwrap().remove(0);
+    sync.services.tasks.edit_subtask(oat.id, "Oat drink", "", None).await.unwrap();
+    sync.fake.answer_task("t1", Ok(None));
+    sync.fake.change_with(Ok(Some(under("s1", "t1", "Oat drink"))));
+    let mut ids = Vec::new();
+    for title in ["Oat", "Oat drink", "Oat drink"] {
+        let tasks = vec![under("s1", "t1", title), task("t2", "p1", "Buy bread")];
+        sync.fake.read(everything(vec![project("p1", "Shopping")], tasks, "token"));
+
+        sync.services.sync.get("acme").unwrap().run().await;
+
+        assert_eq!(sync.titles(), ["Buy bread", "Oat drink"]);
+        assert!(sync.subtask_titles().is_empty());
+        ids.push(sync.id_of("Oat drink"));
+    }
+    assert!(ids.iter().all(|id| *id == ids[0]));
+    assert_eq!(sync.fake.changed().len(), 1);
+    assert!(sync.fake.created().is_empty());
 }

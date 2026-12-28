@@ -91,6 +91,10 @@ impl GuardedClient {
     pub fn post(&self, address: impl AsRef<str>) -> Result<RequestBuilder, Blocked> {
         Ok(self.client.post(self.egress.check(address.as_ref())?))
     }
+
+    pub fn put(&self, address: impl AsRef<str>) -> Result<RequestBuilder, Blocked> {
+        Ok(self.client.put(self.egress.check(address.as_ref())?))
+    }
 }
 
 /// Records nothing, for the evaluation harness, which has no user to show a Blocked Call to. The request is still not

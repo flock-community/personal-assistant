@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
 use pa_adapters::outbound::model::{Engine, ModelServer};
+use pa_adapters::outbound::model_download::HubToken;
 use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
+use pa_application::port::outbound::CatalogModel;
 use pa_application::settings::{
     ApprovalSettings, AttachmentSettings, ContextParts, MailAssistSettings, MailInboxRunSettings,
     RecallSettings, RoundSettings, Settings, check_hours,
@@ -109,6 +111,8 @@ pub struct ConnectorsConfig {
     pub web_search: WebSearchConfig,
     /// The section of the Todoist Extension; another task Extension adds its own next to it.
     pub todoist: pa_extension_todoist::TodoistConfig,
+    /// Read by an earlier version and ignored now (ADR 0093), so a file that still has it starts the backend.
+    pub jira: toml::Table,
 }
 
 /// The web search Connector (ADR 0054), off by default: a SearXNG instance at `url`.
@@ -445,6 +449,13 @@ impl Config {
             Some(text) => Config::parse(&text)?,
             None => Config::default(),
         };
+        if !config.connectors.jira.is_empty()
+            || ["PA_JIRA_URL", "PA_JIRA_EMAIL"].iter().any(|name| environment.var(name).is_some())
+        {
+            tracing::warn!(
+                "[connectors.jira], PA_JIRA_URL and PA_JIRA_EMAIL are no longer read. Set up Jira on the Features page."
+            );
+        }
         config.apply(environment)?;
         Ok(config)
     }
@@ -516,8 +527,8 @@ impl Config {
     }
 
     /// In demo mode (ADR 0073), this configuration with every place that can hold the user's data moved into the demo
-    /// folder: the database (plain), the Notebook and the Vault. The calendar address and speech to text are switched
-    /// off. Set after the environment overrides, so no `PA_DB_PATH`, `NOTEBOOK_PATH` or `PA_VAULT_PATH` reaches past
+    /// folder: the database (plain), the Notebook and the Vault. The calendar address and speech to text are
+    /// switched off. Set after the environment overrides, so no `PA_DB_PATH`, `NOTEBOOK_PATH` or `PA_VAULT_PATH` reaches past
     /// it. Out of demo mode, the configuration as it is.
     pub fn with_demo(&self) -> Config {
         let mut config = self.clone();
@@ -693,6 +704,39 @@ impl Config {
         expand_home(&self.transcription.models_dir, environment)
     }
 
+    /// The folder of the chat models and the ones the user can download into it (ADR 0092), as the Makefile hands them
+    /// over in `PA_MODEL_DIR` and `PA_MODEL_CATALOG`. None when the backend was not started by it.
+    pub fn model_catalog(
+        environment: &dyn Environment,
+    ) -> anyhow::Result<Option<(PathBuf, Vec<CatalogModel>)>> {
+        let (Some(dir), Some(catalog)) =
+            (environment.var("PA_MODEL_DIR"), environment.var("PA_MODEL_CATALOG"))
+        else {
+            return Ok(None);
+        };
+        let models = catalog
+            .split(';')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| match entry.split('|').map(str::trim).collect::<Vec<_>>()[..] {
+                [name, repo, size, files, note, fits] if !name.is_empty() && !repo.is_empty() => {
+                    Ok(CatalogModel {
+                        name: name.into(),
+                        repo: repo.into(),
+                        size: size.into(),
+                        files: files.split_whitespace().map(Into::into).collect(),
+                        note: note.into(),
+                        fits: fits.into(),
+                    })
+                }
+                _ => bail!(
+                    "PA_MODEL_CATALOG has an entry that is not name|repository|size|files|note|fits: {entry}"
+                ),
+            })
+            .collect::<anyhow::Result<_>>()?;
+        Ok(expand_home(&dir, environment).map(|dir| (dir, models)))
+    }
+
     /// The configured Vault, or None when `vault.path` is blank.
     pub fn vault_choice(&self) -> Option<VaultChoice> {
         let choice = VaultChoice::new(&self.vault.path, Some(&self.vault.writable_folder));
@@ -819,6 +863,16 @@ impl Config {
         secrets.push(SecretStatus { name: "Database key".into(), source: source.into(), set: encrypted });
         secrets
     }
+}
+
+/// The user's login at Hugging Face (ADR 0092), from the places its `hf` program uses.
+pub fn hub_token(environment: &dyn Environment) -> HubToken {
+    let path = |name: &str| environment.var(name).and_then(|path| expand_home(&path, environment));
+    let file = path("HF_TOKEN_PATH")
+        .or_else(|| path("HF_HOME").map(|home| home.join("token")))
+        .or_else(|| path("XDG_CACHE_HOME").map(|cache| cache.join("huggingface/token")))
+        .or_else(|| expand_home("~/.cache/huggingface/token", environment));
+    HubToken { value: environment.var("HF_TOKEN"), file }
 }
 
 fn expand_home(path: &str, environment: &dyn Environment) -> Option<PathBuf> {

@@ -223,6 +223,16 @@ describe("the section of a task Extension", () => {
     expect(html).not.toContain("Remove token");
   });
 
+  it("sends the user to the Features page for one that needs an account, and has no token field", () => {
+    for (const connected of [false, true]) {
+      const html = renderToStaticMarkup(
+        <ExtensionSection {...actions} initial={{ ...acme, needsAccount: true, connected }} />,
+      );
+      expect(html).not.toContain('type="password"');
+      if (!connected) expect(html).toContain("Set it up on the Features page.");
+    }
+  });
+
   it("with a token offers Connect, and once connected shows the projects, the interval and the buttons", () => {
     const offered = renderToStaticMarkup(
       <ExtensionSection {...actions} initial={{ ...acme, tokenSet: true }} />,

@@ -24,8 +24,8 @@ use pa_domain::tasks::{ExtensionSettings, Fields, Kept, Project, RemoteProject, 
 
 use crate::harness::{Harness, InvalidSetting};
 use crate::port::outbound::{
-    ErasedData, ErasedVaultNotes, ExtensionDescription, InstallRefusal, MemoryShortfall, ModelError,
-    ModelSwitch, ServedModels, SpeechStatus, StoreError, TranscriptionError,
+    DownloadRefusal, DownloadableModels, ErasedData, ErasedVaultNotes, ExtensionDescription, InstallRefusal,
+    MemoryShortfall, ModelError, ModelSwitch, ServedModels, SpeechStatus, StoreError, TranscriptionError,
 };
 pub use crate::port::outbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
 use crate::transcription::TranscriptionSettings;
@@ -644,6 +644,14 @@ pub trait Models: Send + Sync {
 
     /// Whether the model server has memory for the model, and how much background work waits for it (ADR 0052).
     async fn health(&self) -> Result<ModelHealth, StoreError>;
+
+    /// The chat models the user can download, and the download that runs (ADR 0092).
+    fn downloadable(&self) -> DownloadableModels;
+
+    fn download(&self, name: &str) -> Result<DownloadableModels, DownloadRefusal>;
+
+    /// Starts a login at Hugging Face.
+    async fn log_in_to_hub(&self) -> DownloadableModels;
 }
 
 /// The Harness Settings as the client shows them (ADR 0036). `saved` is what the user saved over `defaults`, the
@@ -1416,13 +1424,24 @@ pub struct SyncStatus {
     pub running: bool,
 }
 
+/// A value the user enters beside the token (ADR 0093), and what is stored for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountValue {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub note: &'static str,
+    pub value: Option<String>,
+}
+
 /// A task Extension as the settings show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SyncView {
     pub extension: ExtensionDescription,
-    /// Whether a token is stored for the Extension (ADR 0051); the value is never in a view. False: the client then
-    /// offers no connect.
+    /// Whether a token is stored for the Extension (ADR 0051), and all of `account`; the token is never in a view.
+    /// False: the client then offers no connect.
     pub token_set: bool,
+    /// Empty for an Extension that needs no more than a token.
+    pub account: Vec<AccountValue>,
     pub settings: ExtensionSettings,
     pub status: SyncStatus,
     /// Every project at the Connector, kept or not, by name.
@@ -1439,6 +1458,13 @@ pub enum SyncChange {
     /// The Extension is connected: a stored token cannot be replaced or removed.
     Connected,
     Invalid,
+    /// The token or a value of the account is refused, or missing, in words.
+    InvalidAccount {
+        key: &'static str,
+        reason: String,
+    },
+    /// Linked Tasks of the account before are still here, and their ids mean something else at another one.
+    AccountInUse,
     /// A project that has a local Project is no longer kept, and the answer for its Tasks is missing. Nothing was
     /// saved.
     ChoiceNeeded,
@@ -1474,7 +1500,17 @@ pub trait TaskSync: Send + Sync {
     /// connected. The token is never read back out through this port.
     async fn set_token(&self, extension: &str, token: &str) -> Result<SyncChange, StoreError>;
 
-    /// Removes the Extension's token, also for one the build no longer registers. Connected while connected.
+    /// Stores values of the account and the token as one change, by key; one left out stays as it is. Another account
+    /// needs its token in the same call, so a stored token never goes to an account it was not given for. Waits for a
+    /// Sync under way. AccountInUse while Linked Tasks of the account before are here. Connected while connected.
+    async fn set_account(
+        &self,
+        extension: &str,
+        values: &[(String, String)],
+        token: Option<&str>,
+    ) -> Result<SyncChange, StoreError>;
+
+    /// Removes the Extension's token, and its account unless Linked Tasks still belong to it, also for one the build no longer registers. Connected while connected.
     async fn remove_token(&self, extension: &str) -> Result<SyncChange, StoreError>;
 
     /// Starts a Sync now, for the user's button and after a change to a Linked item of this Extension.

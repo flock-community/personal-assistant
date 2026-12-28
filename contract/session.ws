@@ -435,6 +435,74 @@ endpoint SwitchModel PUT ModelChoice /models/current -> {
   503 -> Problem
 }
 
+/* PARTIAL: a download stopped part way, and the next one goes on from there. UNMANAGED: its folder is there without the
+   mark of a finished download, put there by hand or by make; StartModelDownload leaves it alone. */
+enum ModelOnDisk {
+  ABSENT,
+  PARTIAL,
+  UNMANAGED,
+  READY
+}
+
+/* For the user: size, such as "16.9 GB"; note, why the model is in the catalog; fits, the machine it runs well on. */
+type DownloadableModel {
+  name: String,
+  size: String,
+  note: String,
+  fits: String,
+  onDisk: ModelOnDisk
+}
+
+/* totalBytes is 0 until the size of the files is known. problem is set when the download stopped, in words for the user. */
+type ModelDownload {
+  model: String,
+  doneBytes: Integer,
+  totalBytes: Integer,
+  problem: String?
+}
+
+/* models: the catalog of the Makefile, the default first, empty when the backend was started without it. download: the one that runs, or
+   the last one when it stopped; absent when none runs and the last one finished. */
+type DownloadableModels {
+  models: DownloadableModel[],
+  download: ModelDownload?,
+  login: HubLogin
+}
+
+enum HubLoginState {
+  LOGGED_OUT,
+  WAITING,
+  LOGGED_IN
+}
+
+/* The user's login at Hugging Face, which makes the downloads faster. WAITING: the user opens url, an https address at
+   Hugging Face, and enters code there. problem: why the last login did not work, in words for the user. */
+type HubLogin {
+  state: HubLoginState,
+  url: String?,
+  code: String?,
+  problem: String?
+}
+
+endpoint ListDownloadableModels GET /models/downloads -> {
+  200 -> DownloadableModels
+}
+
+/* Starts a login with the hf program of Hugging Face; the token stays where hf keeps it. Poll ListDownloadableModels while
+   it is WAITING. A login that waits already is replaced. */
+endpoint StartHubLogin POST /models/downloads/login -> {
+  202 -> DownloadableModels
+}
+
+/* Downloads a model of the catalog from Hugging Face in the background (ADR 0092). Poll ListDownloadableModels for its
+   progress. The model server serves it from its next start. 400 model-not-in-catalog. 409 download-running: one runs;
+   409 model-on-disk. */
+endpoint StartModelDownload POST ModelChoice /models/downloads -> {
+  202 -> DownloadableModels
+  400 -> Problem
+  409 -> Problem
+}
+
 /* Harness Settings (ADR 0036): the values of config.toml the user may change in the client, nested and named as there
    in camelCase. Every field of a body is optional: a PUT sets the fields it carries over what is saved. */
 type InferenceSettings {
@@ -1423,16 +1491,20 @@ type SyncProject {
 
 /* A task Extension and its Sync (ADR 0047). id is the Connector's name as a link stores it (the linked of a Project, Task
    or Subtask) and what the paths below take; name is what the client shows the user. tokenSet: a token is stored for the
-   Extension (ADR 0051); the value is never in a view. False: connect is refused. connected: the user confirmed what the Extension reads and changes. changesApproved: that answer covers
-   the current text; false for an answer given to an earlier text, and then nothing is sent, completions, new tasks
+   Extension (ADR 0051), with the account it is for when needsAccount; the token is never in a view. False: connect is refused.
+   needsAccount: the token needs an account beside it, which the user enters on the Features page.
+   connected: the user confirmed what the Extension reads and changes. changesApproved: that answer covers the current text; false for an answer given to an earlier text, and then nothing is sent, completions, new tasks
    and deletes included, until the user confirms again with ConnectSync. keepAll: every project is kept,
    also one created later. keptIds: the ids of the kept projects when keepAll is false, also those the Connector no
    longer lists. running: a Sync is requested or under way. problem: why the last Sync read nothing, one sentence.
-   deletesWaiting: Tasks the Connector named as deleted that the next Sync deletes. */
+   deletesWaiting: Tasks the Connector named as deleted that the next Sync deletes. shared: the items belong to a team, and
+   a delete here is not carried out at the Connector. */
 type SyncView {
   id: String,
   name: String,
+  shared: Boolean,
   tokenSet: Boolean,
+  needsAccount: Boolean,
   connected: Boolean,
   changesApproved: Boolean,
   syncedAt: Instant?,
@@ -1497,8 +1569,8 @@ type SyncToken {
 }
 
 /* Stores the token for the Extension, trimmed, in place of one stored before. 400 with code invalid-fields when it is
-   blank. 409 with code connected while the Extension is connected: a different token can be a different account, and the
-   links would then point at the wrong tasks. Disconnect first. */
+   blank, or when needsAccount and no account is stored. 409 with code connected while the Extension is
+   connected: a different token can be a different account, and the links would then point at the wrong tasks. Disconnect first. */
 endpoint SetSyncToken PUT SyncToken /sync/{extension: String}/token -> {
   200 -> SyncView
   400 -> Problem
@@ -1548,6 +1620,7 @@ enum FeatureFieldKind {
   LONG_TEXT,
   PATH,
   SECRET,
+  PASSWORD,
   FIXED,
   PROSE,
   LINK
@@ -1586,7 +1659,8 @@ type FeatureFieldCondition {
 
 /* One setting. value: of every kind but MULTI, which has values ("true" or "false" for a SWITCH). min, max and unit:
    of a NUMBER. secretSource: of a SECRET that is set, STORED or ENVIRONMENT; absent when none is set. A secret's value
-   is never sent. locked: why it cannot be changed now. FIXED, PROSE and LINK are shown, not changed; the value of a LINK is
+   is never sent. PASSWORD: a secret that SaveFeatureSettings takes with the other fields; its value is never sent either.
+   locked: why it cannot be changed now. FIXED, PROSE and LINK are shown, not changed; the value of a LINK is
    the https address it opens. section: the heading of
    the part of the settings it is in, saved on its own; absent for the one part without a heading. */
 type FeatureField {

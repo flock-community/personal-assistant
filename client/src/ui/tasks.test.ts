@@ -202,6 +202,12 @@ describe("Subtasks", () => {
     expect(deleteSubtaskQuestion({ ...own("Oat"), linked: null })).toBe("Delete Oat?");
   });
 
+  it("the question before a delete at a shared Connector says that it is not deleted there", () => {
+    const comesBack = "Delete t1? It is not deleted at Acme, so it comes back here after a few Syncs.";
+    expect(deleteTaskQuestion({ ...task("t1"), linked: "acme" }, [], names, ["acme"])).toBe(comesBack);
+    expect(deleteSubtaskQuestion({ subtaskId: "s1", taskId: "t1", title: "t1", description: "", done: false, linked: "acme" }, [], names, ["acme"])).toBe(comesBack);
+  });
+
   it("the question before a linked Subtask is deleted names the Subtasks below it, which go with it at Acme", () => {
     const sub = (title: string, below: string[] = []): Subtask => ({ subtaskId: title, taskId: "t1", title, description: "", done: false, linked: "acme", below });
     const oat = sub("Oat", ["Barista", "Foam"]);
