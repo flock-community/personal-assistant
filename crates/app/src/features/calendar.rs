@@ -1,4 +1,4 @@
-//! The calendar as a Feature (ADR 0023, ADR 0069, ADR 0076): the Calendars, and the ICS addresses the user adds.
+//! The calendar as a Feature (ADR 0023, ADR 0069, ADR 0077): the Calendars, and the ICS addresses the user adds.
 
 use std::sync::Arc;
 
@@ -13,11 +13,11 @@ pub fn feature(harness: Arc<dyn HarnessSettings>) -> HarnessFeature {
     let description = FeatureDescription {
         id: ID.into(),
         name: "Calendar".into(),
-        summary: "Your calendars, and the calendars read from secret ICS addresses, for the Agenda and each conversation."
-            .into(),
+        summary: "Your own calendars, and a read-only calendar for each secret ICS address you add.".into(),
         group: FeatureGroup::Connectors,
         overview: include_str!("calendar/overview.md").into(),
         surfaces: vec![
+            "The Calendar tab".into(),
             "The Agenda".into(),
             "The coming days in each conversation".into(),
             "The next day in Latest developments".into(),

@@ -1,4 +1,4 @@
-//! The Calendars over HTTP (ADR 0076), in the composed backend in demo mode: its fixture calendar is a read-only
+//! The Calendars over HTTP (ADR 0077), in the composed backend in demo mode: its fixture calendar is a read-only
 //! Linked Calendar, next to the Local Calendar Personal.
 
 use std::path::PathBuf;
