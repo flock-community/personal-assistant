@@ -401,6 +401,11 @@ impl MailVerdict {
     pub fn flags(&self) -> bool {
         self.spam_or_phishing || self.assistant_instructions
     }
+
+    /// The mail is flagged, or its sender check failed (ADR 0066, 0081).
+    pub fn suspect(&self) -> bool {
+        self.flags() || self.auth == AuthResult::Fail
+    }
 }
 
 /// An act proposed for a mail (ADR 0066). A hint for the user: nothing acts on it by itself. The model answers one of
@@ -689,6 +694,23 @@ impl InboxRowClosed {
             .into_iter()
             .find(|c| c.name() == name)
     }
+
+    /// Whether this mark may take the place of the one the row has. Archive replaces any mark. A report as spam
+    /// replaces an archive or a report, but not an apply, which keeps its Tasks. Keep and Skip replace no mark that
+    /// Undo clears, and a mail that is gone marks only an open row.
+    pub fn replaces(self, current: Option<Self>) -> bool {
+        match self {
+            Self::Archived => true,
+            Self::Spam => current != Some(Self::Applied),
+            Self::Gone => current.is_none(),
+            Self::Kept | Self::Skipped | Self::Applied => !current.is_some_and(Self::undoable),
+        }
+    }
+
+    /// Whether Undo clears this mark and opens the row again.
+    pub fn undoable(self) -> bool {
+        matches!(self, Self::Archived | Self::Applied | Self::Spam)
+    }
 }
 
 /// A mail a run took. A mail is taken once: its id is never taken again.
@@ -798,6 +820,25 @@ pub struct MailAssistFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mark_of_a_row_gives_way_only_to_the_marks_that_may_replace_it() {
+        use InboxRowClosed::*;
+        let replaced_by = |current| {
+            [Archived, Kept, Skipped, Applied, Spam, Gone]
+                .into_iter()
+                .filter(|asked| asked.replaces(current))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(replaced_by(None), [Archived, Kept, Skipped, Applied, Spam, Gone]);
+        for open_to_the_user in [Kept, Skipped, Gone] {
+            assert_eq!(replaced_by(Some(open_to_the_user)), [Archived, Kept, Skipped, Applied, Spam]);
+        }
+        for held in [Archived, Spam] {
+            assert_eq!(replaced_by(Some(held)), [Archived, Spam]);
+        }
+        assert_eq!(replaced_by(Some(Applied)), [Archived]);
+    }
 
     #[test]
     fn three_working_days_skip_the_weekend() {

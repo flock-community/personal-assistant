@@ -287,7 +287,7 @@ async fn the_assistant_reads_only_the_calendars_whose_switch_is_on() {
     w.first.answer("family", everything(vec![event("b", "Dinner", at("2026-12-08T18:00:00Z"))]));
     w.sync.run().await;
     let family = w.store.calendars().unwrap().into_iter().find(|c| c.name == "FAMILY").unwrap();
-    w.store.set_assistant_reads(&family.id, false).unwrap();
+    w.store.edit_calendar(&family.id, &family.name, family.colour.as_deref(), false).unwrap();
 
     assert_eq!(titles(&w.store, false), ["Standup", "Dinner"]);
     assert_eq!(titles(&w.store, true), ["Standup"]);

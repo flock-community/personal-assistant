@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Datelike, Days, FixedOffset, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Days, FixedOffset, NaiveDate, Utc};
 use chrono_tz::Tz;
 use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
 use pa_domain::context::TokenCounter;
@@ -13,6 +13,7 @@ use pa_domain::mail::{
     add_working_days, mail_run_summary_prompt, sender_name, task_title,
 };
 use pa_domain::model::ApprovalId;
+use pa_domain::round::on_clock;
 use pa_domain::vault::note_name;
 use serde_json::json;
 use tokio::sync::watch;
@@ -126,12 +127,7 @@ fn due_hour(now: DateTime<Utc>, hours: &[u32], zone: Tz) -> Option<DateTime<Utc>
     let local = now.with_timezone(&zone);
     (0..2)
         .filter_map(|back| local.date_naive().checked_sub_days(chrono::Days::new(back)))
-        .flat_map(|day| {
-            hours.iter().filter_map(move |h| {
-                zone.with_ymd_and_hms(day.year(), day.month(), day.day(), *h, 0, 0).earliest()
-            })
-        })
-        .map(|at| at.with_timezone(&Utc))
+        .flat_map(|day| hours.iter().filter_map(move |h| on_clock(day.and_hms_opt(*h, 0, 0)?, zone)))
         .filter(|at| *at <= now)
         .max()
 }
@@ -942,5 +938,17 @@ impl MailInboxRuns for MailInboxRunService {
             self.approvals.revoke_always(standing.id)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_set_hour_the_clocks_skip_is_due_an_hour_later() {
+        // In Athens the clocks go from 03:00 to 04:00 on 29 March 2026.
+        let due = due_hour("2026-03-29T02:00:00Z".parse().unwrap(), &[3], chrono_tz::Europe::Athens);
+        assert_eq!(due, Some("2026-03-29T01:00:00Z".parse().unwrap()));
     }
 }

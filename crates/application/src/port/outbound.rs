@@ -841,8 +841,8 @@ pub trait MailInboxRunStore: Send + Sync {
     /// that Erase takes away. The rows and their Proposals stay.
     fn clear_summaries(&self) -> Result<(), StoreError>;
 
-    /// Sets what the user did with the mail's row. With None it clears the mark only when it is `Archived` or
-    /// `Applied`: Undo after Archive, and Undo all. Returns whether the mail is in a run.
+    /// Sets what the user did with the mail's row when [`InboxRowClosed::replaces`] allows it. With None it clears a
+    /// mark that is [`InboxRowClosed::undoable`]. Returns whether the mail is in a run.
     fn close(
         &self,
         mail_id: &str,
@@ -1276,9 +1276,6 @@ pub trait CalendarStore: Send + Sync {
     ) -> Result<(), StoreError>;
 
     fn event_point(&self, calendar: &str) -> Result<Option<String>, StoreError>;
-
-    /// Sets whether the model and a Round read the Calendar `calendar`.
-    fn set_assistant_reads(&self, calendar: &str, reads: bool) -> Result<(), StoreError>;
 
     /// A new Local Calendar.
     fn create_calendar(&self, name: &str, colour: Option<&str>) -> Result<StoredCalendar, StoreError>;

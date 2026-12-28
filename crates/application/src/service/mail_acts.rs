@@ -2,11 +2,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
-use pa_domain::mail::{AuthResult, InboxRowClosed, MailAssistKind};
+use pa_domain::mail::{InboxRowClosed, MailAssistKind};
 use pa_domain::model::ApprovalId;
 use serde_json::json;
 
 use super::mail_assist::parse_verdict;
+use super::mail_run_acts::still_applied;
 use super::outbound::ButtonAct;
 use crate::port::inbound::{AlwaysWithheld, Mail, MailAct, MailActOutcome, MailActRequest, MailActs};
 use crate::port::outbound::{ApprovalStore, Clock, MailAssistStore, MailInboxRunStore, StoreError};
@@ -51,9 +52,7 @@ impl MailActService {
             self.assist.find(mail_id, MailAssistKind::Verdict)?.and_then(|row| parse_verdict(&row.body));
         Ok(match verdict {
             None => Some(AlwaysWithheld::Unchecked),
-            Some(verdict) if verdict.flags() || verdict.auth == AuthResult::Fail => {
-                Some(AlwaysWithheld::Flagged)
-            }
+            Some(verdict) if verdict.suspect() => Some(AlwaysWithheld::Flagged),
             Some(_) => None,
         })
     }
@@ -126,9 +125,7 @@ impl MailActs for MailActService {
                     // The Undo of an Archive or of a report as spam after Apply leaves the row applied: its Tasks,
                     // the draft of a Reply or its Inform are still there.
                     let applied = matches!(act, MailAct::Unarchive | MailAct::UnreportSpam)
-                        && (self.runs.acts()?.iter().any(|a| a.mail_id == mail_id)
-                            || self.runs.drafts()?.iter().any(|d| d.mail_id == mail_id)
-                            || self.runs.informs()?.iter().any(|i| i.mail_id == mail_id));
+                        && still_applied(self.runs.as_ref(), mail_id)?;
                     applied
                         .then(|| self.runs.close(mail_id, Some(InboxRowClosed::Applied), self.clock.now()))
                         .transpose()
