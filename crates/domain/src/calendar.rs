@@ -1,21 +1,17 @@
 //! The user's calendar as a Connector read by a fixed request (ADR 0023): the block of coming events at the start of
 //! the first current Message.
 
-use std::sync::LazyLock;
-
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
-use regex::Regex;
 
 use crate::context::TokenCounter;
+use crate::vault::text;
 
 pub const OPEN: &str = "<calendar>";
 pub const CLOSE: &str = "</calendar>";
 pub const MAX_EVENTS: usize = 20;
 const MAX_TITLE: usize = 120;
 const MAX_LOCATION: usize = 80;
-
-static WHITESPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").expect("valid pattern"));
 
 /// One event from the user's calendar. An all-day event starts at midnight in the configured zone. `end` is
 /// exclusive and equals `start` for an event without length. The title and location are text written by whoever made
@@ -74,13 +70,4 @@ pub fn event_line(event: &CalendarEvent, zone: Tz) -> String {
     let mut parts = vec![format!("{} {time}", start.format("%Y-%m-%d %a")), title];
     parts.extend(event.location.as_deref().map(|l| text(l, MAX_LOCATION)).filter(|l| !l.is_empty()));
     parts.join(" · ")
-}
-
-/// One line per event, and no marker the text could close the block with.
-fn text(raw: &str, max: usize) -> String {
-    let flat = WHITESPACE.replace_all(raw, " ").trim().replace('<', "‹").replace('>', "›");
-    if flat.chars().count() <= max {
-        return flat;
-    }
-    flat.chars().take(max - 1).collect::<String>().trim_end().to_string() + "…"
 }

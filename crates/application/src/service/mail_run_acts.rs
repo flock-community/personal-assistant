@@ -35,6 +35,14 @@ impl MailRunActService {
     }
 }
 
+/// Whether anything an Apply or an Inform made for the mail is still there: its Tasks, the draft of a Reply or its
+/// Inform. The row of such a mail stays applied.
+pub(crate) fn still_applied(store: &dyn MailInboxRunStore, mail_id: &str) -> Result<bool, StoreError> {
+    Ok(store.acts()?.iter().any(|a| a.mail_id == mail_id)
+        || store.drafts()?.iter().any(|d| d.mail_id == mail_id)
+        || store.informs()?.iter().any(|i| i.mail_id == mail_id))
+}
+
 #[async_trait]
 impl MailRunActs for MailRunActService {
     async fn apply(&self, mail_id: &str, tasks: &[ProposedTask]) -> Result<ApplyOutcome, StoreError> {
@@ -181,9 +189,7 @@ impl MailRunActs for MailRunActService {
             return Ok(UndoOutcome::Linked);
         }
         // An archived row is opened again by the Undo of the archive (`MailActService`), not here.
-        if row.closed_as == Some(InboxRowClosed::Applied)
-            && !self.store.informs()?.iter().any(|i| i.mail_id == mail_id)
-        {
+        if row.closed_as == Some(InboxRowClosed::Applied) && !still_applied(self.store.as_ref(), mail_id)? {
             self.store.close(mail_id, None, self.clock.now())?;
         }
         Ok(UndoOutcome::Undone)

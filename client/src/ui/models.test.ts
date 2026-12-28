@@ -5,6 +5,7 @@ import { downloadLine, modelProblem } from "./models";
 describe("modelProblem", () => {
   it("claims no more than that nothing answered", () => {
     expect(modelProblem(new Unreachable())).toBe("No answer from the backend or the model server.");
+    expect(modelProblem(new BackendRejected("models-unavailable"))).toBe("The model server did not answer.");
   });
 
   it("names the way out when the model server serves only the model it started with", () => {

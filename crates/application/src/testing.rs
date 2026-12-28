@@ -2287,28 +2287,10 @@ impl MailInboxRunStore for InMemoryStore {
     ) -> Result<bool, StoreError> {
         Ok(self.with(|s| {
             let Some(row) = s.inbox_mails.iter_mut().find(|m| m.mail_id == mail_id) else { return false };
-            // As the SQL store: Archive replaces any mark, a report as spam replaces an archive or a report, and
-            // nothing else replaces an archive, an apply or a report as spam.
-            let held = matches!(
-                row.closed_as,
-                Some(InboxRowClosed::Archived | InboxRowClosed::Applied | InboxRowClosed::Spam)
-            );
-            match closed {
-                Some(closed)
-                    if (closed == InboxRowClosed::Archived
-                        || !held
-                        || (closed == InboxRowClosed::Spam
-                            && matches!(
-                                row.closed_as,
-                                Some(InboxRowClosed::Archived | InboxRowClosed::Spam)
-                            )))
-                        && (closed != InboxRowClosed::Gone || row.closed_as.is_none()) =>
-                {
-                    (row.closed_as, row.closed_at) = (Some(closed), Some(at))
-                }
-                Some(_) => {}
-                None if held => (row.closed_as, row.closed_at) = (None, None),
-                None => {}
+            if closed
+                .map_or(row.closed_as.is_some_and(InboxRowClosed::undoable), |c| c.replaces(row.closed_as))
+            {
+                (row.closed_as, row.closed_at) = (closed, closed.map(|_| at));
             }
             true
         }))
@@ -2820,15 +2802,6 @@ impl CalendarStore for InMemoryStore {
 
     fn event_point(&self, calendar: &str) -> Result<Option<String>, StoreError> {
         Ok(self.with(|s| s.calendar_points.get(calendar).and_then(|p| p.clone())))
-    }
-
-    fn set_assistant_reads(&self, calendar: &str, reads: bool) -> Result<(), StoreError> {
-        self.with(|s| {
-            if let Some(c) = s.calendars.iter_mut().find(|c| c.id == calendar) {
-                c.assistant_reads = reads;
-            }
-        });
-        Ok(())
     }
 
     fn create_calendar(&self, name: &str, colour: Option<&str>) -> Result<StoredCalendar, StoreError> {

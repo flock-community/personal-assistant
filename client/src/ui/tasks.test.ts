@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Project, Subtask, Task } from "../capture/port";
-import { close, failed, globalMove, origin, overdue, today, visible, replaced, unassigned, initialTasksState, linkTarget, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, shownProjects, moveTo, open, showTab, taskProblem, tasksOf, changeable, completedNotice, completedWith, answerIsStale, mayRefetch, notSent, deleteTaskQuestion, deleteSubtaskQuestion, subtasksBelow, withoutDeleted, noticeNote, replacedSubtask, subtasksOf, withSubtasksOf, replacedNote } from "./tasks";
+import { close, failed, globalMove, origin, overdue, today, visible, replaced, initialTasksState, linkTarget, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, shownProjects, moveTo, open, showTab, taskProblem, tasksOf, changeable, completedNotice, completedWith, answerIsStale, mayRefetch, notSent, deleteTaskQuestion, deleteSubtaskQuestion, subtasksBelow, withoutDeleted, noticeNote, replacedSubtask, subtasksOf, withSubtasksOf, replacedNote } from "./tasks";
 
 const names = { acme: "Acme" };
 
@@ -149,13 +149,6 @@ describe("putting a Task in a Project", () => {
 
   it("leaves the list as it is for an unknown Task", () => {
     expect(replaced([a, b], task("other", "p1"))).toEqual([a, b]);
-  });
-});
-
-describe("deleting a Project", () => {
-  it("leaves its Tasks in no Project at their places in the rank, and the others as they are", () => {
-    const tasks = [task("a", "p1"), task("b", "p2"), task("c", "p1"), task("d")];
-    expect(unassigned(tasks, "p1")).toEqual([task("a"), task("b", "p2"), task("c"), task("d")]);
   });
 });
 
