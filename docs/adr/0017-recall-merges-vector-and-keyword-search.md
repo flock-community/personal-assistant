@@ -1,5 +1,7 @@
 # Recall merges a vector search and a keyword search
 
+Amended by ADR 0094: the maximum distance is measured, and a selection follows the rank fusion.
+
 ## Context
 
 - Recall scores Facts by full-text match on their Statements (ADR 0015). A Fact that shares no word with the user's Messages is not recalled.

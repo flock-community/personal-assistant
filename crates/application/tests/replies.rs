@@ -522,9 +522,10 @@ mod recall {
     #[tokio::test]
     async fn recall_merges_a_fact_that_matches_by_keyword_only_with_one_that_matches_by_embedding_only() {
         let app = App::new();
-        // Two dimensions: anything about water points one way, everything else the other.
+        // Two dimensions: anything about water points one way, everything else is at a distance of 0.6 from it, which
+        // only a shared word lets through (ADR 0094).
         app.fakes.model.embed_with(|text| {
-            if text.contains("swim") || text.contains("pool") { vec![1.0, 0.0] } else { vec![0.0, 1.0] }
+            if text.contains("swim") || text.contains("pool") { vec![1.0, 0.0] } else { vec![0.4, 0.9165] }
         });
         app.fakes.model.extraction(Ok(extraction(
             "Sport",

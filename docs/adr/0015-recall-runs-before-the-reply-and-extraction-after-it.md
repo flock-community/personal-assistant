@@ -1,5 +1,7 @@
 # Recall runs before the reply, and Extraction is a second turn after it
 
+Amended by ADR 0094: Recall keeps only the Facts near the Message.
+
 ## Context
 
 - Before this decision, the backend extracted Facts from each Message before the reply. The user waited for one extraction call for each Message.

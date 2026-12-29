@@ -123,6 +123,9 @@ Recall fires before every reply (ADR 0015). The backend runs it; the model does 
 - **Matching Threads.** The Threads that hold the highest-scoring Facts, and the Thread of the Session's last
   Extraction. Part 3 shows each matching Thread's Thread summary, or its name until Consolidation writes summaries, and
   the Lexicon of the Thread of the last Extraction only.
+- **Selection.** Of the merged list, part 4 gets the Facts within `context.recall.max-distance` (default 0.65) of the
+  batch and at most `context.recall.spread` (default 0.3) further than the nearest one. A Fact that shares a word with
+  the batch skips the spread. The window brings only its nearest Fact. When none qualifies, part 4 is empty (ADR 0094).
 - **Balance.** The part 3 and part 4 caps, a minimum score and the window size, all configuration. Every list shares
   the same cap and minimum score for now.
 

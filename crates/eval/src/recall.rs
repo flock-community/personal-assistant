@@ -115,6 +115,12 @@ pub fn cases() -> RecallCases {
     serde_json::from_str(include_str!("../cases/recall-cases.json")).expect("recall-cases.json")
 }
 
+/// Cases of another user that no setting was tuned on. Choose settings on `cases`; run these to check the choice.
+pub fn holdout_cases() -> RecallCases {
+    serde_json::from_str(include_str!("../cases/recall-holdout-cases.json"))
+        .expect("recall-holdout-cases.json")
+}
+
 /// `shown` is the part 2 Backstory list, `recalled` is part 4, both best first, as keys. `ranks` holds the rank of
 /// each expected Fact within `recalled`, or None. `unexpected_above` counts the other Facts of `recalled` ranked above
 /// the lowest expected one, or all of `recalled` when an expected Fact did not reach it.
@@ -214,6 +220,9 @@ pub struct Options {
     pub limits: Vec<usize>,
     pub min_scores: Vec<f64>,
     pub max_distances: Vec<f64>,
+    pub spreads: Vec<f64>,
+    pub selects: Vec<bool>,
+    pub holdout: bool,
     pub case: Option<String>,
 }
 
@@ -222,13 +231,21 @@ pub struct Run {
     pub limit: usize,
     pub min_score: f64,
     pub max_distance: Option<f64>,
+    /// The spread, or None with the selection off.
+    pub spread: Option<f64>,
     pub outcomes: Vec<Outcome>,
 }
 
 impl Run {
     fn label(&self) -> String {
         let distance = self.max_distance.map(|d| format!(", max-distance {d}")).unwrap_or_default();
-        format!("{}, limit {}, min-score {}{distance}", self.search.label(), self.limit, self.min_score)
+        let select = self.spread.map_or(", select off".to_string(), |s| format!(", spread {s}"));
+        format!(
+            "{}, limit {}, min-score {}{distance}{select}",
+            self.search.label(),
+            self.limit,
+            self.min_score
+        )
     }
 }
 
@@ -239,7 +256,7 @@ pub async fn run(
     settings: Settings,
     options: &Options,
 ) -> anyhow::Result<String> {
-    let all = cases();
+    let all = if options.holdout { holdout_cases() } else { cases() };
     let cases: Vec<&RecallCase> = all
         .cases
         .iter()
@@ -250,6 +267,14 @@ pub async fn run(
     let or_configured =
         |values: &[f64], configured: f64| if values.is_empty() { vec![configured] } else { values.to_vec() };
     let limits = if options.limits.is_empty() { vec![settings.recall.limit] } else { options.limits.clone() };
+    let spreads: Vec<Option<f64>> = options
+        .selects
+        .iter()
+        .flat_map(|on| match on {
+            true => or_configured(&options.spreads, settings.recall.spread).into_iter().map(Some).collect(),
+            false => vec![None],
+        })
+        .collect();
     let mut runs = Vec::new();
     for search in &options.searches {
         if *search == Search::Hybrid && model.embed_query("probe").await.is_err() {
@@ -267,33 +292,32 @@ pub async fn run(
         for limit in &limits {
             for min_score in or_configured(&options.min_scores, settings.recall.min_score) {
                 for max_distance in &distances {
-                    let mut settings = settings.clone();
-                    settings.recall.limit = *limit;
-                    settings.recall.min_score = min_score;
-                    if let Some(distance) = max_distance {
-                        settings.recall.max_distance = *distance;
+                    for spread in &spreads {
+                        let mut settings = settings.clone();
+                        settings.recall.limit = *limit;
+                        settings.recall.min_score = min_score;
+                        if let Some(distance) = max_distance {
+                            settings.recall.max_distance = *distance;
+                        }
+                        settings.recall.select = spread.is_some();
+                        settings.recall.spread = spread.unwrap_or(settings.recall.spread);
+                        let mut outcomes = Vec::new();
+                        for case in &cases {
+                            let model = model.clone();
+                            outcomes.push(
+                                run_case(model, *search, &settings, &mut embeddings, &all.background, case)
+                                    .await?,
+                            );
+                        }
+                        runs.push(Run {
+                            search: *search,
+                            limit: *limit,
+                            min_score,
+                            max_distance: *max_distance,
+                            spread: *spread,
+                            outcomes,
+                        });
                     }
-                    let mut outcomes = Vec::new();
-                    for case in &cases {
-                        outcomes.push(
-                            run_case(
-                                model.clone(),
-                                *search,
-                                &settings,
-                                &mut embeddings,
-                                &all.background,
-                                case,
-                            )
-                            .await?,
-                        );
-                    }
-                    runs.push(Run {
-                        search: *search,
-                        limit: *limit,
-                        min_score,
-                        max_distance: *max_distance,
-                        outcomes,
-                    });
                 }
             }
         }
@@ -307,14 +331,17 @@ pub async fn run(
         let mut rows = String::new();
         for run in &runs {
             let distance = run.max_distance.map_or("-".to_string(), |d| d.to_string());
+            let spread = run.spread.map_or("off".to_string(), |s| s.to_string());
             let _ = writeln!(
                 rows,
-                "| {} | {commit} | {} | {} | {} | {distance} | {} |",
+                "| {} | {commit} | {} | {} | {} | {} | {distance} | {spread} | {} | {} |",
                 history::today(),
+                if options.holdout { "holdout" } else { "tuning" },
                 run.search.label(),
                 run.limit,
                 run.min_score,
-                scores(&run.outcomes).join(" | ")
+                scores(&run.outcomes).join(" | "),
+                noise(&run.outcomes)
             );
         }
         history::append(&path, &header(), &rows)?;
@@ -442,6 +469,15 @@ pub fn scores(outcomes: &[Outcome]) -> Vec<String> {
         .collect()
 }
 
+/// Every unexpected Fact in part 4 over all cases, wherever it ranks, and the Abstention cases with an empty part 4.
+pub fn noise(outcomes: &[Outcome]) -> String {
+    let expected = |o: &Outcome| o.ranks.iter().filter(|(_, rank)| rank.is_some()).count();
+    let unexpected: usize = outcomes.iter().map(|o| o.recalled.len() - expected(o)).sum();
+    let abstention: Vec<&Outcome> = outcomes.iter().filter(|o| o.kind == RecallKind::Abstention).collect();
+    let empty = abstention.iter().filter(|o| o.recalled.is_empty()).count();
+    format!("{unexpected} | {empty}/{}", abstention.len())
+}
+
 fn labels() -> String {
     RecallKind::ALL.iter().map(|k| k.label()).collect::<Vec<_>>().join(" | ")
 }
@@ -454,8 +490,9 @@ all cases of the kind, then in parentheses the mean and the max number of unexpe
 expected ones, e.g. \"2/8 (5.9, max 15)\": for a case whose expected Facts did not all reach part 4, and for\n\
 Abstention, that is everything in part 4. The max is over the same cases as the mean; a mean hides one bad\n\
 case, a max cannot.\n\
-Compare rows with the same cases: when recall-cases.json changes, the totals change with it.\n\n\
-| Date | Commit | Search | Limit | Min score | Max distance | {} | Total |\n|---|---|---|---|---|---|{}---|\n",
+Compare rows with the same cases: when recall-cases.json changes, the totals change with it.\n\
+Choose settings on the tuning cases; the holdout cases only check the choice.\n\n\
+| Date | Commit | Cases | Search | Limit | Min score | Max distance | Spread | {} | Total | Unexpected in part 4 | Empty Abstention |\n|---|---|---|---|---|---|---|---|{}---|---|---|\n",
         labels(),
         "---|".repeat(RecallKind::ALL.len())
     )
@@ -464,10 +501,16 @@ Compare rows with the same cases: when recall-cases.json changes, the totals cha
 fn render(runs: &[Run]) -> String {
     let mut out = String::from("# Recall evaluation\n\n");
     out.push_str("A cell is cases passed / cases, then in parentheses the mean and the max number of unexpected Facts ranked above the expected ones, e.g. \"2/8 (5.9, max 15)\": a mean hides one bad case, a max cannot.\n\n");
-    let _ = writeln!(out, "| Run | {} | Total |", labels());
-    let _ = writeln!(out, "|---|{}---|", "---|".repeat(RecallKind::ALL.len()));
+    let _ = writeln!(out, "| Run | {} | Total | Unexpected in part 4 | Empty Abstention |", labels());
+    let _ = writeln!(out, "|---|{}---|---|---|", "---|".repeat(RecallKind::ALL.len()));
     for run in runs {
-        let _ = writeln!(out, "| {} | {} |", run.label(), scores(&run.outcomes).join(" | "));
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} |",
+            run.label(),
+            scores(&run.outcomes).join(" | "),
+            noise(&run.outcomes)
+        );
     }
     for run in runs {
         let _ = write!(out, "\n## {}\n", run.label());

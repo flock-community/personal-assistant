@@ -9,13 +9,16 @@ use crate::transcription::TranscriptionSettings;
 
 /// How many Facts Recall hands to Context Assembly, the full-text score a keyword match needs (ADR 0015), the cosine
 /// distance a vector match may not exceed (ADR 0017), and how many of the user's last turns before the batch form
-/// the window query.
+/// the window query. `select` leaves out the matched Facts that are not about what the user says now, and `spread` is how
+/// much further than the nearest Fact one may be (ADR 0094).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RecallSettings {
     pub limit: usize,
     pub min_score: f64,
     pub max_distance: f64,
     pub window_turns: usize,
+    pub select: bool,
+    pub spread: f64,
 }
 
 /// The parts of Context Assembly that can be switched off: the Backstory in part 2, part 4 (recalled Facts), part 6
@@ -236,7 +239,14 @@ impl Default for Settings {
             },
             onboarding: OnboardingLength { user_messages: 8, minutes: 15 },
             place: Place::new("Mykonos", "Europe/Athens").expect("a known time zone"),
-            recall: RecallSettings { limit: 50, min_score: 0.0, max_distance: 0.55, window_turns: 4 },
+            recall: RecallSettings {
+                limit: 50,
+                min_score: 0.0,
+                max_distance: 0.65,
+                window_turns: 4,
+                select: true,
+                spread: 0.3,
+            },
             parts: ContextParts::ALL,
             calendar_enabled: true,
             calendar_days: 7,

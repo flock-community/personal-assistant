@@ -195,6 +195,23 @@ export const SECTIONS: Section[] = [
         max: 100,
         advanced: true,
       },
+      {
+        key: "context.recall.select",
+        label: "Only relevant Facts",
+        kind: "switch",
+        hint: "Leaves out the Facts a search found that are not about your Message. Needs the embedding model.",
+        advanced: true,
+      },
+      {
+        key: "context.recall.spread",
+        label: "Spread",
+        kind: "number",
+        min: 0,
+        max: 2,
+        step: 0.01,
+        hint: "How much further than the nearest Fact another one may be. Lower brings fewer Facts.",
+        advanced: true,
+      },
     ],
   },
   {

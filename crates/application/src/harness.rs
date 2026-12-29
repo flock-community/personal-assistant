@@ -70,7 +70,7 @@ const fn tokens(key: &'static str, min: f64) -> Spec {
 }
 
 /// In the order of `config.example.toml`.
-pub const SPECS: [Spec; 72] = [
+pub const SPECS: [Spec; 74] = [
     switch("inference.enable_thinking", Applies::Live),
     spec("place.location", Kind::Text, 1.0, 100.0, Applies::Live),
     spec("place.zone", Kind::Zone, 0.0, 0.0, Applies::AtRestart),
@@ -95,6 +95,8 @@ pub const SPECS: [Spec; 72] = [
     spec("context.recall.min_score", Kind::Number, 0.0, 1_000.0, Applies::Live),
     spec("context.recall.max_distance", Kind::Number, 0.0, 2.0, Applies::Live),
     spec("context.recall.window_turns", Kind::Count, 0.0, 100.0, Applies::Live),
+    switch("context.recall.select", Applies::Live),
+    spec("context.recall.spread", Kind::Number, 0.0, 2.0, Applies::Live),
     switch("context.parts.backstory", Applies::Live),
     switch("context.parts.recalled", Applies::Live),
     switch("context.parts.session_state", Applies::Live),
@@ -216,6 +218,8 @@ impl Harness {
             "context.recall.min_score" => Slot::Number(&mut s.recall.min_score),
             "context.recall.max_distance" => Slot::Number(&mut s.recall.max_distance),
             "context.recall.window_turns" => Slot::Size(&mut s.recall.window_turns),
+            "context.recall.select" => Slot::Switch(&mut s.recall.select),
+            "context.recall.spread" => Slot::Number(&mut s.recall.spread),
             "context.parts.backstory" => Slot::Switch(&mut s.parts.backstory),
             "context.parts.recalled" => Slot::Switch(&mut s.parts.recalled),
             "context.parts.session_state" => Slot::Switch(&mut s.parts.session_state),

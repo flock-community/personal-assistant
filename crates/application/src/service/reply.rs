@@ -17,7 +17,7 @@ use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, Fact, FactId, Message, MessageId, ModelPart, Provenance,
     RelationId, Session, SessionId, Subject, Thread, ThreadId, UserMessage, linked_relations,
 };
-use pa_domain::recall::{fuse, recall_queries};
+use pa_domain::recall::{fuse, recall_queries, select};
 use pa_domain::round::RoundBrief;
 use pa_domain::vault::{RECENT_IN_CONTEXT, vault_block};
 use tokio::sync::{mpsc, oneshot};
@@ -1370,7 +1370,8 @@ impl Core {
     /// Current Facts of any Thread that match the user's words, best match first: the batch and the window each
     /// searched by keyword and by vector, the four ranked lists merged by rank, batch first (ADR 0015, ADR 0017).
     /// Without the embedding model, the keyword searches alone. Facts from the batch and from part 5 are left out,
-    /// because the model reads their Messages verbatim, and so are the Facts parts 2 and 3 already show.
+    /// because the model reads their Messages verbatim, and so are the Facts parts 2 and 3 already show. The merged list
+    /// keeps the Facts that are about what the user says now (ADR 0094).
     async fn recall(
         &self,
         verbatim_turns: &[Message],
@@ -1393,25 +1394,35 @@ impl Core {
                 .collect()
         };
         let mut rankings = Vec::new();
+        let mut embeddings = Vec::new();
         for query in [&batch_query, &window_query] {
             rankings.push(earlier(self.ports.facts.search_by_keyword(
                 query,
                 settings.limit,
                 settings.min_score,
             )?));
-            let vector = match self.embed_query(query).await {
+            let embedding = self.embed_query(query).await;
+            let vector = match &embedding {
                 Some(embedding) => {
-                    self.ports.facts.search_by_embedding(&embedding, settings.limit, settings.max_distance)?
+                    self.ports.facts.search_by_embedding(embedding, settings.limit, settings.max_distance)?
                 }
                 None => Vec::new(),
             };
             rankings.push(earlier(vector));
+            embeddings.push(embedding);
         }
         let ranked_ids: Vec<Vec<FactId>> =
             rankings.iter().map(|r| r.iter().map(|f| f.id).collect()).collect();
         let by_id: HashMap<FactId, Fact> = rankings.into_iter().flatten().map(|f| (f.id, f)).collect();
         let matched: Vec<Fact> =
             fuse(&ranked_ids, settings.limit).into_iter().filter_map(|id| by_id.get(&id).cloned()).collect();
+        let matched = if settings.select {
+            let shares_a_word: HashSet<FactId> = ranked_ids[0].iter().copied().collect();
+            let (batch, window) = (embeddings[0].as_deref(), embeddings[1].as_deref());
+            select(matched, &shares_a_word, batch, window, settings.max_distance, settings.spread)
+        } else {
+            matched
+        };
         self.gather_linked(matched, earlier)
     }
 
