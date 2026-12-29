@@ -1371,7 +1371,7 @@ pub struct ExtensionDescription {
     /// True when the Extension needs no credential: the connect flow stores the connected state without
     /// asking for a token, and the Features page shows no token field.
     pub no_credential: bool,
-    /// True when the items belong to a team, of which the user sees their own. A delete here is not carried out at the
+    /// True when the items belong to a team, of which the user sees only some. A delete here is not carried out at the
     /// Connector, and an item that is gone there is never created again: it can be someone else's now.
     pub shared: bool,
 }

@@ -144,10 +144,71 @@ async fn a_read_takes_every_page_and_an_epic_is_not_a_parent_while_the_parent_of
     assert_eq!(login.description, "First\n\nSecond");
     assert_eq!(login.due, NaiveDate::from_ymd_opt(2026, 12, 30));
     assert_eq!((login.parent.as_deref(), test.parent.as_deref()), (None, Some("1")));
+}
+
+/// Answers a search whose query starts with `jql`.
+async fn found(jira: &Jira, jql: &str, page: Value) {
+    let start = jql.to_string();
+    Mock::given(path(SEARCH))
+        .and(move |request: &wiremock::Request| {
+            request.body_json::<Value>().unwrap()["jql"].as_str().unwrap().starts_with(&start)
+        })
+        .respond_with(ResponseTemplate::new(200).set_body_json(page))
+        .mount(&jira.server)
+        .await;
+}
+
+fn unassigned(id: &str, project: &str) -> Value {
+    let mut issue = issue(id, "new");
+    issue["fields"]["assignee"] = Value::Null;
+    issue["fields"]["project"] = json!({ "id": project, "key": "XYZ", "name": "Zeus" });
+    issue
+}
+
+#[tokio::test]
+async fn a_read_has_the_open_issues_of_the_user_and_of_nobody_each_once_with_the_projects_of_both() {
+    let jira = Jira::new().await;
+    found(&jira, "assignee = currentUser()", json!({ "issues": [issue("1", "new")] })).await;
+    let nobody = json!({ "issues": [unassigned("2", "20"), issue("1", "new")] });
+    found(&jira, "assignee IS EMPTY", nobody).await;
+
+    let changes = jira.extension.changes(None).await.unwrap();
+
+    assert_eq!(changes.tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["1", "2"]);
+    assert_eq!(changes.projects.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["10", "20"]);
     assert_eq!(
-        jira.sent("POST", SEARCH).await[0]["jql"],
-        "assignee = currentUser() AND statusCategory != Done ORDER BY created ASC"
+        jira.sent("POST", SEARCH).await.iter().map(|body| body["jql"].as_str().unwrap()).collect::<Vec<_>>(),
+        [
+            "assignee = currentUser() AND statusCategory != Done ORDER BY created ASC",
+            "assignee IS EMPTY AND statusCategory != Done ORDER BY created DESC"
+        ]
     );
+}
+
+#[tokio::test]
+async fn more_unassigned_issues_than_are_read_do_not_stop_the_read_and_a_failed_search_does() {
+    let jira = Jira::new().await;
+    found(&jira, "assignee = currentUser()", json!({ "issues": [issue("1", "new")] })).await;
+    let more = json!({ "issues": [unassigned("2", "20")], "nextPageToken": "more", "isLast": false });
+    found(&jira, "assignee IS EMPTY", more).await;
+    assert_eq!(jira.extension.changes(None).await.unwrap().tasks.len(), 2);
+    assert_eq!(jira.sent("POST", SEARCH).await.len(), 11);
+
+    let jira = Jira::new().await;
+    found(&jira, "assignee = currentUser()", json!({ "issues": [issue("1", "new")] })).await;
+    assert!(jira.extension.changes(None).await.is_err());
+}
+
+#[tokio::test]
+async fn an_unassigned_issue_is_there_and_can_be_changed_without_assigning_it() {
+    let jira = Jira::new().await;
+    jira.answer("GET", ISSUE, 200, unassigned("1", "20")).await;
+    jira.mount("PUT", ISSUE, ResponseTemplate::new(204), None).await;
+    let change = TaskChange { title: was("New".into()), description: None, due: None };
+
+    assert_eq!(jira.extension.task("1").await.unwrap().unwrap().id, "1");
+    assert!(jira.extension.change("1", &change, "key").await.unwrap().is_some());
+    assert_eq!(jira.sent("PUT", ISSUE).await, [json!({ "fields": { "summary": "New" } })]);
 }
 
 #[tokio::test]

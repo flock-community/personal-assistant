@@ -1,12 +1,12 @@
-//! The Extension for Jira Cloud (ADR 0093): a full read of the open issues assigned to the user, one read of one issue,
-//! and three writes (complete or reopen, change, create). It never deletes an issue. Jira has no change feed and no
+//! The Extension for Jira Cloud (ADR 0093): a full read of the open issues assigned to the user or to nobody, one read
+//! of one issue, and three writes (complete or reopen, change, create). It never deletes an issue. Jira has no change feed and no
 //! write key, so every read returns everything and each write reads the issue first. The address of the site, the email
 //! and the token are read from the Extension's storage on each request (ADR 0051). No log line and no error names one, and
 //! the client reaches only the origin of the stored address, over HTTPS (or loopback, for tests), without redirects.
 
 mod adf;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -28,7 +28,12 @@ const MAX_BODY_BYTES: usize = 20_000_000;
 /// The most pages of 100 issues one read takes. More is an error: a part must not pass for everything.
 const MAX_PAGES: usize = 50;
 
-const OPEN_ISSUES: &str = "assignee = currentUser() AND statusCategory != Done ORDER BY created ASC";
+/// The most pages of issues assigned to nobody. A site can have more than anyone reads: the newest are taken, and one
+/// that is left out is not taken for deleted, because the core asks for each missing issue by its id.
+const MAX_UNASSIGNED_PAGES: usize = 10;
+
+const MY_ISSUES: &str = "assignee = currentUser() AND statusCategory != Done ORDER BY created ASC";
+const UNASSIGNED_ISSUES: &str = "assignee IS EMPTY AND statusCategory != Done ORDER BY created DESC";
 const FIELDS: [&str; 8] =
     ["summary", "description", "status", "issuetype", "project", "parent", "duedate", "assignee"];
 
@@ -231,14 +236,32 @@ impl JiraExtension {
         Ok(parsed::<User>(&body)?.account_id)
     }
 
-    /// The issue when it is there and assigned to the user. One that went to someone else is gone for the user.
+    /// The issue when it is there and assigned to the user or to nobody. One that went to someone else is gone for the
+    /// user.
     async fn issue(&self, id: &str) -> Result<Option<Issue>, ExtensionError> {
         check_id(id)?;
         let account = self.account().await?;
         let request = self.get(&format!("/rest/api/3/issue/{id}?fields={}", FIELDS.join(",")))?;
         let Some(body) = self.send(request).await?.found()? else { return Ok(None) };
         let issue: Issue = parsed(&body)?;
-        Ok(Some(issue).filter(|i| i.fields.assignee.as_ref().is_some_and(|user| user.account_id == account)))
+        Ok(Some(issue).filter(|i| i.fields.assignee.as_ref().is_none_or(|user| user.account_id == account)))
+    }
+
+    /// The issues the query finds, and whether these are all of them: false when there are more than `pages` hold.
+    async fn search(&self, jql: &str, pages: usize) -> Result<(Vec<Issue>, bool), ExtensionError> {
+        let mut issues = Vec::new();
+        let mut body = json!({ "jql": jql, "maxResults": 100, "fields": FIELDS });
+        for _ in 0..pages {
+            let answer = self.send(self.post("/rest/api/3/search/jql", &body)?).await?;
+            let page: Page = parsed(&answer.body()?)?;
+            issues.extend(page.issues);
+            match (page.next_page_token, page.is_last) {
+                (_, Some(true)) | (None, None) => return Ok((issues, true)),
+                (Some(token), _) => body["nextPageToken"] = token.into(),
+                (None, Some(false)) => return Err(ExtensionError("unreadable answer".into())),
+            }
+        }
+        Ok((issues, false))
     }
 
     /// The type of a new issue: "Task" or else the first standard type, and for a sub-task the first sub-task type.
@@ -420,36 +443,39 @@ impl TaskExtension for JiraExtension {
         &ACCOUNT
     }
 
-    /// Every open issue assigned to the user, and the projects they are in. Jira reports no changes since a point, so
-    /// `since` is ignored. An issue that is missing is asked for by the core, one by one.
+    /// Every open issue assigned to the user, the newest open ones assigned to nobody, and the projects they are in. Jira
+    /// reports no changes since a point, so `since` is ignored. An issue that is missing is asked for by the core, one by
+    /// one.
     async fn changes(&self, _since: Option<&str>) -> Result<TaskChanges, ExtensionError> {
         self.account().await?;
-        let mut changes = TaskChanges { everything: true, next: SYNC_POINT.into(), ..TaskChanges::default() };
-        let mut body = json!({ "jql": OPEN_ISSUES, "maxResults": 100, "fields": FIELDS });
-        for _ in 0..MAX_PAGES {
-            let answer = self.send(self.post("/rest/api/3/search/jql", &body)?).await?;
-            let page: Page = parsed(&answer.body()?)?;
-            for issue in page.issues {
-                let project = &issue.fields.project;
-                if !changes.projects.iter().any(|known| known.id == project.id) {
-                    changes.projects.push(RemoteProject {
-                        id: project.id.clone(),
-                        name: format!("{} ({})", project.name, project.key),
-                        archived: false,
-                    });
-                }
-                changes.tasks.push(issue.into());
-            }
-            match (page.next_page_token, page.is_last) {
-                (_, Some(true)) | (None, None) => {
-                    self.drop_stale(&mut changes.tasks)?;
-                    return Ok(changes);
-                }
-                (Some(token), _) => body["nextPageToken"] = token.into(),
-                (None, Some(false)) => return Err(ExtensionError("unreadable answer".into())),
-            }
+        let (mut issues, all) = self.search(MY_ISSUES, MAX_PAGES).await?;
+        if !all {
+            return Err(ExtensionError("too many issues".into()));
         }
-        Err(ExtensionError("too many issues".into()))
+        let (unassigned, all) = self.search(UNASSIGNED_ISSUES, MAX_UNASSIGNED_PAGES).await?;
+        if !all {
+            tracing::warn!(read = unassigned.len(), "only the newest unassigned issues were read");
+        }
+        issues.extend(unassigned);
+        let mut changes = TaskChanges { everything: true, next: SYNC_POINT.into(), ..TaskChanges::default() };
+        // An issue whose assignee changes between the two searches is in both.
+        let mut seen = HashSet::new();
+        for issue in issues {
+            if !seen.insert(issue.id.clone()) {
+                continue;
+            }
+            let project = &issue.fields.project;
+            if !changes.projects.iter().any(|known| known.id == project.id) {
+                changes.projects.push(RemoteProject {
+                    id: project.id.clone(),
+                    name: format!("{} ({})", project.name, project.key),
+                    archived: false,
+                });
+            }
+            changes.tasks.push(issue.into());
+        }
+        self.drop_stale(&mut changes.tasks)?;
+        Ok(changes)
     }
 
     async fn task(&self, id: &str) -> Result<Option<RemoteTask>, ExtensionError> {

@@ -36,11 +36,11 @@ impl TaskSyncFeature {
     ) -> Self {
         let name = &extension.name;
         let no_credential = extension.no_credential;
-        let tasks = if extension.shared { "open tasks assigned to you in" } else { "tasks of" };
+        let tasks = if extension.shared { "open tasks assigned to you or to nobody in" } else { "tasks of" };
         let reads = if extension.shared {
             format!(
-                "The open tasks assigned to you at {name}, in every project, on every Sync. It keeps here only those of \
-                 the projects you choose."
+                "The open tasks assigned to you or to nobody at {name}, in every project, on every Sync. It keeps here only \
+                 those of the projects you choose. A task that goes to someone else is removed here."
             )
         } else {
             format!(
@@ -650,7 +650,7 @@ mod tests {
     }
 
     #[test]
-    fn a_shared_connector_says_that_a_delete_is_not_carried_out_there_and_that_it_reads_your_own_tasks() {
+    fn a_shared_connector_says_that_a_delete_is_not_carried_out_there_and_whose_tasks_it_reads() {
         let reach = |shared| {
             let extension =
                 ExtensionDescription { id: "acme".into(), name: "Acme".into(), no_credential: false, shared };
@@ -659,7 +659,7 @@ mod tests {
         };
         assert!(reach(false).contains("one you delete here is deleted at Acme"));
         assert!(reach(true).contains("not deleted at Acme") && !reach(true).contains("is deleted at Acme"));
-        assert!(reach(true).contains("open tasks assigned to you"));
+        assert!(reach(true).contains("open tasks assigned to you or to nobody"));
     }
 
     #[tokio::test]

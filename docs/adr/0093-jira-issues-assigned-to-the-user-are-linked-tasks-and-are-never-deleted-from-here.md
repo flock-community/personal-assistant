@@ -87,3 +87,19 @@ in the storage of the Extension (ADR 0051), and only the token is never shown ag
 An Extension names the values it needs beside its token, so the core knows no Jira.
 
 We rejected keeping the environment variables next to the form: two places for one value, and a restart for one of them.
+
+## Amendment: open issues assigned to nobody are Linked Tasks too (2026-12-29)
+
+A backlog is mostly issues that nobody has taken yet. The user wants to see and
+plan it here too.
+
+The Extension also keeps the open issues without an assignee, in the projects the user keeps. The rules above apply to
+them, with these differences:
+
+- An issue that someone else takes is gone for the user, and its Task is removed at the next Sync.
+- The projects offered are also the projects of these issues.
+- A change or a completion here does not assign the issue to the user. A new issue is still assigned to them.
+- They are read with a search of their own, the newest 1000. A site can have more than that, and it must not stop the Sync
+  of the user's own issues. An issue left out is not taken for deleted: the Sync asks for a missing one by its id.
+
+A setting to leave them out was not added. The choice of projects already limits what is kept.
