@@ -328,3 +328,25 @@ async fn an_event_is_found_by_its_title_as_the_calendar_block_writes_it() {
 
     assert!(app.events().is_empty());
 }
+
+#[tokio::test]
+async fn equal_events_in_two_calendars_are_left_until_the_user_picks_one() {
+    let app = App::new();
+    app.put("Gym", "2026-09-22T06:00:00Z", "2026-09-22T07:00:00Z");
+    let club = app.fakes.store.create_calendar("Club", None).unwrap();
+    let copy = app.events().remove(0);
+    let fields = EventFields {
+        title: copy.event.title,
+        start: copy.event.start,
+        end: copy.event.end,
+        all_day: false,
+        location: copy.event.location,
+        notes: copy.notes,
+    };
+    app.fakes.store.put_local_event(None, &club.id, &fields).unwrap();
+
+    let told = app.ask("delete_event", r#"{"event":"Gym","on":"2026-09-22T09:00"}"#).await;
+
+    assert!(told.contains("in the Calendar tab"), "{told}");
+    assert_eq!(app.events().len(), 2);
+}

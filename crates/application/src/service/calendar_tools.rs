@@ -417,9 +417,11 @@ impl CalendarTools {
         };
         let named: Vec<&ListedEvent> = found.iter().filter(starts_then).collect();
         if let Some(first) = named.first()
-            && named.iter().all(|e| (&e.event, &e.notes) == (&first.event, &first.notes))
+            && named.iter().all(|e| {
+                (&e.event, &e.notes, &e.calendar_id) == (&first.event, &first.notes, &first.calendar_id)
+            })
         {
-            // One, or copies of it, of which any will do.
+            // One, or copies of it in one calendar, of which any will do.
             return Ok((*first).clone());
         }
         if !found.is_empty() {
