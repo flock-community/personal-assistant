@@ -3881,19 +3881,163 @@ body {
   }
 
   /*
-   * In its list a ranked Task or Project is a plain row on the soft rule, as the Notebook's pages and the Audit index
-   * are; only the row being dragged (lifted) is drawn as a card.
+   * In its list a ranked Task or Project is a plain, tight row without a rule, so many fit on the screen; the Task that
+   * is open and the row being dragged (lifted) are drawn as a card.
    */
   .ranked-row:not(.ranked-row-lifted) {
     --edge: transparent;
     clip-path: none;
-    padding: 0.75rem 0 0.75rem 0.375rem;
+    padding: 0.25rem 0.375rem;
     border: 0;
     background: none;
   }
 
-  .ranked-row:not(.ranked-row-lifted) + .ranked-row {
-    border-top: 1px solid var(--color-line-soft);
+  @media (hover: hover) {
+    .ranked-row:not(.ranked-row-lifted):hover {
+      background: color-mix(in oklab, var(--color-accent) 6%, transparent);
+    }
+  }
+
+  .ranked-row:not(.ranked-row-lifted):has(.task-details) {
+    margin: 0.5rem 0;
+    padding-block: 0.625rem;
+    border: 1px solid var(--color-line-soft);
+    background: color-mix(in oklab, var(--color-accent) 6%, transparent);
+  }
+
+  /* A closed Task: its title, what it holds, its due day and its Project on one line. The title's button covers the line. */
+  .task-line {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 1.5rem;
+  }
+
+  .task-toggle {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .task-toggle::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+
+  .task-toggle[aria-expanded="true"] {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .task-toggle:focus-visible {
+    color: var(--color-accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .task-line-gap {
+    flex: 1;
+  }
+
+  .task-marks {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.75rem;
+    color: var(--color-muted);
+  }
+
+  .task-line-due,
+  .task-line-project {
+    flex: none;
+    font-size: 0.8125rem;
+  }
+
+  .task-line-project {
+    max-width: 10rem;
+    overflow: hidden;
+    color: var(--color-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .task-details {
+    cursor: auto;
+  }
+
+  .task-foot-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+  }
+
+  .task-add-subtask {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 1.5rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font-size: 0.875rem;
+    color: var(--color-muted);
+    cursor: pointer;
+  }
+
+  .task-add-subtask:focus-visible {
+    color: var(--color-accent);
+  }
+
+  @media (hover: hover) {
+    .task-add-subtask:enabled:hover {
+      color: var(--color-accent);
+    }
+  }
+
+  .subtask-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding: 0.125rem 0;
+    font-size: 0.9375rem;
+  }
+
+  .subtask-actions {
+    display: flex;
+    flex: none;
+    gap: 0.25rem;
+  }
+
+  .subtask-menu {
+    display: none;
+  }
+
+  /* With a mouse, the grip and a Subtask's controls wait until the row is pointed at or holds the focus. */
+  @media (hover: hover) {
+    .ranked-row:not(.ranked-row-lifted) .ranked-grip,
+    .subtask-actions {
+      opacity: 0;
+    }
+
+    .ranked-row:hover .ranked-grip,
+    .ranked-row .ranked-grip:focus-visible,
+    .subtask-row:hover .subtask-actions,
+    .subtask-row:focus-within .subtask-actions {
+      opacity: 1;
+    }
   }
 
   .ranked-row[data-dragging] {
@@ -3923,15 +4067,27 @@ body {
   }
 
   @media (max-width: 520px) {
-    .ranked-row {
-      flex-wrap: wrap;
+    /* The Project goes under the title: a touch row is tall enough for both. */
+    .task-line {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      align-content: center;
+      row-gap: 0;
     }
 
-    .task-project {
-      order: 1;
-      flex-basis: calc(100% - 3.5rem);
+    .task-line > .task-line-gap,
+    .subtask-actions {
+      display: none;
+    }
+
+    .subtask-menu {
+      display: block;
+    }
+
+    .task-line-project {
+      grid-column: 1 / -1;
       max-width: none;
-      margin-left: 3.5rem;
+      font-size: 0.75rem;
     }
   }
 
@@ -4010,6 +4166,32 @@ body {
     cursor: pointer;
   }
 
+  /* A thin outline, so a list of open Tasks reads as its titles. */
+  @media not (forced-colors: active) {
+    .ranked-row .task-done {
+      appearance: none;
+      border: 1.5px solid var(--color-muted);
+      border-radius: 0.25rem;
+      background: transparent;
+    }
+
+    .ranked-row .task-done:checked {
+      border-color: var(--color-accent);
+      background: var(--color-accent);
+    }
+
+    .ranked-row .task-done:checked::after {
+      content: "";
+      display: block;
+      width: 0.3125rem;
+      height: 0.5625rem;
+      margin: 0.0625rem auto 0;
+      border: solid var(--color-panel);
+      border-width: 0 2px 2px 0;
+      transform: rotate(45deg);
+    }
+  }
+
   /* The box stays small; the label around it is the 24px target (44px on a touch screen). */
   .task-done-hit {
     display: grid;
@@ -4028,7 +4210,18 @@ body {
       height: 2.75rem;
     }
 
-    .task-open {
+    .ranked-row,
+    .subtask-row {
+      gap: 0;
+    }
+
+    .subtask-row > .min-w-0 {
+      padding-block: 0.625rem;
+    }
+
+    .task-open,
+    .task-line,
+    .task-add-subtask {
       min-height: 2.75rem;
     }
   }

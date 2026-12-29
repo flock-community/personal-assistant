@@ -15,7 +15,15 @@ async function addTask(page: Page, title: string) {
   await expect(page.getByRole("listitem").filter({ hasText: title }).first()).toBeVisible();
 }
 
+/** A Task is one line until it is opened; its controls and Subtasks are in the open Task. */
+async function openTask(page: Page, title: string) {
+  const toggle = page.getByRole("button", { name: title, exact: true });
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+}
+
 async function addSubtask(page: Page, task: string, title: string) {
+  await openTask(page, task);
   const form = page.getByRole("form", { name: `New subtask of ${task}` });
   if (!(await form.isVisible())) await page.getByRole("button", { name: `Add subtask to ${task}` }).click();
   await form.getByLabel("Title").fill(title);
@@ -32,6 +40,42 @@ test("the user adds Subtasks to a Task and sees them under it, not among the Tas
   await expect(subtasks.getByRole("listitem")).toHaveText([/Buy paint/, /Sand the walls/]);
   await expect(page.getByRole("list", { name: "All tasks by priority" }).getByRole("listitem")).toHaveCount(1 + 2);
   await expect(page.getByRole("heading", { name: "All tasks · 1" })).toBeVisible();
+});
+
+test("a Task is one line that says what it holds, and one Task is open at a time", async ({ page }) => {
+  await addTask(page, "Paint the hall");
+  await page.getByRole("form", { name: "New task" }).getByRole("button", { name: "Done" }).click();
+  await addTask(page, "Water the plants");
+  await page.getByRole("form", { name: "New task" }).getByRole("button", { name: "Done" }).click();
+  const hall = page.getByRole("button", { name: "Paint the hall", exact: true });
+  const plants = page.getByRole("button", { name: "Water the plants", exact: true });
+  const row = page.getByRole("list", { name: "All tasks by priority" }).getByRole("listitem").first();
+  await expect(page.getByRole("button", { name: /^(Add subtask|Edit|Delete)/ })).toHaveCount(0);
+  expect((await row.boundingBox())!.height).toBeLessThanOrEqual(36);
+
+  await addSubtask(page, "Paint the hall", "Buy paint");
+  await page.getByRole("checkbox", { name: "Mark Buy paint done" }).click();
+  await plants.click();
+  await expect(plants).toHaveAttribute("aria-expanded", "true");
+  await expect(hall).toHaveAttribute("aria-expanded", "false");
+  await expect(row).toContainText("1 of 1 subtask done");
+  await expect(page.getByRole("list", { name: "Subtasks of Paint the hall" })).toHaveCount(0);
+
+  await plants.focus();
+  await page.keyboard.press("Enter");
+  await expect(plants).toHaveAttribute("aria-expanded", "false");
+});
+
+test("on a phone the actions of a Subtask are in one menu", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await addTask(page, "Paint the hall");
+  await addSubtask(page, "Paint the hall", "Buy paint");
+  await addSubtask(page, "Paint the hall", "Sand");
+  await expect(page.getByRole("button", { name: "Move Sand up" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Actions for Sand" }).click();
+  await page.getByRole("group", { name: "Actions for Sand" }).getByRole("button", { name: "Move up" }).click();
+  await expect(page.getByRole("list", { name: "Subtasks of Paint the hall" }).getByRole("listitem")).toHaveText([/Sand/, /Buy paint/]);
 });
 
 test("a Subtask is completed, reopened, edited, moved and deleted", async ({ page }) => {
@@ -155,6 +199,7 @@ test("deleting an archived Project leaves its Tasks in no Project, listed with t
   await expect(page.getByRole("button", { name: "Old", exact: true })).toHaveCount(0);
 
   await page.getByRole("tab", { name: "All tasks" }).click();
+  await openTask(page, "Report");
   await expect(page.getByLabel("Project of Report")).toHaveValue("");
 });
 
