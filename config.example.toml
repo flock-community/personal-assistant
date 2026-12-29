@@ -111,9 +111,14 @@ path = "~/vaults/assistant"
 # The Calendars (ADR 0077): the assistant's own, and a read-only one for each secret ICS address the user adds on the
 # client's Features page, under Calendar. An address in CALENDAR_ICS_URL is adopted once, while none was added there.
 # days is how far ahead the block in the current Message reads. enabled is the switch on the Features page (ADR 0069).
+# create_events, change_events and delete_events say what the assistant may do to the events of your own calendars, with a
+# tool in a conversation (ADR 0095); an ICS calendar is read only.
 [calendar]
 enabled = true
 days = 7
+create_events = true
+change_events = true
+delete_events = true
 
 # What the assistant stores about your mail (ADR 0038): summaries, verdicts and drafts. A cap is the most rows of a kind;
 # the sweeper deletes the oldest summaries and verdicts over it, and a new draft over its cap is refused. ttl_days is the

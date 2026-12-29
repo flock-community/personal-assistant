@@ -50,6 +50,8 @@ the log filter; log lines carry ids, counts and timings only.
 - **Calendar** (ADR 0077): the assistant keeps its own Calendars, and a read-only one for each secret ICS address
   (https only) the user adds under Features > Calendar in the client. An address in `CALENDAR_ICS_URL` is adopted once,
   while none was added there. The next `calendar.days` days lead the first current Message, between `<calendar>` markers.
+  The model changes the Events of the Local Calendars with `create_event`, `change_event` and `delete_event`; each has a
+  switch on the Features page (ADR 0095).
 - **Gmail** (ADR 0021, 0022): off by default. The Connector is the `connector-gmail` binary of this workspace
   (`crates/connector-gmail`); `make build` (or `cargo build --bin connector-gmail`) puts it next to `personal-assistant`, where the
   backend looks for it unless `connectors.gmail.command` names another program. To set it up, open Features > Gmail in

@@ -6,9 +6,11 @@ mod background;
 mod calendar;
 mod calendar_edit;
 mod calendar_sync;
+mod calendar_tools;
 mod consolidation;
 mod erase;
 mod harness;
+mod local_writes;
 mod mail;
 mod mail_acts;
 mod mail_assist;
@@ -38,6 +40,7 @@ pub use backfill::EmbeddingBackfill;
 pub use calendar::{CalendarService, SwitchedCalendar};
 pub use calendar_edit::CalendarEditor;
 pub use calendar_sync::{CalendarSync, StoredCalendars};
+pub use calendar_tools::CalendarTools;
 pub use consolidation::ConsolidationService;
 pub use erase::EraseService;
 pub use harness::{HarnessService, HarnessStart};
@@ -261,6 +264,12 @@ impl Services {
             memory.clone(),
             assistant.clone(),
             tasks.clone(),
+            Arc::new(CalendarTools::new(
+                calendar_editor.clone(),
+                ports.approvals.clone(),
+                ports.clock.clone(),
+                settings.clone(),
+            )),
             vault.clone(),
             modes.clone(),
         ));
