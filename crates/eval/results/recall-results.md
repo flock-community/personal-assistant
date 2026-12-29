@@ -159,3 +159,8 @@ no embedding model was served on the machine.
 | 2026-11-28 | 68dda769 | keyword+vector | 50 | 0 | 0.55 | 15/16 (0.8, max 6) | 4/6 (1.3, max 3) | 6/6 (0.5, max 1) | 6/6 (0.3, max 2) | 6/8 (3.1, max 12) | 6/6 (0.0, max 0) | 3/6 (1.2, max 5) | 2/2 (1.5, max 3) | 8/8 (0.0, max 0) | 56/64 (1.0, max 12) |
 Hybrid run with the embedding server on the CPU (`--device none`, 4 threads), next to Inkling 2 Mini: the vector
 search adds three cases over keyword alone, one of them cross-language.
+| 2026-12-29 | 004d80bf | keyword+vector | 50 | 0 | 0.45 | 14/16 (0.8, max 6) | 4/6 (0.7, max 3) | 6/6 (0.7, max 1) | 6/6 (1.0, max 5) | 6/8 (3.1, max 12) | 6/6 (0.3, max 2) | 2/6 (0.5, max 2) | 2/2 (1.5, max 3) | 8/8 (0.0, max 0) | 54/64 (0.9, max 12) |
+| 2026-12-29 | 004d80bf | keyword+vector | 50 | 0 | 0.55 | 15/16 (0.8, max 6) | 4/6 (1.2, max 3) | 6/6 (0.5, max 1) | 6/6 (0.3, max 2) | 6/8 (3.1, max 12) | 6/6 (0.0, max 0) | 3/6 (1.2, max 5) | 2/2 (1.5, max 3) | 8/8 (0.0, max 0) | 56/64 (0.9, max 12) |
+| 2026-12-29 | 004d80bf | keyword+vector | 50 | 0 | 0.65 | 15/16 (1.1, max 13) | 6/6 (1.0, max 2) | 6/6 (0.5, max 1) | 6/6 (0.7, max 4) | 6/8 (4.2, max 16) | 6/6 (0.0, max 0) | 5/6 (1.7, max 6) | 2/2 (4.0, max 8) | 8/8 (0.0, max 0) | 60/64 (1.3, max 16) |
+| 2026-12-29 | 004d80bf | keyword+vector | 50 | 0 | 0.75 | 16/16 (2.1, max 22) | 6/6 (1.2, max 3) | 6/6 (0.5, max 1) | 6/6 (0.7, max 4) | 1/8 (14.1, max 27) | 6/6 (2.2, max 4) | 6/6 (1.8, max 7) | 2/2 (10.5, max 21) | 8/8 (0.0, max 0) | 57/64 (3.2, max 27) |
+| 2026-12-29 | 004d80bf | keyword+vector | 50 | 0 | 1 | 16/16 (2.2, max 23) | 6/6 (1.2, max 3) | 6/6 (0.5, max 1) | 6/6 (0.7, max 4) | 0/8 (28.0, max 28) | 6/6 (2.3, max 4) | 6/6 (1.8, max 7) | 2/2 (14.0, max 28) | 8/8 (0.0, max 0) | 56/64 (5.1, max 28) |
