@@ -175,7 +175,7 @@ async fn of_two_events_with_one_title_nothing_is_deleted_until_the_model_says_wh
     app.put("Gym", "2026-09-22T16:00:00Z", "2026-09-22T17:00:00Z");
 
     let told = app.ask("delete_event", r#"{"event":"Gym","on":"2026-09-22"}"#).await;
-    assert!(told.starts_with("Not changed: 2 events are called Gym."), "{told}");
+    assert!(told.starts_with("Not changed: these events are called Gym."), "{told}");
     assert!(told.contains("2026-09-22 Tue 09:00") && told.contains("2026-09-22 Tue 19:00"), "{told}");
     assert_eq!(app.events().len(), 2);
 
@@ -284,4 +284,47 @@ async fn a_switch_that_is_off_takes_its_tool_away_also_after_an_approval() {
     let app = App::with_settings(Settings { calendar_enabled: false, ..settings() });
     app.ask("create_event", r#"{"title":"X","start":"2026-09-22"}"#).await;
     assert!(app.offered().is_empty() && app.events().is_empty());
+}
+
+#[tokio::test]
+async fn one_of_two_equal_events_is_deleted_and_two_that_differ_only_in_notes_are_left() {
+    let app = App::new();
+    app.put("Gym", "2026-09-22T06:00:00Z", "2026-09-22T07:00:00Z");
+    app.put("Gym", "2026-09-22T06:00:00Z", "2026-09-22T07:00:00Z");
+    app.ask("delete_event", r#"{"event":"Gym","on":"2026-09-22T09:00"}"#).await;
+    assert_eq!(app.events().len(), 1);
+
+    let other = EventFields {
+        title: "Gym".into(),
+        start: "2026-09-22T06:00:00Z".parse().unwrap(),
+        end: "2026-09-22T07:00:00Z".parse().unwrap(),
+        all_day: false,
+        location: Some("Main street".into()),
+        notes: "Other".into(),
+    };
+    app.fakes.store.put_local_event(None, "personal", &other).unwrap();
+    let told = app.ask("delete_event", r#"{"event":"Gym","on":"2026-09-22T09:00"}"#).await;
+    assert!(told.contains("in the Calendar tab"), "{told}");
+    assert_eq!(app.events().len(), 2);
+}
+
+#[tokio::test]
+async fn an_event_that_only_runs_into_the_day_is_not_deleted() {
+    let app = App::new();
+    app.put("Party", "2026-09-21T19:00:00Z", "2026-09-21T23:00:00Z");
+
+    let told = app.ask("delete_event", r#"{"event":"Party","on":"2026-09-22"}"#).await;
+
+    assert!(told.contains("2026-09-21 Mon 22:00"), "{told}");
+    assert_eq!(app.events().len(), 1);
+}
+
+#[tokio::test]
+async fn an_event_is_found_by_its_title_as_the_calendar_block_writes_it() {
+    let app = App::new();
+    app.put("Review  <draft>", "2026-09-22T06:00:00Z", "2026-09-22T07:00:00Z");
+
+    app.ask("delete_event", r#"{"event":"Review ‹draft›","on":"2026-09-22"}"#).await;
+
+    assert!(app.events().is_empty());
 }

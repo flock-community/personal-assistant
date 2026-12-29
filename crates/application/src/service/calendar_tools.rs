@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use chrono::{Days, Duration, NaiveDate, NaiveDateTime, NaiveTime};
+use chrono::{DateTime, Days, Duration, NaiveDate, NaiveDateTime, NaiveTime, Utc};
 use chrono_tz::Tz;
-use pa_domain::calendar::event_line;
+use pa_domain::calendar::{MAX_TITLE, event_line};
 use pa_domain::connector::{ModelTool, PendingApproval, ToolCall, ToolExchange};
 use pa_domain::model::ApprovalId;
 use pa_domain::vault::text as one_line;
@@ -105,11 +105,15 @@ impl Span {
 
     fn of(listed: &ListedEvent, zone: Tz) -> Self {
         let event = &listed.event;
-        Self {
-            start: event.start.with_timezone(&zone).naive_local(),
-            end: event.end.with_timezone(&zone).naive_local(),
-            all_day: event.all_day,
+        let local = |at: DateTime<Utc>| at.with_timezone(&zone).naive_local();
+        if !event.all_day {
+            return Self { start: local(event.start), end: local(event.end), all_day: false };
         }
+        // By their dates: where summer time skips midnight, a day starts at one o'clock.
+        let first = local(event.start).date();
+        let last = local(event.end - Duration::seconds(1)).date().max(first);
+        let midnight = |day: NaiveDate| day.and_time(NaiveTime::MIN);
+        Self { start: midnight(first), end: midnight(last) + Duration::days(1), all_day: true }
     }
 
     fn starts(&self) -> When {
@@ -172,6 +176,12 @@ fn described(call: &ToolCall) -> String {
     }
 }
 
+/// Whether the model means this title: in any case, and as the calendar block writes it.
+fn is_titled(event: &ListedEvent, wanted: &str) -> bool {
+    let shown = |title: &str| one_line(title, MAX_TITLE).to_lowercase();
+    shown(&event.event.title) == shown(wanted)
+}
+
 /// The Event as the model is told of it.
 fn told(listed: &ListedEvent, zone: Tz) -> String {
     let span = Span::of(listed, zone);
@@ -198,7 +208,7 @@ impl CalendarTools {
         let event = || text_property("The current title of the event");
         let on = || {
             text_property(
-                "When the event is now: its day as YYYY-MM-DD, or its start as YYYY-MM-DDTHH:MM when several that day have the title",
+                "When the event starts now: its day as YYYY-MM-DD, or its start as YYYY-MM-DDTHH:MM when several that day have the title",
             )
         };
         let start = || {
@@ -394,28 +404,31 @@ impl CalendarTools {
         let days = if on.is_some() { Days::new(1) } else { LOOK_AHEAD };
         let until = from.checked_add_days(days).ok_or("that day is out of range.")?;
         let own = self.own()?;
-        let (mut found, others): (Vec<ListedEvent>, Vec<ListedEvent>) = self
+        let (found, others): (Vec<ListedEvent>, Vec<ListedEvent>) = self
             .calendars
             .events(Some((from, until)))
             .await?
             .into_iter()
-            .filter(|e| e.event.title.trim().to_lowercase() == title.to_lowercase())
-            .filter(|e| match on {
-                Some(at @ When::At(_)) => Span::of(e, zone).starts() == at,
-                _ => true,
-            })
+            .filter(|e| is_titled(e, title))
             .partition(|e| own.iter().any(|c| c.id == e.calendar_id));
-        if found.len() > 1 {
+        let starts_then = |e: &&ListedEvent| {
+            let start = Span::of(e, zone).starts();
+            on.is_none_or(|on| if on.is_day() { start.day() == on.day() } else { start == on })
+        };
+        let named: Vec<&ListedEvent> = found.iter().filter(starts_then).collect();
+        if let Some(first) = named.first()
+            && named.iter().all(|e| (&e.event, &e.notes) == (&first.event, &first.notes))
+        {
+            // One, or copies of it, of which any will do.
+            return Ok((*first).clone());
+        }
+        if !found.is_empty() {
             let lines: Vec<String> = found.iter().take(10).map(|e| told(e, zone)).collect();
             return Err(format!(
-                "{} events are called {title}. Say which in `on`, with its day and time:\n{}",
-                found.len(),
+                "these events are called {title}. Say which in `on`, with its day and time; if that does not tell them apart, the user can change the right one in the Calendar tab.\n{}",
                 lines.join("\n")
             )
             .into());
-        }
-        if let Some(event) = found.pop() {
-            return Ok(event);
         }
         let readable = self.calendars.calendars()?;
         if others.iter().any(|e| readable.iter().any(|c| c.id == e.calendar_id && c.assistant_reads)) {

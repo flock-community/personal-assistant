@@ -205,7 +205,7 @@ impl Services {
         ));
         let memory = Arc::new(MemoryWatch::new(ports.model.clone(), ports.clock.clone()));
         let calendar_editor =
-            Arc::new(CalendarEditor::new(ports.calendars.clone(), harness.clone(), ports.clock.clone()));
+            Arc::new(CalendarEditor::new(ports.calendars.clone(), settings.clone(), ports.clock.clone()));
         // The Calendar tab says whether the address is set, also while the switch is off (ADR 0023, ADR 0069).
         let addressed_calendar = ports.calendar.clone();
         let calendar_port: Arc<dyn crate::port::outbound::Calendar> =

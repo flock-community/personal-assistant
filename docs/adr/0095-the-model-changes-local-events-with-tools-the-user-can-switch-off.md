@@ -17,7 +17,8 @@ Amends ADR 0077.
 
 The model has the tools `create_event`, `change_event` and `delete_event`. They write to the Local Calendars whose
 switch "The assistant reads it" is on, and to no Linked Calendar. An Event is named by its title and by its day or its
-start. When more than one Event fits, nothing changes and the model is told the time of each.
+start. When Events that differ fit, nothing changes and the model is told the time of each. The calendar block is also
+there for a user who has Local Events and no Linked Calendar.
 
 Each tool has a Harness Setting: `calendar.create_events`, `calendar.change_events` and `calendar.delete_events`. They
 are on at the start and are shown under Calendar on the Features page. A tool that is off is not offered. A write the
