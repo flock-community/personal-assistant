@@ -12,8 +12,8 @@ use pa_application::port::inbound::{
 use pa_application::port::outbound::{ApprovalStore, DisclosureStore, MailAssistStore};
 use pa_application::service::Services;
 use pa_application::settings::Settings;
-use pa_application::testing::Fakes;
-use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
+use pa_application::testing::{Fakes, StubConnector};
+use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, ConnectorTool, StandingApproval, ToolKind};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin};
 use pa_domain::model::ApprovalId;
@@ -416,5 +416,141 @@ async fn deny_sends_nothing_for_report_spam_and_once_writes_the_disclosure_befor
     assert_eq!(acts_sent(&fakes), [("report_spam".to_string(), r#"{"message_id":"m1"}"#.to_string())]);
     assert_eq!(gmail.disclosures_at_call(), [1]);
     assert_eq!(disclosures(&fakes).len(), 1);
+    assert!(services.approvals.standing_always().await.unwrap().is_empty());
+}
+
+/// The account takes no act yet: nothing is asked, and the act does not go to Gmail.
+#[tokio::test]
+async fn an_act_on_a_mail_of_another_account_never_goes_to_gmail() {
+    let mut fakes = Fakes::new().with_gmail();
+    let work = Arc::new(StubConnector::with_tools("mail-work", Vec::new()));
+    fakes.connectors.push(work.clone());
+    verdict(&fakes, "mail-work_1-a", false, false);
+    let services = services(&fakes);
+
+    for mail in ["mail-work_1-a", "mail-home_1-a"] {
+        for choice in [None, Some(ApprovalChoice::Once), Some(ApprovalChoice::Always)] {
+            for act in [MailAct::Archive, MailAct::Unarchive, MailAct::ReportSpam] {
+                let outcome = services.mail_acts.act(mail, act, choice).await.unwrap();
+                assert_eq!(outcome, MailActOutcome::Unavailable);
+            }
+        }
+    }
+    assert!(fakes.gmail.as_ref().unwrap().calls().is_empty() && work.calls().is_empty());
+    assert!(DisclosureStore::all(&*fakes.store).unwrap().is_empty());
+}
+
+const WORK_MAIL: &str = "mail-work_1-a";
+const ALL_ACTS: [MailAct; 4] =
+    [MailAct::Archive, MailAct::Unarchive, MailAct::ReportSpam, MailAct::UnreportSpam];
+
+/// The mail account `mail-work` with these acts.
+fn work(acts: &[MailAct]) -> StubConnector {
+    let tools = acts.iter().map(|act| ConnectorTool {
+        name: act.tool().into(),
+        description: String::new(),
+        parameters_schema: "{}".into(),
+        kind: ToolKind::OutwardAct,
+        choices: vec![ApprovalChoice::Once, ApprovalChoice::Session],
+    });
+    let work = StubConnector::with_tools("mail-work", tools.collect());
+    *work.result.lock().unwrap() = Some(r#"{"id":"mail-work_1-a","in_spam":true}"#.into());
+    work
+}
+
+/// `test.always-per-account`: an Always is for one act of one account.
+#[tokio::test]
+async fn an_always_of_one_account_does_not_cover_another_and_the_disclosure_names_the_account() {
+    let fakes = Fakes::new().with_gmail().with_connector(work(&ALL_ACTS));
+    for id in ["m1", WORK_MAIL] {
+        verdict(&fakes, id, false, false);
+    }
+    grant(&fakes, "archive_message", ApprovalOrigin::Button);
+    let (services, work) = (services(&fakes), fakes.connectors[0].clone());
+    let request = MailActRequest {
+        connector: "mail-work".into(),
+        arguments: format!(r#"{{"message_id":"{WORK_MAIL}"}}"#),
+        ..request(MailAct::Archive, &ONCE_ALWAYS_DENY, None)
+    };
+
+    let act = |id: &'static str, choice| services.mail_acts.act(id, MailAct::Archive, choice);
+    assert_eq!(act(WORK_MAIL, None).await.unwrap(), MailActOutcome::ApprovalNeeded(request.clone()));
+    assert!(work.calls().is_empty());
+    let always = act(WORK_MAIL, Some(ApprovalChoice::Always)).await.unwrap();
+    assert_eq!(always, MailActOutcome::Done(request.clone()));
+    assert_eq!(act(WORK_MAIL, None).await.unwrap(), MailActOutcome::Done(request));
+
+    assert_eq!(work.calls().len(), 2);
+    assert!(fakes.gmail.as_ref().unwrap().calls().is_empty(), "nothing goes to Gmail");
+    assert!(disclosures(&fakes).iter().all(|sent| sent.connector == "mail-work"));
+    let mut held: Vec<String> = services
+        .approvals
+        .standing_always()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|always| always.connector)
+        .collect();
+    held.sort();
+    assert_eq!(held, ["gmail", "mail-work"]);
+}
+
+/// The rule of ADR 0066 holds as it is. A mail of such an account has no sender check, which is not a failed one.
+#[tokio::test]
+async fn a_mail_of_another_account_offers_always_only_with_a_verdict_that_does_not_flag_it() {
+    let conditions = [
+        (None, Some(AlwaysWithheld::Unchecked)),
+        (Some(true), Some(AlwaysWithheld::Flagged)),
+        (Some(false), None),
+    ];
+    for (flagged, withheld) in conditions {
+        let fakes = Fakes::new().with_connector(work(&ALL_ACTS));
+        if let Some(flagged) = flagged {
+            verdict_with_auth(&fakes, WORK_MAIL, flagged, false, "missing");
+        }
+        let asked = services(&fakes).mail_acts.act(WORK_MAIL, MailAct::Archive, None).await.unwrap();
+        let MailActOutcome::ApprovalNeeded(request) = asked else { panic!("{asked:?}") };
+        assert_eq!(request.always_withheld, withheld);
+        assert_eq!(request.offered.contains(&ApprovalChoice::Always), withheld.is_none());
+    }
+}
+
+#[tokio::test]
+async fn without_gmail_every_act_of_another_account_works_and_one_it_does_not_have_is_unavailable() {
+    let fakes = Fakes::new().with_connector(work(&ALL_ACTS));
+    let every = services(&fakes);
+    for act in ALL_ACTS {
+        let sent = every.mail_acts.act(WORK_MAIL, act, Some(ApprovalChoice::Once)).await.unwrap();
+        assert!(matches!(sent, MailActOutcome::Done(_)), "{sent:?}");
+    }
+    assert_eq!(disclosures(&fakes).len(), 4);
+    assert_eq!(every.mail_acts.act("m1", MailAct::Archive, None).await.unwrap(), MailActOutcome::Unavailable);
+
+    let fakes = Fakes::new().with_gmail().with_connector(work(&[MailAct::ReportSpam, MailAct::UnreportSpam]));
+    let some = services(&fakes);
+    for (id, act) in [
+        (WORK_MAIL, MailAct::Archive),
+        (WORK_MAIL, MailAct::Unarchive),
+        ("mail-home_1-a", MailAct::Archive),
+        ("mail-home_1-a", MailAct::ReportSpam),
+    ] {
+        assert_eq!(some.mail_acts.act(id, act, None).await.unwrap(), MailActOutcome::Unavailable, "{id}");
+    }
+    nothing_happened(&fakes);
+}
+
+/// Its Approvals were taken back with the account, so the act that ended with it does not leave a new one.
+#[tokio::test]
+async fn an_always_is_not_kept_for_an_account_that_is_removed_during_the_act() {
+    let fakes = Fakes::new().with_connector(work(&ALL_ACTS));
+    verdict(&fakes, WORK_MAIL, false, false);
+    let (services, work) = (services(&fakes), fakes.connectors[0].clone());
+    work.fail("archive_message");
+    *work.off_after.lock().unwrap() = Some("archive_message".into());
+
+    let ended =
+        services.mail_acts.act(WORK_MAIL, MailAct::Archive, Some(ApprovalChoice::Always)).await.unwrap();
+
+    assert_eq!(ended, MailActOutcome::Failed);
     assert!(services.approvals.standing_always().await.unwrap().is_empty());
 }

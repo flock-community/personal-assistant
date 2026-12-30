@@ -396,7 +396,7 @@ pub fn capped_brief(reply: &BriefReply) -> Option<String> {
 }
 
 /// The Connector a Scheduled Task may read when the user put it in the task's scope.
-pub const GMAIL: &str = "gmail";
+pub use crate::mail::GMAIL;
 /// A run a turn interrupted is tried again on the next wake, at most this many times in a row; then it fails.
 pub const MAX_ATTEMPTS: u32 = 10;
 /// A run missed while the laptop slept or the backend was down waits until the user is idle this long.

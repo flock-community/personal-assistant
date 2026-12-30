@@ -138,9 +138,10 @@ pub struct Ports {
     pub extension_storage: Arc<dyn ExtensionStore>,
 }
 
-/// Whether the user connected Gmail: the Mail tab reads it, and a Gmail search can be offered (ADR 0034, ADR 0072).
-pub(crate) fn gmail_connected(ports: &Ports) -> bool {
-    ports.connectors.iter().any(|c| c.name() == mail::CONNECTOR)
+/// Whether the user connected a mail account: the Mail tab reads it, and a search of the mail can be offered (ADR 0034,
+/// ADR 0072). Every account takes the searches of `pa_domain::address`.
+pub(crate) fn mail_connected(ports: &Ports) -> bool {
+    ports.connectors.iter().any(|c| pa_domain::mail::is_mail_account(c.name()) && c.enabled())
 }
 
 /// A failure as a log line may show it. The ports' errors carry an operation, a status or a cause by contract, never
@@ -240,7 +241,6 @@ impl Services {
             ports.mail_inbox_runs.clone(),
             mail.clone(),
             ports.clock.clone(),
-            crate::port::inbound::Mail::configured(mail.as_ref()),
         ));
         let assistant = Arc::new(AssistantService::new(
             ports.assistant_name.clone(),

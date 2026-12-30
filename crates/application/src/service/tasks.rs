@@ -1547,7 +1547,7 @@ impl TaskService {
                 tasks
                     .iter()
                     .any(|t| made.iter().any(|a| a.task_id == t.id))
-                    .then(|| super::mail::CONNECTOR.to_string())
+                    .then(|| pa_domain::mail::GMAIL.to_string())
             }
             from => from,
         };

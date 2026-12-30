@@ -10,7 +10,7 @@ use pa_domain::model::{
     SessionId, Thread, ThreadId, UserMessage,
 };
 
-use super::mail_assist::DISCUSSED_MAIL;
+use super::mail_assist::is_discussed_mail;
 use super::{AssistantService, ConsolidationService, ModeService, NotebookService, Ports, ReplyService};
 use crate::port::inbound::{
     Consolidation, RetryOutcome, SendMessages, SendOutcome, SessionListItem, SessionMail, SessionView,
@@ -135,7 +135,7 @@ impl SessionService {
             .sessions
             .exchanges(&session.id)?
             .remove(&opening.id)
-            .and_then(|e| e.into_iter().find(|e| e.exchange.call.name == DISCUSSED_MAIL)))
+            .and_then(|e| e.into_iter().find(|e| is_discussed_mail(&e.exchange.call.name))))
     }
 
     fn found(&self, id: &SessionId) -> Result<Session, StoreError> {

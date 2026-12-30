@@ -977,3 +977,24 @@ async fn modify_labels_still_refuses_spam_and_get_message_says_whether_the_mail_
     assert_eq!((inbox["in_spam"].as_bool(), spam["in_spam"].as_bool()), (Some(false), Some(true)));
     connector.close().await;
 }
+
+/// An id of another mail account (`mail-<name>_...`) reads as a Gmail id in every other way, so it could go to Google.
+#[tokio::test]
+async fn an_id_of_another_mail_account_is_refused_by_every_tool_before_any_request() {
+    let (google, mut connector) = started().await;
+    let id = "mail-work_6723-00000000000000000000000000000000";
+    let read = connector.call("get_message", json!({ "id": id })).await;
+    assert_eq!((read.is_error, read.text.as_str()), (true, "id is not a Gmail message id"));
+    for tool in [
+        "modify_labels",
+        "archive_message",
+        "unarchive_message",
+        "label_assistant",
+        "report_spam",
+        "unreport_spam",
+    ] {
+        let refused = connector.call(tool, json!({ "message_id": id, "add": ["Paid"] })).await;
+        assert_eq!(refused.text, "message_id is not a Gmail message id", "{tool}");
+    }
+    assert!(google.requests().await.is_empty());
+}

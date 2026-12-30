@@ -8,8 +8,8 @@ const actions: RelatedPagesActions = {
   onPeople: () => Promise.resolve([]),
   onLink: () => Promise.resolve(),
 };
-const body = (related: RelatedPages) =>
-  renderToStaticMarkup(<RelatedPagesBody related={related} senderName="Anna de Vries" actions={actions} onLinked={() => undefined} />);
+const body = (related: RelatedPages, mailId = "m1") =>
+  renderToStaticMarkup(<RelatedPagesBody mailId={mailId} related={related} senderName="Anna de Vries" actions={actions} onLinked={() => undefined} />);
 const person = (name: string): RelationSummary => ({ relationId: `r-${name}`, name, facts: 1, links: [], addresses: [] });
 
 describe("RelatedPagesBody", () => {
@@ -51,6 +51,13 @@ describe("RelatedPagesBody", () => {
     );
     expect(html).not.toContain("Link the sender");
     expect(html).not.toContain("From ");
+  });
+
+  it("does not say that Gmail checked the sender of a mail of another account", () => {
+    const html = body({ sender: { unconfirmed: true }, pages: [] }, "mail-work_1-a");
+
+    expect(html).toContain("The sender check is done for Gmail only, so a sender in this account is matched to no person.");
+    expect(html).not.toContain("Gmail did not confirm");
   });
 
   it("shows no (i) for a mail without a sender address, or with a confirmed one", () => {

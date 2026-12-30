@@ -34,7 +34,7 @@ use pa_domain::tasks::{
 };
 use pa_domain::vault::{ConflictedNote, Vault, VaultChoice, VaultNote};
 
-use crate::feature::SecretSource;
+use crate::feature::{Outcome, SecretSource};
 use crate::transcription::SpeechModel;
 
 /// A store failed. The text names the operation and the cause, never stored Personal Data.
@@ -981,6 +981,29 @@ pub trait ModeStore: Send + Sync {
 /// Move to inbox of a mail in Trash (ADR 0066). Any other text may mean the call was made.
 pub const CONNECTOR_REFUSED: &str = "The Connector refused the call. Nothing was changed";
 
+/// The text of a [`ConnectorError`] for a search a mail account does not take. The user reads it in the Mail tab.
+pub const MAIL_SEARCH_REFUSED: &str = "This mail account can be searched with words, \"a phrase\", from:, to:, subject:, \
+is:unread, is:read, newer_than:7d, older_than:7d, OR, and in: with inbox, sent, archive, spam or trash. Without in:, it \
+looks in the inbox, the archive and the sent mail.";
+
+/// Every text of a [`ConnectorError`] for a search a mail account does not do. Each says why, for the user and the model.
+pub const MAIL_SEARCH_REFUSALS: [&str; 6] = [
+    MAIL_SEARCH_REFUSED,
+    "The search took too long. Make it smaller, for example with from:, subject: or newer_than:7d.",
+    "This mail account has no archive folder that the assistant knows, so in:archive does not work here.",
+    "This mail account has no spam folder that the assistant knows, so in:spam does not work here.",
+    "This mail account has no folder for sent mail that the assistant knows, so in:sent does not work here.",
+    "This mail account has no trash folder that the assistant knows, so in:trash does not work here.",
+];
+
+/// The text of a [`ConnectorError`] for a mail that is no longer in its account.
+pub const MAIL_NOT_FOUND: &str = "That mail is not in this mail account any more.";
+
+/// The text of a [`ConnectorError`] for a call to a mail account whose password its server refused. Nothing was changed.
+/// The user reads it in the Mail tab.
+pub const MAIL_SIGN_IN_REFUSED: &str = "The mail server no longer takes the password of this account. Enter the new one \
+on the Features page, under Other mail accounts.";
+
 /// A Connector call failed. The text is fixed: what the Connector or the service said can be Personal Data.
 #[derive(Debug, thiserror::Error)]
 #[error("connector: {0}")]
@@ -994,6 +1017,11 @@ pub trait Connector: Send + Sync {
     fn name(&self) -> &str;
 
     fn tools(&self) -> Vec<ConnectorTool>;
+
+    /// The address of a mail account, for the user to know it by. None when the Connector does not say.
+    fn address(&self) -> Option<&str> {
+        None
+    }
 
     /// False while the Connector cannot be used, such as the Vault with no folder chosen: its tools are not on offer.
     fn enabled(&self) -> bool {
@@ -1026,6 +1054,54 @@ pub trait Connector: Send + Sync {
     async fn act(&self, _tool: &str, _arguments: &str) -> Option<Result<Acted, ConnectorError>> {
         None
     }
+}
+
+/// What a mail account the user added does now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MailAccountUse {
+    InUse,
+    /// Added while the backend ran: it is used from the next start.
+    AtNextStart,
+    /// Its removal failed halfway: it does nothing, and it is still stored.
+    HalfRemoved,
+    /// Its server refused the password at the last call.
+    PasswordRefused,
+}
+
+/// A mail account the user added. It holds no password.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddedMailAccount {
+    pub name: String,
+    pub address: String,
+    pub server: String,
+    pub now: MailAccountUse,
+}
+
+/// The mail accounts at other servers than Gmail's, which the user adds and removes on the Features page.
+#[async_trait]
+pub trait MailAccountSetup: Send + Sync {
+    /// The user's switch over all of them.
+    fn on(&self) -> Result<bool, StoreError>;
+
+    /// In the order they were added.
+    fn accounts(&self) -> Result<Vec<AddedMailAccount>, StoreError>;
+
+    /// Applies at once to the accounts in use.
+    async fn switch(&self, on: bool) -> Result<(), StoreError>;
+
+    /// Tries the login at the server, and keeps the account only when the server took it. For the name of an account that
+    /// is there, at the same address and server, it replaces the password, at once and with nothing else changed. A
+    /// refusal names "name", "address", "server" or "password", and never what was entered.
+    async fn add(
+        &self,
+        name: &str,
+        address: &str,
+        server: &str,
+        password: &str,
+    ) -> Result<Outcome, StoreError>;
+
+    /// Stops the account at once, before anything of it is deleted. A name that is not there changes nothing.
+    async fn remove(&self, name: &str) -> Result<(), StoreError>;
 }
 
 /// The Connectors the user adds while the backend runs, such as MCP servers (ADR 0094). We did not write their tools, so

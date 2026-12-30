@@ -150,7 +150,7 @@ enum NotebookPageKind {
 
 /* One page of the Notebook view (ADR 0072). A Thread and a Relation can share a title, so kind tells them apart.
    markdown is the page the model wrote, links shown as page names, each heading one level down. mailQuery: on a Thread
-   page while Gmail is connected, the Gmail search for the title; the client shows it as a link under the page heading. No text the model wrote opens an address of the client. */
+   page while a mail account is connected, the search of its mail for the title; the client shows it as a link under the page heading. No text the model wrote opens an address of the client. */
 type NotebookPage {
   title: String,
   kind: NotebookPageKind,
@@ -938,6 +938,23 @@ endpoint RemoveIcsCalendar DELETE /calendars/ics/{id: String} -> {
   404 -> Problem
 }
 
+/* A mail account the Mail tab can show: Gmail, or one at another IMAP server. id is the name of its Connector, and what
+   the other mail endpoints take as account. name is "Gmail" or the short name the user gave the account. labels, archive
+   and spam say what the account can do besides listing and reading. */
+type MailAccount {
+  id: String,
+  name: String,
+  address: String?,
+  labels: Boolean,
+  archive: Boolean,
+  spam: Boolean
+}
+
+/* Gmail first. Empty without a mail account. */
+endpoint ListMailAccounts GET /mail/accounts -> {
+  200 -> MailAccount[]
+}
+
 /* The Mail tab (ADR 0034): the user's own Gmail, read through the Gmail Connector for the user. The model sees a mail only when the user asks for mail assist (ADR 0038) or attaches it to a Session with DiscussMail (ADR 0058). configured is false when the Connector is off; the lists are then empty. kind is system or user. */
 type MailLabel {
   id: String,
@@ -970,9 +987,11 @@ type MailList {
 /* truncated is true when the Connector cut the body. inInbox is true when the mail has the INBOX label: Archive
    applies to it. archived is true when the mail is out of the inbox and in none of Trash, Spam and Drafts: Move
    to inbox applies to it only (ADR 0066). inSpam is true when the mail has the SPAM label: Not spam applies to it
-   (ADR 0078). */
+   (ADR 0078). account is the id of the mail account the mail is in. In an account other than Gmail the flags say the
+   folder of the mail: the inbox, the archive or Spam. A mail in another folder, such as Sent, has none of them. */
 type MailMessage {
   id: String,
+  account: String,
   from: String,
   to: String,
   subject: String,
@@ -989,15 +1008,19 @@ endpoint ListMailLabels GET /mail/labels -> {
   424 -> Problem
 }
 
-/* q is a Gmail search query; absent lists the inbox. after is the next of the page before. A failed read answers 424. */
-endpoint ListMail GET /mail ?{q: String?, after: String?} -> {
+/* q is a Gmail search query, of which an account other than Gmail takes a part; absent lists the inbox. after is the next of the page before. account is the id of a mail
+   account; absent reads Gmail. A failed read, or an account that is not there, answers 424; 424 mail-sign-in-refused,
+   with a sentence for the user, when the server of the account refused its password. An account that does not take the
+   search answers 400 mail-search-refused, with a sentence for the user. */
+endpoint ListMail GET /mail ?{q: String?, after: String?, account: String?} -> {
   200 -> MailList
+  400 -> Problem
   424 -> Problem
 }
 
-/* The mails with a saved draft (ADR 0038), newest draft first, 25 a page. snippet is the draft. A mail Gmail does not
-   return is listed with an empty from and date and the subject "Gmail did not return this mail", so its draft can
-   still be discarded. capped is always false. */
+/* The mails with a saved draft (ADR 0038), newest draft first, 25 a page. snippet is the draft. A mail that is
+   not returned is listed with an empty from and date and a subject that says so, "Gmail did not return this mail" for
+   Gmail, so its draft can still be discarded. capped is always false. */
 endpoint ListMailDrafts GET /mail/drafts ?{after: String?} -> {
   200 -> MailList
 }
@@ -1249,10 +1272,12 @@ type MailActOutcome {
   alwaysWithheld: AlwaysWithheld?
 }
 
-/* Removes the INBOX label of the mail. 400 approval-choice-not-offered. 409 mail-act-refused: the Connector or Gmail
-   refused the call after its Disclosure; nothing was changed. 424 mail-unavailable: Gmail is not connected, or the id
-   is not a mail id; nothing was sent. 424 mail-act-failed: the call failed after its Disclosure, so the change may have
-   been made. */
+/* Removes the INBOX label of the mail. In an account other than Gmail, this and the three acts below move the mail to the
+   archive, the inbox or Spam. 400 approval-choice-not-offered. 409 mail-act-refused: the Connector or the mail server
+   refused the call after its Disclosure, for example because the server has no folder for it; nothing was changed. 424
+   mail-unavailable: the mail account is not there or does not offer the act, or the id is not a mail id; nothing was
+   sent. 424 mail-sign-in-refused: the mail server no longer takes the password of this account; nothing was changed. 424
+   mail-act-failed: the call failed after its Disclosure, so the change may have been made. */
 endpoint ArchiveMail POST MailActAnswer /mail/{id: String}/archive -> {
   200 -> MailActOutcome
   400 -> Problem
@@ -2239,9 +2264,9 @@ type RelationLink {
 
 /* A person in the user's life. facts counts the Facts about the Relation that are not links, superseded ones
    included. links are the current links only: a superseded link joins nothing. addresses are the mail addresses the
-   user gave the Relation, in lower case (ADR 0072). mailQuery is the Gmail search for the mail from or to the
-   addresses of the Relation and of the Relations linked to it; absent when Gmail is not connected or none has an
-   address. */
+   user gave the Relation, in lower case (ADR 0072). mailQuery is the search for the mail from or to the
+   addresses of the Relation and of the Relations linked to it; absent when no mail account is connected or none has
+   an address. */
 type RelationSummary {
   relationId: String,
   name: String,
