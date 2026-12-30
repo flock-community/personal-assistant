@@ -51,19 +51,6 @@ export function withOutcome(cards: ApprovalCardState[], id: ApprovalId, outcome:
   return cards.map((card) => (card.request.approvalId === id ? { ...card, outcome, repliesAtOutcome: replies, error: undefined } : card));
 }
 
-/** A new Message from the user withdraws every request of the Session still waiting (ADR 0020). */
-export function withdrawSession(cards: ApprovalCardState[], sessionId: SessionId, replies: number): ApprovalCardState[] {
-  return cards.map((card) =>
-    card.request.sessionId === sessionId && !card.outcome
-      ? {
-          ...card,
-          outcome: { kind: "decided", decision: { approvalId: card.request.approvalId, status: "WITHDRAWN" }, alreadyRecorded: false },
-          repliesAtOutcome: replies,
-        }
-      : card,
-  );
-}
-
 /** Drops the cards of the Session whose outcome came before the latest stored reply. */
 export function dropAfterReply(cards: ApprovalCardState[], sessionId: SessionId, replies: number): ApprovalCardState[] {
   const kept = cards.filter(
@@ -74,6 +61,21 @@ export function dropAfterReply(cards: ApprovalCardState[], sessionId: SessionId,
 
 export function withError(cards: ApprovalCardState[], id: ApprovalId, error: string): ApprovalCardState[] {
   return cards.map((card) => (card.request.approvalId === id ? { ...card, error } : card));
+}
+
+/**
+ * The cards in the order they came, with the requests of one group together (ADR 0070): the task writes the model asked
+ * for in one turn, shown as one card. A request alone is a group of one.
+ */
+export function groupCards(cards: ApprovalCardState[]): ApprovalCardState[][] {
+  const groups = new Map<string, ApprovalCardState[]>();
+  for (const card of cards) groups.set(card.request.group, [...(groups.get(card.request.group) ?? []), card]);
+  return [...groups.values()];
+}
+
+/** The cards of a group the user has not answered yet. */
+export function unanswered(group: ApprovalCardState[]): ApprovalCardState[] {
+  return group.filter((card) => !card.outcome);
 }
 
 /** Requests still waiting for an answer in a Session other than the one on screen. */
@@ -99,7 +101,14 @@ export function toolKindLabel(kind: ApprovalRequest["kind"]): string {
   return kind === "LOOKUP" ? "Lookup" : "Outward Act";
 }
 
-export function toolKindExplanation(kind: ApprovalRequest["kind"]): string {
+/** A Task or Event write asks only while the turn holds outside content, and changes nothing outside this machine (ADR 0065, ADR 0095). */
+export function toolKindExplanation({ connector, kind }: Pick<ApprovalRequest, "connector" | "kind">): string {
+  if (connector === "tasks") {
+    return "A change to your Tasks. The assistant read outside content in this turn, so it asks first.";
+  }
+  if (connector === "calendar") {
+    return "A change to your own calendar. The assistant read outside content in this turn, so it asks first.";
+  }
   return kind === "LOOKUP"
     ? "A Lookup sends the arguments below to the Connector and reads an answer back."
     : "An Outward Act changes something outside this machine.";
@@ -129,7 +138,7 @@ export const DISCLOSED_LABEL: Record<ApprovalChoice, string> = {
 const ALLOWED_SENTENCE: Record<ApprovalChoice, string> = {
   ONCE: "Allowed once.",
   SESSION: "Allowed for this Session.",
-  ALWAYS: "Always allowed. Revoke it in Privacy Status.",
+  ALWAYS: "Always allowed. Revoke it in Privacy.",
   DENY: "Denied.",
 };
 
@@ -140,7 +149,7 @@ export function decisionSentence(decision: ApprovalDecision): string {
     case "DENIED":
       return decision.reason ? `Denied. Reason: ${decision.reason}` : "Denied.";
     case "WITHDRAWN":
-      return "Withdrawn. A new Message from you ended the request before it was answered.";
+      return "Withdrawn before it was answered.";
     case "PENDING":
       return "Waiting for an answer.";
   }
@@ -158,6 +167,7 @@ export function outcomeSentence(outcome: ApprovalOutcome): string {
 export function disclosuresByReply(disclosures: Disclosure[]): Map<MessageId, Disclosure[]> {
   const byReply = new Map<MessageId, Disclosure[]>();
   for (const disclosure of [...disclosures].sort((a, b) => a.disclosedAt.localeCompare(b.disclosedAt))) {
+    if (disclosure.replyId === undefined) continue;
     byReply.set(disclosure.replyId, [...(byReply.get(disclosure.replyId) ?? []), disclosure]);
   }
   return byReply;

@@ -1,21 +1,25 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use chrono::{SecondsFormat, Utc};
+use chrono::{DateTime, Local, SecondsFormat, Utc};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use uuid::Uuid;
 
 use crate::api::{
-    AuditPage, Calendar, CalendarEvent, FailureReason, MailListing, MailMessage, MailSummary,
-    MemoryShortfall, Message, ModelHealth, ModelList, Receipt, ReplyEvent, ReplyKind, ReplyStats,
-    Role as Author, SendMessages, Session, UserMessage, clock_of,
+    AuditPage, Calendar, CalendarEvent, FailureReason, Heading, MailAssist, MailListing, MailMessage,
+    MailSummary, MailVerdict, MemoryShortfall, Message, ModelHealth, ModelList, Receipt, ReplyEvent,
+    ReplyEventKind, ReplyStats, SendMessages, Session, SessionSummary, UserMessageInput, clock_of,
 };
 use crate::input::Prompt;
 use crate::markdown::render_markdown;
 use crate::palette::{CARNELIAN, FAIENCE, FAINT, GOLD, GOLD_DIM, LAPIS, MUTED, RULE};
 use crate::reply::{self, Draft};
+use pa_contract::model::{
+    client_group_ref::ClientGroupRef, instant::Instant as WireInstant, mail_auth::MailAuth,
+    message_id::MessageId as WireMessageId, session_id::SessionId as WireSessionId,
+};
 
 pub const COMMANDS: [&str; 14] = [
     "/help",
@@ -51,8 +55,14 @@ const HELP_LINES: [(&str, &str); 13] = [
 ];
 
 const KEY_LINES: [(&str, &str); 7] = [
-    ("Esc", "close the Notebook, the Audit Export, the Mail, the Session list or the Model picker"),
-    ("↑/↓ 1-9 ⏎", "in Mail: move, type a number, read the mail; Esc goes back to the list"),
+    (
+        "Esc",
+        "interrupt the reply being written; close the Notebook, the Audit Export, the Mail, the Session list or the Model picker",
+    ),
+    (
+        "↑/↓ 1-9 ⏎",
+        "in Mail: move, type a number, read the mail; d discusses it in chat; Esc goes back to the list",
+    ),
     ("Ctrl+O", "open Sessions"),
     ("Ctrl+N", "new Session"),
     ("Ctrl+B", "show or hide the sidebar"),
@@ -91,6 +101,8 @@ pub enum Entry {
         when: String,
         body: Body,
         meta: String,
+        /// The user's Message whose reply was stopped with CancelReply.
+        interrupted: bool,
     },
     /// Pushes the previous Session out of view while keeping it in the scrollback.
     Spacer,
@@ -122,28 +134,36 @@ pub enum Event {
         result: Result<Receipt, String>,
     },
     Closed(Result<Session, String>),
-    Sessions(Result<Vec<Session>, String>),
+    Sessions(Result<Vec<SessionSummary>, String>),
     StreamUp,
     StreamDown,
     Reply(ReplyEvent),
     Notebook(Result<String, String>),
     Audit(Result<Vec<AuditPage>, String>),
     Models(Result<ModelList, String>),
-    /// The assistant's name (ADR 0035), as read and as the user renamed it.
+    /// The assistant's name (ADR 0055), as read and as the user renamed it.
     Named(Result<String, String>),
     Renamed(Result<String, String>),
     ModelSwitched(Result<ModelList, String>),
-    /// Time to ask whether the model server has memory for the model (ADR 0028).
+    /// Time to ask whether the model server has memory for the model (ADR 0052).
     HealthDue,
     Health(Result<ModelHealth, String>),
     /// None: nothing was left to answer.
     Retried(Result<Option<Receipt>, String>),
+    Cancelled(Result<(), String>),
     Calendar(Result<Calendar, String>),
     Agenda(Result<Calendar, String>),
     /// The first page of a mail search, and the pages after it.
     Mail(Result<MailListing, String>),
     MailMore(Result<MailListing, String>),
     MailRead(Result<MailMessage, String>),
+    /// What is stored for the mail with this id.
+    MailAssist {
+        id: String,
+        result: Result<MailAssist, String>,
+    },
+    /// The Session DiscussMail opened.
+    Discussed(Result<Session, String>),
 }
 
 /// What the UI asks of the backend; the driver runs these and answers with events.
@@ -170,6 +190,7 @@ pub enum Effect {
         session_id: String,
         answers: Vec<String>,
     },
+    CancelReply(String),
     Calendar,
     Agenda,
     /// A page of the mailbox. `more` is true for a page after the first, which adds to the list on screen.
@@ -179,6 +200,8 @@ pub enum Effect {
         more: bool,
     },
     MailRead(String),
+    MailAssist(String),
+    DiscussMail(String),
     Quit,
 }
 
@@ -211,6 +234,8 @@ pub struct MailBox {
     /// A page or a mail was asked for and has not come.
     pub waiting: bool,
     pub open: Option<Page>,
+    /// The id of the mail in `open`.
+    pub open_id: Option<String>,
 }
 
 #[derive(Debug)]
@@ -231,8 +256,8 @@ pub fn ellipsize(text: &str, width: usize) -> String {
 
 /// The date and time the event has in the configured place, sliced from `start` so this machine's zone cannot move it.
 pub fn agenda_start(event: &CalendarEvent) -> String {
-    let time = if event.all_day { "all day" } else { event.start.get(11..16).unwrap_or_default() };
-    format!("{} {time:<7}", event.start.get(5..10).unwrap_or_default())
+    let time = if event.all_day { "all day" } else { event.start.value.get(11..16).unwrap_or_default() };
+    format!("{} {time:<7}", event.start.value.get(5..10).unwrap_or_default())
 }
 
 pub fn agenda_notice(calendar: Option<&Calendar>) -> Option<&'static str> {
@@ -249,11 +274,11 @@ fn muted(text: impl Into<String>) -> Vec<Line<'static>> {
 }
 
 /// The open Sessions in the backend's order, newest first. The one on screen is always listed.
-pub fn session_list(sessions: &[Session], current: Option<&Session>) -> Vec<(Option<String>, String)> {
+pub fn session_list(sessions: &[SessionSummary], current: Option<&Session>) -> Vec<(Option<String>, String)> {
     let open: Vec<_> =
-        sessions.iter().filter(|s| s.is_open()).map(|s| (Some(s.session_id.clone()), s.label())).collect();
+        sessions.iter().filter(|s| s.is_open()).map(|s| (Some(s.id().to_string()), s.label())).collect();
     match current {
-        Some(c) if !open.iter().any(|(id, _)| id.as_deref() == Some(c.session_id.as_str())) => {
+        Some(c) if !open.iter().any(|(id, _)| id.as_deref() == Some(c.id())) => {
             let mut items = vec![(None, "New Session".to_string())];
             items.extend(open);
             items
@@ -267,7 +292,7 @@ pub struct App {
     pub entries: Vec<Entry>,
     pub prompt: Prompt,
     pub session: Option<Session>,
-    pub sessions: Vec<Session>,
+    pub sessions: Vec<SessionSummary>,
     pub stats: Option<ReplyStats>,
     pub draft: Option<Draft>,
     pub picker: Option<Picker>,
@@ -276,7 +301,7 @@ pub struct App {
     pub mail: Option<MailBox>,
     pub current_model: Option<String>,
     pub assistant_name: String,
-    /// Set while the model server has no memory for the model (ADR 0028).
+    /// Set while the model server has no memory for the model (ADR 0052).
     pub memory: Option<ModelHealth>,
     /// The Session and Messages of the last reply that failed, for /retry.
     failed: Option<(String, Vec<String>)>,
@@ -299,8 +324,14 @@ pub struct App {
     /// The user's Messages in this Session, and the ones a stored reply answers.
     asked: Vec<String>,
     answered: HashSet<String>,
+    /// The user's Messages whose reply was stopped: they stay unanswered, and no reply is awaited for them.
+    interrupted: HashSet<String>,
+    /// The entry that shows each of the user's Messages in this Session.
+    shown_at: HashMap<String, usize>,
     /// Sent and not yet acknowledged: the entry that shows it, and its text.
     sending: HashMap<String, (usize, String)>,
+    /// Esc came while a Message was still being sent: a cancel before it is stored would stop nothing.
+    cancel_after_send: bool,
     /// Groups the Messages sent while no Session is open into the one the backend mints for them.
     group: String,
 }
@@ -339,7 +370,10 @@ impl App {
             seen: HashSet::new(),
             asked: Vec::new(),
             answered: HashSet::new(),
+            interrupted: HashSet::new(),
+            shown_at: HashMap::new(),
             sending: HashMap::new(),
+            cancel_after_send: false,
             group: Uuid::new_v4().to_string(),
         };
         app.info(masthead(base_url));
@@ -356,7 +390,7 @@ impl App {
         ]
     }
 
-    /// The status-bar warning while the model server has no memory for the model (ADR 0028).
+    /// The status-bar warning while the model server has no memory for the model (ADR 0052).
     pub fn memory_label(&self) -> Option<String> {
         let health = self.memory.as_ref()?;
         health.shortfall.as_ref()?;
@@ -371,7 +405,7 @@ impl App {
     }
 
     pub fn session_id(&self) -> Option<String> {
-        self.session.as_ref().map(|s| s.session_id.clone())
+        self.session.as_ref().map(|s| s.id().to_string())
     }
 
     pub fn status(&self) -> (Status, &'static str) {
@@ -385,7 +419,12 @@ impl App {
     }
 
     fn unanswered(&self) -> bool {
-        self.asked.iter().any(|id| !self.answered.contains(id))
+        self.asked.iter().any(|id| !self.answered.contains(id) && !self.interrupted.contains(id))
+    }
+
+    /// A reply is awaited or still being written in the Session on screen.
+    pub fn replying(&self) -> bool {
+        self.waiting_since.is_some() || self.draft.as_ref().is_some_and(|d| !d.done)
     }
 
     /// The draft shows until a stored reply to the same Messages is on screen, so the text never blinks out.
@@ -464,7 +503,13 @@ impl App {
             Event::Agenda(Err(e)) => self.error(e),
             Event::Mail(Ok(listing)) => self.mail_opened(listing),
             Event::MailMore(Ok(listing)) => self.mail_more(listing),
-            Event::MailRead(Ok(message)) => self.mail_read(&message),
+            Event::MailRead(Ok(message)) => self.mail_read(&message, &mut fx),
+            Event::MailAssist { id, result } => self.mail_assist(&id, result),
+            Event::Discussed(Ok(session)) => {
+                self.mail = None;
+                self.show(session, &mut fx);
+            }
+            Event::Discussed(Err(e)) => self.error(format!("Discuss in chat failed: {e}")),
             Event::Mail(Err(e)) => self.error(e),
             Event::MailMore(Err(e)) | Event::MailRead(Err(e)) => {
                 if let Some(mail) = self.mail.as_mut() {
@@ -503,6 +548,10 @@ impl App {
                 self.waiting_since = None;
                 self.error(format!("Retry failed: {e}"));
             }
+            Event::Cancelled(Ok(())) => {}
+            Event::Cancelled(Err(e)) => {
+                self.toast = Some((format!("Could not interrupt: {e}"), self.now + TOAST_FOR));
+            }
         }
         fx
     }
@@ -514,6 +563,9 @@ impl App {
         self.seen.clear();
         self.asked.clear();
         self.answered.clear();
+        self.interrupted.clear();
+        self.shown_at.clear();
+        self.cancel_after_send = false;
         self.scroll_back = 0;
         if self.shown_any {
             self.push(Entry::Spacer);
@@ -522,7 +574,10 @@ impl App {
         self.info(vec![Line::from(vec![
             Span::styled("── ", Style::new().fg(GOLD_DIM)),
             Span::styled(session.label(), Style::new().fg(GOLD)),
-            Span::styled(format!(" · opened {} ──", clock_of(&session.opened_at)), Style::new().fg(GOLD_DIM)),
+            Span::styled(
+                format!(" · opened {} ──", clock_of(&session.opened_at.value)),
+                Style::new().fg(GOLD_DIM),
+            ),
         ])]);
         if session.messages.is_empty() {
             self.info(muted("A new Session. Say what is on your mind."));
@@ -531,14 +586,14 @@ impl App {
             self.add(message);
         }
         self.waiting_since = self.unanswered().then_some(self.now);
-        fx.push(Effect::Follow(Some(session.session_id.clone())));
+        fx.push(Effect::Follow(Some(session.id().to_string())));
         fx.push(Effect::ListSessions);
         self.session = Some(session);
     }
 
     fn polled(&mut self, session: Session) {
         self.backend_error = None;
-        if self.session_id().as_deref() != Some(session.session_id.as_str()) {
+        if self.session_id().as_deref() != Some(session.id()) {
             return;
         }
         for message in &session.messages {
@@ -547,37 +602,51 @@ impl App {
         if !self.unanswered() {
             self.waiting_since = None;
         }
-        if self.draft.as_ref().is_some_and(|d| d.answers.iter().any(|a| self.answered.contains(a))) {
+        if self.draft.as_ref().is_some_and(|d| {
+            d.answers.iter().any(|a| self.answered.contains(a) || self.interrupted.contains(a))
+        }) {
             self.draft = None;
         }
         self.session = Some(session);
     }
 
     fn add(&mut self, message: &Message) {
-        if !self.seen.insert(message.message_id.clone()) {
+        let id = match message {
+            Message::UserMessage(m) => &m.message_id,
+            Message::AssistantMessage(m) => &m.message_id,
+        };
+        if !self.seen.insert(id.value.clone()) {
+            if let Message::UserMessage(m) = message
+                && m.interrupted == Some(true)
+            {
+                self.interrupt([m.message_id.value.clone()]);
+            }
             return;
         }
-        let when = clock_of(&message.authored_at);
-        match message.role {
-            Author::User => {
-                self.asked.push(message.message_id.clone());
-                let body = Body::Lines(message.text.lines().map(|l| Line::raw(l.to_string())).collect());
-                self.push(self.chat(Role::You, when, body));
+        match message {
+            Message::UserMessage(m) => {
+                self.asked.push(m.message_id.value.clone());
+                let body = Body::Lines(m.text.lines().map(|l| Line::raw(l.to_string())).collect());
+                self.push(self.chat(Role::You, clock_of(&m.authored_at.value), body));
+                self.shown_at.insert(m.message_id.value.clone(), self.entries.len() - 1);
+                if m.interrupted == Some(true) {
+                    self.interrupt([m.message_id.value.clone()]);
+                }
             }
-            Author::Assistant => {
-                self.answered.extend(message.answers.iter().cloned());
-                let mut lines = render_markdown(&message.text);
+            Message::AssistantMessage(m) => {
+                self.answered.extend(m.answers.iter().map(|a| a.value.clone()));
+                let mut lines = render_markdown(&m.text);
                 lines.extend(
-                    message
-                        .recalled
+                    m.recalled
                         .iter()
                         .map(|f| Line::styled(format!("↳ {}", f.statement), Style::new().fg(FAINT))),
                 );
-                let mut entry = self.chat(Role::Assistant, when, Body::Lines(lines));
+                let mut entry =
+                    self.chat(Role::Assistant, clock_of(&m.authored_at.value), Body::Lines(lines));
                 if let Entry::Chat { meta, .. } = &mut entry
-                    && !message.recalled.is_empty()
+                    && !m.recalled.is_empty()
                 {
-                    *meta = format!("{} recalled", message.recalled.len());
+                    *meta = format!("{} recalled", m.recalled.len());
                 }
                 self.push(entry);
             }
@@ -585,24 +654,33 @@ impl App {
     }
 
     fn reply(&mut self, event: ReplyEvent, fx: &mut Vec<Effect>) {
-        let Some(id) = self.session_id().filter(|id| *id == event.session_id) else { return };
-        if !matches!(event.kind, ReplyKind::Failed | ReplyKind::ApprovalNeeded) {
-            self.stats = Some(event.stats);
+        let Some(id) = self.session_id().filter(|id| *id == event.session_id.value) else { return };
+        if !matches!(event.kind, ReplyEventKind::FAILED | ReplyEventKind::APPROVALNEEDED) {
+            self.stats = Some(event.stats.clone());
         }
-        let failed_ours = event.kind == ReplyKind::Failed && self.draft.is_some();
+        let failed_ours = event.kind == ReplyEventKind::FAILED && self.draft.is_some();
         self.draft = reply::apply(self.draft.take(), &event);
         match event.kind {
             // The reply may have renamed the assistant.
-            ReplyKind::Done => fx.extend([Effect::Poll(id), Effect::AssistantName]),
-            ReplyKind::Failed if failed_ours || self.waiting_since.is_some() => {
+            ReplyEventKind::DONE => fx.extend([Effect::Poll(id), Effect::AssistantName]),
+            ReplyEventKind::FAILED if event.failure == Some(FailureReason::CANCELLED) => {
+                self.interrupt(event.answers.iter().map(|a| a.value.clone()));
+                self.draft =
+                    self.draft.take().filter(|d| !d.answers.iter().any(|a| self.interrupted.contains(a)));
+                if !self.unanswered() {
+                    self.waiting_since = None;
+                }
+                fx.push(Effect::Poll(id));
+            }
+            ReplyEventKind::FAILED if failed_ours || self.waiting_since.is_some() => {
                 self.waiting_since = None;
-                self.failed = Some((id, event.answers.clone()));
+                self.failed = Some((id, event.answers.iter().map(|a| a.value.clone()).collect()));
                 fx.push(Effect::ModelHealth);
                 match (event.failure, &event.shortfall) {
-                    (Some(FailureReason::OutOfMemory), Some(shortfall)) => {
+                    (Some(FailureReason::OUTOFMEMORY), Some(shortfall)) => {
                         self.error(memory_failure_text(shortfall))
                     }
-                    (Some(FailureReason::OutOfMemory), None) => self.error(
+                    (Some(FailureReason::OUTOFMEMORY), None) => self.error(
                         "Not enough memory to load the model. Close other apps, /retry, or /model to switch."
                             .into(),
                     ),
@@ -610,7 +688,7 @@ impl App {
                 }
             }
             // The TUI has no Approval card: the PWA shows the request in full, and the reply streams here once answered.
-            ReplyKind::ApprovalNeeded => {
+            ReplyEventKind::APPROVALNEEDED => {
                 self.waiting_since = None;
                 self.error("The assistant asks for an Approval to use a Connector. Answer it in the app; the reply follows here.".into());
             }
@@ -634,10 +712,10 @@ impl App {
                     let opened_at = Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true);
                     self.session = Some(Session {
                         session_id: receipt.session_id.clone(),
-                        opened_at,
+                        opened_at: WireInstant { value: opened_at },
                         ..Default::default()
                     });
-                    fx.push(Effect::Follow(Some(receipt.session_id)));
+                    fx.push(Effect::Follow(Some(receipt.session_id.value)));
                 }
                 fx.push(Effect::ListSessions);
             }
@@ -659,10 +737,13 @@ impl App {
                 ));
             }
         }
+        if self.sending.is_empty() && std::mem::take(&mut self.cancel_after_send) && self.unanswered() {
+            fx.extend(self.session_id().map(Effect::CancelReply));
+        }
     }
 
     fn closed(&mut self, session: &Session, fx: &mut Vec<Effect>) {
-        if self.session_id().as_deref() == Some(session.session_id.as_str()) {
+        if self.session_id().as_deref() == Some(session.id()) {
             self.session = None;
             self.draft = None;
             self.waiting_since = None;
@@ -671,6 +752,24 @@ impl App {
         }
         self.info(muted(format!("Closed {}. The next Message opens a new Session.", session.label())));
         fx.push(Effect::ListSessions);
+    }
+
+    fn interrupt(&mut self, ids: impl IntoIterator<Item = String>) {
+        for id in ids {
+            if let Some(Entry::Chat { interrupted, .. }) =
+                self.shown_at.get(&id).and_then(|at| self.entries.get_mut(*at))
+            {
+                *interrupted = true;
+            }
+            self.interrupted.insert(id);
+        }
+    }
+
+    fn cancel(&mut self, fx: &mut Vec<Effect>) {
+        match self.session_id().filter(|_| self.sending.is_empty()) {
+            Some(id) => fx.push(Effect::CancelReply(id)),
+            None => self.cancel_after_send = true,
+        }
     }
 
     fn key(&mut self, key: KeyEvent, fx: &mut Vec<Effect>) {
@@ -691,6 +790,7 @@ impl App {
             return self.model_picker_key(key, fx);
         }
         match key.code {
+            KeyCode::Esc if self.replying() => self.cancel(fx),
             KeyCode::Char('d') if ctrl && self.prompt.text().is_empty() => self.quit(fx),
             KeyCode::Char('b') if ctrl => self.sidebar_override = Some(!self.sidebar_shown()),
             KeyCode::Char('n') if ctrl => fx.push(Effect::OpenSession { onboarding: false }),
@@ -754,6 +854,7 @@ impl App {
             capped: listing.capped,
             waiting: false,
             open: None,
+            open_id: None,
         });
     }
 
@@ -765,10 +866,27 @@ impl App {
         mail.waiting = false;
     }
 
-    fn mail_read(&mut self, message: &MailMessage) {
+    fn mail_read(&mut self, message: &MailMessage, fx: &mut Vec<Effect>) {
         let Some(mail) = self.mail.as_mut().filter(|mail| mail.waiting) else { return };
         mail.waiting = false;
         mail.open = Some(Page { title: "MAIL", lines: mail_lines(message), scroll: 0 });
+        mail.open_id = Some(message.id.clone());
+        fx.push(Effect::MailAssist(message.id.clone()));
+    }
+
+    /// Puts the stored summary, verdict and draft between the headers and the body of the open mail.
+    fn mail_assist(&mut self, id: &str, result: Result<MailAssist, String>) {
+        let Some(mail) = self.mail.as_mut().filter(|mail| mail.open_id.as_deref() == Some(id)) else {
+            return;
+        };
+        let Some(page) = mail.open.as_mut() else { return };
+        let lines = match result {
+            Ok(assist) => assist_lines(&assist),
+            Err(e) => muted(format!("Mail assist could not be read: {e}")),
+        };
+        let at = MAIL_HEADER_LINES.min(page.lines.len());
+        let rule = Line::styled("─".repeat(40), Style::new().fg(RULE));
+        page.lines.splice(at..at, lines.into_iter().chain([rule]));
     }
 
     fn mail_key(&mut self, key: KeyEvent, fx: &mut Vec<Effect>) {
@@ -776,7 +894,11 @@ impl App {
         if let Some(page) = mail.open.as_mut() {
             let last = page.lines.len().saturating_sub(1);
             match key.code {
-                KeyCode::Esc | KeyCode::Char('q') => mail.open = None,
+                KeyCode::Esc | KeyCode::Char('q') => {
+                    mail.open = None;
+                    mail.open_id = None;
+                }
+                KeyCode::Char('d') => fx.extend(mail.open_id.clone().map(Effect::DiscussMail)),
                 KeyCode::Up => page.scroll = page.scroll.saturating_sub(1),
                 KeyCode::Down => page.scroll = (page.scroll + 1).min(last),
                 KeyCode::PageUp => page.scroll = page.scroll.saturating_sub(PAGE_STEP),
@@ -915,18 +1037,20 @@ impl App {
         }
         self.push(entry);
         self.sending.insert(message_id.clone(), (self.entries.len() - 1, text.clone()));
+        self.shown_at.insert(message_id.clone(), self.entries.len() - 1);
         let (session_id, client_group_ref) = match self.session_id() {
             Some(id) => (Some(id), None),
             None => (None, Some(self.group.clone())),
         };
         fx.push(Effect::Send(SendMessages {
-            session_id,
-            client_group_ref,
-            messages: vec![UserMessage {
-                role: Author::User,
-                message_id,
-                authored_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+            session_id: session_id.map(|value| WireSessionId { value }),
+            client_group_ref: client_group_ref.map(|value| ClientGroupRef { value }),
+            messages: vec![UserMessageInput {
+                message_id: WireMessageId { value: message_id },
+                authored_at: WireInstant { value: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true) },
                 text,
+                mode: None,
+                attachments: None,
             }],
         }));
     }
@@ -980,7 +1104,7 @@ impl App {
             Role::Error => "error",
             Role::Info => "",
         };
-        Entry::Chat { role, label: label.into(), when, body, meta: String::new() }
+        Entry::Chat { role, label: label.into(), when, body, meta: String::new(), interrupted: false }
     }
 
     fn error(&mut self, text: String) {
@@ -996,7 +1120,7 @@ impl App {
     }
 }
 
-/// What a reply refused for memory says (ADR 0028): what did not fit, and what to do about it.
+/// What a reply refused for memory says (ADR 0052): what did not fit, and what to do about it.
 fn memory_failure_text(shortfall: &MemoryShortfall) -> String {
     let sizes = match (shortfall.model_gb, shortfall.ceiling_gb) {
         (Some(need), Some(free)) => format!(": needs {need:.1} GB, {free:.1} GB free"),
@@ -1091,6 +1215,50 @@ pub fn mail_row(number: usize, item: &MailSummary) -> String {
     )
 }
 
+/// The subject, From, To, Date and the rule under them: what `mail_lines` puts above the body.
+const MAIL_HEADER_LINES: usize = 5;
+
+/// The verdict in words: the warning headings with the reason when a flag applies, and the sender check. Never "safe".
+pub fn verdict_lines(verdict: &MailVerdict) -> Vec<Line<'static>> {
+    let headings: Vec<&str> = [
+        (verdict.spam_or_phishing, "Possible phishing"),
+        (verdict.assistant_instructions, "Contains instructions for the assistant"),
+        (verdict.auth == MailAuth::Fail, "Sender check failed"),
+    ]
+    .into_iter()
+    .filter_map(|(on, heading)| on.then_some(heading))
+    .collect();
+    let domain = verdict.auth_domain.as_ref().map(|d| format!(" ({d})")).unwrap_or_default();
+    let check = Line::styled(format!("Sender check: DMARC {}{domain}", verdict.auth), Style::new().fg(MUTED));
+    if headings.is_empty() {
+        return vec![check];
+    }
+    let mut out =
+        vec![Line::styled(headings.join(" · "), Style::new().fg(CARNELIAN).add_modifier(Modifier::BOLD))];
+    // The reason explains the model's flags. With only a failed sender check it is the model's all-clear.
+    if verdict.spam_or_phishing || verdict.assistant_instructions {
+        out.push(Line::raw(verdict.reason.clone()));
+    }
+    out.push(check);
+    out
+}
+
+fn assist_lines(assist: &MailAssist) -> Vec<Line<'static>> {
+    let mut out = match &assist.summary {
+        Some(summary) => summary.lines().map(|line| Line::raw(line.to_string())).collect(),
+        None => muted("No summary yet"),
+    };
+    out.extend(assist.verdict.as_ref().map(verdict_lines).unwrap_or_default());
+    if let Some(draft) = &assist.draft {
+        let day = DateTime::parse_from_rfc3339(&draft.kept_until.value)
+            .map(|t| t.with_timezone(&Local).format("%-d %b %Y").to_string())
+            .unwrap_or_else(|_| draft.kept_until.value.clone());
+        out.push(Line::styled(format!("Saved draft · Kept until {day}"), Style::new().fg(GOLD_DIM)));
+        out.extend(draft.body.lines().map(|line| Line::raw(line.to_string())));
+    }
+    out
+}
+
 fn mail_lines(message: &MailMessage) -> Vec<Line<'static>> {
     let header = |name: &str, value: &str| {
         Line::from(vec![
@@ -1166,7 +1334,10 @@ pub fn role_color(role: Role) -> Option<Color> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::RecalledFact;
+    use crate::api::{
+        AssistantMessage, AssistantRole, Instant as Stamp, MessageId, RecalledFact, SessionId, UserMessage,
+        UserRole, parse_reply_event,
+    };
 
     pub(crate) fn app() -> App {
         App::new("http://127.0.0.1:8080", Instant::now(), "09:30".into())
@@ -1195,31 +1366,54 @@ mod tests {
         }
     }
 
-    fn message(role: Author, id: &str, text: &str, answers: &[&str]) -> Message {
-        Message {
-            role,
-            message_id: id.into(),
-            authored_at: "2026-10-25T09:00:00Z".into(),
+    fn user(id: &str, text: &str) -> Message {
+        Message::UserMessage(UserMessage {
+            role: UserRole::USER,
+            message_id: MessageId { value: id.into() },
+            authored_at: Stamp { value: "2026-10-25T09:00:00Z".into() },
             text: text.into(),
-            answers: answers.iter().map(|a| a.to_string()).collect(),
-            recalled: Vec::new(),
-        }
+            mode: None,
+            attachments: None,
+            interrupted: None,
+        })
+    }
+
+    fn assistant(id: &str, text: &str, answers: &[&str], recalled: Vec<RecalledFact>) -> Message {
+        Message::AssistantMessage(AssistantMessage {
+            role: AssistantRole::ASSISTANT,
+            message_id: MessageId { value: id.into() },
+            authored_at: Stamp { value: "2026-10-25T09:00:00Z".into() },
+            text: text.into(),
+            answers: answers.iter().map(|a| MessageId { value: a.to_string() }).collect(),
+            recalled,
+            links: Vec::new(),
+        })
     }
 
     fn session(id: &str, messages: Vec<Message>) -> Session {
         Session {
-            session_id: id.into(),
-            opened_at: "2026-10-25T09:00:00Z".into(),
+            session_id: SessionId { value: id.into() },
+            opened_at: Stamp { value: "2026-10-25T09:00:00Z".into() },
             messages,
             ..Default::default()
         }
     }
 
-    fn reply(kind: ReplyKind, session: &str, answers: &[String], text: &str) -> Event {
+    fn summary(id: &str, title: &str, closed: bool) -> SessionSummary {
+        SessionSummary {
+            session_id: SessionId { value: id.into() },
+            opened_at: Stamp { value: "2026-10-25T09:00:00Z".into() },
+            closed_at: closed.then(|| Stamp { value: "2026-10-25T10:00:00Z".into() }),
+            title: Some(title.into()),
+            ..Default::default()
+        }
+    }
+
+    fn reply(kind: ReplyEventKind, session: &str, answers: &[String], text: &str) -> Event {
         Event::Reply(ReplyEvent {
             kind,
-            session_id: session.into(),
-            answers: answers.to_vec(),
+            session_id: SessionId { value: session.into() },
+            answers: answers.iter().map(|a| MessageId { value: a.clone() }).collect(),
             text: text.into(),
             stats: ReplyStats {
                 prompt_tokens: 800,
@@ -1233,7 +1427,7 @@ mod tests {
 
     fn sent_id(fx: &[Effect]) -> String {
         match fx {
-            [Effect::Send(batch)] => batch.messages[0].message_id.clone(),
+            [Effect::Send(batch)] => batch.messages[0].message_id.value.clone(),
             other => panic!("{other:?}"),
         }
     }
@@ -1264,8 +1458,9 @@ mod tests {
                     .iter()
                     .map(|(title, start, all_day)| CalendarEvent {
                         title: title.to_string(),
-                        start: start.to_string(),
+                        start: Stamp { value: start.to_string() },
                         all_day: *all_day,
+                        ..Default::default()
                     })
                     .collect(),
             ),
@@ -1293,15 +1488,14 @@ mod tests {
     #[test]
     fn a_shown_session_lists_its_messages_and_follows_its_replies() {
         let mut app = app();
-        let mut s = session(
+        let recalled = vec![RecalledFact {
+            valid_from: Stamp { value: "x".into() },
+            statement: "I live in Utrecht".into(),
+        }];
+        let s = session(
             "s-1",
-            vec![
-                message(Author::User, "m1", "I bike to work", &[]),
-                message(Author::Assistant, "m2", "**Every** day?", &["m1"]),
-            ],
+            vec![user("m1", "I bike to work"), assistant("m2", "**Every** day?", &["m1"], recalled)],
         );
-        s.messages[1].recalled =
-            vec![RecalledFact { valid_from: "x".into(), statement: "I live in Utrecht".into() }];
         let fx = app.handle(Event::Shown(Ok(s)));
         assert_eq!(fx, vec![Effect::Follow(Some("s-1".into())), Effect::ListSessions]);
         assert_eq!(last_text(&app), "Every day?\n↳ I live in Utrecht");
@@ -1317,10 +1511,13 @@ mod tests {
         opened(&mut app, "s-1");
         let fx = type_line(&mut app, "hello");
         let [Effect::Send(batch)] = fx.as_slice() else { panic!("{fx:?}") };
-        assert_eq!((batch.session_id.as_deref(), batch.client_group_ref.as_deref()), (Some("s-1"), None));
+        assert_eq!(
+            (batch.session_id.as_ref().map(|s| s.value.as_str()), batch.client_group_ref.as_ref()),
+            (Some("s-1"), None)
+        );
         assert_eq!(batch.messages[0].text, "hello");
-        assert_eq!(batch.messages[0].message_id.len(), 36);
-        assert!(batch.messages[0].authored_at.ends_with('Z'));
+        assert_eq!(batch.messages[0].message_id.value.len(), 36);
+        assert!(batch.messages[0].authored_at.value.ends_with('Z'));
         assert_eq!(app.status(), (Status::Working, "waiting for the reply"));
         assert!(
             matches!(app.entries.last(), Some(Entry::Chat { role: Role::You, meta, .. }) if meta == "sending")
@@ -1334,31 +1531,29 @@ mod tests {
         let id = sent_id(&type_line(&mut app, "hello"));
         app.handle(Event::Sent {
             message_id: id.clone(),
-            result: Ok(Receipt { session_id: "s-1".into(), accepted: vec![id.clone()] }),
+            result: Ok(Receipt {
+                session_id: SessionId { value: "s-1".into() },
+                accepted: vec![MessageId { value: id.clone() }],
+            }),
         });
         let ids = vec![id.clone()];
-        app.handle(reply(ReplyKind::Delta, "s-1", &ids, "**Hel"));
-        app.handle(reply(ReplyKind::Delta, "s-1", &ids, "lo**"));
+        app.handle(reply(ReplyEventKind::DELTA, "s-1", &ids, "**Hel"));
+        app.handle(reply(ReplyEventKind::DELTA, "s-1", &ids, "lo**"));
         assert!(
             matches!(app.draft_entry(), Some(Entry::Chat { body: Body::Streaming(t), .. }) if t == "**Hello**")
         );
         assert!(
-            app.handle(reply(ReplyKind::Delta, "other", &ids, "x")).is_empty(),
+            app.handle(reply(ReplyEventKind::DELTA, "other", &ids, "x")).is_empty(),
             "another Session's reply"
         );
         assert_eq!(
-            app.handle(reply(ReplyKind::Done, "s-1", &ids, "**Hello**")),
+            app.handle(reply(ReplyEventKind::DONE, "s-1", &ids, "**Hello**")),
             vec![Effect::Poll("s-1".into()), Effect::AssistantName]
         );
         assert!(app.draft_entry().is_some(), "still on screen until the stored reply is");
         let before = app.entries.len();
-        let stored = session(
-            "s-1",
-            vec![
-                message(Author::User, &id, "hello", &[]),
-                message(Author::Assistant, "r1", "**Hello**", &[&id]),
-            ],
-        );
+        let stored =
+            session("s-1", vec![user(&id, "hello"), assistant("r1", "**Hello**", &[&id], Vec::new())]);
         app.handle(Event::Polled(Ok(stored)));
         assert_eq!(app.entries.len(), before + 1, "the user's own Message is not listed twice");
         assert_eq!(last_text(&app), "Hello");
@@ -1381,8 +1576,8 @@ mod tests {
         let mut app = app();
         opened(&mut app, "s-1");
         let ids = vec![sent_id(&type_line(&mut app, "hello"))];
-        app.handle(reply(ReplyKind::Delta, "s-1", &ids, "half"));
-        app.handle(reply(ReplyKind::Failed, "s-1", &ids, ""));
+        app.handle(reply(ReplyEventKind::DELTA, "s-1", &ids, "half"));
+        app.handle(reply(ReplyEventKind::FAILED, "s-1", &ids, ""));
         assert!(app.draft.is_none());
         assert_eq!(last_text(&app), "The reply failed before it was stored. /retry asks again.");
         assert_eq!(app.status().0, Status::Idle);
@@ -1393,18 +1588,165 @@ mod tests {
         let mut app = app();
         opened(&mut app, "s-1");
         let ids = vec![sent_id(&type_line(&mut app, "find the invoice"))];
-        app.handle(reply(ReplyKind::Delta, "s-1", &ids, "Let me"));
-        app.handle(reply(ReplyKind::ApprovalNeeded, "s-1", &ids, ""));
+        app.handle(reply(ReplyEventKind::DELTA, "s-1", &ids, "Let me"));
+        app.handle(reply(ReplyEventKind::APPROVALNEEDED, "s-1", &ids, ""));
         assert!(app.draft.is_none());
         assert!(last_text(&app).starts_with("The assistant asks for an Approval"));
         assert_eq!(app.status().0, Status::Idle);
+    }
+
+    fn cancelled(session: &str, answers: &[String]) -> Event {
+        let Event::Reply(event) = reply(ReplyEventKind::FAILED, session, answers, "") else { unreachable!() };
+        Event::Reply(ReplyEvent { failure: Some(FailureReason::CANCELLED), ..event })
+    }
+
+    fn stored(app: &mut App, session: &str, id: &str) -> Vec<Effect> {
+        app.handle(Event::Sent {
+            message_id: id.into(),
+            result: Ok(Receipt {
+                session_id: SessionId { value: session.into() },
+                accepted: vec![MessageId { value: id.into() }],
+            }),
+        })
+    }
+
+    fn interrupted(app: &App) -> Vec<String> {
+        app.entries
+            .iter()
+            .filter_map(|e| match e {
+                Entry::Chat { interrupted: true, body: Body::Lines(lines), .. } => Some(lines[0].to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn stopped(id: &str, text: &str) -> Message {
+        let Message::UserMessage(m) = user(id, text) else { unreachable!() };
+        Message::UserMessage(UserMessage { interrupted: Some(true), ..m })
+    }
+
+    #[test]
+    fn a_cancelled_reply_voids_the_draft_stops_waiting_and_says_interrupted() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        let ids = vec![sent_id(&type_line(&mut app, "hello"))];
+        app.handle(reply(ReplyEventKind::DELTA, "s-1", &ids, "half"));
+        assert_eq!(app.handle(cancelled("s-1", &ids)), vec![Effect::Poll("s-1".into())]);
+        assert!(app.draft.is_none() && !app.replying());
+        assert_eq!(interrupted(&app), vec!["hello"]);
+        assert_eq!(app.status(), (Status::Idle, "ready"));
+        assert!(app.handle(Event::PollDue).is_empty(), "no reply is awaited");
+    }
+
+    #[test]
+    fn esc_while_a_reply_runs_asks_to_cancel_it_and_the_interruption_shows_once() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        let ids = vec![sent_id(&type_line(&mut app, "hello"))];
+        stored(&mut app, "s-1", &ids[0]);
+        app.handle(reply(ReplyEventKind::DELTA, "s-1", &ids, "half"));
+        assert_eq!(app.handle(key(KeyCode::Esc)), vec![Effect::CancelReply("s-1".into())]);
+        assert!(app.picker.is_none() && app.page.is_none());
+        app.handle(Event::Cancelled(Ok(())));
+        app.handle(reply(ReplyEventKind::DELTA, "s-1", &ids, " more"));
+        app.handle(cancelled("s-1", &ids));
+        app.handle(Event::Polled(Ok(session("s-1", vec![stopped(&ids[0], "hello")]))));
+        assert_eq!(interrupted(&app), vec!["hello"]);
+        assert!(app.draft_entry().is_none());
+        assert!(app.handle(key(KeyCode::Esc)).is_empty(), "nothing left to interrupt");
+    }
+
+    #[test]
+    fn an_interruption_the_stream_missed_arrives_with_the_poll() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        let id = sent_id(&type_line(&mut app, "hello"));
+        stored(&mut app, "s-1", &id);
+        app.handle(key(KeyCode::Esc));
+        app.handle(Event::Polled(Ok(session("s-1", vec![stopped(&id, "hello")]))));
+        assert_eq!(interrupted(&app), vec!["hello"]);
+        assert_eq!(app.status(), (Status::Idle, "ready"));
+    }
+
+    #[test]
+    fn esc_before_the_message_is_stored_cancels_once_it_is() {
+        let mut app = app();
+        let id = sent_id(&type_line(&mut app, "hello"));
+        assert!(app.handle(key(KeyCode::Esc)).is_empty());
+        assert_eq!(
+            stored(&mut app, "s-new", &id),
+            vec![
+                Effect::Follow(Some("s-new".into())),
+                Effect::ListSessions,
+                Effect::CancelReply("s-new".into())
+            ]
+        );
+        assert!(stored(&mut app, "s-new", &id).is_empty(), "the cancel is asked for once");
+    }
+
+    #[test]
+    fn esc_with_no_reply_running_keeps_its_meaning() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        assert!(app.handle(key(KeyCode::Esc)).is_empty());
+        type_line(&mut app, "hello");
+        app.handle(Event::Notebook(Ok("# Notebook".into())));
+        assert!(app.handle(key(KeyCode::Esc)).is_empty(), "the page closes; the reply runs on");
+        assert!(app.page.is_none() && app.replying());
+    }
+
+    #[test]
+    fn an_interrupt_that_fails_says_so_in_a_toast_and_the_reply_is_still_awaited() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        type_line(&mut app, "hello");
+        let before = app.entries.len();
+        app.handle(key(KeyCode::Esc));
+        app.handle(Event::Cancelled(Err("the backend at x does not answer".into())));
+        assert!(app.toast.as_ref().unwrap().0.starts_with("Could not interrupt"));
+        assert_eq!(app.entries.len(), before);
+        assert!(interrupted(&app).is_empty() && app.replying());
+    }
+
+    #[test]
+    fn a_loaded_session_shows_interrupted_under_each_message_whose_reply_stopped() {
+        let mut app = app();
+        let messages = vec![
+            stopped("m1", "one"),
+            user("m2", "two"),
+            assistant("r", "Two.", &["m2"], Vec::new()),
+            stopped("m3", "three"),
+        ];
+        app.handle(Event::Shown(Ok(session("s-1", messages))));
+        assert_eq!(interrupted(&app), vec!["one", "three"]);
+        assert_eq!(app.status(), (Status::Idle, "ready"));
+    }
+
+    #[test]
+    fn a_frame_the_client_cannot_read_leaves_the_draft_and_the_stored_reply_still_arrives() {
+        let mut app = app();
+        opened(&mut app, "s-1");
+        let id = sent_id(&type_line(&mut app, "hello"));
+        app.handle(reply(ReplyEventKind::DELTA, "s-1", std::slice::from_ref(&id), "Hel"));
+        let unknown = format!(
+            r#"{{"kind": "PAUSED", "sessionId": "s-1", "answers": ["{id}"], "text": "",
+                "stats": {{"promptTokens": 0, "completionTokens": 0, "window": 0, "tokensPerSecond": 0.0}}}}"#
+        );
+        assert!(parse_reply_event(&unknown).is_none());
+
+        assert_eq!(app.draft.as_ref().map(|d| d.text.as_str()), Some("Hel"));
+        assert_eq!(app.handle(Event::PollDue), vec![Effect::Poll("s-1".into())]);
+        let stored = session("s-1", vec![user(&id, "hello"), assistant("r1", "Hello", &[&id], Vec::new())]);
+        app.handle(Event::Polled(Ok(stored)));
+        assert_eq!(last_text(&app), "Hello");
+        assert!(app.draft.is_none());
     }
 
     #[test]
     fn a_reconnect_drops_the_draft_and_polls() {
         let mut app = app();
         opened(&mut app, "s-1");
-        app.handle(reply(ReplyKind::Delta, "s-1", &["m".into()], "half"));
+        app.handle(reply(ReplyEventKind::DELTA, "s-1", &["m".into()], "half"));
         assert_eq!(app.handle(Event::StreamUp), vec![Effect::Poll("s-1".into())]);
         assert!(app.draft.is_none() && app.stream_live);
     }
@@ -1436,10 +1778,13 @@ mod tests {
         let fx = type_line(&mut app, "again");
         let [Effect::Send(batch)] = fx.as_slice() else { panic!("{fx:?}") };
         assert!(batch.session_id.is_none() && batch.client_group_ref.is_some());
-        let id = batch.messages[0].message_id.clone();
+        let id = batch.messages[0].message_id.value.clone();
         let fx = app.handle(Event::Sent {
             message_id: id.clone(),
-            result: Ok(Receipt { session_id: "s-2".into(), accepted: vec![id] }),
+            result: Ok(Receipt {
+                session_id: SessionId { value: "s-2".into() },
+                accepted: vec![MessageId { value: id }],
+            }),
         });
         assert_eq!(fx, vec![Effect::Follow(Some("s-2".into())), Effect::ListSessions]);
         assert_eq!(app.session_id().as_deref(), Some("s-2"));
@@ -1450,12 +1795,10 @@ mod tests {
     fn the_session_list_returns_to_another_open_session() {
         let mut app = app();
         opened(&mut app, "s-new");
-        let titled = |id: &str, title: &str, closed: bool| Session {
-            title: Some(title.into()),
-            closed_at: closed.then(|| "y".into()),
-            ..session(id, vec![])
-        };
-        app.handle(Event::Sessions(Ok(vec![titled("s-2", "Pay rise", false), titled("s-1", "Move", true)])));
+        app.handle(Event::Sessions(Ok(vec![
+            summary("s-2", "Pay rise", false),
+            summary("s-1", "Move", true),
+        ])));
         assert_eq!(app.handle(ctrl('o')), vec![]);
         let picker = app.picker.as_ref().unwrap();
         assert_eq!(picker.items, vec![(None, "New Session".into()), (Some("s-2".into()), "Pay rise".into())]);
@@ -1469,7 +1812,7 @@ mod tests {
     fn picking_the_session_on_screen_or_esc_loads_nothing() {
         let mut app = app();
         opened(&mut app, "s-1");
-        app.handle(Event::Sessions(Ok(vec![session("s-1", vec![])])));
+        app.handle(Event::Sessions(Ok(vec![summary("s-1", "Move", false)])));
         app.handle(ctrl('o'));
         assert!(app.handle(key(KeyCode::Enter)).is_empty());
         app.handle(ctrl('o'));
@@ -1514,6 +1857,9 @@ mod tests {
             date: "Tue, 10 Nov 2026 09:12:00 +0100".into(),
             body: body.into(),
             truncated: false,
+            in_inbox: true,
+            archived: false,
+            in_spam: false,
         }
     }
 
@@ -1610,6 +1956,129 @@ mod tests {
         app.handle(Event::MailRead(Err("the backend failed the request (HTTP 424)".into())));
         assert!(app.mail.is_some() && !app.mail.as_ref().unwrap().waiting);
         assert_eq!(app.handle(key(KeyCode::Enter)), vec![Effect::MailRead("m1".into())]);
+    }
+
+    fn reading(body: &str) -> App {
+        let mut app = app();
+        app.handle(Event::Mail(Ok(mail_page(&["m2"], None, false))));
+        app.handle(key(KeyCode::Enter));
+        assert_eq!(
+            app.handle(Event::MailRead(Ok(mail_message(body)))),
+            vec![Effect::MailAssist("m2".into())]
+        );
+        app
+    }
+
+    fn reader_text(app: &App) -> Vec<String> {
+        app.mail.as_ref().unwrap().open.as_ref().unwrap().lines.iter().map(ToString::to_string).collect()
+    }
+
+    fn verdict(spam: bool, instructions: bool, auth: MailAuth) -> MailVerdict {
+        MailVerdict {
+            spam_or_phishing: spam,
+            assistant_instructions: instructions,
+            auth,
+            auth_domain: Some("example.com".into()),
+            reason: "Asks for your bank login".into(),
+        }
+    }
+
+    #[test]
+    fn a_warning_raised_only_by_the_failed_sender_check_does_not_show_the_models_all_clear_reason() {
+        let all_clear = MailVerdict {
+            reason: "A personal mail, safe to read.".into(),
+            ..verdict(false, false, MailAuth::Fail)
+        };
+
+        let text: Vec<String> = verdict_lines(&all_clear).iter().map(ToString::to_string).collect();
+
+        assert_eq!(text[0], "Sender check failed");
+        assert!(!text.join(" ").to_lowercase().contains("safe"), "{text:?}");
+    }
+
+    #[test]
+    fn the_reader_shows_no_summary_yet_the_sender_check_and_the_draft_above_the_body() {
+        let mut app = reading("Hi");
+        app.handle(Event::MailAssist {
+            id: "m2".into(),
+            result: Ok(MailAssist {
+                summary: None,
+                verdict: Some(verdict(false, false, MailAuth::Pass)),
+                draft: Some(crate::api::MailDraft {
+                    body: "Thursday works.".into(),
+                    kept_until: Stamp { value: "2026-11-25T12:00:00Z".into() },
+                }),
+                proposal: None,
+                summary_failure: None,
+                verdict_failure: None,
+            }),
+        });
+        let text = reader_text(&app);
+        assert_eq!(
+            &text[5..],
+            [
+                "No summary yet",
+                "Sender check: DMARC pass (example.com)",
+                "Saved draft · Kept until 25 Nov 2026",
+                "Thursday works.",
+                &"─".repeat(40),
+                "Hi"
+            ]
+        );
+        assert!(!text.join("\n").to_lowercase().contains("safe"));
+    }
+
+    #[test]
+    fn the_verdict_line_names_each_warning_with_the_reason_and_never_says_safe() {
+        let text = |v: &MailVerdict| verdict_lines(v).iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(
+            text(&verdict(false, false, MailAuth::Missing)),
+            ["Sender check: DMARC missing (example.com)"]
+        );
+        assert_eq!(
+            text(&verdict(true, true, MailAuth::Fail)),
+            [
+                "Possible phishing · Contains instructions for the assistant · Sender check failed",
+                "Asks for your bank login",
+                "Sender check: DMARC fail (example.com)"
+            ]
+        );
+        for v in [
+            verdict(false, false, MailAuth::Pass),
+            verdict(true, false, MailAuth::Pass),
+            verdict(false, false, MailAuth::Fail),
+        ] {
+            assert!(!text(&v).join(" ").to_lowercase().contains("safe"));
+        }
+    }
+
+    #[test]
+    fn a_failed_assist_read_is_one_line_and_a_late_one_for_another_mail_is_dropped() {
+        let mut app = reading("Hi");
+        app.handle(Event::MailAssist { id: "m1".into(), result: Ok(MailAssist::default()) });
+        assert_eq!(reader_text(&app).len(), 6);
+        app.handle(Event::MailAssist { id: "m2".into(), result: Err("the backend does not answer".into()) });
+        let text = reader_text(&app);
+        assert_eq!(
+            &text[5..],
+            ["Mail assist could not be read: the backend does not answer", &"─".repeat(40), "Hi"]
+        );
+    }
+
+    #[test]
+    fn d_in_the_reader_discusses_the_mail_and_the_session_it_opens_replaces_the_mail() {
+        let mut app = reading("Hi");
+        assert_eq!(app.handle(key(KeyCode::Char('d'))), vec![Effect::DiscussMail("m2".into())]);
+        let fx = app.handle(Event::Discussed(Ok(session("s-9", vec![]))));
+        assert!(app.mail.is_none());
+        assert_eq!(app.session_id().as_deref(), Some("s-9"));
+        assert_eq!(fx, vec![Effect::Follow(Some("s-9".into())), Effect::ListSessions]);
+
+        let mut app = reading("Hi");
+        app.handle(key(KeyCode::Char('d')));
+        app.handle(Event::Discussed(Err("mail-not-found".into())));
+        assert!(app.mail.as_ref().unwrap().open.is_some());
+        assert!(last_text(&app).contains("Discuss in chat failed: mail-not-found"));
     }
 
     #[test]
@@ -1790,9 +2259,9 @@ mod tests {
     }
 
     fn memory_failure(session: &str, answers: &[String], shortfall: MemoryShortfall) -> Event {
-        let Event::Reply(event) = reply(ReplyKind::Failed, session, answers, "") else { unreachable!() };
+        let Event::Reply(event) = reply(ReplyEventKind::FAILED, session, answers, "") else { unreachable!() };
         Event::Reply(ReplyEvent {
-            failure: Some(FailureReason::OutOfMemory),
+            failure: Some(FailureReason::OUTOFMEMORY),
             shortfall: Some(shortfall),
             ..event
         })
@@ -1805,7 +2274,7 @@ mod tests {
             ceiling_gb: Some(14.64),
             fits: fits.iter().map(|s| s.to_string()).collect(),
             size_unknown: unknown.iter().map(|s| s.to_string()).collect(),
-            at: String::new(),
+            at: Stamp::default(),
         }
     }
 
@@ -1841,7 +2310,7 @@ mod tests {
         let mut app = app();
         opened(&mut app, "s-1");
         let ids = vec![sent_id(&type_line(&mut app, "hello"))];
-        app.handle(reply(ReplyKind::Failed, "s-1", &ids, ""));
+        app.handle(reply(ReplyEventKind::FAILED, "s-1", &ids, ""));
         assert_eq!(
             type_line(&mut app, "/retry"),
             vec![Effect::Retry { session_id: "s-1".into(), answers: ids.clone() }]
@@ -1856,19 +2325,12 @@ mod tests {
         let mut app = app();
         opened(&mut app, "s-1");
         let ids = vec![sent_id(&type_line(&mut app, "hello"))];
-        app.handle(reply(ReplyKind::Failed, "s-1", &ids, ""));
+        app.handle(reply(ReplyEventKind::FAILED, "s-1", &ids, ""));
         type_line(&mut app, "/retry");
-        app.handle(reply(ReplyKind::Done, "s-1", &ids, "Hi"));
+        app.handle(reply(ReplyEventKind::DONE, "s-1", &ids, "Hi"));
         app.handle(Event::Polled(Ok(session(
             "s-1",
-            vec![Message {
-                role: Author::Assistant,
-                message_id: "r".into(),
-                authored_at: "2026-10-25T09:02:00Z".into(),
-                text: "Hi".into(),
-                answers: ids.clone(),
-                recalled: vec![],
-            }],
+            vec![assistant("r", "Hi", &ids.iter().map(String::as_str).collect::<Vec<_>>(), Vec::new())],
         ))));
         app.handle(Event::Retried(Ok(None)));
         assert_eq!(app.status().0, Status::Idle);

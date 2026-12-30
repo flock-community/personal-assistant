@@ -24,7 +24,11 @@ fn assistant(text: &str) -> Message {
 
 #[test]
 fn the_first_turn_reuses_nothing() {
-    let prompt = Context { system: "framing".into(), messages: vec![user(MessageId::mint(), "hi")] };
+    let prompt = Context {
+        system: "framing".into(),
+        messages: vec![user(MessageId::mint(), "hi")],
+        media: Default::default(),
+    };
     let first = reuse(None, &prompt, tokens().as_ref());
     assert_eq!(first.reused_tokens, 0);
     assert_eq!(first.breaks_at, None);
@@ -34,10 +38,15 @@ fn the_first_turn_reuses_nothing() {
 #[test]
 fn a_turn_whose_previous_batch_lost_its_lead_breaks_at_the_previous_batch() {
     let one = MessageId::mint();
-    let previous = Context { system: "framing".into(), messages: vec![user(one, "It is Monday.\n\nhi")] };
+    let previous = Context {
+        system: "framing".into(),
+        messages: vec![user(one, "It is Monday.\n\nhi")],
+        media: Default::default(),
+    };
     let prompt = Context {
         system: "framing".into(),
         messages: vec![user(one, "hi"), assistant(REPLY), user(MessageId::mint(), "It is Monday.\n\nnext")],
+        media: Default::default(),
     };
     let turn = reuse(Some(&previous), &prompt, tokens().as_ref());
     assert_eq!(turn.breaks_at, Some(Break::PreviousBatch));
@@ -47,10 +56,12 @@ fn a_turn_whose_previous_batch_lost_its_lead_breaks_at_the_previous_batch() {
 #[test]
 fn a_turn_that_keeps_the_previous_prompt_and_reply_breaks_at_the_current_message() {
     let one = MessageId::mint();
-    let previous = Context { system: "framing".into(), messages: vec![user(one, "hi")] };
+    let previous =
+        Context { system: "framing".into(), messages: vec![user(one, "hi")], media: Default::default() };
     let prompt = Context {
         system: "framing".into(),
         messages: vec![user(one, "hi"), assistant(REPLY), user(MessageId::mint(), "next")],
+        media: Default::default(),
     };
     assert_eq!(reuse(Some(&previous), &prompt, tokens().as_ref()).breaks_at, Some(Break::Current));
 }
@@ -58,12 +69,21 @@ fn a_turn_that_keeps_the_previous_prompt_and_reply_breaks_at_the_current_message
 #[test]
 fn a_change_in_the_system_text_breaks_at_part_1_or_at_part_2_after_its_header() {
     let header = "\n\nThe user's preferences, one per line (date · provenance · statement):\n";
-    let previous =
-        Context { system: format!("framing{header}a"), messages: vec![user(MessageId::mint(), "x")] };
-    let in_part2 =
-        Context { system: format!("framing{header}b"), messages: vec![user(MessageId::mint(), "x")] };
-    let in_part1 =
-        Context { system: format!("Framing{header}a"), messages: vec![user(MessageId::mint(), "x")] };
+    let previous = Context {
+        system: format!("framing{header}a"),
+        messages: vec![user(MessageId::mint(), "x")],
+        media: Default::default(),
+    };
+    let in_part2 = Context {
+        system: format!("framing{header}b"),
+        messages: vec![user(MessageId::mint(), "x")],
+        media: Default::default(),
+    };
+    let in_part1 = Context {
+        system: format!("Framing{header}a"),
+        messages: vec![user(MessageId::mint(), "x")],
+        media: Default::default(),
+    };
     assert_eq!(reuse(Some(&previous), &in_part2, tokens().as_ref()).breaks_at, Some(Break::Part2));
     assert_eq!(reuse(Some(&previous), &in_part1, tokens().as_ref()).breaks_at, Some(Break::Part1));
 }

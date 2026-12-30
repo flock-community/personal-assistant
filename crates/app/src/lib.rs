@@ -1,6 +1,9 @@
 //! The composition root: configuration, wiring of the ports to their adapters, and start-up.
 
+mod calendars;
 pub mod config;
+mod extensions;
+mod features;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -8,64 +11,140 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
-use pa_adapters::outbound::calendar::{HttpGet, IcsCalendar};
-use pa_adapters::outbound::connector::{ConnectorProcess, GmailConnector, WebSearchConnector};
-use pa_adapters::outbound::extension::TodoistExtension;
+use pa_adapters::outbound::calendar::{self as ics, GuardedGet, IcsExtension};
+use pa_adapters::outbound::connector::{
+    ConnectorProcess, GmailConnector, GmailCredentials, GmailSignIn, WebSearchConnector,
+};
+use pa_adapters::outbound::demo::{self, Demo};
+use pa_adapters::outbound::documents::DocumentText;
 use pa_adapters::outbound::model::{EstimatedTokenCounter, ModelServerGateway};
+use pa_adapters::outbound::model_download::HubDownloads;
 use pa_adapters::outbound::notebook::NotebookDirectory;
 #[cfg(target_os = "macos")]
 use pa_adapters::outbound::persistence::Keychain;
 use pa_adapters::outbound::persistence::{KeyFile, SqliteStore};
-use pa_adapters::outbound::transcription::WhisperServer;
+use pa_adapters::outbound::transcription::{WhisperProcess, WhisperProcessConfig, WhisperServer};
 use pa_adapters::outbound::vault::VaultDirectory;
 use pa_application::harness::Harness;
+use pa_application::port::inbound::HarnessSettings;
 use pa_application::port::inbound::{Consolidation, Mail, Notebook};
-use pa_application::port::outbound::HarnessStore;
 use pa_application::port::outbound::{
-    Calendar, Connector, NoTranscriber, NotebookFolder, SystemClock, TaskExtension, Transcriber,
+    BlockedCallLog, CalendarExtension, Connector, ConnectorSignIn, ExtensionStorage, ModelDownloads,
+    NoModelDownloads, NoSpeechServer, NoTranscriber, NotebookFolder, RegisteredCalendarExtension,
+    SpeechServer, SystemClock, Transcriber,
 };
-use pa_application::service::{HarnessStart, Ports, Services};
+use pa_application::port::outbound::{ExtensionStore, HarnessStore};
+use pa_application::service::{CalendarSync, HarnessStart, Ports, Services, StoredCalendars};
+use pa_feature_mcp::McpServers;
 use topcoat::router::Router;
 
-use config::{Config, Encryption, Environment};
+use config::{Config, Encryption, Environment, WithGmail, missing_gmail_credentials};
 
 pub struct App {
     pub router: Router,
     pub services: Arc<Services>,
+    /// The Sync of the calendar Extensions (ADR 0077); `watch_calendars` runs it.
+    pub calendar_sync: Arc<CalendarSync>,
 }
 
 /// Wires every port to its adapter and builds the router: the JSON API, the reply stream and the pages.
 pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Result<App> {
+    // Demo mode keeps every path that can hold the user's data in the demo folder, whoever built the configuration.
+    let configured = &configured.with_demo();
+    if configured.demo.enabled {
+        tracing::info!(folder = %configured.demo.folder.display(), "demo mode: fixture mail, calendar and tasks");
+        demo::prepare_folder(&configured.demo.fixtures, &configured.demo.folder)
+            .map_err(anyhow::Error::msg)?;
+    }
     let store = open_store(configured, environment)
         .with_context(|| format!("opening the database at {}", configured.database.path.display()))?;
+    let gmail_storage = ExtensionStorage::new(Arc::new(store.clone()), features::GMAIL);
+    let credentials = GmailCredentials::resolve(|name| environment.var(name), &gmail_storage)?.variables();
+    let with_stored = WithGmail { environment, credentials };
     let defaults = configured.harness()?;
     let saved = Harness::with_overrides(&defaults, &store.overrides()?);
-    let running = startable(configured, environment, &defaults, &saved);
+    let running = startable(configured, &with_stored, &defaults, &saved);
     let config = &configured.with_harness(&running);
     let model =
         Arc::new(ModelServerGateway::new(config.model_server(environment)?, Arc::new(store.clone()))?);
     let streams = Arc::new(ReplyStreamHub::default());
     let settings = config.settings()?;
-    let calendar: Arc<dyn Calendar> = Arc::new(IcsCalendar::new(
-        &config.calendar.ics_url,
-        settings.place.zone,
-        Arc::new(
-            HttpGet::new(&config.calendar.ics_url, Arc::new(store.clone())).map_err(anyhow::Error::msg)?,
-        ),
-    )?);
-    let transcriber: Arc<dyn Transcriber> = match config.transcription.base_url.trim() {
-        "" => Arc::new(NoTranscriber),
-        url => Arc::new(
-            WhisperServer::new(url, &config.transcription.language, Arc::new(store.clone()))
+    let demo = match config.demo.enabled {
+        true => Some(
+            Demo::load(&config.demo.fixtures, settings.place.zone, chrono::Utc::now())
                 .map_err(anyhow::Error::msg)?,
         ),
+        false => None,
+    };
+    let (demo_mailbox, demo_calendar, demo_tasks) = match demo {
+        Some(Demo { mailbox, calendar, tasks }) => (Some(mailbox), Some(calendar), Some(tasks)),
+        None => (None, None, None),
+    };
+    // The calendar Extensions (ADR 0077): the ICS addresses, or the demo's fixture calendar in their place.
+    let ics_storage = ExtensionStorage::new(Arc::new(store.clone()), ics::ID);
+    let calendar_client: Arc<dyn CalendarExtension> = match demo_calendar {
+        Some(calendar) => Arc::new(calendar),
+        None => {
+            ics::adopt_address(&ics_storage, &config.calendar.ics_url)?;
+            let fetch = Arc::new(GuardedGet::new(Arc::new(store.clone())));
+            Arc::new(IcsExtension::new(ics_storage.clone(), settings.place.zone, fetch))
+        }
+    };
+    let calendar_extensions =
+        vec![RegisteredCalendarExtension { description: ics::description(), client: calendar_client }];
+    let (transcriber, speech): (Arc<dyn Transcriber>, Arc<dyn SpeechServer>) =
+        match (config.transcription.base_url.trim(), config.speech_models_dir(environment)) {
+            ("", _) | (_, None) => (Arc::new(NoTranscriber), Arc::new(NoSpeechServer)),
+            (url, Some(models_dir)) => {
+                let language = &config.transcription.language;
+                let program = config.transcription.program.trim();
+                let process = WhisperProcessConfig {
+                    base_url: url.to_string(),
+                    language: language.clone(),
+                    models_dir,
+                    program: (!program.is_empty()).then(|| program.into()),
+                    search_path: search_path(environment),
+                };
+                (
+                    Arc::new(
+                        WhisperServer::new(url, language, Arc::new(store.clone()))
+                            .map_err(anyhow::Error::msg)?,
+                    ),
+                    Arc::new(
+                        WhisperProcess::new(process, Arc::new(store.clone())).map_err(anyhow::Error::msg)?,
+                    ),
+                )
+            }
+        };
+    let model_downloads: Arc<dyn ModelDownloads> = match Config::model_catalog(environment)? {
+        Some((dir, catalog)) => Arc::new(HubDownloads::new(
+            catalog,
+            dir,
+            search_path(environment),
+            config::hub_token(environment),
+        )),
+        None => Arc::new(NoModelDownloads),
     };
     let mut connectors: Vec<Arc<dyn Connector>> = Vec::new();
-    if let Some(variables) = config.gmail_environment(environment)? {
+    let mut gmail = None;
+    if let Some(mailbox) = demo_mailbox.filter(|_| config.connectors.gmail.enabled) {
+        connectors.push(Arc::new(mailbox));
+    } else if let Some(variables) = config.gmail_environment(&with_stored)? {
         let command = config.connectors.gmail.program().canonicalize()?.to_string_lossy().to_string();
         let process = ConnectorProcess::new(vec![command], variables, std::time::Duration::from_secs(30));
-        connectors.push(Arc::new(GmailConnector::new(process)));
+        let running = Arc::new(GmailConnector::new(process));
+        connectors.push(running.clone());
+        gmail = Some(running);
     }
+    let program = config.connectors.gmail.program();
+    let gmail_sign_in = (!config.demo.enabled).then(|| {
+        Arc::new(GmailSignIn::new(
+            program.canonicalize().unwrap_or(program).to_string_lossy().to_string(),
+            config.gmail_sign_in_environment(environment),
+            gmail_storage.clone(),
+            gmail,
+        )) as Arc<dyn ConnectorSignIn>
+    });
     if let Some(url) = config.web_search_url() {
         let search = WebSearchConnector::new(url, Arc::new(store.clone())).map_err(anyhow::Error::msg)?;
         connectors.push(Arc::new(search));
@@ -80,12 +159,15 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     });
     // The Notebook may lie inside the Vault; its pages reach the model through Recall only (ADR 0008).
     let vault = VaultDirectory::new(notebook_path, environment.var("HOME").map(Into::into));
-    let task_extension: Option<Arc<dyn TaskExtension>> = match config.todoist_setup(environment) {
-        Some((url, token)) => Some(Arc::new(
-            TodoistExtension::new(&url, &token, Arc::new(store.clone())).map_err(anyhow::Error::msg)?,
-        )),
-        None => None,
-    };
+    let blocked: Arc<dyn BlockedCallLog> = Arc::new(store.clone());
+    let extension_storage: Arc<dyn ExtensionStore> = Arc::new(store.clone());
+    let task_extensions = extensions::registered(config, &extension_storage, &blocked, demo_tasks)?;
+    let mcp_servers = Arc::new(McpServers::new(
+        ExtensionStorage::new(extension_storage.clone(), pa_feature_mcp::ID),
+        Arc::new(store.clone()),
+        blocked.clone(),
+        config.database.encryption != Encryption::Off,
+    )?);
     let ports = Ports {
         sessions: Arc::new(store.clone()),
         session_states: Arc::new(store.clone()),
@@ -99,6 +181,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         disclosures: Arc::new(store.clone()),
         blocked: Arc::new(store.clone()),
         mail_assist: Arc::new(store.clone()),
+        mail_inbox_runs: Arc::new(store.clone()),
         rounds: Arc::new(store.clone()),
         briefs: Arc::new(store.clone()),
         assistant_name: Arc::new(store.clone()),
@@ -106,38 +189,70 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         harness: Arc::new(store.clone()),
         pages: Arc::new(store.clone()),
         personal_data: Arc::new(store.clone()),
+        attachments: Arc::new(store.clone()),
+        documents: Arc::new(DocumentText),
         model: model.clone(),
         streams: streams.clone(),
         clock: Arc::new(SystemClock),
-        calendar,
+        calendar: Arc::new(StoredCalendars::new(Arc::new(store.clone()), true)),
+        calendars: Arc::new(store.clone()),
         transcriber,
+        speech,
+        model_downloads,
         connectors,
+        added_connectors: mcp_servers.clone(),
         notebook,
         vault: Arc::new(vault),
         vault_settings: Arc::new(store.clone()),
-        task_extension,
-        sync: Arc::new(store),
+        task_extensions,
+        sync: Arc::new(store.clone()),
+        extension_storage,
     };
+    let calendar_store = ports.calendars.clone();
     let start = HarnessStart {
         defaults,
         saved,
         running,
         fixed: configured.fixed(environment),
-        secrets: configured.secrets(environment),
+        secrets: configured.secrets(&with_stored),
     };
+    let calendar_sync =
+        Arc::new(CalendarSync::new(calendar_store, Arc::new(SystemClock), calendar_extensions));
     let services = Arc::new(Services::with_harness(ports, start, Arc::new(EstimatedTokenCounter))?);
     services.harness.on_thinking_changed(Arc::new(move |on| model.set_thinking(on)));
     let trusted = TrustedOrigins::new(&config.server.trusted_origins)?;
-    let builder = trusted.guard(Router::builder()).app_context(Inbound::over(&services, streams));
+    let features = Arc::new(features::registry(config, &services, gmail_sign_in, mcp_servers));
+    let addresses = Arc::new(calendars::IcsAddresses::new(ics_storage, calendar_sync.clone()));
+    let builder = trusted
+        .guard(Router::builder())
+        .with(Inbound::over(&services, streams).with_features(features).with_calendar_addresses(addresses));
     let router = pa_web::pages(http::routes(builder)).build();
-    Ok(App { router, services })
+    Ok(App { router, services, calendar_sync })
 }
 
-/// `saved`, less a Connector the user switched on in the client that cannot start: without its credentials or program a
-/// Connector turned on in the configuration stops the start, but one switched on in the client must not (ADR 0036).
+/// Where the backend looks for `whisper-server`, the programs of its install (ADR 0068) and `curl` (ADR 0092): its `PATH`, then the
+/// Homebrew folders, which the `PATH` of a program that launchd started leaves out.
+fn search_path(environment: &dyn Environment) -> Vec<std::path::PathBuf> {
+    let mut dirs: Vec<std::path::PathBuf> =
+        environment.var("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
+    for dir in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+        if !dirs.iter().any(|known| known == std::path::Path::new(dir)) {
+            dirs.push(dir.into());
+        }
+    }
+    dirs
+}
+
+/// `saved`, less a Connector that cannot start. Without its program a Connector turned on in the configuration stops the
+/// start, but one switched on in the client must not (ADR 0036). Without its credentials Gmail stays off whoever turned
+/// it on, because the user enters them on the Features page (ADR 0088).
 fn startable(config: &Config, environment: &dyn Environment, defaults: &Harness, saved: &Harness) -> Harness {
     let mut running = saved.clone();
-    if saved.connectors.gmail && !defaults.connectors.gmail {
+    let no_credentials = !config.demo.enabled && !missing_gmail_credentials(environment).is_empty();
+    if saved.connectors.gmail && no_credentials {
+        tracing::warn!("Gmail is switched on and not connected, so it stays off");
+        running.connectors.gmail = false;
+    } else if saved.connectors.gmail && !defaults.connectors.gmail {
         let wanted = config.with_harness(saved);
         if let Err(e) = wanted.gmail_environment(environment) {
             tracing::warn!(error = %e, "the Gmail Connector switched on in the client stays off");
@@ -172,7 +287,7 @@ fn open_with_keychain(_: &Path) -> anyhow::Result<SqliteStore> {
 /// ADR 0015, Restart: queues the Extraction of every reply that has none and the turns of the Approvals answered
 /// before the stop (ADR 0020), before the server takes batches; then writes the pending Thread summaries, embeds the
 /// Facts without an embedding and updates the Notebook in the background. While the model server refuses for memory,
-/// that work is tried again every minute (ADR 0028).
+/// that work is tried again every minute (ADR 0052).
 pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     let pending = services.replies.resume_pending_extractions()?;
     tracing::info!(pending, "queued pending extractions");
@@ -180,6 +295,7 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     let services_for_mail = services.clone();
     let services_for_rounds = services.clone();
     let services_for_sync = services.clone();
+    let services_for_transcription = services.clone();
     let services = services.clone();
     tokio::spawn(async move {
         services.consolidation.write_pending_summaries().await;
@@ -193,10 +309,11 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     }
     watch_rounds(services_for_rounds);
     watch_sync(services_for_sync);
+    watch_transcription(services_for_transcription);
     Ok(())
 }
 
-/// How often the work a refusal for memory left waiting is tried again while the refusal stands (ADR 0028). A model
+/// How often the work a refusal for memory left waiting is tried again while the refusal stands (ADR 0052). A model
 /// server with no memory refuses at once, so a try is cheap.
 const MEMORY_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -208,6 +325,8 @@ fn watch_mail(services: Arc<Services>) {
             let minutes = u64::from(services.mail_assist.wake_minutes());
             tokio::time::sleep(std::time::Duration::from_secs(60 * minutes)).await;
             services.mail_assist.wake().await;
+            // After the prefetch, one after the other, so the two never overlap (ADR 0074).
+            pa_application::port::inbound::MailInboxRuns::wake(&*services.mail_inbox_runs).await;
         }
     });
 }
@@ -229,18 +348,53 @@ fn watch_rounds(services: Arc<Services>) {
     });
 }
 
-/// How often the Sync task looks whether a Sync is due. The interval itself is the Extension's setting (ADR 0045).
+/// How often the calendar Extensions are read (ADR 0077).
+const CALENDAR_SYNC: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// The Sync of the calendar Extensions: at the start, then every five minutes, while the calendar's switch on the
+/// Features page is on (ADR 0069).
+pub fn watch_calendars(services: Arc<Services>, sync: Arc<CalendarSync>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(CALENDAR_SYNC);
+        loop {
+            tick.tick().await;
+            if services.harness.view().await.saved.settings.calendar_enabled {
+                sync.run().await;
+            }
+        }
+    });
+}
+
+/// How often the Sync task looks whether a Sync is due. The interval itself is the Extension's setting (ADR 0047).
 const SYNC_TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// The Sync task (ADR 0045). With no token or while not connected, a wake reads nothing.
+/// The Sync task of each task Extension (ADR 0047). With no token or while not connected, a wake reads nothing.
 fn watch_sync(services: Arc<Services>) {
-    tokio::spawn(async move {
-        let mut tick = tokio::time::interval(SYNC_TICK);
-        loop {
-            tokio::select! {
-                _ = tick.tick() => services.sync.run_if_due().await,
-                () = services.sync.woken() => services.sync.run().await,
+    for sync in services.sync.services() {
+        let sync = sync.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(SYNC_TICK);
+            loop {
+                tokio::select! {
+                    _ = tick.tick() => sync.run_if_due().await,
+                    () = sync.woken() => sync.run().await,
+                }
             }
+        });
+    }
+}
+
+/// How often the backend looks whether the Whisper server it started has been idle long enough to stop (ADR 0068).
+const TRANSCRIPTION_TICK: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Stops the Whisper server once it was idle for `transcription.idle_minutes`, or once the user switched
+/// transcription off, so its memory goes back to the chat model (ADR 0068).
+fn watch_transcription(services: Arc<Services>) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(TRANSCRIPTION_TICK);
+        loop {
+            tick.tick().await;
+            services.transcription.stop_when_idle().await;
         }
     });
 }

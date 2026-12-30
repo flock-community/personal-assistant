@@ -1,36 +1,56 @@
 mod approvals;
 mod assistant;
+mod attachments;
 mod backfill;
 mod background;
 mod calendar;
+mod calendar_edit;
+mod calendar_sync;
+mod calendar_tools;
 mod consolidation;
 mod erase;
 mod harness;
+mod local_writes;
 mod mail;
+mod mail_acts;
 mod mail_assist;
+mod mail_inbox_run;
+mod mail_run_acts;
+mod mail_run_inform;
 mod memory;
 mod models;
 mod modes;
 mod notebook;
 pub mod outbound;
+mod page_images;
 mod relations;
 mod reply;
 mod round;
 mod sessions;
 mod sync;
 mod tasks;
+mod tool_choice;
+mod transcription;
 mod vault;
 mod voice_notes;
 
 pub use approvals::ApprovalService;
 pub use assistant::AssistantService;
+pub use attachments::{AttachmentService, MAX_STORED_TEXT};
 pub use backfill::EmbeddingBackfill;
-pub use calendar::CalendarService;
+pub use calendar::{CalendarService, SwitchedCalendar};
+pub use calendar_edit::CalendarEditor;
+pub use calendar_sync::{CalendarSync, StoredCalendars};
+pub use calendar_tools::CalendarTools;
 pub use consolidation::ConsolidationService;
 pub use erase::EraseService;
 pub use harness::{HarnessService, HarnessStart};
 pub use mail::MailService;
+pub use mail_acts::MailActService;
 pub use mail_assist::{ChatModelDetector, MailAssistService};
+pub use mail_inbox_run::{MailInboxRunService, RunHold};
+pub use mail_run_acts::MailRunActService;
+pub use mail_run_inform::MailInformService;
 pub use memory::{Backlog, MemoryWatch};
 pub use models::ModelService;
 pub use modes::ModeService;
@@ -40,9 +60,10 @@ pub use relations::RelationService;
 pub use reply::ReplyService;
 pub use round::RoundService;
 pub use sessions::SessionService;
-pub use sync::{MAX_DELETES_PER_SYNC, SyncService};
-pub use tasks::{TaskService, TaskTaint};
-pub use vault::{VaultService, VaultTasks, VaultTools};
+pub use sync::{MAX_DELETES_PER_SYNC, SyncService, Syncs};
+pub use tasks::TaskService;
+pub use transcription::TranscriptionService;
+pub use vault::{NoteState, VaultService, VaultTasks, VaultTools};
 pub use voice_notes::VoiceNoteService;
 
 use std::sync::Arc;
@@ -51,11 +72,12 @@ use pa_domain::context::TokenCounter;
 
 use crate::harness::Harness;
 use crate::port::outbound::{
-    ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, Calendar, Clock, Connector,
-    DisclosureStore, FactStore, HarnessStore, MailAssistStore, ModeStore, ModelGateway, NotebookFolder,
-    PageSources, PersonalDataStore, RelationStore, ReplyStreams, RoundStore, SessionRepository,
-    SessionStateStore, SyncStore, TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore, Transactions,
-    Transcriber, VaultFolder, VaultSettingStore,
+    AddedConnectors, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
+    Calendar, CalendarStore, Clock, Connector, DisclosureStore, DocumentReader, ExtensionStore, FactStore,
+    HarnessStore, MailAssistStore, MailInboxRunStore, ModeStore, ModelDownloads, ModelGateway,
+    NotebookFolder, PageSources, PersonalDataStore, RegisteredExtension, RelationStore, ReplyStreams,
+    RoundStore, SessionRepository, SessionStateStore, SpeechServer, SyncStore, TaskStore, ThreadStore,
+    ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -74,6 +96,7 @@ pub struct Ports {
     pub disclosures: Arc<dyn DisclosureStore>,
     pub blocked: Arc<dyn BlockedCallLog>,
     pub mail_assist: Arc<dyn MailAssistStore>,
+    pub mail_inbox_runs: Arc<dyn MailInboxRunStore>,
     pub rounds: Arc<dyn RoundStore>,
     pub briefs: Arc<dyn BriefStore>,
     pub assistant_name: Arc<dyn AssistantNameStore>,
@@ -83,23 +106,41 @@ pub struct Ports {
     pub pages: Arc<dyn PageSources>,
     /// Erase Everything (ADR 0041).
     pub personal_data: Arc<dyn PersonalDataStore>,
+    /// The files the user sent with their Messages (ADR 0059).
+    pub attachments: Arc<dyn AttachmentStore>,
+    /// Reads the text of a PDF or a Word document.
+    pub documents: Arc<dyn DocumentReader>,
     pub model: Arc<dyn ModelGateway>,
     pub streams: Arc<dyn ReplyStreams>,
     pub clock: Arc<dyn Clock>,
     pub calendar: Arc<dyn Calendar>,
-    /// Turns a voice note into text (ADR 0034).
+    /// The Calendars and their Events (ADR 0077).
+    pub calendars: Arc<dyn CalendarStore>,
+    /// Turns a voice note into text (ADR 0056), once `speech` has a server ready.
     pub transcriber: Arc<dyn Transcriber>,
+    /// Starts, stops and installs the Whisper server on this machine (ADR 0068).
+    pub speech: Arc<dyn SpeechServer>,
+    pub model_downloads: Arc<dyn ModelDownloads>,
     /// The Connectors the user connected. Empty: the model is offered no tools.
     pub connectors: Vec<Arc<dyn Connector>>,
+    /// The Connectors the user adds while the backend runs (ADR 0094).
+    pub added_connectors: Arc<dyn AddedConnectors>,
     /// None turns the Notebook off.
     pub notebook: Option<Arc<dyn NotebookFolder>>,
     /// The user's Vault on this machine (ADR 0037).
     pub vault: Arc<dyn VaultFolder>,
     pub vault_settings: Arc<dyn VaultSettingStore>,
-    /// The Extension for Tasks. None without a token for its Connector: nothing is read.
-    pub task_extension: Option<Arc<dyn TaskExtension>>,
-    /// What the Sync reads and writes (ADR 0045).
+    /// The task Extensions the backend ships. One without a token has no client: nothing is read or sent.
+    pub task_extensions: Vec<RegisteredExtension>,
+    /// What the Sync reads and writes (ADR 0047).
     pub sync: Arc<dyn SyncStore>,
+    /// The Extensions' storage (ADR 0051): the Sync reads whether a token is stored, and the user sets and removes it.
+    pub extension_storage: Arc<dyn ExtensionStore>,
+}
+
+/// Whether the user connected Gmail: the Mail tab reads it, and a Gmail search can be offered (ADR 0034, ADR 0072).
+pub(crate) fn gmail_connected(ports: &Ports) -> bool {
+    ports.connectors.iter().any(|c| c.name() == mail::CONNECTOR)
 }
 
 /// A failure as a log line may show it. The ports' errors carry an operation, a status or a cause by contract, never
@@ -122,18 +163,25 @@ pub struct Services {
     pub modes: Arc<ModeService>,
     pub notebook: Arc<NotebookService>,
     pub models: Arc<ModelService>,
-    /// Every service's model port: the model server's, watched for refusals for memory (ADR 0028).
+    /// Every service's model port: the model server's, watched for refusals for memory (ADR 0052).
     pub memory: Arc<MemoryWatch>,
     /// The background work a refusal for memory leaves waiting.
     pub backlog: Arc<Backlog>,
     pub calendar: Arc<CalendarService>,
+    pub calendar_editor: Arc<CalendarEditor>,
     pub voice_notes: Arc<VoiceNoteService>,
+    pub transcription: Arc<TranscriptionService>,
     pub mail: Arc<MailService>,
+    pub mail_acts: Arc<MailActService>,
     pub mail_assist: Arc<MailAssistService>,
+    pub mail_inbox_runs: Arc<MailInboxRunService>,
+    pub mail_run_acts: Arc<MailRunActService>,
+    pub mail_informs: Arc<MailInformService>,
     pub rounds: Arc<RoundService>,
     pub harness: Arc<HarnessService>,
     pub vault: Arc<VaultService>,
-    pub sync: Arc<SyncService>,
+    pub attachments: Arc<AttachmentService>,
+    pub sync: Arc<Syncs>,
 }
 
 impl Services {
@@ -159,24 +207,41 @@ impl Services {
             ports.connectors.clone(),
         ));
         let memory = Arc::new(MemoryWatch::new(ports.model.clone(), ports.clock.clone()));
-        let ports = Ports { model: memory.clone(), ..ports };
-        let vault = Arc::new(VaultService::new(
-            ports.vault.clone(),
-            ports.vault_settings.clone(),
-            settings.get().vault,
-        ));
+        let calendar_editor =
+            Arc::new(CalendarEditor::new(ports.calendars.clone(), settings.clone(), ports.clock.clone()));
+        // The Calendar tab says whether the address is set, also while the switch is off (ADR 0023, ADR 0069).
+        let addressed_calendar = ports.calendar.clone();
+        let calendar_port: Arc<dyn crate::port::outbound::Calendar> =
+            Arc::new(SwitchedCalendar::new(ports.calendar.clone(), settings.clone()));
+        let ports = Ports { model: memory.clone(), calendar: calendar_port, ..ports };
+        let vault = Arc::new(
+            VaultService::new(ports.vault.clone(), ports.vault_settings.clone(), settings.get().vault)
+                .switched(settings.clone()),
+        );
         let mut connectors = ports.connectors.clone();
         connectors.push(Arc::new(VaultTools::new(vault.clone())));
-        let outbound = Arc::new(OutboundPort::new(
-            &connectors,
-            ports.approvals.clone(),
-            ports.disclosures.clone(),
-            ports.blocked.clone(),
-            ports.clock.clone(),
-        )?);
+        let outbound = Arc::new(
+            OutboundPort::new(
+                &connectors,
+                ports.approvals.clone(),
+                ports.disclosures.clone(),
+                ports.blocked.clone(),
+                ports.clock.clone(),
+            )?
+            .with_added(ports.added_connectors.clone()),
+        );
         let calendar =
-            Arc::new(CalendarService::new(ports.calendar.clone(), ports.clock.clone(), settings.clone()));
+            Arc::new(CalendarService::new(addressed_calendar, ports.clock.clone(), settings.clone()));
         let mail = Arc::new(MailService::new(&ports.connectors));
+        let mail_acts = Arc::new(MailActService::new(
+            outbound.clone(),
+            ports.approvals.clone(),
+            ports.mail_assist.clone(),
+            ports.mail_inbox_runs.clone(),
+            mail.clone(),
+            ports.clock.clone(),
+            crate::port::inbound::Mail::configured(mail.as_ref()),
+        ));
         let assistant = Arc::new(AssistantService::new(
             ports.assistant_name.clone(),
             settings.get().assistant_name.clone(),
@@ -189,15 +254,28 @@ impl Services {
         ));
         let consolidation = ConsolidationService::new(ports.clone());
         let tasks = Arc::new(TaskService::new(ports.clone()));
+        let mail_informs = Arc::new(MailInformService::new(
+            outbound.clone(),
+            vault.clone(),
+            ports.mail_inbox_runs.clone(),
+            ports.mail_assist.clone(),
+            ports.clock.clone(),
+        ));
         let replies = Arc::new(ReplyService::new(
             ports.clone(),
             settings.clone(),
             tokens.clone(),
             consolidation.clone(),
-            outbound,
+            outbound.clone(),
             memory.clone(),
             assistant.clone(),
             tasks.clone(),
+            Arc::new(CalendarTools::new(
+                calendar_editor.clone(),
+                ports.approvals.clone(),
+                ports.clock.clone(),
+                settings.clone(),
+            )),
             vault.clone(),
             modes.clone(),
         ));
@@ -205,11 +283,30 @@ impl Services {
             mail.clone(),
             Arc::new(ChatModelDetector::new(ports.model.clone(), tokens.clone(), settings.clone())),
             &ports,
-            tokens,
+            tokens.clone(),
             settings.clone(),
             memory.clone(),
             replies.turns(),
         ));
+        let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone(), settings.clone()));
+        let mail_run_acts = Arc::new(MailRunActService::new(
+            tasks.clone(),
+            mail_assist.clone(),
+            ports.mail_inbox_runs.clone(),
+            ports.clock.clone(),
+        ));
+        let mail_inbox_runs = MailInboxRunService::new(
+            mail.clone(),
+            notebook.clone(),
+            vault.clone(),
+            mail_assist.clone(),
+            &ports,
+            tokens.clone(),
+            settings.clone(),
+            memory.clone(),
+            replies.turns(),
+            outbound.clone(),
+        );
         let rounds = Arc::new(RoundService::new(
             &ports,
             vault.clone(),
@@ -219,7 +316,6 @@ impl Services {
             settings.clone(),
             memory.clone(),
         ));
-        let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone()));
         let on_facts_changed = Arc::downgrade(&notebook);
         replies.on_facts_changed(Arc::new(move || {
             if let Some(notebook) = on_facts_changed.upgrade() {
@@ -240,14 +336,28 @@ impl Services {
             notebook.clone(),
             assistant.clone(),
             modes.clone(),
+            settings.clone(),
         ));
-        let sync = Arc::new(SyncService::new(&ports));
+        let sync = Arc::new(Syncs::new(&ports));
+        let transcription = Arc::new(TranscriptionService::new(
+            ports.transcriber.clone(),
+            ports.speech.clone(),
+            settings.clone(),
+            ports.clock.clone(),
+        ));
         Ok(Self {
+            attachments: Arc::new(AttachmentService::new(
+                ports.attachments.clone(),
+                ports.documents.clone(),
+                ports.clock.clone(),
+                settings.clone(),
+            )),
             voice_notes: Arc::new(VoiceNoteService::new(
-                ports.transcriber.clone(),
+                transcription.clone(),
                 sessions.clone(),
                 modes.clone(),
             )),
+            transcription,
             modes,
             sessions,
             erase: Arc::new(EraseService::new(
@@ -258,6 +368,7 @@ impl Services {
                 rounds.clone(),
                 sync.clone(),
                 vault.clone(),
+                mail_inbox_runs.clone(),
                 settings,
             )),
             relations: Arc::new(RelationService::new(ports.clone(), notebook.clone())),
@@ -266,8 +377,13 @@ impl Services {
             approvals: Arc::new(ApprovalService::new(ports.clone(), replies.clone())),
             models: Arc::new(ModelService::new(memory.clone(), ports.clone())),
             calendar,
+            calendar_editor,
             mail,
+            mail_acts,
             mail_assist,
+            mail_run_acts,
+            mail_informs,
+            mail_inbox_runs,
             rounds,
             harness,
             assistant,

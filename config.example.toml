@@ -1,11 +1,12 @@
 # Copy to config.toml (git-ignored) or point PA_CONFIG at a file. Every field is optional; these are the defaults.
 # Environment overrides: PA_HOST, PA_PORT, PA_DB_PATH, PA_DB_ENCRYPTION, PA_DB_KEY_FILE, PA_ENGINE, PA_MODEL_URL, PA_EMBEDDING_URL, PA_MODEL,
 # PA_EMBEDDING_MODEL, PA_TRANSCRIPTION_URL, NOTEBOOK_PATH, PA_GMAIL_ENABLED, PA_WEB_SEARCH_ENABLED, PA_SEARXNG_URL,
-# PA_VAULT_PATH.
-# Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (the
-# calendar's secret address), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail Connector.
+# PA_VAULT_PATH, PA_DEMO.
+# Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (a
+# first calendar address, see [calendar]), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail
+# Connector.
 # The client's settings page (the gear) stores values of [inference] enable_thinking, [place], [onboarding], [context],
-# [calendar], [mail_assist], [rounds] and the Connectors' enabled over this file, in the database (ADR 0036).
+# [calendar], [mail_assist], [rounds], [approvals] and the Connectors' enabled over this file, in the database (ADR 0036).
 
 [server]
 # No authentication, so loopback only. The phone reaches the server through a proxy on this machine.
@@ -18,7 +19,7 @@ port = 8090
 # `[5173,4173]` lists ports. `*` alone trusts every origin.
 trusted_origins = ["http://localhost:[*]", "http://127.0.0.1:[*]", "https://*.ts.net"]
 
-# What the assistant calls itself until you rename it, in the settings or by asking it in a Session (ADR 0035).
+# What the assistant calls itself until you rename it, in the settings or by asking it in a Session (ADR 0055).
 [assistant]
 name = "Milo"
 
@@ -42,12 +43,23 @@ embedding_base_url = "http://127.0.0.1:8001"
 # embedding_model = "Qwen3-Embedding-0.6B-8bit"
 enable_thinking = false
 
-# Speech to text for the voice notes the Android app sends (ADR 0034): whisper.cpp's whisper-server on this machine,
-# started by `make whisper`. While it does not answer the backend refuses a voice note and the phone keeps it;
-# base_url = "" does the same. language is a Whisper language code such as "nl" or "en", or "auto" to detect it.
+# Speech to text for the voice notes the Android app sends and for the microphone of the message box (ADR 0056,
+# ADR 0068, ADR 0061): whisper.cpp's whisper-server on this machine. The backend starts it on base_url's port when there
+# is speech to transcribe and stops it after idle_minutes with nothing to transcribe (0: as soon as each transcription
+# is done), so its memory goes back to the chat model; a server that already answers there, such as `make whisper`, is used
+# and never stopped. Install whisper-server and a model on the client's Features page, under Voice notes. While none can
+# run, or with base_url = "", the backend refuses a voice note and the phone keeps it. language is a Whisper language
+# code such as "nl" or "en", or "auto" to detect it. model is one of small, large-v3-turbo-q5_0, large-v3-turbo-q8_0
+# and large-v3-turbo. enabled, model and idle_minutes can also be changed in the client. program = "" looks up
+# whisper-server on PATH, in the Homebrew folders and in the Linux build in models_dir.
 [transcription]
 base_url = "http://127.0.0.1:8002"
 language = "auto"
+enabled = true
+model = "large-v3-turbo"
+idle_minutes = 0
+models_dir = "~/models/whisper"
+program = ""
 
 [place]
 location = "Mykonos"
@@ -71,7 +83,7 @@ min_turns = 8
 drop_block = 8
 part5_floor = 1500
 chunk = 2000
-# The calendar block (ADR 0023), at most 20 events. Part 5 keeps it when no calendar is configured.
+# The calendar block (ADR 0023), at most 20 events. Part 5 keeps it while the Calendar Feature is off.
 calendar = 400
 # The block of the notes you changed last in your Vault (ADR 0037). Part 5 keeps it while no Vault is in use.
 vault = 250
@@ -96,17 +108,26 @@ thread_summaries = true
 [notebook]
 path = "~/vaults/assistant"
 
-# The calendar (ADR 0023): its secret ICS address comes from CALENDAR_ICS_URL; unset switches it off. days is how far
-# ahead the block in the current Message reads.
+# The Calendars (ADR 0077): the assistant's own, and a read-only one for each secret ICS address the user adds on the
+# client's Features page, under Calendar. An address in CALENDAR_ICS_URL is adopted once, while none was added there.
+# days is how far ahead the block in the current Message reads. enabled is the switch on the Features page (ADR 0069).
+# create_events, change_events and delete_events say what the assistant may do to the events of your own calendars, with a
+# tool in a conversation (ADR 0095); an ICS calendar is read only.
 [calendar]
+enabled = true
 days = 7
+create_events = true
+change_events = true
+delete_events = true
 
 # What the assistant stores about your mail (ADR 0038): summaries, verdicts and drafts. A cap is the most rows of a kind;
 # the sweeper deletes the oldest summaries and verdicts over it, and a new draft over its cap is refused. ttl_days is the
 # days after the last update that a row stays. The background task wakes every wake_minutes; the sweeper runs every
 # sweep_every_hours and, only when prefetch is true, the prefetch every prefetch_every_hours, for at most
-# prefetch_max_mails mails. It runs only when the Gmail Connector is on.
+# prefetch_max_mails mails. It runs only when the Gmail Connector is on. enabled is its switch on the client's Features
+# page (ADR 0069): false summarises, checks and drafts nothing new; the sweeper still runs.
 [mail_assist]
+enabled = true
 summary = { cap = 500, ttl_days = 14 }
 verdict = { cap = 2000, ttl_days = 30 }
 draft = { cap = 100, ttl_days = 60 }
@@ -116,6 +137,22 @@ sweep_every_hours = 6
 prefetch = false
 prefetch_every_hours = 1
 prefetch_max_mails = 25
+# The client summarises and checks a mail when you open it. Off: press the button in the mail.
+summarize_on_open = false
+
+# The Mail Inbox Run (ADR 0074): a pass over a batch of inbox mail that ends in a report on the Mail tab, with a short
+# summary and, for each mail, a Proposal to archive or keep it. It only reads and proposes. max_mails is the most open
+# mails the report holds; a run takes only as many as bring it up to that number. enabled is its switch on the client's
+# Features page (ADR 0069) and needs Gmail and Mail assist. hours are the hours of the day (0 to 23, in place.zone) at
+# which a run starts: 1 to 24 different hours. A run starts up to mail_assist.wake_minutes after its hour; hours missed
+# while the backend was off or a run was going start one run. The Features page changes the hours without a restart.
+[mail_inbox_run]
+enabled = false
+max_mails = 20
+hours = [8]
+# Whether the summary of a run reads the Notebook pages and Vault notes about its mails (ADR 0079). Off until you
+# switch it on; the Features page switches it without a restart.
+use_notes = false
 
 # Rounds (ADR 0040): while you are idle, the assistant reads the Vault notes you changed in the last lookback_hours,
 # the open `- [ ]` note tasks in them, the calendar events of the next 24 hours and, with sources.mail, the newest inbox
@@ -124,8 +161,11 @@ prefetch_max_mails = 25
 # Rounds and idle_minutes after your last Message, skips the quiet hours from quiet_start up to quiet_end (in
 # place.zone; they may cross midnight), and stops when you start a turn or after max_round_seconds. Off until you switch
 # it on. The mail source sends a fixed inbox query to Gmail in the background, so it is off until you switch it on too.
+# enabled starts and stops every Scheduled Task (ADR 0080); developments switches the built-in Latest developments
+# alone, so your own tasks can run without it.
 [rounds]
 enabled = false
+developments = true
 interval_minutes = 60
 idle_minutes = 5
 quiet_start = 22
@@ -134,6 +174,24 @@ lookback_hours = 24
 max_round_seconds = 120
 sources = { vault = true, note_tasks = true, calendar = true, mail = false }
 
+# Attachments (ADR 0059): images, videos, documents and other files you send with a Message. vision says the chat model
+# takes images, video that it takes videos; the model server does not tell, so set them for the model you serve. A
+# model without them is told the file's name, type and size instead. The text of a PDF, a Word document or a text file
+# reaches the model up to document_tokens per document, and with vision the first 4 pages with pictures of a PDF. Sizes
+# are in MiB, at most 512.
+[attachments]
+vision = true
+video = false
+max_per_message = 10
+max_file_mb = 25
+max_video_mb = 200
+document_tokens = 4000
+
+# Auto mode (ADR 0086): true lets the model create Projects and Tasks without an Approval, also in a turn that holds
+# Connector content. Every other change and every call that leaves the machine still asks.
+[approvals]
+auto_mode = false
+
 # The Gmail Connector (ADR 0021, ADR 0022), off by default. The backend runs the Connector program with the
 # credentials in its environment. Unset, command is the connector-gmail that cargo build puts next to the
 # personal-assistant binary.
@@ -141,23 +199,44 @@ sources = { vault = true, note_tasks = true, calendar = true, mail = false }
 enabled = false
 # command = "/path/to/connector-gmail"
 
-# The web search Connector (ADR 0034), off by default: a SearXNG instance at url, with json in its search.formats. Each
+# The web search Connector (ADR 0054), off by default: a SearXNG instance at url, with json in its search.formats. Each
 # search asks for an Approval that shows the query, and offers "once" only. PA_SEARXNG_URL overrides url.
 # `make searxng` runs one in Docker on 127.0.0.1:8888 (docker-compose.yml); set enabled = true and restart.
 [connectors.web_search]
 enabled = false
 url = "http://127.0.0.1:8888"
 
-# The Todoist Connector (ADR 0044, ADR 0045). You connect it in the client's settings, and choose there which projects
-# are kept as Linked Tasks. A Sync in the background reads them. Nothing is changed at Todoist. The token comes from
-# TODOIST_API_TOKEN only; without it the client offers no connect.
+# The Todoist Extension (ADR 0046, ADR 0047), one of the task Extensions the backend ships; each has its own section.
+# You connect it in the client's settings, and choose there which projects are kept as Linked Tasks. A Sync in the
+# background reads them. You enter the token in the same place; the assistant keeps it in its database (ADR 0051), never in
+# this file. Without a token the client offers no connect.
 [connectors.todoist]
 url = "https://api.todoist.com"
 
+# The Things 3 Extension (ADR 0090), one of the task Extensions the backend ships. It reads and writes your Things 3
+# tasks through JXA/osascript. No token is needed: the assistant connects to Things 3 on this machine directly.
+# Connect it in the client's Features page, and choose there which projects are kept as Linked Tasks. macOS only.
+# [connectors.things]  (no settings)
+
+# The Jira Extension (ADR 0093), one of the task Extensions the backend ships. It keeps the open issues assigned to you
+# as Linked Tasks. Set it up on the client's Features page, with the address of your Jira Cloud site, the email of your
+# Atlassian account and an API token. The assistant keeps the three in its database. It has no settings here.
+
 # Your Vault (ADR 0037): your own folder of notes, such as an Obsidian vault, off while path is empty. The assistant
 # reads it (no Approval: the notes stay on this machine) and sees the notes you changed last on every turn. It writes
-# only new notes, only in writable_folder inside the Vault, and asks for an Approval for each. A Vault you choose in the
-# client's settings takes the place of this one. PA_VAULT_PATH overrides path.
+# only new notes, only in writable_folder inside the Vault, and asks for an Approval for each. A Vault you choose on the
+# client's Features page takes the place of this one. PA_VAULT_PATH overrides path. enabled is its switch there
+# (ADR 0069): false uses no Vault and keeps the choice.
 [vault]
+enabled = true
 path = ""
 writable_folder = "Assistant"
+
+# Demo mode (ADR 0073), off by default: real inference over the fixture data in fixtures. Gmail, the calendar and the
+# Todoist Extension answer from its mail.json, calendar.json and tasks.json, and the database, the Notebook and a copy
+# of its vault/ are kept in folder, whatever the settings above say. PA_DEMO=true switches it on. `make demo` runs it
+# with demo/demo.toml.
+[demo]
+enabled = false
+fixtures = "demo"
+folder = ".demo"

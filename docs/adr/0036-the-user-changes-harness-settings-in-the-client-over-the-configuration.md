@@ -1,6 +1,9 @@
 # The user changes Harness Settings in the client over the configuration
 
 Amends ADR 0024.
+Amended by ADR 0068: the transcription of voice notes has Harness Settings, and the client starts its install.
+Amended by ADR 0069: the Harness Settings of a Feature are changed on the Features page.
+Amended by ADR 0088: Gmail turned on in the configuration without its credentials stays off and does not stop the start.
 
 ## Context
 
@@ -36,7 +39,7 @@ sections of `config.toml`, the configuration it cannot change, and whether each 
   off and the start continues. A Connector switched on in `config.toml` still stops the start (ADR 0022).
 - **Validation.** Each value has a range. Each budget must not exceed `context.window`, and the budgets must leave
   room for the current Message (ADR 0012). A refused save names the key and changes nothing.
-- **Assistant name.** The page shows the assistant's name and changes it through `PUT /assistant/name` (ADR 0035).
+- **Assistant name.** The page shows the assistant's name and changes it through `PUT /assistant/name` (ADR 0055).
   The name keeps its own store; it is not a Harness Setting.
 - **Fixed values.** The client shows the inference engine, the model server and embedding server addresses, the model
   names at start, the Notebook folder and the SearXNG address, read-only. The `[server]` and `[database]` sections

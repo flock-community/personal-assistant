@@ -7,7 +7,7 @@ A private, at-hand personal assistant: voice and text capture, a sparring conver
 ### Sparring and sessions
 
 **Mode**:
-How the assistant answers a Message from the user: the Stance the System Framing holds while a Session is in it. The assistant comes with Sparring, Braindump, Answer, Plan, Decide and Reflect; on the settings page the user changes any Mode's name, symbol, command and prompt, adds Modes of their own, and retires the ones they do not use. A Mode is never deleted, because Messages name it. Every Message from the user carries the Mode it was sent in. A Session's Mode is the Mode of its last Message from the user, unless that Mode is retired; a new Session starts in the Mode the user chose for it, Sparring at first, and the Session of a Voice note in the Mode chosen for Voice notes, Braindump at first. The user switches it in the client, and the switch holds for the Session until the user switches again. The Mode changes only the reply: every Message enters Recall through Extraction the same way.
+How the assistant answers a Message from the user: the Stance the System Framing holds while a Session is in it. The assistant comes with Sparring, Braindump, Answer, Plan, Decide and Reflect; on the settings page the user changes any Mode's name, symbol, command and prompt, adds Modes of their own, and retires the ones they do not use, any of them as long as one stays in the menu. Only Sparring and Braindump are in the menu at first: the other built-in Modes start retired until the user ticks them on. A Mode is never deleted, because Messages name it. Every Message from the user carries the Mode it was sent in. A Session's Mode is the Mode of its last Message from the user, unless that Mode is retired; a new Session starts in the Mode the user chose for it, Sparring at first, and the Session of a Voice note in the Mode chosen for Voice notes, Braindump at first. The user switches it in the client, and the switch holds for the Session until the user switches again. The Mode changes only the reply: every Message enters Recall through Extraction the same way.
 _Avoid_: Style, persona, tone
 
 **Sparring**:
@@ -38,6 +38,10 @@ _Avoid_: Therapy, venting mode, journaling
 One conversation with the assistant, which the user opens and closes and may leave and return to. Several can be open at once. Only the user closes one; after a period without a Message from the user, the assistant processes it as if closed, and again after any later activity. Its boundaries are what make a conclusion a conclusion rather than a passing remark.
 _Avoid_: Conversation, chat, thread
 
+**Settled**:
+An open Session the user has stepped away from: one quiet for a day, or one the user settles, listed below the active ones. Settling only moves it in the list; the Session stays open, and any later activity makes it active again. Unlike a close, it ends nothing: the assistant does not process a Session as closed because it is settled.
+_Avoid_: Archived, done, snoozed
+
 **Session title**:
 The name the first Extraction gives a Session, for what the user came to do, so the user can find it again among the open ones. Written once and never renamed: unlike the Intent, it does not follow the Session as it moves on.
 _Avoid_: Subject, topic, label
@@ -60,8 +64,12 @@ _Avoid_: Prompt building, context window management, RAG
 
 ### Rounds and focus
 
+**Scheduled Task**:
+Work the assistant does on its own on a time or an event: once, every hour, day or week, on a new mail that matches a Gmail query, or on new Latest developments. It has an optional name (without one it goes by the start of its prompt), a prompt in the user's words, a trigger, a scope, a "wait until you are idle" setting (on by default) and a switch; the user can change each of them, and a new trigger or time is taken as creating the task would take it. A failed run keeps why it failed, as a cause that holds nothing the run read. The scheduler runs it under the same rules as a Round: not in the quiet hours, not while a turn runs, and a turn that starts interrupts it and nothing is kept. An interrupted run is tried again, up to 10 times; a missed run is caught up once, after the user was idle for 5 minutes. It reads what a Round reads, and a Connector outside the Custody Boundary only when its scope holds it: the scope is its standing Approval. It never makes a Lookup the model asked for, never acts and never answers an Approval. It posts its answer as a Message in a new Session; mail it read is stored there as Connector content. Two are built in: the Round, "Latest developments", and "One thing off the list", which picks one thing to work on and is off until the user switches it on. Each has its own switch, so every task can be off. "Run now" runs any of them at once.
+_Avoid_: Cron job, job, automation, reminder (a reminder is one kind)
+
 **Round**:
-A background pass the assistant makes while the user is idle, to keep itself up to date: it reads the Vault notes the user changed, the note tasks in them, the next day of the Calendar and, when the user switches it on, the newest mail, and writes the Latest developments. It runs outside any Session, no Extraction follows it and nothing it reads enters Recall. It never makes a Lookup the model asked for and never an Outward Act, and it leaves the user nothing to answer. It does not start while a turn runs and stops when one starts.
+The built-in Scheduled Task "Latest developments": a background pass the assistant makes while the user is idle, to keep itself up to date: it reads the Vault notes the user changed, the note tasks in them, the next day of the Calendar and, when the user switches it on, the newest mail, and writes the Latest developments. It runs outside any Session, no Extraction follows it and nothing it reads enters Recall. It never makes a Lookup the model asked for and never an Outward Act, and it leaves the user nothing to answer. It does not start while a turn runs and stops when one starts. The user never sees the word: the client calls it "Latest developments".
 _Avoid_: Heartbeat, cron job, background agent
 
 **Latest developments**:
@@ -97,8 +105,12 @@ A change the user made to a Notebook page in the Notebook folder. The assistant 
 _Avoid_: Sync, import, write-back
 
 **Vault**:
-The user's own folder of notes, such as an Obsidian vault, which the assistant reads for context and, on the user's Approval, adds new notes to, only in a folder of its own inside it. The notes stay on this machine, so a read needs no Approval and leaves no Disclosure; the notes the user changed last lead every turn. The model reaches it through tools offered like a Connector's, though no outside service is involved. It is not the Notebook: the user writes the Vault, the model writes the Notebook, and the Notebook folder is never read as part of the Vault. It is not Recall: a note becomes no Fact. The user chooses it on the settings page, next to the Harness Settings but not one of them: it is a path, checked against the file system when saved.
+The user's own folder of notes, such as an Obsidian vault, which the assistant reads for context and, on the user's Approval for each one, adds new notes to, changes, and moves to the vault's own trash, anywhere but its hidden folders and the Notebook folder. The user sees each change before it happens, and a note that changed since the assistant read it is not changed. The notes stay on this machine, so a read needs no Approval and leaves no Disclosure; the notes the user changed last lead every turn. The model reaches it through tools offered like a Connector's, though no outside service is involved. It is not the Notebook: the user writes the Vault, the model writes the Notebook, and the Notebook folder is never read as part of the Vault. It is not Recall: a note becomes no Fact. The user chooses it on the settings page, next to the Harness Settings but not one of them: it is a path, checked against the file system when saved.
 _Avoid_: Second brain, knowledge base, notes folder, personal vault
+
+**Sync conflict**:
+A Vault note with the copies Syncthing put next to it when two devices changed it before they synced, named `<note>.sync-conflict-<date>-<time>-<device>.<ext>`. The model finds every one with the `vault_conflicts` Lookup, so the user need not name the files, and merges the copies into the note with an edit that moves the first copy to the vault's trash, then moves each further copy there too, each on the user's Approval; it deletes none of them (ADR 0064).
+_Avoid_: Duplicate, conflict copy
 
 **Statement**:
 A Fact's canonical sentence: the user's Message said clearly, not a claim about the user. Grammar and disfluencies are fixed and deixis is resolved so the sentence stands alone; nothing may be added, characterised, or merged from a second Message. It is written when the Fact is extracted, rewritten only by Correct, and is what both the user and the model are shown. It follows the language of its source Message and never translates a Term. It says one thing, in the first person for what the user says about themself ("I bike to work"), and names anyone else ("Anouk lives in Lisbon").
@@ -124,7 +136,7 @@ Who a Fact is about. The user, by default — or a Relation, when the Fact is ab
 _Avoid_: Third party, entity, person
 
 **Relation**:
-A person in the user's life, held as one of the durable parts and addressable in their own right, so that facts about them can be gathered, suppressed or erased together. Two Relations are the same person only when the user says so; the assistant never proposes it.
+A person in the user's life, held as one of the durable parts and addressable in their own right, so that facts about them can be gathered, suppressed or erased together. Two Relations are the same person only when the user says so; the assistant never proposes it. A Relation can hold mail addresses the user gave it; a mail is matched to a person by such an address, never by the sender's display name. An address is not a Fact: it never enters Recall, a prompt or the Notebook.
 _Avoid_: Contact, third party, acquaintance
 
 **Provenance**:
@@ -202,31 +214,55 @@ _Avoid_: Cloud fallback, remote inference, hybrid mode
 ### Connectors
 
 **Connector**:
-An outside service the user has connected, which holds the user's data and can act on their behalf, such as their mail. The assistant reads from it with a Lookup and changes it with an Outward Act. It is not a model: sending a sub-task to an outside model is a Delegated Capability.
-_Avoid_: Integration, MCP server, plugin, source
+An outside service the user has connected, which holds the user's data and can act on their behalf, such as their mail. The assistant reads from it with a Lookup and changes it with an Outward Act. The assistant ships some. The user can add others by the web address of an MCP server: the user then says which of its tools only read, each of its calls asks for an Approval, and none is allowed always (ADR 0094). It is not a model: sending a sub-task to an outside model is a Delegated Capability.
+_Avoid_: Integration, plugin, source, MCP server (only for the server behind a Connector the user added)
 
 **Extension**:
 What joins one Connector to the assistant for one kind of data, such as Tasks, by delivering that Connector's items in the form the assistant keeps them and carrying changes back. The assistant ships some; the user can add another for a Connector the assistant does not know. It is not the Connector: the Connector is the outside service, the Extension is what speaks to it. It is not a tool the model calls.
 _Avoid_: Plugin, provider, adapter, integration
 
+**Extension storage**:
+A key-value store in the database that belongs to one Extension, where it keeps what it needs between requests, such as the token for its Connector. An Extension reaches only its own keys. Every value is secret: no route, log line or export shows one. It is setup, so Erase Everything leaves it.
+_Avoid_: Settings, config, vault
+
+**Feature**:
+An optional part of the assistant that the user installs, sets up and switches on, on the Features page. It can use a Connector, directly or through an Extension, or be a capability of the backend such as Voice notes. The build ships every Feature; none is fetched. It goes through Install, then Set up, then its switch, and skips a step it does not need. The switch is apart from the setup, so switching it off keeps both. One that crosses the Custody Boundary switches on only after the user confirmed what it reaches. One that requires another does nothing while that one is off, and keeps its switch. The core of the assistant is not a Feature: the Modes, Recall and the budgets of Context Assembly stay on the settings page (ADR 0069). Every new optional part is a Feature. A new one has at most two places in the client: a view of its own, with a row in the main menu, and a section on the Features page (ADR 0084).
+_Avoid_: Plugin, add-on, integration, module, app
+
+**Features page**:
+Where the user installs, sets up and switches on the Features: a list of the Installed or the Available ones beside the detail of one, with its Overview, Settings and Privacy. The model has none of its controls.
+_Avoid_: Marketplace, store, plugin manager
+
 **Sync**:
-Bringing the Linked Tasks and their counterparts at a Connector into agreement, in the background and outside any Session: the assistant takes in what changed at the Connector with a fixed Lookup, and sends each change the user made to a Linked Task as an Outward Act, under the Approval the user gave when they connected that Connector. A change the model made asks the user first. The model never starts one and never reads the Connector in a turn: it reads the local Tasks. It is not a Round: a Round only reads and never acts.
+Bringing the Linked Tasks or the Events of a Linked Calendar and their counterparts at a Connector into agreement, in the background and outside any Session: the assistant takes in what changed at the Connector with a fixed Lookup, and sends each change the user made to a Linked Task or Event as an Outward Act, under the Approval the user gave when they connected that Connector. A change the model made asks the user first. The model never starts one and never reads the Connector in a turn: it reads the local Tasks. It is not a Round: a Round only reads and never acts.
 _Avoid_: Import, mirror, write-back, replication
 
 **Calendar**:
-The user's calendar as a Connector. The assistant reads it with a fixed Lookup that carries nothing from the conversation, and shows the coming events at the start of the current Message. It cannot change the calendar.
-_Avoid_: Agenda, schedule
+A named list of Events that the assistant keeps in its own store, with a colour and a switch for whether the assistant reads it. It is a Local Calendar or a Linked Calendar. The user shows and hides each one in the Calendar tab; the model reads the ones whose switch is on with its calendar tools (ADR 0077).
+_Avoid_: Agenda, schedule, feed
+
+**Local Calendar**:
+A Calendar that exists only on this machine. "Personal" exists from the start; the user adds, renames and removes others. The user and the model create, change and delete its Events.
+_Avoid_: Internal calendar, own calendar
+
+**Linked Calendar**:
+A Calendar that is the local copy of one calendar at a Connector, which an Extension lists and a Sync keeps in agreement. One Extension can serve several. It can be read-only, as an ICS address is. Its Events can be text written by someone other than the user.
+_Avoid_: Synced calendar, imported calendar, subscription, remote calendar
+
+**Event**:
+One entry in a Calendar: a title, a start and an end or a whole day, a place and notes. An Event of a Local Calendar does not repeat and may name the mail or Task it came from. An Event of a Linked Calendar can be one occurrence of a series at the Connector; a change acts on that occurrence only. Attendees are shown and never written.
+_Avoid_: Appointment, meeting, item
 
 **Lookup**:
 Reading from a Connector. What the request carries, such as search words, leaves the Custody Boundary; what comes back is text written by someone other than the user.
 _Avoid_: Fetch, sourcing, retrieval
 
 **Outward Act**:
-Anything the assistant causes to happen outside the Custody Boundary that changes something there: a label, a draft, a sent mail. Acting outward on an Inference is Presumptuous; an Outward Act on the user's Approval is not.
+Anything the assistant causes to happen outside the Custody Boundary that changes something there: a label, a draft, a sent mail. A change to the user's own notes in the Vault counts as one too, though the Vault is inside the boundary. Acting outward on an Inference is Presumptuous; an Outward Act on the user's Approval is not.
 _Avoid_: Action, side effect, write
 
 **Approval**:
-The user's answer to a request to let something leave the Custody Boundary, given in a control the model cannot trigger. It holds once, for a Session, or always, or it is a refusal; what is approved is the exact request shown.
+The user's answer to a request to let something leave the Custody Boundary, given in a control the model cannot trigger. It holds once, for a Session, or always, or it is a refusal; what is approved is the exact request shown. An "always" is given either to the model or to a button the user pressed, such as Archive in the Mail tab, and never covers the other; a button offers no "for a Session", and no "always" for a mail the check flagged, whose sender check failed, or that was not checked (ADR 0066). The changes to the Tasks the model asks for in one turn are asked as one group: one card the user can allow all at once, with each change still its own Approval that the user can deny by itself; the turn goes on once each is answered (ADR 0070). In auto mode, a Harness Setting off by default, the model creates Projects and Tasks without an Approval; every other change still asks (ADR 0086).
 _Avoid_: Consent, permission, confirmation
 
 **Disclosure**:
@@ -238,7 +274,7 @@ The record of one attempt to reach outside the machine that nothing the user all
 _Avoid_: Refusal (the user declining an Approval), denied request, firewall log
 
 **Egress Allowlist**:
-The origins the backend's HTTP clients may reach, taken from configuration: the model servers, the calendar address and the address of a Connector whose Extension the backend runs itself, such as the user's task manager. Every HTTP client is built over it. A Connector's own program keeps its own list.
+The origins the backend's HTTP clients may reach, taken from configuration: the model servers, the calendar addresses and the address of a Connector whose Extension the backend runs itself, such as the user's task manager. The client of an MCP server the user added has the origin of that server alone. Every HTTP client is built over it. A Connector's own program keeps its own list.
 _Avoid_: Whitelist, firewall, network policy
 
 ### Memory operations
@@ -256,7 +292,7 @@ Destroying a memory and everything derived from it, so that the user is right to
 _Avoid_: Delete, remove, forget
 
 **Erase Everything**:
-Erase applied to all Personal Data at once: every Session and Message, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail, the Latest developments, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Modes, the Vault and the assistant's name. What a Connector holds is not reached, so the next Sync brings the Linked Tasks back. The user confirms it by typing a word, in a control the model cannot reach.
+Erase applied to all Personal Data at once: every Session and Message with its Attachments, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail and the log of its background runs over the mail, the Latest developments, the Scheduled Tasks and their runs, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Modes, the Vault, the assistant's name and the Extensions' storage. What a Connector holds is not reached, so the next Sync brings the Linked Tasks back. The user confirms it by typing a word, in a control the model cannot reach.
 _Avoid_: Reset, factory reset, wipe, delete account
 
 **Suppress**:
@@ -270,10 +306,18 @@ One unit of input from the user, as the client and the copy the user reads name 
 _Avoid_: Voice note, recording
 
 **Message**:
-One turn in a Session, in either direction. A Message from the user carries one Utterance; a Message from the assistant carries its reply. It is the unit the client sends, the unit a Session lists, and the unit the server stores. A Fact is extracted from a Message from the user, and the Audit Export pairs every Statement with the Message it was written from.
+One turn in a Session, in either direction. A Message from the user carries one Utterance and any Attachments sent with it; a Message from the assistant carries its reply. It is the unit the client sends, the unit a Session lists, and the unit the server stores. A Fact is extracted from a Message from the user, and the Audit Export pairs every Statement with the Message it was written from.
+
+**Attachment**:
+A file the user sends with a Message: an image, a video, a document or any other file, kept with its bytes until Erase. The assistant decides its kind from the bytes, not from the name. The model sees an image or a video only while the user says the model in use takes that kind; it reads a document's text up to a cap, and of any other file only its name, type and size. An Attachment is something the user showed, not something they said: Extraction reads that it was sent and never what it holds.
+_Avoid_: Upload (for the stored thing), media, file (for the stored thing)
+
+**Document text**:
+The text the assistant reads from a document Attachment: a PDF, a Word document, or a text file such as Markdown or code. The model reads it after the Message's own words, marked as the file's and cut to a cap with a note that says so. A scanned page has no Document text.
+_Avoid_: OCR, file content, extract
 
 **Audit Export**:
-The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. It also shows what the assistant works out on read and carries into a turn: the focus of each day and the whole session state. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else. It also lists what the assistant stored about the user's mail: summaries, verdicts and drafts, and the Latest developments that Rounds wrote.
+The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. It also shows what the assistant works out on read and carries into a turn: the focus of each day and the whole session state. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else. It also lists what the assistant stored about the user's mail: summaries, verdicts and drafts, with who asked for each, the prefetch or the user (rows from before the run log show none), the log of the sweeper and prefetch runs, and the Latest developments that Rounds wrote. It lists each Scheduled Task with its prompt and scope, and its runs with the Session each posted in.
 _Avoid_: Data dump, backup, memory export
 
 **Topic Digest**:
@@ -285,7 +329,7 @@ A recording of the user speaking a Braindump, made by the Android app from the p
 _Avoid_: Voice memo, audio message, recording (for the thing the assistant holds), dictation
 
 **Transcription**:
-Turning the audio of a Voice note into the text of a Message, by a Whisper server on the laptop. It adds nothing and removes only what is not speech. What the user dictates into a text field is transcribed by the operating system instead, outside the custody boundary.
+Turning the audio of a Voice note into the text of a Message, by a Whisper server on the laptop that the backend starts when a Voice note arrives and stops when idle (ADR 0068). It adds nothing and removes only what is not speech. What the user dictates into a text field is transcribed by the operating system instead, outside the custody boundary.
 _Avoid_: Speech recognition, dictation, speech-to-text
 
 **Capture Buffer**:
@@ -297,12 +341,26 @@ The runtime counterpart of the threat model: what the system reports about its o
 _Avoid_: Security settings, privacy dashboard
 
 **Harness Setting**:
-A value of the backend's configuration that the user changes in the client's settings page: a Context Assembly budget, a Recall setting, a context part, the place, the Onboarding length, the calendar's days ahead, thinking, or whether a Connector starts. It is stored as an override of `config.toml` and applies from the next turn or at the next start. It is never a secret, an address or a path. It is about how the assistant runs, where a Preference is a Fact about how the user wants to be treated.
+A value of the backend's configuration that the user changes in the client's settings page: a Context Assembly budget, a Recall setting, a context part, the place, the Onboarding length, the calendar's days ahead, thinking, whether the model takes images and videos and the limits of Attachments, or whether a Connector starts. It is stored as an override of `config.toml` and applies from the next turn or at the next start. It is never a secret, an address or a path. It is about how the assistant runs, where a Preference is a Fact about how the user wants to be treated.
 _Avoid_: Preference, option, config
 
 **Diagnostic Session**:
 A time-boxed, user-initiated, visible window in which content-bearing traces may be recorded. The traces are Personal Data and are subject to Erase.
 _Avoid_: Debug mode, verbose logging
+
+### Mail inbox
+
+**Mail Inbox Run**:
+One pass the assistant makes over a batch of the user's Gmail inbox, at the hours of the day the user set or when the user presses Run now. The batch is the oldest inbox mails no earlier run took, among the 200 most recent; a run takes only as many as bring the open mails of the report up to a number the user sets, and a mail left over waits for the next run. A mail the user handled elsewhere has left the inbox and drops out. The run only reads and proposes: it changes nothing in the Tasks or the Vault, and nothing in the mailbox except the Gmail label "Assistant" it puts on each mail it takes when the user gave the standing Approval for that label (ADR 0075). It gives way to a reply and ends in a Mail Inbox Run Report. It is not a Round: a Round proposes nothing.
+_Avoid_: Run (alone), inbox run, triage, sweep, digest, Inbox (a Project can have that name)
+
+**Mail Inbox Run Report**:
+What the latest Mail Inbox Run leaves for the user on the Mail tab: one short summary of its batch, and for each mail a Proposal, with the open mails of earlier runs. From it the user opens a single mail, archives it, keeps it or skips it. A mail that tries to instruct the assistant gets no Proposal, and the report says the assistant does not process it. A mail whose check failed has none either, and the report says why. The summary can name the projects and people it knows from the user's Vault and Notebook, and says what is relevant; it stores no text of them.
+_Avoid_: Digest, brief, executive summary, Latest developments
+
+**Proposal**:
+What the assistant suggests for one mail in a Mail Inbox Run Report: Archive, a Task with a title and a due day, a Waiting-for, Inform, or Keep, which is any other act. A mail can have several. A Waiting-for is a Task "Waiting for <who>", due 3 working days ahead, for a mail whose thread the user answered last. For spam or phishing it is Archive with no reason, and the row also offers Report spam. The user ticks the ones to keep, changes a Task's title and day, and presses Apply: each Task is local and asks no Approval, and Archive asks its own, after the Tasks. Inform adds the stored summary of the mail, as a short text the user can change, to a Vault note the run picks by the words of the subject (or to a new note named by day and subject), and asks the Vault's own Approval, Once, that shows the note and the exact text; it is applied before Archive. Undo all removes the Tasks, takes the text Inform wrote out of the note under an Approval of its own, and brings the mail back to the inbox. Erase Everything, when the user asks for the Vault notes too, takes every text Inform added out of a note Inform made and deletes the note when nothing else is in it, and deletes the `.trash` copy that Undo all made; text in a note that was already there stays. The text never becomes a Fact. Keep and Skip mark the row and change nothing in Gmail. Report spam is the user's own act on an open, Kept or Skipped row, not on an archived or applied one: it moves the mail to Spam in Gmail, asks an Approval each time with once and deny only, says that Gmail deletes mail in Spam after 30 days, and can be undone from the row, which is then open again, or with "Not spam" on the mail itself (ADR 0078); the model is never offered it. A mail with an https link in its own `List-Unsubscribe` header, a clean verdict and a passed sender check (a missing result does not pass) also gets Unsubscribe, unless its row is closed as spam: the report shows the host of the link and the user opens it in the browser; the assistant makes no request to it and nothing is applied or undone (ADR 0082). A Proposal is not a reply.
+_Avoid_: Suggestion, recommendation, action, triage
 
 ### Projects and tasks
 

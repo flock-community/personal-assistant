@@ -64,7 +64,7 @@ export function EraseEverything({
   }
 
   return (
-    <section aria-label="Erase everything" className="danger-zone mt-8">
+    <section aria-label="Erase everything" className="page danger-page">
       <h2 className="page-heading">Erase everything</h2>
       <p className="m-0 mb-3 text-sm text-muted">
         Destroys all you told the assistant and all it worked out from it. It cannot be undone, and it does not reach an
@@ -77,7 +77,8 @@ export function EraseEverything({
             <li>Every Session and its Messages, the focus of each day included</li>
             <li>Every Fact, Thread, Thread summary and person</li>
             <li>Every Project, Task and Subtask</li>
-            <li>The mail summaries, verdicts and drafts, and the Latest developments that Rounds wrote</li>
+            <li>Every Event in your Calendars; those of a calendar address are read again from it</li>
+            <li>The mail summaries, verdicts and drafts, the Latest developments, and your Scheduled tasks and their runs</li>
             <li>Disclosures, Blocked Calls and Approvals asked or given for one Session</li>
             <li>The pages the assistant wrote in the Notebook folder</li>
             <li>Messages on this device that were not sent yet</li>
@@ -86,11 +87,13 @@ export function EraseEverything({
         <div>
           <h3 className="hud-label m-0 mb-1">Stays</h3>
           <ul aria-label="Kept" className="m-0 list-disc pl-5">
-            <li>The Connectors, such as Gmail and the calendar, and their credentials</li>
+            <li>The Connectors, such as Gmail, and their credentials</li>
+            <li>The Calendars, without their Events, and the calendar addresses</li>
             <li>The tools you always allow</li>
-            <li>The Harness Settings, the Modes, the Vault and the assistant’s name</li>
+            <li>Your settings, the Modes, the Vault and the assistant’s name</li>
             <li>Your own notes, in the Vault and in the Notebook folder</li>
             <li>The notes the assistant wrote in the Vault, unless you tick the box below</li>
+            <li>Text a Mail Inbox Run added to a note that was already there, also if you tick the box</li>
           </ul>
         </div>
       </div>
@@ -103,7 +106,7 @@ export function EraseEverything({
             onChange={(event) => setVaultNotes(event.target.checked)}
             className="mt-1"
           />
-          <span>Also erase the notes the assistant wrote in the Vault. A note changed since it wrote it stays.</span>
+          <span>Also erase the notes the assistant wrote in the Vault. A note changed since it wrote it stays. From a note a Mail Inbox Run made, the text it added is taken out; the note, and the copy Undo all left in .trash, are deleted; the note stays if your own text is in it.</span>
         </label>
         <label htmlFor={fieldId} className="w-full text-sm text-muted">
           Type {ERASE_EVERYTHING_WORD} to confirm.

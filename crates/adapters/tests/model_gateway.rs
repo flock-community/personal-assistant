@@ -47,6 +47,7 @@ fn context() -> Context {
                 authored_at: at,
                 text: "one".into(),
                 mode: Mode::Sparring.id(),
+                attachments: Vec::new(),
             }),
             Message::Assistant(AssistantMessage {
                 id: MessageId::mint(),
@@ -60,8 +61,10 @@ fn context() -> Context {
                 authored_at: at,
                 text: "two".into(),
                 mode: Mode::Sparring.id(),
+                attachments: Vec::new(),
             }),
         ],
+        media: Default::default(),
     }
 }
 
@@ -132,6 +135,28 @@ async fn a_reply_sends_the_conversation_to_llama_server_with_thinking_off_and_st
     assert_eq!(request["stream"], true);
     assert_eq!(request["stream_options"]["include_usage"], true);
     assert!(request.get("model").is_none());
+}
+
+#[tokio::test]
+async fn the_decode_rate_is_llama_servers_own_count_of_generated_tokens_over_the_time_it_spent_generating_them()
+ {
+    let (mock, gateway) = llama().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(&[
+            r#"{"choices":[{"delta":{"reasoning_content":"Hmm"}}]}"#,
+            r#"{"choices":[{"delta":{"content":"Hi"}}]}"#,
+            r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+            r#"{"choices":[],"usage":{"prompt_tokens":42,"completion_tokens":120},"timings":{"prompt_n":40,"prompt_ms":900.0,"predicted_n":120,"predicted_ms":4000.0}}"#,
+            "[DONE]",
+        ]))
+        .mount(&mock)
+        .await;
+
+    let (result, pieces) = stream(&gateway).await;
+
+    assert_eq!(pieces, ["Hi"]);
+    assert_eq!(result.unwrap().decode_rate, Some(30.0));
 }
 
 #[tokio::test]
@@ -292,6 +317,20 @@ async fn a_mail_summary_sends_the_instruction_as_system_and_the_mail_as_user() {
     let text = gateway.summarize_mail(&mail_prompt()).await.unwrap();
 
     assert_eq!(text, "Anna asks for a viewing.");
+    let request = body(&mock.received_requests().await.unwrap()[0]);
+    let prompt = mail_prompt();
+    assert_eq!(roles(&request), [("system".into(), prompt.instruction), ("user".into(), prompt.mail)]);
+    assert!(request.get("response_format").is_none());
+}
+
+#[tokio::test]
+async fn a_mail_reply_sends_the_instruction_as_system_and_the_mail_as_user_without_a_schema() {
+    let (mock, gateway) = llama().await;
+    Mock::given(path("/v1/chat/completions")).respond_with(whole("Friday works for me.")).mount(&mock).await;
+
+    let text = gateway.draft_mail_reply(&mail_prompt()).await.unwrap();
+
+    assert_eq!(text, "Friday works for me.");
     let request = body(&mock.received_requests().await.unwrap()[0]);
     let prompt = mail_prompt();
     assert_eq!(roles(&request), [("system".into(), prompt.instruction), ("user".into(), prompt.mail)]);
@@ -578,6 +617,7 @@ mod tool_calling {
             },
             result: "<connector-data>mail</connector-data>".into(),
             connector_content: true,
+            links: Vec::new(),
         };
         let mut stored = context();
         stored.messages.insert(
@@ -733,4 +773,92 @@ async fn thinking_switched_on_while_running_is_asked_for_from_the_next_reply_on(
 
     let request = body(&mock.received_requests().await.unwrap()[0]);
     assert_eq!(request["chat_template_kwargs"]["enable_thinking"], true);
+}
+
+mod attachments {
+    use std::sync::Arc;
+
+    use pa_domain::attachment::{Attachment, AttachmentKind};
+    use pa_domain::model::AttachmentId;
+
+    use super::*;
+
+    fn attachment(kind: AttachmentKind, media_type: &str) -> Attachment {
+        Attachment {
+            id: AttachmentId::mint(),
+            name: "f".into(),
+            media_type: media_type.into(),
+            size: 3,
+            kind,
+            text: None,
+            page_images: 0,
+        }
+    }
+
+    async fn sent(context: &Context) -> Value {
+        let (mock, gateway) = llama().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(whole("A cat."))
+            .mount(&mock)
+            .await;
+        gateway.stream_reply(context, &|_| {}).await.unwrap();
+        body(&mock.received_requests().await.unwrap()[0])
+    }
+
+    #[tokio::test]
+    async fn an_image_and_a_video_follow_the_text_as_data_urls() {
+        let image = attachment(AttachmentKind::Image, "image/png");
+        let video = attachment(AttachmentKind::Video, "video/mp4");
+        let mut context = context();
+        let Message::User(last) = context.messages.last_mut().unwrap() else { panic!("a user Message") };
+        last.attachments = vec![image.clone(), video.clone()];
+        context.media.insert(image.id, Arc::new(vec![b"png".to_vec()]));
+        context.media.insert(video.id, Arc::new(vec![b"mp4".to_vec()]));
+
+        let request = sent(&context).await;
+
+        assert_eq!(
+            request["messages"][3]["content"],
+            json!([
+                { "type": "text", "text": "two" },
+                { "type": "image_url", "image_url": { "url": "data:image/png;base64,cG5n" } },
+                { "type": "video_url", "video_url": { "url": "data:video/mp4;base64,bXA0" } },
+            ])
+        );
+        assert_eq!(request["messages"][1]["content"], "one");
+    }
+
+    #[tokio::test]
+    async fn the_pages_of_a_document_follow_the_text_under_their_own_type() {
+        let document =
+            Attachment { page_images: 2, ..attachment(AttachmentKind::Document, "application/pdf") };
+        let mut context = context();
+        let Message::User(last) = context.messages.last_mut().unwrap() else { panic!("a user Message") };
+        last.attachments = vec![document.clone()];
+        let files = vec![b"\x89PNG\r\n\x1a\n".to_vec(), b"\xff\xd8\xff".to_vec()];
+        context.media.insert(document.id, Arc::new(files));
+
+        let request = sent(&context).await;
+
+        assert_eq!(
+            request["messages"][3]["content"],
+            json!([
+                { "type": "text", "text": "two" },
+                { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw0KGgo=" } },
+                { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,/9j/" } },
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn an_attachment_without_bytes_in_the_context_leaves_the_text_alone() {
+        let mut context = context();
+        let Message::User(last) = context.messages.last_mut().unwrap() else { panic!("a user Message") };
+        last.attachments = vec![attachment(AttachmentKind::Image, "image/png")];
+
+        let request = sent(&context).await;
+
+        assert_eq!(request["messages"][3]["content"], "two");
+    }
 }

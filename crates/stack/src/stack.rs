@@ -1,0 +1,880 @@
+use std::{
+    collections::VecDeque,
+    fs::{self, File, OpenOptions},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
+    net::{SocketAddr, TcpStream},
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde::Serialize;
+
+use crate::{
+    login_env::login_env,
+    release::{self, Channel, Version},
+};
+
+pub const BACKEND_PORT: u16 = 18080;
+pub const CLIENT_PORT: u16 = 14173;
+/// The app's control endpoint, which `vite preview` proxies at `/desktop`, so a browser reaches Update and Restart too.
+pub const CONTROL_PORT: u16 = 14174;
+const LOG_TAIL: usize = 500;
+const LOG_ROTATE_BYTES: u64 = 10 * 1024 * 1024;
+const STOP_GRACE: Duration = Duration::from_secs(10);
+/// oMLX and llama-server free the model's memory as they stop, which can take longer than the backend.
+const MODEL_STOP_GRACE: Duration = Duration::from_secs(30);
+const MODEL_SERVER: &str = "model server";
+const REUSED_MODEL_SERVER_WAIT: Duration = Duration::from_secs(600);
+const REUSED_SERVICE_WAIT: Duration = Duration::from_secs(30);
+const UPDATE_CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    Starting,
+    Running,
+    Updating,
+    Failed,
+}
+
+/// What a check for updates found. Failed means the fetch failed; the log says why.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Check {
+    Available,
+    Current,
+    Failed,
+    Busy,
+}
+
+#[derive(Clone, Copy)]
+pub enum Screen {
+    Status,
+    Assistant,
+}
+
+#[derive(Serialize)]
+pub struct Status {
+    phase: Phase,
+    detail: String,
+    log: Vec<String>,
+    log_path: PathBuf,
+    assistant_up: bool,
+    /// Whether the app asks if the model server keeps running after it quits.
+    quit_question: bool,
+}
+
+struct Service {
+    name: &'static str,
+    pgid: i32,
+}
+
+struct State {
+    phase: Phase,
+    detail: String,
+    generation: u64,
+    busy: bool,
+    services: Vec<Service>,
+    task: Option<i32>,
+    asking_to_quit: bool,
+}
+
+pub struct Stack {
+    repo: PathBuf,
+    env: OnceLock<Vec<(String, String)>>,
+    log: Arc<Log>,
+    show: Box<dyn Fn(Screen) + Send + Sync>,
+    state: Mutex<State>,
+    update_available: AtomicBool,
+    /// Held to read or write the channel together with what it makes available, so the two always agree.
+    channel: Mutex<()>,
+    /// The commit the running stack was started from. A failed update moves the checkout and not this.
+    running: Mutex<Option<String>>,
+}
+
+/// Stands on the status view while macOS may ask for the login password, once after each build (ADR 0030).
+const STARTING_BACKEND: &str = if cfg!(target_os = "macos") {
+    "Starting the backend. If macOS asks for your login password, it is to unlock the encrypted database with your \
+     conversations and memory. The password goes to macOS, not to the assistant. Choose Always Allow, or macOS asks \
+     at every start."
+} else {
+    "Starting the backend"
+};
+
+type Job = fn(&Arc<Stack>) -> Result<(), String>;
+
+impl Stack {
+    pub fn new(
+        repo: PathBuf,
+        log_dir: &Path,
+        show: Box<dyn Fn(Screen) + Send + Sync>,
+    ) -> io::Result<Arc<Self>> {
+        Ok(Arc::new(Self {
+            repo,
+            env: OnceLock::new(),
+            log: Arc::new(Log::open(log_dir)?),
+            show,
+            state: Mutex::new(State {
+                phase: Phase::Starting,
+                detail: String::new(),
+                generation: 0,
+                busy: false,
+                services: Vec::new(),
+                task: None,
+                asking_to_quit: false,
+            }),
+            update_available: AtomicBool::new(false),
+            channel: Mutex::new(()),
+            running: Mutex::new(None),
+        }))
+    }
+
+    pub fn status(&self) -> Status {
+        let (phase, detail, quit_question) = {
+            let state = self.state.lock().unwrap();
+            (state.phase, state.detail.clone(), state.asking_to_quit)
+        };
+        Status {
+            phase,
+            detail,
+            log: self.log.tail(),
+            log_path: self.log.path.clone(),
+            assistant_up: assistant_up(phase),
+            quit_question,
+        }
+    }
+
+    /// Whether this app started the model server, or took over one it left running, so quitting would stop it.
+    pub fn owns_model_server(&self) -> bool {
+        self.state.lock().unwrap().services.iter().any(|s| s.name == MODEL_SERVER)
+    }
+
+    /// Shows the question whether the model server keeps running after the app quits.
+    pub fn ask_to_quit(&self) {
+        self.state.lock().unwrap().asking_to_quit = true;
+        (self.show)(Screen::Status);
+    }
+
+    pub fn cancel_quit(&self) {
+        self.state.lock().unwrap().asking_to_quit = false;
+    }
+
+    /// Stops the stack as the app quits. A model server that keeps running is left alone, and its process group is
+    /// written down so the next start takes it over.
+    pub fn quit(&self, keep_model_server: bool) {
+        if keep_model_server {
+            let kept = {
+                let mut state = self.state.lock().unwrap();
+                let position = state.services.iter().position(|s| s.name == MODEL_SERVER);
+                position.map(|position| state.services.remove(position).pgid)
+            };
+            if let Some(pgid) = kept {
+                self.log.line("desktop", "leaving the model server running");
+                if let Err(e) = fs::write(self.kept_path(), pgid.to_string()) {
+                    self.log
+                        .line("desktop", &format!("could not note the model server for the next start: {e}"));
+                }
+            }
+        }
+        self.stop();
+    }
+
+    pub fn assistant_up(&self) -> bool {
+        assistant_up(self.state.lock().unwrap().phase)
+    }
+
+    pub fn update_available(&self) -> bool {
+        self.update_available.load(Ordering::Relaxed)
+    }
+
+    /// Which versions Update moves to.
+    pub fn channel(&self) -> Channel {
+        Channel::read(&self.repo)
+    }
+
+    /// Saves the channel and compares the checkout with it, from what the last check fetched: a choice also works
+    /// offline.
+    pub fn set_channel(&self, channel: Channel) -> io::Result<()> {
+        let _held = self.channel.lock().unwrap();
+        channel.write(&self.repo)?;
+        self.log.line("desktop", &format!("updates follow {channel}"));
+        if let Err(reason) = self.compare_with_channel() {
+            self.log.line("desktop", &format!("could not compare with {channel}: {reason}"));
+        }
+        Ok(())
+    }
+
+    /// The version the running stack was started from. None before the first start, or without git.
+    pub fn version(&self) -> Option<Version> {
+        let commit = self.running.lock().unwrap().clone()?;
+        release::version(&self.repo, self.env(), &commit).ok()
+    }
+
+    /// Stores and returns the version Update would move to. The caller holds the channel.
+    fn compare_with_channel(&self) -> Result<Option<String>, String> {
+        let newer = release::newer(&self.repo, self.env(), self.channel());
+        self.update_available.store(matches!(newer, Ok(Some(_))), Ordering::Relaxed);
+        newer
+    }
+
+    /// Looks for a new version now and then, so the client can offer Update when there is one.
+    pub fn watch_for_updates(self: &Arc<Self>) {
+        let stack = self.clone();
+        thread::spawn(move || {
+            loop {
+                stack.check_for_updates();
+                thread::sleep(UPDATE_CHECK_EVERY);
+            }
+        });
+    }
+
+    /// Looks for a new version now, unless a step is running (an update may be moving the checkout).
+    pub fn check_for_updates(&self) -> Check {
+        if self.busy().is_some() {
+            return Check::Busy;
+        }
+        self.log.line("desktop", "checking for updates");
+        let newer = release::fetch(&self.repo, self.env()).and_then(|()| {
+            let _held = self.channel.lock().unwrap();
+            self.compare_with_channel()
+        });
+        match newer {
+            Ok(Some(version)) => {
+                self.log.line("desktop", &format!("{version} is available"));
+                Check::Available
+            }
+            Ok(None) => {
+                self.log.line("desktop", "up to date");
+                Check::Current
+            }
+            Err(reason) => {
+                self.log.line("desktop", &format!("could not check for updates: {reason}"));
+                Check::Failed
+            }
+        }
+    }
+
+    /// The step running now, while a start, restart or update holds the stack.
+    pub fn busy(&self) -> Option<String> {
+        let state = self.state.lock().unwrap();
+        state.busy.then(|| state.detail.clone())
+    }
+
+    pub fn note(&self, text: &str) {
+        self.log.line("desktop", text);
+    }
+
+    pub fn log_path(&self) -> &Path {
+        &self.log.path
+    }
+
+    /// Writes each log line to stderr too, for a runner without a status view.
+    pub fn echo_log(&self) {
+        self.log.echo.store(true, Ordering::Relaxed);
+    }
+
+    pub fn start(self: &Arc<Self>) {
+        self.exclusive(Phase::Starting, |stack| stack.bring_up());
+    }
+
+    pub fn restart(self: &Arc<Self>) {
+        self.exclusive(Phase::Starting, |stack| {
+            stack.stop();
+            stack.bring_up()
+        });
+    }
+
+    pub fn update(self: &Arc<Self>) {
+        self.exclusive(Phase::Updating, |stack| {
+            let channel = stack.channel();
+            stack.step(
+                Phase::Updating,
+                match channel {
+                    Channel::Stable => "Getting the newest release and building it",
+                    Channel::Latest => "Getting the newest changes and building them",
+                },
+            );
+            stack.run("update", "make", &["desktop-update", &format!("UPDATE_CHANNEL={channel}")])?;
+            {
+                let _held = stack.channel.lock().unwrap();
+                let _ = stack.compare_with_channel();
+            }
+            stack.step(Phase::Updating, "Restarting with the new build");
+            stack.stop();
+            stack.bring_up()
+        });
+    }
+
+    /// Stops every process this app started, whole process groups, so no grandchild keeps a port.
+    pub fn stop(&self) {
+        let groups: Vec<(&str, i32)> = {
+            let mut state = self.state.lock().unwrap();
+            state.generation += 1;
+            let mut groups: Vec<_> = state.services.drain(..).map(|s| (s.name, s.pgid)).collect();
+            groups.extend(state.task.take().map(|pgid| ("build", pgid)));
+            groups
+        };
+        if groups.is_empty() {
+            return;
+        }
+        for (name, pgid) in &groups {
+            self.log.line("desktop", &format!("stopping the {name}"));
+            signal(*pgid, libc::SIGTERM);
+        }
+        let grace =
+            if groups.iter().any(|(name, _)| *name == MODEL_SERVER) { MODEL_STOP_GRACE } else { STOP_GRACE };
+        let deadline = Instant::now() + grace;
+        while Instant::now() < deadline && groups.iter().any(|(_, pgid)| alive(*pgid)) {
+            thread::sleep(Duration::from_millis(100));
+        }
+        for (name, pgid) in groups.iter().filter(|(_, pgid)| alive(*pgid)) {
+            self.log.line("desktop", &format!("the {name} did not stop in time; killing it"));
+            signal(*pgid, libc::SIGKILL);
+        }
+    }
+
+    fn exclusive(self: &Arc<Self>, phase: Phase, job: Job) {
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.busy {
+                drop(state);
+                self.log.line("desktop", "busy; try again when the current step ends");
+                return;
+            }
+            state.busy = true;
+            state.phase = phase;
+        }
+        (self.show)(Screen::Status);
+        let stack = self.clone();
+        thread::spawn(move || {
+            let result = job(&stack);
+            let mut state = stack.state.lock().unwrap();
+            state.busy = false;
+            match result {
+                Ok(()) => {
+                    state.phase = Phase::Running;
+                    state.detail.clear();
+                    drop(state);
+                    (stack.show)(Screen::Assistant);
+                }
+                Err(message) => {
+                    if state.phase != Phase::Failed {
+                        state.phase = Phase::Failed;
+                        state.detail = message.clone();
+                    }
+                    drop(state);
+                    stack.log.line("desktop", &message);
+                }
+            }
+        });
+    }
+
+    fn bring_up(self: &Arc<Self>) -> Result<(), String> {
+        let generation = self.state.lock().unwrap().generation;
+        self.step(Phase::Starting, "Reading the shell environment");
+        let model_port = self.model_port();
+
+        if !self.repo.join("Makefile").is_file() {
+            return Err(format!(
+                "No checkout of the repository at {}. Set repo_path in the app's config.toml.",
+                self.repo.display()
+            ));
+        }
+        if !self.repo.join(".model").is_file() {
+            return Err(format!(
+                "No model chosen. Run `make serve` once in {} to choose and fetch one, then choose Restart.",
+                self.repo.display()
+            ));
+        }
+        *self.running.lock().unwrap() = release::head(&self.repo, self.env()).ok();
+        self.step(Phase::Starting, "Building the client if its sources changed");
+        self.run("build", "make", &["desktop-client"])?;
+
+        self.step(Phase::Starting, "Starting the model server");
+        let model = fs::read_to_string(self.repo.join(".model")).unwrap_or_default().trim().to_owned();
+        let started = Instant::now();
+        let loading = || {
+            self.detail(&format!("Loading {model} in the model server ({} s)", started.elapsed().as_secs()));
+            model_up(model_port)
+        };
+        if let Some(pgid) = self.kept_model_server(model_port) {
+            self.log.line("desktop", &format!("taking over the model server left running on :{model_port}"));
+            self.state.lock().unwrap().services.push(Service { name: MODEL_SERVER, pgid });
+            let from = fs::metadata(self.model_log_path()).map_or(0, |meta| meta.len());
+            self.log.follow_file(MODEL_SERVER, self.model_log_path(), from, pgid);
+            self.wait(generation, MODEL_SERVER, None, Some(REUSED_MODEL_SERVER_WAIT), loading)?;
+        } else if model_up(model_port) {
+            self.log.line("desktop", &format!("a model server already answers on :{model_port}; using it"));
+        } else if port_open(model_port) {
+            let by = held_by(model_port);
+            self.log.line(
+                "desktop",
+                &format!(":{model_port} is held by {by}; waiting for it to answer as a model server"),
+            );
+            self.wait(generation, MODEL_SERVER, None, Some(REUSED_MODEL_SERVER_WAIT), || {
+                self.detail(&format!(
+                    "Waiting for {by} on :{model_port} to answer as a model server ({} s)",
+                    started.elapsed().as_secs()
+                ));
+                model_up(model_port)
+            })
+            .map_err(|e| format!("{e} :{model_port} is held by {by}. Stop it, then choose Restart."))?;
+        } else {
+            self.serve(generation, MODEL_SERVER, "make", &["serve"], &self.repo)?;
+            self.wait(generation, MODEL_SERVER, Some(MODEL_SERVER), None, loading)?;
+        }
+
+        self.step(Phase::Starting, STARTING_BACKEND);
+        if self.reused(generation, "backend", BACKEND_PORT, backend_up)? {
+            self.log.line("desktop", &format!("a backend already answers on :{BACKEND_PORT}; using it"));
+        } else {
+            self.serve(generation, "backend", "make", &["assistant"], &self.repo)?;
+            self.wait(generation, "backend", Some("backend"), None, backend_up)?;
+        }
+
+        self.step(Phase::Starting, "Starting the client");
+        if self.reused(generation, "client", CLIENT_PORT, client_up)? {
+            self.log.line("desktop", &format!("a client already answers on :{CLIENT_PORT}; using it"));
+        } else {
+            let port = CLIENT_PORT.to_string();
+            let backend = format!("BACKEND_URL=http://127.0.0.1:{BACKEND_PORT}");
+            let control = format!("DESKTOP_URL=http://127.0.0.1:{CONTROL_PORT}");
+            let args = [&backend, &control, "npm", "run", "preview", "--", "--port", &port, "--strictPort"];
+            self.serve(generation, "client", "env", &args, &self.repo.join("client"))?;
+            self.wait(generation, "client", Some("client"), None, client_up)?;
+        }
+        Ok(())
+    }
+
+    /// Whether a service of ours already answers on its port. A port that is open but does not answer in time belongs
+    /// to another program.
+    fn reused(&self, generation: u64, label: &str, port: u16, up: fn() -> bool) -> Result<bool, String> {
+        if !port_open(port) {
+            return Ok(false);
+        }
+        self.wait(generation, label, None, Some(REUSED_SERVICE_WAIT), up).map(|()| true).map_err(|_| {
+            format!(
+                ":{port} is held by {}, which is not the {label}. Stop it, then choose Restart.",
+                held_by(port)
+            )
+        })
+    }
+
+    fn model_port(&self) -> u16 {
+        let env = self.env();
+        ["MODEL_PORT", "OMLX_PORT"]
+            .iter()
+            .find_map(|name| env.iter().find(|(key, _)| key == name)?.1.parse().ok())
+            .unwrap_or(8000)
+    }
+
+    fn model_log_path(&self) -> PathBuf {
+        self.log.path.with_file_name("model-server.log")
+    }
+
+    fn kept_path(&self) -> PathBuf {
+        self.log.path.with_file_name("model-server.pgid")
+    }
+
+    /// The process group of the model server an earlier quit left running, when it still holds the model port. The
+    /// noted number alone is not trusted: after a reboot it may belong to another program, which Stop would then end.
+    fn kept_model_server(&self, port: u16) -> Option<i32> {
+        let noted = fs::read_to_string(self.kept_path()).ok();
+        let _ = fs::remove_file(self.kept_path());
+        let pgid: i32 = noted?.trim().parse().ok()?;
+        let (pid, _) = holder(port)?;
+        (unsafe { libc::getpgid(pid) } == pgid).then_some(pgid)
+    }
+
+    fn env(&self) -> &[(String, String)] {
+        self.env.get_or_init(login_env)
+    }
+
+    fn step(&self, phase: Phase, detail: &str) {
+        self.state.lock().unwrap().phase = phase;
+        self.detail(detail);
+        self.log.line("desktop", detail);
+    }
+
+    /// Changes what the status view says, without a line in the log.
+    fn detail(&self, detail: &str) {
+        self.state.lock().unwrap().detail = detail.to_owned();
+    }
+
+    fn spawn(&self, name: &str, program: &str, args: &[&str], dir: &Path) -> Result<Child, String> {
+        self.log.line("desktop", &format!("{program} {}", args.join(" ")));
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .current_dir(dir)
+            .env_clear()
+            .envs(self.env().iter().cloned())
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .process_group(0);
+        // A model server that keeps running outlives the app, so it writes to a file: a pipe would break at the quit.
+        if name == MODEL_SERVER {
+            let path = self.model_log_path();
+            let opened =
+                rotate(&path).and_then(|()| OpenOptions::new().create(true).append(true).open(&path));
+            let file = opened.map_err(|e| format!("Could not open {}: {e}", path.display()))?;
+            let from = file.metadata().map_or(0, |meta| meta.len());
+            command.stdout(file.try_clone().map_err(|e| e.to_string())?).stderr(file);
+            let child =
+                command.spawn().map_err(|e| format!("Could not start `{program}` for the {name}: {e}"))?;
+            self.log.follow_file(MODEL_SERVER, path, from, child.id() as i32);
+            return Ok(child);
+        }
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Could not start `{program}` for the {name}: {e}"))?;
+        self.log.follow(name, child.stdout.take());
+        self.log.follow(name, child.stderr.take());
+        Ok(child)
+    }
+
+    /// Runs a command to its end: a build or an update. Stop ends it too.
+    fn run(&self, name: &str, program: &str, args: &[&str]) -> Result<(), String> {
+        let mut child = self.spawn(name, program, args, &self.repo)?;
+        self.state.lock().unwrap().task = Some(child.id() as i32);
+        let status = child.wait().map_err(|e| e.to_string())?;
+        self.state.lock().unwrap().task = None;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("`{program} {}` failed ({status}). The log has the details.", args.join(" ")))
+        }
+    }
+
+    /// Starts a long-running service and watches it: when it stops on its own, the others are stopped too.
+    fn serve(
+        self: &Arc<Self>,
+        generation: u64,
+        name: &'static str,
+        program: &str,
+        args: &[&str],
+        dir: &Path,
+    ) -> Result<(), String> {
+        let mut child = self.spawn(name, program, args, dir)?;
+        let pgid = child.id() as i32;
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.generation != generation {
+                signal(pgid, libc::SIGTERM);
+                return Err("Stopped.".into());
+            }
+            state.services.push(Service { name, pgid });
+        }
+        let stack = self.clone();
+        thread::spawn(move || {
+            let status = child.wait();
+            stack.exited(generation, name, pgid, status);
+        });
+        Ok(())
+    }
+
+    fn exited(self: &Arc<Self>, generation: u64, name: &str, pgid: i32, status: io::Result<ExitStatus>) {
+        let status = status.map_or_else(|e| e.to_string(), |s| s.to_string());
+        let expected = {
+            let mut state = self.state.lock().unwrap();
+            let expected = state.generation != generation;
+            if expected {
+                state.services.retain(|s| s.pgid != pgid);
+            } else {
+                state.phase = Phase::Failed;
+                state.detail = format!("The {name} stopped ({status}). The log has the details.");
+            }
+            expected
+        };
+        self.log.line(name, &format!("exited ({status})"));
+        if !expected {
+            self.stop();
+            (self.show)(Screen::Status);
+        }
+    }
+
+    fn wait(
+        &self,
+        generation: u64,
+        label: &str,
+        owned: Option<&str>,
+        timeout: Option<Duration>,
+        up: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        let started = Instant::now();
+        loop {
+            if up() {
+                self.log.line("desktop", &format!("the {label} answers"));
+                return Ok(());
+            }
+            {
+                let state = self.state.lock().unwrap();
+                if state.generation != generation {
+                    return Err(format!("The {label} stopped before it answered."));
+                }
+                if owned.is_some_and(|name| !state.services.iter().any(|s| s.name == name)) {
+                    return Err(format!("The {label} stopped before it answered. The log has the details."));
+                }
+            }
+            if let Some(timeout) = timeout
+                && started.elapsed() > timeout
+            {
+                return Err(format!("The {label} did not answer in {} seconds.", timeout.as_secs()));
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+}
+
+struct Log {
+    path: PathBuf,
+    file: Mutex<File>,
+    tail: Mutex<VecDeque<String>>,
+    echo: AtomicBool,
+}
+
+impl Log {
+    fn open(dir: &Path) -> io::Result<Self> {
+        fs::create_dir_all(dir)?;
+        let path = dir.join("stack.log");
+        rotate(&path)?;
+        let file = OpenOptions::new().create(true).append(true).open(&path)?;
+        Ok(Self {
+            path,
+            file: Mutex::new(file),
+            tail: Mutex::new(VecDeque::new()),
+            echo: AtomicBool::new(false),
+        })
+    }
+
+    fn line(&self, source: &str, text: &str) {
+        let line = format!("{} [{source}] {text}", chrono::Local::now().format("%H:%M:%S"));
+        let _ = writeln!(self.file.lock().unwrap(), "{line}");
+        if self.echo.load(Ordering::Relaxed) {
+            eprintln!("{line}");
+        }
+        let mut tail = self.tail.lock().unwrap();
+        if tail.len() == LOG_TAIL {
+            tail.pop_front();
+        }
+        tail.push_back(line);
+    }
+
+    fn tail(&self) -> Vec<String> {
+        self.tail.lock().unwrap().iter().cloned().collect()
+    }
+
+    fn follow(self: &Arc<Self>, source: &str, pipe: Option<impl Read + Send + 'static>) {
+        let Some(pipe) = pipe else { return };
+        let source = source.to_owned();
+        let log = self.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(pipe).split(b'\n').map_while(Result::ok) {
+                log.line(&source, String::from_utf8_lossy(&line).trim_end());
+            }
+        });
+    }
+
+    /// Follows the lines a process group writes to a file from offset `from`, until the group ends.
+    fn follow_file(self: &Arc<Self>, source: &str, path: PathBuf, from: u64, pgid: i32) {
+        let Ok(mut file) = File::open(&path) else { return };
+        if file.seek(SeekFrom::Start(from)).is_err() {
+            return;
+        }
+        let source = source.to_owned();
+        let log = self.clone();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(file);
+            let mut line = Vec::new();
+            loop {
+                match reader.read_until(b'\n', &mut line) {
+                    Ok(_) if line.ends_with(b"\n") => {
+                        log.line(&source, String::from_utf8_lossy(&line).trim_end());
+                        line.clear();
+                    }
+                    Ok(0) | Err(_) if !alive(pgid) => return,
+                    _ => thread::sleep(Duration::from_millis(300)),
+                }
+            }
+        });
+    }
+}
+
+/// Moves a log past LOG_ROTATE_BYTES aside to `<name>.1`.
+fn rotate(path: &Path) -> io::Result<()> {
+    if fs::metadata(path).is_ok_and(|m| m.len() > LOG_ROTATE_BYTES) {
+        let mut aside = path.as_os_str().to_owned();
+        aside.push(".1");
+        fs::rename(path, aside)?;
+    }
+    Ok(())
+}
+
+fn signal(pgid: i32, signal: i32) {
+    unsafe {
+        libc::kill(-pgid, signal);
+    }
+}
+
+fn alive(pgid: i32) -> bool {
+    unsafe { libc::kill(-pgid, 0) == 0 }
+}
+
+/// The pid and command of the program that listens on a loopback port, as lsof reports them.
+fn holder(port: u16) -> Option<(i32, String)> {
+    let output = Command::new("lsof")
+        .args(["-nP", &format!("-iTCP@127.0.0.1:{port}"), "-sTCP:LISTEN", "-Fpc"])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let pid = text.lines().find_map(|line| line.strip_prefix('p'))?.parse().ok()?;
+    let command = text.lines().find_map(|line| line.strip_prefix('c')).unwrap_or("a program");
+    Some((pid, command.to_owned()))
+}
+
+/// The holder of a port for a message: "omlx (pid 4021)", or "a program" when lsof is missing or cannot tell.
+fn held_by(port: u16) -> String {
+    holder(port).map_or_else(|| "a program".to_owned(), |(pid, command)| format!("{command} (pid {pid})"))
+}
+
+fn port_open(port: u16) -> bool {
+    TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_secs(2)).is_ok()
+}
+
+/// The status of `GET path` on loopback, or None when nothing answers in time.
+fn http_status(port: u16, path: &str) -> Option<u16> {
+    let mut stream =
+        TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_secs(2)).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    stream.set_write_timeout(Some(Duration::from_secs(5))).ok()?;
+    write!(stream, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").ok()?;
+    let mut head = [0u8; 12];
+    stream.read_exact(&mut head).ok()?;
+    std::str::from_utf8(&head).ok()?.strip_prefix("HTTP/1.")?.get(2..5)?.parse().ok()
+}
+
+/// The Makefile's MODEL_UP: any answer but 503, which llama-server sends while it loads the model. A 401 for a
+/// missing API key counts as an answer.
+fn model_up(port: u16) -> bool {
+    http_status(port, "/v1/models").is_some_and(|code| code != 503)
+}
+
+fn backend_up() -> bool {
+    http_status(BACKEND_PORT, "/sessions") == Some(200)
+}
+
+fn client_up() -> bool {
+    http_status(CLIENT_PORT, "/") == Some(200)
+}
+
+/// Cheap enough for the status view to ask often: only a running stack is up, and after a failed step the stack may
+/// still be serving, which a connect tells without a request to the backend.
+fn assistant_up(phase: Phase) -> bool {
+    match phase {
+        Phase::Running => true,
+        Phase::Starting => false,
+        Phase::Updating | Phase::Failed => port_open(BACKEND_PORT) && port_open(CLIENT_PORT),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{env, net::TcpListener};
+
+    /// Reads the whole request first: closing with unread bytes resets the connection before the reply is read.
+    fn read_request(stream: &TcpStream) {
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+            line.clear();
+        }
+    }
+
+    fn answer(response: &'static str) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_request(&stream);
+            let _ = stream.write_all(response.as_bytes());
+        });
+        port
+    }
+
+    #[test]
+    fn reads_the_status_code() {
+        let port = answer("HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n");
+        assert_eq!(http_status(port, "/v1/models"), Some(401));
+    }
+
+    #[test]
+    fn reads_a_status_line_split_across_writes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_request(&stream);
+            stream.write_all(b"HTTP/1.1 2").unwrap();
+            stream.flush().unwrap();
+            thread::sleep(Duration::from_millis(50));
+            stream.write_all(b"00 OK\r\n\r\n").unwrap();
+        });
+        assert_eq!(http_status(port, "/"), Some(200));
+    }
+
+    #[test]
+    fn a_loading_model_server_is_not_up() {
+        assert!(!model_up(answer("HTTP/1.1 503 Service Unavailable\r\n\r\n")));
+        assert!(model_up(answer("HTTP/1.1 401 Unauthorized\r\n\r\n")));
+    }
+
+    #[test]
+    fn names_the_program_that_holds_a_port() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert_eq!(holder(port).map(|(pid, _)| pid), Some(std::process::id() as i32));
+        drop(listener);
+        assert_eq!(holder(port), None);
+    }
+
+    #[test]
+    fn follows_a_file_until_its_writer_ends() {
+        let dir = env::temp_dir().join(format!("pa-desktop-follow-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let log = Arc::new(Log::open(&dir).unwrap());
+        let path = dir.join("model-server.log");
+        fs::write(&path, "from before\n").unwrap();
+        let file = OpenOptions::new().append(true).open(&path).unwrap();
+        let mut writer = Command::new("sh")
+            .args(["-c", "echo one; printf 'tw'; sleep 0.5; echo o"])
+            .stdout(file)
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        log.follow_file("model server", path, "from before\n".len() as u64, writer.id() as i32);
+        writer.wait().unwrap();
+        thread::sleep(Duration::from_secs(1));
+        let lines: Vec<_> =
+            log.tail().iter().map(|line| line.split_once(' ').unwrap().1.to_owned()).collect();
+        assert_eq!(lines, ["[model server] one", "[model server] two"]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_closed_port_does_not_answer() {
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        assert_eq!(http_status(port, "/"), None);
+        assert!(!port_open(port));
+    }
+}

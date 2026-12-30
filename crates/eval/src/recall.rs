@@ -32,10 +32,11 @@ pub enum RecallKind {
     TopicShift,
     CrossLanguage,
     Backstory,
+    Inflection,
 }
 
 impl RecallKind {
-    pub const ALL: [RecallKind; 8] = [
+    pub const ALL: [RecallKind; 9] = [
         RecallKind::Single,
         RecallKind::Multi,
         RecallKind::Temporal,
@@ -44,6 +45,7 @@ impl RecallKind {
         RecallKind::TopicShift,
         RecallKind::CrossLanguage,
         RecallKind::Backstory,
+        RecallKind::Inflection,
     ];
 
     pub fn label(self) -> &'static str {
@@ -56,6 +58,7 @@ impl RecallKind {
             RecallKind::TopicShift => "Topic shift",
             RecallKind::CrossLanguage => "Cross-language",
             RecallKind::Backstory => "Backstory",
+            RecallKind::Inflection => "Inflection",
         }
     }
 }

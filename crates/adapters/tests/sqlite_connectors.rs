@@ -8,8 +8,8 @@ use pa_application::port::outbound::{
     VaultSettingStore, WrittenPage,
 };
 use pa_domain::connector::{
-    ApprovalChoice, ApprovalStatus, Disclosure, PendingApproval, StandingApproval, ToolCall, ToolExchange,
-    ToolKind,
+    ApprovalChoice, ApprovalStatus, Disclosure, Link, LinkKind, PendingApproval, StandingApproval, ToolCall,
+    ToolExchange, ToolKind,
 };
 use pa_domain::egress::{BlockedCall, BlockedKind};
 use pa_domain::model::{
@@ -45,12 +45,15 @@ fn exchange(name: &str, arguments: &str, result: &str) -> ToolExchange {
         call: ToolCall { id: "call_1".into(), name: name.into(), arguments: arguments.into() },
         result: result.into(),
         connector_content: true,
+        links: vec![Link { kind: LinkKind::Mail, id: "m1".into(), title: "Invoice".into() }],
     }
 }
 
 fn request(session_id: &SessionId, tool: &str, arguments: &str) -> PendingApproval {
+    let id = ApprovalId::mint();
     PendingApproval {
-        id: ApprovalId::mint(),
+        id,
+        group: id,
         session_id: session_id.clone(),
         connector: "stub".into(),
         tool: tool.into(),
@@ -58,6 +61,7 @@ fn request(session_id: &SessionId, tool: &str, arguments: &str) -> PendingApprov
         offered: vec![ApprovalChoice::Once, ApprovalChoice::Session, ApprovalChoice::Deny],
         call: ToolCall { id: "call_9".into(), name: format!("stub_{tool}"), arguments: arguments.into() },
         arguments_hash: "hash".into(),
+        diff: None,
         answers: vec![MessageId::mint()],
         reply_id: MessageId::mint(),
         exchanges: vec![exchange("stub_search", r#"{"query":"one"}"#, "mail one")],
@@ -99,23 +103,6 @@ fn a_request_round_trips_and_only_the_first_answer_counts() {
 }
 
 #[test]
-fn a_withdrawn_request_keeps_nothing_of_its_turn_and_is_told_once() {
-    let db = db();
-    let id = session(&db);
-    let pending = request(&id, "search", "{}");
-    ApprovalStore::save(&db.store, &pending).unwrap();
-    db.store.record_progress(pending.id, &[exchange("stub_search", "{}", "x")]).unwrap();
-
-    assert_eq!(db.store.withdraw_pending(&id).unwrap().len(), 1);
-    let withdrawn = db.store.withdrawn_not_told(&id).unwrap();
-    assert_eq!(withdrawn.len(), 1);
-    assert_eq!(withdrawn[0].status, ApprovalStatus::Withdrawn);
-    assert!(withdrawn[0].exchanges.is_empty() && withdrawn[0].progress.is_none());
-    db.store.mark_told(&[pending.id]).unwrap();
-    assert!(db.store.withdrawn_not_told(&id).unwrap().is_empty());
-}
-
-#[test]
 fn erase_content_blanks_the_call_wherever_a_request_of_the_session_holds_it() {
     let db = db();
     let id = session(&db);
@@ -133,7 +120,43 @@ fn erase_content_blanks_the_call_wherever_a_request_of_the_session_holds_it() {
     assert_eq!(other.exchanges[0].result, "");
     assert_eq!(other.exchanges[0].call.arguments, "{}");
     assert!(!other.exchanges[0].connector_content);
+    assert_eq!(other.exchanges[0].links, []);
     assert_eq!(other.call.arguments, r#"{"mail":"9"}"#);
+}
+
+#[test]
+fn the_diff_of_a_request_round_trips_and_is_erased_with_its_arguments() {
+    let db = db();
+    let id = session(&db);
+    let pending = PendingApproval {
+        diff: Some("Changes a.md\n@@ line 1 @@\n-old\n+new".into()),
+        ..request(&id, "edit", r#"{"path":"a.md"}"#)
+    };
+    ApprovalStore::save(&db.store, &pending).unwrap();
+    assert_eq!(ApprovalStore::find(&db.store, pending.id).unwrap(), Some(pending.clone()));
+
+    db.store.answer(pending.id, ApprovalChoice::Once, None, at("2026-09-25T07:00:00Z")).unwrap();
+    db.store.mark_resumed(pending.id).unwrap();
+    db.store.erase_content(&id, "stub", "edit", r#"{"path":"a.md"}"#).unwrap();
+
+    let erased = ApprovalStore::find(&db.store, pending.id).unwrap().unwrap();
+    assert_eq!((erased.call.arguments.as_str(), erased.diff), ("{}", None));
+}
+
+#[test]
+fn the_requests_of_a_group_are_read_in_the_order_stored_and_one_alone_is_its_own_group() {
+    let db = db();
+    let id = session(&db);
+    let first = request(&id, "label", r#"{"n":1}"#);
+    let second = PendingApproval { group: first.id, ..request(&id, "label", r#"{"n":2}"#) };
+    let alone = request(&id, "search", "{}");
+    for approval in [&first, &alone, &second] {
+        ApprovalStore::save(&db.store, approval).unwrap();
+    }
+
+    let group: Vec<ApprovalId> = db.store.of_group(first.id).unwrap().iter().map(|a| a.id).collect();
+    assert_eq!(group, [first.id, second.id]);
+    assert_eq!(db.store.of_group(alone.id).unwrap(), [alone]);
 }
 
 #[test]
@@ -145,6 +168,7 @@ fn standing_approvals_are_unique_by_scope_and_a_session_approval_ends_with_its_s
         connector: "stub".into(),
         tool: "search".into(),
         session_id,
+        origin: pa_domain::connector::ApprovalOrigin::Model,
         granted_at: at("2026-09-25T06:00:00Z"),
     };
     let first = db.store.grant(&grant(Some(id.clone()))).unwrap();
@@ -152,6 +176,11 @@ fn standing_approvals_are_unique_by_scope_and_a_session_approval_ends_with_its_s
     assert_eq!(db.store.standing("stub", "search", &id).unwrap(), Some(first));
     assert!(db.store.standing_always().unwrap().is_empty());
 
+    db.store.end_connector_approvals("another").unwrap();
+    assert!(db.store.standing("stub", "search", &id).unwrap().is_some());
+    db.store.end_connector_approvals("stub").unwrap();
+    assert!(db.store.standing("stub", "search", &id).unwrap().is_none());
+    db.store.grant(&grant(Some(id.clone()))).unwrap();
     db.store.end_session_approvals(&id).unwrap();
     assert_eq!(db.store.standing("stub", "search", &id).unwrap(), None);
 
@@ -162,22 +191,58 @@ fn standing_approvals_are_unique_by_scope_and_a_session_approval_ends_with_its_s
     assert_eq!(db.store.revoke_always(always.id).unwrap(), None);
 }
 
+/// ADR 0066: an Always given to a button in the Mail tab and one given to the model for the same tool are two grants.
+/// The model's lookup reads model grants only, the button's lookup button grants only; both are listed and revoked.
+#[test]
+fn a_button_always_and_a_model_always_for_one_tool_are_kept_apart_and_both_are_listed_and_revoked() {
+    use pa_domain::connector::ApprovalOrigin;
+    let db = db();
+    let id = session(&db);
+    let grant = |origin| StandingApproval {
+        id: ApprovalId::mint(),
+        connector: "gmail".into(),
+        tool: "archive_message".into(),
+        session_id: None,
+        origin,
+        granted_at: at("2026-09-25T06:00:00Z"),
+    };
+
+    let button = db.store.grant(&grant(ApprovalOrigin::Button)).unwrap();
+    assert_eq!(db.store.standing("gmail", "archive_message", &id).unwrap(), None);
+    assert_eq!(db.store.button_always("gmail", "archive_message").unwrap(), Some(button.clone()));
+    assert_eq!(db.store.button_always("gmail", "unarchive_message").unwrap(), None);
+
+    let model = db.store.grant(&grant(ApprovalOrigin::Model)).unwrap();
+    assert_ne!(model.id, button.id);
+    assert_eq!(db.store.standing("gmail", "archive_message", &id).unwrap(), Some(model.clone()));
+    assert_eq!(db.store.button_always("gmail", "archive_message").unwrap(), Some(button.clone()));
+    assert_eq!(db.store.grant(&grant(ApprovalOrigin::Button)).unwrap(), button);
+    assert_eq!(db.store.standing_always().unwrap(), [button.clone(), model.clone()]);
+
+    assert_eq!(db.store.revoke_always(button.id).unwrap(), Some(button));
+    assert_eq!(db.store.button_always("gmail", "archive_message").unwrap(), None);
+    assert_eq!(db.store.revoke_always(model.id).unwrap(), Some(model));
+    assert!(db.store.standing_always().unwrap().is_empty());
+}
+
 #[test]
 fn disclosures_list_newest_first_name_their_approval_and_can_be_erased() {
     let db = db();
     let id = session(&db);
     let disclosure = |arguments: &str| Disclosure {
         id: DisclosureId::mint(),
-        session_id: id.clone(),
-        reply_id: MessageId::mint(),
+        session_id: Some(id.clone()),
+        reply_id: Some(MessageId::mint()),
         connector: "stub".into(),
         tool: "search".into(),
         arguments: arguments.into(),
+        destination: None,
         approval_id: ApprovalId::mint(),
         choice: ApprovalChoice::Once,
         disclosed_at: at("2026-09-25T06:00:00Z"),
     };
-    let (first, second) = (disclosure("1"), disclosure("2"));
+    let first = disclosure("1");
+    let second = Disclosure { destination: Some(".trash/2026-11-10 1.md".into()), ..disclosure("2") };
     DisclosureStore::save(&db.store, &first).unwrap();
     DisclosureStore::save(&db.store, &second).unwrap();
 
@@ -215,8 +280,82 @@ fn a_reply_is_stored_with_its_exchanges_in_order_and_erasing_a_disclosure_blanks
         (blanked.call.arguments.as_str(), blanked.result.as_str(), blanked.connector_content),
         ("{}", "", false)
     );
+    assert_eq!(blanked.links, []);
     assert_eq!(stored[&reply.id][1].exchange, second);
     assert_eq!(SessionRepository::find(&db.store, &id).unwrap().unwrap().messages.len(), 1);
+}
+
+fn opening(text: &str) -> AssistantMessage {
+    AssistantMessage {
+        id: MessageId::mint(),
+        authored_at: at("2026-09-25T06:00:00Z"),
+        text: text.into(),
+        answers: vec![],
+        recalled: vec![],
+    }
+}
+
+/// A Session opened with Discuss in chat (ADR 0058) at `opened_at`.
+fn discussed(db: &Db, opened_at: &str) -> (SessionId, AssistantMessage) {
+    let session = Session::new(SessionId::mint(), at(opened_at), None);
+    let opening = opening("I've attached a mail.");
+    let mail = exchange("gmail_get_message", r#"{"id":"m1"}"#, "<connector-data>mail</connector-data>");
+    db.store.open_with_exchange(&session, &opening, &mail).unwrap();
+    (session.id, opening)
+}
+
+#[test]
+fn a_session_opened_with_an_exchange_holds_the_opening_and_the_exchange_and_no_pending_extraction() {
+    let db = db();
+
+    let (id, opening) = discussed(&db, "2026-09-25T06:00:00Z");
+
+    let session = SessionRepository::find(&db.store, &id).unwrap().unwrap();
+    assert_eq!(session.messages, [Message::Assistant(opening.clone())]);
+    let stored = db.store.exchanges(&id).unwrap();
+    assert_eq!(stored[&opening.id][0].exchange.call.arguments, r#"{"id":"m1"}"#);
+    assert!(stored[&opening.id][0].exchange.connector_content);
+    assert!(db.store.pending_extractions().unwrap().is_empty());
+    assert!(db.store.listed().unwrap().is_empty());
+}
+
+#[test]
+fn only_the_exchanges_of_old_sessions_without_a_user_message_are_blanked() {
+    let db = db();
+    let (old_unused, old_opening) = discussed(&db, "2026-09-01T06:00:00Z");
+    let (old_used, used_opening) = discussed(&db, "2026-09-01T06:00:00Z");
+    let message = UserMessage::new(MessageId::mint(), at("2026-09-01T06:01:00Z"), "Draft a reply");
+    db.store.append(&old_used, &[Message::User(message)]).unwrap();
+    let (fresh, fresh_opening) = discussed(&db, "2026-09-25T06:00:00Z");
+
+    assert_eq!(db.store.blank_unused_exchanges(at("2026-09-20T00:00:00Z")).unwrap(), 1);
+    assert_eq!(db.store.blank_unused_exchanges(at("2026-09-20T00:00:00Z")).unwrap(), 0);
+
+    let result = |id: &SessionId, reply: &AssistantMessage| {
+        db.store.exchanges(id).unwrap()[&reply.id][0].exchange.clone()
+    };
+    let blanked = result(&old_unused, &old_opening);
+    assert_eq!(
+        (blanked.call.arguments.as_str(), blanked.result.as_str(), blanked.connector_content),
+        ("{}", "", false)
+    );
+    assert_eq!(blanked.links, []);
+    assert!(result(&old_used, &used_opening).connector_content);
+    assert!(result(&fresh, &fresh_opening).connector_content);
+}
+
+#[test]
+fn the_exchange_of_a_session_a_scheduled_task_posted_in_stays_connector_content_when_blanked() {
+    let db = db();
+    let (id, opening) = discussed(&db, "2026-09-01T06:00:00Z");
+    db.store
+        .update(&id, &mut |session| session.title = Some("Tell me what the school wrote".into()))
+        .unwrap();
+
+    assert_eq!(db.store.blank_unused_exchanges(at("2026-09-20T00:00:00Z")).unwrap(), 1);
+
+    let blanked = db.store.exchanges(&id).unwrap()[&opening.id][0].exchange.clone();
+    assert_eq!((blanked.result.as_str(), blanked.connector_content), ("", true));
 }
 
 #[test]

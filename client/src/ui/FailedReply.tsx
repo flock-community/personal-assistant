@@ -3,7 +3,7 @@ import type { FailureReason, MemoryShortfall } from "../capture/port";
 import { modelOffers, shortfallSentence } from "./memory";
 
 /**
- * A reply that failed before it was stored, drawn where the reply would have been (ADR 0028). For a model server with
+ * A reply that failed before it was stored, drawn where the reply would have been (ADR 0052). For a model server with
  * no memory for the model it says what did not fit and offers a way on: free memory and retry, or switch to a model
  * that fits and retry. A red alert: the turn is lost until the user acts.
  */
@@ -38,7 +38,7 @@ export function FailedReply({
     <section aria-label="Reply failed" data-failed-reply className="failed-reply hud-frame w-full text-ink">
       <header className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <span aria-hidden="true" className="failed-glyph" />
-        <span className="font-display text-lg font-bold tracking-[0.12em] text-danger uppercase">
+        <span className="text-base font-semibold text-danger">
           {memory ? "Out of memory" : "Reply failed"}
         </span>
       </header>

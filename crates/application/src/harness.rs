@@ -4,7 +4,8 @@
 use chrono_tz::Tz;
 use pa_domain::context::Place;
 
-use crate::settings::Settings;
+use crate::settings::{Settings, parse_hours};
+use crate::transcription::{SPEECH_MODELS, speech_model};
 
 /// Which Connectors the backend starts. A Connector starts only at a start of the backend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +38,8 @@ pub enum Kind {
     Number,
     Text,
     Zone,
+    /// One name of a fixed list, such as a Whisper model.
+    Choice,
 }
 
 /// One Harness Setting: its key in `config.toml`, its kind, the range a value must fall in, and when it applies.
@@ -51,6 +54,9 @@ pub struct Spec {
 
 const MAX_TOKENS: f64 = 1_048_576.0;
 
+/// The largest upload any setting allows, in MiB; the HTTP body limit of uploads is this size (ADR 0059).
+pub const MAX_UPLOAD_MB: f64 = 512.0;
+
 const fn spec(key: &'static str, kind: Kind, min: f64, max: f64, applies: Applies) -> Spec {
     Spec { key, kind, min, max, applies }
 }
@@ -64,7 +70,7 @@ const fn tokens(key: &'static str, min: f64) -> Spec {
 }
 
 /// In the order of `config.example.toml`.
-pub const SPECS: [Spec; 53] = [
+pub const SPECS: [Spec; 75] = [
     switch("inference.enable_thinking", Applies::Live),
     spec("place.location", Kind::Text, 1.0, 100.0, Applies::Live),
     spec("place.zone", Kind::Zone, 0.0, 0.0, Applies::AtRestart),
@@ -93,7 +99,13 @@ pub const SPECS: [Spec; 53] = [
     switch("context.parts.recalled", Applies::Live),
     switch("context.parts.session_state", Applies::Live),
     switch("context.parts.thread_summaries", Applies::Live),
+    switch("calendar.enabled", Applies::Live),
     spec("calendar.days", Kind::Count, 1.0, 60.0, Applies::Live),
+    switch("calendar.create_events", Applies::Live),
+    switch("calendar.change_events", Applies::Live),
+    switch("calendar.delete_events", Applies::Live),
+    switch("vault.enabled", Applies::Live),
+    switch("mail_assist.enabled", Applies::Live),
     spec("mail_assist.summary.cap", Kind::Count, 1.0, 10_000.0, Applies::Live),
     spec("mail_assist.summary.ttl_days", Kind::Count, 1.0, 365.0, Applies::Live),
     spec("mail_assist.verdict.cap", Kind::Count, 1.0, 10_000.0, Applies::Live),
@@ -103,9 +115,15 @@ pub const SPECS: [Spec; 53] = [
     spec("mail_assist.wake_minutes", Kind::Count, 1.0, 1_440.0, Applies::Live),
     spec("mail_assist.sweep_every_hours", Kind::Count, 1.0, 168.0, Applies::Live),
     switch("mail_assist.prefetch", Applies::Live),
+    switch("mail_assist.summarize_on_open", Applies::Live),
     spec("mail_assist.prefetch_every_hours", Kind::Count, 1.0, 168.0, Applies::Live),
     spec("mail_assist.prefetch_max_mails", Kind::Count, 1.0, 200.0, Applies::Live),
+    switch("mail_inbox_run.enabled", Applies::Live),
+    spec("mail_inbox_run.max_mails", Kind::Count, 1.0, 200.0, Applies::Live),
+    spec("mail_inbox_run.hours", Kind::Text, 1.0, 100.0, Applies::Live),
+    switch("mail_inbox_run.use_notes", Applies::Live),
     switch("rounds.enabled", Applies::Live),
+    switch("rounds.developments", Applies::Live),
     spec("rounds.interval_minutes", Kind::Count, 15.0, 1_440.0, Applies::Live),
     spec("rounds.idle_minutes", Kind::Count, 0.0, 1_440.0, Applies::Live),
     spec("rounds.quiet_start", Kind::Count, 0.0, 23.0, Applies::Live),
@@ -116,6 +134,16 @@ pub const SPECS: [Spec; 53] = [
     switch("rounds.sources.note_tasks", Applies::Live),
     switch("rounds.sources.calendar", Applies::Live),
     switch("rounds.sources.mail", Applies::Live),
+    switch("attachments.vision", Applies::Live),
+    switch("attachments.video", Applies::Live),
+    spec("attachments.max_per_message", Kind::Count, 1.0, 50.0, Applies::Live),
+    spec("attachments.max_file_mb", Kind::Count, 1.0, MAX_UPLOAD_MB, Applies::Live),
+    spec("attachments.max_video_mb", Kind::Count, 1.0, MAX_UPLOAD_MB, Applies::Live),
+    tokens("attachments.document_tokens", 0.0),
+    switch("transcription.enabled", Applies::Live),
+    spec("transcription.model", Kind::Choice, 0.0, 0.0, Applies::Live),
+    spec("transcription.idle_minutes", Kind::Count, 0.0, 1_440.0, Applies::Live),
+    switch("approvals.auto_mode", Applies::Live),
     switch("connectors.gmail.enabled", Applies::AtRestart),
     switch("connectors.web_search.enabled", Applies::AtRestart),
 ];
@@ -148,7 +176,9 @@ enum Slot<'a> {
     Small(&'a mut u32),
     Number(&'a mut f64),
     Location(&'a mut String),
+    Hours(&'a mut Vec<u32>),
     Zone(&'a mut Place),
+    SpeechModel(&'a mut String),
 }
 
 impl Harness {
@@ -193,7 +223,13 @@ impl Harness {
             "context.parts.recalled" => Slot::Switch(&mut s.parts.recalled),
             "context.parts.session_state" => Slot::Switch(&mut s.parts.session_state),
             "context.parts.thread_summaries" => Slot::Switch(&mut s.parts.thread_summaries),
+            "calendar.enabled" => Slot::Switch(&mut s.calendar_enabled),
             "calendar.days" => Slot::Small(&mut s.calendar_days),
+            "calendar.create_events" => Slot::Switch(&mut s.calendar_writes.create),
+            "calendar.change_events" => Slot::Switch(&mut s.calendar_writes.change),
+            "calendar.delete_events" => Slot::Switch(&mut s.calendar_writes.delete),
+            "vault.enabled" => Slot::Switch(&mut s.vault_enabled),
+            "mail_assist.enabled" => Slot::Switch(&mut s.mail_assist.enabled),
             "mail_assist.summary.cap" => Slot::Small(&mut s.mail_assist.summary.cap),
             "mail_assist.summary.ttl_days" => Slot::Small(&mut s.mail_assist.summary.ttl_days),
             "mail_assist.verdict.cap" => Slot::Small(&mut s.mail_assist.verdict.cap),
@@ -203,9 +239,15 @@ impl Harness {
             "mail_assist.wake_minutes" => Slot::Small(&mut s.mail_assist.wake_minutes),
             "mail_assist.sweep_every_hours" => Slot::Small(&mut s.mail_assist.sweep_every_hours),
             "mail_assist.prefetch" => Slot::Switch(&mut s.mail_assist.prefetch),
+            "mail_assist.summarize_on_open" => Slot::Switch(&mut s.mail_assist.summarize_on_open),
             "mail_assist.prefetch_every_hours" => Slot::Small(&mut s.mail_assist.prefetch_every_hours),
             "mail_assist.prefetch_max_mails" => Slot::Small(&mut s.mail_assist.prefetch_max_mails),
+            "mail_inbox_run.enabled" => Slot::Switch(&mut s.mail_inbox_run.enabled),
+            "mail_inbox_run.max_mails" => Slot::Small(&mut s.mail_inbox_run.max_mails),
+            "mail_inbox_run.hours" => Slot::Hours(&mut s.mail_inbox_run.hours),
+            "mail_inbox_run.use_notes" => Slot::Switch(&mut s.mail_inbox_run.use_notes),
             "rounds.enabled" => Slot::Switch(&mut s.rounds.enabled),
+            "rounds.developments" => Slot::Switch(&mut s.rounds.developments),
             "rounds.interval_minutes" => Slot::Small(&mut s.rounds.interval_minutes),
             "rounds.idle_minutes" => Slot::Small(&mut s.rounds.idle_minutes),
             "rounds.quiet_start" => Slot::Small(&mut s.rounds.quiet_start),
@@ -216,6 +258,16 @@ impl Harness {
             "rounds.sources.note_tasks" => Slot::Switch(&mut s.rounds.sources.note_tasks),
             "rounds.sources.calendar" => Slot::Switch(&mut s.rounds.sources.calendar),
             "rounds.sources.mail" => Slot::Switch(&mut s.rounds.sources.mail),
+            "attachments.vision" => Slot::Switch(&mut s.attachments.vision),
+            "attachments.video" => Slot::Switch(&mut s.attachments.video),
+            "attachments.max_per_message" => Slot::Small(&mut s.attachments.max_per_message),
+            "attachments.max_file_mb" => Slot::Small(&mut s.attachments.max_file_mb),
+            "attachments.max_video_mb" => Slot::Small(&mut s.attachments.max_video_mb),
+            "attachments.document_tokens" => Slot::Size(&mut s.attachments.document_tokens),
+            "transcription.enabled" => Slot::Switch(&mut s.transcription.enabled),
+            "transcription.model" => Slot::SpeechModel(&mut s.transcription.model),
+            "transcription.idle_minutes" => Slot::Small(&mut s.transcription.idle_minutes),
+            "approvals.auto_mode" => Slot::Switch(&mut s.approvals.auto_mode),
             "connectors.gmail.enabled" => Slot::Switch(&mut self.connectors.gmail),
             "connectors.web_search.enabled" => Slot::Switch(&mut self.connectors.web_search),
             _ => return None,
@@ -231,7 +283,9 @@ impl Harness {
             Slot::Small(v) => v.to_string(),
             Slot::Number(v) => v.to_string(),
             Slot::Location(v) => v.clone(),
+            Slot::Hours(v) => v.iter().map(u32::to_string).collect::<Vec<_>>().join(", "),
             Slot::Zone(place) => place.zone.name().to_string(),
+            Slot::SpeechModel(v) => v.clone(),
         })
     }
 
@@ -266,10 +320,18 @@ impl Harness {
                 }
                 *v = trimmed.to_string();
             }
+            Slot::Hours(v) => *v = parse_hours(value).map_err(|reason| InvalidSetting::new(key, reason))?,
             Slot::Zone(place) => {
                 place.zone = value.trim().parse::<Tz>().map_err(|_| {
                     InvalidSetting::new(key, "must be an IANA time zone, such as Europe/Athens")
                 })?;
+            }
+            Slot::SpeechModel(v) => {
+                let model = speech_model(value.trim()).ok_or_else(|| {
+                    let names: Vec<&str> = SPEECH_MODELS.iter().map(|model| model.name).collect();
+                    InvalidSetting::new(key, format!("must be one of {}", names.join(", ")))
+                })?;
+                *v = model.name.to_string();
             }
         }
         Ok(())
@@ -291,6 +353,7 @@ impl Harness {
             ("context.calendar", b.calendar),
             ("context.vault", b.vault),
             ("context.connector_result", b.connector_result),
+            ("attachments.document_tokens", self.settings.attachments.document_tokens),
         ];
         if let Some((key, _)) = parts.iter().find(|(_, tokens)| *tokens > b.window) {
             return Err(InvalidSetting::new(key, "must not exceed context.window"));

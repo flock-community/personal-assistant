@@ -29,6 +29,12 @@ describe("linkPages", () => {
     );
   });
 
+  it("labels a link with its text after the bar, and links the page before it", () => {
+    expect(linkPages("- [[Session 2026-09-16 aaaa|House move]] · 16 Sep", titles)).toBe(
+      `- [House move](${AUDIT_HREF}${encodeURIComponent("Session 2026-09-16 aaaa")}) · 16 Sep`,
+    );
+  });
+
   it("leaves a link to no page as written", () => {
     expect(linkPages("said [[nothing here]]", titles)).toBe("said [[nothing here]]");
   });

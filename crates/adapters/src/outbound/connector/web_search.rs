@@ -12,7 +12,7 @@ const MAX_QUERY_CHARS: usize = 200;
 const MAX_RESULTS: u64 = 10;
 const MAX_BODY_BYTES: u64 = 2_000_000;
 
-/// Web search through a SearXNG instance (ADR 0034). The query comes from the conversation and could carry data
+/// Web search through a SearXNG instance (ADR 0054). The query comes from the conversation and could carry data
 /// out, so it is a Lookup that offers Once only: text injected through a result cannot send a query unseen.
 pub struct WebSearchConnector {
     client: GuardedClient,

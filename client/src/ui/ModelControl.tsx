@@ -1,5 +1,6 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { ModelList } from "../capture/port";
+import { onListKeys, useDismiss } from "./dismiss";
 import { modelProblem } from "./models";
 
 /**
@@ -19,6 +20,8 @@ export function ModelControl({
   openUp?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useDismiss(open, [root], () => setOpen(false));
   const [switching, setSwitching] = useState<string | undefined>(undefined);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const listId = useId();
@@ -57,12 +60,11 @@ export function ModelControl({
 
   return (
     <div
-      className="relative max-w-full"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") { setOpen(false); event.preventDefault(); }
-      }}
+      ref={root}
+      className="relative max-w-full max-[520px]:w-full"
+      onKeyDown={(event) => onListKeys(event, open, () => setOpen(false))}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
     >
       <button
@@ -70,12 +72,14 @@ export function ModelControl({
         aria-expanded={open}
         aria-controls={listId}
         onClick={() => void toggle()}
-        className="hud-button hud-button-quiet max-w-full"
+        className="hud-button w-44 max-w-full justify-between max-[520px]:w-full"
       >
-        Model:&nbsp;
+        {/* The section's label says Model on screen; a screen reader hears it in the button's name. */}
+        <span className="sr-only">Model: </span>
         <span className="truncate text-ink normal-case" title={models?.current}>
           {models?.current ?? "unknown"}
         </span>
+        <span aria-hidden="true">▾</span>
       </button>
       {open && (
         <div
@@ -83,7 +87,7 @@ export function ModelControl({
           role="group"
           aria-label="Model"
           aria-busy={switching !== undefined}
-          className={`hud-popover left-0 w-60 ${openUp ? "bottom-full mb-1" : "top-full mt-1"}`}
+          className={`hud-popover right-0 w-60 max-[520px]:right-auto max-[520px]:left-0 ${openUp ? "bottom-full mb-1" : "top-full mt-1"}`}
         >
           {models?.available.map((name) => (
             <button
@@ -101,9 +105,9 @@ export function ModelControl({
               </span>
             </button>
           ))}
-          {!models && !problem && <p className="m-0 px-3 py-2 font-mono text-xs text-muted">Listing the models…</p>}
-          {models?.available.length === 0 && <p className="m-0 px-3 py-2 font-mono text-xs text-muted">The model server serves no chat model.</p>}
-          {switching && <p className="m-0 px-3 py-2 font-mono text-xs text-muted">Switching to {switching}…</p>}
+          {!models && !problem && <p className="m-0 px-3 py-2 text-xs text-muted">Listing the models…</p>}
+          {models?.available.length === 0 && <p className="m-0 px-3 py-2 text-xs text-muted">The model server serves no chat model.</p>}
+          {switching && <p className="m-0 px-3 py-2 text-xs text-muted">Switching to {switching}…</p>}
           {problem && (
             <p role="alert" className="m-0 px-3 py-2 text-sm break-words text-danger">
               {problem}

@@ -5,7 +5,7 @@
  */
 
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import type { Capture, ClientGroupRef, MessageId, Mode, SessionId } from "./port";
+import type { Capture, ClientGroupRef, MessageId, Mode, PendingAttachment, SessionId } from "./port";
 
 interface Schema extends DBSchema {
   pending: {
@@ -29,6 +29,7 @@ export interface CaptureOptions {
   mode?: Mode;
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
+  attachments?: PendingAttachment[];
 }
 
 export class CaptureBuffer {
@@ -52,6 +53,7 @@ export class CaptureBuffer {
       mode: options.mode,
       sessionId: options.sessionId,
       clientGroupRef: options.clientGroupRef,
+      ...(options.attachments?.length ? { attachments: options.attachments } : {}),
     };
     const tx = this.db.transaction(PENDING_STORE, "readwrite");
     if ((await tx.store.count()) >= BUFFER_LIMIT) {
@@ -87,7 +89,13 @@ export class CaptureBuffer {
   }
 }
 
-export type PersistenceState = "granted" | "denied" | "unavailable";
+/** "app": the Android app holds the storage in its own, which Android does not evict (ADR 0044). */
+export type PersistenceState = "granted" | "denied" | "unavailable" | "app";
+
+/** Whether pending captures are safe from eviction. */
+export function persistenceKept(state: PersistenceState): boolean {
+  return state === "granted" || state === "app";
+}
 
 /**
  * Maps an injected `persist`/`persisted` pair to a tri-state result, so it is

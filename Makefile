@@ -17,7 +17,22 @@ MODEL_API_KEY_VAR := OMLX_API_KEY
 # oMLX loads each model from a direct subdirectory of MODEL_DIR holding a config.json.
 MODEL_MARKER := config.json
 
-MODELS_ALL := Qwen3.8-27B-4bit gemma-4-26b-a4b-it-4bit
+# ADR 0092: chosen for this assistant, the default first. NOTE_ and FITS_ are what the client says about each; they hold
+# no quote, "|" or ";". On a Mac about three quarters of the memory can hold the model, its context and the embedding
+# model; the FITS_ below are estimates from the size.
+MODELS_ALL := Qwen3.6-35B-A3B-4bit Qwen4-35B-A3B-MLX-4bit
+
+NOTE_Qwen3.6-35B-A3B-4bit := Default
+FITS_Qwen3.6-35B-A3B-4bit := 36 GB Mac (estimate)
+NOTE_Qwen4-35B-A3B-MLX-4bit := Newer, larger
+# About 11 GB of it is an n-gram table that oMLX leaves on the SSD when the whole model does not fit in memory.
+FITS_Qwen4-35B-A3B-MLX-4bit := 48 GB Mac, tight on 36 GB (estimate)
+
+REPO_Qwen3.6-35B-A3B-4bit := mlx-community/Qwen3.6-35B-A3B-4bit
+SIZE_Qwen3.6-35B-A3B-4bit := 20.4 GB
+
+REPO_Qwen4-35B-A3B-MLX-4bit := unsloth/Qwen4-35B-A3B-MLX-4bit
+SIZE_Qwen4-35B-A3B-MLX-4bit := 35.5 GB
 
 REPO_Qwen3.8-27B-4bit := mlx-community/Qwen3.8-27B-4bit
 SIZE_Qwen3.8-27B-4bit := 16.1 GB
@@ -31,7 +46,7 @@ EMBED_MODEL   := Qwen3-Embedding-0.6B-8bit
 EMBED_REPO    := mlx-community/Qwen3-Embedding-0.6B-8bit
 EMBED_FILE    :=
 # The backend names both models in each request; oMLX serves every model in MODEL_DIR on one port.
-BACKEND_ENV = PA_ENGINE=omlx PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" \
+BACKEND_ENV = PA_ENGINE=omlx PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" $(CATALOG_ENV) \
               PA_EMBEDDING_URL=http://127.0.0.1:$(MODEL_PORT) PA_EMBEDDING_MODEL=$(EMBED_MODEL)
 else ifeq ($(UNAME_S),Linux)
 ENGINE      := llama-cpp
@@ -39,32 +54,64 @@ SERVE_PREREQ = $(LLAMA_SERVER)
 MODEL_API_KEY_VAR := LLAMA_API_KEY
 MODEL_MARKER := *.gguf
 
-# Gemma first: the MoE fits a 12 GB GPU with its expert tensors on the CPU. Qwen is dense and fits only partly (NGL_<name>).
-MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen3.8-27B-Q4_K_M
+# ADR 0092: chosen for this assistant, the default first. NOTE_ and FITS_ are what the client says about each; they hold
+# no quote, "|" or ";". They
+# are MoE models, which fit a 12 GB GPU with expert tensors on the CPU.
+MODELS_ALL := Qwen3.6-35B-A3B-Q4_K_M Qwen4-35B-A3B-Q4_K_XL
+# No longer in the list above, and still served from the HF cache and fetched by name.
+MODELS_OLD := gemma-4-26b-a4b-it-Q4_K_M Qwen3.8-27B-Q4_K_M Inkling-2-Mini-Q4_K_M
+
+NOTE_Qwen3.6-35B-A3B-Q4_K_M := Default
+FITS_Qwen3.6-35B-A3B-Q4_K_M := 12 GB graphics card, 32 GB memory
+NOTE_Qwen4-35B-A3B-Q4_K_XL := Newer, larger
+FITS_Qwen4-35B-A3B-Q4_K_XL := 12 GB graphics card, 32 GB memory
 
 REPO_gemma-4-26b-a4b-it-Q4_K_M := unsloth/gemma-4-26B-A4B-it-GGUF
 FILE_gemma-4-26b-a4b-it-Q4_K_M := gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
+MMPROJ_gemma-4-26b-a4b-it-Q4_K_M := mmproj-F16.gguf
 SIZE_gemma-4-26b-a4b-it-Q4_K_M := 16.9 GB
+
+# Split in two shards under UD-Q4_K_XL/; fetch moves them up, where the server looks for them.
+REPO_Qwen4-35B-A3B-Q4_K_XL := unsloth/Qwen4-35B-A3B-GGUF
+FILE_Qwen4-35B-A3B-Q4_K_XL := UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf
+MMPROJ_Qwen4-35B-A3B-Q4_K_XL := mmproj-F16.gguf
+SIZE_Qwen4-35B-A3B-Q4_K_XL := 36.2 GB
+
+REPO_Qwen3.6-35B-A3B-Q4_K_M := unsloth/Qwen3.6-35B-A3B-GGUF
+FILE_Qwen3.6-35B-A3B-Q4_K_M := Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
+MMPROJ_Qwen3.6-35B-A3B-Q4_K_M := mmproj-F16.gguf
+SIZE_Qwen3.6-35B-A3B-Q4_K_M := 23.0 GB
 
 REPO_Qwen3.8-27B-Q4_K_M := unsloth/Qwen3.8-27B-GGUF
 FILE_Qwen3.8-27B-Q4_K_M := Qwen3.8-27B-UD-Q4_K_M.gguf
+MMPROJ_Qwen3.8-27B-Q4_K_M := mmproj-F16.gguf
 SIZE_Qwen3.8-27B-Q4_K_M := 16.5 GB
+
+REPO_Inkling-2-Mini-Q4_K_M := unsloth/Inkling-2-Mini-GGUF
+FILE_Inkling-2-Mini-Q4_K_M := Inkling-2-Mini-UD-Q4_K_M.gguf
+MMPROJ_Inkling-2-Mini-Q4_K_M := mmproj-F16.gguf
+SIZE_Inkling-2-Mini-Q4_K_M := 16.6 GB
 
 # A catalog model already fetched with a plain `hf download` sits in the HF cache; use it from there.
 HF_HUB ?= $(or $(HF_HUB_CACHE),$(HF_HOME:%=%/hub),$(HOME)/.cache/huggingface/hub)
 cached_gguf = $(firstword $(wildcard $(HF_HUB)/models--$(subst /,--,$(REPO_$(1)))/snapshots/*/$(FILE_$(1))))
-CACHED_NAMES := $(foreach m,$(MODELS_ALL),$(if $(call cached_gguf,$(m)),$(m)))
+CACHED_NAMES := $(foreach m,$(MODELS_ALL) $(MODELS_OLD),$(if $(call cached_gguf,$(m)),$(m)))
 
 # ADR 0017: the embedding model, served by a second llama-server on EMBED_PORT.
 EMBED_MODEL   := Qwen3-Embedding-0.6B-Q8_0
 EMBED_REPO    := Qwen/Qwen3-Embedding-0.6B-GGUF
 EMBED_FILE    := Qwen3-Embedding-0.6B-Q8_0.gguf
 # The backend names the model in each request; the router loads it (ADR 0024).
-BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" \
+BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" $(CATALOG_ENV) \
               PA_EMBEDDING_URL=http://127.0.0.1:$(EMBED_PORT)
 endif
 
-LLAMA_CPP_TAG := v0.5.0
+# ADR 0092: the models the user can download in the client, as name|repository|size|files|note|fits; no files means all of them. A
+# model that sits in the HF cache is left out: it is served from there.
+CATALOG_ENV = PA_MODEL_DIR="$(MODEL_DIR)" \
+              PA_MODEL_CATALOG='$(foreach m,$(filter-out $(CACHED_NAMES),$(MODELS_ALL)),$(m)|$(REPO_$(m))|$(SIZE_$(m))|$(FILE_$(m)) $(MMPROJ_$(m))|$(NOTE_$(m))|$(FITS_$(m));)'
+
+LLAMA_CPP_TAG := v1.1.1
 LLAMA_CPP_DIR := vendor/llama.cpp/$(LLAMA_CPP_TAG)
 LLAMA_SERVER  := $(LLAMA_CPP_DIR)/build/bin/llama-server
 # 89 is Ada, the RTX 4070.
@@ -73,21 +120,74 @@ CUDA_ARCH     ?= 89
 NVCC          ?= $(firstword $(wildcard /opt/cuda/bin/nvcc /usr/local/cuda/bin/nvcc) $(shell command -v nvcc 2>/dev/null))
 
 EMBED_PORT    ?= 8001
+# The embedding server runs on the CPU and leaves the GPU to the chat model; `--device none` because -ngl 0 alone still
+# takes ~300 MB of VRAM. Measured 2026-11-28 on v1.1.0: a Recall query takes 37 ms with 4 threads (20 with 8, 71 with 2,
+# 4 on the GPU), 64 ms while Inkling 2 Mini decodes, which still writes 28.7 tok/s; 200 statements take 9.3 s (0.4 on the
+# GPU). EMBED_NGL=99 puts it back on the GPU (1.2 GB).
+EMBED_NGL     ?= 0
+EMBED_THREADS ?= 4
 
 # llama-server tuning for the desktop: RTX 4070 12 GB, Ryzen 7 7800X3D (8 cores), 32 GB RAM.
 # ADR 0024: the chat llama-server runs in router mode and loads one model of MODEL_DIR at a time, so each model gets
 # its own flags in the generated preset. Override one on the command line, e.g. `make serve NGL_Qwen3.8-27B-Q4_K_M=30`.
 # A MoE model with CPU_MOE_<name> puts every layer on the GPU and the expert tensors of the first N layers on the CPU;
+# CPU_OT_<name>, when set, takes its place and puts the tensors matching that regex on the CPU instead;
 # a model with NGL_<name> puts that many layers on the GPU; any other model is sized by llama-server's --fit.
 # ponytail: every expert layer on the CPU is safe on 12 GB; lower CPU_MOE_<name> until VRAM is full for speed.
-# Measured on the 4070 next to the embedding server and ~2.3 GB of desktop apps: 32 fills 11.5 GB; 30 does not load.
-# Alone on the GPU, 28 filled 10.4 GB and wrote 62 tok/s instead of 48.
-CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M ?= 32
+# Measured 2026-11-28 on v1.1.0 with the embedding server on the CPU and ~1.0 GB of desktop apps, vision projector on the
+# GPU, a 920x2000 screenshot and a 24.8k-token prompt: 28 peaks at 11.0 GB, prefills 739 tok/s, decodes 55-64 and reads
+# the screenshot in 2.5 s; 27 peaks at 11.4 GB for 1 tok/s more; 26 runs out of memory on the long prompt.
+CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M ?= 28
+# Qwen4 35B-A3B (41 blocks, 36 GB), measured the same way; each block's experts take ~420 MB.
+# Measured 2026-12-05 on v1.1.1 under the same conditions with a 920x2000 test image and a 22.4k-token prompt:
+# 31 peaks at 10.9 GB, prefills 590 tok/s and decodes 48-53; 30 peaks at 11.5 GB for no gain; 29 runs out of memory on
+# the image; 41 peaks at 5.9 GB and decodes 41-44. Its MTP head (unsloth's MTP/ folder) is left out: at 37 it cost
+# 2.3 GB, accepted 34% of drafts, decoded no faster and read the image in 35 s instead of 13.
+# Re-measured 2026-12-05 at 131072 context, ubatch 2048, a 920x2000 image and a 21.7k-token prompt: every expert on the
+# CPU plus a 3072 MiB GPU expert cache peaks at 11.1 GB and decodes 52-53 (33 decodes 47-48); a 4096 MiB cache runs out
+# of memory on the image. MTP with 2 drafts at 40 decodes 51-52 and does not fit next to a cache.
+CPU_MOE_Qwen4-35B-A3B-Q4_K_XL ?= 99
+PRESET_Qwen4-35B-A3B-Q4_K_XL ?= moe-cache-mib=3072 moe-cache-cpu-share=0.5
 CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
+# Inkling 2 Mini has 24 blocks and runs blocks 6-17 three times, so CPU_MOE above 24 changes nothing; each block's
+# experts take ~790 MB.
+# Every attention layer adds a relative-position bias to the scores. Since v1.1.0 (#33053) the Inkling graph hands it to
+# flash attention as an indexed bias, but only the CPU kernel takes that (#33016); CUDA still refuses it, so on the GPU
+# the bias is materialised per head into the mask and the compute buffer grows with the ubatch (424 MB at 64, 846 MB at
+# 128, as on b12721). KV on the CPU (-nkvo) gets the dense mask too. Measured 2026-11-28 on v1.1.0 next to the
+# embedding server, 32k context, q8_0 KV, vision projector on the GPU, a 1440x900 screenshot and a 30.4k-token prompt:
+# with op offload no ubatch from 64 to 512 loads (5.0 GB compute buffer at 64, 7.8 GB at 512), so it is off. 14/64 peaks
+# at 11.7 GB: prefill 61 tok/s, decode 25 (29 on short prompts), image 13 s. 14/128 has no room left for the vision
+# projector; 12/64 does not load. On b12721 (2026-11-25) 16/128 and 16/256 prefilled 54-56, 18/128 45. A small ubatch
+# with fewer experts on the CPU wins because prefill is CPU-bound. Re-measured 2026-11-28 with the embedding server on
+# the CPU and ~1.0 GB of desktop apps: 14/64 peaks at 11.2 GB, prefills 61 tok/s, decodes 25 (28 short), image 14 s;
+# 13/64 peaks at 11.6 GB (67 tok/s, decode 26) and leaves too little for the desktop; 12/64 still does not load.
+CPU_MOE_Inkling-2-Mini-Q4_K_M ?= 14
+# Blocks 6-17 run three times per token, so their experts are the ones to keep on the GPU: CPU_OT_ puts the experts of
+# blocks 0-5 and 18-23 on the CPU (`make serve CPU_OT_Inkling-2-Mini-Q4_K_M=` goes back to CPU_MOE). Measured 2026-11-29
+# on v1.1.0, 32k context, q8_0 KV, ubatch 64, vision projector on the GPU, an 8.4k-token prompt with a cargo build
+# loading the CPU and no embedding server: 14 prefills 41-55 tok/s, decodes 24-25 and peaks at 11.2 GB; GPU 6-17 prefills
+# 147-169, decodes 36 and peaks at 11.3 GB; GPU 6-16 (`blk\.([0-5]|1[7-9]|2[0-3])\.ffn_.*_exps.*`) prefills 137, decodes
+# 34-35 and peaks at 10.75 GB. Re-measured next to the embedding server with ~1.3 GB of desktop apps: GPU 6-17 prefills
+# an 8.3k-token prompt at 146-150 tok/s (14: 61), decodes 33-34 (14: 26), reads a 1440x900 screenshot in 5.4 s at
+# 37 tok/s and prefills a 29.7k-token prompt at 132 tok/s, decoding 32, all within 11.8 GB.
+CPU_OT_Inkling-2-Mini-Q4_K_M ?= blk\.([0-5]|1[89]|2[0-3])\.ffn_.*_exps.*
+# Unsloth's sampling. The model always thinks and its template ignores enable_thinking; at the template's default effort
+# (0.9) a small coding request spent all 2000 tokens, at low 163 in all with the same answer.
+PRESET_Inkling-2-Mini-Q4_K_M ?= ubatch-size=64 no-op-offload=true temp=1.0 top-p=1.0 top-k=0 min-p=0 reasoning-effort=low
 # Qwen3.8 27B is dense: each layer off the GPU costs decode speed. Measured 2026-11-11 next to the embedding server
 # (2.6 GB), 32k context, q8_0 KV, ubatch 512: with MTP 24 layers fill 11.8 GB and decode 7-9 tok/s (26 does not load);
 # without MTP 32 layers fill 11.7 GB and decode 4.6 tok/s. A ubatch of 1024 decodes no faster and costs ~375 MB.
-NGL_Qwen3.8-27B-Q4_K_M ?= $(if $(filter 1,$(LLAMA_MTP)),24,32)
+# The vision projector (885 MB) needs the GPU too: on the CPU a 920x2000 screenshot took 6.5 minutes to read. Measured
+# 2026-11-21 with it on the GPU: with MTP 18 layers fill 11.4 GB, read that screenshot in 6.5 s and decode 5.2 tok/s
+# (20 runs out of memory on the image); without MTP 26 layers fill 11.4 GB, 5.6 s and 4.1 tok/s.
+# Re-measured 2026-11-28 on v1.1.0 with a 920x2000 screenshot: with MTP 22 layers fill 11.6 GB, read it in 5.6 s and
+# decode 7.6-8.5 tok/s against 6.3-7.4 at 18 (24 crashes on the image); without MTP 28 layers fill 11.7 GB, 5.1 s and
+# 4.7-5.0 tok/s against 4.5-4.6 at 26 (30 crashes on the image).
+# Re-measured 2026-11-28 with the embedding server on the CPU and ~1.0 GB of desktop apps, that screenshot and a
+# 24.8k-token prompt: with MTP 26 layers peak at 11.3 GB, prefill 555 tok/s, decode 7.2-8.1 and read it in 4.4 s
+# (24: 10.9 GB, 5.8-8.1 tok/s); without MTP 32 layers peak at 11.3 GB, 606 tok/s, 4.6-5.4 tok/s and 3.8 s.
+NGL_Qwen3.8-27B-Q4_K_M ?= $(if $(filter 1,$(LLAMA_MTP)),26,32)
 # The model card's sampling for non-thinking mode, which the backend uses (enable_thinking is off by default).
 PRESET_Qwen3.8-27B-Q4_K_M ?= ubatch-size=512 temp=0.7 top-p=0.8 top-k=20 min-p=0 presence-penalty=1.5
 # 1 drafts tokens with the MTP head in <model dir>/mtp/*.gguf, for the models that have one.
@@ -101,8 +201,8 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: whisper searxng android android-install android-test download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
-        desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli
+.PHONY: wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-metal check-kernels check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+        desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli stack tag-release stable-checkout
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -125,10 +225,13 @@ check-platform:
 deps: check-platform ## Install the model server and the HF CLI
 	@$(MAKE) --no-print-directory deps-$(ENGINE)
 
-deps-omlx:
+# Without its custom kernels oMLX runs Qwen3.5/3.6/4 and Gemma on slower generic paths; building them needs full Xcode.
+deps-omlx: check-metal
 	brew install hf
 	brew tap jundot/omlx https://github.com/jundot/omlx
-	brew install jundot/omlx/omlx
+	@echo "==> oMLX builds its Rust packages and Metal kernels from source: expect several minutes without output"
+	@if ! brew list omlx >/dev/null 2>&1; then brew install jundot/omlx/omlx --with-custom-kernel; \
+	 elif ! $(MAKE) -s check-kernels >/dev/null 2>&1; then brew reinstall jundot/omlx/omlx --with-custom-kernel; fi
 	$$(brew --prefix omlx)/libexec/bin/pip install 'xgrammar==0.2.3' 'apache-tvm-ffi==0.1.11'
 	@$(MAKE) --no-print-directory check-grammar
 
@@ -148,6 +251,21 @@ $(LLAMA_SERVER):
 	cmake -S $(LLAMA_CPP_DIR) -B $(LLAMA_CPP_DIR)/build -DCMAKE_BUILD_TYPE=Release \
 		$(if $(NVCC),-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=$(CUDA_ARCH) -DCMAKE_CUDA_COMPILER=$(NVCC),-DGGML_CUDA=OFF)
 	cmake --build $(LLAMA_CPP_DIR)/build --target llama-server -j
+
+check-metal: ## Check full Xcode and its Metal toolchain are there to build oMLX's custom kernels
+	@xcrun metal --version >/dev/null 2>&1 || { \
+	  red=$$'\033[1;31m'; bold=$$'\033[1m'; off=$$'\033[0m'; \
+	  printf '\n%s✗ oMLX needs the Metal compiler to build its custom kernels, and it is missing.%s\n' "$$red" "$$off"; \
+	  if [ -d /Applications/Xcode.app ]; then printf '%sRun this, then try again:%s\n' "$$red" "$$off"; \
+	  else printf '%sInstall Xcode from the App Store (the Command Line Tools are not enough), then run:%s\n' "$$red" "$$off"; fi; \
+	  printf '\n  %ssudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -license accept && xcodebuild -downloadComponent MetalToolchain%s\n\n' "$$bold" "$$off"; \
+	  exit 1; \
+	} >&2
+
+check-kernels: ## Check oMLX was installed with its custom kernels
+	@brew info --json=v2 omlx | python3 -c 'import json, sys; i = json.load(sys.stdin)["formulae"][0]["installed"]; \
+	  sys.exit(0 if i and "--with-custom-kernel" in i[0]["used_options"] else 1)' || { \
+	  echo "oMLX is not installed with its custom kernels; 'make deps' reinstalls it with them."; exit 1; }
 
 check-grammar: ## Check oMLX still has the grammar extra (ADR 0005)
 	@$$(brew --prefix omlx)/libexec/bin/python -c \
@@ -213,9 +331,11 @@ define router_preset
 gguf=$$({ find "$(MODEL_DIR)/$(1)" -maxdepth 1 -name '*.gguf' ! -name 'mmproj*' 2>/dev/null || true; } | sort | head -1); \
 [ -n "$$gguf" ] || gguf="$(call cached_gguf,$(1))"; \
 mtp=$$({ find "$(MODEL_DIR)/$(1)/mtp" -maxdepth 1 -name '*.gguf' 2>/dev/null || true; } | sort | head -1); \
+mmproj=$$({ find "$(MODEL_DIR)/$(1)" -maxdepth 1 -name 'mmproj*.gguf' 2>/dev/null || true; } | sort | head -1); \
 if [ -n "$$gguf" ]; then \
   printf '\n[%s]\nmodel = %s\n' "$(1)" "$$gguf"; \
-  $(if $(CPU_MOE_$(1)),echo 'n-gpu-layers = 99'; echo 'n-cpu-moe = $(CPU_MOE_$(1))';,$(if $(NGL_$(1)),echo 'n-gpu-layers = $(NGL_$(1))';)) \
+  [ -z "$$mmproj" ] || printf 'mmproj = %s\n' "$$mmproj"; \
+  $(if $(CPU_OT_$(1)),echo 'n-gpu-layers = 99'; echo 'override-tensor = $(CPU_OT_$(1))=CPU';,$(if $(CPU_MOE_$(1)),echo 'n-gpu-layers = 99'; echo 'n-cpu-moe = $(CPU_MOE_$(1))';,$(if $(NGL_$(1)),echo 'n-gpu-layers = $(NGL_$(1))';))) \
   $(foreach kv,$(PRESET_$(1)),echo '$(subst =, = ,$(kv))';) \
   $(if $(filter 1,$(LLAMA_MTP)),[ -z "$$mtp" ] || printf 'spec-type = draft-mtp\nmodel-draft = %s\nn-gpu-layers-draft = all\nspec-draft-n-max = 3\n' "$$mtp";) \
   $(if $(filter $(1),$(MODEL)),echo 'load-on-startup = true';) \
@@ -242,11 +362,18 @@ fetch:
 	elif [ -d "$(MODEL_PATH)" ]; then \
 	  echo "==> resuming $(REPO_$(MODEL))"; \
 	  hf download "$(REPO_$(MODEL))" $(FILE_$(MODEL)) --local-dir "$(MODEL_PATH)"; \
+	  for f in $(FILE_$(MODEL)); do [ "$$f" = "$${f##*/}" ] || mv -f "$(MODEL_PATH)/$$f" "$(MODEL_PATH)/"; done; \
 	  touch "$(MODEL_PATH)/.download-complete"; \
 	else \
 	  echo "==> downloading $(REPO_$(MODEL))"; \
 	  hf download "$(REPO_$(MODEL))" $(FILE_$(MODEL)) --local-dir "$(MODEL_PATH)"; \
+	  for f in $(FILE_$(MODEL)); do [ "$$f" = "$${f##*/}" ] || mv -f "$(MODEL_PATH)/$$f" "$(MODEL_PATH)/"; done; \
 	  touch "$(MODEL_PATH)/.download-complete"; \
+	fi; \
+	if [ -n "$(MMPROJ_$(MODEL))" ] && [ ! -f "$(MODEL_PATH)/$(MMPROJ_$(MODEL))" ]; then \
+	  echo "==> downloading the vision projector of $(MODEL)"; \
+	  hf download "$(REPO_$(MODEL))" $(MMPROJ_$(MODEL)) --local-dir "$(MODEL_PATH)" \
+	    || echo "warning: no vision projector, so the model cannot read images. 'make fetch' tries again."; \
 	fi
 
 # ADR 0031: the model server runs offline. The download above is the only step that reaches the Hugging Face hub; the
@@ -275,7 +402,7 @@ else
 	@trap 'kill $$(jobs -p) 2>/dev/null' EXIT; \
 	$(OFFLINE_ENV) $(LLAMA_SERVER) -m "$(MODEL_DIR)/$(EMBED_MODEL)/$(EMBED_FILE)" \
 		--host 127.0.0.1 --port $(EMBED_PORT) \
-		--embedding --pooling last -ngl 99 -fa on -c 2048 -b 2048 -ub 2048 & \
+		--embedding --pooling last -ngl $(EMBED_NGL) $(if $(filter 0,$(EMBED_NGL)),--device none) -t $(EMBED_THREADS) -fa on -c 2048 -b 2048 -ub 2048 & \
 	set -x; $(OFFLINE_ENV) LLAMA_CACHE="$(CURDIR)/$(ROUTER_DIR)/cache" $(LLAMA_SERVER) \
 		--models-preset $(ROUTER_PRESET) --models-max 1 \
 		--host 127.0.0.1 --port $(MODEL_PORT) & \
@@ -332,9 +459,53 @@ backend: ## Run the dev backend on :8090 with dev.db, against the model server
 	cargo build --bin connector-gmail; \
 	$(BACKEND_ENV) cargo run --bin personal-assistant
 
-# ADR 0034: speech to text for the voice notes of the Android app, by whisper.cpp's whisper-server on loopback. The
-# download below is the only step that reaches the network; the server itself makes no outbound call. large-v3-turbo
-# is 1.6 GB on disk and handles Dutch and English; WHISPER_MODEL=small (0.5 GB) fits next to a large chat model.
+# Demo mode (ADR 0073): the backend with real inference over the fixture data in demo/, on DEMO_PORT, and the client on
+# DEMO_CLIENT_PORT against it. Mail, the calendar and Todoist answer from demo/*.json; nothing reaches Google or Todoist and no
+# secret is read (.env is loaded for the model server's API key only; demo mode ignores the rest). Web search is real:
+# SearXNG is started as for `make assistant`. The database, the Notebook and a copy of demo/vault are kept in .demo/;
+# `make demo-reset` starts again. Everything listens on loopback. From another device on the tailnet:
+# `tailscale serve --bg --https=10000 15173` and open https://<machine>.<tailnet>.ts.net:10000; demo/demo.toml trusts the
+# tailnet name on any port. Without Tailscale, forward the port: `ssh -L 15173:127.0.0.1:15173 <this machine>`.
+DEMO_PORT ?= 8095
+# Apart from `make dev` (5173) and your own assistant's client (14173); --strictPort stops instead of moving, so
+# `tailscale serve` never points at another client.
+DEMO_CLIENT_PORT ?= 15173
+
+demo: choose client/node_modules ## Run the model server (or use a running one), the demo backend (:8095) and the demo client (:15173)
+	@trap 'kill 0' EXIT; \
+	pids=""; \
+	if $(MODEL_LISTENING); then \
+	  echo "==> a model server listens on :$(MODEL_PORT); using it, and leaving it running afterwards"; \
+	else \
+	  (make serve) & pids=$$!; \
+	fi; \
+	(echo "==> the demo backend starts when the model server answers on :$(MODEL_PORT)"; \
+	 until $(MODEL_UP); do sleep 2; done; \
+	 $(MAKE) --no-print-directory demo-backend) & pids="$$pids $$!"; \
+	(cd client && BACKEND_URL=http://127.0.0.1:$(DEMO_PORT) npm run dev -- --port $(DEMO_CLIENT_PORT) --strictPort) & pids="$$pids $$!"; \
+	while :; do \
+	  for p in $$pids; do kill -0 $$p 2>/dev/null || { echo "a demo process stopped -- stopping the others"; exit 1; }; done; \
+	  sleep 1; \
+	done
+
+demo-backend: ## Run only the demo backend on :8095 (fixture mail, calendar, tasks and vault), after `make serve`
+	@$(if $(filter omlx,$(ENGINE)),[ -f $(CHOICE_FILE) ] || { echo "no model chosen -- run 'make serve' first"; exit 1; };) \
+	set -a; [ -f .env ] && . ./.env; set +a; \
+	if $(RUNTIME) info >/dev/null 2>&1; then \
+	  $(COMPOSE) up -d --wait searxng || echo "warning: SearXNG did not start, so web search fails until 'make searxng' works"; \
+	else \
+	  echo "note: $(RUNTIME) is not running, so web search fails in the demo. Start it, then 'make searxng'."; \
+	fi; \
+	$(BACKEND_ENV) PA_CONFIG=demo/demo.toml PA_DEMO=true PA_PORT=$(DEMO_PORT) cargo run --bin personal-assistant
+
+demo-reset: ## Delete the demo's database, Notebook and Vault copy (.demo/), so the next demo starts from the fixtures
+	rm -rf .demo
+
+# ADR 0056: speech to text for the voice notes of the Android app, by whisper.cpp's whisper-server on loopback. The
+# backend starts and stops one itself (ADR 0068), installed from the client's Settings; this target runs one in a
+# terminal instead, which the backend uses and never stops. The download below is the only step that reaches the
+# network; the server itself makes no outbound call. large-v3-turbo is 1.6 GB on disk and handles Dutch and English;
+# WHISPER_MODEL=small (0.5 GB) fits next to a large chat model.
 WHISPER_MODEL ?= large-v3-turbo
 WHISPER_PORT  ?= 8002
 WHISPER_FILE  := $(MODEL_DIR)/whisper/ggml-$(WHISPER_MODEL).bin
@@ -349,7 +520,7 @@ whisper: ## Serve speech to text for voice notes on :8002 (fetches the Whisper m
 	@echo "==> whisper-server  model=$(WHISPER_MODEL)  port=$(WHISPER_PORT)"
 	whisper-server -m "$(WHISPER_FILE)" --host 127.0.0.1 --port $(WHISPER_PORT) -l auto
 
-# ADR 0034: SearXNG for the web search Connector, in a container on 127.0.0.1:8888 (docker-compose.yml).
+# ADR 0054: SearXNG for the web search Connector, in a container on 127.0.0.1:8888 (docker-compose.yml).
 COMPOSE ?= docker compose
 
 # $(call web_search,key): a shell command that prints key of [connectors.web_search] in $$conf, quotes removed.
@@ -362,16 +533,33 @@ searxng: ## Run SearXNG for web search on :8888 in Docker (COMPOSE="podman compo
 	@$(RUNTIME) info >/dev/null 2>&1 || { $(runtime_down); exit 1; }
 	$(COMPOSE) up -d --wait searxng
 
-# ADR 0034: the Android app that records voice notes. Sideloaded over USB; the debug key signs it and no store sees it.
+# ADR 0056, ADR 0044: the Android app, the client on Android that also records voice notes. Sideloaded over USB; the debug key signs it and no store sees it.
 ANDROID_HOME ?= $(HOME)/Library/Android/sdk
 ANDROID_APK  := android/app/build/outputs/apk/release/app-release.apk
+ANDROID_AAB  := android/app/build/outputs/bundle/release/app-release.aab
 
-android: ## Build the Android voice-note app
+android: ## Build the Android app: the client, and voice notes from the side button
 	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew assembleRelease
 	@echo "==> $(ANDROID_APK)"
 
-android-test: ## Run the unit tests of the Android app
-	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew testDebugUnitTest
+android-bundle: ## Build the Android app bundle for Google Play, signed with the upload key in ~/.android
+	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew bundleRelease
+	@echo "==> $(ANDROID_AAB)"
+
+# lint: the app installs from Android 12 on, and lint is what knows a call that a later Android brought (NewApi).
+android-test: ## Run the unit tests and lint of the Android app
+	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew testDebugUnitTest lintDebug
+
+# The bridge on a real WebView (BridgeRoundTripTest): needs a phone on USB debugging or a running emulator, unlocked.
+# It installs the development build, which lives beside the user's own app.
+android-device-test: ## Run the Android app's tests on a connected device or emulator
+	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew connectedDebugAndroidTest
+
+# ADR 0044: the client in the app and the app's bridge must agree (client/src/ui/android-bridge). Run after a change to
+# either side; the browser tests start their own dev server with the fake backend on :5199.
+android-contract: ## Check the client and the Android app against their bridge contract, both sides
+	cd android && ANDROID_HOME="$(ANDROID_HOME)" ./gradlew testDebugUnitTest --tests '*BridgeContractTest' --tests '*PhoneSettingsTest' --tests '*PaletteTest'
+	cd client && npx vitest run src/ui/android src/ui/PhoneSettingsSection src/ui/SessionsPanel && npx playwright test e2e/android.spec.ts
 
 android-install: android ## Build the Android app and install it on the phone on USB
 	"$(ANDROID_HOME)/platform-tools/adb" install -r $(ANDROID_APK)
@@ -432,6 +620,11 @@ release: ## Build the workspace with optimisations
 test: ## Run the workspace's tests
 	cargo test --workspace
 
+wire-samples: ## Capture the http_api wire again into crates/adapters/tests/fixtures/wire/samples.json
+	capture=$$(mktemp) && trap 'rm -f "$$capture"' EXIT && \
+	PA_WIRE_CAPTURE="$$capture" cargo test -q -p pa-adapters --test http_api && \
+	python3 scripts/wire-samples.py "$$capture" crates/adapters/tests/fixtures/wire/samples.json
+
 lint: ## Run clippy with warnings as errors
 	cargo clippy --workspace --all-targets --all-features -- -D warnings
 
@@ -448,7 +641,7 @@ check: ## What CI runs for the workspace: rustfmt, clippy -D warnings, tests
 # crates/eval/results/, reports to target/eval/; commit the appended rows. prefix-reuse runs on a stub model and needs
 # no server. The commit is worked out here so the harness itself starts no process (crates/app/tests/egress.rs); it is
 # "-dirty" when the Rust sources have changes besides the results files.
-EVAL_SUITES := session-state extraction sparring recall backstory-cost replay lookup injection router-lookup router-injection
+EVAL_SUITES := session-state extraction sparring recall backstory-cost replay lookup injection mail-verdict mail-run-summary router-lookup router-injection
 EVAL_COMMIT = $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)$(shell test -n "$$(git status --porcelain -- crates contract Cargo.toml Cargo.lock ':!crates/eval/results' 2>/dev/null)" && echo -dirty)
 EVAL_RUN    = PA_EVAL_COMMIT=$(EVAL_COMMIT) cargo run --bin pa-eval --
 .PHONY: $(addprefix eval-,$(EVAL_SUITES))
@@ -477,9 +670,10 @@ gmail-consent: ## Run the one-time Gmail consent flow (ADR 0022); prints the ref
 	@set -a; [ -f .env ] && . ./.env; set +a; \
 	cargo run --bin gmail-consent
 
-# The desktop app (ADR 0029, ADR 0030): a macOS or Linux app that runs the model server, your own assistant
+# The desktop app (ADR 0029, ADR 0053): a macOS or Linux app that runs the model server, your own assistant
 # (`make assistant`) and the built client from this checkout, and shows the client. Its Update menu item runs
-# desktop-update. On Linux it is the release binary, which desktop-install adds to the application launcher.
+# desktop-update. desktop-install puts it in /Applications, or on Linux adds the release
+# binary to the application launcher.
 DESKTOP := desktop/src-tauri
 DESKTOP_BIN := $(CURDIR)/$(DESKTOP)/target/release/pa-desktop
 DESKTOP_ENTRY := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/applications/personal-assistant.desktop
@@ -487,31 +681,61 @@ DESKTOP_ENTRY := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/applications/person
 desktop: desktop-client tauri-cli ## Build the desktop app (macOS: target/release/bundle/macos, Linux: target/release/pa-desktop)
 	cd $(DESKTOP) && cargo tauri build $(if $(filter Darwin,$(UNAME_S)),--bundles app,--no-bundle)
 
-desktop-install: desktop ## Linux: build the desktop app and add it to the application launcher
-	@[ "$(UNAME_S)" = Linux ] || { echo "desktop-install is for Linux; on macOS copy the .app to /Applications"; exit 1; }
+ifeq ($(UNAME_S),Darwin)
+APPLICATIONS ?= /Applications
+DESKTOP_APP := Personal Assistant.app
+
+# Moves the bundle instead of copying it: a second copy in target/ shows up in Spotlight and gets opened by mistake.
+desktop-install: desktop ## Build the desktop app and put it in /Applications (macOS) or the application launcher (Linux)
+	rm -rf "$(APPLICATIONS)/$(DESKTOP_APP)"
+	mv "$(DESKTOP)/target/release/bundle/macos/$(DESKTOP_APP)" "$(APPLICATIONS)/"
+	@echo "==> installed $(APPLICATIONS)/$(DESKTOP_APP); it runs the stack from $(CURDIR)"
+else
+desktop-install: desktop
 	mkdir -p "$(dir $(DESKTOP_ENTRY))"
 	printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Personal Assistant' \
 	  'Exec="$(DESKTOP_BIN)"' 'Icon=$(CURDIR)/$(DESKTOP)/icons/icon.png' 'Categories=Office;' \
 	  'StartupWMClass=pa-desktop' > "$(DESKTOP_ENTRY)"
 	@echo "==> added Personal Assistant to the launcher ($(DESKTOP_ENTRY))"
+endif
 
 desktop-dev: tauri-cli ## Run the desktop app from its sources
 	cd $(DESKTOP) && cargo tauri dev
 
 desktop-client: client/node_modules client/dist/index.html ## Build the client the desktop app serves, when its sources changed
 
-client/dist/index.html: $(shell find client/src client/public -type f) client/index.html client/vite.config.ts client/package-lock.json
+client/dist/index.html: $(shell find client/src client/public -type f) contract/session.ws client/index.html client/vite.config.ts client/package-lock.json
 	cd client && npm run build
 
-desktop-update: ## Pull the latest sources and build what the desktop app runs (make assistant builds the backend too)
-	git pull --ff-only
-	cargo build --release --bin personal-assistant --bin connector-gmail
+# ADR 0091: a release is a vX.Y.Z tag. Any other tag is yours to test with: Update never offers it.
+STABLE_DIR ?= $(HOME)/personal-assistant-stable
+
+tag-release: ## Release origin/main as RELEASE=v1.2.3: tag it and push the tag
+	@scripts/tag-release.sh "$(RELEASE)"
+
+stable-checkout: ## Clone the newest release into STABLE_DIR, to run your assistant apart from the checkout you develop in
+	@scripts/stable-checkout.sh "$(STABLE_DIR)"
+
+# The channel chosen in Settings, which the stack runner keeps in .update-channel (ADR 0091).
+UPDATE_CHANNEL ?= $(shell cat .update-channel 2>/dev/null)
+
+desktop-update: ## Move this checkout to the newest release (or RELEASE=v1.2.3, or UPDATE_CHANNEL=latest for main) and build what the desktop app runs
+	scripts/checkout-release.sh "$(or $(RELEASE),$(filter latest,$(UPDATE_CHANNEL)))"
+	cargo build --release --bin personal-assistant --bin connector-gmail --bin pa-stack
 	@$(MAKE) --no-print-directory desktop-client
+
+# ADR 0060: the desktop app's stack runner without a window, for a machine reached only through a browser.
+stack: ## Run the stack as the desktop app does, without a window; the client's Update and Restart work in a browser
+	cargo build --release --bin pa-stack
+	exec target/release/pa-stack
 
 tauri-cli:
 	@cargo tauri --version >/dev/null 2>&1 || cargo install tauri-cli --version '^2' --locked
 
-client/node_modules: client/package-lock.json
+# npm writes node_modules/.package-lock.json only once an install completes, so an interrupted npm ci runs again.
+client/node_modules: client/node_modules/.package-lock.json
+
+client/node_modules/.package-lock.json: client/package-lock.json
 	cd client && npm ci
 	@touch $@
 

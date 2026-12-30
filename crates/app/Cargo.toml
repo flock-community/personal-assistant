@@ -11,11 +11,18 @@ name = "personal-assistant"
 path = "src/main.rs"
 
 [dependencies]
+uuid.workspace = true
 pa-domain.workspace = true
 pa-application.workspace = true
 pa-adapters.workspace = true
+pa-extension-jira.workspace = true
+pa-extension-todoist.workspace = true
+pa-extension-things.workspace = true
+pa-feature-mcp.workspace = true
 pa-web.workspace = true
 anyhow.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
 serde.workspace = true
 tokio.workspace = true
 toml.workspace = true
@@ -24,7 +31,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
-chrono.workspace = true
+pa-application = { workspace = true, features = ["testing"] }
 regex.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

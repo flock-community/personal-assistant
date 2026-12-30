@@ -18,6 +18,7 @@ fn question() -> Message {
         authored_at: at(),
         text: "When do we move?".into(),
         mode: Mode::Sparring.id(),
+        attachments: Vec::new(),
     })
 }
 
@@ -195,7 +196,7 @@ fn the_framing_lets_the_model_use_the_connector_tools_it_is_offered() {
 fn the_framing_tells_the_model_it_can_use_task_tools_and_cannot_erase_memories() {
     let framing = system_framing(&session(at(), vec![question()]), "Milo", &place(), LENGTH, SPARRING);
 
-    assert!(framing.contains("tools for mail, the internet and the user's tasks"));
+    assert!(framing.contains("tools for mail, the internet, the user's notes and tasks"));
     assert!(framing.contains("Only the user deletes what you remember, with /erase."));
 }
 
@@ -320,6 +321,7 @@ fn check_in_session(opened_at: &str, answer: Option<&str>) -> Session {
             authored_at: opened_at,
             text: text.into(),
             mode: Mode::Sparring.id(),
+            attachments: Vec::new(),
         })
     });
     session(opened_at, [check_in].into_iter().chain(answer).collect())

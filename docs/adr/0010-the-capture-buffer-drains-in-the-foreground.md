@@ -40,7 +40,7 @@ The client always accepts input. Queued entries render as pending.
 - The buffer holds plain text in IndexedDB behind the device lock. There is no application-level encryption. The threat model reports a thief and does not defend against one.
 - We open this decision again if the backend moves to hardware that stays awake, because background delivery then has a reachable target.
 
-## Amendment: the Android app drains in the background (ADR 0034)
+## Amendment: the Android app drains in the background (ADR 0056)
 
 The Android app keeps its own Capture Buffer: one WAV file for each voice note, in storage that is excluded from the
 device backup. It sends at once, and every 15 minutes through WorkManager while a voice note waits, whether the app is

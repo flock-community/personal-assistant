@@ -1,5 +1,6 @@
 //! The one-time OAuth consent flow for an installed app: a loopback redirect on an ephemeral port, with PKCE. It
-//! writes no files; it hands the refresh token back for the user to paste into `.env`.
+//! writes no files; it hands the refresh token back to whoever started it: the backend (ADR 0088) or the
+//! `gmail-consent` program.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -102,7 +103,7 @@ impl Consent {
             .ok()
             .and_then(|json| json.get("refresh_token").and_then(Value::as_str).map(str::to_string))
             .ok_or_else(|| {
-                "no refresh token came back; revoke the app at myaccount.google.com/permissions and run this again"
+                "no refresh token came back; revoke the app at myaccount.google.com/permissions and try again"
                     .to_string()
             })
     }
@@ -155,7 +156,7 @@ fn handle(
     }
     if param("error").is_some() {
         let _ = sender.take().expect("checked above").send(Err("consent was refused".into()));
-        return (400, "Consent was refused. Return to the terminal.");
+        return (400, "Consent was refused. You can close this tab.");
     }
     match param("code") {
         Some(code) => {

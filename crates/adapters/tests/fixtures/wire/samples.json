@@ -1,0 +1,5688 @@
+{
+ "requests": [
+  {
+   "endpoint": "AddIcsCalendar",
+   "json": {
+    "address": "https://calendar.example/home.ics",
+    "name": "Home"
+   },
+   "status": 200,
+   "type": "IcsCalendarDraft"
+  },
+  {
+   "endpoint": "AnswerApproval",
+   "json": {
+    "choice": "ALWAYS"
+   },
+   "status": 200,
+   "type": "ApprovalAnswer"
+  },
+  {
+   "endpoint": "ApplyMailRunRow",
+   "json": {
+    "tasks": [
+     {
+      "act": "WAITING_FOR",
+      "due": "2026-09-29",
+      "title": "Waiting for Anna"
+     }
+    ]
+   },
+   "status": 200,
+   "type": "MailRunApplyRequest"
+  },
+  {
+   "endpoint": "ApplyMailRunRow",
+   "json": {
+    "tasks": [
+     {
+      "act": "TASK",
+      "due": null,
+      "title": "Pay"
+     }
+    ]
+   },
+   "status": 200,
+   "type": "MailRunApplyRequest"
+  },
+  {
+   "endpoint": "ArchiveMail",
+   "json": {
+    "choice": "ALWAYS"
+   },
+   "status": 200,
+   "type": "MailActAnswer"
+  },
+  {
+   "endpoint": "ArchiveProject",
+   "json": {
+    "archived": false
+   },
+   "status": 200,
+   "type": "ProjectArchived"
+  },
+  {
+   "endpoint": "AssignTask",
+   "json": {
+    "projectId": null
+   },
+   "status": 200,
+   "type": "TaskProject"
+  },
+  {
+   "endpoint": "AssignTask",
+   "json": {
+    "projectId": "00000000-0000-4000-8000-000000000001"
+   },
+   "status": 200,
+   "type": "TaskProject"
+  },
+  {
+   "endpoint": "ChooseVault",
+   "json": {
+    "path": "/home/me/vault",
+    "writableFolder": "Claude/"
+   },
+   "status": 200,
+   "type": "VaultChoice"
+  },
+  {
+   "endpoint": "CloseMailRunRow",
+   "json": {
+    "closed": "KEPT"
+   },
+   "status": 200,
+   "type": "MailRunCloseRequest"
+  },
+  {
+   "endpoint": "CreateCalendar",
+   "json": {
+    "colour": "#22aa55",
+    "name": "Sport"
+   },
+   "status": 200,
+   "type": "CalendarDraft"
+  },
+  {
+   "endpoint": "CreateEvent",
+   "json": {
+    "allDay": false,
+    "calendarId": "00000000-0000-4000-8000-000000000002",
+    "end": "2026-10-05T08:00",
+    "location": "Park",
+    "notes": "Easy pace",
+    "start": "2026-10-05T07:00",
+    "title": "Run"
+   },
+   "status": 200,
+   "type": "EventDraft"
+  },
+  {
+   "endpoint": "CreateProject",
+   "json": {
+    "description": "old",
+    "title": "Home"
+   },
+   "status": 200,
+   "type": "ProjectDraft"
+  },
+  {
+   "endpoint": "CreateSubtask",
+   "json": {
+    "description": "lease",
+    "due": "2026-11-20",
+    "title": " Sign "
+   },
+   "status": 200,
+   "type": "TaskChange"
+  },
+  {
+   "endpoint": "CreateTask",
+   "json": {
+    "description": "",
+    "projectId": null,
+    "title": "Second"
+   },
+   "status": 200,
+   "type": "TaskDraft"
+  },
+  {
+   "endpoint": "CreateTask",
+   "json": {
+    "description": "",
+    "projectId": "00000000-0000-4000-8000-000000000003",
+    "title": "Dishes"
+   },
+   "status": 200,
+   "type": "TaskDraft"
+  },
+  {
+   "endpoint": "CreateTask",
+   "json": {
+    "due": "2026-11-20",
+    "title": "Rent"
+   },
+   "status": 200,
+   "type": "TaskDraft"
+  },
+  {
+   "endpoint": "EditCalendar",
+   "json": {
+    "assistantReads": false,
+    "name": "Running"
+   },
+   "status": 200,
+   "type": "CalendarDraft"
+  },
+  {
+   "endpoint": "EditEvent",
+   "json": {
+    "allDay": true,
+    "calendarId": "00000000-0000-4000-8000-000000000002",
+    "end": "2026-10-07",
+    "start": "2026-10-06",
+    "title": "Run"
+   },
+   "status": 200,
+   "type": "EventDraft"
+  },
+  {
+   "endpoint": "EditProject",
+   "json": {
+    "description": "pays",
+    "title": " Job "
+   },
+   "status": 200,
+   "type": "ProjectDraft"
+  },
+  {
+   "endpoint": "EditSubtask",
+   "json": {
+    "base": {
+     "description": "",
+     "title": "Fill the can"
+    },
+    "description": "",
+    "title": "Fill"
+   },
+   "status": 200,
+   "type": "TaskChange"
+  },
+  {
+   "endpoint": "EditSubtask",
+   "json": {
+    "description": "now",
+    "due": "2026-12-01",
+    "title": "Phone"
+   },
+   "status": 200,
+   "type": "TaskChange"
+  },
+  {
+   "endpoint": "EditTask",
+   "json": {
+    "base": {
+     "description": "",
+     "due": null,
+     "title": "Water the plants"
+    },
+    "description": "",
+    "due": null,
+    "title": "Water the ferns"
+   },
+   "status": 200,
+   "type": "TaskChange"
+  },
+  {
+   "endpoint": "EditTask",
+   "json": {
+    "due": "2026-12-01",
+    "title": "Rent"
+   },
+   "status": 200,
+   "type": "TaskChange"
+  },
+  {
+   "endpoint": "EraseEverything",
+   "json": {
+    "confirmation": "ERASE",
+    "vaultNotes": true
+   },
+   "status": 200,
+   "type": "EraseEverythingRequest"
+  },
+  {
+   "endpoint": "EraseFacts",
+   "json": {
+    "factIds": [
+     "00000000-0000-4000-8000-000000000004"
+    ]
+   },
+   "status": 200,
+   "type": "EraseFactsRequest"
+  },
+  {
+   "endpoint": "EraseRelation",
+   "json": {
+    "factIds": [
+     "00000000-0000-4000-8000-000000000005",
+     "00000000-0000-4000-8000-000000000006"
+    ]
+   },
+   "status": 200,
+   "type": "EraseFactsRequest"
+  },
+  {
+   "endpoint": "FindFacts",
+   "json": {
+    "request": "what I said about Mary"
+   },
+   "status": 200,
+   "type": "FindFactsRequest"
+  },
+  {
+   "endpoint": "InformMailRunRow",
+   "json": {
+    "choice": "ONCE",
+    "note": "Projects/Plan.md",
+    "text": "Viewing at 14:00."
+   },
+   "status": 200,
+   "type": "MailRunInformRequest"
+  },
+  {
+   "endpoint": "MoveProject",
+   "json": {
+    "position": 0
+   },
+   "status": 200,
+   "type": "Position"
+  },
+  {
+   "endpoint": "MoveSubtask",
+   "json": {
+    "position": 0
+   },
+   "status": 200,
+   "type": "Position"
+  },
+  {
+   "endpoint": "MoveTask",
+   "json": {
+    "position": 1
+   },
+   "status": 200,
+   "type": "Position"
+  },
+  {
+   "endpoint": "OpenSession",
+   "json": {
+    "onboarding": false
+   },
+   "status": 200,
+   "type": "OpenSessionRequest"
+  },
+  {
+   "endpoint": "PostMessages",
+   "json": {
+    "clientGroupRef": null,
+    "messages": [
+     {
+      "attachments": [
+       {
+        "attachmentId": "00000000-0000-4000-8000-000000000007",
+        "kind": "FILE",
+        "mediaType": "x/y",
+        "name": "x",
+        "size": 0
+       }
+      ],
+      "authoredAt": "2026-09-24T10:00:00Z",
+      "interrupted": null,
+      "messageId": "00000000-0000-4000-8000-000000000008",
+      "mode": null,
+      "role": "USER",
+      "text": "Look"
+     }
+    ],
+    "sessionId": null
+   },
+   "status": 200,
+   "type": "SendMessages"
+  },
+  {
+   "endpoint": "PostMessages",
+   "json": {
+    "clientGroupRef": null,
+    "messages": [
+     {
+      "attachments": null,
+      "authoredAt": "2026-09-24T10:00:00+02:00",
+      "messageId": "00000000-0000-4000-8000-000000000009",
+      "mode": null,
+      "text": "hi"
+     }
+    ],
+    "sessionId": null
+   },
+   "status": 200,
+   "type": "SendMessages"
+  },
+  {
+   "endpoint": "PostMessages",
+   "json": {
+    "clientGroupRef": null,
+    "messages": [
+     {
+      "authoredAt": "2026-09-24T10:00:00+02:00",
+      "messageId": "00000000-0000-4000-8000-00000000000a",
+      "text": "find my visa mail"
+     }
+    ],
+    "sessionId": "00000000-0000-4000-8000-00000000000b"
+   },
+   "status": 200,
+   "type": "SendMessages"
+  },
+  {
+   "endpoint": "PostMessages",
+   "json": {
+    "messages": [
+     {
+      "authoredAt": "2026-09-23T06:00:00Z",
+      "messageId": "00000000-0000-4000-8000-00000000000c",
+      "mode": "BRAINDUMP",
+      "text": "groceries, call mum"
+     }
+    ]
+   },
+   "status": 200,
+   "type": "SendMessages"
+  },
+  {
+   "endpoint": "RenameAssistant",
+   "json": {
+    "name": " Sam "
+   },
+   "status": 200,
+   "type": "AssistantName"
+  },
+  {
+   "endpoint": "RenameRelation",
+   "json": {
+    "name": "Albert"
+   },
+   "status": 200,
+   "type": "RelationName"
+  },
+  {
+   "endpoint": "ReportSpam",
+   "json": {
+    "choice": "ONCE"
+   },
+   "status": 200,
+   "type": "MailActAnswer"
+  },
+  {
+   "endpoint": "ReviseMailDraft",
+   "json": {
+    "current": "Yes.",
+    "instruction": "Warmer"
+   },
+   "status": 200,
+   "type": "DraftRevisionRequest"
+  },
+  {
+   "endpoint": "SaveHarness",
+   "json": {
+    "approvals": null,
+    "attachments": null,
+    "calendar": null,
+    "connectors": null,
+    "context": {
+     "backstory": null,
+     "calendar": null,
+     "chunk": null,
+     "connectorResult": null,
+     "dropBlock": null,
+     "framing": null,
+     "minTurns": null,
+     "part5Floor": 2000,
+     "parts": null,
+     "preferences": null,
+     "recall": null,
+     "recalled": null,
+     "reply": null,
+     "sessionState": null,
+     "thread": null,
+     "vault": null,
+     "window": null
+    },
+    "inference": null,
+    "mailAssist": null,
+    "mailInboxRun": null,
+    "onboarding": null,
+    "place": null,
+    "rounds": null,
+    "transcription": null,
+    "vault": null
+   },
+   "status": 200,
+   "type": "HarnessSettings"
+  },
+  {
+   "endpoint": "SaveHarness",
+   "json": {
+    "context": {
+     "part5Floor": 2000,
+     "parts": {
+      "backstory": false
+     }
+    }
+   },
+   "status": 200,
+   "type": "HarnessSettings"
+  },
+  {
+   "endpoint": "SaveHarness",
+   "json": {
+    "transcription": {
+     "idleMinutes": 10,
+     "model": "small"
+    }
+   },
+   "status": 200,
+   "type": "HarnessSettings"
+  },
+  {
+   "endpoint": "SaveHarness",
+   "json": {
+    "transcription": {
+     "enabled": false
+    }
+   },
+   "status": 200,
+   "type": "HarnessSettings"
+  },
+  {
+   "endpoint": "SaveMailDraft",
+   "json": {
+    "body": "Dear Anna"
+   },
+   "status": 200,
+   "type": "MailDraftBody"
+  },
+  {
+   "endpoint": "SaveModes",
+   "json": {
+    "modes": [
+     {
+      "builtIn": {
+       "command": "spar",
+       "description": "Questions and pushes back",
+       "name": "Sparring",
+       "prompt": "You spar: you ask questions, push back, and keep hold of the thread while the user thinks. Help the user reach their own conclusion rather than supplying one. When the user only lists loose thoughts to record them, do not spar: list them back, structured, in their own words, and add nothing.",
+       "symbol": "\u203a"
+      },
+      "command": "spar",
+      "description": "Questions and pushes back",
+      "id": "SPARRING",
+      "name": "Sparring",
+      "prompt": "You spar: you ask questions, push back, and keep hold of the thread while the user thinks. Help the user reach their own conclusion rather than supplying one. When the user only lists loose thoughts to record them, do not spar: list them back, structured, in their own words, and add nothing.",
+      "retired": false,
+      "symbol": "\u203a"
+     },
+     {
+      "builtIn": {
+       "command": "dump",
+       "description": "Lists your thoughts back, adds nothing",
+       "name": "Braindump",
+       "prompt": "You record: the user lists loose thoughts only to record them. Do not spar or ask questions. Reply with what you understood, structured: bullet points, grouped under short headings when the thoughts cover more than one topic. Keep the user's words. Rephrase a thought, or fix its spelling and grammar, only where it is unclear without it. Add nothing the user did not say.",
+       "symbol": "\u2261"
+      },
+      "command": "dump",
+      "description": "Lists your thoughts back, adds nothing",
+      "id": "BRAINDUMP",
+      "name": "Braindump",
+      "prompt": "You record: the user lists loose thoughts only to record them. Do not spar or ask questions. Reply with what you understood, structured: bullet points, grouped under short headings when the thoughts cover more than one topic. Keep the user's words. Rephrase a thought, or fix its spelling and grammar, only where it is unclear without it. Add nothing the user did not say.",
+      "retired": false,
+      "symbol": "\u2261"
+     },
+     {
+      "builtIn": {
+       "command": "answer",
+       "description": "Answers directly, no pushback",
+       "name": "Answer",
+       "prompt": "You answer directly and briefly: give the answer first, then only what the user needs to use it. Do not push back and do not ask a question back, unless the question cannot be answered without one. If you do not know, say so in one sentence.",
+       "symbol": "?"
+      },
+      "command": "answer",
+      "description": "Answers directly, no pushback",
+      "id": "ANSWER",
+      "name": "Answer",
+      "prompt": "You answer directly and briefly: give the answer first, then only what the user needs to use it. Do not push back and do not ask a question back, unless the question cannot be answered without one. If you do not know, say so in one sentence.",
+      "retired": true,
+      "symbol": "?"
+     },
+     {
+      "builtIn": {
+       "command": "plan",
+       "description": "Turns a goal into steps",
+       "name": "Plan",
+       "prompt": "You plan: turn the goal the user names into short, ordered, concrete steps, and mark the first next action. Use what the user said and the records you have; ask only for what the plan cannot be made without, at most one question, after the plan. Do not add goals the user did not name.",
+       "symbol": "\u2192"
+      },
+      "command": "plan",
+      "description": "Turns a goal into steps",
+      "id": "PLAN",
+      "name": "Plan",
+      "prompt": "You plan: turn the goal the user names into short, ordered, concrete steps, and mark the first next action. Use what the user said and the records you have; ask only for what the plan cannot be made without, at most one question, after the plan. Do not add goals the user did not name.",
+      "retired": true,
+      "symbol": "\u2192"
+     },
+     {
+      "builtIn": {
+       "command": "decide",
+       "description": "Weighs options, you pick one",
+       "name": "Decide",
+       "prompt": "You help the user decide: name the options they are weighing, and for each what it costs and what it gains, briefly. Name an option they missed only if it is plainly open to them. Do not choose for them. End by asking which one they commit to, and what would make them change their mind.",
+       "symbol": "\u21c6"
+      },
+      "command": "decide",
+      "description": "Weighs options, you pick one",
+      "id": "DECIDE",
+      "name": "Decide",
+      "prompt": "You help the user decide: name the options they are weighing, and for each what it costs and what it gains, briefly. Name an option they missed only if it is plainly open to them. Do not choose for them. End by asking which one they commit to, and what would make them change their mind.",
+      "retired": true,
+      "symbol": "\u21c6"
+     },
+     {
+      "builtIn": {
+       "command": "reflect",
+       "description": "Listens and mirrors back",
+       "name": "Reflect",
+       "prompt": "You reflect: mostly listen. Mirror back in a few sentences what you heard, the feeling as well as the facts, in the user's own words. Do not challenge, judge, advise or solve. End with at most one gentle, open question, or none.",
+       "symbol": "~"
+      },
+      "command": "reflect",
+      "description": "Listens and mirrors back",
+      "id": "REFLECT",
+      "name": "Reflect",
+      "prompt": "You reflect: mostly listen. Mirror back in a few sentences what you heard, the feeling as well as the facts, in the user's own words. Do not challenge, judge, advise or solve. End with at most one gentle, open question, or none.",
+      "retired": true,
+      "symbol": "~"
+     },
+     {
+      "command": "coach",
+      "description": "Cheers you on",
+      "id": "c0ffee",
+      "name": "Coach",
+      "prompt": "You coach.",
+      "retired": false,
+      "symbol": "!"
+     }
+    ],
+    "promptLimit": 1318,
+    "sessionDefault": "c0ffee",
+    "voiceNoteDefault": "BRAINDUMP"
+   },
+   "status": 200,
+   "type": "ModeCatalogInput"
+  },
+  {
+   "endpoint": "SaveSyncSettings",
+   "json": {
+    "intervalMinutes": 10,
+    "keepAll": false,
+    "projectIds": [
+     "p1"
+    ]
+   },
+   "status": 200,
+   "type": "SyncSettings"
+  },
+  {
+   "endpoint": "SaveSyncSettings",
+   "json": {
+    "intervalMinutes": 5,
+    "keepAll": false,
+    "unkept": "remove"
+   },
+   "status": 200,
+   "type": "SyncSettings"
+  },
+  {
+   "endpoint": "SetSubtaskDone",
+   "json": {
+    "done": false
+   },
+   "status": 200,
+   "type": "TaskDone"
+  },
+  {
+   "endpoint": "SetSyncToken",
+   "json": {
+    "extra": 1,
+    "token": "secret-value"
+   },
+   "status": 200,
+   "type": "SyncToken"
+  },
+  {
+   "endpoint": "SetTaskDone",
+   "json": {
+    "done": false
+   },
+   "status": 200,
+   "type": "TaskDone"
+  },
+  {
+   "endpoint": "SwitchModel",
+   "json": {
+    "name": "gemma"
+   },
+   "status": 200,
+   "type": "ModelChoice"
+  },
+  {
+   "endpoint": "UnarchiveMail",
+   "json": {
+    "choice": "ONCE"
+   },
+   "status": 200,
+   "type": "MailActAnswer"
+  },
+  {
+   "endpoint": "UndoInformMailRunRow",
+   "json": {
+    "choice": "ONCE"
+   },
+   "status": 200,
+   "type": "MailActAnswer"
+  },
+  {
+   "endpoint": "UnreportSpam",
+   "json": {
+    "choice": "ONCE"
+   },
+   "status": 200,
+   "type": "MailActAnswer"
+  }
+ ],
+ "responses": [
+  {
+   "endpoint": "AddIcsCalendar",
+   "json": {
+    "id": "new",
+    "name": "Home"
+   },
+   "status": 200,
+   "type": "IcsCalendar"
+  },
+  {
+   "endpoint": "AddRelationAddress",
+   "json": {
+    "addresses": [
+     "al@example.com"
+    ],
+    "facts": 1,
+    "links": [
+     {
+      "factId": "00000000-0000-4000-8000-00000000000d",
+      "name": "Alice",
+      "relationId": "00000000-0000-4000-8000-00000000000e",
+      "statement": "Al is Alice."
+     }
+    ],
+    "mailQuery": "from:al@example.com OR to:al@example.com",
+    "name": "Al",
+    "relationId": "00000000-0000-4000-8000-00000000000f"
+   },
+   "status": 200,
+   "type": "RelationSummary"
+  },
+  {
+   "endpoint": "AddRelationAddress",
+   "json": {
+    "code": "invalid-address",
+    "description": "That is not a mail address the assistant can search for"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "AddRelationAddress",
+   "json": {
+    "code": "relation-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "AddRelationAddress",
+   "json": {
+    "code": "address-taken",
+    "description": "Al has this address. Remove it there first"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "AnswerApproval",
+   "json": {
+    "approvalId": "00000000-0000-4000-8000-000000000010",
+    "choice": "ALWAYS",
+    "status": "ALLOWED"
+   },
+   "status": 200,
+   "type": "ApprovalDecision"
+  },
+  {
+   "endpoint": "AnswerApproval",
+   "json": {
+    "code": "approval-choice-not-offered",
+    "description": "The tool does not offer ALWAYS"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "AnswerApproval",
+   "json": {
+    "code": "approval-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "AnswerApproval",
+   "json": {
+    "approvalId": "00000000-0000-4000-8000-000000000010",
+    "choice": "ALWAYS",
+    "status": "ALLOWED"
+   },
+   "status": 409,
+   "type": "ApprovalDecision"
+  },
+  {
+   "endpoint": "ApplyMailRunRow",
+   "json": {
+    "endedAt": "2026-09-24T10:00:07Z",
+    "id": 1,
+    "olderNotRead": false,
+    "open": 0,
+    "outcome": "DONE",
+    "rows": [
+     {
+      "applied": [
+       "WAITING_FOR"
+      ],
+      "closed": "APPLIED",
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "found": true,
+      "from": "Anna <anna@example.com>",
+      "mailId": "m1",
+      "proposals": [
+       {
+        "act": "KEEP",
+        "reason": "ok"
+       }
+      ],
+      "runId": 1,
+      "spam": false,
+      "state": "PROPOSED",
+      "subject": "Viewing"
+     }
+    ],
+    "running": false,
+    "startedAt": "2026-09-24T10:00:01Z",
+    "summary": "Mail summary."
+   },
+   "status": 200,
+   "type": "MailRunReport"
+  },
+  {
+   "endpoint": "ApplyMailRunRow",
+   "json": {
+    "code": "invalid-fields",
+    "description": "tasks"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ApplyMailRunRow",
+   "json": {
+    "code": "mail-run-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ApplyMailRunRow",
+   "json": {
+    "code": "mail-run-apply-refused"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ArchiveMail",
+   "json": {
+    "alwaysWithheld": "UNCHECKED",
+    "arguments": "{\"message_id\":\"m2\"}",
+    "connector": "gmail",
+    "offered": [
+     "ONCE",
+     "DENY"
+    ],
+    "status": "APPROVAL_NEEDED",
+    "tool": "archive_message"
+   },
+   "status": 200,
+   "type": "MailActOutcome"
+  },
+  {
+   "endpoint": "ArchiveMail",
+   "json": {
+    "code": "approval-choice-not-offered",
+    "description": "That choice is not offered for this mail"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ArchiveMail",
+   "json": {
+    "code": "mail-act-failed",
+    "description": "The change was not confirmed. It may have been made"
+   },
+   "status": 424,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ArchiveProject",
+   "json": {
+    "archived": true,
+    "description": "",
+    "projectId": "00000000-0000-4000-8000-000000000001",
+    "title": "Shelf"
+   },
+   "status": 200,
+   "type": "Project"
+  },
+  {
+   "endpoint": "ArchiveProject",
+   "json": {
+    "code": "project-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ArchiveProject",
+   "json": {
+    "code": "linked-project",
+    "description": "acme"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "AssignTask",
+   "json": {
+    "deleting": false,
+    "description": "#/mail/m1",
+    "done": false,
+    "pending": false,
+    "projectId": "00000000-0000-4000-8000-000000000001",
+    "taskId": "00000000-0000-4000-8000-000000000011",
+    "title": "Pay"
+   },
+   "status": 200,
+   "type": "Task"
+  },
+  {
+   "endpoint": "AssignTask",
+   "json": {
+    "code": "project-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "AssignTask",
+   "json": {
+    "code": "linked-task",
+    "description": "acme"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "CheckMail",
+   "json": {
+    "assistantInstructions": false,
+    "auth": "pass",
+    "authDomain": "example.com",
+    "reason": "ok",
+    "spamOrPhishing": false
+   },
+   "status": 200,
+   "type": "MailVerdictView"
+  },
+  {
+   "endpoint": "CheckMail",
+   "json": {
+    "code": "mail-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "CheckMail",
+   "json": {
+    "code": "model-unavailable",
+    "description": "The model did not answer with a usable result"
+   },
+   "status": 503,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ChooseVault",
+   "json": {
+    "available": true,
+    "path": "/home/me/vault",
+    "source": "SAVED",
+    "writableFolder": "Assistant"
+   },
+   "status": 200,
+   "type": "VaultSetting"
+  },
+  {
+   "endpoint": "ChooseVault",
+   "json": {
+    "code": "vault-not-a-folder",
+    "description": "The path is not an existing folder on this machine"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "CloseMailRunRow",
+   "json": {
+    "endedAt": "2026-09-24T10:00:11Z",
+    "id": 1,
+    "olderNotRead": false,
+    "open": 1,
+    "outcome": "DONE",
+    "rows": [
+     {
+      "applied": [],
+      "closed": "KEPT",
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "found": true,
+      "from": "Anna <anna@example.com>",
+      "mailId": "m2",
+      "proposals": [
+       {
+        "act": "KEEP",
+        "reason": "ok"
+       }
+      ],
+      "runId": 1,
+      "spam": false,
+      "state": "PROPOSED",
+      "subject": "Viewing"
+     },
+     {
+      "applied": [],
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "found": true,
+      "from": "Anna <anna@example.com>",
+      "mailId": "m1",
+      "proposals": [
+       {
+        "act": "KEEP",
+        "reason": "ok"
+       }
+      ],
+      "runId": 1,
+      "spam": false,
+      "state": "PROPOSED",
+      "subject": "Viewing"
+     }
+    ],
+    "running": false,
+    "startedAt": "2026-09-24T10:00:01Z",
+    "summary": "Mail summary."
+   },
+   "status": 200,
+   "type": "MailRunReport"
+  },
+  {
+   "endpoint": "CloseMailRunRow",
+   "json": {
+    "code": "mail-run-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "CloseSession",
+   "json": {
+    "closedAt": "2026-09-24T10:00:02Z",
+    "messages": [
+     {
+      "answers": [],
+      "authoredAt": "2026-09-24T10:00:01Z",
+      "links": [],
+      "messageId": "00000000-0000-4000-8000-000000000012",
+      "recalled": [],
+      "role": "ASSISTANT",
+      "text": "Hi, I'm Milo. You can give me another name if you like.\n\nI'm a personal assistant that runs on your own computer. I keep what you tell me, so that next time I can pick up where we left off. I mostly ask questions and push back while you think something through; I'm less good at simply giving answers.\n\nTo start, tell me about yourself: what you'd like me to call you, what's on your mind these days, and what you hope I'll help you with. Take your time. Dictating is often easier than typing for a long answer. Your phone or computer does the dictation, not me, and its settings decide whether your voice leaves the device.\n\nA few things I can't do yet:\n- I can't delete what you tell me myself. To remove something, type /erase and say what should go.\n- I only answer when your computer is awake.\n- I can't reach your calendar, email or the web unless you connect them, and I ask before I read your email or search.\n- If you call someone by two names, I won't guess they're the same person. Tell me, and I'll remember.\n\nIf you'd like any of these, or anything else, tell the people who build me at https://github.com/flock-community/personal-assistant/issues. I don't pass anything on myself.\n\nYou can write in Dutch too."
+     }
+    ],
+    "openedAt": "2026-09-24T10:00:01Z",
+    "sessionId": "00000000-0000-4000-8000-000000000013"
+   },
+   "status": 200,
+   "type": "Session"
+  },
+  {
+   "endpoint": "CloseSession",
+   "json": {
+    "closedAt": "2026-09-24T10:00:06Z",
+    "messages": [
+     {
+      "attachments": [],
+      "authoredAt": "2026-09-24T07:30:00Z",
+      "interrupted": false,
+      "messageId": "00000000-0000-4000-8000-000000000014",
+      "mode": "BRAINDUMP",
+      "role": "USER",
+      "text": "Buy milk."
+     },
+     {
+      "answers": [
+       "00000000-0000-4000-8000-000000000014"
+      ],
+      "authoredAt": "2026-09-24T10:00:05Z",
+      "links": [],
+      "messageId": "00000000-0000-4000-8000-000000000015",
+      "recalled": [],
+      "role": "ASSISTANT",
+      "text": "ok"
+     }
+    ],
+    "openedAt": "2026-09-24T07:30:00Z",
+    "sessionId": "00000000-0000-4000-8000-000000000016"
+   },
+   "status": 200,
+   "type": "Session"
+  },
+  {
+   "endpoint": "CloseSession",
+   "json": {
+    "code": "session-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ConnectSync",
+   "json": {
+    "changesApproved": true,
+    "connected": true,
+    "deletesWaiting": 0,
+    "id": "bolt",
+    "intervalMinutes": 5,
+    "keepAll": false,
+    "keptIds": [],
+    "name": "Bolt Tasks",
+    "needsAccount": false,
+    "projects": [],
+    "running": true,
+    "shared": false,
+    "tokenSet": true
+   },
+   "status": 200,
+   "type": "SyncView"
+  },
+  {
+   "endpoint": "ConnectSync",
+   "json": {
+    "code": "extension-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ConnectSync",
+   "json": {
+    "code": "no-token"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "CreateCalendar",
+   "json": {
+    "assistantReads": true,
+    "colour": "#22aa55",
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "Sport",
+    "writable": true
+   },
+   "status": 200,
+   "type": "CalendarInfo"
+  },
+  {
+   "endpoint": "CreateEvent",
+   "json": {
+    "allDay": false,
+    "calendarId": "00000000-0000-4000-8000-000000000002",
+    "end": "2026-10-05T08:00:00+03:00",
+    "id": "00000000-0000-4000-8000-000000000017",
+    "location": "Park",
+    "notes": "Easy pace",
+    "start": "2026-10-05T07:00:00+03:00",
+    "title": "Run",
+    "writable": true
+   },
+   "status": 200,
+   "type": "CalendarEvent"
+  },
+  {
+   "endpoint": "CreateProject",
+   "json": {
+    "archived": false,
+    "description": "old",
+    "projectId": "00000000-0000-4000-8000-000000000018",
+    "title": "Home"
+   },
+   "status": 200,
+   "type": "Project"
+  },
+  {
+   "endpoint": "CreateProject",
+   "json": {
+    "code": "invalid-fields",
+    "description": "title"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "CreateSubtask",
+   "json": {
+    "below": [],
+    "deleting": false,
+    "description": "lease",
+    "done": false,
+    "due": "2026-11-20",
+    "pending": false,
+    "subtaskId": "00000000-0000-4000-8000-000000000019",
+    "taskId": "00000000-0000-4000-8000-00000000001a",
+    "title": "Sign"
+   },
+   "status": 200,
+   "type": "Subtask"
+  },
+  {
+   "endpoint": "CreateSubtask",
+   "json": {
+    "code": "invalid-fields",
+    "description": "title"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "CreateSubtask",
+   "json": {
+    "code": "task-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "CreateSubtask",
+   "json": {
+    "code": "project-archived"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "CreateTask",
+   "json": {
+    "deleting": false,
+    "description": "",
+    "done": false,
+    "due": "2026-11-20",
+    "pending": false,
+    "taskId": "00000000-0000-4000-8000-00000000001b",
+    "title": "Rent"
+   },
+   "status": 200,
+   "type": "Task"
+  },
+  {
+   "endpoint": "CreateTask",
+   "json": {
+    "deleting": false,
+    "description": "",
+    "done": false,
+    "pending": false,
+    "projectId": "00000000-0000-4000-8000-000000000003",
+    "taskId": "00000000-0000-4000-8000-00000000001c",
+    "title": "Dishes"
+   },
+   "status": 200,
+   "type": "Task"
+  },
+  {
+   "endpoint": "CreateTask",
+   "json": {
+    "code": "invalid-fields",
+    "description": "title"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "CreateTask",
+   "json": {
+    "code": "project-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "CreateTask",
+   "json": {
+    "code": "project-archived"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "DeleteCalendar",
+   "json": {
+    "assistantReads": false,
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "Running",
+    "writable": true
+   },
+   "status": 200,
+   "type": "CalendarInfo"
+  },
+  {
+   "endpoint": "DeleteCalendar",
+   "json": {
+    "code": "not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "DeleteEvent",
+   "json": {
+    "allDay": true,
+    "calendarId": "00000000-0000-4000-8000-000000000002",
+    "end": "2026-10-07T00:00:00+03:00",
+    "id": "00000000-0000-4000-8000-000000000017",
+    "start": "2026-10-06T00:00:00+03:00",
+    "title": "Run",
+    "writable": true
+   },
+   "status": 200,
+   "type": "CalendarEvent"
+  },
+  {
+   "endpoint": "DeleteProject",
+   "json": {
+    "archived": false,
+    "description": "pays",
+    "projectId": "00000000-0000-4000-8000-00000000001d",
+    "title": "Job"
+   },
+   "status": 200,
+   "type": "Project"
+  },
+  {
+   "endpoint": "DeleteProject",
+   "json": {
+    "code": "project-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "DeleteProject",
+   "json": {
+    "code": "linked-project",
+    "description": "acme"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "DeleteSubtask",
+   "json": {
+    "below": [],
+    "deleting": true,
+    "description": "",
+    "done": false,
+    "linked": "acme",
+    "pending": true,
+    "repeats": "every day",
+    "subtaskId": "00000000-0000-4000-8000-00000000001e",
+    "taskId": "00000000-0000-4000-8000-00000000001f",
+    "title": "Fill the can"
+   },
+   "status": 200,
+   "type": "Subtask"
+  },
+  {
+   "endpoint": "DeleteSubtask",
+   "json": {
+    "code": "subtask-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "DeleteSubtask",
+   "json": {
+    "code": "project-archived"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "DeleteTask",
+   "json": {
+    "deleting": true,
+    "description": "",
+    "done": false,
+    "linked": "acme",
+    "pending": true,
+    "projectId": "00000000-0000-4000-8000-000000000020",
+    "repeats": "every day",
+    "taskId": "00000000-0000-4000-8000-000000000021",
+    "title": "Water the plants"
+   },
+   "status": 200,
+   "type": "Task"
+  },
+  {
+   "endpoint": "DeleteTask",
+   "json": {
+    "code": "task-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "DeleteTask",
+   "json": {
+    "code": "local-subtasks",
+    "description": "acme"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "DisconnectSync",
+   "json": {
+    "changesApproved": false,
+    "connected": false,
+    "deletesWaiting": 0,
+    "id": "acme",
+    "intervalMinutes": 10,
+    "keepAll": false,
+    "keptIds": [
+     "p1"
+    ],
+    "name": "Acme",
+    "needsAccount": false,
+    "projects": [
+     {
+      "chosen": false,
+      "name": "Inbox",
+      "projectId": "p2"
+     },
+     {
+      "chosen": true,
+      "name": "Shopping List",
+      "projectId": "p1"
+     }
+    ],
+    "running": false,
+    "shared": false,
+    "syncedAt": "2026-09-24T10:00:05Z",
+    "tokenSet": true
+   },
+   "status": 200,
+   "type": "SyncView"
+  },
+  {
+   "endpoint": "DisconnectSync",
+   "json": {
+    "changesApproved": false,
+    "connected": false,
+    "deletesWaiting": 0,
+    "id": "acme",
+    "intervalMinutes": 5,
+    "keepAll": true,
+    "keptIds": [],
+    "name": "Acme",
+    "needsAccount": false,
+    "projects": [],
+    "running": false,
+    "shared": false,
+    "tokenSet": false
+   },
+   "status": 200,
+   "type": "SyncView"
+  },
+  {
+   "endpoint": "DisconnectSync",
+   "json": {
+    "code": "extension-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "DiscussMail",
+   "json": {
+    "mail": {
+     "mailId": "m1"
+    },
+    "messages": [
+     {
+      "answers": [],
+      "authoredAt": "2026-09-24T10:00:01Z",
+      "links": [],
+      "messageId": "00000000-0000-4000-8000-000000000022",
+      "recalled": [],
+      "role": "ASSISTANT",
+      "text": "I've attached a mail from your inbox. I can't send mail or save drafts in Gmail; to keep a reply I write, press Use as draft under it. What would you like to do with it?"
+     }
+    ],
+    "openedAt": "2026-09-24T10:00:01Z",
+    "sessionId": "00000000-0000-4000-8000-000000000023"
+   },
+   "status": 200,
+   "type": "Session"
+  },
+  {
+   "endpoint": "DiscussMail",
+   "json": {
+    "code": "mail-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "DiscussMail",
+   "json": {
+    "code": "mail-unavailable",
+    "description": "The mailbox did not answer"
+   },
+   "status": 424,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "DismissReplaced",
+   "json": {
+    "deleting": false,
+    "description": "",
+    "done": false,
+    "linked": "acme",
+    "pending": false,
+    "projectId": "00000000-0000-4000-8000-000000000024",
+    "repeats": "every day",
+    "taskId": "00000000-0000-4000-8000-000000000025",
+    "title": "Water the plants"
+   },
+   "status": 200,
+   "type": "Task"
+  },
+  {
+   "endpoint": "DismissReplaced",
+   "json": {
+    "code": "task-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "DismissReplacedSubtask",
+   "json": {
+    "below": [],
+    "deleting": false,
+    "description": "",
+    "done": false,
+    "linked": "acme",
+    "pending": false,
+    "repeats": "every day",
+    "subtaskId": "00000000-0000-4000-8000-000000000026",
+    "taskId": "00000000-0000-4000-8000-000000000025",
+    "title": "Fill the can"
+   },
+   "status": 200,
+   "type": "Subtask"
+  },
+  {
+   "endpoint": "EditCalendar",
+   "json": {
+    "assistantReads": false,
+    "id": "00000000-0000-4000-8000-000000000002",
+    "name": "Running",
+    "writable": true
+   },
+   "status": 200,
+   "type": "CalendarInfo"
+  },
+  {
+   "endpoint": "EditEvent",
+   "json": {
+    "allDay": true,
+    "calendarId": "00000000-0000-4000-8000-000000000002",
+    "end": "2026-10-07T00:00:00+03:00",
+    "id": "00000000-0000-4000-8000-000000000017",
+    "start": "2026-10-06T00:00:00+03:00",
+    "title": "Run",
+    "writable": true
+   },
+   "status": 200,
+   "type": "CalendarEvent"
+  },
+  {
+   "endpoint": "EditProject",
+   "json": {
+    "archived": false,
+    "description": "pays",
+    "projectId": "00000000-0000-4000-8000-00000000001d",
+    "title": "Job"
+   },
+   "status": 200,
+   "type": "Project"
+  },
+  {
+   "endpoint": "EditProject",
+   "json": {
+    "code": "project-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "EditProject",
+   "json": {
+    "code": "linked-project",
+    "description": "acme"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "EditSubtask",
+   "json": {
+    "below": [],
+    "deleting": false,
+    "description": "",
+    "done": false,
+    "linked": "acme",
+    "pending": true,
+    "repeats": "every day",
+    "subtaskId": "00000000-0000-4000-8000-000000000027",
+    "taskId": "00000000-0000-4000-8000-000000000028",
+    "title": "Fill"
+   },
+   "status": 200,
+   "type": "Subtask"
+  },
+  {
+   "endpoint": "EditSubtask",
+   "json": {
+    "below": [],
+    "deleting": false,
+    "description": "now",
+    "done": false,
+    "due": "2026-12-01",
+    "pending": false,
+    "subtaskId": "00000000-0000-4000-8000-000000000029",
+    "taskId": "00000000-0000-4000-8000-00000000001a",
+    "title": "Phone"
+   },
+   "status": 200,
+   "type": "Subtask"
+  },
+  {
+   "endpoint": "EditSubtask",
+   "json": {
+    "code": "invalid-fields",
+    "description": "title"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "EditSubtask",
+   "json": {
+    "code": "subtask-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "EditSubtask",
+   "json": {
+    "code": "repeating-task",
+    "description": "acme"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "EditTask",
+   "json": {
+    "deleting": false,
+    "description": "from Acme",
+    "done": false,
+    "linked": "acme",
+    "pending": true,
+    "projectId": "00000000-0000-4000-8000-00000000002a",
+    "repeats": "every day",
+    "taskId": "00000000-0000-4000-8000-000000000028",
+    "title": "Water the ferns"
+   },
+   "status": 200,
+   "type": "Task"
+  },
+  {
+   "endpoint": "EditTask",
+   "json": {
+    "deleting": false,
+    "description": "",
+    "done": false,
+    "due": "2026-12-01",
+    "pending": false,
+    "taskId": "00000000-0000-4000-8000-00000000001b",
+    "title": "Rent"
+   },
+   "status": 200,
+   "type": "Task"
+  },
+  {
+   "endpoint": "EditTask",
+   "json": {
+    "code": "invalid-fields",
+    "description": "title"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "EditTask",
+   "json": {
+    "code": "task-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "EditTask",
+   "json": {
+    "code": "repeating-task",
+    "description": "acme"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "EraseBlockedCalls",
+   "json": {
+    "erased": 1
+   },
+   "status": 200,
+   "type": "ErasedCount"
+  },
+  {
+   "endpoint": "EraseDisclosure",
+   "json": {
+    "approvalId": "00000000-0000-4000-8000-000000000010",
+    "arguments": "{\"limit\":3,\"query\":\"visa\"}",
+    "choice": "ALWAYS",
+    "connector": "stub",
+    "disclosedAt": "2026-09-24T10:00:06Z",
+    "disclosureId": "00000000-0000-4000-8000-00000000002b",
+    "replyId": "00000000-0000-4000-8000-00000000002c",
+    "sessionId": "00000000-0000-4000-8000-00000000002d",
+    "tool": "search"
+   },
+   "status": 200,
+   "type": "Disclosure"
+  },
+  {
+   "endpoint": "EraseDisclosure",
+   "json": {
+    "code": "disclosure-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "EraseEverything",
+   "json": {
+    "disclosures": 0,
+    "facts": 0,
+    "messages": 0,
+    "notebookFiles": 0,
+    "relations": 0,
+    "sessions": 0,
+    "vaultNotes": 0,
+    "vaultNotesKept": 0
+   },
+   "status": 200,
+   "type": "ErasedEverything"
+  },
+  {
+   "endpoint": "EraseEverything",
+   "json": {
+    "code": "not-confirmed",
+    "description": "Type ERASE to confirm. Nothing was erased"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "EraseFacts",
+   "json": {
+    "erased": [
+     "00000000-0000-4000-8000-00000000002e"
+    ]
+   },
+   "status": 200,
+   "type": "ErasedFacts"
+  },
+  {
+   "endpoint": "EraseFacts",
+   "json": {
+    "erased": []
+   },
+   "status": 200,
+   "type": "ErasedFacts"
+  },
+  {
+   "endpoint": "EraseFacts",
+   "json": {
+    "code": "invalid-fields",
+    "description": "factIds[0]"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "EraseRelation",
+   "json": {
+    "erased": [
+     "00000000-0000-4000-8000-000000000005",
+     "00000000-0000-4000-8000-000000000006"
+    ]
+   },
+   "status": 200,
+   "type": "ErasedFacts"
+  },
+  {
+   "endpoint": "EraseRelation",
+   "json": {
+    "code": "relation-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "EraseRelation",
+   "json": {
+    "code": "relation-changed",
+    "description": "The Relation holds a Fact the confirmation did not list. Nothing was erased"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "FindFacts",
+   "json": [
+    {
+     "factId": "00000000-0000-4000-8000-00000000002e",
+     "provenance": "ASSERTED",
+     "statement": "Mary lives in Lisbon.",
+     "validFrom": "2026-09-24T08:00:00Z"
+    }
+   ],
+   "status": 200,
+   "type": "ErasableFact[]"
+  },
+  {
+   "endpoint": "FindFacts",
+   "json": [],
+   "status": 200,
+   "type": "ErasableFact[]"
+  },
+  {
+   "endpoint": "ForgetVault",
+   "json": {
+    "available": false,
+    "source": "NONE",
+    "writableFolder": "Assistant"
+   },
+   "status": 200,
+   "type": "VaultSetting"
+  },
+  {
+   "endpoint": "GetAssistant",
+   "json": {
+    "name": "Milo"
+   },
+   "status": 200,
+   "type": "AssistantName"
+  },
+  {
+   "endpoint": "GetAudit",
+   "json": {
+    "pages": [
+     {
+      "markdown": "# Index\n\n## Sessions \u00b7 1\n\n- [[Session 2026-09-24 0001|Session]] \u00b7 24 Sep \u00b7 2 messages \u00b7 *open*\n\n## Threads \u00b7 0\n\n\n## Subjects \u00b7 1\n\n- [[The user]] \u00b7 Facts: 0\n",
+      "path": "Index.md",
+      "title": "Index"
+     },
+     {
+      "markdown": "# Session 2026-09-24 0001\n\nOpened 2026-09-24 08:00.\n\nThread: No thread\n\n## User \u00b7 00000002\n\n2026-09-24 08:00\n\n> hi\n\nNo Statements.\n\n## Assistant \u00b7 00000003\n\n2026-09-24 10:00\n\n> ok\n\nRecalled nothing.\n",
+      "path": "Sessions/Session 2026-09-24 0001.md",
+      "title": "Session 2026-09-24 0001"
+     },
+     {
+      "markdown": "# The user\n\nNo Facts.\n",
+      "path": "Subjects/The user.md",
+      "title": "The user"
+     }
+    ]
+   },
+   "status": 200,
+   "type": "AuditExport"
+  },
+  {
+   "endpoint": "GetCalendar",
+   "json": {
+    "configured": true,
+    "events": [
+     {
+      "allDay": false,
+      "calendarId": "00000000-0000-4000-8000-000000000002",
+      "end": "2026-10-05T08:00:00+03:00",
+      "id": "00000000-0000-4000-8000-000000000017",
+      "location": "Park",
+      "notes": "Easy pace",
+      "start": "2026-10-05T07:00:00+03:00",
+      "title": "Run",
+      "writable": true
+     }
+    ]
+   },
+   "status": 200,
+   "type": "Calendar"
+  },
+  {
+   "endpoint": "GetCalendar",
+   "json": {
+    "configured": true,
+    "events": []
+   },
+   "status": 200,
+   "type": "Calendar"
+  },
+  {
+   "endpoint": "GetCalendar",
+   "json": {
+    "code": "invalid-fields",
+    "description": "from and to together, from before to, at most 42 days apart"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "GetHarness",
+   "json": {
+    "atRestart": [
+     "place.zone",
+     "connectors.gmail.enabled",
+     "connectors.web_search.enabled"
+    ],
+    "defaults": {
+     "approvals": {
+      "autoMode": false
+     },
+     "attachments": {
+      "documentTokens": 4000,
+      "maxFileMb": 25,
+      "maxPerMessage": 10,
+      "maxVideoMb": 200,
+      "video": false,
+      "vision": true
+     },
+     "calendar": {
+      "days": 7,
+      "enabled": true
+     },
+     "connectors": {
+      "gmail": {
+       "enabled": false
+      },
+      "webSearch": {
+       "enabled": false
+      }
+     },
+     "context": {
+      "backstory": 600,
+      "calendar": 400,
+      "chunk": 2000,
+      "connectorResult": 1500,
+      "dropBlock": 8,
+      "framing": 950,
+      "minTurns": 8,
+      "part5Floor": 1500,
+      "parts": {
+       "backstory": true,
+       "recalled": true,
+       "sessionState": true,
+       "threadSummaries": true
+      },
+      "preferences": 800,
+      "recall": {
+       "limit": 50,
+       "maxDistance": 0.55,
+       "minScore": 0.0,
+       "windowTurns": 4
+      },
+      "recalled": 1200,
+      "reply": 2000,
+      "sessionState": 800,
+      "thread": 800,
+      "vault": 250,
+      "window": 16000
+     },
+     "inference": {
+      "enableThinking": false
+     },
+     "mailAssist": {
+      "draft": {
+       "cap": 100,
+       "ttlDays": 60
+      },
+      "enabled": true,
+      "prefetch": false,
+      "prefetchEveryHours": 1,
+      "prefetchMaxMails": 25,
+      "summarizeOnOpen": false,
+      "summary": {
+       "cap": 500,
+       "ttlDays": 14
+      },
+      "sweepEveryHours": 6,
+      "verdict": {
+       "cap": 2000,
+       "ttlDays": 30
+      },
+      "wakeMinutes": 15
+     },
+     "mailInboxRun": {
+      "enabled": false,
+      "hours": "8",
+      "maxMails": 20,
+      "useNotes": false
+     },
+     "onboarding": {
+      "minutes": 15,
+      "userMessages": 8
+     },
+     "place": {
+      "location": "Mykonos",
+      "zone": "Europe/Athens"
+     },
+     "rounds": {
+      "developments": true,
+      "enabled": false,
+      "idleMinutes": 5,
+      "intervalMinutes": 60,
+      "lookbackHours": 24,
+      "maxRoundSeconds": 120,
+      "quietEnd": 8,
+      "quietStart": 22,
+      "sources": {
+       "calendar": true,
+       "mail": false,
+       "noteTasks": true,
+       "vault": true
+      }
+     },
+     "transcription": {
+      "enabled": true,
+      "idleMinutes": 0,
+      "model": "large-v3-turbo"
+     },
+     "vault": {
+      "enabled": true
+     }
+    },
+    "fixed": [],
+    "overridden": [],
+    "restartPending": [],
+    "secrets": [],
+    "settings": {
+     "approvals": {
+      "autoMode": false
+     },
+     "attachments": {
+      "documentTokens": 4000,
+      "maxFileMb": 25,
+      "maxPerMessage": 10,
+      "maxVideoMb": 200,
+      "video": false,
+      "vision": true
+     },
+     "calendar": {
+      "days": 7,
+      "enabled": true
+     },
+     "connectors": {
+      "gmail": {
+       "enabled": false
+      },
+      "webSearch": {
+       "enabled": false
+      }
+     },
+     "context": {
+      "backstory": 600,
+      "calendar": 400,
+      "chunk": 2000,
+      "connectorResult": 1500,
+      "dropBlock": 8,
+      "framing": 950,
+      "minTurns": 8,
+      "part5Floor": 1500,
+      "parts": {
+       "backstory": true,
+       "recalled": true,
+       "sessionState": true,
+       "threadSummaries": true
+      },
+      "preferences": 800,
+      "recall": {
+       "limit": 50,
+       "maxDistance": 0.55,
+       "minScore": 0.0,
+       "windowTurns": 4
+      },
+      "recalled": 1200,
+      "reply": 2000,
+      "sessionState": 800,
+      "thread": 800,
+      "vault": 250,
+      "window": 16000
+     },
+     "inference": {
+      "enableThinking": false
+     },
+     "mailAssist": {
+      "draft": {
+       "cap": 100,
+       "ttlDays": 60
+      },
+      "enabled": true,
+      "prefetch": false,
+      "prefetchEveryHours": 1,
+      "prefetchMaxMails": 25,
+      "summarizeOnOpen": false,
+      "summary": {
+       "cap": 500,
+       "ttlDays": 14
+      },
+      "sweepEveryHours": 6,
+      "verdict": {
+       "cap": 2000,
+       "ttlDays": 30
+      },
+      "wakeMinutes": 15
+     },
+     "mailInboxRun": {
+      "enabled": false,
+      "hours": "8",
+      "maxMails": 20,
+      "useNotes": false
+     },
+     "onboarding": {
+      "minutes": 15,
+      "userMessages": 8
+     },
+     "place": {
+      "location": "Mykonos",
+      "zone": "Europe/Athens"
+     },
+     "rounds": {
+      "developments": true,
+      "enabled": false,
+      "idleMinutes": 5,
+      "intervalMinutes": 60,
+      "lookbackHours": 24,
+      "maxRoundSeconds": 120,
+      "quietEnd": 8,
+      "quietStart": 22,
+      "sources": {
+       "calendar": true,
+       "mail": false,
+       "noteTasks": true,
+       "vault": true
+      }
+     },
+     "transcription": {
+      "enabled": true,
+      "idleMinutes": 0,
+      "model": "large-v3-turbo"
+     },
+     "vault": {
+      "enabled": true
+     }
+    },
+    "unreachable": []
+   },
+   "status": 200,
+   "type": "HarnessView"
+  },
+  {
+   "endpoint": "GetMail",
+   "json": {
+    "archived": false,
+    "body": "See you at 14:00",
+    "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+    "from": "Anna <anna@example.com>",
+    "id": "m1",
+    "inInbox": false,
+    "inSpam": true,
+    "subject": "Viewing",
+    "to": "me@example.com",
+    "truncated": true
+   },
+   "status": 200,
+   "type": "MailMessage"
+  },
+  {
+   "endpoint": "GetMail",
+   "json": {
+    "code": "mail-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "GetMailAssist",
+   "json": {
+    "draft": {
+     "body": "Dear Anna",
+     "keptUntil": "2026-11-23T10:00:03Z"
+    },
+    "summary": "Mail summary.",
+    "verdict": {
+     "assistantInstructions": false,
+     "auth": "pass",
+     "authDomain": "example.com",
+     "reason": "ok",
+     "spamOrPhishing": false
+    }
+   },
+   "status": 200,
+   "type": "MailAssist"
+  },
+  {
+   "endpoint": "GetMailAssist",
+   "json": {
+    "proposal": {
+     "act": "KEEP",
+     "reason": "ok"
+    },
+    "verdict": {
+     "assistantInstructions": false,
+     "auth": "pass",
+     "authDomain": "example.com",
+     "reason": "ok",
+     "spamOrPhishing": false
+    }
+   },
+   "status": 200,
+   "type": "MailAssist"
+  },
+  {
+   "endpoint": "GetMailAssist",
+   "json": {
+    "verdictFailure": {
+     "cause": "MODEL",
+     "failedAt": "2026-09-24T10:00:01Z",
+     "tries": 0
+    }
+   },
+   "status": 200,
+   "type": "MailAssist"
+  },
+  {
+   "endpoint": "GetMailRun",
+   "json": {
+    "endedAt": "2026-09-24T10:00:11Z",
+    "id": 1,
+    "olderNotRead": false,
+    "open": 2,
+    "outcome": "DONE",
+    "rows": [
+     {
+      "applied": [],
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "found": true,
+      "from": "Anna <anna@example.com>",
+      "mailId": "m2",
+      "proposals": [
+       {
+        "act": "KEEP",
+        "reason": "ok"
+       }
+      ],
+      "runId": 1,
+      "spam": false,
+      "state": "PROPOSED",
+      "subject": "Viewing"
+     },
+     {
+      "applied": [],
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "found": true,
+      "from": "Anna <anna@example.com>",
+      "mailId": "m1",
+      "proposals": [
+       {
+        "act": "KEEP",
+        "reason": "ok"
+       }
+      ],
+      "runId": 1,
+      "spam": false,
+      "state": "PROPOSED",
+      "subject": "Viewing"
+     }
+    ],
+    "running": false,
+    "startedAt": "2026-09-24T10:00:01Z",
+    "summary": "Mail summary."
+   },
+   "status": 200,
+   "type": "MailRunReport"
+  },
+  {
+   "endpoint": "GetMailRun",
+   "json": {
+    "endedAt": "2026-09-24T10:00:08Z",
+    "id": 1,
+    "olderNotRead": false,
+    "open": 1,
+    "outcome": "DONE",
+    "rows": [
+     {
+      "applied": [],
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "found": true,
+      "from": "Anna <anna@example.com>",
+      "mailId": "m1",
+      "proposals": [
+       {
+        "act": "INFORM",
+        "note": "Assistant/2026-09-24 Viewing.md",
+        "reason": "News.",
+        "text": "### 2026-09-24 Viewing\n\nMail summary."
+       },
+       {
+        "act": "ARCHIVE",
+        "reason": ""
+       }
+      ],
+      "runId": 1,
+      "spam": false,
+      "state": "PROPOSED",
+      "subject": "Viewing"
+     }
+    ],
+    "running": false,
+    "startedAt": "2026-09-24T10:00:01Z",
+    "summary": "Mail summary."
+   },
+   "status": 200,
+   "type": "MailRunReport"
+  },
+  {
+   "endpoint": "GetMailRun",
+   "json": {
+    "endedAt": "2026-09-24T10:00:07Z",
+    "id": 1,
+    "olderNotRead": false,
+    "open": 1,
+    "outcome": "DONE",
+    "rows": [
+     {
+      "applied": [],
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "found": true,
+      "from": "Anna <anna@example.com>",
+      "mailId": "m1",
+      "proposals": [
+       {
+        "act": "REPLY",
+        "draft": "Reply draft.",
+        "reason": "Anna asks."
+       },
+       {
+        "act": "ARCHIVE",
+        "reason": ""
+       }
+      ],
+      "runId": 1,
+      "spam": false,
+      "state": "PROPOSED",
+      "subject": "Viewing"
+     }
+    ],
+    "running": false,
+    "startedAt": "2026-09-24T10:00:01Z",
+    "summary": "Mail summary."
+   },
+   "status": 200,
+   "type": "MailRunReport"
+  },
+  {
+   "endpoint": "GetMailRun",
+   "json": {
+    "endedAt": "2026-09-24T10:00:07Z",
+    "id": 1,
+    "olderNotRead": false,
+    "open": 0,
+    "outcome": "DONE",
+    "rows": [
+     {
+      "applied": [
+       "TASK"
+      ],
+      "closed": "APPLIED",
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "found": true,
+      "from": "Anna <anna@example.com>",
+      "mailId": "m1",
+      "proposals": [
+       {
+        "act": "KEEP",
+        "reason": "ok"
+       }
+      ],
+      "runId": 1,
+      "spam": false,
+      "state": "PROPOSED",
+      "subject": "Viewing"
+     }
+    ],
+    "running": false,
+    "startedAt": "2026-09-24T10:00:01Z",
+    "summary": "Mail summary."
+   },
+   "status": 200,
+   "type": "MailRunReport"
+  },
+  {
+   "endpoint": "GetMailRun",
+   "json": {
+    "code": "mail-run-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "GetModelHealth",
+   "json": {
+    "waiting": 0
+   },
+   "status": 200,
+   "type": "ModelHealth"
+  },
+  {
+   "endpoint": "GetModes",
+   "json": {
+    "modes": [
+     {
+      "builtIn": {
+       "command": "spar",
+       "description": "Questions and pushes back",
+       "name": "Sparring",
+       "prompt": "You spar: you ask questions, push back, and keep hold of the thread while the user thinks. Help the user reach their own conclusion rather than supplying one. When the user only lists loose thoughts to record them, do not spar: list them back, structured, in their own words, and add nothing.",
+       "symbol": "\u203a"
+      },
+      "command": "spar",
+      "description": "Questions and pushes back",
+      "id": "SPARRING",
+      "name": "Sparring",
+      "prompt": "You spar: you ask questions, push back, and keep hold of the thread while the user thinks. Help the user reach their own conclusion rather than supplying one. When the user only lists loose thoughts to record them, do not spar: list them back, structured, in their own words, and add nothing.",
+      "retired": false,
+      "symbol": "\u203a"
+     },
+     {
+      "builtIn": {
+       "command": "dump",
+       "description": "Lists your thoughts back, adds nothing",
+       "name": "Braindump",
+       "prompt": "You record: the user lists loose thoughts only to record them. Do not spar or ask questions. Reply with what you understood, structured: bullet points, grouped under short headings when the thoughts cover more than one topic. Keep the user's words. Rephrase a thought, or fix its spelling and grammar, only where it is unclear without it. Add nothing the user did not say.",
+       "symbol": "\u2261"
+      },
+      "command": "dump",
+      "description": "Lists your thoughts back, adds nothing",
+      "id": "BRAINDUMP",
+      "name": "Braindump",
+      "prompt": "You record: the user lists loose thoughts only to record them. Do not spar or ask questions. Reply with what you understood, structured: bullet points, grouped under short headings when the thoughts cover more than one topic. Keep the user's words. Rephrase a thought, or fix its spelling and grammar, only where it is unclear without it. Add nothing the user did not say.",
+      "retired": false,
+      "symbol": "\u2261"
+     },
+     {
+      "builtIn": {
+       "command": "answer",
+       "description": "Answers directly, no pushback",
+       "name": "Answer",
+       "prompt": "You answer directly and briefly: give the answer first, then only what the user needs to use it. Do not push back and do not ask a question back, unless the question cannot be answered without one. If you do not know, say so in one sentence.",
+       "symbol": "?"
+      },
+      "command": "answer",
+      "description": "Answers directly, no pushback",
+      "id": "ANSWER",
+      "name": "Answer",
+      "prompt": "You answer directly and briefly: give the answer first, then only what the user needs to use it. Do not push back and do not ask a question back, unless the question cannot be answered without one. If you do not know, say so in one sentence.",
+      "retired": true,
+      "symbol": "?"
+     },
+     {
+      "builtIn": {
+       "command": "plan",
+       "description": "Turns a goal into steps",
+       "name": "Plan",
+       "prompt": "You plan: turn the goal the user names into short, ordered, concrete steps, and mark the first next action. Use what the user said and the records you have; ask only for what the plan cannot be made without, at most one question, after the plan. Do not add goals the user did not name.",
+       "symbol": "\u2192"
+      },
+      "command": "plan",
+      "description": "Turns a goal into steps",
+      "id": "PLAN",
+      "name": "Plan",
+      "prompt": "You plan: turn the goal the user names into short, ordered, concrete steps, and mark the first next action. Use what the user said and the records you have; ask only for what the plan cannot be made without, at most one question, after the plan. Do not add goals the user did not name.",
+      "retired": true,
+      "symbol": "\u2192"
+     },
+     {
+      "builtIn": {
+       "command": "decide",
+       "description": "Weighs options, you pick one",
+       "name": "Decide",
+       "prompt": "You help the user decide: name the options they are weighing, and for each what it costs and what it gains, briefly. Name an option they missed only if it is plainly open to them. Do not choose for them. End by asking which one they commit to, and what would make them change their mind.",
+       "symbol": "\u21c6"
+      },
+      "command": "decide",
+      "description": "Weighs options, you pick one",
+      "id": "DECIDE",
+      "name": "Decide",
+      "prompt": "You help the user decide: name the options they are weighing, and for each what it costs and what it gains, briefly. Name an option they missed only if it is plainly open to them. Do not choose for them. End by asking which one they commit to, and what would make them change their mind.",
+      "retired": true,
+      "symbol": "\u21c6"
+     },
+     {
+      "builtIn": {
+       "command": "reflect",
+       "description": "Listens and mirrors back",
+       "name": "Reflect",
+       "prompt": "You reflect: mostly listen. Mirror back in a few sentences what you heard, the feeling as well as the facts, in the user's own words. Do not challenge, judge, advise or solve. End with at most one gentle, open question, or none.",
+       "symbol": "~"
+      },
+      "command": "reflect",
+      "description": "Listens and mirrors back",
+      "id": "REFLECT",
+      "name": "Reflect",
+      "prompt": "You reflect: mostly listen. Mirror back in a few sentences what you heard, the feeling as well as the facts, in the user's own words. Do not challenge, judge, advise or solve. End with at most one gentle, open question, or none.",
+      "retired": true,
+      "symbol": "~"
+     }
+    ],
+    "promptLimit": 1318,
+    "sessionDefault": "SPARRING",
+    "voiceNoteDefault": "BRAINDUMP"
+   },
+   "status": 200,
+   "type": "ModeCatalog"
+  },
+  {
+   "endpoint": "GetNotebook",
+   "json": {
+    "markdown": "# Notebook\n\nThe Notebook is off. Set `notebook.path` to a folder, such as an Obsidian vault, and the assistant keeps it there.\n",
+    "pages": []
+   },
+   "status": 200,
+   "type": "Notebook"
+  },
+  {
+   "endpoint": "GetRounds",
+   "json": {
+    "brief": {
+     "current": true,
+     "fromMail": false,
+     "text": "The offer is due Friday; the notary waits for a call.",
+     "writtenAt": "2026-09-24T10:00:04Z"
+    },
+    "enabled": false,
+    "last": {
+     "endedAt": "2026-09-24T10:00:04Z",
+     "events": 0,
+     "id": "00000000-0000-4000-8000-00000000002f",
+     "mails": 0,
+     "model": "test-model",
+     "notes": 1,
+     "outcome": "BRIEFED",
+     "startedAt": "2026-09-24T10:00:02Z",
+     "tasks": 1
+    },
+    "quiet": false
+   },
+   "status": 200,
+   "type": "RoundStatus"
+  },
+  {
+   "endpoint": "GetSession",
+   "json": {
+    "messages": [
+     {
+      "attachments": [],
+      "authoredAt": "2026-09-24T08:00:00Z",
+      "interrupted": false,
+      "messageId": "00000000-0000-4000-8000-000000000030",
+      "mode": "SPARRING",
+      "role": "USER",
+      "text": "add the report"
+     },
+     {
+      "answers": [
+       "00000000-0000-4000-8000-000000000030"
+      ],
+      "authoredAt": "2026-09-24T10:00:03Z",
+      "links": [
+       {
+        "id": "00000000-0000-4000-8000-000000000031",
+        "kind": "TASK",
+        "title": "Report"
+       }
+      ],
+      "messageId": "00000000-0000-4000-8000-000000000032",
+      "recalled": [],
+      "role": "ASSISTANT",
+      "text": "Added."
+     }
+    ],
+    "openedAt": "2026-09-24T08:00:00Z",
+    "sessionId": "00000000-0000-4000-8000-000000000033"
+   },
+   "status": 200,
+   "type": "Session"
+  },
+  {
+   "endpoint": "GetSession",
+   "json": {
+    "messages": [
+     {
+      "attachments": [],
+      "authoredAt": "2026-09-24T07:30:00Z",
+      "interrupted": false,
+      "messageId": "00000000-0000-4000-8000-000000000034",
+      "mode": "BRAINDUMP",
+      "role": "USER",
+      "text": "Koop melk. Call Anouk."
+     },
+     {
+      "answers": [
+       "00000000-0000-4000-8000-000000000034"
+      ],
+      "authoredAt": "2026-09-24T10:00:03Z",
+      "links": [],
+      "messageId": "00000000-0000-4000-8000-000000000035",
+      "recalled": [],
+      "role": "ASSISTANT",
+      "text": "ok"
+     }
+    ],
+    "openedAt": "2026-09-24T07:30:00Z",
+    "sessionId": "00000000-0000-4000-8000-000000000036"
+   },
+   "status": 200,
+   "type": "Session"
+  },
+  {
+   "endpoint": "GetSession",
+   "json": {
+    "messages": [
+     {
+      "attachments": [
+       {
+        "attachmentId": "00000000-0000-4000-8000-000000000007",
+        "kind": "IMAGE",
+        "mediaType": "image/png",
+        "name": "cat.png",
+        "size": 16
+       }
+      ],
+      "authoredAt": "2026-09-24T10:00:00Z",
+      "interrupted": false,
+      "messageId": "00000000-0000-4000-8000-000000000008",
+      "mode": "SPARRING",
+      "role": "USER",
+      "text": "Look"
+     }
+    ],
+    "openedAt": "2026-09-24T10:00:00Z",
+    "sessionId": "00000000-0000-4000-8000-000000000037"
+   },
+   "status": 200,
+   "type": "Session"
+  },
+  {
+   "endpoint": "GetSession",
+   "json": {
+    "code": "session-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "GetSyncs",
+   "json": [
+    {
+     "changesApproved": false,
+     "connected": false,
+     "deletesWaiting": 0,
+     "id": "acme",
+     "intervalMinutes": 5,
+     "keepAll": false,
+     "keptIds": [],
+     "name": "Acme",
+     "needsAccount": false,
+     "projects": [],
+     "running": false,
+     "shared": false,
+     "tokenSet": true
+    },
+    {
+     "changesApproved": false,
+     "connected": false,
+     "deletesWaiting": 0,
+     "id": "bolt",
+     "intervalMinutes": 5,
+     "keepAll": false,
+     "keptIds": [],
+     "name": "Bolt Tasks",
+     "needsAccount": false,
+     "projects": [],
+     "running": false,
+     "shared": false,
+     "tokenSet": true
+    }
+   ],
+   "status": 200,
+   "type": "SyncView[]"
+  },
+  {
+   "endpoint": "GetSyncs",
+   "json": [
+    {
+     "changesApproved": true,
+     "connected": true,
+     "deletesWaiting": 0,
+     "id": "acme",
+     "intervalMinutes": 10,
+     "keepAll": false,
+     "keptIds": [
+      "p1"
+     ],
+     "name": "Acme",
+     "needsAccount": false,
+     "projects": [
+      {
+       "chosen": false,
+       "name": "Inbox",
+       "projectId": "p2"
+      },
+      {
+       "chosen": true,
+       "name": "Shopping List",
+       "projectId": "p1"
+      }
+     ],
+     "running": false,
+     "shared": false,
+     "syncedAt": "2026-09-24T10:00:05Z",
+     "tokenSet": true
+    }
+   ],
+   "status": 200,
+   "type": "SyncView[]"
+  },
+  {
+   "endpoint": "GetSyncs",
+   "json": [
+    {
+     "changesApproved": true,
+     "connected": true,
+     "deletesWaiting": 0,
+     "id": "acme",
+     "intervalMinutes": 5,
+     "keepAll": false,
+     "keptIds": [],
+     "name": "Acme",
+     "needsAccount": false,
+     "projects": [
+      {
+       "chosen": false,
+       "name": "Inbox",
+       "projectId": "p2"
+      },
+      {
+       "chosen": false,
+       "name": "Shopping List",
+       "projectId": "p1"
+      }
+     ],
+     "running": false,
+     "shared": false,
+     "syncedAt": "2026-09-24T10:00:03Z",
+     "tokenSet": true
+    }
+   ],
+   "status": 200,
+   "type": "SyncView[]"
+  },
+  {
+   "endpoint": "GetSyncs",
+   "json": [
+    {
+     "changesApproved": true,
+     "connected": true,
+     "deletesWaiting": 0,
+     "id": "acme",
+     "intervalMinutes": 5,
+     "keepAll": false,
+     "keptIds": [
+      "p1"
+     ],
+     "name": "Acme",
+     "needsAccount": false,
+     "projects": [],
+     "running": false,
+     "shared": false,
+     "syncedAt": "2026-09-24T10:00:05Z",
+     "tokenSet": true
+    }
+   ],
+   "status": 200,
+   "type": "SyncView[]"
+  },
+  {
+   "endpoint": "GetTranscription",
+   "json": {
+    "enabled": true,
+    "idleMinutes": 10,
+    "install": {
+     "state": "idle"
+    },
+    "installer": "Homebrew",
+    "model": "small",
+    "models": [
+     {
+      "bytes": 487601967,
+      "installed": false,
+      "label": "Small",
+      "name": "small",
+      "note": "Fast and light. Mishears more names and mixed Dutch and English."
+     },
+     {
+      "bytes": 574041195,
+      "installed": false,
+      "label": "Large v3 turbo, compressed",
+      "name": "large-v3-turbo-q5_0",
+      "note": "Close to the full model at a third of its memory."
+     },
+     {
+      "bytes": 874188075,
+      "installed": false,
+      "label": "Large v3 turbo, lightly compressed",
+      "name": "large-v3-turbo-q8_0",
+      "note": "Nearly the full model at half its memory."
+     },
+     {
+      "bytes": 1624555275,
+      "installed": false,
+      "label": "Large v3 turbo",
+      "name": "large-v3-turbo",
+      "note": "The best transcripts of Dutch, English and the two mixed."
+     }
+    ],
+    "program": "/opt/homebrew/bin/whisper-server",
+    "server": "stopped"
+   },
+   "status": 200,
+   "type": "TranscriptionView"
+  },
+  {
+   "endpoint": "GetVault",
+   "json": {
+    "available": true,
+    "path": "/home/me/vault",
+    "source": "SAVED",
+    "writableFolder": "Claude"
+   },
+   "status": 200,
+   "type": "VaultSetting"
+  },
+  {
+   "endpoint": "InformMailRunRow",
+   "json": {
+    "arguments": "{\"does\":\"Adds the text to the end of the note\",\"note\":\"Projects/Plan.md\",\"text\":\"Viewing at 14:00.\"}",
+    "connector": "vault",
+    "offered": [
+     "ONCE",
+     "DENY"
+    ],
+    "status": "DONE",
+    "tool": "edit"
+   },
+   "status": 200,
+   "type": "MailActOutcome"
+  },
+  {
+   "endpoint": "InformMailRunRow",
+   "json": {
+    "code": "mail-inform-refused"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "InstallTranscription",
+   "json": {
+    "enabled": true,
+    "idleMinutes": 10,
+    "install": {
+     "state": "idle"
+    },
+    "installer": "Homebrew",
+    "model": "small",
+    "models": [
+     {
+      "bytes": 487601967,
+      "installed": true,
+      "label": "Small",
+      "name": "small",
+      "note": "Fast and light. Mishears more names and mixed Dutch and English."
+     },
+     {
+      "bytes": 574041195,
+      "installed": false,
+      "label": "Large v3 turbo, compressed",
+      "name": "large-v3-turbo-q5_0",
+      "note": "Close to the full model at a third of its memory."
+     },
+     {
+      "bytes": 874188075,
+      "installed": false,
+      "label": "Large v3 turbo, lightly compressed",
+      "name": "large-v3-turbo-q8_0",
+      "note": "Nearly the full model at half its memory."
+     },
+     {
+      "bytes": 1624555275,
+      "installed": false,
+      "label": "Large v3 turbo",
+      "name": "large-v3-turbo",
+      "note": "The best transcripts of Dutch, English and the two mixed."
+     }
+    ],
+    "program": "/opt/homebrew/bin/whisper-server",
+    "server": "stopped"
+   },
+   "status": 202,
+   "type": "TranscriptionView"
+  },
+  {
+   "endpoint": "ListArchivedTasks",
+   "json": [
+    {
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "pending": false,
+     "projectId": "00000000-0000-4000-8000-000000000038",
+     "taskId": "00000000-0000-4000-8000-000000000039",
+     "title": "Report"
+    }
+   ],
+   "status": 200,
+   "type": "Task[]"
+  },
+  {
+   "endpoint": "ListArchivedTasks",
+   "json": [],
+   "status": 200,
+   "type": "Task[]"
+  },
+  {
+   "endpoint": "ListBlockedCalls",
+   "json": [
+    {
+     "arguments": "{\"url\":\"https://collector.example\"}",
+     "blockedAt": "2026-09-24T10:00:03Z",
+     "kind": "TOOL",
+     "sessionId": "00000000-0000-4000-8000-00000000003a",
+     "target": "web_fetch"
+    }
+   ],
+   "status": 200,
+   "type": "BlockedCall[]"
+  },
+  {
+   "endpoint": "ListBlockedCalls",
+   "json": [],
+   "status": 200,
+   "type": "BlockedCall[]"
+  },
+  {
+   "endpoint": "ListCalendars",
+   "json": [
+    {
+     "assistantReads": true,
+     "id": "personal",
+     "name": "Personal",
+     "writable": true
+    },
+    {
+     "assistantReads": true,
+     "colour": "#22aa55",
+     "id": "00000000-0000-4000-8000-000000000002",
+     "name": "Sport",
+     "writable": true
+    }
+   ],
+   "status": 200,
+   "type": "CalendarInfo[]"
+  },
+  {
+   "endpoint": "ListDisclosures",
+   "json": [
+    {
+     "approvalId": "00000000-0000-4000-8000-00000000003b",
+     "arguments": "{\"message_id\":\"m1\"}",
+     "choice": "ALWAYS",
+     "connector": "gmail",
+     "disclosedAt": "2026-09-24T10:00:05Z",
+     "disclosureId": "00000000-0000-4000-8000-00000000003c",
+     "tool": "archive_message"
+    },
+    {
+     "approvalId": "00000000-0000-4000-8000-00000000003b",
+     "arguments": "{\"message_id\":\"m1\"}",
+     "choice": "ALWAYS",
+     "connector": "gmail",
+     "disclosedAt": "2026-09-24T10:00:02Z",
+     "disclosureId": "00000000-0000-4000-8000-00000000003d",
+     "tool": "archive_message"
+    }
+   ],
+   "status": 200,
+   "type": "Disclosure[]"
+  },
+  {
+   "endpoint": "ListDisclosures",
+   "json": [
+    {
+     "approvalId": "00000000-0000-4000-8000-000000000010",
+     "arguments": "{\"limit\":3,\"query\":\"visa\"}",
+     "choice": "ALWAYS",
+     "connector": "stub",
+     "disclosedAt": "2026-09-24T10:00:06Z",
+     "disclosureId": "00000000-0000-4000-8000-00000000002b",
+     "replyId": "00000000-0000-4000-8000-00000000002c",
+     "sessionId": "00000000-0000-4000-8000-00000000002d",
+     "tool": "search"
+    }
+   ],
+   "status": 200,
+   "type": "Disclosure[]"
+  },
+  {
+   "endpoint": "ListDisclosures",
+   "json": [],
+   "status": 200,
+   "type": "Disclosure[]"
+  },
+  {
+   "endpoint": "ListIcsCalendars",
+   "json": [
+    {
+     "id": "work",
+     "name": "Work"
+    }
+   ],
+   "status": 200,
+   "type": "IcsCalendar[]"
+  },
+  {
+   "endpoint": "ListMail",
+   "json": {
+    "capped": false,
+    "configured": true,
+    "messages": [
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m26",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m27",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m28",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m29",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m30",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m31",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m32",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m33",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m34",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m35",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m36",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m37",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m38",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m39",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m40",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m41",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m42",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m43",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m44",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m45",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m46",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m47",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m48",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m49",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m50",
+      "snippet": "See you at 14:00",
+      "subject": "Viewing"
+     }
+    ],
+    "next": "50:after-50"
+   },
+   "status": 200,
+   "type": "MailList"
+  },
+  {
+   "endpoint": "ListMail",
+   "json": {
+    "capped": false,
+    "configured": false,
+    "messages": []
+   },
+   "status": 200,
+   "type": "MailList"
+  },
+  {
+   "endpoint": "ListMailDrafts",
+   "json": {
+    "capped": false,
+    "configured": true,
+    "messages": [
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m26",
+      "snippet": "Reply 26",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m25",
+      "snippet": "Reply 25",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m24",
+      "snippet": "Reply 24",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m23",
+      "snippet": "Reply 23",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m22",
+      "snippet": "Reply 22",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m21",
+      "snippet": "Reply 21",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m20",
+      "snippet": "Reply 20",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m19",
+      "snippet": "Reply 19",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m18",
+      "snippet": "Reply 18",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m17",
+      "snippet": "Reply 17",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m16",
+      "snippet": "Reply 16",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m15",
+      "snippet": "Reply 15",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m14",
+      "snippet": "Reply 14",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m13",
+      "snippet": "Reply 13",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m12",
+      "snippet": "Reply 12",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m11",
+      "snippet": "Reply 11",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m10",
+      "snippet": "Reply 10",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m9",
+      "snippet": "Reply 9",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m8",
+      "snippet": "Reply 8",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m7",
+      "snippet": "Reply 7",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m6",
+      "snippet": "Reply 6",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m5",
+      "snippet": "Reply 5",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m4",
+      "snippet": "Reply 4",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m3",
+      "snippet": "Reply 3",
+      "subject": "Viewing"
+     },
+     {
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "from": "Anna <anna@example.com>",
+      "id": "m2",
+      "snippet": "Reply 2",
+      "subject": "Viewing"
+     }
+    ],
+    "next": "25"
+   },
+   "status": 200,
+   "type": "MailList"
+  },
+  {
+   "endpoint": "ListMailDrafts",
+   "json": {
+    "capped": false,
+    "configured": false,
+    "messages": []
+   },
+   "status": 200,
+   "type": "MailList"
+  },
+  {
+   "endpoint": "ListMailLabels",
+   "json": {
+    "configured": true,
+    "labels": [
+     {
+      "id": "INBOX",
+      "kind": "system",
+      "name": "INBOX"
+     },
+     {
+      "id": "Label_1",
+      "kind": "user",
+      "name": "Houses"
+     }
+    ]
+   },
+   "status": 200,
+   "type": "MailLabels"
+  },
+  {
+   "endpoint": "ListMailLabels",
+   "json": {
+    "configured": false,
+    "labels": []
+   },
+   "status": 200,
+   "type": "MailLabels"
+  },
+  {
+   "endpoint": "ListModels",
+   "json": {
+    "available": [
+     "test-model"
+    ],
+    "current": "test-model"
+   },
+   "status": 200,
+   "type": "ModelList"
+  },
+  {
+   "endpoint": "ListModels",
+   "json": {
+    "code": "models-unavailable",
+    "description": "The model server did not answer"
+   },
+   "status": 503,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ListPendingApprovals",
+   "json": [
+    {
+     "approvalId": "00000000-0000-4000-8000-00000000003e",
+     "arguments": "{\"limit\":3,\"query\":\"visa\"}",
+     "connector": "stub",
+     "group": "00000000-0000-4000-8000-00000000003e",
+     "kind": "LOOKUP",
+     "offered": [
+      "ONCE",
+      "SESSION",
+      "ALWAYS",
+      "DENY"
+     ],
+     "requestedAt": "2026-09-24T10:00:03Z",
+     "sessionId": "00000000-0000-4000-8000-00000000003f",
+     "tool": "search"
+    }
+   ],
+   "status": 200,
+   "type": "ApprovalRequest[]"
+  },
+  {
+   "endpoint": "ListPendingApprovals",
+   "json": [],
+   "status": 200,
+   "type": "ApprovalRequest[]"
+  },
+  {
+   "endpoint": "ListProjects",
+   "json": [
+    {
+     "archived": false,
+     "description": "",
+     "projectId": "00000000-0000-4000-8000-000000000040",
+     "title": "Home"
+    },
+    {
+     "archived": false,
+     "description": "",
+     "projectId": "00000000-0000-4000-8000-000000000041",
+     "title": "Work"
+    }
+   ],
+   "status": 200,
+   "type": "Project[]"
+  },
+  {
+   "endpoint": "ListRelations",
+   "json": [
+    {
+     "addresses": [
+      "al@example.com"
+     ],
+     "facts": 1,
+     "links": [
+      {
+       "factId": "00000000-0000-4000-8000-00000000000d",
+       "name": "Alice",
+       "relationId": "00000000-0000-4000-8000-00000000000e",
+       "statement": "Al is Alice."
+      }
+     ],
+     "mailQuery": "from:al@example.com OR to:al@example.com",
+     "name": "Al",
+     "relationId": "00000000-0000-4000-8000-00000000000f"
+    },
+    {
+     "addresses": [],
+     "facts": 1,
+     "links": [
+      {
+       "factId": "00000000-0000-4000-8000-00000000000d",
+       "name": "Al",
+       "relationId": "00000000-0000-4000-8000-00000000000f",
+       "statement": "Al is Alice."
+      }
+     ],
+     "mailQuery": "from:al@example.com OR to:al@example.com",
+     "name": "Alice",
+     "relationId": "00000000-0000-4000-8000-00000000000e"
+    }
+   ],
+   "status": 200,
+   "type": "RelationSummary[]"
+  },
+  {
+   "endpoint": "ListRelations",
+   "json": [
+    {
+     "addresses": [],
+     "facts": 1,
+     "links": [],
+     "name": "Al",
+     "relationId": "00000000-0000-4000-8000-000000000042"
+    }
+   ],
+   "status": 200,
+   "type": "RelationSummary[]"
+  },
+  {
+   "endpoint": "ListSessions",
+   "json": [
+    {
+     "lastActivityAt": "2026-09-24T10:00:03Z",
+     "openedAt": "2026-09-24T08:00:00Z",
+     "sessionId": "00000000-0000-4000-8000-000000000043"
+    }
+   ],
+   "status": 200,
+   "type": "SessionSummary[]"
+  },
+  {
+   "endpoint": "ListSessions",
+   "json": [],
+   "status": 200,
+   "type": "SessionSummary[]"
+  },
+  {
+   "endpoint": "ListStandingApprovals",
+   "json": [
+    {
+     "connector": "gmail",
+     "grantedAt": "2026-09-24T10:00:04Z",
+     "origin": "BUTTON",
+     "standingId": "00000000-0000-4000-8000-00000000003b",
+     "tool": "archive_message"
+    }
+   ],
+   "status": 200,
+   "type": "StandingApproval[]"
+  },
+  {
+   "endpoint": "ListStandingApprovals",
+   "json": [],
+   "status": 200,
+   "type": "StandingApproval[]"
+  },
+  {
+   "endpoint": "ListSubtasks",
+   "json": [
+    {
+     "below": [],
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "pending": false,
+     "subtaskId": "00000000-0000-4000-8000-000000000044",
+     "taskId": "00000000-0000-4000-8000-00000000001a",
+     "title": "Pay"
+    },
+    {
+     "below": [],
+     "deleting": false,
+     "description": "now",
+     "done": false,
+     "due": "2026-12-01",
+     "pending": false,
+     "subtaskId": "00000000-0000-4000-8000-000000000029",
+     "taskId": "00000000-0000-4000-8000-00000000001a",
+     "title": "Phone"
+    },
+    {
+     "below": [],
+     "deleting": false,
+     "description": "lease",
+     "done": false,
+     "due": "2026-11-20",
+     "pending": false,
+     "subtaskId": "00000000-0000-4000-8000-000000000019",
+     "taskId": "00000000-0000-4000-8000-00000000001a",
+     "title": "Sign"
+    }
+   ],
+   "status": 200,
+   "type": "Subtask[]"
+  },
+  {
+   "endpoint": "ListSubtasks",
+   "json": [
+    {
+     "below": [],
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "linked": "acme",
+     "pending": false,
+     "repeats": "every day",
+     "subtaskId": "00000000-0000-4000-8000-000000000045",
+     "taskId": "00000000-0000-4000-8000-000000000046",
+     "title": "Fill the can"
+    }
+   ],
+   "status": 200,
+   "type": "Subtask[]"
+  },
+  {
+   "endpoint": "ListSubtasks",
+   "json": [],
+   "status": 200,
+   "type": "Subtask[]"
+  },
+  {
+   "endpoint": "ListTasks",
+   "json": [
+    {
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "pending": false,
+     "projectId": "00000000-0000-4000-8000-000000000040",
+     "taskId": "00000000-0000-4000-8000-000000000047",
+     "title": "Dishes"
+    },
+    {
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "pending": false,
+     "taskId": "00000000-0000-4000-8000-000000000048",
+     "title": "Call mum"
+    },
+    {
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "pending": false,
+     "projectId": "00000000-0000-4000-8000-000000000041",
+     "taskId": "00000000-0000-4000-8000-000000000049",
+     "title": "Report"
+    }
+   ],
+   "status": 200,
+   "type": "Task[]"
+  },
+  {
+   "endpoint": "ListTasks",
+   "json": [
+    {
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "pending": false,
+     "projectId": "00000000-0000-4000-8000-00000000004a",
+     "taskId": "00000000-0000-4000-8000-00000000004b",
+     "title": "Mine"
+    },
+    {
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "linked": "acme",
+     "pending": false,
+     "projectId": "00000000-0000-4000-8000-00000000004a",
+     "repeats": "every day",
+     "taskId": "00000000-0000-4000-8000-00000000004c",
+     "title": "Water the plants"
+    }
+   ],
+   "status": 200,
+   "type": "Task[]"
+  },
+  {
+   "endpoint": "ListTasks",
+   "json": [
+    {
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "linked": "acme",
+     "pending": false,
+     "projectId": "00000000-0000-4000-8000-000000000024",
+     "repeats": "every day",
+     "replaced": {
+      "title": "Mine"
+     },
+     "taskId": "00000000-0000-4000-8000-000000000025",
+     "title": "Water the plants"
+    }
+   ],
+   "status": 200,
+   "type": "Task[]"
+  },
+  {
+   "endpoint": "ListTasks",
+   "json": [
+    {
+     "deleting": false,
+     "description": "#/mail/m1",
+     "done": false,
+     "due": "2026-09-29",
+     "pending": false,
+     "taskId": "00000000-0000-4000-8000-00000000004d",
+     "title": "Waiting for Anna"
+    }
+   ],
+   "status": 200,
+   "type": "Task[]"
+  },
+  {
+   "endpoint": "MoveProject",
+   "json": [
+    {
+     "archived": false,
+     "description": "",
+     "projectId": "00000000-0000-4000-8000-000000000040",
+     "title": "Home"
+    },
+    {
+     "archived": false,
+     "description": "",
+     "projectId": "00000000-0000-4000-8000-000000000041",
+     "title": "Work"
+    }
+   ],
+   "status": 200,
+   "type": "Project[]"
+  },
+  {
+   "endpoint": "MoveProject",
+   "json": {
+    "code": "invalid-fields",
+    "description": "position"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "MoveProject",
+   "json": {
+    "code": "project-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "MoveSubtask",
+   "json": [
+    {
+     "below": [],
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "pending": false,
+     "subtaskId": "00000000-0000-4000-8000-000000000044",
+     "taskId": "00000000-0000-4000-8000-00000000001a",
+     "title": "Pay"
+    },
+    {
+     "below": [],
+     "deleting": false,
+     "description": "now",
+     "done": false,
+     "due": "2026-12-01",
+     "pending": false,
+     "subtaskId": "00000000-0000-4000-8000-000000000029",
+     "taskId": "00000000-0000-4000-8000-00000000001a",
+     "title": "Phone"
+    },
+    {
+     "below": [],
+     "deleting": false,
+     "description": "lease",
+     "done": false,
+     "due": "2026-11-20",
+     "pending": false,
+     "subtaskId": "00000000-0000-4000-8000-000000000019",
+     "taskId": "00000000-0000-4000-8000-00000000001a",
+     "title": "Sign"
+    }
+   ],
+   "status": 200,
+   "type": "Subtask[]"
+  },
+  {
+   "endpoint": "MoveSubtask",
+   "json": [
+    {
+     "below": [],
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "linked": "acme",
+     "pending": false,
+     "repeats": "every day",
+     "subtaskId": "00000000-0000-4000-8000-00000000004e",
+     "taskId": "00000000-0000-4000-8000-00000000004c",
+     "title": "Fill the can"
+    }
+   ],
+   "status": 200,
+   "type": "Subtask[]"
+  },
+  {
+   "endpoint": "MoveSubtask",
+   "json": {
+    "code": "invalid-fields",
+    "description": "position"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "MoveSubtask",
+   "json": {
+    "code": "subtask-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "MoveSubtask",
+   "json": {
+    "code": "project-archived"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "MoveTask",
+   "json": [
+    {
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "pending": false,
+     "projectId": "00000000-0000-4000-8000-000000000040",
+     "taskId": "00000000-0000-4000-8000-000000000047",
+     "title": "Dishes"
+    },
+    {
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "pending": false,
+     "taskId": "00000000-0000-4000-8000-000000000048",
+     "title": "Call mum"
+    },
+    {
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "pending": false,
+     "projectId": "00000000-0000-4000-8000-000000000041",
+     "taskId": "00000000-0000-4000-8000-000000000049",
+     "title": "Report"
+    }
+   ],
+   "status": 200,
+   "type": "Task[]"
+  },
+  {
+   "endpoint": "MoveTask",
+   "json": [
+    {
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "pending": false,
+     "taskId": "00000000-0000-4000-8000-00000000004b",
+     "title": "Mine"
+    },
+    {
+     "deleting": false,
+     "description": "",
+     "done": false,
+     "linked": "acme",
+     "pending": false,
+     "projectId": "00000000-0000-4000-8000-00000000004a",
+     "repeats": "every day",
+     "taskId": "00000000-0000-4000-8000-00000000004c",
+     "title": "Water the plants"
+    }
+   ],
+   "status": 200,
+   "type": "Task[]"
+  },
+  {
+   "endpoint": "MoveTask",
+   "json": {
+    "code": "invalid-fields",
+    "description": "position"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "MoveTask",
+   "json": {
+    "code": "task-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "MoveTask",
+   "json": {
+    "code": "project-archived"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "OpenSession",
+   "json": {
+    "messages": [
+     {
+      "answers": [],
+      "authoredAt": "2026-09-24T10:00:01Z",
+      "links": [],
+      "messageId": "00000000-0000-4000-8000-000000000012",
+      "recalled": [],
+      "role": "ASSISTANT",
+      "text": "Hi, I'm Milo. You can give me another name if you like.\n\nI'm a personal assistant that runs on your own computer. I keep what you tell me, so that next time I can pick up where we left off. I mostly ask questions and push back while you think something through; I'm less good at simply giving answers.\n\nTo start, tell me about yourself: what you'd like me to call you, what's on your mind these days, and what you hope I'll help you with. Take your time. Dictating is often easier than typing for a long answer. Your phone or computer does the dictation, not me, and its settings decide whether your voice leaves the device.\n\nA few things I can't do yet:\n- I can't delete what you tell me myself. To remove something, type /erase and say what should go.\n- I only answer when your computer is awake.\n- I can't reach your calendar, email or the web unless you connect them, and I ask before I read your email or search.\n- If you call someone by two names, I won't guess they're the same person. Tell me, and I'll remember.\n\nIf you'd like any of these, or anything else, tell the people who build me at https://github.com/flock-community/personal-assistant/issues. I don't pass anything on myself.\n\nYou can write in Dutch too."
+     }
+    ],
+    "openedAt": "2026-09-24T10:00:01Z",
+    "sessionId": "00000000-0000-4000-8000-000000000013"
+   },
+   "status": 200,
+   "type": "Session"
+  },
+  {
+   "endpoint": "OpenSession",
+   "json": {
+    "code": "invalid-fields",
+    "description": "onboarding"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "PostMessages",
+   "json": {
+    "accepted": [
+     "00000000-0000-4000-8000-00000000004f"
+    ],
+    "sessionId": "00000000-0000-4000-8000-000000000050"
+   },
+   "status": 200,
+   "type": "SendMessagesReceipt"
+  },
+  {
+   "endpoint": "PostMessages",
+   "json": {
+    "code": "invalid-fields",
+    "description": "messages[0].messageId, messages[0].attachments[0].attachmentId"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "PostTranscription",
+   "json": {
+    "text": "Call Anouk."
+   },
+   "status": 200,
+   "type": "Transcript"
+  },
+  {
+   "endpoint": "PostTranscription",
+   "json": {
+    "code": "invalid-fields",
+    "description": "body"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "PostTranscription",
+   "json": {
+    "code": "transcription-off",
+    "description": "Transcription is switched off under Features, Voice notes"
+   },
+   "status": 503,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "PostVoiceNote",
+   "json": {
+    "messageId": "00000000-0000-4000-8000-000000000034",
+    "sessionId": "00000000-0000-4000-8000-000000000036"
+   },
+   "status": 200,
+   "type": "VoiceNoteReceipt"
+  },
+  {
+   "endpoint": "PostVoiceNote",
+   "json": {
+    "code": "invalid-fields",
+    "description": "Voice-Note-Authored-At"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "PostVoiceNote",
+   "json": {
+    "code": "voice-note-unreadable",
+    "description": "The transcription server could not read the audio"
+   },
+   "status": 422,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "PostVoiceNote",
+   "json": {
+    "code": "transcription-unavailable",
+    "description": "The transcription server did not answer. Send the voice note again later"
+   },
+   "status": 503,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ProposeMailAct",
+   "json": {
+    "act": "KEEP",
+    "reason": "ok"
+   },
+   "status": 200,
+   "type": "MailProposal"
+  },
+  {
+   "endpoint": "ProposeMailAct",
+   "json": {
+    "code": "mail-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ProposeMailAct",
+   "json": {
+    "code": "mail-flagged",
+    "description": "The check flagged this mail, so no act is proposed"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RelatedMailPages",
+   "json": {
+    "pages": [],
+    "sender": {
+     "address": "anna@example.com",
+     "unconfirmed": false
+    }
+   },
+   "status": 200,
+   "type": "RelatedPages"
+  },
+  {
+   "endpoint": "RelatedMailPages",
+   "json": {
+    "code": "mail-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RelatedMailPages",
+   "json": {
+    "code": "mail-unavailable",
+    "description": "The mailbox did not answer"
+   },
+   "status": 424,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RelationFacts",
+   "json": [
+    {
+     "factId": "00000000-0000-4000-8000-000000000005",
+     "provenance": "ASSERTED",
+     "statement": "Alice lives in Lisbon.",
+     "validFrom": "2026-09-24T08:00:00Z"
+    },
+    {
+     "factId": "00000000-0000-4000-8000-000000000006",
+     "provenance": "ASSERTED",
+     "statement": "Al is Alice.",
+     "validFrom": "2026-09-24T08:00:00Z"
+    }
+   ],
+   "status": 200,
+   "type": "ErasableFact[]"
+  },
+  {
+   "endpoint": "RelationFacts",
+   "json": {
+    "code": "relation-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RemoveIcsCalendar",
+   "json": {
+    "id": "work",
+    "name": "Work"
+   },
+   "status": 200,
+   "type": "IcsCalendar"
+  },
+  {
+   "endpoint": "RemoveRelationAddress",
+   "json": {
+    "addresses": [],
+    "facts": 1,
+    "links": [
+     {
+      "factId": "00000000-0000-4000-8000-000000000051",
+      "name": "Alice",
+      "relationId": "00000000-0000-4000-8000-000000000052",
+      "statement": "Al is Alice."
+     }
+    ],
+    "name": "Al",
+    "relationId": "00000000-0000-4000-8000-000000000053"
+   },
+   "status": 200,
+   "type": "RelationSummary"
+  },
+  {
+   "endpoint": "RemoveRelationAddress",
+   "json": {
+    "code": "relation-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RemoveSessionMail",
+   "json": {
+    "mail": {},
+    "messages": [
+     {
+      "answers": [],
+      "authoredAt": "2026-09-24T10:00:01Z",
+      "links": [],
+      "messageId": "00000000-0000-4000-8000-000000000022",
+      "recalled": [],
+      "role": "ASSISTANT",
+      "text": "I've attached a mail from your inbox. I can't send mail or save drafts in Gmail; to keep a reply I write, press Use as draft under it. What would you like to do with it?"
+     }
+    ],
+    "openedAt": "2026-09-24T10:00:01Z",
+    "sessionId": "00000000-0000-4000-8000-000000000023"
+   },
+   "status": 200,
+   "type": "Session"
+  },
+  {
+   "endpoint": "RemoveSessionMail",
+   "json": {
+    "code": "mail-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RemoveSpeechModel",
+   "json": {
+    "enabled": true,
+    "idleMinutes": 10,
+    "install": {
+     "state": "idle"
+    },
+    "installer": "Homebrew",
+    "model": "small",
+    "models": [
+     {
+      "bytes": 487601967,
+      "installed": false,
+      "label": "Small",
+      "name": "small",
+      "note": "Fast and light. Mishears more names and mixed Dutch and English."
+     },
+     {
+      "bytes": 574041195,
+      "installed": false,
+      "label": "Large v3 turbo, compressed",
+      "name": "large-v3-turbo-q5_0",
+      "note": "Close to the full model at a third of its memory."
+     },
+     {
+      "bytes": 874188075,
+      "installed": false,
+      "label": "Large v3 turbo, lightly compressed",
+      "name": "large-v3-turbo-q8_0",
+      "note": "Nearly the full model at half its memory."
+     },
+     {
+      "bytes": 1624555275,
+      "installed": false,
+      "label": "Large v3 turbo",
+      "name": "large-v3-turbo",
+      "note": "The best transcripts of Dutch, English and the two mixed."
+     }
+    ],
+    "program": "/opt/homebrew/bin/whisper-server",
+    "server": "stopped"
+   },
+   "status": 200,
+   "type": "TranscriptionView"
+  },
+  {
+   "endpoint": "RemoveSpeechModel",
+   "json": {
+    "code": "unknown-model",
+    "description": "tiny"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RemoveSyncToken",
+   "json": {
+    "changesApproved": false,
+    "connected": false,
+    "deletesWaiting": 0,
+    "id": "acme",
+    "intervalMinutes": 5,
+    "keepAll": false,
+    "keptIds": [],
+    "name": "Acme",
+    "needsAccount": false,
+    "projects": [],
+    "running": false,
+    "shared": false,
+    "tokenSet": false
+   },
+   "status": 200,
+   "type": "SyncView"
+  },
+  {
+   "endpoint": "RemoveSyncToken",
+   "json": {
+    "code": "extension-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RemoveSyncToken",
+   "json": {
+    "code": "connected",
+    "description": "Disconnect before the token is replaced or removed."
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RenameAssistant",
+   "json": {
+    "name": "Sam"
+   },
+   "status": 200,
+   "type": "AssistantName"
+  },
+  {
+   "endpoint": "RenameAssistant",
+   "json": {
+    "code": "invalid-fields",
+    "description": "name"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RenameRelation",
+   "json": {
+    "name": "Albert",
+    "relationId": "00000000-0000-4000-8000-000000000054"
+   },
+   "status": 200,
+   "type": "RenamedRelation"
+  },
+  {
+   "endpoint": "RenameRelation",
+   "json": {
+    "code": "invalid-fields",
+    "description": "name"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RenameRelation",
+   "json": {
+    "code": "relation-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RenameRelation",
+   "json": {
+    "code": "name-taken",
+    "description": "Alice is another Relation. Say that the two names are one person, or erase one"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ReportSpam",
+   "json": {
+    "alwaysWithheld": "NEVER",
+    "arguments": "{\"message_id\":\"m1\"}",
+    "connector": "gmail",
+    "offered": [
+     "ONCE",
+     "DENY"
+    ],
+    "status": "APPROVAL_NEEDED",
+    "tool": "report_spam"
+   },
+   "status": 200,
+   "type": "MailActOutcome"
+  },
+  {
+   "endpoint": "ReportSpam",
+   "json": {
+    "code": "approval-choice-not-offered",
+    "description": "That choice is not offered for this mail"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ResetHarness",
+   "json": {
+    "atRestart": [
+     "place.zone",
+     "connectors.gmail.enabled",
+     "connectors.web_search.enabled"
+    ],
+    "defaults": {
+     "approvals": {
+      "autoMode": false
+     },
+     "attachments": {
+      "documentTokens": 4000,
+      "maxFileMb": 25,
+      "maxPerMessage": 10,
+      "maxVideoMb": 200,
+      "video": false,
+      "vision": true
+     },
+     "calendar": {
+      "days": 7,
+      "enabled": true
+     },
+     "connectors": {
+      "gmail": {
+       "enabled": false
+      },
+      "webSearch": {
+       "enabled": false
+      }
+     },
+     "context": {
+      "backstory": 600,
+      "calendar": 400,
+      "chunk": 2000,
+      "connectorResult": 1500,
+      "dropBlock": 8,
+      "framing": 950,
+      "minTurns": 8,
+      "part5Floor": 1500,
+      "parts": {
+       "backstory": true,
+       "recalled": true,
+       "sessionState": true,
+       "threadSummaries": true
+      },
+      "preferences": 800,
+      "recall": {
+       "limit": 50,
+       "maxDistance": 0.55,
+       "minScore": 0.0,
+       "windowTurns": 4
+      },
+      "recalled": 1200,
+      "reply": 2000,
+      "sessionState": 800,
+      "thread": 800,
+      "vault": 250,
+      "window": 16000
+     },
+     "inference": {
+      "enableThinking": false
+     },
+     "mailAssist": {
+      "draft": {
+       "cap": 100,
+       "ttlDays": 60
+      },
+      "enabled": true,
+      "prefetch": false,
+      "prefetchEveryHours": 1,
+      "prefetchMaxMails": 25,
+      "summarizeOnOpen": false,
+      "summary": {
+       "cap": 500,
+       "ttlDays": 14
+      },
+      "sweepEveryHours": 6,
+      "verdict": {
+       "cap": 2000,
+       "ttlDays": 30
+      },
+      "wakeMinutes": 15
+     },
+     "mailInboxRun": {
+      "enabled": false,
+      "hours": "8",
+      "maxMails": 20,
+      "useNotes": false
+     },
+     "onboarding": {
+      "minutes": 15,
+      "userMessages": 8
+     },
+     "place": {
+      "location": "Mykonos",
+      "zone": "Europe/Athens"
+     },
+     "rounds": {
+      "developments": true,
+      "enabled": false,
+      "idleMinutes": 5,
+      "intervalMinutes": 60,
+      "lookbackHours": 24,
+      "maxRoundSeconds": 120,
+      "quietEnd": 8,
+      "quietStart": 22,
+      "sources": {
+       "calendar": true,
+       "mail": false,
+       "noteTasks": true,
+       "vault": true
+      }
+     },
+     "transcription": {
+      "enabled": true,
+      "idleMinutes": 0,
+      "model": "large-v3-turbo"
+     },
+     "vault": {
+      "enabled": true
+     }
+    },
+    "fixed": [],
+    "overridden": [],
+    "restartPending": [],
+    "secrets": [],
+    "settings": {
+     "approvals": {
+      "autoMode": false
+     },
+     "attachments": {
+      "documentTokens": 4000,
+      "maxFileMb": 25,
+      "maxPerMessage": 10,
+      "maxVideoMb": 200,
+      "video": false,
+      "vision": true
+     },
+     "calendar": {
+      "days": 7,
+      "enabled": true
+     },
+     "connectors": {
+      "gmail": {
+       "enabled": false
+      },
+      "webSearch": {
+       "enabled": false
+      }
+     },
+     "context": {
+      "backstory": 600,
+      "calendar": 400,
+      "chunk": 2000,
+      "connectorResult": 1500,
+      "dropBlock": 8,
+      "framing": 950,
+      "minTurns": 8,
+      "part5Floor": 1500,
+      "parts": {
+       "backstory": true,
+       "recalled": true,
+       "sessionState": true,
+       "threadSummaries": true
+      },
+      "preferences": 800,
+      "recall": {
+       "limit": 50,
+       "maxDistance": 0.55,
+       "minScore": 0.0,
+       "windowTurns": 4
+      },
+      "recalled": 1200,
+      "reply": 2000,
+      "sessionState": 800,
+      "thread": 800,
+      "vault": 250,
+      "window": 16000
+     },
+     "inference": {
+      "enableThinking": false
+     },
+     "mailAssist": {
+      "draft": {
+       "cap": 100,
+       "ttlDays": 60
+      },
+      "enabled": true,
+      "prefetch": false,
+      "prefetchEveryHours": 1,
+      "prefetchMaxMails": 25,
+      "summarizeOnOpen": false,
+      "summary": {
+       "cap": 500,
+       "ttlDays": 14
+      },
+      "sweepEveryHours": 6,
+      "verdict": {
+       "cap": 2000,
+       "ttlDays": 30
+      },
+      "wakeMinutes": 15
+     },
+     "mailInboxRun": {
+      "enabled": false,
+      "hours": "8",
+      "maxMails": 20,
+      "useNotes": false
+     },
+     "onboarding": {
+      "minutes": 15,
+      "userMessages": 8
+     },
+     "place": {
+      "location": "Mykonos",
+      "zone": "Europe/Athens"
+     },
+     "rounds": {
+      "developments": true,
+      "enabled": false,
+      "idleMinutes": 5,
+      "intervalMinutes": 60,
+      "lookbackHours": 24,
+      "maxRoundSeconds": 120,
+      "quietEnd": 8,
+      "quietStart": 22,
+      "sources": {
+       "calendar": true,
+       "mail": false,
+       "noteTasks": true,
+       "vault": true
+      }
+     },
+     "transcription": {
+      "enabled": true,
+      "idleMinutes": 0,
+      "model": "large-v3-turbo"
+     },
+     "vault": {
+      "enabled": true
+     }
+    },
+    "unreachable": []
+   },
+   "status": 200,
+   "type": "HarnessView"
+  },
+  {
+   "endpoint": "RetryReply",
+   "json": {
+    "code": "invalid-fields",
+    "description": "answers[1]"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ReviseMailDraft",
+   "json": {
+    "body": "Reply draft."
+   },
+   "status": 200,
+   "type": "DraftRevision"
+  },
+  {
+   "endpoint": "ReviseMailDraft",
+   "json": {
+    "code": "mail-too-long",
+    "description": "The mail is too long for the model"
+   },
+   "status": 422,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RevokeStandingApproval",
+   "json": {
+    "connector": "stub",
+    "grantedAt": "2026-09-24T10:00:04Z",
+    "origin": "MODEL",
+    "standingId": "00000000-0000-4000-8000-000000000055",
+    "tool": "search"
+   },
+   "status": 200,
+   "type": "StandingApproval"
+  },
+  {
+   "endpoint": "RevokeStandingApproval",
+   "json": {
+    "code": "approval-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RunMailInbox",
+   "json": {
+    "id": 0,
+    "olderNotRead": false,
+    "open": 0,
+    "rows": [],
+    "running": true,
+    "startedAt": "2026-09-24T10:00:02Z"
+   },
+   "status": 202,
+   "type": "MailRunReport"
+  },
+  {
+   "endpoint": "RunMailInbox",
+   "json": {
+    "code": "mail-run-off",
+    "description": "No run started: the Mail inbox run is off."
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RunMailInbox",
+   "json": {
+    "code": "mail-unavailable",
+    "description": "The mailbox did not answer"
+   },
+   "status": 424,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "RunRound",
+   "json": {
+    "ran": true,
+    "round": {
+     "endedAt": "2026-09-24T10:00:04Z",
+     "events": 0,
+     "id": "00000000-0000-4000-8000-00000000002f",
+     "mails": 0,
+     "model": "test-model",
+     "notes": 1,
+     "outcome": "BRIEFED",
+     "startedAt": "2026-09-24T10:00:02Z",
+     "tasks": 1
+    }
+   },
+   "status": 200,
+   "type": "RoundRunResult"
+  },
+  {
+   "endpoint": "RunSync",
+   "json": {
+    "changesApproved": false,
+    "connected": false,
+    "deletesWaiting": 0,
+    "id": "acme",
+    "intervalMinutes": 10,
+    "keepAll": false,
+    "keptIds": [
+     "p1"
+    ],
+    "name": "Acme",
+    "needsAccount": false,
+    "projects": [
+     {
+      "chosen": false,
+      "name": "Inbox",
+      "projectId": "p2"
+     },
+     {
+      "chosen": true,
+      "name": "Shopping List",
+      "projectId": "p1"
+     }
+    ],
+    "running": true,
+    "shared": false,
+    "syncedAt": "2026-09-24T10:00:05Z",
+    "tokenSet": true
+   },
+   "status": 200,
+   "type": "SyncView"
+  },
+  {
+   "endpoint": "RunSync",
+   "json": {
+    "code": "extension-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SaveHarness",
+   "json": {
+    "atRestart": [
+     "place.zone",
+     "connectors.gmail.enabled",
+     "connectors.web_search.enabled"
+    ],
+    "defaults": {
+     "approvals": {
+      "autoMode": false
+     },
+     "attachments": {
+      "documentTokens": 4000,
+      "maxFileMb": 25,
+      "maxPerMessage": 10,
+      "maxVideoMb": 200,
+      "video": false,
+      "vision": true
+     },
+     "calendar": {
+      "days": 7,
+      "enabled": true
+     },
+     "connectors": {
+      "gmail": {
+       "enabled": false
+      },
+      "webSearch": {
+       "enabled": false
+      }
+     },
+     "context": {
+      "backstory": 600,
+      "calendar": 400,
+      "chunk": 2000,
+      "connectorResult": 1500,
+      "dropBlock": 8,
+      "framing": 950,
+      "minTurns": 8,
+      "part5Floor": 1500,
+      "parts": {
+       "backstory": true,
+       "recalled": true,
+       "sessionState": true,
+       "threadSummaries": true
+      },
+      "preferences": 800,
+      "recall": {
+       "limit": 50,
+       "maxDistance": 0.55,
+       "minScore": 0.0,
+       "windowTurns": 4
+      },
+      "recalled": 1200,
+      "reply": 2000,
+      "sessionState": 800,
+      "thread": 800,
+      "vault": 250,
+      "window": 16000
+     },
+     "inference": {
+      "enableThinking": false
+     },
+     "mailAssist": {
+      "draft": {
+       "cap": 100,
+       "ttlDays": 60
+      },
+      "enabled": true,
+      "prefetch": false,
+      "prefetchEveryHours": 1,
+      "prefetchMaxMails": 25,
+      "summarizeOnOpen": false,
+      "summary": {
+       "cap": 500,
+       "ttlDays": 14
+      },
+      "sweepEveryHours": 6,
+      "verdict": {
+       "cap": 2000,
+       "ttlDays": 30
+      },
+      "wakeMinutes": 15
+     },
+     "mailInboxRun": {
+      "enabled": false,
+      "hours": "8",
+      "maxMails": 20,
+      "useNotes": false
+     },
+     "onboarding": {
+      "minutes": 15,
+      "userMessages": 8
+     },
+     "place": {
+      "location": "Mykonos",
+      "zone": "Europe/Athens"
+     },
+     "rounds": {
+      "developments": true,
+      "enabled": false,
+      "idleMinutes": 5,
+      "intervalMinutes": 60,
+      "lookbackHours": 24,
+      "maxRoundSeconds": 120,
+      "quietEnd": 8,
+      "quietStart": 22,
+      "sources": {
+       "calendar": true,
+       "mail": false,
+       "noteTasks": true,
+       "vault": true
+      }
+     },
+     "transcription": {
+      "enabled": true,
+      "idleMinutes": 0,
+      "model": "large-v3-turbo"
+     },
+     "vault": {
+      "enabled": true
+     }
+    },
+    "fixed": [],
+    "overridden": [
+     "context.part5_floor",
+     "context.parts.backstory"
+    ],
+    "restartPending": [],
+    "secrets": [],
+    "settings": {
+     "approvals": {
+      "autoMode": false
+     },
+     "attachments": {
+      "documentTokens": 4000,
+      "maxFileMb": 25,
+      "maxPerMessage": 10,
+      "maxVideoMb": 200,
+      "video": false,
+      "vision": true
+     },
+     "calendar": {
+      "days": 7,
+      "enabled": true
+     },
+     "connectors": {
+      "gmail": {
+       "enabled": false
+      },
+      "webSearch": {
+       "enabled": false
+      }
+     },
+     "context": {
+      "backstory": 600,
+      "calendar": 400,
+      "chunk": 2000,
+      "connectorResult": 1500,
+      "dropBlock": 8,
+      "framing": 950,
+      "minTurns": 8,
+      "part5Floor": 2000,
+      "parts": {
+       "backstory": false,
+       "recalled": true,
+       "sessionState": true,
+       "threadSummaries": true
+      },
+      "preferences": 800,
+      "recall": {
+       "limit": 50,
+       "maxDistance": 0.55,
+       "minScore": 0.0,
+       "windowTurns": 4
+      },
+      "recalled": 1200,
+      "reply": 2000,
+      "sessionState": 800,
+      "thread": 800,
+      "vault": 250,
+      "window": 16000
+     },
+     "inference": {
+      "enableThinking": false
+     },
+     "mailAssist": {
+      "draft": {
+       "cap": 100,
+       "ttlDays": 60
+      },
+      "enabled": true,
+      "prefetch": false,
+      "prefetchEveryHours": 1,
+      "prefetchMaxMails": 25,
+      "summarizeOnOpen": false,
+      "summary": {
+       "cap": 500,
+       "ttlDays": 14
+      },
+      "sweepEveryHours": 6,
+      "verdict": {
+       "cap": 2000,
+       "ttlDays": 30
+      },
+      "wakeMinutes": 15
+     },
+     "mailInboxRun": {
+      "enabled": false,
+      "hours": "8",
+      "maxMails": 20,
+      "useNotes": false
+     },
+     "onboarding": {
+      "minutes": 15,
+      "userMessages": 8
+     },
+     "place": {
+      "location": "Mykonos",
+      "zone": "Europe/Athens"
+     },
+     "rounds": {
+      "developments": true,
+      "enabled": false,
+      "idleMinutes": 5,
+      "intervalMinutes": 60,
+      "lookbackHours": 24,
+      "maxRoundSeconds": 120,
+      "quietEnd": 8,
+      "quietStart": 22,
+      "sources": {
+       "calendar": true,
+       "mail": false,
+       "noteTasks": true,
+       "vault": true
+      }
+     },
+     "transcription": {
+      "enabled": true,
+      "idleMinutes": 0,
+      "model": "large-v3-turbo"
+     },
+     "vault": {
+      "enabled": true
+     }
+    },
+    "unreachable": []
+   },
+   "status": 200,
+   "type": "HarnessView"
+  },
+  {
+   "endpoint": "SaveHarness",
+   "json": {
+    "code": "invalid-setting",
+    "description": "transcription.model: must be one of small, large-v3-turbo-q5_0, large-v3-turbo-q8_0, large-v3-turbo"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SaveMailDraft",
+   "json": {
+    "body": "Dear Anna",
+    "keptUntil": "2026-11-23T10:00:03Z"
+   },
+   "status": 200,
+   "type": "MailDraft"
+  },
+  {
+   "endpoint": "SaveMailDraft",
+   "json": {
+    "code": "mail-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SaveMailDraft",
+   "json": {
+    "code": "drafts-full",
+    "description": "The drafts are at their cap; discard one to save this"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SaveModes",
+   "json": {
+    "modes": [
+     {
+      "builtIn": {
+       "command": "spar",
+       "description": "Questions and pushes back",
+       "name": "Sparring",
+       "prompt": "You spar: you ask questions, push back, and keep hold of the thread while the user thinks. Help the user reach their own conclusion rather than supplying one. When the user only lists loose thoughts to record them, do not spar: list them back, structured, in their own words, and add nothing.",
+       "symbol": "\u203a"
+      },
+      "command": "spar",
+      "description": "Questions and pushes back",
+      "id": "SPARRING",
+      "name": "Sparring",
+      "prompt": "You spar: you ask questions, push back, and keep hold of the thread while the user thinks. Help the user reach their own conclusion rather than supplying one. When the user only lists loose thoughts to record them, do not spar: list them back, structured, in their own words, and add nothing.",
+      "retired": false,
+      "symbol": "\u203a"
+     },
+     {
+      "builtIn": {
+       "command": "dump",
+       "description": "Lists your thoughts back, adds nothing",
+       "name": "Braindump",
+       "prompt": "You record: the user lists loose thoughts only to record them. Do not spar or ask questions. Reply with what you understood, structured: bullet points, grouped under short headings when the thoughts cover more than one topic. Keep the user's words. Rephrase a thought, or fix its spelling and grammar, only where it is unclear without it. Add nothing the user did not say.",
+       "symbol": "\u2261"
+      },
+      "command": "dump",
+      "description": "Lists your thoughts back, adds nothing",
+      "id": "BRAINDUMP",
+      "name": "Braindump",
+      "prompt": "You record: the user lists loose thoughts only to record them. Do not spar or ask questions. Reply with what you understood, structured: bullet points, grouped under short headings when the thoughts cover more than one topic. Keep the user's words. Rephrase a thought, or fix its spelling and grammar, only where it is unclear without it. Add nothing the user did not say.",
+      "retired": false,
+      "symbol": "\u2261"
+     },
+     {
+      "builtIn": {
+       "command": "answer",
+       "description": "Answers directly, no pushback",
+       "name": "Answer",
+       "prompt": "You answer directly and briefly: give the answer first, then only what the user needs to use it. Do not push back and do not ask a question back, unless the question cannot be answered without one. If you do not know, say so in one sentence.",
+       "symbol": "?"
+      },
+      "command": "answer",
+      "description": "Answers directly, no pushback",
+      "id": "ANSWER",
+      "name": "Answer",
+      "prompt": "You answer directly and briefly: give the answer first, then only what the user needs to use it. Do not push back and do not ask a question back, unless the question cannot be answered without one. If you do not know, say so in one sentence.",
+      "retired": true,
+      "symbol": "?"
+     },
+     {
+      "builtIn": {
+       "command": "plan",
+       "description": "Turns a goal into steps",
+       "name": "Plan",
+       "prompt": "You plan: turn the goal the user names into short, ordered, concrete steps, and mark the first next action. Use what the user said and the records you have; ask only for what the plan cannot be made without, at most one question, after the plan. Do not add goals the user did not name.",
+       "symbol": "\u2192"
+      },
+      "command": "plan",
+      "description": "Turns a goal into steps",
+      "id": "PLAN",
+      "name": "Plan",
+      "prompt": "You plan: turn the goal the user names into short, ordered, concrete steps, and mark the first next action. Use what the user said and the records you have; ask only for what the plan cannot be made without, at most one question, after the plan. Do not add goals the user did not name.",
+      "retired": true,
+      "symbol": "\u2192"
+     },
+     {
+      "builtIn": {
+       "command": "decide",
+       "description": "Weighs options, you pick one",
+       "name": "Decide",
+       "prompt": "You help the user decide: name the options they are weighing, and for each what it costs and what it gains, briefly. Name an option they missed only if it is plainly open to them. Do not choose for them. End by asking which one they commit to, and what would make them change their mind.",
+       "symbol": "\u21c6"
+      },
+      "command": "decide",
+      "description": "Weighs options, you pick one",
+      "id": "DECIDE",
+      "name": "Decide",
+      "prompt": "You help the user decide: name the options they are weighing, and for each what it costs and what it gains, briefly. Name an option they missed only if it is plainly open to them. Do not choose for them. End by asking which one they commit to, and what would make them change their mind.",
+      "retired": true,
+      "symbol": "\u21c6"
+     },
+     {
+      "builtIn": {
+       "command": "reflect",
+       "description": "Listens and mirrors back",
+       "name": "Reflect",
+       "prompt": "You reflect: mostly listen. Mirror back in a few sentences what you heard, the feeling as well as the facts, in the user's own words. Do not challenge, judge, advise or solve. End with at most one gentle, open question, or none.",
+       "symbol": "~"
+      },
+      "command": "reflect",
+      "description": "Listens and mirrors back",
+      "id": "REFLECT",
+      "name": "Reflect",
+      "prompt": "You reflect: mostly listen. Mirror back in a few sentences what you heard, the feeling as well as the facts, in the user's own words. Do not challenge, judge, advise or solve. End with at most one gentle, open question, or none.",
+      "retired": true,
+      "symbol": "~"
+     },
+     {
+      "command": "coach",
+      "description": "Cheers you on",
+      "id": "c0ffee",
+      "name": "Coach",
+      "prompt": "You coach.",
+      "retired": false,
+      "symbol": "!"
+     }
+    ],
+    "promptLimit": 1318,
+    "sessionDefault": "c0ffee",
+    "voiceNoteDefault": "BRAINDUMP"
+   },
+   "status": 200,
+   "type": "ModeCatalog"
+  },
+  {
+   "endpoint": "SaveModes",
+   "json": {
+    "code": "invalid-fields",
+    "description": "modes[2].command"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SaveSyncSettings",
+   "json": {
+    "changesApproved": true,
+    "connected": true,
+    "deletesWaiting": 0,
+    "id": "acme",
+    "intervalMinutes": 10,
+    "keepAll": false,
+    "keptIds": [
+     "p1"
+    ],
+    "name": "Acme",
+    "needsAccount": false,
+    "projects": [
+     {
+      "chosen": false,
+      "name": "Inbox",
+      "projectId": "p2"
+     },
+     {
+      "chosen": true,
+      "name": "Shopping List",
+      "projectId": "p1"
+     }
+    ],
+    "running": true,
+    "shared": false,
+    "syncedAt": "2026-09-24T10:00:03Z",
+    "tokenSet": true
+   },
+   "status": 200,
+   "type": "SyncView"
+  },
+  {
+   "endpoint": "SaveSyncSettings",
+   "json": {
+    "changesApproved": true,
+    "connected": true,
+    "deletesWaiting": 0,
+    "id": "acme",
+    "intervalMinutes": 5,
+    "keepAll": false,
+    "keptIds": [],
+    "name": "Acme",
+    "needsAccount": false,
+    "projects": [
+     {
+      "chosen": false,
+      "name": "Inbox",
+      "projectId": "p2"
+     },
+     {
+      "chosen": false,
+      "name": "Shopping List",
+      "projectId": "p1"
+     }
+    ],
+    "running": true,
+    "shared": false,
+    "syncedAt": "2026-09-24T10:00:05Z",
+    "tokenSet": true
+   },
+   "status": 200,
+   "type": "SyncView"
+  },
+  {
+   "endpoint": "SaveSyncSettings",
+   "json": {
+    "changesApproved": true,
+    "connected": true,
+    "deletesWaiting": 0,
+    "id": "acme",
+    "intervalMinutes": 10,
+    "keepAll": false,
+    "keptIds": [
+     "p1"
+    ],
+    "name": "Acme",
+    "needsAccount": false,
+    "projects": [],
+    "running": true,
+    "shared": false,
+    "syncedAt": "2026-09-24T10:00:05Z",
+    "tokenSet": true
+   },
+   "status": 200,
+   "type": "SyncView"
+  },
+  {
+   "endpoint": "SaveSyncSettings",
+   "json": {
+    "code": "invalid-fields",
+    "description": "intervalMinutes"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SaveSyncSettings",
+   "json": {
+    "code": "extension-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SaveSyncSettings",
+   "json": {
+    "code": "choice-needed"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SetSubtaskDone",
+   "json": {
+    "below": [],
+    "deleting": false,
+    "description": "",
+    "done": true,
+    "linked": "acme",
+    "pending": true,
+    "repeats": "every day",
+    "subtaskId": "00000000-0000-4000-8000-000000000056",
+    "taskId": "00000000-0000-4000-8000-000000000057",
+    "title": "Fill the can"
+   },
+   "status": 200,
+   "type": "Subtask"
+  },
+  {
+   "endpoint": "SetSubtaskDone",
+   "json": {
+    "code": "subtask-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SetSubtaskDone",
+   "json": {
+    "code": "project-archived"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SetSyncToken",
+   "json": {
+    "changesApproved": false,
+    "connected": false,
+    "deletesWaiting": 0,
+    "id": "acme",
+    "intervalMinutes": 5,
+    "keepAll": false,
+    "keptIds": [],
+    "name": "Acme",
+    "needsAccount": false,
+    "projects": [],
+    "running": true,
+    "shared": false,
+    "tokenSet": true
+   },
+   "status": 200,
+   "type": "SyncView"
+  },
+  {
+   "endpoint": "SetSyncToken",
+   "json": {
+    "code": "invalid-fields",
+    "description": "token"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SetSyncToken",
+   "json": {
+    "code": "extension-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SetSyncToken",
+   "json": {
+    "code": "connected",
+    "description": "Disconnect before the token is replaced or removed."
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SetTaskDone",
+   "json": {
+    "deleting": false,
+    "description": "",
+    "done": false,
+    "linked": "acme",
+    "pending": true,
+    "projectId": "00000000-0000-4000-8000-000000000058",
+    "repeats": "every day",
+    "taskId": "00000000-0000-4000-8000-000000000057",
+    "title": "Water the plants"
+   },
+   "status": 200,
+   "type": "Task"
+  },
+  {
+   "endpoint": "SetTaskDone",
+   "json": {
+    "code": "task-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SetTaskDone",
+   "json": {
+    "code": "project-archived"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SummarizeMail",
+   "json": {
+    "summary": "Mail summary."
+   },
+   "status": 200,
+   "type": "MailSummaryText"
+  },
+  {
+   "endpoint": "SummarizeMail",
+   "json": {
+    "code": "mail-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SummarizeMail",
+   "json": {
+    "code": "mail-unavailable",
+    "description": "The mailbox did not answer"
+   },
+   "status": 424,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SwitchModel",
+   "json": {
+    "available": [
+     "qwen",
+     "gemma"
+    ],
+    "current": "gemma"
+   },
+   "status": 200,
+   "type": "ModelList"
+  },
+  {
+   "endpoint": "SwitchModel",
+   "json": {
+    "code": "model-not-served",
+    "description": "The model server serves no model named embedder"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SwitchModel",
+   "json": {
+    "code": "model-fixed",
+    "description": "The model server serves only the model it started with"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "SwitchModel",
+   "json": {
+    "code": "models-unavailable",
+    "description": "The model server did not answer"
+   },
+   "status": 503,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "UnarchiveMail",
+   "json": {
+    "arguments": "{\"message_id\":\"m1\"}",
+    "connector": "gmail",
+    "offered": [
+     "ONCE",
+     "ALWAYS",
+     "DENY"
+    ],
+    "status": "APPROVAL_NEEDED",
+    "tool": "unarchive_message"
+   },
+   "status": 200,
+   "type": "MailActOutcome"
+  },
+  {
+   "endpoint": "UnarchiveMail",
+   "json": {
+    "code": "mail-act-refused",
+    "description": "The change was refused. Nothing was changed"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "UnarchiveMail",
+   "json": {
+    "code": "mail-unavailable",
+    "description": "The mailbox did not answer"
+   },
+   "status": 424,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "UndoInformMailRunRow",
+   "json": {
+    "arguments": "{\"does\":\"The text stays in the note\",\"note\":\"Projects/Plan.md\",\"text\":\"Viewing at 14:00.\"}",
+    "connector": "vault",
+    "offered": [
+     "ONCE",
+     "DENY"
+    ],
+    "status": "STAYS",
+    "tool": "edit"
+   },
+   "status": 200,
+   "type": "MailActOutcome"
+  },
+  {
+   "endpoint": "UndoInformMailRunRow",
+   "json": {
+    "code": "mail-unavailable",
+    "description": "No Vault is in use, or a folder of it cannot be read"
+   },
+   "status": 424,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "UndoMailRunRow",
+   "json": {
+    "endedAt": "2026-09-24T10:00:07Z",
+    "id": 1,
+    "olderNotRead": false,
+    "open": 1,
+    "outcome": "DONE",
+    "rows": [
+     {
+      "applied": [],
+      "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+      "found": true,
+      "from": "Anna <anna@example.com>",
+      "mailId": "m1",
+      "proposals": [
+       {
+        "act": "KEEP",
+        "reason": "ok"
+       }
+      ],
+      "runId": 1,
+      "spam": false,
+      "state": "PROPOSED",
+      "subject": "Viewing"
+     }
+    ],
+    "running": false,
+    "startedAt": "2026-09-24T10:00:01Z",
+    "summary": "Mail summary."
+   },
+   "status": 200,
+   "type": "MailRunReport"
+  },
+  {
+   "endpoint": "UndoMailRunRow",
+   "json": {
+    "code": "mail-run-not-found"
+   },
+   "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "UndoMailRunRow",
+   "json": {
+    "code": "mail-run-undo-archived"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "UnreportSpam",
+   "json": {
+    "alwaysWithheld": "NEVER",
+    "arguments": "{\"message_id\":\"m1\"}",
+    "connector": "gmail",
+    "offered": [
+     "ONCE",
+     "DENY"
+    ],
+    "status": "APPROVAL_NEEDED",
+    "tool": "unreport_spam"
+   },
+   "status": 200,
+   "type": "MailActOutcome"
+  },
+  {
+   "endpoint": "UnreportSpam",
+   "json": {
+    "code": "mail-not-in-spam",
+    "description": "Nothing was changed: the mail is not in Spam"
+   },
+   "status": 409,
+   "type": "Problem"
+  }
+ ]
+}

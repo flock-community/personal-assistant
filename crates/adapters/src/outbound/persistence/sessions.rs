@@ -13,6 +13,8 @@ use pa_domain::model::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::SqliteStore;
+use super::approvals::{links_from_json, links_to_json};
+use super::attachments::attachments_of;
 use super::codec::{Id, decode_instant, encode_instant, join_ids, message_id, split_ids, thread_id};
 
 const SESSION_COLUMNS: &str = "id, opened_at, client_group_ref, thread_id, closed_at, title";
@@ -26,6 +28,7 @@ fn to_session(row: &Row<'_>) -> rusqlite::Result<Session> {
         thread_id: row.get::<_, Option<Id>>(3)?.map(thread_id),
         closed_at: row.get::<_, Option<i64>>(4)?.map(decode_instant),
         title: row.get(5)?,
+        interrupted: Vec::new(),
     })
 }
 
@@ -38,7 +41,7 @@ fn to_message(row: &Row<'_>) -> rusqlite::Result<Message> {
         "USER" => {
             // Any Mode the catalog ever held, retired or not (ADR 0043).
             let mode = ModeId(row.get(6)?);
-            Ok(Message::User(UserMessage { id, authored_at, text, mode }))
+            Ok(Message::User(UserMessage { id, authored_at, text, mode, attachments: Vec::new() }))
         }
         "ASSISTANT" => Ok(Message::Assistant(AssistantMessage {
             id,
@@ -66,6 +69,15 @@ fn find_session(c: &Connection, id: &SessionId) -> rusqlite::Result<Option<Sessi
     session.messages = c
         .prepare("SELECT id, role, authored_at, text, answers, recalled, mode FROM messages WHERE session_id = ?1 ORDER BY rowid")?
         .query_map([&id.0], to_message)?
+        .collect::<rusqlite::Result<_>>()?;
+    for message in &mut session.messages {
+        if let Message::User(user) = message {
+            user.attachments = attachments_of(c, user.id)?;
+        }
+    }
+    session.interrupted = c
+        .prepare("SELECT id FROM messages WHERE session_id = ?1 AND interrupted = 1 ORDER BY rowid")?
+        .query_map([&id.0], |r| r.get(0).map(message_id))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(Some(session))
 }
@@ -110,6 +122,34 @@ fn append(c: &Connection, id: &SessionId, messages: &[Message]) -> rusqlite::Res
     Ok(appended)
 }
 
+fn insert_exchanges(
+    c: &Connection,
+    id: &SessionId,
+    reply: &AssistantMessage,
+    exchanges: &[ToolExchange],
+) -> rusqlite::Result<()> {
+    for (position, exchange) in exchanges.iter().enumerate() {
+        c.execute(
+            "INSERT INTO connector_exchanges (id, session_id, reply_id, position, call_id, model_tool, arguments, result, connector_content, authored_at, links)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                Id(uuid::Uuid::new_v4()),
+                id.0,
+                Id(reply.id.0),
+                position as i64,
+                exchange.call.id,
+                exchange.call.name,
+                exchange.call.arguments,
+                exchange.result,
+                exchange.connector_content,
+                encode_instant(reply.authored_at),
+                links_to_json(&exchange.links),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
 impl SessionRepository for SqliteStore {
     fn find(&self, id: &SessionId) -> Result<Option<Session>, StoreError> {
         self.with(|c| find_session(c, id))
@@ -118,20 +158,23 @@ impl SessionRepository for SqliteStore {
     fn listed(&self) -> Result<Vec<ListedSession>, StoreError> {
         self.with(|c| {
             c.prepare(&format!(
-                "SELECT {SESSION_COLUMNS} FROM sessions s
-                 WHERE EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'USER')
+                "SELECT {SESSION_COLUMNS}, (SELECT MAX(m.authored_at) FROM messages m WHERE m.session_id = s.id)
+                 FROM sessions s
+                 WHERE s.title IS NOT NULL
+                    OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'USER')
                  ORDER BY s.opened_at DESC"
             ))?
-            .query_map([], to_session)?
-            .map(|session| {
-                session.map(|s| ListedSession {
+            .query_map([], |row| {
+                let s = to_session(row)?;
+                Ok(ListedSession {
                     id: s.id,
                     opened_at: s.opened_at,
                     closed_at: s.closed_at,
                     thread_id: s.thread_id,
                     title: s.title,
+                    last_activity_at: decode_instant(row.get(6)?),
                 })
-            })
+            })?
             .collect()
         })
     }
@@ -214,26 +257,37 @@ impl SessionRepository for SqliteStore {
             if append(c, id, &[Message::Assistant(reply.clone())])?.is_empty() {
                 return Ok(());
             }
-            for (position, exchange) in exchanges.iter().enumerate() {
-                c.execute(
-                    "INSERT INTO connector_exchanges (id, session_id, reply_id, position, call_id, model_tool, arguments, result, connector_content, authored_at)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                    params![
-                        Id(uuid::Uuid::new_v4()),
-                        id.0,
-                        Id(reply.id.0),
-                        position as i64,
-                        exchange.call.id,
-                        exchange.call.name,
-                        exchange.call.arguments,
-                        exchange.result,
-                        exchange.connector_content,
-                        encode_instant(reply.authored_at),
-                    ],
-                )?;
-            }
+            insert_exchanges(c, id, reply, exchanges)?;
             c.execute("INSERT INTO pending_extractions (reply_id) VALUES (?1)", [Id(reply.id.0)])?;
             Ok(())
+        })
+    }
+
+    fn interrupt(&self, id: &SessionId, messages: &[MessageId]) -> Result<(), StoreError> {
+        self.atomic(|c| {
+            for message in messages {
+                c.execute(
+                    "UPDATE messages SET interrupted = 1 WHERE session_id = ?1 AND id = ?2 AND role = 'USER'",
+                    params![id.0, Id(message.0)],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    fn open_with_exchange(
+        &self,
+        session: &Session,
+        opening: &AssistantMessage,
+        exchange: &ToolExchange,
+    ) -> Result<(), StoreError> {
+        self.atomic(|c| {
+            c.execute(
+                "INSERT INTO sessions (id, opened_at) VALUES (?1, ?2)",
+                params![session.id.0, encode_instant(session.opened_at)],
+            )?;
+            append(c, &session.id, &[Message::Assistant(opening.clone())])?;
+            insert_exchanges(c, &session.id, opening, std::slice::from_ref(exchange))
         })
     }
 
@@ -241,7 +295,7 @@ impl SessionRepository for SqliteStore {
         self.with(|c| {
             let rows: Vec<(MessageId, ConnectorExchange)> = c
                 .prepare(
-                    "SELECT reply_id, id, authored_at, call_id, model_tool, arguments, result, connector_content
+                    "SELECT reply_id, id, authored_at, call_id, model_tool, arguments, result, connector_content, links
                      FROM connector_exchanges WHERE session_id = ?1 ORDER BY rowid",
                 )?
                 .query_map([&id.0], |r| {
@@ -254,6 +308,7 @@ impl SessionRepository for SqliteStore {
                                 call: ToolCall { id: r.get(3)?, name: r.get(4)?, arguments: r.get(5)? },
                                 result: r.get(6)?,
                                 connector_content: r.get::<_, i64>(7)? == 1,
+                                links: links_from_json(&r.get::<_, String>(8)?)?,
                             },
                         },
                     ))
@@ -275,12 +330,25 @@ impl SessionRepository for SqliteStore {
     ) -> Result<(), StoreError> {
         self.with(|c| {
             c.execute(
-                "UPDATE connector_exchanges SET result = '', arguments = '{}', connector_content = 0
+                "UPDATE connector_exchanges SET result = '', arguments = '{}', connector_content = 0, links = '[]'
                  WHERE reply_id = ?1 AND model_tool = ?2 AND arguments = ?3",
                 params![Id(reply_id.0), model_tool, arguments],
             )
         })
         .map(drop)
+    }
+
+    fn blank_unused_exchanges(&self, opened_before: DateTime<Utc>) -> Result<usize, StoreError> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE connector_exchanges SET result = '', arguments = '{}', links = '[]',
+                     connector_content = (SELECT s.title IS NOT NULL FROM sessions s WHERE s.id = session_id)
+                 WHERE result <> '' AND session_id IN (
+                     SELECT s.id FROM sessions s WHERE s.opened_at < ?1
+                     AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'USER'))",
+                [encode_instant(opened_before)],
+            )
+        })
     }
 
     fn pending_extractions(&self) -> Result<Vec<PendingExtraction>, StoreError> {

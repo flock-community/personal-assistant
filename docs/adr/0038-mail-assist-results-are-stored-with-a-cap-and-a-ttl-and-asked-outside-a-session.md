@@ -1,6 +1,10 @@
 # Mail-assist results are stored with a cap and a TTL and asked outside a Session
 
 Amends ADR 0034 (the Mail tab).
+Amended by PER-162: `GET /mail/drafts` lists the mails with a saved draft, shown as the Draft replies folder.
+Amended by ADR 0069: Mail assist has a switch on the Features page, `mail_assist.enabled`; off, nothing new is written.
+Amended by ADR 0066: a fourth kind, `triage`, holds the one-act proposal, under the summary's cap and TTL; a verdict
+that flags a mail, or no verdict, takes "always" away from a button act.
 
 ## Context
 
@@ -10,7 +14,7 @@ Amends ADR 0034 (the Mail tab).
 - Mail text is written by someone else. It reaches the model as data inside the `<connector-data>` markers.
 - The database is encrypted (ADR 0030). The model runs on the user's machine, so a mail does not cross the Custody
   Boundary when it goes to the model.
-- The model server can refuse a request when it has no memory (ADR 0028).
+- The model server can refuse a request when it has no memory (ADR 0052).
 
 ## Decision
 
@@ -80,3 +84,30 @@ Deleting the rows of one mail is a plain delete. It is not an Erase.
   mail itself is.
 - A lowered `wake_minutes` applies after the current sleep of the background task.
 - The Audit Export lists every row of `mail_assist`.
+
+## Amendment: the sweeper blanks unused mail Sessions (ADR 0058)
+
+A mail that the user attached with "Discuss in chat" is stored in its Session. Each sweep also blanks that copy in every
+Session the user never wrote in that is older than `mail_assist.summary.ttl_days`. The sweep logs only the count.
+
+## Amendment: a run log, and the origin of each row (PER-152)
+
+Each run of the sweeper and the prefetch adds one row to `mail_assist_run_log`: the task, the start and end time, how it
+ended (`done`, `stopped` for a turn or a switch-off, `refused` for memory, `mailbox_error`, `failed`), and its counts.
+The sweep counts the rows it deleted and the Sessions it blanked, the prefetch the mails it handled and skipped. The log
+holds counts and times only, no mail id, subject or sender. Each write keeps the newest 500 runs, so a prefetch that
+fails at every wake cannot grow the log between two sweeps. `mail_assist_runs` stays the gate: a prefetch that stopped
+is logged and does not move it. Each `mail_assist` row records whether the prefetch or the user asked for it; a row
+stored before this has no origin. The Audit Export lists the runs on the Mail assist page, oldest first, also when there
+are no rows. The run times are Personal Data: they show when the user's mailbox was read. Apart from the trim to 500,
+only Erase Everything deletes rows of the log, and a run that ends while the erase runs can leave its row after it (ADR
+0041).
+
+## Amendment: the Draft replies folder lists the drafts (PER-162)
+
+`GET /mail/drafts` lists the mails with a saved draft, newest `updated_at` first, 25 a page. The page is read from an
+offset. Each mail's From, Subject and Date come from Gmail, one read per mail; the snippet is the draft. A mail that
+Gmail does not return is listed with the subject "Gmail did not return this mail", so its draft can still be
+discarded. Gmail answers a deleted mail with the error it gives for a failed read, so the two are not told apart, and
+one failed read does not fail the page. The web client shows the list as the Draft replies folder of the Mail tab, and
+the message at the draft cap points to it. Without Gmail the list is empty, as a search is. The TUI has no such list.

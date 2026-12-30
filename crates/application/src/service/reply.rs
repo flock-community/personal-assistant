@@ -1,18 +1,21 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
+use chrono::{DateTime, Utc};
+use pa_domain::attachment::{AttachmentKind, Media, PDF, noted, shown};
 use pa_domain::calendar::calendar_block;
 use pa_domain::connector::{ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content};
 use pa_domain::context::{
     Budget, Context, ContextAssembler, MatchingThreads, SessionState, TokenCounter, Turn,
-    contains_connector_content, contains_connector_content_besides, developments_lines, focus_line,
-    system_framing, time_line, todays_focus, with_connector_exchanges,
+    contains_connector_content, developments_lines, focus_line, system_framing, time_line, todays_focus,
+    with_connector_exchanges,
 };
 use pa_domain::extraction::{ChunkPosition, ExtractionInput, ExtractionPlan, extraction_prompt};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, Fact, FactId, Message, MessageId, ModelPart, Provenance, RelationId,
-    Session, SessionId, Subject, Thread, ThreadId, UserMessage, linked_relations,
+    ApprovalId, AssistantMessage, AttachmentId, Fact, FactId, Message, MessageId, ModelPart, Provenance,
+    RelationId, Session, SessionId, Subject, Thread, ThreadId, UserMessage, linked_relations,
 };
 use pa_domain::recall::{fuse, recall_queries};
 use pa_domain::round::RoundBrief;
@@ -20,11 +23,13 @@ use pa_domain::vault::{RECENT_IN_CONTEXT, vault_block};
 use tokio::sync::{mpsc, oneshot};
 
 use super::assistant::RENAME_TOOL;
-use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress, WITHDRAWN_NOTE};
-use super::tasks::LIST_TASKS_TOOL;
+use super::calendar_tools::{CALENDAR_APPROVAL, CalendarTools};
+use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress};
+use super::page_images::{PDFS_KEPT, PageImages, Pages};
+use super::tasks::TASKS_APPROVAL;
+use super::tool_choice::ToolChoice;
 use super::{
-    AssistantService, ConsolidationService, MemoryWatch, ModeService, Ports, TaskService, TaskTaint,
-    VaultService, kind,
+    AssistantService, ConsolidationService, MemoryWatch, ModeService, Ports, TaskService, VaultService, kind,
 };
 use crate::port::outbound::{
     ModelError, ModelTurn, PendingExtraction, ReplyFailure, ReplyStats, StoreError, StreamedReply,
@@ -41,11 +46,32 @@ pub struct ReplyService {
     queues: Mutex<HashMap<SessionId, mpsc::UnboundedSender<Job>>>,
 }
 
-/// After this many Connector calls in one turn the model is offered no tools.
+/// After this many calls in one turn a further call is not run: the model is told [`CALL_LIMIT`] instead. The tools
+/// stay on offer, because without them llama-server does not parse a call the model writes anyway and it reaches the
+/// user as text.
 const MAX_CALLS_PER_TURN: usize = 4;
+/// A model that asks for this many calls past [`MAX_CALLS_PER_TURN`] fails the turn.
+const MAX_CALLS_PAST_LIMIT: usize = 2;
+/// The Task and Event writes one turn runs or asks the user for, besides [`MAX_CALLS_PER_TURN`] (ADR 0070). They stay on the
+/// machine, so one request can make a whole plan.
+const MAX_LOCAL_WRITES_PER_TURN: usize = 20;
+/// What the model is told of a Task or Event write that waits for the user's answer with the others of its turn (ADR 0070).
+const WAITS_WITH_THE_OTHERS: &str = "Not made yet: this change waits for the user's approval, together with the other changes to tasks and events you ask for in this turn. Ask for those now. Once the user has answered, you are told what came of each.";
+/// What the model is told in a later turn of a request that still waits for the user's answer (ADR 0085).
+const STILL_WAITS: &str = "Not made yet: you asked for this earlier, and it still waits for the user's approval. Do not ask for it again. The user answers it on its card.";
+/// Ends a user Message in the history whose reply the user stopped (PER-192), so the model does not answer it as if
+/// nothing happened.
+const INTERRUPTED_NOTE: &str = "[The user stopped your reply to this message before it finished.]";
+const CALL_LIMIT: &str = "That is more calls than one turn allows. Nothing was run. Reply now with what you have, without calling a tool.";
+
+/// A change of the model that stays on this machine: to a Task, a Project or a Local Event.
+fn writes_here(tool: &str) -> bool {
+    TaskService::writes(tool) || CalendarTools::writes(tool)
+}
 
 enum Job {
-    Reply(Vec<UserMessage>),
+    /// The batch, and the Session's count of cancels when it was queued.
+    Reply(Vec<UserMessage>, u64),
     Resume(ApprovalId),
     PendingExtraction(PendingExtraction),
     Barrier(oneshot::Sender<()>),
@@ -58,15 +84,21 @@ struct Core {
     settings: LiveSettings,
     tokens: Arc<dyn TokenCounter>,
     consolidation: ConsolidationService,
+    tool_choice: ToolChoice,
     outbound: Arc<OutboundPort>,
     memory: Arc<MemoryWatch>,
     assistant: Arc<AssistantService>,
     tasks: Arc<TaskService>,
+    calendars: Arc<CalendarTools>,
     vault: Arc<VaultService>,
     modes: Arc<ModeService>,
+    pages: PageImages,
     facts_changed: OnceLock<Hook>,
     /// How many turns run now: replies, resumed turns and left-over Extractions (ADR 0038 lets background work yield).
     turns: tokio::sync::watch::Sender<usize>,
+    /// How often the user stopped a reply in each Session: a running turn stops when it changes, and a batch queued
+    /// before it is not answered.
+    cancels: Mutex<HashMap<SessionId, tokio::sync::watch::Sender<u64>>>,
 }
 
 /// Counts one running turn for as long as it lives, also when the turn fails or panics.
@@ -87,12 +119,13 @@ impl Drop for TurnGuard<'_> {
 
 enum Conversation {
     Replied(StreamedReply, Vec<ToolExchange>),
-    NeedsApproval(Box<PendingApproval>),
+    /// One request, or the group of Task and Event writes the turn asked for (ADR 0070), in the order asked.
+    NeedsApproval(Vec<PendingApproval>),
 }
 
 enum Ending {
     Reply(AssistantMessage, ReplyStats),
-    Approval(Box<PendingApproval>),
+    Approval(Vec<PendingApproval>),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -103,6 +136,8 @@ enum Failure {
     Model(#[from] ModelError),
     #[error("{0}")]
     Invariant(&'static str),
+    #[error("cancelled")]
+    Cancelled,
 }
 
 impl ReplyService {
@@ -116,11 +151,14 @@ impl ReplyService {
         memory: Arc<MemoryWatch>,
         assistant: Arc<AssistantService>,
         tasks: Arc<TaskService>,
+        calendars: Arc<CalendarTools>,
         vault: Arc<VaultService>,
         modes: Arc<ModeService>,
     ) -> Self {
         Self {
             core: Arc::new(Core {
+                pages: PageImages::new(ports.attachments.clone(), ports.documents.clone()),
+                tool_choice: ToolChoice::new(ports.model.clone()),
                 ports,
                 settings,
                 tokens,
@@ -129,10 +167,12 @@ impl ReplyService {
                 memory,
                 assistant,
                 tasks,
+                calendars,
                 vault,
                 modes,
                 facts_changed: OnceLock::new(),
                 turns: tokio::sync::watch::channel(0).0,
+                cancels: Mutex::new(HashMap::new()),
             }),
             queues: Mutex::new(HashMap::new()),
             gate: Arc::new(tokio::sync::RwLock::new(())),
@@ -142,6 +182,11 @@ impl ReplyService {
     /// The number of turns running now, as a value that changes when one starts or ends.
     pub fn turns(&self) -> tokio::sync::watch::Receiver<usize> {
         self.core.turns.subscribe()
+    }
+
+    /// Drops the drawn pages of the user's PDFs. The caller holds the replies, so no turn draws them again meanwhile.
+    pub fn forget_pages(&self) {
+        self.core.pages.forget();
     }
 
     /// Called after each Extraction that ran, so the Notebook follows the Facts.
@@ -157,7 +202,15 @@ impl ReplyService {
 
     /// Queues the Recall, reply and Extraction of the batch and returns at once.
     pub fn reply_to(&self, session_id: &SessionId, batch: Vec<UserMessage>) {
-        self.enqueue(session_id, Job::Reply(batch));
+        self.enqueue(session_id, Job::Reply(batch, *self.core.cancels(session_id).borrow()));
+    }
+
+    /// Stops the turn running in the Session before it stores a reply, and the batches queued behind it. The stream
+    /// says the reply failed, cancelled. Extractions and turns queued after this call run as usual.
+    pub fn cancel(&self, session_id: &SessionId) {
+        if let Some(cancels) = self.core.cancels.lock().expect("cancels lock").get(session_id) {
+            cancels.send_modify(|n| *n += 1);
+        }
     }
 
     /// ADR 0015, Restart: queues the Extraction of each reply that has none, in the order of the replies. Called
@@ -204,7 +257,8 @@ impl ReplyService {
     /// Runs the Recall, reply and Extraction of the batch now, outside the Session's queue.
     pub async fn reply_now(&self, session_id: &SessionId, batch: &[UserMessage]) {
         let _open = self.gate.read().await;
-        self.core.run(session_id, &Job::Reply(batch.to_vec())).await;
+        let cancels = *self.core.cancels(session_id).borrow();
+        self.core.run(session_id, &Job::Reply(batch.to_vec(), cancels)).await;
     }
 
     pub fn todays_focus(&self) -> Result<Option<String>, StoreError> {
@@ -252,6 +306,10 @@ impl Core {
         self.settings.get()
     }
 
+    fn cancels(&self, session_id: &SessionId) -> tokio::sync::watch::Receiver<u64> {
+        self.cancels.lock().expect("cancels lock").entry(session_id.clone()).or_default().subscribe()
+    }
+
     fn budget(&self) -> Budget {
         let mut budget = self.settings().budget;
         // An unconfigured calendar leaves its cap to part 5.
@@ -265,19 +323,16 @@ impl Core {
         budget
     }
 
-    /// The Latest developments a Round wrote (ADR 0040), while they are current, outside Onboarding.
-    fn developments(
-        &self,
-        session: &Session,
-        now: chrono::DateTime<chrono::Utc>,
-    ) -> Result<Option<RoundBrief>, StoreError> {
-        if session.is_onboarding() {
+    /// The Latest developments a Round wrote (ADR 0040), while they are current and switched on, outside Onboarding.
+    /// Switched off, Rounds may still run for the user's task on new Latest developments, which reads the brief itself.
+    fn developments(&self, session: &Session, now: DateTime<Utc>) -> Result<Option<RoundBrief>, StoreError> {
+        if session.is_onboarding() || !self.settings().rounds.developments {
             return Ok(None);
         }
         Ok(self.ports.briefs.latest_brief()?.filter(|brief| brief.is_current(now, &self.settings().place)))
     }
 
-    fn todays_focus(&self, now: chrono::DateTime<chrono::Utc>) -> Result<Option<String>, StoreError> {
+    fn todays_focus(&self, now: DateTime<Utc>) -> Result<Option<String>, StoreError> {
         let zone = self.settings().place.zone;
         let today = now.with_timezone(&zone).date_naive();
         let mut sessions = Vec::new();
@@ -293,7 +348,7 @@ impl Core {
     async fn run(&self, session_id: &SessionId, job: &Job) {
         let _turn = (!matches!(job, Job::Barrier(_))).then(|| TurnGuard::start(&self.turns));
         let result = match job {
-            Job::Reply(batch) => self.reply(session_id, batch).await,
+            Job::Reply(batch, cancels) => self.reply(session_id, batch, *cancels).await,
             Job::Resume(approval) => self.resume(*approval).await,
             Job::PendingExtraction(pending) => self.pending_extraction(pending).await,
             Job::Barrier(_) => Ok(()),
@@ -307,11 +362,135 @@ impl Core {
         ContextAssembler::new(self.budget(), self.tokens.as_ref())
     }
 
-    /// ADR 0020: a new Message instead of an answer withdraws the requests waiting in the Session, and the model is
-    /// told the user went on. Done here, in the Session's order, so a turn still running when the Message arrived
-    /// has stored its request by now.
-    async fn reply(&self, session_id: &SessionId, batch: &[UserMessage]) -> Result<(), Failure> {
-        // A retry the user asked for twice (ADR 0028) finds the Messages answered by the first.
+    /// The Message as the model reads it, with the text of its Documents and the images and videos the model takes
+    /// (ADR 0059).
+    fn shown(&self, message: &UserMessage, pages: &HashMap<AttachmentId, Pages>) -> UserMessage {
+        let mut message = message.clone();
+        for attachment in &mut message.attachments {
+            attachment.page_images = pages.get(&attachment.id).map_or(0, |pages| pages.len());
+        }
+        let attachments = self.settings().attachments;
+        let room = self.budget().part7_limit().max(0) as usize;
+        shown(&message, attachments.support(), attachments.document_tokens, room, self.tokens.as_ref())
+    }
+
+    /// The pages with pictures of the last [`PDFS_KEPT`] PDFs of the Session. The window seldom holds more, and drawing
+    /// them all would hold up the first reply after a restart.
+    async fn pages_of(
+        &self,
+        history: &[Message],
+        batch: &[UserMessage],
+    ) -> Result<HashMap<AttachmentId, Pages>, StoreError> {
+        let messages = history.iter().filter_map(Message::as_user).chain(batch);
+        let pdfs: Vec<AttachmentId> = messages
+            .flat_map(|message| &message.attachments)
+            .filter(|attachment| attachment.media_type == PDF)
+            .map(|attachment| attachment.id)
+            .collect();
+        let mut pages = HashMap::new();
+        for id in &pdfs[pdfs.len().saturating_sub(PDFS_KEPT)..] {
+            pages.insert(*id, self.pages.of(*id).await?);
+        }
+        Ok(pages)
+    }
+
+    /// The history as the model reads it: each user Message shown, and one whose reply the user stopped ends with
+    /// [`INTERRUPTED_NOTE`].
+    fn shown_history(
+        &self,
+        history: &[Message],
+        interrupted: &[MessageId],
+        pages: &HashMap<AttachmentId, Pages>,
+    ) -> Vec<Message> {
+        history
+            .iter()
+            .map(|message| match message {
+                Message::User(user) if interrupted.contains(&user.id) => {
+                    let shown = self.shown(user, pages);
+                    let text = if shown.text.is_empty() {
+                        INTERRUPTED_NOTE.to_owned()
+                    } else {
+                        format!("{}\n\n{INTERRUPTED_NOTE}", shown.text)
+                    };
+                    Message::User(UserMessage { text, ..shown })
+                }
+                Message::User(user) => Message::User(self.shown(user, pages)),
+                other => other.clone(),
+            })
+            .collect()
+    }
+
+    /// The Context Extraction reads, assembled from the noted Messages: a note per Attachment and never what a file
+    /// holds (ADR 0059).
+    #[allow(clippy::too_many_arguments)]
+    fn extraction_context(
+        &self,
+        session: &Session,
+        history: &[Message],
+        state: Option<&SessionState>,
+        read_back: &[String],
+        batch: &[UserMessage],
+        known: &DurableParts,
+        recalled: &[Fact],
+        now: DateTime<Utc>,
+        calendar: Option<&str>,
+        vault: Option<&str>,
+    ) -> Result<(Context, Vec<Message>), Failure> {
+        let history: Vec<Message> = history
+            .iter()
+            .map(|message| match message {
+                Message::User(user) => Message::User(noted(user)),
+                other => other.clone(),
+            })
+            .collect();
+        let verbatim_turns = self.assembler().verbatim_turns(&history, state, batch, read_back);
+        let context = self.assemble(
+            session,
+            &history,
+            state,
+            read_back,
+            batch,
+            known,
+            recalled,
+            now,
+            calendar,
+            vault,
+            Reader::Extraction,
+        )?;
+        Ok((context, verbatim_turns))
+    }
+
+    /// The bytes of the images and videos the Context's Messages carry. One that cannot be read leaves the model with
+    /// the line that names it.
+    fn media_of(&self, context: &Context, pages: &HashMap<AttachmentId, Pages>) -> Result<Media, StoreError> {
+        let mut media = Media::new();
+        for attachment in context.messages.iter().filter_map(Message::as_user).flat_map(|m| &m.attachments) {
+            let files = if attachment.kind == AttachmentKind::Document {
+                let Some(pages) = pages.get(&attachment.id) else { continue };
+                pages.iter().take(attachment.page_images).cloned().collect()
+            } else {
+                Vec::from_iter(self.ports.attachments.bytes(attachment.id)?)
+            };
+            media.insert(attachment.id, Arc::new(files));
+        }
+        Ok(media)
+    }
+
+    /// A new Message leaves the requests waiting in the Session as they are: the user can still answer them (ADR 0085).
+    async fn reply(
+        &self,
+        session_id: &SessionId,
+        batch: &[UserMessage],
+        cancels: u64,
+    ) -> Result<(), Failure> {
+        let watch = self.cancels(session_id);
+        if *watch.borrow() != cancels {
+            let ids: Vec<MessageId> = batch.iter().map(|m| m.id).collect();
+            self.ports.sessions.interrupt(session_id, &ids)?;
+            self.ports.streams.failed(session_id, &ids, &ReplyFailure::Cancelled);
+            return Ok(());
+        }
+        // A retry the user asked for twice (ADR 0052) finds the Messages answered by the first.
         let answered: HashSet<MessageId> = match self.ports.sessions.find(session_id)? {
             Some(session) => session
                 .messages
@@ -328,13 +507,7 @@ impl Core {
         if batch.is_empty() {
             return Ok(());
         }
-        let batch = batch.as_slice();
-        let approvals = &self.ports.approvals;
-        approvals.withdraw_pending(session_id)?;
-        let withdrawn = approvals.withdrawn_not_told(session_id)?;
-        let notes = withdrawn.iter().map(|a| ToolExchange::told(a.call.clone(), WITHDRAWN_NOTE)).collect();
-        let told: Vec<ApprovalId> = withdrawn.iter().map(|a| a.id).collect();
-        self.run_turn(session_id, batch, MessageId::mint(), notes, None, &told).await
+        self.run_turn(session_id, &batch, MessageId::mint(), Vec::new(), None, watch).await
     }
 
     async fn resume(&self, approval: ApprovalId) -> Result<(), Failure> {
@@ -345,6 +518,14 @@ impl Core {
         else {
             return Ok(());
         };
+        // The turn goes on once the user answered every request of the group, each by itself (ADR 0070).
+        let group = self.ports.approvals.of_group(approval.group)?;
+        if group
+            .iter()
+            .any(|a| !matches!(a.status, ApprovalStatus::Allowed | ApprovalStatus::Denied) || a.resumed)
+        {
+            return Ok(());
+        }
         let Some(session) = self.ports.sessions.find(&approval.session_id)? else { return Ok(()) };
         let batch: Vec<UserMessage> =
             session.user_messages().filter(|m| approval.answers.contains(&m.id)).cloned().collect();
@@ -352,28 +533,36 @@ impl Core {
             &approval.session_id,
             &batch,
             approval.reply_id,
-            approval.exchanges.clone(),
-            Some(&approval),
-            &[],
+            group[0].exchanges.clone(),
+            Some(&group),
+            self.cancels(&approval.session_id),
         )
         .await
     }
 
     /// One turn: the Recall, then the model, which may ask for Connector calls before it replies. A call that needs
     /// an Approval ends the turn (ADR 0020): the request is stored and no reply or Extraction follows. `resuming` is
-    /// the answered request the turn continues; the `carried` exchanges come before the model's own, and `told` are
-    /// the withdrawn requests the notes among them tell the model about.
+    /// the answered request the turn continues, or its group (ADR 0070); the `carried` exchanges come before the
+    /// model's own. A note on each request of the Session that still waits comes before both, for this turn only: it
+    /// is not a call and is not stored (ADR 0085).
     async fn run_turn(
         &self,
         session_id: &SessionId,
         batch: &[UserMessage],
         reply_id: MessageId,
         carried: Vec<ToolExchange>,
-        resuming: Option<&PendingApproval>,
-        told: &[ApprovalId],
+        resuming: Option<&[PendingApproval]>,
+        mut cancels: tokio::sync::watch::Receiver<u64>,
     ) -> Result<(), Failure> {
         let ports = &self.ports;
         let Some(session) = ports.sessions.find(session_id)? else { return Ok(()) };
+        let still_waiting: Vec<ToolExchange> = ports
+            .approvals
+            .pending()?
+            .into_iter()
+            .filter(|a| &a.session_id == session_id)
+            .map(|a| ToolExchange::told(a.call, STILL_WAITS))
+            .collect();
         let in_batch: HashSet<MessageId> = batch.iter().map(|m| m.id).collect();
         let history: Vec<Message> =
             with_connector_exchanges(&session.messages, &ports.sessions.exchanges(session_id)?)
@@ -382,11 +571,17 @@ impl Core {
                 .collect();
         let state = self.session_state(session_id)?;
         let read_back = self.read_back(&session, &history)?;
-        let verbatim_turns = self.assembler().verbatim_turns(&history, state.as_ref(), batch, &read_back);
+        let stored_history = history;
+        let pages = self.pages_of(&stored_history, batch).await?;
+        let history = self.shown_history(&stored_history, &session.interrupted, &pages);
+        let shown_batch: Vec<UserMessage> = batch.iter().map(|m| self.shown(m, &pages)).collect();
+        let noted_batch: Vec<UserMessage> = batch.iter().map(noted).collect();
+        let verbatim_turns =
+            self.assembler().verbatim_turns(&history, state.as_ref(), &shown_batch, &read_back);
         let dropped_turns = history.len().saturating_sub(verbatim_turns.len());
         let known = self.durable_parts(session.thread_id)?;
         let recalled = if self.settings().parts.recalled {
-            self.recall(&verbatim_turns, batch, &known.shown).await?
+            self.recall(&verbatim_turns, &noted_batch, &known.shown).await?
         } else {
             Vec::new()
         };
@@ -394,25 +589,27 @@ impl Core {
         let calendar = self.calendar_block(now).await;
         let vault = self.vault_block();
         let developments = self.developments(&session, now)?;
-        let context = self.assemble(
+        let mut context = self.assemble(
             &session,
             &history,
             state.as_ref(),
             &read_back,
-            batch,
+            &shown_batch,
             &known,
             &recalled,
             now,
             calendar.as_deref(),
             vault.as_deref(),
-            developments.as_ref().map(|brief| brief.text.as_str()),
+            Reader::Model { developments: developments.as_ref().map(|brief| brief.text.as_str()) },
         )?;
+        context.media = self.media_of(&context, &pages)?;
         tracing::debug!(
             session = %session_id,
             turns = context.messages.len(),
             recalled = recalled.len(),
             system_tokens = self.tokens.count(&context.system),
             dropped_turns,
+            media = context.media.len(),
             "contacting model"
         );
 
@@ -428,39 +625,61 @@ impl Core {
         // Latest developments written from mail carry Connector content into the Context (ADR 0040).
         let tainted = contains_connector_content(&context)
             || developments.as_ref().is_some_and(|brief| brief.from_mail);
-        // A listing of Linked Tasks is Connector content that does not stop the task tools (ADR 0046).
-        let outside = contains_connector_content_besides(&context, LIST_TASKS_TOOL)
-            || developments.as_ref().is_some_and(|brief| brief.from_mail);
         // Until the reply is stored, a failure voids what was streamed of it.
         let ended = async {
             // A restart that finds the turn under way continues after the calls it made, and sends none again.
-            let exchanges = match resuming {
-                Some(approval) => match &approval.progress {
+            // The last request of a group keeps the progress of the turn that follows the answers.
+            let lead = resuming.and_then(<[PendingApproval]>::last);
+            let exchanges = match (resuming, lead) {
+                (Some(group), Some(lead)) => match &lead.progress {
                     Some(progress) => progress.clone(),
                     None => {
                         let mut start = carried;
-                        start.push(self.outbound.resolve(approval).await?);
-                        ports.approvals.record_progress(approval.id, &start)?;
+                        for approval in group {
+                            start.push(
+                                if approval.connector == TASKS_APPROVAL
+                                    && TaskService::offers(&approval.call.name)
+                                {
+                                    self.tasks.resolve(approval).await?
+                                } else if approval.connector == CALENDAR_APPROVAL
+                                    && CalendarTools::writes(&approval.call.name)
+                                {
+                                    self.calendars.resolve(approval).await?
+                                } else {
+                                    self.outbound.resolve(approval).await?
+                                },
+                            );
+                        }
+                        ports.approvals.record_progress(lead.id, &start)?;
                         start
                     }
                 },
-                None => carried,
+                _ => carried,
             };
-            let turn = TurnState { session_id, answers: &answers, reply_id, tainted, outside, resuming };
+            let turn = TurnState {
+                session_id,
+                answers: &answers,
+                reply_id,
+                tainted,
+                resuming: lead,
+                still_waiting: &still_waiting,
+            };
             let conversation = self.converse(&turn, &context, exchanges, &on_delta).await?;
             let finish = || {
-                if let Some(approval) = resuming {
+                for approval in resuming.unwrap_or_default() {
                     ports.approvals.mark_resumed(approval.id)?;
                 }
-                ports.approvals.mark_told(told)
+                Ok(())
             };
             match conversation {
-                Conversation::NeedsApproval(approval) => {
+                Conversation::NeedsApproval(group) => {
                     in_transaction(ports.transactions.as_ref(), || {
-                        ports.approvals.save(&approval)?;
+                        for approval in &group {
+                            ports.approvals.save(approval)?;
+                        }
                         finish()
                     })?;
-                    Ok::<_, Failure>(Ending::Approval(approval))
+                    Ok::<_, Failure>(Ending::Approval(group))
                 }
                 Conversation::Replied(streamed, exchanges) => {
                     let reply = AssistantMessage {
@@ -485,20 +704,32 @@ impl Core {
                         ports.sessions.append_reply(session_id, &reply, &stored)?;
                         finish()
                     })?;
-                    let stats = meter
-                        .lock()
-                        .expect("meter lock")
-                        .done(streamed.prompt_tokens, streamed.completion_tokens);
+                    let stats = meter.lock().expect("meter lock").done(&streamed);
                     Ok(Ending::Reply(reply, stats))
                 }
             }
-        }
-        .await;
+        };
+        let ended = tokio::select! {
+            biased;
+            _ = cancels.changed() => Err(Failure::Cancelled),
+            ended = ended => ended,
+        };
         let (reply, stats) = match ended {
             Ok(Ending::Reply(reply, stats)) => (reply, stats),
-            Ok(Ending::Approval(approval)) => {
-                ports.streams.approval_needed(session_id, &answers, &approval);
-                tracing::debug!(session = %session_id, approval = %approval.id, connector = approval.connector, tool = approval.tool, "approval needed");
+            Ok(Ending::Approval(group)) => {
+                for approval in &group {
+                    ports.streams.approval_needed(session_id, &answers, approval);
+                    tracing::debug!(session = %session_id, approval = %approval.id, group = %approval.group, connector = approval.connector, tool = approval.tool, "approval needed");
+                }
+                return Ok(());
+            }
+            Err(Failure::Cancelled) => {
+                ports.sessions.interrupt(session_id, &answers)?;
+                ports.streams.failed(session_id, &answers, &ReplyFailure::Cancelled);
+                tracing::debug!(session = %session_id, "reply cancelled");
+                for approval in resuming.unwrap_or_default() {
+                    ports.approvals.mark_resumed(approval.id)?;
+                }
                 return Ok(());
             }
             Err(failure) => {
@@ -521,16 +752,27 @@ impl Core {
             tokens_per_second = format!("{:.1}", stats.tokens_per_second),
             "model replied"
         );
-        let context = match &developments {
-            Some(brief) => without_developments(&context, &brief.text),
-            None => context,
-        };
-        self.extract(&session, &reply, &context, &verbatim_turns, &known.shown, &recalled, batch, 0).await
+        let (context, verbatim_turns) = self.extraction_context(
+            &session,
+            &stored_history,
+            state.as_ref(),
+            &read_back,
+            &noted_batch,
+            &known,
+            &recalled,
+            now,
+            calendar.as_deref(),
+            vault.as_deref(),
+        )?;
+        self.extract(&session, &reply, &context, &verbatim_turns, &known.shown, &recalled, &noted_batch, 0)
+            .await
     }
 
     /// Asks the model until it replies or asks for a call that needs an Approval. A call a standing Approval covers
-    /// is sent at once, and what comes of it goes back to the model. After [`MAX_CALLS_PER_TURN`] calls the model is
-    /// offered no tools.
+    /// is sent at once, and what comes of it goes back to the model. After [`MAX_CALLS_PER_TURN`] calls, or
+    /// [`MAX_LOCAL_WRITES_PER_TURN`] Task and Event writes, the model is told [`CALL_LIMIT`] instead. One that asks for
+    /// an Approval waits, and the model goes on: the turn ends when it asks for anything else, which is not run, and
+    /// every write that waits is one request of a group (ADR 0070). What the model writes meanwhile is not streamed.
     async fn converse(
         &self,
         turn: &TurnState<'_>,
@@ -539,12 +781,26 @@ impl Core {
         on_delta: &(dyn for<'p> Fn(&'p str) + Send + Sync),
     ) -> Result<Conversation, Failure> {
         let mut tools = self.outbound.tools();
+        tools.extend(self.tool_choice.choose(self.outbound.added_tools(), &context.messages).await);
         tools.push(AssistantService::tool());
         tools.extend(TaskService::tools());
+        tools.extend(self.calendars.tools());
         let mut exchanges = carried;
+        let mut waiting: Vec<PendingApproval> = Vec::new();
+        let holding = AtomicBool::new(false);
+        let streamed = |piece: &str| {
+            if !holding.load(Ordering::Relaxed) {
+                on_delta(piece);
+            }
+        };
         loop {
-            let offered = if exchanges.len() < MAX_CALLS_PER_TURN { tools.as_slice() } else { &[] };
-            match self.ports.model.stream_turn(context, offered, &exchanges, on_delta).await? {
+            let told = [turn.still_waiting, &exchanges].concat();
+            let asked = self.ports.model.stream_turn(context, &tools, &told, &streamed).await?;
+            let next_waits = matches!(&asked, ModelTurn::ToolRequest { call, .. } if writes_here(&call.name));
+            if !waiting.is_empty() && !next_waits {
+                return Ok(Conversation::NeedsApproval(waiting));
+            }
+            match asked {
                 ModelTurn::Reply(streamed) => return Ok(Conversation::Replied(streamed, exchanges)),
                 ModelTurn::ToolRequest { call, ignored_calls } => {
                     let in_turn = TurnInProgress {
@@ -554,22 +810,54 @@ impl Core {
                         exchanges: &exchanges,
                         context_tainted: turn.tainted,
                     };
+                    let writes = exchanges.iter().filter(|e| writes_here(&e.call.name)).count();
+                    let (made, limit) = if writes_here(&call.name) {
+                        (writes, MAX_LOCAL_WRITES_PER_TURN)
+                    } else {
+                        (exchanges.len() - writes, MAX_CALLS_PER_TURN)
+                    };
+                    let over = made >= limit;
+                    if made >= limit + MAX_CALLS_PAST_LIMIT {
+                        return Err(ModelError::Failed(
+                            "the model kept asking for calls past the limit".into(),
+                        )
+                        .into());
+                    }
                     let tainted = turn.tainted || exchanges.iter().any(|e| e.connector_content);
-                    let exchange = if call.name == RENAME_TOOL {
+                    let note = if ignored_calls == 0 {
+                        String::new()
+                    } else {
+                        format!(
+                            "\nYou asked for {ignored_calls} more call(s) in the same message. Only this one was handled. Ask again for the rest."
+                        )
+                    };
+                    let exchange = if over {
+                        ToolExchange::told(call, CALL_LIMIT)
+                    } else if call.name == RENAME_TOOL {
                         self.assistant.answer(call, tainted)?
-                    } else if TaskService::offers(&call.name) {
-                        let outside = turn.outside
-                            || exchanges
-                                .iter()
-                                .any(|e| e.connector_content && e.call.name != LIST_TASKS_TOOL);
-                        let taint = if outside {
-                            TaskTaint::Outside
-                        } else if tainted {
-                            TaskTaint::LinkedListing
+                    } else if self.asks_first(&call.name, tainted)? {
+                        let group = waiting.first().map(|a| a.id);
+                        let request = if CalendarTools::writes(&call.name) {
+                            self.calendars.approval(&in_turn, &call, group)
                         } else {
-                            TaskTaint::None
+                            self.tasks.approval(&in_turn, &call, group)
                         };
-                        let answered = self.tasks.answer(call, taint).await?;
+                        match request {
+                            Ok(approval) => {
+                                holding.store(true, Ordering::Relaxed);
+                                exchanges.push(ToolExchange::told(
+                                    approval.call.clone(),
+                                    format!("{WAITS_WITH_THE_OTHERS}{note}"),
+                                ));
+                                waiting.push(*approval);
+                                continue;
+                            }
+                            Err(refused) => *refused,
+                        }
+                    } else if self.calendars.offers(&call.name) {
+                        self.calendars.answer(call).await?
+                    } else if TaskService::offers(&call.name) {
+                        let answered = self.tasks.answer(call).await?;
                         // A listing of Linked Tasks is Connector content and as long as a real account is.
                         let result = if answered.connector_content {
                             capped_connector_content(
@@ -584,7 +872,7 @@ impl Core {
                     } else {
                         match self.outbound.assess(&in_turn, &call)? {
                             Assessment::NeedsApproval(approval) => {
-                                return Ok(Conversation::NeedsApproval(approval));
+                                return Ok(Conversation::NeedsApproval(vec![*approval]));
                             }
                             Assessment::Covered { call, standing, choice } => {
                                 self.outbound.send_covered(&in_turn, &call, standing, choice).await?
@@ -592,17 +880,17 @@ impl Core {
                             Assessment::WithinCustody(call) => {
                                 self.outbound.read_within_custody(turn.session_id, &call).await
                             }
+                            Assessment::Declined(exchange) => exchange,
                             Assessment::Refused => ToolExchange::told(call, NOT_ON_OFFER),
                         }
                     };
-                    let note = if ignored_calls == 0 {
-                        String::new()
-                    } else {
-                        format!(
-                            "\nYou asked for {ignored_calls} more call(s) in the same message. Only this one was handled. Ask again for the rest."
-                        )
-                    };
-                    exchanges.push(ToolExchange { result: exchange.result + &note, ..exchange });
+                    let exchange = ToolExchange { result: exchange.result + &note, ..exchange };
+                    // A write auto mode made while the group waits ran already: the resume starts from the first
+                    // request's exchanges, so it must find it there (ADR 0086).
+                    if let Some(first) = waiting.first_mut() {
+                        first.exchanges.push(exchange.clone());
+                    }
+                    exchanges.push(exchange);
                     if let Some(approval) = turn.resuming {
                         self.ports.approvals.record_progress(approval.id, &exchanges)?;
                     }
@@ -611,8 +899,20 @@ impl Core {
         }
     }
 
+    /// Whether a change on this machine asks for an Approval: a turn that holds Connector content does, unless auto mode
+    /// covers it (ADR 0065, ADR 0086). The calendar block does not taint a turn, but an Event write asks after it when
+    /// it can hold text of a Linked Calendar (ADR 0095).
+    fn asks_first(&self, tool: &str, tainted: bool) -> Result<bool, StoreError> {
+        if self.calendars.offers(tool) {
+            return Ok(tainted || self.calendars.reads_linked()?);
+        }
+        Ok(tainted
+            && TaskService::writes(tool)
+            && !(self.settings().approvals.auto_mode && TaskService::creates(tool)))
+    }
+
     /// The calendar block after the time line (ADR 0023), or None when no calendar is configured.
-    async fn calendar_block(&self, now: chrono::DateTime<chrono::Utc>) -> Option<String> {
+    async fn calendar_block(&self, now: DateTime<Utc>) -> Option<String> {
         let calendar = &self.ports.calendar;
         if !calendar.enabled() {
             return None;
@@ -640,7 +940,7 @@ impl Core {
     /// changed since. A long input continues after the chunks whose Extraction ran.
     async fn pending_extraction(&self, pending: &PendingExtraction) -> Result<(), Failure> {
         let ports = &self.ports;
-        // Queued again after a refusal for memory (ADR 0028), it may have run since: the store says what is left.
+        // Queued again after a refusal for memory (ADR 0052), it may have run since: the store says what is left.
         let Some(pending) =
             ports.sessions.pending_extractions()?.into_iter().find(|p| p.reply_id == pending.reply_id)
         else {
@@ -670,13 +970,13 @@ impl Core {
             .collect();
         let state = self.session_state(&as_of_reply.id)?;
         let read_back = self.read_back(&as_of_reply, &history)?;
-        let verbatim_turns = self.assembler().verbatim_turns(&history, state.as_ref(), &batch, &read_back);
+        let batch: Vec<UserMessage> = batch.iter().map(noted).collect();
         let known = self.durable_parts(as_of_reply.thread_id)?;
         let mut recalled = Vec::new();
         for id in &reply.recalled {
             recalled.extend(ports.facts.find_by_id(*id)?);
         }
-        let context = self.assemble(
+        let (context, verbatim_turns) = self.extraction_context(
             &as_of_reply,
             &history,
             state.as_ref(),
@@ -685,7 +985,6 @@ impl Core {
             &known,
             &recalled,
             reply.authored_at,
-            None,
             None,
             None,
         )?;
@@ -733,10 +1032,10 @@ impl Core {
         batch: &[UserMessage],
         known: &DurableParts,
         recalled: &[Fact],
-        now: chrono::DateTime<chrono::Utc>,
+        now: DateTime<Utc>,
         calendar: Option<&str>,
         vault: Option<&str>,
-        developments: Option<&str>,
+        reader: Reader<'_>,
     ) -> Result<Context, Failure> {
         let threads = self.matching_threads(session.thread_id, &known.lexicon, recalled)?;
         // The Stance is the one of the Mode the batch was sent in (ADR 0043): that of its last Message.
@@ -756,7 +1055,7 @@ impl Core {
         {
             time = format!("{time}\n{}", focus_line(&focus));
         }
-        if let Some(brief) = developments {
+        if let Reader::Model { developments: Some(brief) } = reader {
             time = format!("{time}\n{}", developments_lines(brief));
         }
         let turn = Turn {
@@ -775,7 +1074,7 @@ impl Core {
         };
         let assembler = self.assembler();
         let cuts = assembler.cap_cuts(&turn);
-        if cuts.any() {
+        if cuts.any() && matches!(reader, Reader::Model { .. }) {
             // A count and a part name only, never the Fact or line a cap drops.
             tracing::debug!(
                 session = %session.id,
@@ -805,10 +1104,12 @@ impl Core {
         chunks_done: usize,
     ) -> Result<(), Failure> {
         let inputs = self.assembler().extraction_inputs(batch);
-        // ADR 0021: Extraction writes no Facts from what a Connector returned, so it does not read it.
+        // ADR 0021: Extraction writes no Facts from what a Connector returned, so it does not read it. Nor does it
+        // look at images or videos: a file is not something the user said (ADR 0059).
         let context = &Context {
             system: context.system.clone(),
             messages: context.messages.iter().filter(|m| m.as_exchange().is_none()).cloned().collect(),
+            media: Media::new(),
         };
         for (index, input) in inputs.iter().enumerate().skip(chunks_done) {
             let chunk = (inputs.len() > 1).then_some(ChunkPosition { number: index + 1, of: inputs.len() });
@@ -1209,9 +1510,8 @@ struct TurnState<'a> {
     answers: &'a [MessageId],
     reply_id: MessageId,
     tainted: bool,
-    /// Connector content other than a listing of Linked Tasks: no task tool writes.
-    outside: bool,
     resuming: Option<&'a PendingApproval>,
+    still_waiting: &'a [ToolExchange],
 }
 
 struct DurableParts {
@@ -1234,7 +1534,9 @@ struct ExtractionRun<'a> {
 }
 
 /// Counts one streamed reply for the meters. Until the model reports its own counts, the prompt is the estimate
-/// Context Assembly works with and each streamed piece counts as one token.
+/// Context Assembly works with, each streamed piece counts as one token, and the rate is the pieces over the time
+/// since the first. At the end the gateway's decode rate replaces it: the pieces leave out thinking and calls, and
+/// their clock runs on through every call of a turn.
 struct ReplyMeter {
     estimated_prompt: usize,
     window: usize,
@@ -1251,21 +1553,24 @@ impl ReplyMeter {
         let now = Instant::now();
         self.first_token.get_or_insert(now);
         self.pieces += 1;
-        self.stats(self.estimated_prompt, self.pieces, now)
+        self.stats(self.estimated_prompt, self.pieces, self.piece_rate(now))
     }
 
-    fn done(&self, prompt_tokens: Option<usize>, completion_tokens: Option<usize>) -> ReplyStats {
+    fn done(&self, streamed: &StreamedReply) -> ReplyStats {
         self.stats(
-            prompt_tokens.unwrap_or(self.estimated_prompt),
-            completion_tokens.unwrap_or(self.pieces),
-            Instant::now(),
+            streamed.prompt_tokens.unwrap_or(self.estimated_prompt),
+            streamed.completion_tokens.unwrap_or(self.pieces),
+            streamed.decode_rate.unwrap_or_else(|| self.piece_rate(Instant::now())),
         )
     }
 
-    // One token has no rate yet: the time between tokens is what the rate measures.
-    fn stats(&self, prompt: usize, completion: usize, now: Instant) -> ReplyStats {
+    // One piece has no rate yet: the time between pieces is what the rate measures.
+    fn piece_rate(&self, now: Instant) -> f64 {
         let seconds = self.first_token.map_or(0.0, |first| now.duration_since(first).as_secs_f64());
-        let rate = if completion > 1 && seconds > 0.0 { (completion - 1) as f64 / seconds } else { 0.0 };
+        if self.pieces > 1 && seconds > 0.0 { (self.pieces - 1) as f64 / seconds } else { 0.0 }
+    }
+
+    fn stats(&self, prompt: usize, completion: usize, rate: f64) -> ReplyStats {
         ReplyStats {
             prompt_tokens: prompt,
             completion_tokens: completion,
@@ -1275,20 +1580,38 @@ impl ReplyMeter {
     }
 }
 
-/// The Context without the Latest developments: Extraction writes no Facts from what a Round wrote (ADR 0040).
-fn without_developments(context: &Context, brief: &str) -> Context {
-    let framed = format!("\n{}", developments_lines(brief));
-    Context {
-        system: context.system.clone(),
-        messages: context
-            .messages
-            .iter()
-            .map(|message| match message {
-                Message::User(user) if user.text.contains(&framed) => {
-                    Message::User(UserMessage { text: user.text.replacen(&framed, "", 1), ..user.clone() })
-                }
-                other => other.clone(),
-            })
-            .collect(),
+/// Who reads an assembled Context: the model, with the Latest developments if any, or Extraction, which writes no
+/// Facts from what a Round wrote (ADR 0040).
+#[derive(Clone, Copy)]
+enum Reader<'a> {
+    Model { developments: Option<&'a str> },
+    Extraction,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::{ReplyMeter, StreamedReply};
+
+    fn meter_of(pieces: usize, over: Duration) -> ReplyMeter {
+        ReplyMeter { estimated_prompt: 100, window: 1000, first_token: Some(Instant::now() - over), pieces }
+    }
+
+    fn streamed(completion_tokens: Option<usize>, decode_rate: Option<f64>) -> StreamedReply {
+        StreamedReply { text: String::new(), prompt_tokens: Some(80), completion_tokens, decode_rate }
+    }
+
+    #[test]
+    fn a_finished_reply_shows_the_decode_rate_the_gateway_measured() {
+        let stats = meter_of(11, Duration::from_secs(60)).done(&streamed(Some(500), Some(42.0)));
+        assert_eq!((stats.prompt_tokens, stats.completion_tokens, stats.tokens_per_second), (80, 500, 42.0));
+    }
+
+    #[test]
+    fn without_a_measured_rate_the_count_of_thinking_tokens_does_not_raise_the_rate_of_the_pieces() {
+        let stats = meter_of(11, Duration::from_secs(1)).done(&streamed(Some(500), None));
+        assert_eq!(stats.completion_tokens, 500);
+        assert!((9.0..=10.0).contains(&stats.tokens_per_second), "{}", stats.tokens_per_second);
     }
 }

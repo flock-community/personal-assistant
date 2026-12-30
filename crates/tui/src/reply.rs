@@ -1,7 +1,7 @@
 //! The reply the model is still writing, and the meters shown with it (docs/spec/streaming.md). The same rules as the
 //! client's `streaming.ts`.
 
-use crate::api::{ReplyEvent, ReplyKind, ReplyStats};
+use crate::api::{ReplyEvent, ReplyEventKind, ReplyStats};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Draft {
@@ -12,18 +12,19 @@ pub struct Draft {
 }
 
 pub fn apply(draft: Option<Draft>, event: &ReplyEvent) -> Option<Draft> {
-    let fresh = |done| Some(Draft { answers: event.answers.clone(), text: event.text.clone(), done });
+    let answers: Vec<String> = event.answers.iter().map(|id| id.value.clone()).collect();
+    let fresh = |done| Some(Draft { answers: answers.clone(), text: event.text.clone(), done });
     match event.kind {
-        ReplyKind::Snapshot => fresh(false),
-        ReplyKind::Delta => match draft {
-            Some(mut d) if d.answers == event.answers => {
+        ReplyEventKind::SNAPSHOT => fresh(false),
+        ReplyEventKind::DELTA => match draft {
+            Some(mut d) if d.answers == answers => {
                 d.text.push_str(&event.text);
                 Some(d)
             }
             _ => fresh(false),
         },
-        ReplyKind::Done => fresh(true),
-        ReplyKind::Failed | ReplyKind::ApprovalNeeded => draft.filter(|d| d.answers != event.answers),
+        ReplyEventKind::DONE => fresh(true),
+        ReplyEventKind::FAILED | ReplyEventKind::APPROVALNEEDED => draft.filter(|d| d.answers != answers),
     }
 }
 
@@ -70,12 +71,13 @@ pub fn level(context_percent: u32) -> Level {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::{MessageId, SessionId};
 
-    fn event(kind: ReplyKind, answers: &[&str], text: &str) -> ReplyEvent {
+    fn event(kind: ReplyEventKind, answers: &[&str], text: &str) -> ReplyEvent {
         ReplyEvent {
             kind,
-            session_id: "s".into(),
-            answers: answers.iter().map(|a| a.to_string()).collect(),
+            session_id: SessionId { value: "s".into() },
+            answers: answers.iter().map(|a| MessageId { value: a.to_string() }).collect(),
             text: text.into(),
             stats: ReplyStats::default(),
             ..Default::default()
@@ -84,26 +86,26 @@ mod tests {
 
     #[test]
     fn deltas_append_to_the_draft_of_the_same_reply() {
-        let d = apply(None, &event(ReplyKind::Delta, &["m1"], "Why "));
-        let d = apply(d, &event(ReplyKind::Delta, &["m1"], "now?"));
+        let d = apply(None, &event(ReplyEventKind::DELTA, &["m1"], "Why "));
+        let d = apply(d, &event(ReplyEventKind::DELTA, &["m1"], "now?"));
         assert_eq!(d.as_ref().unwrap().text, "Why now?");
-        let d = apply(d, &event(ReplyKind::Delta, &["m2"], "So"));
+        let d = apply(d, &event(ReplyEventKind::DELTA, &["m2"], "So"));
         assert_eq!(d.unwrap().text, "So", "a delta of another reply starts a new draft");
     }
 
     #[test]
     fn a_snapshot_replaces_and_done_holds_the_stored_text() {
-        let d = apply(Some(Draft::default()), &event(ReplyKind::Snapshot, &["m1"], "Wh"));
+        let d = apply(Some(Draft::default()), &event(ReplyEventKind::SNAPSHOT, &["m1"], "Wh"));
         assert_eq!(d.as_ref().unwrap().text, "Wh");
-        let d = apply(d, &event(ReplyKind::Done, &["m1"], "Why now?")).unwrap();
+        let d = apply(d, &event(ReplyEventKind::DONE, &["m1"], "Why now?")).unwrap();
         assert!(d.done && d.text == "Why now?");
     }
 
     #[test]
     fn a_failure_voids_only_its_own_draft() {
-        let d = apply(None, &event(ReplyKind::Delta, &["m1"], "x"));
-        assert!(apply(d.clone(), &event(ReplyKind::Failed, &["m1"], "")).is_none());
-        assert_eq!(apply(d.clone(), &event(ReplyKind::Failed, &["m9"], "")), d);
+        let d = apply(None, &event(ReplyEventKind::DELTA, &["m1"], "x"));
+        assert!(apply(d.clone(), &event(ReplyEventKind::FAILED, &["m1"], "")).is_none());
+        assert_eq!(apply(d.clone(), &event(ReplyEventKind::FAILED, &["m9"], "")), d);
     }
 
     #[test]

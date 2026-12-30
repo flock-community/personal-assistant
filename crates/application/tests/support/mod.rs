@@ -5,9 +5,9 @@ use std::sync::Arc;
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{SendMessages, SendOutcome, SessionView, Sessions};
 use pa_application::service::{
-    ApprovalService, AssistantService, ConsolidationService, EraseService, ModeService, ModelService,
-    NotebookService, RelationService, ReplyService, Services, SessionService, SyncService, TaskService,
-    VaultService,
+    ApprovalService, AssistantService, AttachmentService, ConsolidationService, EraseService, ModeService,
+    ModelService, NotebookService, RelationService, ReplyService, Services, SessionService, SyncService,
+    TaskService, VaultService,
 };
 use pa_application::settings::Settings;
 use pa_application::testing::Fakes;
@@ -38,6 +38,7 @@ pub struct App {
     pub models: Arc<ModelService>,
     pub backlog: Arc<pa_application::service::Backlog>,
     pub vault: Arc<VaultService>,
+    pub attachments: Arc<AttachmentService>,
     pub sync: Arc<SyncService>,
     clock: std::sync::Mutex<DateTime<Utc>>,
 }
@@ -74,7 +75,8 @@ impl App {
             models: services.models,
             backlog: services.backlog,
             vault: services.vault,
-            sync: services.sync,
+            attachments: services.attachments,
+            sync: services.sync.get("acme").unwrap().clone(),
             clock: std::sync::Mutex::new("2026-09-20T08:00:00Z".parse().unwrap()),
         }
     }
@@ -93,7 +95,12 @@ impl App {
     ) -> SessionId {
         let outcome = self
             .sessions
-            .send(SendMessages { session_id: session_id.cloned(), client_group_ref: None, messages })
+            .send(SendMessages {
+                attached: Default::default(),
+                session_id: session_id.cloned(),
+                client_group_ref: None,
+                messages,
+            })
             .await
             .unwrap();
         let SendOutcome::Accepted { session_id, .. } = outcome else { panic!("not accepted: {outcome:?}") };

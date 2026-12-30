@@ -54,6 +54,7 @@ fn the_prompt_size_splits_the_current_batch_from_part_5_and_counts_part_6_apart(
     let context = Context {
         system: "framing".into(),
         messages: vec![Message::User(earlier), Message::User(current.clone())],
+        media: Default::default(),
     };
     let (size, state) = prompt_size(&context, &[current.id], &[], 3, tokens().as_ref());
     assert_eq!(state.as_deref(), Some("Session state:\nIntent: plan"));

@@ -251,6 +251,19 @@ if [[ "$OS" == Darwin ]]; then
       SKIPPED+=("Homebrew: install it from https://brew.sh")
     fi
   fi
+  xcode_fix="sudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -license accept && sudo xcodebuild -runFirstLaunch"
+  if [[ ! -d /Applications/Xcode.app ]]; then
+    warn "Xcode is missing. oMLX builds its Metal kernels with it; the Command Line Tools are not enough."
+    note "It is a long download; start it now and the model server step waits for it."
+    if confirm "Open Xcode in the App Store?"; then
+      open "macappstores://apps.apple.com/app/id497799835" || true
+    fi
+  elif [[ "$(xcode-select -p 2>/dev/null)" != /Applications/Xcode.app/* ]] || ! xcodebuild -license check >/dev/null 2>&1; then
+    warn "Xcode is installed but not selected, or its license is not accepted yet; this asks for your password."
+    run_cmd "selecting Xcode and accepting its license" bash -c "$xcode_fix"
+  else
+    say "✓ Xcode is installed, selected and its license accepted."
+  fi
 fi
 
 missing=()
@@ -319,8 +332,12 @@ elif [[ -e "$PA_DIR" && -n "$(ls -A "$PA_DIR" 2>/dev/null)" ]]; then
 else
   note "Cloning $PA_REPO${PA_REF:+ at $PA_REF}"
   if ! git clone ${PA_REF:+--branch "$PA_REF"} "$PA_REPO" "$PA_DIR"; then
-    warn "Clone failed. The repository is private: sign in first (for example 'gh auth login'), then re-run."
+    warn "Clone failed; git's message above says why. Check your internet connection${PA_REF:+ and that $PA_REF exists}, then re-run."
     exit 1
+  fi
+  if [[ -z "$PA_REF" && -n "$(git -C "$PA_DIR" tag --list 'v*')" ]]; then
+    (cd "$PA_DIR" && scripts/checkout-release.sh "$(git tag --list 'v*' --sort=-v:refname | grep -xE 'v[0-9]+\.[0-9]+\.[0-9]+' | sed -n 1p)") \
+      || warn "Could not check out the newest release; staying on the default branch."
   fi
 fi
 cd "$PA_DIR"
@@ -331,9 +348,16 @@ pause
 # ── 3 ─────────────────────────────────────────────────────────────────────
 stage "The model server"
 if [[ "$ENGINE" == omlx ]]; then
-  say "On Apple Silicon the model runs in oMLX, installed with Homebrew, plus its grammar extra (ADR 0005)."
-  if make -s check-grammar >/dev/null 2>&1; then
-    say "✓ oMLX with the grammar extra is installed."
+  say "On Apple Silicon the model runs in oMLX, installed with Homebrew with its custom kernels and grammar extra (ADR 0005)."
+  while ! make -s check-metal >/dev/null 2>&1; do
+    warn "oMLX's custom kernels are built with Xcode and its Metal toolchain, which are not ready yet."
+    [[ -d /Applications/Xcode.app ]] && run_cmd "selecting Xcode and fetching its Metal toolchain" \
+      bash -c "$xcode_fix && xcodebuild -downloadComponent MetalToolchain && rm -f \"\${TMPDIR:-/tmp}/xcrun_db\""
+    make -s check-metal >/dev/null 2>&1 && break
+    confirm "Wait for Xcode to finish installing, then check again?" || break
+  done
+  if make -s check-kernels >/dev/null 2>&1 && make -s check-grammar >/dev/null 2>&1; then
+    say "✓ oMLX with its custom kernels and the grammar extra is installed."
   else
     run_cmd "oMLX and the hf CLI" make deps
   fi
@@ -392,7 +416,7 @@ fi
 printf '\n'
 if [[ "$OS" == Darwin ]]; then
   mem=$(( $(sysctl -n hw.memsize) / 1073741824 ))
-  note "Memory: ${mem} GB unified. The catalog models need about 16 GB of it."
+  note "Memory: ${mem} GB unified. Gemma 4 and Qwen3.8 need about 16 GB of it, Qwen4 35B about 36 GB."
   (( mem < 24 )) && warn "Under 24 GB the model and macOS will fight for memory."
 else
   ram=$(awk '/MemTotal/{printf "%d", $2/1048576}' /proc/meminfo)
@@ -411,17 +435,23 @@ if [[ -z "${keep_model:-}" ]]; then
     i=$((i + 1)); models+=("$(awk '{print $1}' <<<"$line")")
     printf '  %s%d.%s%s\n' "$BOLD" "$i" "$RESET" "$line"
   done < <(make -s models)
+  printf '  %s%d.%s%s\n' "$BOLD" "$((i + 1))" "$RESET" "  None for now (the first 'make serve' asks)"
   choice=""
   while :; do
     read -r -p "  Which one? [1] " choice || true
     choice="${choice:-1}"
-    [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#models[@]} )) && break
+    [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#models[@]} + 1 )) && break
     warn "type a number from the list"
   done
-  make -s choose MODEL="${models[$((choice - 1))]}"
+  if (( choice > ${#models[@]} )); then
+    no_model=1
+    SKIPPED+=("no model picked or downloaded; the first 'make serve' asks for one")
+  else
+    make -s choose MODEL="${models[$((choice - 1))]}"
+  fi
 fi
 
-if confirm "Download it now (and the small embedding model)? Otherwise the first 'make serve' does."; then
+if [[ -z "${no_model:-}" ]] && confirm "Download it now (and the small embedding model)? Otherwise the first 'make serve' does."; then
   run_cmd "the model download" make download
 fi
 pause
@@ -497,7 +527,7 @@ if confirm "Connect a calendar?"; then
   ask_secret CALENDAR_ICS_URL "Paste the address:"
   [[ -n "$CALENDAR_ICS_URL" ]] && write_env CALENDAR_ICS_URL "$CALENDAR_ICS_URL"
 else
-  note "Skipped. Re-run this wizard to add it later."
+  note "Skipped. Add one later in the client, under Features > Calendar."
   sleep 1
 fi
 
@@ -510,8 +540,11 @@ if confirm "Set up Gmail?"; then
   step "Pick or create a project, then click Enable."
   pause "Enabled? Press Enter."
   open_url "https://console.cloud.google.com/auth/audience"
-  step "Configure the consent screen if asked (External), then set Publishing status to 'In production'."
-  note "Leave it unverified. In 'Testing' the refresh token expires after 7 days."
+  step "Configure the consent screen if asked (External), leave Publishing status at 'Testing'."
+  step "Under Test users, click '+ Add users' and add the Gmail address you will sign in with."
+  note "Without it, sign-in fails with 'Error 403: access_denied'."
+  note "In 'Testing' the refresh token expires after 7 days: re-run 'make gmail-consent' weekly."
+  note "'Publish app' removes the expiry but asks for a homepage and privacy policy."
   pause "Done? Press Enter."
   open_url "https://console.cloud.google.com/auth/clients"
   step "Create client → Application type 'Desktop app' → Create."
@@ -524,6 +557,7 @@ if confirm "Set up Gmail?"; then
   if [[ -n "$(_existing GMAIL_REFRESH_TOKEN || true)" ]] && ! confirm "A refresh token is already saved. Run the consent flow again?"; then
     :
   else
+    note "Google warns the app is unverified: click Advanced, then Go to <app name> (unsafe)."
     run_cmd "the Gmail consent flow" make gmail-consent
     ask_secret GMAIL_REFRESH_TOKEN "Paste the refresh token it printed:"
     [[ -n "$GMAIL_REFRESH_TOKEN" ]] && write_env GMAIL_REFRESH_TOKEN "$GMAIL_REFRESH_TOKEN"
@@ -535,7 +569,7 @@ fi
 
 # ── 10 ────────────────────────────────────────────────────────────────────
 stage "Web search (optional)"
-say "The assistant can search the web through SearXNG, a search engine you host yourself (ADR 0034)."
+say "The assistant can search the web through SearXNG, a search engine you host yourself (ADR 0054)."
 say "Every search asks you first and shows the query. The query goes to SearXNG, then to the engines it asks."
 if confirm "Set up web search?"; then
   current_url=$(toml_get connectors.web_search url)
@@ -610,12 +644,11 @@ pause
 # ── 12 ────────────────────────────────────────────────────────────────────
 stage "Desktop app"
 APP_NAME="Personal Assistant.app"
-APP_BUILT="desktop/src-tauri/target/release/bundle/macos/$APP_NAME"
 app=""
 if [[ "$OS" != Darwin ]]; then
   LINUX_APP="$PA_DIR/desktop/src-tauri/target/release/pa-desktop"
   say "A desktop app that starts the model server, your assistant and the client from this checkout,"
-  say "shows the client in its own window, and stops them when you quit; it asks whether the model server keeps running (ADR 0029, 0030)."
+  say "shows the client in its own window, and stops them when you quit; it asks whether the model server keeps running (ADR 0029, 0053)."
   if confirm "Build the desktop app and add it to the application launcher? (installs tauri-cli once; several minutes)"; then
     case "$PKG" in
       pacman) pkg_install webkit2gtk-4.1 ;;
@@ -629,19 +662,13 @@ if [[ "$OS" != Darwin ]]; then
 else
   say "A Mac app that starts the model server, your assistant and the client from this checkout,"
   say "shows the client in its own window, and stops them when you quit, asking whether the model server keeps running."
-  say "Its Update menu pulls and rebuilds."
+  say "Its Update menu gets the newest release and builds it."
   [[ -d "/Applications/$APP_NAME" ]] && app="/Applications/$APP_NAME"
   if [[ -n "$app" ]] && ! confirm "It is in /Applications already. Rebuild it?"; then
     :
-  elif confirm "Build the desktop app? (installs tauri-cli once; several minutes)"; then
-    run_cmd "the desktop app" make desktop
-    if [[ -d "$APP_BUILT" ]]; then
-      app="$APP_BUILT"
-      if confirm "Copy it to /Applications, so it lives in Launchpad and the Dock?"; then
-        run_cmd "copy to /Applications" ditto "$APP_BUILT" "/Applications/$APP_NAME"
-        [[ -d "/Applications/$APP_NAME" ]] && app="/Applications/$APP_NAME"
-      fi
-    fi
+  elif confirm "Build the desktop app and put it in /Applications? (installs tauri-cli once; several minutes)"; then
+    run_cmd "the desktop app" make desktop-install
+    [[ -d "/Applications/$APP_NAME" ]] && app="/Applications/$APP_NAME"
   fi
 fi
 pause

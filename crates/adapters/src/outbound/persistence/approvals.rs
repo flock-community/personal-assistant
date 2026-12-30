@@ -1,8 +1,8 @@
 use chrono::{DateTime, Utc};
 use pa_application::port::outbound::{ApprovalStore, DisclosureStore, StoreError};
 use pa_domain::connector::{
-    ApprovalChoice, ApprovalStatus, Disclosure, PendingApproval, StandingApproval, ToolCall, ToolExchange,
-    ToolKind,
+    ApprovalChoice, ApprovalOrigin, ApprovalStatus, Disclosure, Link, LinkKind, PendingApproval,
+    StandingApproval, ToolCall, ToolExchange, ToolKind,
 };
 use pa_domain::model::{ApprovalId, DisclosureId, MessageId, SessionId};
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -20,6 +20,52 @@ struct StoredExchange {
     arguments: String,
     result: String,
     connector_content: bool,
+    #[serde(default)]
+    links: Vec<StoredLink>,
+}
+
+/// A link of an exchange as the approvals table and connector_exchanges.links keep it.
+#[derive(Clone, Serialize, Deserialize)]
+struct StoredLink {
+    kind: String,
+    id: String,
+    title: String,
+}
+
+fn stored_links(links: &[Link]) -> Vec<StoredLink> {
+    let kind = |kind| match kind {
+        LinkKind::Task => "TASK",
+        LinkKind::Mail => "MAIL",
+    };
+    links
+        .iter()
+        .map(|l| StoredLink { kind: kind(l.kind).into(), id: l.id.clone(), title: l.title.clone() })
+        .collect()
+}
+
+/// A link of a kind this version does not know is left out.
+fn links(stored: Vec<StoredLink>) -> Vec<Link> {
+    stored
+        .into_iter()
+        .filter_map(|l| {
+            let kind = match l.kind.as_str() {
+                "TASK" => LinkKind::Task,
+                "MAIL" => LinkKind::Mail,
+                _ => return None,
+            };
+            Some(Link { kind, id: l.id, title: l.title })
+        })
+        .collect()
+}
+
+pub(super) fn links_to_json(links: &[Link]) -> String {
+    serde_json::to_string(&stored_links(links)).expect("links serialise")
+}
+
+pub(super) fn links_from_json(text: &str) -> rusqlite::Result<Vec<Link>> {
+    serde_json::from_str(text)
+        .map(links)
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e)))
 }
 
 fn to_json(exchanges: &[ToolExchange]) -> String {
@@ -31,6 +77,7 @@ fn to_json(exchanges: &[ToolExchange]) -> String {
             arguments: e.call.arguments.clone(),
             result: e.result.clone(),
             connector_content: e.connector_content,
+            links: stored_links(&e.links),
         })
         .collect();
     serde_json::to_string(&stored).expect("exchanges serialise")
@@ -46,6 +93,7 @@ fn from_json(text: &str) -> rusqlite::Result<Vec<ToolExchange>> {
             call: ToolCall { id: s.id, name: s.name, arguments: s.arguments },
             result: s.result,
             connector_content: s.connector_content,
+            links: links(s.links),
         })
         .collect())
 }
@@ -58,13 +106,14 @@ fn choice(text: &str, column: usize) -> rusqlite::Result<ApprovalChoice> {
     ApprovalChoice::parse(text).ok_or_else(|| invalid(column, "unknown choice"))
 }
 
-const APPROVAL_COLUMNS: &str = "id, session_id, connector, tool, kind, offered, call_id, model_tool, arguments, arguments_hash, answers, reply_id, exchanges, requested_at, status, choice, reason, result, resumed, progress";
+const APPROVAL_COLUMNS: &str = "id, session_id, connector, tool, kind, offered, call_id, model_tool, arguments, arguments_hash, answers, reply_id, exchanges, requested_at, status, choice, reason, result, resumed, progress, diff, group_id";
 
 fn to_approval(row: &Row<'_>) -> rusqlite::Result<PendingApproval> {
     let offered: String = row.get(5)?;
     let progress: Option<String> = row.get(19)?;
+    let id = ApprovalId(row.get::<_, Id>(0)?.0);
     Ok(PendingApproval {
-        id: ApprovalId(row.get::<_, Id>(0)?.0),
+        id,
         session_id: SessionId(row.get(1)?),
         connector: row.get(2)?,
         tool: row.get(3)?,
@@ -76,6 +125,7 @@ fn to_approval(row: &Row<'_>) -> rusqlite::Result<PendingApproval> {
             .collect::<Result<_, _>>()?,
         call: ToolCall { id: row.get(6)?, name: row.get(7)?, arguments: row.get(8)? },
         arguments_hash: row.get(9)?,
+        diff: row.get(20)?,
         answers: split_ids(&row.get::<_, String>(10)?).into_iter().map(MessageId).collect(),
         reply_id: message_id(row.get(11)?),
         exchanges: from_json(&row.get::<_, String>(12)?)?,
@@ -87,8 +137,11 @@ fn to_approval(row: &Row<'_>) -> rusqlite::Result<PendingApproval> {
         result: row.get(17)?,
         resumed: row.get::<_, i64>(18)? == 1,
         progress: progress.map(|p| from_json(&p)).transpose()?,
+        group: row.get::<_, Option<Id>>(21)?.map_or(id, |group| ApprovalId(group.0)),
     })
 }
+
+const STANDING_COLUMNS: &str = "id, connector, tool, session_id, granted_at, origin";
 
 fn to_standing(row: &Row<'_>) -> rusqlite::Result<StandingApproval> {
     Ok(StandingApproval {
@@ -97,6 +150,8 @@ fn to_standing(row: &Row<'_>) -> rusqlite::Result<StandingApproval> {
         tool: row.get(2)?,
         session_id: row.get::<_, Option<String>>(3)?.map(SessionId),
         granted_at: decode_instant(row.get(4)?),
+        origin: ApprovalOrigin::parse(&row.get::<_, String>(5)?)
+            .ok_or_else(|| invalid(5, "unknown origin"))?,
     })
 }
 
@@ -116,11 +171,14 @@ fn standing_in(
     connector: &str,
     tool: &str,
     session_id: Option<&SessionId>,
+    origin: ApprovalOrigin,
 ) -> rusqlite::Result<Option<StandingApproval>> {
     c.query_row(
-        "SELECT id, connector, tool, session_id, granted_at FROM standing_approvals
-         WHERE connector = ?1 AND tool = ?2 AND COALESCE(session_id, '') = ?3",
-        params![connector, tool, session_id.map_or("", |s| s.0.as_str())],
+        &format!(
+            "SELECT {STANDING_COLUMNS} FROM standing_approvals
+             WHERE connector = ?1 AND tool = ?2 AND COALESCE(session_id, '') = ?3 AND origin = ?4"
+        ),
+        params![connector, tool, session_id.map_or("", |s| s.0.as_str()), origin.name()],
         to_standing,
     )
     .optional()
@@ -135,6 +193,7 @@ fn blanked(stored: Option<String>, model_tool: &str, arguments: &str) -> rusqlit
                     exchange.call.arguments = "{}".into();
                     exchange.result = String::new();
                     exchange.connector_content = false;
+                    exchange.links.clear();
                 }
             }
             Ok(to_json(&exchanges))
@@ -158,8 +217,8 @@ impl ApprovalStore for SqliteStore {
         self.with(|c| {
             c.execute(
                 "INSERT INTO approvals (id, session_id, connector, tool, kind, offered, call_id, model_tool, arguments,
-                   arguments_hash, answers, reply_id, exchanges, requested_at, status)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                   arguments_hash, answers, reply_id, exchanges, requested_at, status, diff, group_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
                 params![
                     Id(a.id.0),
                     a.session_id.0,
@@ -176,6 +235,8 @@ impl ApprovalStore for SqliteStore {
                     to_json(&a.exchanges),
                     encode_instant(a.requested_at),
                     a.status.name(),
+                    a.diff,
+                    Id(a.group.0),
                 ],
             )
         })
@@ -209,32 +270,18 @@ impl ApprovalStore for SqliteStore {
         .map(|updated| updated == 1)
     }
 
-    fn withdraw_pending(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError> {
-        self.atomic(|c| {
-            let withdrawn: Vec<PendingApproval> =
-                list(c, "status = 'PENDING'")?.into_iter().filter(|a| &a.session_id == session_id).collect();
-            for approval in &withdrawn {
-                // A withdrawn request is never continued, so what it holds of earlier calls goes with it.
-                c.execute(
-                    "UPDATE approvals SET status = 'WITHDRAWN', exchanges = '[]', progress = NULL, result = NULL
-                     WHERE id = ?1 AND status = 'PENDING'",
-                    [Id(approval.id.0)],
-                )?;
-            }
-            Ok(withdrawn)
+    fn of_group(&self, group: ApprovalId) -> Result<Vec<PendingApproval>, StoreError> {
+        self.with(|c| {
+            c.prepare(&format!(
+                "SELECT {APPROVAL_COLUMNS} FROM approvals WHERE COALESCE(group_id, id) = ?1 ORDER BY rowid"
+            ))?
+            .query_map([Id(group.0)], to_approval)?
+            .collect()
         })
     }
 
     fn answered_not_resumed(&self) -> Result<Vec<PendingApproval>, StoreError> {
         self.with(|c| list(c, "status IN ('ALLOWED', 'DENIED') AND resumed = 0"))
-    }
-
-    fn withdrawn_not_told(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError> {
-        Ok(self
-            .with(|c| list(c, "status = 'WITHDRAWN' AND told = 0"))?
-            .into_iter()
-            .filter(|a| &a.session_id == session_id)
-            .collect())
     }
 
     fn record_result(&self, id: ApprovalId, result: &str) -> Result<(), StoreError> {
@@ -282,7 +329,8 @@ impl ApprovalStore for SqliteStore {
                 let clear_arguments = own && (resumed || status == "WITHDRAWN");
                 c.execute(
                     "UPDATE approvals SET result = ?1, exchanges = ?2, progress = ?3,
-                       arguments = CASE WHEN ?4 THEN '{}' ELSE arguments END WHERE id = ?5",
+                       arguments = CASE WHEN ?4 THEN '{}' ELSE arguments END,
+                       diff = CASE WHEN ?4 THEN NULL ELSE diff END WHERE id = ?5",
                     params![
                         if own { None } else { result },
                         blanked(Some(exchanges), &model_tool, arguments)?,
@@ -301,6 +349,10 @@ impl ApprovalStore for SqliteStore {
             .map(drop)
     }
 
+    fn end_connector_approvals(&self, connector: &str) -> Result<(), StoreError> {
+        self.with(|c| c.execute("DELETE FROM standing_approvals WHERE connector = ?1", [connector])).map(drop)
+    }
+
     fn mark_resumed(&self, id: ApprovalId) -> Result<(), StoreError> {
         self.with(|c| {
             c.execute(
@@ -311,29 +363,21 @@ impl ApprovalStore for SqliteStore {
         .map(drop)
     }
 
-    fn mark_told(&self, ids: &[ApprovalId]) -> Result<(), StoreError> {
-        self.atomic(|c| {
-            for id in ids {
-                c.execute("UPDATE approvals SET told = 1, exchanges = '[]' WHERE id = ?1", [Id(id.0)])?;
-            }
-            Ok(())
-        })
-    }
-
     fn grant(&self, approval: &StandingApproval) -> Result<StandingApproval, StoreError> {
         self.atomic(|c| {
             c.execute(
-                "INSERT OR IGNORE INTO standing_approvals (id, connector, tool, session_id, granted_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT OR IGNORE INTO standing_approvals (id, connector, tool, session_id, granted_at, origin)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     Id(approval.id.0),
                     approval.connector,
                     approval.tool,
                     approval.session_id.as_ref().map(|s| &s.0),
-                    encode_instant(approval.granted_at)
+                    encode_instant(approval.granted_at),
+                    approval.origin.name()
                 ],
             )?;
-            standing_in(c, &approval.connector, &approval.tool, approval.session_id.as_ref())?
+            standing_in(c, &approval.connector, &approval.tool, approval.session_id.as_ref(), approval.origin)?
                 .ok_or(rusqlite::Error::QueryReturnedNoRows)
         })
     }
@@ -344,18 +388,22 @@ impl ApprovalStore for SqliteStore {
         tool: &str,
         session_id: &SessionId,
     ) -> Result<Option<StandingApproval>, StoreError> {
-        self.with(|c| match standing_in(c, connector, tool, None)? {
+        let model = ApprovalOrigin::Model;
+        self.with(|c| match standing_in(c, connector, tool, None, model)? {
             Some(always) => Ok(Some(always)),
-            None => standing_in(c, connector, tool, Some(session_id)),
+            None => standing_in(c, connector, tool, Some(session_id), model),
         })
+    }
+
+    fn button_always(&self, connector: &str, tool: &str) -> Result<Option<StandingApproval>, StoreError> {
+        self.with(|c| standing_in(c, connector, tool, None, ApprovalOrigin::Button))
     }
 
     fn standing_always(&self) -> Result<Vec<StandingApproval>, StoreError> {
         self.with(|c| {
-            c.prepare(
-                "SELECT id, connector, tool, session_id, granted_at FROM standing_approvals
-                 WHERE session_id IS NULL ORDER BY rowid",
-            )?
+            c.prepare(&format!(
+                "SELECT {STANDING_COLUMNS} FROM standing_approvals WHERE session_id IS NULL ORDER BY rowid"
+            ))?
             .query_map([], to_standing)?
             .collect()
         })
@@ -365,8 +413,7 @@ impl ApprovalStore for SqliteStore {
         self.atomic(|c| {
             let standing = c
                 .query_row(
-                    "SELECT id, connector, tool, session_id, granted_at FROM standing_approvals
-                     WHERE id = ?1 AND session_id IS NULL",
+                    &format!("SELECT {STANDING_COLUMNS} FROM standing_approvals WHERE id = ?1 AND session_id IS NULL"),
                     [Id(id.0)],
                     to_standing,
                 )
@@ -380,19 +427,20 @@ impl ApprovalStore for SqliteStore {
 }
 
 const DISCLOSURE_COLUMNS: &str =
-    "id, session_id, reply_id, connector, tool, arguments, approval_id, choice, disclosed_at";
+    "id, session_id, reply_id, connector, tool, arguments, approval_id, choice, disclosed_at, destination";
 
 fn to_disclosure(row: &Row<'_>) -> rusqlite::Result<Disclosure> {
     Ok(Disclosure {
         id: DisclosureId(row.get::<_, Id>(0)?.0),
-        session_id: SessionId(row.get(1)?),
-        reply_id: message_id(row.get(2)?),
+        session_id: row.get::<_, Option<String>>(1)?.map(SessionId),
+        reply_id: row.get::<_, Option<Id>>(2)?.map(message_id),
         connector: row.get(3)?,
         tool: row.get(4)?,
         arguments: row.get(5)?,
         approval_id: ApprovalId(row.get::<_, Id>(6)?.0),
         choice: choice(&row.get::<_, String>(7)?, 7)?,
         disclosed_at: decode_instant(row.get(8)?),
+        destination: row.get(9)?,
     })
 }
 
@@ -400,17 +448,18 @@ impl DisclosureStore for SqliteStore {
     fn save(&self, d: &Disclosure) -> Result<(), StoreError> {
         self.with(|c| {
             c.execute(
-                &format!("INSERT INTO disclosures ({DISCLOSURE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"),
+                &format!("INSERT INTO disclosures ({DISCLOSURE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"),
                 params![
                     Id(d.id.0),
-                    d.session_id.0,
-                    Id(d.reply_id.0),
+                    d.session_id.as_ref().map(|s| &s.0),
+                    d.reply_id.map(|r| Id(r.0)),
                     d.connector,
                     d.tool,
                     d.arguments,
                     Id(d.approval_id.0),
                     d.choice.name(),
-                    encode_instant(d.disclosed_at)
+                    encode_instant(d.disclosed_at),
+                    d.destination
                 ],
             )
         })
@@ -446,5 +495,12 @@ impl DisclosureStore for SqliteStore {
             })
         })
         .map(|count| count > 0)
+    }
+
+    fn set_destination(&self, id: DisclosureId, destination: &str) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute("UPDATE disclosures SET destination = ?1 WHERE id = ?2", params![destination, Id(id.0)])
+        })
+        .map(drop)
     }
 }

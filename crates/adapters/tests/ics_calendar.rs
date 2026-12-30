@@ -4,8 +4,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Tz;
-use pa_adapters::outbound::calendar::{Fetch, HttpGet, IcsCalendar, occurrences, parse_ics};
-use pa_application::port::outbound::Calendar;
+use pa_adapters::outbound::calendar::{
+    CALENDARS_KEY, Fetch, HttpGet, IcsEntry, IcsExtension, adopt_address, entries, occurrences, parse_ics,
+    save_entries,
+};
+use pa_application::port::outbound::{
+    CalendarExtension, EventFields, EventWindow, ExtensionStorage, ExtensionStore,
+};
 use pa_application::testing::{InMemoryStore, Logs};
 use pa_domain::calendar::CalendarEvent;
 use wiremock::matchers::path;
@@ -134,80 +139,148 @@ fn a_zone_name_nothing_defines_is_a_floating_time_in_the_configured_zone() {
     assert_eq!(outlook("Lunch"), ["2026-10-27T11:00:00+00:00"]);
 }
 
-#[tokio::test]
-async fn a_calendar_with_an_empty_address_is_off_and_fetches_nothing() {
-    let fetch = Scripted::new(FIXTURE);
-    let calendar = IcsCalendar::new("", zone(), fetch.clone()).unwrap();
+fn storage() -> ExtensionStorage {
+    ExtensionStorage::new(Arc::new(InMemoryStore::default()) as Arc<dyn ExtensionStore>, "ics")
+}
 
-    assert!(!calendar.enabled());
-    assert!(calendar.upcoming(now(), 7).await.is_none());
+fn window() -> EventWindow {
+    EventWindow { from: now(), until: now() + Duration::days(7) }
+}
+
+fn extension_with(text: &str) -> (IcsExtension, Arc<Scripted>) {
+    let storage = storage();
+    save_entries(
+        &storage,
+        &[
+            IcsEntry { id: "work".into(), name: "Work".into(), address: ADDRESS.into() },
+            IcsEntry { id: "home".into(), name: "Home".into(), address: format!("{ADDRESS}?home") },
+        ],
+    )
+    .unwrap();
+    let fetch = Scripted::new(text);
+    (IcsExtension::new(storage, zone(), fetch.clone()), fetch)
+}
+
+#[tokio::test]
+async fn with_no_calendar_stored_the_extension_lists_none_and_fetches_nothing() {
+    let fetch = Scripted::new(FIXTURE);
+    let extension = IcsExtension::new(storage(), zone(), fetch.clone());
+
+    assert!(extension.calendars().await.unwrap().is_empty());
+    assert!(extension.changes("calendar", None, window()).await.is_err());
     assert_eq!(fetch.fetches(), 0);
 }
 
-#[test]
-fn an_address_that_is_not_https_stops_the_backend_and_the_message_does_not_name_it() {
-    let refused =
-        IcsCalendar::new("http://calendar.example.com/secret-token/basic.ics", zone(), Scripted::new(""));
-    let message = refused.err().expect("refused").to_string();
-    assert!(!message.contains("secret-token"));
+#[tokio::test]
+async fn each_address_is_one_read_only_calendar_under_the_name_the_user_gave_it() {
+    let (extension, _) = extension_with(FIXTURE);
+
+    let calendars = extension.calendars().await.unwrap();
+    let named: Vec<(&str, &str, bool)> =
+        calendars.iter().map(|c| (c.id.as_str(), c.name.as_str(), c.writable)).collect();
+    assert_eq!(named, [("work", "Work", false), ("home", "Home", false)]);
 }
 
 #[tokio::test]
-async fn a_read_is_kept_for_five_minutes() {
-    let fetch = Scripted::new(FIXTURE);
-    let calendar = IcsCalendar::new(ADDRESS, zone(), fetch.clone()).unwrap();
+async fn a_read_gives_every_occurrence_in_the_window_each_with_its_own_id() {
+    let (extension, fetch) = extension_with(FIXTURE);
 
-    calendar.upcoming(now(), 1).await;
-    calendar.upcoming(now() + Duration::minutes(4), 1).await;
+    let changes = extension.changes("work", None, window()).await.unwrap();
+
+    assert!(changes.everything);
+    assert_eq!(changes.point, None);
+    let mut read: Vec<CalendarEvent> = changes
+        .events
+        .iter()
+        .map(|e| CalendarEvent {
+            title: e.title.clone(),
+            start: e.start,
+            end: e.end,
+            all_day: e.all_day,
+            location: e.location.clone(),
+        })
+        .collect();
+    read.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.title.cmp(&b.title)));
+    let expected = occurrences(&parse_ics(FIXTURE).unwrap(), now(), now() + Duration::days(7), zone());
+    assert_eq!(read, expected);
+    let mut ids: Vec<&str> = changes.events.iter().map(|e| e.id.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), changes.events.len());
+    assert!(changes.events.iter().any(|e| e.series.is_some() && e.original_start.is_some()));
     assert_eq!(fetch.fetches(), 1);
-    calendar.upcoming(now() + Duration::minutes(5), 1).await;
-    assert_eq!(fetch.fetches(), 2);
 }
 
 #[tokio::test]
-async fn a_failed_read_keeps_the_last_events_and_is_not_tried_again_until_five_minutes_have_passed() {
-    let fetch = Scripted::new(FIXTURE);
-    let calendar = IcsCalendar::new(ADDRESS, zone(), fetch.clone()).unwrap();
-    let first = calendar.upcoming(now(), 7).await.unwrap();
-
+async fn a_failed_read_is_an_error_and_neither_it_nor_the_log_names_the_address_or_an_event() {
+    let (extension, fetch) = extension_with(FIXTURE);
     fetch.reachable.store(false, Ordering::SeqCst);
-    let later = now() + Duration::minutes(6);
-    let expected = occurrences(&parse_ics(FIXTURE).unwrap(), later, later + Duration::days(7), zone());
-    assert_eq!(calendar.upcoming(later, 7).await.unwrap(), expected);
-    calendar.upcoming(later + Duration::minutes(1), 7).await;
-    assert_eq!(fetch.fetches(), 2);
-    assert_eq!(first.len(), 6);
-}
-
-#[tokio::test]
-async fn a_read_logs_the_number_of_events_and_its_time_and_neither_names_the_address_nor_an_event() {
-    let fetch = Scripted::new(FIXTURE);
-    let calendar = IcsCalendar::new(ADDRESS, zone(), fetch.clone()).unwrap();
     let (logs, _guard) = Logs::capture();
 
-    calendar.upcoming(now(), 7).await;
-    fetch.reachable.store(false, Ordering::SeqCst);
-    calendar.upcoming(now() + Duration::minutes(5), 7).await;
+    let error = extension.changes("work", None, window()).await.unwrap_err();
 
+    assert_eq!(error.0, "unreachable");
     let lines = logs.lines();
-    assert_eq!(lines.len(), 2, "{lines:?}");
-    assert!(lines[0].starts_with("calendar read events=10 took_ms="), "{}", lines[0]);
-    assert!(lines[1].starts_with("calendar read failed took_ms="), "{}", lines[1]);
-    assert!(lines[1].ends_with(" cause=unreachable kept=true"), "{}", lines[1]);
+    assert!(lines.iter().any(|line| line.starts_with("calendar read failed took_ms=")), "{lines:?}");
     assert!(lines.iter().all(|line| !line.contains("secret-token") && !line.contains("Standup")));
 }
 
 #[tokio::test]
-async fn before_any_read_works_the_calendar_has_no_events_to_give_and_text_that_is_not_ics_is_a_failed_read()
-{
-    let fetch = Scripted::new(FIXTURE);
-    fetch.reachable.store(false, Ordering::SeqCst);
-    let calendar = IcsCalendar::new(ADDRESS, zone(), fetch).unwrap();
-    assert!(calendar.enabled());
-    assert!(calendar.upcoming(now(), 7).await.is_none());
+async fn text_that_is_not_ics_is_a_failed_read() {
+    let (extension, _) = extension_with("<html>not a calendar</html>");
+    assert!(extension.changes("work", None, window()).await.is_err());
+}
 
-    let html = IcsCalendar::new(ADDRESS, zone(), Scripted::new("<html>not a calendar</html>")).unwrap();
-    assert!(html.upcoming(now(), 7).await.is_none());
+#[tokio::test]
+async fn an_address_that_is_not_https_is_not_read_and_the_error_does_not_name_it() {
+    let storage = storage();
+    let address = "http://calendar.example.com/secret-token/basic.ics";
+    save_entries(&storage, &[IcsEntry { id: "a".into(), name: "A".into(), address: address.into() }])
+        .unwrap();
+    let fetch = Scripted::new(FIXTURE);
+    let extension = IcsExtension::new(storage, zone(), fetch.clone());
+
+    let error = extension.changes("a", None, window()).await.unwrap_err();
+    assert!(!error.0.contains("secret-token"));
+    assert_eq!(fetch.fetches(), 0);
+}
+
+#[tokio::test]
+async fn an_address_cannot_be_written() {
+    let (extension, _) = extension_with(FIXTURE);
+    let fields = EventFields {
+        title: "x".into(),
+        start: now(),
+        end: now(),
+        all_day: false,
+        location: None,
+        notes: String::new(),
+    };
+    assert!(extension.create("work", &fields, "k").await.is_err());
+    assert!(extension.change("work", "id", &fields, None, "k").await.is_err());
+    assert!(extension.delete("work", "id", None, "k").await.is_err());
+}
+
+#[test]
+fn the_address_from_the_environment_becomes_the_calendar_named_calendar_once() {
+    let storage = storage();
+    adopt_address(&storage, ADDRESS).unwrap();
+    let adopted = entries(&storage).unwrap();
+    assert_eq!(adopted.len(), 1);
+    assert_eq!((adopted[0].name.as_str(), adopted[0].address.as_str()), ("Calendar", ADDRESS));
+
+    // The user removed it: the variable that is still set does not bring it back.
+    save_entries(&storage, &[]).unwrap();
+    adopt_address(&storage, ADDRESS).unwrap();
+    assert!(entries(&storage).unwrap().is_empty());
+}
+
+#[test]
+fn no_address_or_one_that_is_not_https_adopts_nothing() {
+    let storage = storage();
+    adopt_address(&storage, "").unwrap();
+    adopt_address(&storage, "http://calendar.example.com/secret-token/basic.ics").unwrap();
+    assert!(storage.get(CALENDARS_KEY).unwrap().is_none());
 }
 
 #[tokio::test]

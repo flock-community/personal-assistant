@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 const mod = process.platform === "darwin" ? "Meta" : "Control";
 
 async function send(page: Page, text: string) {
-  await page.getByPlaceholder("Say the thing").fill(text);
+  await page.getByPlaceholder(/^Message/).fill(text);
   await page.getByRole("button", { name: "Send" }).click();
 }
 
@@ -11,8 +11,15 @@ function modeSwitch(page: Page) {
   return page.getByRole("button", { name: /^Mode: .*Change mode$/ });
 }
 
+async function switchEveryModeOn(page: Page) {
+  const catalog = await (await page.request.get("/modes")).json();
+  const modes = catalog.modes.map(({ builtIn: _builtIn, ...mode }: { builtIn: unknown }) => ({ ...mode, retired: false }));
+  await page.request.put("/modes", { data: { ...catalog, modes } });
+}
+
 test.beforeEach(async ({ page }) => {
   await page.request.post("/__dev/backend/modes-reset");
+  await switchEveryModeOn(page);
   await page.request.post("/__dev/backend/reply-delay/0");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
@@ -24,7 +31,7 @@ test.afterEach(async ({ page }) => {
 });
 
 async function openModeSettings(page: Page) {
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" }).click();
   const modes = page.getByRole("form", { name: "Modes" });
   await expect(modes.getByRole("list", { name: "Modes" }).getByRole("listitem")).toHaveCount(6);
   return modes;
@@ -41,7 +48,7 @@ test("the prompt symbol opens the mode menu, and the message is sent in the chos
   await menu.getByRole("menuitemradio", { name: /Plan/ }).click();
   await expect(menu).toBeHidden();
   await expect(modeSwitch(page)).toHaveAccessibleName("Mode: Plan. Change mode");
-  await expect(page.getByPlaceholder("Say the thing")).toBeFocused();
+  await expect(page.getByPlaceholder(/^Message/)).toBeFocused();
 
   const posted = page.waitForRequest((request) => request.url().endsWith("/messages") && request.method() === "POST");
   await send(page, "Move house by June");
@@ -57,7 +64,7 @@ test("a slash command alone switches the mode without sending a message", async 
   await expect(page.getByText("Hello there")).toBeVisible();
 
   await send(page, "/dump");
-  await expect(page.getByPlaceholder("Say the thing")).toHaveValue("");
+  await expect(page.getByPlaceholder(/^Message/)).toHaveValue("");
   await expect(modeSwitch(page)).toHaveAccessibleName("Mode: Braindump. Change mode");
   await expect(page.getByText("/dump")).toHaveCount(0);
 
@@ -68,7 +75,7 @@ test("a slash command alone switches the mode without sending a message", async 
 });
 
 test("the keyboard opens the menu from the field, arrow keys and Enter pick, Esc closes", async ({ page }) => {
-  const field = page.getByPlaceholder("Say the thing");
+  const field = page.getByPlaceholder(/^Message/);
   await field.focus();
   await page.keyboard.press(`${mod}+Period`);
   const menu = page.getByRole("menu", { name: "Mode" });
@@ -98,7 +105,7 @@ test("a session keeps its mode when the user returns to it, and a new session st
   await sessions.getByRole("button", { name: "New session", exact: true }).click();
   await expect(modeSwitch(page)).toHaveAccessibleName("Mode: Sparring. Change mode");
 
-  await sessions.getByRole("button", { name: /Rough day at work/ }).click();
+  await sessions.getByRole("button", { name: /^Rough day at work/ }).click();
   await expect(page.getByRole("main").getByText("Rough day at work")).toBeVisible();
   await expect(modeSwitch(page)).toHaveAccessibleName("Mode: Reflect. Change mode");
 });
@@ -118,7 +125,7 @@ test("the user edits a mode's prompt and name in the settings, and the menu foll
   expect(body.modes[1]).toMatchObject({ id: "BRAINDUMP", name: "Inbox", prompt: "You file what the user says under short headings." });
   await expect(modes.getByRole("status")).toHaveText("Saved. The Modes apply from the next reply.");
 
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("navigation", { name: "Sessions" }).locator("[aria-current=true]").getByRole("button").first().click();
   await modeSwitch(page).click();
   await expect(page.getByRole("menu", { name: "Mode" }).getByRole("menuitemradio", { name: /Inbox/ })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -142,7 +149,7 @@ test("the user adds a mode of their own and sends in it with its command", async
   await expect(modes.getByRole("status")).toHaveText("Saved. The Modes apply from the next reply.");
   await expect(modes.getByText("Added")).toBeVisible();
 
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("navigation", { name: "Sessions" }).locator("[aria-current=true]").getByRole("button").first().click();
   await send(page, "/coach");
   await expect(modeSwitch(page)).toHaveAccessibleName("Mode: Coach. Change mode");
   const posted = page.waitForRequest((request) => request.url().endsWith("/messages") && request.method() === "POST");
@@ -152,19 +159,40 @@ test("the user adds a mode of their own and sends in it with its command", async
   await expect(page.locator(`[data-message-mode="${mode}"]`)).toContainText("Coach");
 });
 
-test("a retired mode leaves the menu, a default cannot be retired, and new sessions start in the chosen default", async ({ page }) => {
-  const modes = await openModeSettings(page);
-  await modes.getByRole("button", { name: /^Sparring \// }).click();
-  await expect(modes.getByRole("group", { name: "Sparring settings" }).getByRole("button", { name: "Retire" })).toBeDisabled();
+test("a fresh assistant offers Sparring and Braindump, and ticking a built-in mode puts it in the menu", async ({ page }) => {
+  await page.request.post("/__dev/backend/modes-reset");
+  await page.reload();
+  await modeSwitch(page).click();
+  const menu = page.getByRole("menu", { name: "Mode" });
+  await expect(menu.getByRole("menuitemradio")).toHaveCount(2);
+  await page.keyboard.press("Escape");
 
-  await modes.getByLabel("New sessions start in").selectOption("ANSWER");
-  await modes.getByRole("button", { name: /^Plan \// }).click();
-  await modes.getByRole("group", { name: "Plan settings" }).getByRole("button", { name: "Retire" }).click();
-  await expect(modes.getByText("Retired")).toBeVisible();
+  const modes = await openModeSettings(page);
+  await expect(modes.getByRole("checkbox", { name: "Plan in the menu" })).not.toBeChecked();
+  await modes.getByRole("checkbox", { name: "Plan in the menu" }).check();
   await modes.getByRole("button", { name: "Save modes" }).click();
   await expect(modes.getByRole("status")).toHaveText("Saved. The Modes apply from the next reply.");
 
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("navigation", { name: "Sessions" }).locator("[aria-current=true]").getByRole("button").first().click();
+  await modeSwitch(page).click();
+  await expect(menu.getByRole("menuitemradio")).toHaveCount(3);
+  await expect(menu.getByRole("menuitemradio", { name: /Plan/ })).toBeVisible();
+});
+
+test("an unticked mode leaves the menu, an unticked default passes to a ticked mode, and new sessions start in the chosen default", async ({ page }) => {
+  const modes = await openModeSettings(page);
+  const sparring = modes.getByRole("checkbox", { name: "Sparring in the menu" });
+  await sparring.uncheck();
+  await expect(modes.getByLabel("New sessions start in")).not.toHaveValue("SPARRING");
+  await sparring.check();
+
+  await modes.getByLabel("New sessions start in").selectOption("ANSWER");
+  await modes.getByRole("checkbox", { name: "Plan in the menu" }).uncheck();
+  await expect(modes.getByText("Off", { exact: true })).toBeVisible();
+  await modes.getByRole("button", { name: "Save modes" }).click();
+  await expect(modes.getByRole("status")).toHaveText("Saved. The Modes apply from the next reply.");
+
+  await page.getByRole("navigation", { name: "Sessions" }).locator("[aria-current=true]").getByRole("button").first().click();
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "New session", exact: true }).first().click();
   await expect(modeSwitch(page)).toHaveAccessibleName("Mode: Answer. Change mode");
   await modeSwitch(page).click();
@@ -189,6 +217,24 @@ test("a refusal from the backend is named next to its field and nothing is saved
   await modes.getByRole("group", { name: "Plan settings" }).getByLabel("Prompt").fill("You plan, at great length.");
   await modes.getByRole("button", { name: "Save modes" }).click();
 
-  await expect(modes.getByRole("group", { name: "Plan settings" }).getByRole("alert")).toContainText("must fit in the assistant's standing instructions");
+  await expect(modes.getByRole("group", { name: "Plan settings" }).getByRole("alert")).toContainText("does not fit in the assistant's standing instructions");
+  await expect(modes.getByRole("alert").last()).toContainText("Not saved. Plan:");
   expect((await (await page.request.get("/modes")).json()).modes[3].prompt).toBe("You plan: turn the goal into short, ordered steps.");
+});
+
+test("the mode menu closes on a press outside, also when its switch never took focus (WebKit)", async ({ page }) => {
+  await modeSwitch(page).evaluate((element) => element.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+  const menu = page.getByRole("menu", { name: "Mode" });
+  await expect(menu).toBeVisible();
+  await page.mouse.click(700, 200);
+  await expect(menu).toBeHidden();
+});
+
+test("Escape from a menu opened with the switch takes the focus back to the switch", async ({ page }) => {
+  await modeSwitch(page).click();
+  const menu = page.getByRole("menu", { name: "Mode" });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(modeSwitch(page)).toBeFocused();
 });

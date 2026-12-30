@@ -8,25 +8,25 @@
 
 import type { Mode, ModeCatalog, ModeInfo } from "../capture/port";
 
-const builtIn = (id: string, name: string, symbol: string, description: string, command: string): ModeInfo => ({
+const builtIn = (id: string, name: string, symbol: string, description: string, command: string, on = true): ModeInfo => ({
   id,
   name,
   symbol,
   description,
   command,
   prompt: "",
-  retired: false,
+  retired: !on,
 });
 
-/** The catalog before the backend has sent one: the built-in Modes, without their prompts. */
+/** The catalog before the backend has sent one: the built-in Modes, without their prompts, Sparring and Braindump on. */
 export const BUILT_IN_CATALOG: ModeCatalog = {
   modes: [
     builtIn("SPARRING", "Sparring", "›", "Questions and pushes back", "spar"),
     builtIn("BRAINDUMP", "Braindump", "≡", "Lists your thoughts back, adds nothing", "dump"),
-    builtIn("ANSWER", "Answer", "?", "Answers directly, no pushback", "answer"),
-    builtIn("PLAN", "Plan", "→", "Turns a goal into steps", "plan"),
-    builtIn("DECIDE", "Decide", "⇆", "Weighs options, you pick one", "decide"),
-    builtIn("REFLECT", "Reflect", "~", "Listens and mirrors back", "reflect"),
+    builtIn("ANSWER", "Answer", "?", "Answers directly, no pushback", "answer", false),
+    builtIn("PLAN", "Plan", "→", "Turns a goal into steps", "plan", false),
+    builtIn("DECIDE", "Decide", "⇆", "Weighs options, you pick one", "decide", false),
+    builtIn("REFLECT", "Reflect", "~", "Listens and mirrors back", "reflect", false),
   ],
   sessionDefault: "SPARRING",
   voiceNoteDefault: "BRAINDUMP",
@@ -231,6 +231,19 @@ function spelled(number: number): string {
   return letters;
 }
 
+export const MAX_PROMPT_CHARS = 2000;
+
+/** The most characters a prompt may have: what the backend reported fits under the framing cap, else 2000. */
+export function promptLimit(catalog: ModeCatalog): number {
+  return Math.min(MAX_PROMPT_CHARS, catalog.promptLimit ?? MAX_PROMPT_CHARS);
+}
+
+/** The backend counts the room in UTF-16 code units, as `length` does, and the 2000 in characters. */
+export function promptFits(prompt: string, limit: number): boolean {
+  const trimmed = prompt.trim();
+  return trimmed !== "" && [...trimmed].length <= MAX_PROMPT_CHARS && trimmed.length <= limit;
+}
+
 /** The Mode as it comes with the assistant; a Mode the user added stays as it is. */
 export function resetMode(mode: ModeInfo): ModeInfo {
   return mode.builtIn ? { ...mode, ...mode.builtIn } : mode;
@@ -250,6 +263,19 @@ export function moveMode(catalog: ModeCatalog, index: number, step: number): Mod
   const modes = [...catalog.modes];
   [modes[index], modes[to]] = [modes[to]!, modes[index]!];
   return { ...catalog, modes };
+}
+
+/**
+ * The catalog with the Mode at `index` in the menu or out of it. The last Mode in the menu stays; a default that leaves
+ * it passes to the first Mode still there.
+ */
+export function switchMode(catalog: ModeCatalog, index: number, on: boolean): ModeCatalog {
+  const id = catalog.modes[index]?.id;
+  const modes = catalog.modes.map((mode, at) => (at === index ? { ...mode, retired: !on } : mode));
+  const first = modes.find((mode) => !mode.retired)?.id;
+  if (!first) return catalog;
+  const keep = (chosen: Mode) => (!on && chosen === id ? first : chosen);
+  return { ...catalog, modes, sessionDefault: keep(catalog.sessionDefault), voiceNoteDefault: keep(catalog.voiceNoteDefault) };
 }
 
 /** What the backend's field name points at, for an inline error: { index, field } or the catalog-level field. */

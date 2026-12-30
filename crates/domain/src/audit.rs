@@ -11,17 +11,19 @@ use regex::Regex;
 use crate::connector::Disclosure;
 use crate::context::{DayFocus, Place, SessionState, focus_by_day};
 use crate::format::{day, minute};
-use crate::mail::MailAssistEntry;
+use crate::mail::{InboxRun, InboxRunMail, MailAssistEntry, MailAssistFailure, MailAssistRun};
 use crate::model::{
     ConnectorExchange, Fact, FactId, Message, MessageId, ModelPart, Provenance, Relation, RelationId,
     Session, SessionId, Subject, Thread, ThreadId, ThreadSummary,
 };
-use crate::round::RoundBrief;
+use crate::round::{RoundBrief, ScheduledTask, TaskRun};
 
 const NO_THREAD: &str = "No thread";
 const DISCLOSURES: &str = "Disclosures";
 const MAIL_ASSIST: &str = "Mail assist";
+const INBOX_RUNS: &str = "Mail inbox runs";
 const DEVELOPMENTS: &str = "Latest developments";
+const TASKS: &str = "Scheduled tasks";
 const FOCUS: &str = "Focus by day";
 
 /// One page of the Audit Export. Other pages link to it as `[[title]]`; `path` places it in an Obsidian vault.
@@ -43,10 +45,23 @@ pub struct AuditRecords<'a> {
     /// The Connector exchanges by the reply they led to.
     pub exchanges: &'a HashMap<MessageId, Vec<ConnectorExchange>>,
     pub relations: &'a HashMap<RelationId, Relation>,
+    /// The mail addresses the user gave the Relations (ADR 0072), each with its Relation.
+    pub addresses: &'a [(String, RelationId)],
     /// What the assistant stored about the user's mail (ADR 0038).
     pub mail_assist: &'a [MailAssistEntry],
+    /// The kept runs of the sweeper and the prefetch, oldest first. The page keeps this order for runs that started
+    /// at the same time, so give them in the order they were written.
+    pub mail_runs: &'a [MailAssistRun],
+    /// The failed tries of summaries and verdicts (PER-151): counts and cause codes only.
+    pub mail_failures: &'a [MailAssistFailure],
+    /// The Mail Inbox Runs (ADR 0074), oldest first, and the mails they took by run and position.
+    pub inbox_runs: &'a [InboxRun],
+    pub inbox_mails: &'a [InboxRunMail],
     /// The Latest developments that Rounds wrote and that are still kept (ADR 0040).
     pub briefs: &'a [RoundBrief],
+    /// The Scheduled Tasks the user wrote and their kept runs (ADR 0080).
+    pub tasks: &'a [ScheduledTask],
+    pub task_runs: &'a [TaskRun],
     /// Where the user is: a day's focus is the check-in of that day in the user's zone.
     pub place: &'a Place,
 }
@@ -60,7 +75,9 @@ pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
     result.extend(pages.focus_page());
     result.extend(pages.disclosures_page());
     result.extend(pages.mail_assist_page());
+    result.extend(pages.inbox_runs_page());
     result.extend(pages.developments_page());
+    result.extend(pages.tasks_page(records));
     result
 }
 
@@ -76,8 +93,14 @@ struct Pages<'a> {
     focus: Vec<DayFocus<'a>>,
     exchanges: &'a HashMap<MessageId, Vec<ConnectorExchange>>,
     relations: &'a HashMap<RelationId, Relation>,
+    addresses: &'a [(String, RelationId)],
     mail_assist: Vec<&'a MailAssistEntry>,
+    mail_runs: Vec<&'a MailAssistRun>,
+    mail_failures: Vec<&'a MailAssistFailure>,
+    inbox_runs: &'a [InboxRun],
+    inbox_mails: &'a [InboxRunMail],
     briefs: Vec<&'a RoundBrief>,
+    tasks: usize,
     session_by_message: HashMap<MessageId, &'a Session>,
     facts_by_message: HashMap<MessageId, Vec<&'a Fact>>,
     fact_by_id: HashMap<FactId, &'a Fact>,
@@ -92,7 +115,8 @@ impl<'a> Pages<'a> {
         let mut threads: Vec<&Thread> = records.threads.values().collect();
         threads.sort_by_key(|thread| thread.name.to_lowercase());
         let mut subjects = vec![Subject::User];
-        for id in facts.iter().flat_map(|fact| fact.relations()) {
+        let addressed = records.addresses.iter().map(|(_, id)| *id);
+        for id in facts.iter().flat_map(|fact| fact.relations()).chain(addressed) {
             if !subjects.contains(&Subject::Relation(id)) {
                 subjects.push(Subject::Relation(id));
             }
@@ -112,6 +136,10 @@ impl<'a> Pages<'a> {
         mail_assist.sort_by(|a, b| {
             (a.updated_at, &a.mail_id, a.kind.name()).cmp(&(b.updated_at, &b.mail_id, b.kind.name()))
         });
+        let mut mail_runs: Vec<&MailAssistRun> = records.mail_runs.iter().collect();
+        mail_runs.sort_by_key(|r| r.started_at);
+        let mut mail_failures: Vec<&MailAssistFailure> = records.mail_failures.iter().collect();
+        mail_failures.sort_by(|a, b| (&a.mail_id, a.kind.name()).cmp(&(&b.mail_id, b.kind.name())));
         let mut briefs: Vec<&RoundBrief> = records.briefs.iter().collect();
         briefs.sort_by_key(|b| (b.written_at, b.round_id));
         Self {
@@ -126,8 +154,14 @@ impl<'a> Pages<'a> {
             focus: focus_by_day(records.sessions, records.place),
             exchanges: records.exchanges,
             relations: records.relations,
+            addresses: records.addresses,
             mail_assist,
+            mail_runs,
+            mail_failures,
+            inbox_runs: records.inbox_runs,
+            inbox_mails: records.inbox_mails,
             briefs,
+            tasks: records.tasks.len(),
             session_by_message,
             facts_by_message,
             fact_by_id,
@@ -143,18 +177,26 @@ impl<'a> Pages<'a> {
     }
 
     fn index(&self) -> AuditPage {
-        let mut body = format!("## Sessions ({})\n\n", self.sessions.len());
+        let mut body = format!("## Sessions · {}\n\n", self.sessions.len());
         for session in &self.sessions {
-            let statements: usize = session.messages.iter().map(|m| self.statements_of(m.id()).len()).sum();
+            // The link reads as the client names a Session: its own name, else its Thread's, else "Session".
+            let thread = session
+                .thread_id
+                .and_then(|id| self.thread_by_id.get(&id))
+                .map(|thread| thread.name.as_str());
+            let name = session.title.as_deref().or(thread).unwrap_or("Session");
+            let count = session.messages.len();
             let _ = writeln!(
                 body,
-                "- {} · {} · Messages: {} · Statements: {statements}",
-                link(&session_title(session)),
-                self.thread_name(session.thread_id),
-                session.messages.len()
+                "- [[{}|{}]] · {} · {count} message{}{}",
+                session_title(session),
+                link_safe(name),
+                session.opened_at.format("%-d %b"),
+                if count == 1 { "" } else { "s" },
+                if session.closed_at.is_none() { " · *open*" } else { "" }
             );
         }
-        let _ = write!(body, "\n## Threads ({})\n\n", self.threads.len());
+        let _ = write!(body, "\n## Threads · {}\n\n", self.threads.len());
         for thread in &self.threads {
             let (current, superseded) = self.thread_facts(thread.id);
             let _ = writeln!(
@@ -165,7 +207,7 @@ impl<'a> Pages<'a> {
                 superseded.len()
             );
         }
-        let _ = write!(body, "\n## Subjects ({})\n\n", self.subjects.len());
+        let _ = write!(body, "\n## Subjects · {}\n\n", self.subjects.len());
         for subject in &self.subjects {
             let count = self.facts.iter().filter(|fact| is_about(fact, *subject)).count();
             let _ = writeln!(body, "- {} · Facts: {count}", link(&self.subject_title(*subject)));
@@ -175,14 +217,25 @@ impl<'a> Pages<'a> {
         }
         if !self.disclosures.is_empty() {
             let _ =
-                write!(body, "\n## Disclosures ({})\n\n- {}\n", self.disclosures.len(), link(DISCLOSURES));
+                write!(body, "\n## Disclosures · {}\n\n- {}\n", self.disclosures.len(), link(DISCLOSURES));
         }
-        if !self.mail_assist.is_empty() {
-            let _ =
-                write!(body, "\n## {MAIL_ASSIST} ({})\n\n- {}\n", self.mail_assist.len(), link(MAIL_ASSIST));
+        if !self.mail_assist.is_empty() || !self.mail_runs.is_empty() || !self.mail_failures.is_empty() {
+            let _ = write!(
+                body,
+                "\n## {MAIL_ASSIST} ({})\n\n- {} · Runs: {}\n",
+                self.mail_assist.len(),
+                link(MAIL_ASSIST),
+                self.mail_runs.len()
+            );
+        }
+        if !self.inbox_runs.is_empty() {
+            let _ = write!(body, "\n## {INBOX_RUNS} ({})\n\n- {}\n", self.inbox_runs.len(), link(INBOX_RUNS));
         }
         if !self.briefs.is_empty() {
             let _ = write!(body, "\n## {DEVELOPMENTS} ({})\n\n- {}\n", self.briefs.len(), link(DEVELOPMENTS));
+        }
+        if self.tasks > 0 {
+            let _ = write!(body, "\n## {TASKS} ({})\n\n- {}\n", self.tasks, link(TASKS));
         }
         page("Index".into(), "Index.md".into(), body)
     }
@@ -232,7 +285,7 @@ impl<'a> Pages<'a> {
                         reply.recalled.iter().filter_map(|id| self.fact_by_id.get(id).copied()).collect();
                     self.fact_list(&mut body, "Recalled:", "Recalled nothing.", &recalled);
                     let sent: Vec<&&Disclosure> =
-                        self.disclosures.iter().filter(|d| d.reply_id == reply.id).collect();
+                        self.disclosures.iter().filter(|d| d.reply_id == Some(reply.id)).collect();
                     if !sent.is_empty() {
                         body.push_str("\nSent out:\n\n");
                         for disclosure in sent {
@@ -287,6 +340,15 @@ impl<'a> Pages<'a> {
         let title = self.subject_title(subject);
         let about: Vec<&Fact> = self.facts.iter().filter(|fact| is_about(fact, subject)).copied().collect();
         let mut body = String::new();
+        let addresses: Vec<&str> = self
+            .addresses
+            .iter()
+            .filter(|(_, id)| subject == Subject::Relation(*id))
+            .map(|(address, _)| address.as_str())
+            .collect();
+        if !addresses.is_empty() {
+            let _ = writeln!(body, "Mail addresses you gave this person: {}\n", addresses.join(", "));
+        }
         if about.is_empty() {
             body.push_str("No Facts.\n");
         }
@@ -349,19 +411,65 @@ impl<'a> Pages<'a> {
         Some(page(DISCLOSURES.into(), format!("{DISCLOSURES}.md"), body))
     }
 
-    fn mail_assist_page(&self) -> Option<AuditPage> {
-        if self.mail_assist.is_empty() {
+    fn inbox_runs_page(&self) -> Option<AuditPage> {
+        if self.inbox_runs.is_empty() {
             return None;
         }
-        let blocks: Vec<String> = self
+        let mut blocks = Vec::new();
+        for run in self.inbox_runs {
+            let mut block = format!(
+                "## Run {} · {} · started {} · {} · {}\n",
+                run.id,
+                run.origin.name(),
+                minute(run.started_at),
+                run.ended_at.map_or("not ended".into(), |at| format!("ended {}", minute(at))),
+                run.outcome.map_or("no outcome", |outcome| outcome.name()),
+            );
+            if run.older_not_read {
+                block.push_str("\nOlder mail was not read.\n");
+            }
+            if let Some(summary) = &run.summary {
+                let _ = write!(block, "\n{}\n", quote(summary));
+            }
+            let mails: Vec<&InboxRunMail> = self.inbox_mails.iter().filter(|m| m.run_id == run.id).collect();
+            if !mails.is_empty() {
+                block.push('\n');
+            }
+            for mail in mails {
+                let _ = writeln!(
+                    block,
+                    "- {} · thread {} · {} · {}",
+                    mail.mail_id,
+                    mail.thread_id,
+                    mail.state.name(),
+                    mail.closed_as.map_or("open".into(), |closed| {
+                        format!(
+                            "{}{}",
+                            closed.name(),
+                            mail.closed_at.map_or(String::new(), |at| format!(" {}", minute(at)))
+                        )
+                    })
+                );
+            }
+            blocks.push(block);
+        }
+        Some(page(INBOX_RUNS.into(), format!("{INBOX_RUNS}.md"), blocks.join("\n")))
+    }
+
+    fn mail_assist_page(&self) -> Option<AuditPage> {
+        if self.mail_assist.is_empty() && self.mail_runs.is_empty() && self.mail_failures.is_empty() {
+            return None;
+        }
+        let mut blocks: Vec<String> = self
             .mail_assist
             .iter()
             .map(|row| {
                 format!(
-                    "{} · thread {} · {} · {} · created {} · updated {}\n\n{}\n",
+                    "{} · thread {} · {} · {} · {} · created {} · updated {}\n\n{}\n",
                     row.mail_id,
                     row.thread_id,
                     row.kind.name(),
+                    row.origin.map_or("origin unknown".into(), |o| format!("asked by the {}", o.name())),
                     row.model.as_deref().unwrap_or("no model"),
                     minute(row.created_at),
                     minute(row.updated_at),
@@ -369,6 +477,40 @@ impl<'a> Pages<'a> {
                 )
             })
             .collect();
+        if !self.mail_runs.is_empty() {
+            let mut runs = String::from("## Runs\n\n");
+            for run in &self.mail_runs {
+                let counts = if run.task == "sweep" {
+                    format!("deleted {} · blanked {}", run.deleted, run.blanked)
+                } else {
+                    format!("handled {} · skipped {}", run.handled, run.skipped)
+                };
+                let _ = writeln!(
+                    runs,
+                    "- {} · started {} · ended {} · {} · {counts}",
+                    run.task,
+                    minute(run.started_at),
+                    minute(run.ended_at),
+                    run.outcome.name()
+                );
+            }
+            blocks.push(runs);
+        }
+        if !self.mail_failures.is_empty() {
+            let mut failures = String::from("## Failures\n\n");
+            for failure in &self.mail_failures {
+                let _ = writeln!(
+                    failures,
+                    "- {} · {} · tries: {} · {} · last {}",
+                    failure.mail_id,
+                    failure.kind.name(),
+                    failure.tries,
+                    failure.cause.name(),
+                    minute(failure.last_failed_at)
+                );
+            }
+            blocks.push(failures);
+        }
         Some(page(MAIL_ASSIST.into(), format!("{MAIL_ASSIST}.md"), blocks.join("\n")))
     }
 
@@ -393,15 +535,62 @@ impl<'a> Pages<'a> {
         Some(page(DEVELOPMENTS.into(), format!("{DEVELOPMENTS}.md"), blocks.join("\n")))
     }
 
+    /// Each task under its title, the name the user gave it or the start of its prompt, with its prompt, trigger and
+    /// scope (`describe` names Gmail), then its kept runs, oldest first, with why a failed one failed and the Session
+    /// each posted in.
+    fn tasks_page(&self, records: &AuditRecords<'_>) -> Option<AuditPage> {
+        if records.tasks.is_empty() {
+            return None;
+        }
+        let blocks: Vec<String> = records
+            .tasks
+            .iter()
+            .map(|task| {
+                let mut block = format!(
+                    "## {}\n\nCreated {} · {}{}\n\n{}\n",
+                    task.title(),
+                    minute(task.created_at),
+                    task.describe(records.place.zone),
+                    if task.scope.is_empty() { " · local only" } else { "" },
+                    quote(&task.prompt)
+                );
+                let mut runs: Vec<&TaskRun> =
+                    records.task_runs.iter().filter(|r| r.task_id == task.id).collect();
+                runs.sort_by_key(|run| run.started_at);
+                if !runs.is_empty() {
+                    block.push('\n');
+                }
+                for run in runs {
+                    let session = run
+                        .session_id
+                        .as_ref()
+                        .and_then(|id| self.sessions.iter().find(|s| &s.id == id))
+                        .map(|s| format!(" · {}", link(&session_title(s))))
+                        .unwrap_or_default();
+                    let failure = run.failure.map(|f| format!(" ({})", f.name())).unwrap_or_default();
+                    let _ = writeln!(
+                        block,
+                        "- {} · {}{failure}{session}",
+                        minute(run.started_at),
+                        run.outcome.name()
+                    );
+                }
+                block
+            })
+            .collect();
+        Some(page(TASKS.into(), format!("{TASKS}.md"), blocks.join("\n")))
+    }
+
     fn disclosure_line(&self, disclosure: &Disclosure) -> String {
+        let destination = disclosure.destination.as_ref().map(|d| format!(" → {d}")).unwrap_or_default();
         format!(
-            "{} · {} {} · {} · {} · {}",
+            "{} · {} {} · {}{destination} · {} · {}",
             minute(disclosure.disclosed_at),
             disclosure.connector,
             disclosure.tool,
             disclosure.arguments,
             disclosure.choice.name().to_lowercase(),
-            self.message_link(disclosure.reply_id)
+            disclosure.reply_id.map_or_else(|| "no Session".to_string(), |reply| self.message_link(reply))
         )
     }
 

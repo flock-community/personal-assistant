@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use pa_adapters::outbound::connector::{ConnectorProcess, GmailConnector};
-use pa_application::port::outbound::Connector;
+use pa_application::port::outbound::{CONNECTOR_REFUSED, Connector};
 use pa_domain::connector::{ApprovalChoice, ToolKind};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -108,19 +108,53 @@ impl Stand {
 }
 
 #[tokio::test]
-async fn the_connector_offers_three_lookups_and_modify_labels_as_the_one_outward_act_without_always() {
+async fn the_connector_offers_three_lookups_and_six_outward_acts_and_modify_labels_without_always() {
     let connector = gmail(Duration::from_secs(5)).await.connector;
     let tools = connector.tools();
 
     assert_eq!(connector.name(), "gmail");
     let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["search_messages", "get_message", "list_labels", "modify_labels"]);
+    assert_eq!(
+        names,
+        [
+            "search_messages",
+            "get_message",
+            "list_labels",
+            "modify_labels",
+            "archive_message",
+            "unarchive_message",
+            "label_assistant",
+            "report_spam",
+            "unreport_spam"
+        ]
+    );
     for lookup in tools.iter().filter(|t| t.kind == ToolKind::Lookup) {
         assert_eq!(lookup.offered(), ApprovalChoice::ALL);
     }
     let modify = tools.iter().find(|t| t.name == "modify_labels").unwrap();
     assert_eq!(modify.kind, ToolKind::OutwardAct);
     assert_eq!(modify.offered(), [ApprovalChoice::Once, ApprovalChoice::Session, ApprovalChoice::Deny]);
+}
+
+/// ADR 0066: in a Session the model is offered archive and its undo as Outward Acts with once, Session and deny, never
+/// always; "always" is for the button in the Mail tab only.
+#[tokio::test]
+async fn the_model_is_offered_archive_and_unarchive_as_outward_acts_with_once_session_and_deny() {
+    let tools = gmail(Duration::from_secs(5)).await.connector.tools();
+
+    for name in ["archive_message", "unarchive_message", "label_assistant", "report_spam", "unreport_spam"] {
+        let tool = tools.iter().find(|t| t.name == name).unwrap();
+        assert_eq!(tool.kind, ToolKind::OutwardAct, "{name}");
+        assert_eq!(
+            tool.offered(),
+            [ApprovalChoice::Once, ApprovalChoice::Session, ApprovalChoice::Deny],
+            "{name}"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&tool.parameters_schema).unwrap()["required"],
+            serde_json::json!(["message_id"])
+        );
+    }
 }
 
 #[tokio::test]
@@ -184,6 +218,67 @@ async fn a_tool_error_from_the_connector_is_a_failure_that_carries_no_mail_text(
     assert!(!failure.contains("404") && !failure.contains("m-nope"));
 }
 
+/// ADR 0066: a call the Connector refused before any change, or that Gmail answered with a 4xx, changed nothing, and
+/// the adapter says so. These are the Connector's real texts, so a rewording on either side fails here. Any other
+/// failure, such as a 5xx, may have been made, so it stays an ordinary failure.
+#[tokio::test]
+async fn a_refusal_of_the_connector_or_of_gmail_says_nothing_was_changed_and_a_server_error_does_not() {
+    let gmail = gmail(Duration::from_secs(5)).await;
+    Mock::given(method("GET"))
+        .and(path("/gmail/v1/users/me/messages/m-trash"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "id": "m-trash", "labelIds": ["TRASH"] })),
+        )
+        .mount(&gmail.google)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/gmail/v1/users/me/messages/m-inbox"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "id": "m-inbox", "labelIds": ["INBOX"] })),
+        )
+        .mount(&gmail.google)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/gmail/v1/users/me/messages/m-down/modify"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&gmail.google)
+        .await;
+
+    let in_trash =
+        gmail.connector.call("unarchive_message", r#"{"message_id":"m-trash"}"#).await.unwrap_err();
+    let unknown = gmail.connector.call("archive_message", r#"{"message_id":"m-nope"}"#).await.unwrap_err();
+    let down = gmail.connector.call("archive_message", r#"{"message_id":"m-down"}"#).await.unwrap_err();
+
+    let not_in_spam = gmail.connector.call("unreport_spam", r#"{"message_id":"m-inbox"}"#).await.unwrap_err();
+    let bad_id = gmail.connector.call("archive_message", r#"{"message_id":"../m-1"}"#).await.unwrap_err();
+    let no_tool = gmail.connector.call("delete_message", r#"{"message_id":"m-1"}"#).await.unwrap_err();
+    let no_id = gmail.connector.call("archive_message", "{}").await.unwrap_err();
+
+    assert_eq!(
+        [&in_trash, &unknown, &bad_id, &no_tool, &not_in_spam].map(|e| e.0.as_str()),
+        [CONNECTOR_REFUSED; 5]
+    );
+    // Not listed as a refusal, so the adapter does not claim that nothing was changed.
+    assert_ne!(down.0, CONNECTOR_REFUSED);
+    assert_ne!(no_id.0, CONNECTOR_REFUSED);
+}
+
+/// The modify POST reaches Gmail but its answer comes after the Connector's request timeout: Gmail may have acted on it.
+#[tokio::test]
+async fn a_modify_whose_answer_comes_too_late_may_have_been_made() {
+    let gmail = gmail(Duration::from_secs(20)).await;
+    Mock::given(method("POST"))
+        .and(path("/gmail/v1/users/me/messages/m-1/modify"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})).set_delay(Duration::from_secs(8)))
+        .expect(1)
+        .mount(&gmail.google)
+        .await;
+
+    let late = gmail.connector.call("archive_message", r#"{"message_id":"m-1"}"#).await.unwrap_err();
+
+    assert_ne!(late.0, CONNECTOR_REFUSED);
+}
+
 #[tokio::test]
 async fn arguments_that_are_not_a_json_object_are_refused_before_the_process_is_asked() {
     let gmail = gmail(Duration::from_secs(5)).await;
@@ -238,4 +333,46 @@ async fn a_process_that_ended_is_started_again_by_the_next_call() {
 
     assert!(stand.connector.call("list_labels", "{}").await.is_ok());
     assert_eq!(stand.starts(), 2);
+}
+
+/// ADR 0075: a label call that created the label "Assistant" and then got a 4xx from Gmail changed something, so it is
+/// not a refusal; the same 4xx with the label already there changed nothing, and is one.
+#[tokio::test]
+async fn a_label_call_that_created_the_label_before_gmail_refused_the_mail_is_a_failure_and_not_a_refusal() {
+    let gmail = gmail(Duration::from_secs(5)).await;
+    Mock::given(method("GET"))
+        .and(path("/gmail/v1/users/me/labels"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "labels": [] })))
+        .up_to_n_times(1)
+        .mount(&gmail.google)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/gmail/v1/users/me/labels"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({ "id": "Label_1", "name": "Assistant" })),
+        )
+        .expect(1)
+        .mount(&gmail.google)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/gmail/v1/users/me/messages/m-gone/modify"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&gmail.google)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/gmail/v1/users/me/labels"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({ "labels": [{ "id": "Label_1", "name": "Assistant", "type": "user" }] }),
+            ),
+        )
+        .mount(&gmail.google)
+        .await;
+
+    let created_then_refused =
+        gmail.connector.call("label_assistant", r#"{"message_id":"m-gone"}"#).await.unwrap_err();
+    let refused = gmail.connector.call("label_assistant", r#"{"message_id":"m-gone"}"#).await.unwrap_err();
+
+    assert_ne!(created_then_refused.0, CONNECTOR_REFUSED);
+    assert_eq!(refused.0, CONNECTOR_REFUSED);
 }

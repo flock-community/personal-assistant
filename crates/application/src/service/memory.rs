@@ -1,4 +1,4 @@
-//! ADR 0028: the model server can refuse a call because it has no memory to load the model. The watch keeps the last
+//! ADR 0052: the model server can refuse a call because it has no memory to load the model. The watch keeps the last
 //! refusal and the model sizes refusals named, and asks the server for its own estimates, so the user is told what
 //! did not fit and what does; the background work the refusals left waiting runs again once memory frees.
 
@@ -12,7 +12,7 @@ use pa_domain::connector::{ModelTool, ToolExchange};
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::Context;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
-use pa_domain::mail::{MailPrompt, VerdictReply};
+use pa_domain::mail::{MailPrompt, MailProposal, VerdictReply};
 use pa_domain::notebook::PagePrompt;
 use pa_domain::round::{BriefReply, RoundPrompt};
 
@@ -186,6 +186,14 @@ impl ModelGateway for MemoryWatch {
 
     async fn check_mail(&self, prompt: &MailPrompt) -> Result<VerdictReply, ModelError> {
         self.observe(self.inner.check_mail(prompt).await, true)
+    }
+
+    async fn draft_mail_reply(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
+        self.observe(self.inner.draft_mail_reply(prompt).await, true)
+    }
+
+    async fn propose_mail_act(&self, prompt: &MailPrompt) -> Result<MailProposal, ModelError> {
+        self.observe(self.inner.propose_mail_act(prompt).await, true)
     }
 
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {

@@ -10,6 +10,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 
+use crate::address::phrase_query;
 use crate::format::{day, minute};
 use crate::model::{
     Fact, ModelPart, Provenance, Relation, RelationId, Subject, Thread, ThreadId, linked_relations,
@@ -28,6 +29,16 @@ pub enum PageKind {
 }
 
 impl PageKind {
+    /// The kind of the page at `path`, by the folders of [`plan_pages`].
+    pub fn of_path(path: &str) -> Self {
+        match path.split_once('/').map(|(folder, _)| folder) {
+            Some("Threads") => PageKind::Thread,
+            Some("Lexicon") => PageKind::Lexicon,
+            Some("Relations") => PageKind::Relation,
+            _ => PageKind::About,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             PageKind::About => "about",
@@ -405,6 +416,34 @@ pub fn page_body(content: &str) -> String {
 /// The body for reading outside Obsidian: a link shows its page name.
 pub fn readable(content: &str) -> String {
     LINK.replace_all(&page_body(content), "$2").into_owned()
+}
+
+/// One page of the Notebook view (ADR 0072).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadingPage {
+    pub title: String,
+    pub kind: PageKind,
+    /// The readable body with each heading one level down, under the view's own `# Notebook`.
+    pub markdown: String,
+    /// On a Thread page, when Gmail is connected: the Gmail search for the page's title. It travels next to the text,
+    /// so no text the model wrote decides what opens in the app.
+    pub mail_query: Option<String>,
+}
+
+/// One page of the Notebook view; `mail` says Gmail is connected. The page file is not changed.
+pub fn reading_page(path: &str, title: &str, content: &str, mail: bool) -> ReadingPage {
+    let markdown = readable(content)
+        .split('\n')
+        .map(|line| if line.starts_with('#') { format!("#{line}") } else { line.to_string() })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let kind = PageKind::of_path(path);
+    ReadingPage {
+        title: title.to_string(),
+        kind,
+        markdown,
+        mail_query: (mail && kind == PageKind::Thread).then(|| phrase_query(title)),
+    }
 }
 
 fn strip_frontmatter(content: &str) -> &str {

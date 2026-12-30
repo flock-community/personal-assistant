@@ -1,9 +1,12 @@
 pub mod calendar;
 pub mod connector;
+pub mod demo;
+pub mod documents;
 pub mod egress;
-pub mod extension;
 pub mod model;
+pub mod model_download;
 pub mod notebook;
 pub mod persistence;
+mod program;
 pub mod transcription;
 pub mod vault;

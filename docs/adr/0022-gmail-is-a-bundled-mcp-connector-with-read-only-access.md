@@ -1,8 +1,19 @@
 # Gmail is a bundled MCP Connector, with read-only access first
 
-Amended by ADR 0044: an Extension that we do not ship can be added.
+Amended by ADR 0046: an Extension that we do not ship can be added.
 
 Amended by ADR 0039: an Outward Act the user starts with a button offers "always".
+
+Amended by ADR 0066: `archive_message` and `unarchive_message` remove and add INBOX; no other tool reaches it.
+
+Amended by ADR 0075: `label_assistant` creates the label "Assistant" when it is missing and applies it to one message.
+It is the one tool that creates a label, and the name is fixed in the Connector.
+
+Amended by ADR 0089: the user can also connect with an app password over IMAP. The Connector has nine tools.
+
+Amended by ADR 0094: the user can add MCP servers.
+
+Amended by ADR 0088: the user connects Gmail on the Features page, and the credentials can be in the database.
 
 ## Context
 

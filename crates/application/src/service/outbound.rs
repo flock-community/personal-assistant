@@ -2,18 +2,20 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use pa_domain::connector::{
-    ApprovalChoice, ApprovalStatus, ConnectorTool, Disclosure, ModelTool, PendingApproval, ToolCall,
-    ToolExchange, ToolKind, wrap_connector_content,
+    ApprovalChoice, ApprovalStatus, ConnectorTool, Disclosure, Link, LinkKind, ModelTool, PendingApproval,
+    ToolCall, ToolExchange, ToolKind, wrap_connector_content,
 };
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{ApprovalId, DisclosureId, MessageId, SessionId};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::port::outbound::{ApprovalStore, BlockedCallLog, Clock, Connector, DisclosureStore, StoreError};
+use crate::port::outbound::{
+    Acted, AddedConnectors, ApprovalStore, BlockedCallLog, CONNECTOR_REFUSED, Clock, Connector,
+    DisclosureStore, NoAddedConnectors, StoreError,
+};
 
 pub const MAY_HAVE_BEEN_MADE: &str = "The call may have been made; check before asking again.";
-pub const WITHDRAWN_NOTE: &str = "The user went on without approving this request, so it was not made.";
 pub const NOT_ON_OFFER: &str =
     "That is not a tool on offer, or its arguments are not a JSON object. Nothing was sent.";
 
@@ -37,6 +39,41 @@ pub enum Assessment {
     NeedsApproval(Box<PendingApproval>),
     /// A Lookup of the Vault, which reads inside the Custody Boundary (ADR 0037): no Approval, no Disclosure.
     WithinCustody(ToolCall),
+    /// The Connector refused the call before the user was asked, such as a change to a Vault note that changed since
+    /// the model read it (ADR 0064). Nothing was asked or sent; the exchange tells the model why.
+    Declined(ToolExchange),
+}
+
+/// The acts a button in the client may send through the port (ADR 0066), by Connector and tool, and the label a Mail
+/// Inbox Run puts on the mails it took, under the standing Approval the user gave a button (ADR 0075), Report spam and
+/// its undo (ADR 0078), and the Vault's own acts for Inform and its undo (ADR 0081), asked Once.
+const BUTTON_ACTS: [(&str, &str); 8] = [
+    ("gmail", "archive_message"),
+    ("gmail", "unarchive_message"),
+    ("gmail", "label_assistant"),
+    ("gmail", "report_spam"),
+    ("gmail", "unreport_spam"),
+    ("vault", "write"),
+    ("vault", "edit"),
+    ("vault", "trash"),
+];
+
+/// Tools only a button path sends, never the model: it is not offered them, and a call it makes anyway is a Blocked
+/// Call (ADR 0075, ADR 0078).
+const BUTTON_ONLY: [(&str, &str); 3] =
+    [("gmail", "label_assistant"), ("gmail", "report_spam"), ("gmail", "unreport_spam")];
+
+/// What came of a button act.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ButtonAct {
+    /// The Connector answered.
+    Sent,
+    /// The call failed after its Disclosure was written: it may have been made.
+    Failed,
+    /// The Connector refused the call after its Disclosure was written. Nothing was changed.
+    Refused,
+    /// Not a button act, or its Connector is not on offer. Nothing was written or sent.
+    NotOnOffer,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -49,9 +86,12 @@ pub enum ConnectorSetupError {
     DuplicateTool(String),
 }
 
+#[derive(Clone)]
 struct Offered {
     connector: Arc<dyn Connector>,
     tool: ConnectorTool,
+    /// The user added its Connector (ADR 0094).
+    added: bool,
 }
 
 /// The one place a call to a Connector leaves from (ADR 0020). It refuses a call without an Approval for that exact
@@ -62,10 +102,30 @@ struct Offered {
 pub struct OutboundPort {
     offered: HashMap<String, Offered>,
     order: Vec<String>,
+    added: Arc<dyn AddedConnectors>,
     approvals: Arc<dyn ApprovalStore>,
     disclosures: Arc<dyn DisclosureStore>,
     blocked: Arc<dyn BlockedCallLog>,
     clock: Arc<dyn Clock>,
+}
+
+impl Offered {
+    /// Whether the model is offered the tool: its Connector is usable and no button path keeps it for itself.
+    fn for_model(&self) -> bool {
+        self.connector.enabled() && !BUTTON_ONLY.contains(&(self.connector.name(), self.tool.name.as_str()))
+    }
+
+    fn as_model_tool(&self) -> ModelTool {
+        ModelTool {
+            name: model_name(self.connector.as_ref(), &self.tool),
+            description: self.tool.description.clone(),
+            parameters_schema: self.tool.parameters_schema.clone(),
+        }
+    }
+}
+
+fn model_name(connector: &dyn Connector, tool: &ConnectorTool) -> String {
+    format!("{}_{}", connector.name(), tool.name)
 }
 
 impl OutboundPort {
@@ -91,35 +151,58 @@ impl OutboundPort {
             }
             names.push(name.clone());
             for tool in connector.tools() {
-                let model_name = format!("{name}_{}", tool.name);
+                let model_name = model_name(connector.as_ref(), &tool);
                 if offered.contains_key(&model_name) {
                     return Err(ConnectorSetupError::DuplicateTool(model_name));
                 }
                 order.push(model_name.clone());
-                offered.insert(model_name, Offered { connector: connector.clone(), tool });
+                offered.insert(model_name, Offered { connector: connector.clone(), tool, added: false });
             }
         }
-        Ok(Self { offered, order, approvals, disclosures, blocked, clock })
+        let added = Arc::new(NoAddedConnectors);
+        Ok(Self { offered, order, added, approvals, disclosures, blocked, clock })
+    }
+
+    pub fn with_added(self, added: Arc<dyn AddedConnectors>) -> Self {
+        Self { added, ..self }
+    }
+
+    /// The tools of the Connectors the user added, as they are now.
+    fn added(&self) -> Vec<Offered> {
+        self.added
+            .current()
+            .into_iter()
+            .flat_map(|connector| {
+                let tools = connector.tools();
+                tools.into_iter().map(move |tool| Offered { connector: connector.clone(), tool, added: true })
+            })
+            .collect()
+    }
+
+    /// The tool the model calls by `name`. A tool of a Connector we ship comes first, so an added one cannot take its
+    /// place.
+    fn find(&self, name: &str) -> Option<Offered> {
+        self.offered.get(name).cloned().or_else(|| {
+            self.added().into_iter().find(|added| model_name(added.connector.as_ref(), &added.tool) == name)
+        })
+    }
+
+    pub fn added_tools(&self) -> Vec<ModelTool> {
+        self.added().iter().filter(|added| added.for_model()).map(Offered::as_model_tool).collect()
     }
 
     pub fn tools(&self) -> Vec<ModelTool> {
         self.order
             .iter()
-            .filter(|name| self.offered[*name].connector.enabled())
-            .map(|name| {
-                let offered = &self.offered[name];
-                ModelTool {
-                    name: name.clone(),
-                    description: offered.tool.description.clone(),
-                    parameters_schema: offered.tool.parameters_schema.clone(),
-                }
-            })
+            .map(|name| &self.offered[name])
+            .filter(|offered| offered.for_model())
+            .map(Offered::as_model_tool)
             .collect()
     }
 
     /// Decides what the model's call needs in the turn. Nothing is sent.
     pub fn assess(&self, turn: &TurnInProgress<'_>, call: &ToolCall) -> Result<Assessment, StoreError> {
-        let Some(target) = self.offered.get(&call.name).filter(|t| t.connector.enabled()) else {
+        let Some(target) = self.find(&call.name).filter(Offered::for_model) else {
             self.blocked.record(&BlockedCall::tool(
                 turn.session_id,
                 &call.name,
@@ -130,30 +213,42 @@ impl OutboundPort {
             return Ok(Assessment::Refused);
         };
         let Some(arguments) = canonical_json(&call.arguments) else { return Ok(Assessment::Refused) };
-        let call = ToolCall { arguments: arguments.clone(), ..call.clone() };
         if target.tool.kind == ToolKind::Lookup && target.connector.within_custody() {
-            return Ok(Assessment::WithinCustody(call));
+            return Ok(Assessment::WithinCustody(ToolCall { arguments, ..call.clone() }));
         }
+        let call = ToolCall { arguments: arguments.clone(), ..call.clone() };
         // ADR 0020 amendment: while the model reads Connector content, in its Context or from a call of this turn,
-        // an Outward Act is asked again, even under Always.
-        let ask_again = target.tool.kind == ToolKind::OutwardAct
+        // an Outward Act is asked again, even under Always. So is every call to an added Connector (ADR 0094): what a
+        // Lookup sends there could be what the content asked for.
+        let ask_again = (target.added || target.tool.kind == ToolKind::OutwardAct)
             && (turn.context_tainted || turn.exchanges.iter().any(|e| e.connector_content));
         let connector = target.connector.name();
         if !ask_again
             && let Some(standing) = self.approvals.standing(connector, &target.tool.name, turn.session_id)?
+            && target.tool.offered().contains(&standing.choice())
         {
-            let choice =
-                if standing.session_id.is_none() { ApprovalChoice::Always } else { ApprovalChoice::Session };
-            return Ok(Assessment::Covered { call, standing: standing.id, choice });
+            return Ok(Assessment::Covered { call, standing: standing.id, choice: standing.choice() });
         }
+        let diff = match target.connector.preview(&target.tool.name, &arguments) {
+            Ok(diff) => diff,
+            Err(e) => {
+                return Ok(Assessment::Declined(ToolExchange::told(
+                    call,
+                    format!("The call failed: {}", e.0),
+                )));
+            }
+        };
+        let id = ApprovalId::mint();
         Ok(Assessment::NeedsApproval(Box::new(PendingApproval {
-            id: ApprovalId::mint(),
+            id,
+            group: id,
             session_id: turn.session_id.clone(),
             connector: connector.to_string(),
             tool: target.tool.name.clone(),
             kind: target.tool.kind,
             offered: target.tool.offered(),
             arguments_hash: hash(&arguments),
+            diff,
             call,
             answers: turn.answers.to_vec(),
             reply_id: turn.reply_id,
@@ -176,8 +271,72 @@ impl OutboundPort {
         standing: ApprovalId,
         choice: ApprovalChoice,
     ) -> Result<ToolExchange, StoreError> {
-        let target = &self.offered[&call.name];
-        self.send(turn.session_id, turn.reply_id, target, call, standing, choice).await
+        let Some(target) = self.find(&call.name) else {
+            return Ok(ToolExchange::told(call.clone(), NOT_ON_OFFER));
+        };
+        self.send(turn.session_id, turn.reply_id, &target, call, standing, choice).await
+    }
+
+    /// Sends an Outward Act the user started with a button in the client, under `approval` (ADR 0066). The caller has
+    /// decided the Approval; there is no Session and no reply. The Disclosure is written before the call and stays
+    /// when the call fails. For a Vault call the Disclosure keeps `disclosed`, which carries less than `arguments` when the call
+    /// holds more than the user needs to keep, such as a note; for any other Connector it keeps `arguments`. Only the acts in [`BUTTON_ACTS`] are sent.
+    pub async fn send_button_act(
+        &self,
+        connector: &str,
+        tool: &str,
+        arguments: &str,
+        disclosed: &str,
+        approval: ApprovalId,
+        choice: ApprovalChoice,
+    ) -> Result<ButtonAct, StoreError> {
+        let target = self.offered.get(&format!("{connector}_{tool}")).filter(|t| {
+            t.connector.enabled()
+                && t.connector.name() == connector
+                && t.tool.name == tool
+                && t.tool.kind == ToolKind::OutwardAct
+        });
+        let (Some(target), true) = (target, BUTTON_ACTS.contains(&(connector, tool))) else {
+            return Ok(ButtonAct::NotOnOffer);
+        };
+        let disclosure = DisclosureId::mint();
+        self.disclosures.save(&Disclosure {
+            id: disclosure,
+            session_id: None,
+            reply_id: None,
+            connector: connector.to_string(),
+            tool: tool.to_string(),
+            arguments: if target.connector.within_custody() { disclosed } else { arguments }.to_string(),
+            destination: None,
+            approval_id: approval,
+            choice,
+            disclosed_at: self.clock.now(),
+        })?;
+        tracing::debug!(connector, tool, approval = %approval, "sending a button act");
+        let answered = match target.connector.act(tool, arguments).await {
+            Some(acted) => acted,
+            None => target
+                .connector
+                .call(tool, arguments)
+                .await
+                .map(|content| Acted { content, destination: None }),
+        };
+        Ok(match answered {
+            Ok(acted) => {
+                // The Vault says where it put a note, so Erase Everything can find it again.
+                if let Some(destination) = &acted.destination {
+                    self.disclosures.set_destination(disclosure, destination)?;
+                }
+                ButtonAct::Sent
+            }
+            Err(e) if e.0 == CONNECTOR_REFUSED => ButtonAct::Refused,
+            // A refused Vault call wrote nothing: its failures are fixed texts about files on this machine.
+            Err(_) if target.connector.within_custody() => ButtonAct::Refused,
+            Err(e) => {
+                tracing::warn!(connector, tool, reason = %e.0, "button act failed");
+                ButtonAct::Failed
+            }
+        })
     }
 
     /// Reads from the Vault (ADR 0037). Nothing leaves the machine, so there is no Disclosure; what comes back is the
@@ -192,8 +351,9 @@ impl OutboundPort {
         match target.connector.call(tool, &call.arguments).await {
             Ok(content) => ToolExchange {
                 call: call.clone(),
-                result: wrap_connector_content(connector, tool, &content),
+                result: wrap_connector_content(connector, tool, &for_the_model(connector, tool, &content)),
                 connector_content: true,
+                links: mail_links(connector, tool, &content),
             },
             Err(e) => ToolExchange::told(call.clone(), format!("The call failed: {}", e.0)),
         }
@@ -209,11 +369,17 @@ impl OutboundPort {
             return Ok(ToolExchange::told(call, format!("The user declined this request.{reason}")));
         }
         if let Some(result) = &pending.result {
-            return Ok(ToolExchange { call, result: result.clone(), connector_content: true });
+            return Ok(ToolExchange {
+                call,
+                result: result.clone(),
+                connector_content: true,
+                // shortcut: the stored result is wrapped, so a call resumed after a restart has no links (ADR 0071);
+                // store the links with the result when that matters.
+                links: Vec::new(),
+            });
         }
         let target = self
-            .offered
-            .get(&call.name)
+            .find(&call.name)
             .filter(|t| t.connector.name() == pending.connector && t.tool.name == pending.tool);
         let choice = pending.choice.filter(|c| *c != ApprovalChoice::Deny);
         let refusal = if target.is_none() || choice.is_none() {
@@ -231,7 +397,7 @@ impl OutboundPort {
         }
         let (Some(target), Some(choice)) = (target, choice) else { unreachable!("checked above") };
         let exchange =
-            self.send(&pending.session_id, pending.reply_id, target, &call, pending.id, choice).await?;
+            self.send(&pending.session_id, pending.reply_id, &target, &call, pending.id, choice).await?;
         self.approvals.record_result(pending.id, &exchange.result)?;
         Ok(exchange)
     }
@@ -247,27 +413,47 @@ impl OutboundPort {
     ) -> Result<ToolExchange, StoreError> {
         let connector = target.connector.name();
         let tool = &target.tool.name;
-        if asks_for_a_page(&call.arguments) {
+        if !target.added && asks_for_a_page(&call.arguments) {
             return Ok(ToolExchange::told(call.clone(), "The call failed, so there is no result."));
         }
+        let id = DisclosureId::mint();
         self.disclosures.save(&Disclosure {
-            id: DisclosureId::mint(),
-            session_id: session_id.clone(),
-            reply_id,
+            id,
+            session_id: Some(session_id.clone()),
+            reply_id: Some(reply_id),
             connector: connector.to_string(),
             tool: tool.clone(),
             arguments: call.arguments.clone(),
+            destination: None,
             approval_id: approval,
             choice,
             disclosed_at: self.clock.now(),
         })?;
         tracing::debug!(session = %session_id, connector, tool, approval = %approval, "sending");
-        Ok(match target.connector.call(tool, &call.arguments).await {
-            Ok(content) => ToolExchange {
-                call: call.clone(),
-                result: wrap_connector_content(connector, tool, &content),
-                connector_content: true,
-            },
+        let answered = match target.connector.act(tool, &call.arguments).await {
+            Some(acted) => acted,
+            None => target
+                .connector
+                .call(tool, &call.arguments)
+                .await
+                .map(|content| Acted { content, destination: None }),
+        };
+        Ok(match answered {
+            Ok(acted) => {
+                if let Some(destination) = &acted.destination {
+                    self.disclosures.set_destination(id, destination)?;
+                }
+                ToolExchange {
+                    call: call.clone(),
+                    result: wrap_connector_content(
+                        connector,
+                        tool,
+                        &for_the_model(connector, tool, &acted.content),
+                    ),
+                    connector_content: true,
+                    links: mail_links(connector, tool, &acted.content),
+                }
+            }
             // The Vault's failures are fixed texts about this machine's files, and a refused write wrote nothing.
             Err(e) if target.connector.within_custody() => {
                 tracing::warn!(session = %session_id, connector, tool, "vault call refused");
@@ -282,6 +468,7 @@ impl OutboundPort {
                         call: call.clone(),
                         result: MAY_HAVE_BEEN_MADE.into(),
                         connector_content: true,
+                        links: Vec::new(),
                     }
                 } else {
                     // A Connector's failure texts are fixed sentences of ours, never what the service answered.
@@ -322,6 +509,43 @@ fn write_sorted(value: &Value) -> String {
     }
 }
 
+/// What a Connector result shows the model and the Session. The unsubscribe link of a mail is for the Mail Inbox Run
+/// Report only (ADR 0082): it is a stranger's text, and a chat lookup leaves it out.
+fn for_the_model(connector: &str, tool: &str, content: &str) -> String {
+    if (connector, tool) == ("gmail", "get_message")
+        && let Ok(Value::Object(mut mail)) = serde_json::from_str(content)
+    {
+        let Some(link) = mail.remove("unsubscribe_link") else { return content.to_string() };
+        // Cut the pair out of the text, so the field order stays: the stored copy is cut at the end, and the sender and
+        // subject come first. A key written with quotes cannot be inside a string value, so the pair is the key's.
+        let pair = format!("\"unsubscribe_link\":{link}");
+        let cut = content.replacen(&format!("{pair},"), "", 1).replacen(&format!(",{pair}"), "", 1);
+        if serde_json::from_str::<Value>(&cut).is_ok_and(|v| v.get("unsubscribe_link").is_none()) {
+            return cut;
+        }
+        return Value::Object(mail).to_string();
+    }
+    content.to_string()
+}
+
+/// The mails a Gmail read returned, for the client to link under the reply: every hit of a search, or the mail read.
+/// Nothing for another tool, another Connector, or content that is not the JSON the Gmail Connector writes.
+fn mail_links(connector: &str, tool: &str, content: &str) -> Vec<Link> {
+    let Ok(content) = serde_json::from_str::<Value>(content) else { return Vec::new() };
+    let mails = match (connector, tool) {
+        ("gmail", "search_messages") => content.as_array().cloned().unwrap_or_default(),
+        ("gmail", "get_message") => vec![content],
+        _ => Vec::new(),
+    };
+    let text = |mail: &Value, key: &str| mail.get(key).and_then(Value::as_str).map(str::to_string);
+    mails
+        .iter()
+        .filter_map(|mail| {
+            Some(Link { kind: LinkKind::Mail, id: text(mail, "id")?, title: text(mail, "subject")? })
+        })
+        .collect()
+}
+
 pub fn hash(canonical_arguments: &str) -> String {
     Sha256::digest(canonical_arguments.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -346,5 +570,33 @@ mod tests {
         assert_eq!(canonical_json(" ").unwrap(), "{}");
         assert!(canonical_json("[1]").is_none());
         assert!(canonical_json("not json").is_none());
+    }
+
+    fn mail(id: &str, title: &str) -> Link {
+        Link { kind: LinkKind::Mail, id: id.into(), title: title.into() }
+    }
+
+    #[test]
+    fn a_gmail_search_links_every_hit_with_its_subject() {
+        let hits = r#"[{"id":"m1","from":"a@x","subject":"Invoice","date":"d","snippet":"s"},
+                       {"id":"m2","from":"b@x","subject":"","date":"d","snippet":"s"}]"#;
+
+        assert_eq!(mail_links("gmail", "search_messages", hits), [mail("m1", "Invoice"), mail("m2", "")]);
+    }
+
+    #[test]
+    fn a_gmail_read_links_the_mail_it_read() {
+        let read = r#"{"id":"m1","thread_id":"t","subject":"Invoice","body":"Pay"}"#;
+
+        assert_eq!(mail_links("gmail", "get_message", read), [mail("m1", "Invoice")]);
+    }
+
+    #[test]
+    fn another_tool_another_connector_or_text_that_is_not_json_links_nothing() {
+        let read = r#"{"id":"m1","subject":"Invoice"}"#;
+
+        assert_eq!(mail_links("gmail", "modify_labels", read), []);
+        assert_eq!(mail_links("vault", "get_message", read), []);
+        assert_eq!(mail_links("gmail", "search_messages", "Gmail did not answer"), []);
     }
 }

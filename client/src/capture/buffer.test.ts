@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUFFER_LIMIT, BufferFull, CaptureBuffer, persistenceState } from "./buffer";
+import { BUFFER_LIMIT, BufferFull, CaptureBuffer, persistenceKept, persistenceState } from "./buffer";
 
 let counter = 0;
 function dbName(): string {
@@ -117,5 +117,14 @@ describe("persistenceState", () => {
   it("reports unavailable with no injected storage", async () => {
     const state = await persistenceState(undefined);
     expect(state).toBe("unavailable");
+  });
+});
+
+describe("persistenceKept", () => {
+  it("keeps captures when the browser persisted them or the Android app holds them", () => {
+    expect(persistenceKept("granted")).toBe(true);
+    expect(persistenceKept("app")).toBe(true);
+    expect(persistenceKept("denied")).toBe(false);
+    expect(persistenceKept("unavailable")).toBe(false);
   });
 });

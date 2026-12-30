@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use chrono::{DateTime, NaiveDate, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError, SyncStore,
-    TaskStore, ThreadStore, ThreadSummaryStore, Transactions, in_transaction,
+    AddressAdd, CalendarStore, FactStore, ModeStore, RelationRename, RelationStore, SessionRepository,
+    SessionStateStore, StoreError, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions,
+    in_transaction,
 };
 use pa_domain::context::SessionState;
 use pa_domain::model::{
@@ -164,6 +165,32 @@ mod facts {
     }
 
     #[test]
+    fn keyword_search_finds_a_fact_whose_statement_has_another_inflection_in_dutch_or_english() {
+        let db = db();
+        let bike = fact("Mijn fiets is vorige maand gestolen bij het station.");
+        let insurance = fact("My car insurance renews on 1 November.");
+        FactStore::save(&db.store, &bike).unwrap();
+        FactStore::save(&db.store, &insurance).unwrap();
+
+        assert_eq!(ids(&db.store.search_by_keyword("Hoeveel fietsen?", 10, 0.0).unwrap()), [bike.id]);
+        assert_eq!(
+            ids(&db.store.search_by_keyword("Any insurances renewing?", 10, 0.0).unwrap()),
+            [insurance.id]
+        );
+    }
+
+    #[test]
+    fn keyword_search_ranks_the_exact_word_above_another_inflection_of_it() {
+        let db = db();
+        let inflected = fact("We discussed the meetings with Pieter");
+        let exact = fact("We discussed the meeting with Pieter");
+        FactStore::save(&db.store, &inflected).unwrap();
+        FactStore::save(&db.store, &exact).unwrap();
+
+        assert_eq!(ids(&db.store.search_by_keyword("meeting", 10, 0.0).unwrap()), [exact.id, inflected.id]);
+    }
+
+    #[test]
     fn keyword_search_leaves_out_a_superseded_fact() {
         let db = db();
         let superseded =
@@ -255,6 +282,8 @@ mod facts {
         );
         assert_eq!(ids(&db.store.search_by_keyword("Acme", 10, 0.0).unwrap()), [misheard.id]);
         assert!(!db.fts_index_contains("akme"));
+        assert!(!db.fts_index_contains("akm"));
+        assert_eq!(ids(&db.store.search_by_keyword("Acmes", 10, 0.0).unwrap()), [misheard.id]);
     }
 
     #[test]
@@ -286,9 +315,11 @@ mod facts {
     }
 
     #[test]
-    fn erase_leaves_no_trace_of_the_statement_or_the_embedding_in_the_fts_index_or_the_database_file() {
+    fn erase_leaves_no_trace_of_the_statement_its_stems_or_the_embedding_in_the_fts_index_or_the_database_file()
+     {
         let db = db();
-        let token = "zzzquockerwodger";
+        let token = "zzzquockerwodgers";
+        let stem = "zzzquockerwodger";
         let embedding = vec![123.456f32, -654.321, 42.4242];
         let erased = Fact {
             embedding: Some(embedding.clone()),
@@ -298,13 +329,14 @@ mod facts {
         for i in 0..5 {
             FactStore::save(&db.store, &fact(&format!("A filler fact number {i}"))).unwrap();
         }
+        assert_eq!(ids(&db.store.search_by_keyword(stem, 10, 0.0).unwrap()), [erased.id]);
 
         FactStore::erase(&db.store, erased.id).unwrap();
 
-        assert!(!db.fts_index_contains(token));
+        assert!(!db.fts_index_contains(stem));
         let file = std::fs::read(&db.path).unwrap();
         let bytes: Vec<u8> = embedding.iter().flat_map(|v| v.to_le_bytes()).collect();
-        assert!(!contains(&file, token.as_bytes()));
+        assert!(!contains(&file, stem.as_bytes()));
         assert!(!contains(&file, &bytes));
     }
 
@@ -416,8 +448,10 @@ mod facts {
 
 mod tasks {
     use pa_application::port::inbound::TaskAssignment;
-    use pa_domain::model::{ProjectId, TaskId};
-    use pa_domain::tasks::{ExtensionSettings, Kept, Link, Project, RemoteProject, RemoteTask, Task};
+    use pa_domain::model::{ApprovalId, ProjectId, TaskId};
+    use pa_domain::tasks::{
+        Consent, ExtensionSettings, Kept, Link, Project, RemoteProject, RemoteTask, Task,
+    };
 
     use super::*;
 
@@ -443,6 +477,7 @@ mod tasks {
             due: None,
             link: None,
             repeats: None,
+            unsent: None,
         };
         assert!(db.store.add_task(&task).unwrap());
         task
@@ -527,6 +562,7 @@ mod tasks {
             due: None,
             link: None,
             repeats: None,
+            unsent: None,
         };
 
         assert!(!db.store.add_task(&orphan).unwrap());
@@ -618,6 +654,7 @@ mod tasks {
             due: Some(day),
             link: None,
             repeats: None,
+            unsent: None,
         };
         assert!(db.store.add_task(&dated).unwrap());
         assert_eq!(db.store.all_tasks().unwrap()[0], dated);
@@ -668,6 +705,8 @@ mod tasks {
             due: None,
             link: None,
             repeats: None,
+            unsent: None,
+            below: Vec::new(),
         };
         assert!(db.store.add_subtask(&subtask).unwrap());
         subtask
@@ -734,6 +773,8 @@ mod tasks {
             due: None,
             link: None,
             repeats: None,
+            unsent: None,
+            below: Vec::new(),
         };
         assert!(!db.store.add_subtask(&stray).unwrap());
         let a = subtask(&db, &one, "a");
@@ -794,7 +835,8 @@ mod tasks {
     fn linked_project(db: &Db) -> ProjectId {
         db.store
             .put_linked_project(
-                "todoist",
+                "acme",
+                "Acme",
                 &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
             )
             .unwrap()
@@ -807,29 +849,49 @@ mod tasks {
         task(&db, None, "two");
         let shopping = linked_project(&db);
 
-        db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
+        db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
 
         let all = db.store.all_tasks().unwrap();
         assert_eq!(titles(&all, |t| &t.title), ["one", "two", "Buy milk"]);
-        assert_eq!(all[2].link, Some(Link { connector: "todoist".into(), external_id: "t1".into() }));
+        assert_eq!(
+            all[2].link,
+            Some(Link {
+                connector: "acme".into(),
+                external_id: "t1".into(),
+                pending: false,
+                replaced: Default::default(),
+                deleting: false,
+                notice: None,
+            })
+        );
         assert_eq!(all[2].project, Some(shopping));
         assert_eq!(all[0].link, None);
         let projects = db.store.projects().unwrap();
-        assert_eq!(projects[0].link, Some(Link { connector: "todoist".into(), external_id: "p1".into() }));
+        assert_eq!(
+            projects[0].link,
+            Some(Link {
+                connector: "acme".into(),
+                external_id: "p1".into(),
+                pending: false,
+                replaced: Default::default(),
+                deleting: false,
+                notice: None,
+            })
+        );
     }
 
     #[test]
     fn putting_a_linked_task_again_rewrites_its_text_and_keeps_its_position() {
         let db = db();
         let shopping = linked_project(&db);
-        let milk = db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
+        let milk = db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
         task(&db, None, "other");
         assert!(db.store.move_task(milk, 1).unwrap());
         assert!(db.store.move_task(milk, 0).unwrap());
 
         let again =
             RemoteTask { repeats: Some("every day".into()), done: true, ..remote("t1", "Buy oat milk") };
-        assert_eq!(db.store.put_linked_task("todoist", shopping, &again).unwrap(), milk);
+        assert_eq!(db.store.put_linked_task("acme", shopping, &again).unwrap(), milk);
 
         let all = db.store.all_tasks().unwrap();
         assert_eq!(titles(&all, |t| &t.title), ["Buy oat milk", "other"]);
@@ -840,15 +902,15 @@ mod tasks {
     #[test]
     fn the_point_of_the_last_read_is_stored_for_each_connector_and_can_be_cleared() {
         let db = db();
-        assert_eq!(db.store.sync_point("todoist").unwrap(), None);
+        assert_eq!(db.store.sync_point("acme").unwrap(), None);
 
-        db.store.save_sync_point("todoist", "token-1").unwrap();
+        db.store.save_sync_point("acme", "token-1").unwrap();
         db.store.save_sync_point("other", "x").unwrap();
-        db.store.save_sync_point("todoist", "token-2").unwrap();
-        assert_eq!(db.store.sync_point("todoist").unwrap().as_deref(), Some("token-2"));
+        db.store.save_sync_point("acme", "token-2").unwrap();
+        assert_eq!(db.store.sync_point("acme").unwrap().as_deref(), Some("token-2"));
 
-        db.store.clear_sync_point("todoist").unwrap();
-        assert_eq!(db.store.sync_point("todoist").unwrap(), None);
+        db.store.clear_sync_point("acme").unwrap();
+        assert_eq!(db.store.sync_point("acme").unwrap(), None);
         assert_eq!(db.store.sync_point("other").unwrap().as_deref(), Some("x"));
     }
 
@@ -856,18 +918,24 @@ mod tasks {
     fn the_settings_of_an_extension_start_as_not_connected_none_kept_five_minutes_and_read_back_as_saved() {
         let db = db();
         assert_eq!(
-            db.store.extension_settings("todoist").unwrap(),
-            ExtensionSettings { connected_at: None, kept: Kept::Some(vec![]), interval_minutes: 5 }
+            db.store.extension_settings("acme").unwrap(),
+            ExtensionSettings {
+                connected_at: None,
+                consent: None,
+                kept: Kept::Some(vec![]),
+                interval_minutes: 5
+            }
         );
 
         for kept in [Kept::All, Kept::Some(vec!["p1".into(), "p2".into()])] {
             let saved = ExtensionSettings {
                 connected_at: Some("2026-11-19T08:00:00Z".parse().unwrap()),
+                consent: Some(Consent { id: ApprovalId::mint(), version: 1 }),
                 kept,
                 interval_minutes: 15,
             };
-            db.store.save_extension_settings("todoist", &saved).unwrap();
-            assert_eq!(db.store.extension_settings("todoist").unwrap(), saved);
+            db.store.save_extension_settings("acme", &saved).unwrap();
+            assert_eq!(db.store.extension_settings("acme").unwrap(), saved);
         }
     }
 
@@ -875,23 +943,23 @@ mod tasks {
     fn a_linked_task_is_listed_completed_and_deleted_by_its_link_and_a_task_without_one_is_not_touched() {
         let db = db();
         let shopping = linked_project(&db);
-        let milk = db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
-        db.store.put_linked_task("todoist", shopping, &remote("t2", "Buy bread")).unwrap();
+        let milk = db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
+        db.store.put_linked_task("acme", shopping, &remote("t2", "Buy bread")).unwrap();
         task(&db, Some(&project(&db, "Home")), "local");
 
-        let listed = db.store.linked("todoist").unwrap();
+        let listed = db.store.linked("acme").unwrap();
         assert_eq!(
             listed.iter().map(|i| (i.external_id.as_str(), i.done, i.project.as_deref())).collect::<Vec<_>>(),
             [("t1", false, Some("p1")), ("t2", false, Some("p1"))]
         );
         assert!(db.store.linked("other").unwrap().is_empty());
 
-        assert!(db.store.complete_linked("todoist", "t1").unwrap());
-        assert!(!db.store.complete_linked("todoist", "nope").unwrap());
+        assert!(db.store.complete_linked("acme", "t1").unwrap());
+        assert!(!db.store.complete_linked("acme", "nope").unwrap());
         assert!(db.store.all_tasks().unwrap().iter().find(|t| t.id == milk).unwrap().done);
 
-        assert!(db.store.delete_linked("todoist", "t1").unwrap());
-        assert!(!db.store.delete_linked("todoist", "t1").unwrap());
+        assert!(db.store.delete_linked("acme", "t1").unwrap());
+        assert!(!db.store.delete_linked("acme", "t1").unwrap());
         assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["Buy bread", "local"]);
         assert_eq!(positions(&db, "tasks"), [0, 1]);
     }
@@ -900,26 +968,26 @@ mod tasks {
     fn a_linked_project_is_deleted_only_when_no_linked_task_is_left_and_its_other_tasks_stay_in_none() {
         let db = db();
         let shopping = linked_project(&db);
-        db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
+        db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
         let mine = task(&db, None, "mine");
         db.store.assign_task(mine.id, Some(shopping)).unwrap();
         db.store
             .put_connector_project(
-                "todoist",
+                "acme",
                 &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
             )
             .unwrap();
 
-        assert!(!db.store.delete_linked_project("todoist", "p1").unwrap());
+        assert!(!db.store.delete_linked_project("acme", "p1").unwrap());
         assert_eq!(db.store.projects().unwrap().len(), 1);
-        assert!(db.store.delete_linked("todoist", "t1").unwrap());
-        assert!(db.store.delete_linked_project("todoist", "p1").unwrap());
+        assert!(db.store.delete_linked("acme", "t1").unwrap());
+        assert!(db.store.delete_linked_project("acme", "p1").unwrap());
 
         assert!(db.store.projects().unwrap().is_empty());
         assert_eq!(db.store.all_tasks().unwrap()[0].project, None);
-        assert_eq!(db.store.connector_projects("todoist").unwrap().len(), 1);
-        db.store.drop_connector_project("todoist", "p1").unwrap();
-        assert!(db.store.connector_projects("todoist").unwrap().is_empty());
+        assert_eq!(db.store.connector_projects("acme").unwrap().len(), 1);
+        db.store.drop_connector_project("acme", "p1").unwrap();
+        assert!(db.store.connector_projects("acme").unwrap().is_empty());
     }
 
     fn sub(id: &str, title: &str, parent: &str) -> RemoteTask {
@@ -935,22 +1003,32 @@ mod tasks {
     fn a_linked_subtask_is_stored_last_among_the_subtasks_of_its_task_and_reads_back_with_its_link() {
         let db = db();
         let shopping = linked_project(&db);
-        let milk = db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
+        let milk = db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
         subtask(&db, &task(&db, None, "other"), "elsewhere");
         let own = subtask(&db, &db.store.all_tasks().unwrap()[0], "mine");
 
-        let id = db.store.put_linked_subtask("todoist", milk, &sub("s1", "Semi-skimmed", "t1")).unwrap();
-        db.store.put_linked_subtask("todoist", milk, &sub("s2", "Organic", "t1")).unwrap();
+        let id = db.store.put_linked_subtask("acme", milk, &sub("s1", "Semi-skimmed", "t1")).unwrap();
+        db.store.put_linked_subtask("acme", milk, &sub("s2", "Organic", "t1")).unwrap();
 
         assert_eq!(subtask_titles(&db, milk), ["mine", "Semi-skimmed", "Organic"]);
         let stored = db.store.all_subtasks().unwrap().into_iter().find(|s| s.id == id).unwrap();
-        assert_eq!(stored.link, Some(Link { connector: "todoist".into(), external_id: "s1".into() }));
+        assert_eq!(
+            stored.link,
+            Some(Link {
+                connector: "acme".into(),
+                external_id: "s1".into(),
+                pending: false,
+                replaced: Default::default(),
+                deleting: false,
+                notice: None,
+            })
+        );
         assert_eq!(own.link, None);
-        assert_eq!(db.store.top_level_of("todoist", "t1").unwrap(), Some(milk));
-        assert_eq!(db.store.top_level_of("todoist", "s2").unwrap(), Some(milk));
-        assert_eq!(db.store.top_level_of("todoist", "nope").unwrap(), None);
+        assert_eq!(db.store.top_level_of("acme", "t1").unwrap(), Some(milk));
+        assert_eq!(db.store.top_level_of("acme", "s2").unwrap(), Some(milk));
+        assert_eq!(db.store.top_level_of("acme", "nope").unwrap(), None);
         let again = RemoteTask { done: true, ..sub("s1", "Skimmed", "t1") };
-        assert_eq!(db.store.put_linked_subtask("todoist", milk, &again).unwrap(), id);
+        assert_eq!(db.store.put_linked_subtask("acme", milk, &again).unwrap(), id);
         assert_eq!(subtask_titles(&db, milk), ["mine", "Skimmed", "Organic"]);
     }
 
@@ -958,18 +1036,18 @@ mod tasks {
     fn a_linked_task_that_became_a_sub_task_becomes_a_subtask_and_its_own_subtasks_move_with_it() {
         let db = db();
         let shopping = linked_project(&db);
-        let milk = db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
-        let bread = db.store.put_linked_task("todoist", shopping, &remote("t2", "Buy bread")).unwrap();
+        let milk = db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
+        let bread = db.store.put_linked_task("acme", shopping, &remote("t2", "Buy bread")).unwrap();
         task(&db, None, "after");
-        db.store.put_linked_subtask("todoist", bread, &sub("s1", "Rye", "t2")).unwrap();
+        db.store.put_linked_subtask("acme", bread, &sub("s1", "Rye", "t2")).unwrap();
 
-        db.store.put_linked_subtask("todoist", milk, &sub("t2", "Buy bread", "t1")).unwrap();
+        db.store.put_linked_subtask("acme", milk, &sub("t2", "Buy bread", "t1")).unwrap();
 
         assert_eq!(titles(&db.store.all_tasks().unwrap(), |t| &t.title), ["Buy milk", "after"]);
         assert_eq!(positions(&db, "tasks"), [0, 1]);
         assert_eq!(subtask_titles(&db, milk), ["Rye", "Buy bread"]);
         assert_eq!(db.store.all_subtasks().unwrap().len(), 2);
-        assert_eq!(db.store.top_level_of("todoist", "s1").unwrap(), Some(milk));
+        assert_eq!(db.store.top_level_of("acme", "s1").unwrap(), Some(milk));
         let _ = bread;
     }
 
@@ -977,11 +1055,11 @@ mod tasks {
     fn a_linked_subtask_that_became_a_top_level_task_becomes_a_task_last_in_the_rank() {
         let db = db();
         let shopping = linked_project(&db);
-        let milk = db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
-        db.store.put_linked_subtask("todoist", milk, &sub("s1", "Rye", "t1")).unwrap();
+        let milk = db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
+        db.store.put_linked_subtask("acme", milk, &sub("s1", "Rye", "t1")).unwrap();
         task(&db, None, "after");
 
-        let promoted = db.store.put_linked_task("todoist", shopping, &remote("s1", "Rye")).unwrap();
+        let promoted = db.store.put_linked_task("acme", shopping, &remote("s1", "Rye")).unwrap();
 
         assert!(db.store.all_subtasks().unwrap().is_empty());
         let all = db.store.all_tasks().unwrap();
@@ -993,18 +1071,18 @@ mod tasks {
     fn the_subtasks_below_a_subtask_follow_it_when_it_becomes_a_task_or_moves_to_another_task() {
         let db = db();
         let shopping = linked_project(&db);
-        let milk = db.store.put_linked_task("todoist", shopping, &remote("t1", "Buy milk")).unwrap();
-        let bread = db.store.put_linked_task("todoist", shopping, &remote("t2", "Buy bread")).unwrap();
-        db.store.put_linked_subtask("todoist", milk, &sub("s1", "Rye", "t1")).unwrap();
-        db.store.put_linked_subtask("todoist", milk, &sub("s2", "Seeds", "s1")).unwrap();
-        db.store.put_linked_subtask("todoist", milk, &sub("s3", "Poppy", "s2")).unwrap();
+        let milk = db.store.put_linked_task("acme", shopping, &remote("t1", "Buy milk")).unwrap();
+        let bread = db.store.put_linked_task("acme", shopping, &remote("t2", "Buy bread")).unwrap();
+        db.store.put_linked_subtask("acme", milk, &sub("s1", "Rye", "t1")).unwrap();
+        db.store.put_linked_subtask("acme", milk, &sub("s2", "Seeds", "s1")).unwrap();
+        db.store.put_linked_subtask("acme", milk, &sub("s3", "Poppy", "s2")).unwrap();
 
-        db.store.put_linked_subtask("todoist", bread, &sub("s1", "Rye", "t2")).unwrap();
+        db.store.put_linked_subtask("acme", bread, &sub("s1", "Rye", "t2")).unwrap();
 
         assert_eq!(subtask_titles(&db, milk), Vec::<String>::new());
         assert_eq!(subtask_titles(&db, bread), ["Rye", "Seeds", "Poppy"]);
 
-        let rye = db.store.put_linked_task("todoist", shopping, &remote("s1", "Rye")).unwrap();
+        let rye = db.store.put_linked_task("acme", shopping, &remote("s1", "Rye")).unwrap();
 
         assert_eq!(subtask_titles(&db, bread), Vec::<String>::new());
         assert_eq!(subtask_titles(&db, rye), ["Seeds", "Poppy"]);
@@ -1017,14 +1095,14 @@ mod tasks {
         let milk = db
             .store
             .put_linked_task(
-                "todoist",
+                "acme",
                 shopping,
                 &RemoteTask { repeats: Some("every day".into()), ..remote("t1", "Buy milk") },
             )
             .unwrap();
         db.store
             .put_linked_subtask(
-                "todoist",
+                "acme",
                 milk,
                 &RemoteTask { repeats: Some("every day".into()), ..sub("s1", "Rye", "t1") },
             )
@@ -1041,20 +1119,17 @@ mod tasks {
         let other = db
             .store
             .put_linked_project(
-                "todoist",
+                "acme",
+                "Acme",
                 &RemoteProject { id: "p2".into(), name: "Inbox".into(), archived: false },
             )
             .unwrap();
         let elsewhere = db
             .store
-            .put_linked_task(
-                "todoist",
-                other,
-                &RemoteTask { project_id: "p2".into(), ..remote("t9", "Water") },
-            )
+            .put_linked_task("acme", other, &RemoteTask { project_id: "p2".into(), ..remote("t9", "Water") })
             .unwrap();
 
-        db.store.unlink_project("todoist", "p1").unwrap();
+        db.store.unlink_project("acme", "p1").unwrap();
 
         let projects = db.store.projects().unwrap();
         assert_eq!(
@@ -1070,8 +1145,8 @@ mod tasks {
         assert!(tasks.iter().find(|t| t.id == elsewhere).unwrap().link.is_some());
         let subtasks = db.store.all_subtasks().unwrap();
         assert_eq!((subtasks[0].link.clone(), subtasks[0].repeats.clone()), (None, None));
-        assert_eq!(db.store.top_level_of("todoist", "t1").unwrap(), None);
-        assert_eq!(db.store.top_level_of("todoist", "s1").unwrap(), None);
+        assert_eq!(db.store.top_level_of("acme", "t1").unwrap(), None);
+        assert_eq!(db.store.top_level_of("acme", "s1").unwrap(), None);
     }
 
     #[test]
@@ -1081,7 +1156,7 @@ mod tasks {
         let (_, _, mine) = shopping(&db);
         task(&db, None, "after");
 
-        db.store.remove_linked_project("todoist", "p1").unwrap();
+        db.store.remove_linked_project("acme", "p1").unwrap();
 
         assert!(db.store.projects().unwrap().is_empty());
         assert!(db.store.all_subtasks().unwrap().is_empty());
@@ -1093,18 +1168,18 @@ mod tasks {
     }
 
     #[test]
-    fn a_linked_project_whose_title_a_local_project_has_gets_the_connectors_name_added() {
+    fn a_linked_project_whose_title_a_local_project_has_gets_the_extensions_display_name_added() {
         let db = db();
         project(&db, "Shopping");
         let remote = RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false };
 
-        let id = db.store.put_linked_project("todoist", &remote).unwrap();
-        db.store.put_linked_project("todoist", &remote).unwrap();
+        let id = db.store.put_linked_project("ms-todo", "Microsoft To Do", &remote).unwrap();
+        db.store.put_linked_project("ms-todo", "Microsoft To Do", &remote).unwrap();
 
         let titles: Vec<String> = db.store.projects().unwrap().into_iter().map(|p| p.title).collect();
-        assert_eq!(titles, ["Shopping", "Shopping (Todoist)"]);
+        assert_eq!(titles, ["Shopping", "Shopping (Microsoft To Do)"]);
         let renamed = RemoteProject { name: "Garden".into(), ..remote };
-        assert_eq!(db.store.put_linked_project("todoist", &renamed).unwrap(), id);
+        assert_eq!(db.store.put_linked_project("ms-todo", "Microsoft To Do", &renamed).unwrap(), id);
         assert_eq!(db.store.projects().unwrap()[1].title, "Garden");
     }
 }
@@ -1209,6 +1284,56 @@ mod relations {
     }
 
     #[test]
+    fn an_address_is_added_refused_when_another_relation_has_it_ignoring_case_and_removed() {
+        let db = db();
+        let (anna, bob) = (db.store.named("Anna").unwrap(), db.store.named("Bob").unwrap());
+
+        assert_eq!(db.store.add_address(anna.id, "anna@example.com").unwrap(), AddressAdd::Added);
+        assert_eq!(db.store.add_address(anna.id, "anna@work.nl").unwrap(), AddressAdd::Added);
+        assert_eq!(db.store.add_address(anna.id, "anna@example.com").unwrap(), AddressAdd::Added);
+        assert_eq!(
+            db.store.add_address(bob.id, "ANNA@example.com").unwrap(),
+            AddressAdd::Taken(anna.clone())
+        );
+        assert_eq!(db.store.add_address(RelationId::mint(), "x@example.com").unwrap(), AddressAdd::Unknown);
+        assert_eq!(
+            db.store.addresses().unwrap(),
+            [("anna@example.com".to_string(), anna.id), ("anna@work.nl".to_string(), anna.id)]
+        );
+
+        assert!(!db.store.remove_address(bob.id, "anna@work.nl").unwrap());
+        assert!(db.store.remove_address(anna.id, "ANNA@work.nl").unwrap());
+        assert_eq!(db.store.addresses().unwrap(), [("anna@example.com".to_string(), anna.id)]);
+    }
+
+    #[test]
+    fn a_rename_keeps_the_addresses_and_an_erase_takes_them_along() {
+        let db = db();
+        let anna = db.store.named("Anna").unwrap();
+        db.store.add_address(anna.id, "zwanenburgia@example.com").unwrap();
+
+        db.store.rename(anna.id, "Anne").unwrap();
+        assert_eq!(db.store.addresses().unwrap(), [("zwanenburgia@example.com".to_string(), anna.id)]);
+        RelationStore::erase(&db.store, anna.id).unwrap();
+
+        assert!(db.store.addresses().unwrap().is_empty());
+        assert!(!contains(&std::fs::read(&db.path).unwrap(), b"zwanenburgia@example.com"));
+    }
+
+    #[test]
+    fn an_erase_refused_for_a_fact_keeps_the_addresses() {
+        let db = db();
+        let anna = db.store.named("Anna").unwrap();
+        db.store.add_address(anna.id, "anna@example.com").unwrap();
+        FactStore::save(&db.store, &Fact { subject: Subject::Relation(anna.id), ..fact("Anna rows") })
+            .unwrap();
+
+        assert!(RelationStore::erase(&db.store, anna.id).is_err());
+
+        assert_eq!(db.store.addresses().unwrap().len(), 1);
+    }
+
+    #[test]
     fn a_rename_keeps_the_facts_refuses_the_name_of_another_relation_and_may_change_the_case() {
         let db = db();
         let (elis, alice) = (db.store.named("Elis").unwrap(), db.store.named("Alice").unwrap());
@@ -1248,6 +1373,7 @@ mod sessions {
             authored_at: instant(at),
             text: text.into(),
             mode: Mode::Sparring.id(),
+            attachments: Vec::new(),
         }
     }
 
@@ -1314,6 +1440,20 @@ mod sessions {
     }
 
     #[test]
+    fn an_interrupted_user_message_is_found_interrupted_in_its_session_only() {
+        let db = db();
+        let id = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();
+        let other = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();
+        let (stopped, kept) = (user("stopped", "2026-01-01T00:00:01Z"), user("kept", "2026-01-01T00:00:02Z"));
+        db.store.append(&id, &[Message::User(stopped.clone()), Message::User(kept)]).unwrap();
+
+        db.store.interrupt(&other, &[stopped.id]).unwrap();
+        assert!(SessionRepository::find(&db.store, &id).unwrap().unwrap().interrupted.is_empty());
+        db.store.interrupt(&id, &[stopped.id]).unwrap();
+        assert_eq!(SessionRepository::find(&db.store, &id).unwrap().unwrap().interrupted, [stopped.id]);
+    }
+
+    #[test]
     fn a_pending_extraction_counts_the_chunks_whose_extraction_ran_until_it_is_done() {
         let db = db();
         let id = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();
@@ -1370,6 +1510,16 @@ mod sessions {
 
         let listed: Vec<SessionId> = db.store.listed().unwrap().into_iter().map(|s| s.id).collect();
         assert_eq!(listed, [new, old]);
+    }
+
+    #[test]
+    fn a_listed_session_was_last_active_when_its_newest_message_was_written() {
+        let db = db();
+        let id = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();
+        db.store.append(&id, &[Message::User(user("a", "2026-01-01T00:00:00Z"))]).unwrap();
+        db.store.append(&id, &[Message::User(user("b", "2026-01-04T09:30:00Z"))]).unwrap();
+
+        assert_eq!(db.store.listed().unwrap()[0].last_activity_at, instant("2026-01-04T09:30:00Z"));
     }
 
     #[test]
@@ -1571,9 +1721,87 @@ mod harness_overrides {
 mod mail_assist {
     use chrono::Duration;
     use pa_application::port::outbound::MailAssistStore;
-    use pa_domain::mail::{MailAssistEntry, MailAssistKind};
+    use pa_domain::mail::{
+        MailAssistEntry, MailAssistFailure, MailAssistKind, MailAssistOrigin, MailAssistRun,
+        MailFailureCause, MailRunOutcome,
+    };
 
     use super::*;
+
+    fn run(task: &str, started: i64, outcome: MailRunOutcome) -> MailAssistRun {
+        MailAssistRun {
+            task: task.into(),
+            started_at: at(started),
+            ended_at: at(started + 1),
+            outcome,
+            handled: 3,
+            skipped: 1,
+            deleted: 4,
+            blanked: 2,
+        }
+    }
+
+    #[test]
+    fn logged_runs_survive_a_reopen_oldest_first_and_in_write_order_at_the_same_start() {
+        let db = db();
+        store(&db).log_run(&run("prefetch", 3, MailRunOutcome::MailboxError)).unwrap();
+        store(&db).log_run(&run("sweep", 1, MailRunOutcome::Done)).unwrap();
+        store(&db).log_run(&run("prefetch", 1, MailRunOutcome::Stopped)).unwrap();
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+        assert_eq!(
+            store_of(&reopened).run_log().unwrap(),
+            [
+                run("sweep", 1, MailRunOutcome::Done),
+                run("prefetch", 1, MailRunOutcome::Stopped),
+                run("prefetch", 3, MailRunOutcome::MailboxError)
+            ]
+        );
+        assert_eq!(store_of(&reopened).last_run("prefetch").unwrap(), None, "the log is not the gate");
+    }
+
+    #[test]
+    fn trimming_the_run_log_to_500_deletes_the_oldest_runs() {
+        let db = db();
+        for hour in 0..505 {
+            store(&db).log_run(&run("prefetch", hour, MailRunOutcome::Done)).unwrap();
+        }
+
+        assert_eq!(store(&db).trim_run_log(500).unwrap(), 5);
+
+        let log = store(&db).run_log().unwrap();
+        assert_eq!(log.len(), 500);
+        assert_eq!((log[0].started_at, log[499].started_at), (at(5), at(504)));
+        assert_eq!(store(&db).trim_run_log(500).unwrap(), 0);
+    }
+
+    #[test]
+    fn the_origin_is_stored_replaced_with_the_body_and_none_for_a_row_from_before_v32() {
+        let db = db();
+        store(&db)
+            .save(&MailAssistEntry {
+                origin: Some(MailAssistOrigin::Prefetch),
+                ..entry("m1", MailAssistKind::Summary, 1)
+            })
+            .unwrap();
+        assert_eq!(
+            store(&db).find("m1", MailAssistKind::Summary).unwrap().unwrap().origin,
+            Some(MailAssistOrigin::Prefetch)
+        );
+        store(&db).save(&entry("m1", MailAssistKind::Summary, 2)).unwrap();
+        assert_eq!(
+            store(&db).find("m1", MailAssistKind::Summary).unwrap().unwrap().origin,
+            Some(MailAssistOrigin::User)
+        );
+
+        db.raw()
+            .execute(
+                "INSERT INTO mail_assist (mail_id, thread_id, kind, body, created_at, updated_at) VALUES ('old', 't', 'verdict', 'b', 0, 0)",
+                [],
+            )
+            .unwrap();
+        assert_eq!(store(&db).find("old", MailAssistKind::Verdict).unwrap().unwrap().origin, None);
+    }
 
     fn store(db: &Db) -> &dyn MailAssistStore {
         &db.store
@@ -1594,6 +1822,7 @@ mod mail_assist {
             kind,
             body: format!("body of {mail}"),
             model: Some("m".into()),
+            origin: Some(MailAssistOrigin::User),
             created_at: at(updated),
             updated_at: at(updated),
         }
@@ -1620,6 +1849,23 @@ mod mail_assist {
         let found = store(&db).find("m1", MailAssistKind::Summary).unwrap().unwrap();
         assert_eq!(found, MailAssistEntry { created_at: first.created_at, ..second });
         assert_eq!(store(&db).count(MailAssistKind::Summary).unwrap(), 1);
+    }
+
+    #[test]
+    fn the_drafts_are_listed_newest_update_first_from_the_offset_and_no_other_kind() {
+        let db = db();
+        for (mail, hour) in [("a", 3), ("b", 1), ("c", 2), ("d", 4)] {
+            store(&db).save(&entry(mail, MailAssistKind::Draft, hour)).unwrap();
+        }
+        store(&db).save(&entry("e", MailAssistKind::Summary, 9)).unwrap();
+
+        let ids = |offset, limit| -> Vec<String> {
+            store(&db).drafts(offset, limit).unwrap().into_iter().map(|e| e.mail_id).collect()
+        };
+        assert_eq!(ids(0, 3), ["d", "a", "c"]);
+        assert_eq!(ids(3, 3), ["b"]);
+        assert!(ids(4, 3).is_empty());
+        assert!(ids(usize::MAX, 3).is_empty(), "an offset past i64 lists nothing, not the first page");
     }
 
     #[test]
@@ -1673,6 +1919,22 @@ mod mail_assist {
     }
 
     #[test]
+    fn deleting_one_kind_of_a_mail_keeps_its_other_rows_and_other_mails() {
+        let db = db();
+        for kind in [MailAssistKind::Summary, MailAssistKind::Draft] {
+            store(&db).save(&entry("m1", kind, 1)).unwrap();
+        }
+        store(&db).save(&entry("m2", MailAssistKind::Draft, 1)).unwrap();
+
+        assert_eq!(store(&db).delete("m1", MailAssistKind::Draft).unwrap(), 1);
+        assert_eq!(store(&db).delete("m1", MailAssistKind::Draft).unwrap(), 0);
+
+        assert!(store(&db).find("m1", MailAssistKind::Summary).unwrap().is_some());
+        assert!(store(&db).find("m2", MailAssistKind::Draft).unwrap().is_some());
+        assert_eq!(store(&db).all().unwrap().len(), 2);
+    }
+
+    #[test]
     fn a_last_run_time_survives_a_reopen() {
         let db = db();
         assert_eq!(store(&db).last_run("sweep").unwrap(), None);
@@ -1683,13 +1945,68 @@ mod mail_assist {
         assert_eq!(store_of(&reopened).last_run("sweep").unwrap(), Some(at(2)));
         assert_eq!(store_of(&reopened).last_run("prefetch").unwrap(), None);
     }
+
+    #[test]
+    fn a_failure_counts_a_try_only_when_counted_an_uncounted_note_leaves_a_counted_row_and_saving_the_part_clears_it()
+     {
+        let db = db();
+        store(&db).note_failure("m1", MailAssistKind::Summary, MailFailureCause::Model, true, at(1)).unwrap();
+        store(&db)
+            .note_failure("m1", MailAssistKind::Summary, MailFailureCause::NoRoom, true, at(2))
+            .unwrap();
+        store(&db)
+            .note_failure("m1", MailAssistKind::Summary, MailFailureCause::Mailbox, false, at(3))
+            .unwrap();
+        store(&db)
+            .note_failure("m1", MailAssistKind::Verdict, MailFailureCause::Mailbox, false, at(3))
+            .unwrap();
+        store(&db)
+            .note_failure("m1", MailAssistKind::Verdict, MailFailureCause::Mailbox, false, at(4))
+            .unwrap();
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+        let summary = MailAssistFailure {
+            mail_id: "m1".into(),
+            kind: MailAssistKind::Summary,
+            tries: 2,
+            cause: MailFailureCause::NoRoom,
+            last_failed_at: at(2),
+        };
+        assert_eq!(
+            store_of(&reopened).failure("m1", MailAssistKind::Summary).unwrap(),
+            Some(summary.clone())
+        );
+        let verdict = store_of(&reopened).failure("m1", MailAssistKind::Verdict).unwrap().unwrap();
+        assert_eq!((verdict.tries, verdict.last_failed_at), (0, at(4)));
+        assert_eq!(store_of(&reopened).failures().unwrap().len(), 2);
+
+        store_of(&reopened).save(&entry("m1", MailAssistKind::Verdict, 5)).unwrap();
+        assert_eq!(store_of(&reopened).failures().unwrap(), [summary]);
+    }
+
+    #[test]
+    fn failures_past_the_ttl_go_for_that_kind_only_and_deleting_a_mail_removes_its_failures() {
+        let db = db();
+        for kind in [MailAssistKind::Summary, MailAssistKind::Verdict] {
+            store(&db).note_failure("old", kind, MailFailureCause::Model, true, at(1)).unwrap();
+            store(&db).note_failure("new", kind, MailFailureCause::Model, true, at(10)).unwrap();
+        }
+
+        assert_eq!(store(&db).delete_failures_older_than(MailAssistKind::Summary, at(5)).unwrap(), 1);
+        assert_eq!(store(&db).failure("old", MailAssistKind::Summary).unwrap(), None);
+        assert!(store(&db).failure("old", MailAssistKind::Verdict).unwrap().is_some());
+
+        assert_eq!(store(&db).delete_for_mail("new").unwrap(), 0);
+        assert_eq!(store(&db).failure("new", MailAssistKind::Summary).unwrap(), None);
+        assert_eq!(store(&db).failures().unwrap().len(), 1);
+    }
 }
 
 mod rounds {
     use chrono::Duration;
     use pa_application::port::outbound::{BriefStore, RoundStore, SessionRepository};
-    use pa_domain::model::RoundId;
-    use pa_domain::round::{Round, RoundBrief, RoundOutcome};
+    use pa_domain::model::{RoundId, ScheduledTaskId, SessionId};
+    use pa_domain::round::{Round, RoundBrief, RoundOutcome, ScheduledTask, TaskFailure, TaskRun, Trigger};
 
     use super::*;
 
@@ -1782,6 +2099,62 @@ mod rounds {
 
         assert_eq!(db.store.last_user_message_at().unwrap(), Some(at(5)));
     }
+
+    #[test]
+    fn a_scheduled_task_round_trips_its_state_changes_and_a_delete_takes_its_runs() {
+        let db = db();
+        let store: &dyn RoundStore = &db.store;
+        let mut task = ScheduledTask {
+            id: ScheduledTaskId::mint(),
+            name: None,
+            prompt: "Tell me what the school wrote".into(),
+            trigger: Trigger::Mail("from:school.nl".into()),
+            wait_for_idle: false,
+            scope: vec!["gmail".into()],
+            enabled: true,
+            next_at: Some(at(1)),
+            mark: None,
+            attempts: 0,
+            created_at: at(0),
+        };
+        store.save_task(&task).unwrap();
+        task.next_at = Some(at(16));
+        task.mark = Some("m9".into());
+        task.attempts = 2;
+        task.enabled = false;
+        task.name = Some("School".into());
+        task.trigger = Trigger::Weekly;
+        task.wait_for_idle = true;
+        task.scope = Vec::new();
+        store.save_task(&task).unwrap();
+        let run = TaskRun {
+            id: RoundId::mint(),
+            task_id: task.id,
+            started_at: at(1),
+            ended_at: at(2),
+            outcome: RoundOutcome::Unchanged,
+            failure: None,
+            session_id: Some(SessionId("s1".into())),
+            model: None,
+        };
+        store.record_task_run(&run, 10).unwrap();
+        let failed = TaskRun {
+            id: RoundId::mint(),
+            started_at: at(3),
+            ended_at: at(4),
+            outcome: RoundOutcome::Failed,
+            failure: Some(TaskFailure::Model),
+            session_id: None,
+            ..run.clone()
+        };
+        store.record_task_run(&failed, 10).unwrap();
+
+        assert_eq!(store.scheduled_tasks().unwrap(), [task.clone()]);
+        assert_eq!(store.task_runs().unwrap(), [failed, run]);
+        store.delete_task(task.id).unwrap();
+        assert!(store.scheduled_tasks().unwrap().is_empty());
+        assert!(store.task_runs().unwrap().is_empty());
+    }
 }
 
 mod modes {
@@ -1820,6 +2193,10 @@ mod modes {
 }
 
 mod migrations {
+    use pa_application::port::outbound::DisclosureStore;
+    use pa_domain::connector::{ApprovalChoice, Disclosure};
+    use pa_domain::model::{ApprovalId, DisclosureId};
+
     use super::*;
 
     #[test]
@@ -1832,11 +2209,453 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 23);
+        assert_eq!(versions, 47);
     }
 
     #[test]
-    fn v21_adds_subtasks_to_a_database_of_v20_and_keeps_its_projects_and_tasks() {
+    fn v38_adds_an_empty_table_of_addresses_and_keeps_every_relation_and_fact() {
+        let (_dir, path, raw) = database_at(37);
+        let anna = RelationId::mint();
+        raw.execute("INSERT INTO relations (id, name) VALUES (?1, 'Anna')", [anna.to_string()]).unwrap();
+        let before: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        assert_eq!(
+            RelationStore::all(&store).unwrap().iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            ["Anna"]
+        );
+        assert!(store.addresses().unwrap().is_empty());
+        let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
+        // V38 to V47.
+        assert_eq!(after, before + 10);
+    }
+
+    #[test]
+    fn v39_adds_the_empty_tables_of_the_mail_inbox_runs_and_keeps_every_mail_assist_row() {
+        use pa_application::port::outbound::{MailAssistStore, MailInboxRunStore};
+        let (_dir, path, raw) = database_at(38);
+        raw.execute(
+            "INSERT INTO mail_assist (mail_id, thread_id, kind, body, created_at, updated_at) VALUES ('m1', 't', 'summary', 'b', 0, 0)",
+            [],
+        )
+        .unwrap();
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        assert_eq!(MailAssistStore::all(&store).unwrap().len(), 1);
+        assert!(store.latest().unwrap().is_none());
+        assert!(store.taken().unwrap().is_empty());
+    }
+
+    #[test]
+    fn v41_adds_the_local_calendar_personal_and_no_event_to_a_database_of_v40() {
+        let (_dir, path, raw) = database_at(40);
+        let anna = RelationId::mint();
+        raw.execute("INSERT INTO relations (id, name) VALUES (?1, 'Anna')", [anna.to_string()]).unwrap();
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let calendars = CalendarStore::calendars(&store).unwrap();
+        assert_eq!(calendars.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Personal"]);
+        let events: i64 = raw.query_row("SELECT count(*) FROM calendar_events", [], |r| r.get(0)).unwrap();
+        assert_eq!(events, 0);
+        assert_eq!(RelationStore::all(&store).unwrap().len(), 1);
+    }
+
+    /// ADR 0078: V42 lets a row of a Mail Inbox Run be closed as `spam`. The rebuild of `mail_inbox_run_mails` keeps
+    /// every column and row of V40, in the same order, the `waiting_for` flag, the 'applied' rows, and the Tasks an
+    /// Apply recorded in `mail_inbox_run_acts`, which has a foreign key to the table.
+    #[test]
+    fn v42_keeps_every_row_and_applied_task_of_the_mail_inbox_runs_and_lets_a_row_close_as_spam() {
+        use pa_application::port::outbound::MailInboxRunStore;
+        use pa_domain::mail::InboxRowClosed;
+        let (_dir, path, raw) = database_at(41);
+        raw.execute_batch(
+            "INSERT INTO mail_inbox_runs (id, origin, started_at) VALUES (1, 'user', 5);
+             INSERT INTO mail_inbox_run_mails (mail_id, run_id, thread_id, position, state, closed_as, closed_at, waiting_for) VALUES
+                 ('m1', 1, 't1', 1, 'proposed', 'archived', 7, 0),
+                 ('m2', 1, 't2', 2, 'no_verdict', NULL, NULL, 0),
+                 ('m3', 1, 't3', 3, 'proposed', 'gone', 9, 0),
+                 ('m4', 1, 't4', 4, 'proposed', 'applied', 11, 1);
+             INSERT INTO mail_inbox_run_acts (id, mail_id, act, task_id, applied_at) VALUES
+                 (3, 'm4', 'task', '00000000-0000-4000-8000-00000000000a', 11),
+                 (8, 'm4', 'waiting_for', '00000000-0000-4000-8000-00000000000b', 11);",
+        )
+        .unwrap();
+        let before_columns = columns(&raw, "mail_inbox_run_mails");
+        let before = rows(&raw, "mail_inbox_run_mails", &before_columns);
+        let acts_columns = columns(&raw, "mail_inbox_run_acts");
+        let acts_before = rows(&raw, "mail_inbox_run_acts", &acts_columns);
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let raw = Connection::open(&path).unwrap();
+        assert_eq!(columns(&raw, "mail_inbox_run_mails"), before_columns);
+        assert_eq!(rows(&raw, "mail_inbox_run_mails", &before_columns), before);
+        assert_eq!(columns(&raw, "mail_inbox_run_acts"), acts_columns);
+        assert_eq!(rows(&raw, "mail_inbox_run_acts", &acts_columns), acts_before);
+        assert_eq!(store.acts().unwrap().len(), 2);
+        let violations: i64 =
+            raw.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(violations, 0);
+        assert!(
+            store.close("m2", Some(InboxRowClosed::Spam), "2026-11-01T01:00:00Z".parse().unwrap()).unwrap()
+        );
+        let closed: Vec<_> = store.mails().unwrap().into_iter().map(|m| m.closed_as).collect();
+        assert_eq!(
+            closed,
+            [
+                Some(InboxRowClosed::Archived),
+                Some(InboxRowClosed::Spam),
+                Some(InboxRowClosed::Gone),
+                Some(InboxRowClosed::Applied)
+            ]
+        );
+        let max: i64 = raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
+        assert_eq!(max, 47);
+        let v42: i64 = raw
+            .query_row("SELECT count(*) FROM schema_history WHERE version = 42", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v42, 1);
+    }
+
+    /// A database as it was at `version`, with the migrations up to it applied and recorded.
+    fn database_at(version: i64) -> (TempDir, PathBuf, Connection) {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "CREATE TABLE schema_history (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+        )
+        .unwrap();
+        // V30 calls these; SqliteStore registers the real ones. Facts added at an old version get no stems.
+        for name in ["stems_nl", "stems_en"] {
+            raw.create_scalar_function(name, 1, rusqlite::functions::FunctionFlags::SQLITE_UTF8, |_| {
+                Ok(String::new())
+            })
+            .unwrap();
+        }
+        let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+        for each in 1..=version {
+            let file = std::fs::read_dir(&migrations)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path.file_name().unwrap().to_string_lossy().starts_with(&format!("V{each}__")))
+                .unwrap();
+            raw.execute_batch(&std::fs::read_to_string(file).unwrap()).unwrap();
+            raw.execute("INSERT INTO schema_history (version, description) VALUES (?1, 'old')", [each])
+                .unwrap();
+        }
+        (dir, path, raw)
+    }
+
+    #[test]
+    fn v25_adds_the_table_of_changes_and_the_consent_to_a_database_of_v24_and_an_old_answer_covers_no_send() {
+        use pa_application::port::outbound::SyncStore;
+        let (_dir, path, raw) = database_at(24);
+        raw.execute_batch(
+            "INSERT INTO extension_settings (connector, connected_at, keep_all, chosen, interval_minutes)
+             VALUES ('acme', 1000000, 1, '[]', 5)",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let settings = store.extension_settings("acme").unwrap();
+        assert!(settings.connected_at.is_some());
+        assert_eq!((settings.consent, settings.approves_changes()), (None, None));
+        assert!(store.pending_changes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn v27_keeps_the_linked_items_and_the_waiting_completions_of_a_database_of_v26_and_agrees_on_what_they_hold()
+     {
+        use pa_application::port::outbound::SyncStore;
+        use pa_domain::tasks::{Change, Fields, PendingChange};
+        let (_dir, path, raw) = database_at(26);
+        raw.execute_batch(
+            "INSERT INTO projects (id, title, description, position, connector, external_id)
+                 VALUES ('00000000-0000-4000-8000-000000000001', 'Shopping', '', 0, 'acme', 'p1');
+             INSERT INTO tasks (id, project_id, title, description, done, due, position, connector, external_id, repeats) VALUES
+                 ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Milk', 'two litres', 0, '2026-11-20', 0, 'acme', 't1', NULL),
+                 ('00000000-0000-4000-8000-000000000003', NULL, 'Mine', 'only here', 0, NULL, 1, NULL, NULL, NULL);
+             INSERT INTO subtasks (id, task_id, title, description, done, due, position, connector, external_id, repeats) VALUES
+                 ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000002', 'Oat', '', 0, NULL, 0, 'acme', 's1', NULL);
+             INSERT INTO pending_changes (write_key, connector, external_id, done, made_by, made_at, attempts, tried_key, tried_done) VALUES
+                 ('k1', 'acme', 't1', 1, 'user', 10, 2, 'k1', 1),
+                 ('k2', 'acme', 's1', 0, 'user', 11, 0, NULL, NULL);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let stored = store.pending_changes().unwrap();
+        assert_eq!(
+            stored
+                .iter()
+                .map(|c| (c.key.as_str(), c.change, c.attempts, c.tried.clone()))
+                .collect::<Vec<_>>(),
+            [
+                ("k1", Change::Done(true), 2, Some(("k1".to_string(), true))),
+                ("k2", Change::Done(false), 0, None)
+            ]
+        );
+        let linked = store.linked("acme").unwrap();
+        assert_eq!(
+            linked.iter().map(|i| (i.external_id.as_str(), i.agreed.clone())).collect::<Vec<_>>(),
+            [
+                (
+                    "t1",
+                    Some(Fields {
+                        title: "Milk".into(),
+                        description: "two litres".into(),
+                        due: "2026-11-20".parse().ok()
+                    })
+                ),
+                ("s1", Some(Fields { title: "Oat".into(), description: String::new(), due: None }))
+            ]
+        );
+        assert!(linked.iter().all(|i| i.replaced.is_empty()));
+        let tasks = store.all_tasks().unwrap();
+        assert_eq!(tasks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Milk", "Mine"]);
+        assert!(tasks[0].link.is_some() && tasks[1].link.is_none());
+        let raw = Connection::open(&path).unwrap();
+        let unlinked: Option<String> =
+            raw.query_row("SELECT agreed_title FROM tasks WHERE title = 'Mine'", [], |r| r.get(0)).unwrap();
+        assert_eq!(unlinked, None, "an item that is not linked has agreed on nothing");
+        // One row per item and kind: an edit and a completion of one item wait together, two completions do not.
+        let edit = PendingChange { change: Change::Edit, key: "k3".into(), ..stored[0].clone() };
+        store.add_change(&edit).unwrap();
+        assert!(store.add_change(&PendingChange { key: "k4".into(), ..stored[0].clone() }).is_err());
+    }
+
+    #[test]
+    fn v28_keeps_the_linked_items_and_every_stored_change_of_a_database_of_v27_and_adds_the_notice() {
+        use pa_application::port::outbound::SyncStore;
+        use pa_domain::tasks::{Change, Notice, PendingChange};
+        let (_dir, path, raw) = database_at(27);
+        raw.execute_batch(
+            "INSERT INTO projects (id, title, description, position, connector, external_id)
+                 VALUES ('00000000-0000-4000-8000-000000000001', 'Shopping', '', 0, 'acme', 'p1');
+             INSERT INTO tasks (id, project_id, title, description, done, due, position, connector, external_id, repeats,
+                                agreed_title, agreed_description, agreed_due, replaced) VALUES
+                 ('00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000001', 'Milk', '', 0, NULL, 0, 'acme', 't1', NULL,
+                  'Milk', '', NULL, '{\"title\":\"mine\"}'),
+                 ('00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000001', 'Eggs', '', 0, NULL, 1, NULL, NULL, NULL,
+                  NULL, NULL, NULL, NULL);
+             INSERT INTO subtasks (id, task_id, title, description, done, due, position, connector, external_id, repeats) VALUES
+                 ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000002', 'Oat', '', 0, NULL, 0, 'acme', 's1', NULL);
+             INSERT INTO pending_changes (write_key, connector, external_id, kind, flag, made_by, made_at, attempts, tried_edit) VALUES
+                 ('k1', 'acme', 't1', 'done', 1, 'user', 10, 2, NULL),
+                 ('k2', 'acme', 't1', 'edit', NULL, 'user', 11, 0, '{\"title\":\"x\"}'),
+                 ('k3', 'acme', '00000000-0000-4000-8000-000000000003', 'create', NULL, 'user', 12, 1, NULL),
+                 ('k4', 'acme', 's1', 'delete', NULL, 'user', 13, 0, NULL);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let stored = store.pending_changes().unwrap();
+        assert_eq!(
+            stored.iter().map(|c| (c.key.as_str(), c.change, c.attempts)).collect::<Vec<_>>(),
+            [
+                ("k1", Change::Done(true), 2),
+                ("k2", Change::Edit, 0),
+                ("k3", Change::Create, 1),
+                ("k4", Change::Delete, 0)
+            ]
+        );
+        assert_eq!(stored[1].tried_edit.title.as_deref(), Some("x"));
+        let tasks = store.all_tasks().unwrap();
+        assert_eq!(tasks[0].link.as_ref().unwrap().replaced.title.as_deref(), Some("mine"));
+        assert!(tasks.iter().all(|t| t.link.as_ref().is_none_or(|l| l.notice.is_none() && !l.deleting)));
+        assert_eq!(store.linked("acme").unwrap().len(), 2);
+        // The new column takes the notices and rejects any other text.
+        store.set_notice("acme", "t1", Some(Notice::DeleteFailed)).unwrap();
+        store.set_notice("acme", "s1", Some(Notice::ChangedAtConnector)).unwrap();
+        assert_eq!(store.all_tasks().unwrap()[0].link.as_ref().unwrap().notice, Some(Notice::DeleteFailed));
+        assert_eq!(
+            store.all_subtasks().unwrap()[0].link.as_ref().unwrap().notice,
+            Some(Notice::ChangedAtConnector)
+        );
+        let raw = Connection::open(&path).unwrap();
+        assert!(raw.execute("UPDATE tasks SET notice = 'other'", []).is_err());
+        let kinds: i64 = raw.query_row("SELECT count(*) FROM pending_changes", [], |r| r.get(0)).unwrap();
+        assert_eq!(kinds, 4);
+        let _ = PendingChange::new_key;
+    }
+
+    #[test]
+    fn v26_lets_a_disclosure_belong_to_no_session_and_keeps_the_one_a_database_of_v25_had() {
+        let (_dir, path, raw) = database_at(25);
+        raw.execute_batch(
+            "INSERT INTO sessions (id, opened_at) VALUES ('s1', 0);
+             INSERT INTO disclosures (id, session_id, reply_id, connector, tool, arguments, approval_id, choice, disclosed_at) VALUES
+                 ('00000000-0000-4000-8000-000000000001', 's1', '00000000-0000-4000-8000-000000000002', 'gmail', 'search', '{}', '00000000-0000-4000-8000-000000000003', 'ONCE', 5),
+                 ('00000000-0000-4000-8000-000000000004', 's1', '00000000-0000-4000-8000-000000000005', 'gmail', 'get', '{}', '00000000-0000-4000-8000-000000000006', 'SESSION', 6);",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let kept = DisclosureStore::all(&store).unwrap();
+        assert_eq!(kept.iter().map(|d| d.tool.as_str()).collect::<Vec<_>>(), ["get", "search"]);
+        assert!(kept.iter().all(|d| d.session_id == Some(SessionId("s1".into())) && d.reply_id.is_some()));
+        let sent = Disclosure {
+            id: DisclosureId::mint(),
+            session_id: None,
+            reply_id: None,
+            connector: "acme".into(),
+            tool: "item_close".into(),
+            arguments: r#"{"id":"t1","title":"Milk"}"#.into(),
+            destination: None,
+            approval_id: ApprovalId::mint(),
+            choice: ApprovalChoice::Always,
+            disclosed_at: instant("2026-11-19T08:00:00Z"),
+        };
+        DisclosureStore::save(&store, &sent).unwrap();
+        assert_eq!(DisclosureStore::all(&store).unwrap()[0], sent);
+        assert!(store.exists_for(sent.approval_id).unwrap());
+        assert_eq!(DisclosureStore::delete(&store, sent.id).unwrap(), Some(sent));
+    }
+
+    #[test]
+    fn v32_keeps_the_mail_assist_rows_of_a_database_of_v31_with_no_origin_and_adds_the_run_log() {
+        use pa_application::port::outbound::MailAssistStore;
+        use pa_domain::mail::{MailAssistKind, MailAssistRun, MailRunOutcome};
+        let (_dir, path, raw) = database_at(31);
+        raw.execute(
+            "INSERT INTO mail_assist (mail_id, thread_id, kind, body, created_at, updated_at) VALUES ('old', 't', 'summary', 'b', 0, 0)",
+            [],
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let kept = MailAssistStore::find(&store, "old", MailAssistKind::Summary).unwrap().unwrap();
+        assert_eq!((kept.body.as_str(), kept.origin), ("b", None));
+        let run = MailAssistRun {
+            task: "sweep".into(),
+            started_at: instant("2026-11-19T08:00:00Z"),
+            ended_at: instant("2026-11-19T08:00:01Z"),
+            outcome: MailRunOutcome::Done,
+            handled: 0,
+            skipped: 0,
+            deleted: 1,
+            blanked: 0,
+        };
+        store.log_run(&run).unwrap();
+        assert_eq!(store.run_log().unwrap(), [run]);
+    }
+
+    /// Every row of `table` with every column the table has, by rowid, as text.
+    fn rows(raw: &Connection, table: &str, columns: &[String]) -> Vec<Vec<Option<String>>> {
+        let sql = format!("SELECT {} FROM {table} ORDER BY rowid", columns.join(", "));
+        let mut statement = raw.prepare(&sql).unwrap();
+        statement
+            .query_map([], |row| {
+                (0..columns.len())
+                    .map(|i| {
+                        row.get::<_, rusqlite::types::Value>(i).map(|value| match value {
+                            rusqlite::types::Value::Null => None,
+                            rusqlite::types::Value::Integer(n) => Some(n.to_string()),
+                            rusqlite::types::Value::Text(t) => Some(t),
+                            other => Some(format!("{other:?}")),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    fn columns(raw: &Connection, table: &str) -> Vec<String> {
+        let mut statement = raw.prepare(&format!("PRAGMA table_info({table})")).unwrap();
+        statement.query_map([], |row| row.get::<_, String>(1)).unwrap().collect::<Result<_, _>>().unwrap()
+    }
+
+    /// ADR 0066: V33 gives each standing Approval an origin, `model` for every grant made before, and lets
+    /// `mail_assist` hold a proposal. The rebuild of `mail_assist` keeps every column of V32, `origin` included, and
+    /// every value.
+    #[test]
+    fn v33_keeps_every_mail_assist_row_and_column_and_makes_the_old_grants_model_grants() {
+        use pa_application::port::outbound::{ApprovalStore, MailAssistStore};
+        use pa_domain::connector::ApprovalOrigin;
+        use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin};
+        let (_dir, path, raw) = database_at(32);
+        raw.execute_batch(
+            "INSERT INTO mail_assist (mail_id, thread_id, kind, body, model, created_at, updated_at, origin) VALUES
+                 ('m1', 't1', 'summary', 'Sum', 'qwen', 10, 20, 'prefetch'),
+                 ('m1', 't1', 'verdict', '{\"v\":1}', NULL, 11, 21, 'user'),
+                 ('m2', 't2', 'draft', 'Dear', NULL, 12, 22, NULL);
+             INSERT INTO mail_assist_runs (task, ran_at) VALUES ('sweep', 5);
+             INSERT INTO sessions (id, opened_at) VALUES ('s1', 0);
+             INSERT INTO standing_approvals (id, connector, tool, session_id, granted_at) VALUES
+                 ('00000000-0000-4000-8000-0000000000b1', 'gmail', 'search_messages', NULL, 1),
+                 ('00000000-0000-4000-8000-0000000000b2', 'gmail', 'modify_labels', 's1', 2);",
+        )
+        .unwrap();
+        let before_columns = columns(&raw, "mail_assist");
+        let before = rows(&raw, "mail_assist", &before_columns);
+        let grants_before = rows(&raw, "standing_approvals", &columns(&raw, "standing_approvals"));
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let raw = Connection::open(&path).unwrap();
+        let after_columns = columns(&raw, "mail_assist");
+        assert_eq!(after_columns, before_columns, "no column of V32 is lost or moved");
+        assert!(before_columns.contains(&"origin".to_string()));
+        assert_eq!(rows(&raw, "mail_assist", &before_columns), before);
+        let grant_columns = columns(&raw, "standing_approvals");
+        assert_eq!(grant_columns.last().map(String::as_str), Some("origin"));
+        let grants_after = rows(&raw, "standing_approvals", &grant_columns);
+        assert_eq!(
+            grants_after.iter().map(|row| row[..row.len() - 1].to_vec()).collect::<Vec<_>>(),
+            grants_before
+        );
+        assert!(grants_after.iter().all(|row| row.last().unwrap().as_deref() == Some("model")));
+        let indexes: Vec<String> = raw
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name IN ('mail_assist', 'standing_approvals') AND sql IS NOT NULL ORDER BY name")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
+        let versions: i64 =
+            raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
+        assert_eq!(versions, 47);
+
+        let always = store.standing_always().unwrap();
+        assert_eq!(always.len(), 1);
+        assert_eq!(always[0].origin, ApprovalOrigin::Model);
+        let kept = MailAssistStore::find(&store, "m1", MailAssistKind::Summary).unwrap().unwrap();
+        assert_eq!((kept.model.as_deref(), kept.origin), (Some("qwen"), Some(MailAssistOrigin::Prefetch)));
+        let proposal = MailAssistEntry {
+            mail_id: "m2".into(),
+            thread_id: "t2".into(),
+            kind: MailAssistKind::Triage,
+            body: r#"{"act":"archive","reason":"Done."}"#.into(),
+            model: Some("qwen".into()),
+            origin: Some(MailAssistOrigin::User),
+            created_at: instant("2026-11-19T08:00:00Z"),
+            updated_at: instant("2026-11-19T08:00:00Z"),
+        };
+        MailAssistStore::save(&store, &proposal).unwrap();
+        assert_eq!(MailAssistStore::find(&store, "m2", MailAssistKind::Triage).unwrap(), Some(proposal));
+    }
+
+    #[test]
+    fn v22_adds_subtasks_to_a_database_of_v21_and_keeps_its_projects_and_tasks() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("old.db");
         let raw = Connection::open(&path).unwrap();
@@ -1845,7 +2664,7 @@ mod migrations {
         )
         .unwrap();
         let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
-        for version in 1..=20 {
+        for version in 1..=21 {
             let file = std::fs::read_dir(&migrations)
                 .unwrap()
                 .map(|entry| entry.unwrap().path())
@@ -1882,13 +2701,15 @@ mod migrations {
             due: None,
             link: None,
             repeats: None,
+            unsent: None,
+            below: Vec::new(),
         };
         assert!(store.add_subtask(&subtask).unwrap());
         assert_eq!(store.all_subtasks().unwrap(), [subtask]);
     }
 
     #[test]
-    fn v22_adds_archived_to_a_database_of_v21_and_keeps_its_projects_tasks_and_subtasks_not_archived() {
+    fn v23_adds_archived_to_a_database_of_v22_and_keeps_its_projects_tasks_and_subtasks_not_archived() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("old.db");
         let raw = Connection::open(&path).unwrap();
@@ -1897,7 +2718,7 @@ mod migrations {
         )
         .unwrap();
         let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
-        for version in 1..=21 {
+        for version in 1..=22 {
             let file = std::fs::read_dir(&migrations)
                 .unwrap()
                 .map(|entry| entry.unwrap().path())
@@ -1933,7 +2754,7 @@ mod migrations {
     }
 
     #[test]
-    fn v23_adds_links_to_a_database_of_v22_and_keeps_its_projects_tasks_and_subtasks_not_linked() {
+    fn v24_adds_links_to_a_database_of_v23_and_keeps_its_projects_tasks_and_subtasks_not_linked() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("old.db");
         let raw = Connection::open(&path).unwrap();
@@ -1942,7 +2763,7 @@ mod migrations {
         )
         .unwrap();
         let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
-        for version in 1..=22 {
+        for version in 1..=23 {
             let file = std::fs::read_dir(&migrations)
                 .unwrap()
                 .map(|entry| entry.unwrap().path())
@@ -1987,17 +2808,14 @@ mod migrations {
         );
     }
 
-    #[test]
-    fn v19_gives_a_message_stored_with_braindump_on_the_braindump_mode_and_every_other_message_sparring() {
-        let dir = TempDir::new().unwrap();
-        let path = dir.path().join("old.db");
-        let raw = Connection::open(&path).unwrap();
+    fn migrated_up_to(path: &std::path::Path, last: i64) -> Connection {
+        let raw = Connection::open(path).unwrap();
         raw.execute_batch(
             "CREATE TABLE schema_history (version INTEGER PRIMARY KEY, description TEXT NOT NULL, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
         )
         .unwrap();
         let migrations = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
-        for version in 1..=18 {
+        for version in 1..=last {
             let file = std::fs::read_dir(&migrations)
                 .unwrap()
                 .map(|entry| entry.unwrap().path())
@@ -2009,6 +2827,77 @@ mod migrations {
             raw.execute("INSERT INTO schema_history (version, description) VALUES (?1, 'old')", [version])
                 .unwrap();
         }
+        raw
+    }
+
+    #[test]
+    fn v30_builds_the_keyword_index_again_with_stems_for_every_current_and_superseded_fact() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        let raw = migrated_up_to(&path, 29);
+        raw.execute_batch(
+            "INSERT INTO facts (id, statement, subject_type, provenance, valid_from, valid_to, message_id) VALUES
+                 ('00000000-0000-4000-8000-0000000000f1', 'Mijn fiets is vorige maand gestolen bij het station.', 'USER', 'ASSERTED', 0, NULL, '00000000-0000-4000-8000-0000000000a1'),
+                 ('00000000-0000-4000-8000-0000000000f2', 'My car insurance renews on 1 November.', 'USER', 'ASSERTED', 0, 5, '00000000-0000-4000-8000-0000000000a2');
+             INSERT INTO facts_fts (id, statement) VALUES
+                 ('00000000-0000-4000-8000-0000000000f1', 'Mijn fiets is vorige maand gestolen bij het station.'),
+                 ('00000000-0000-4000-8000-0000000000f2', 'My car insurance renews on 1 November.');",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let found = |facts: Vec<Fact>| facts.into_iter().map(|f| f.id.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            found(store.search_by_keyword("fietsen", 10, 0.0).unwrap()),
+            ["00000000-0000-4000-8000-0000000000f1"]
+        );
+        assert_eq!(
+            found(store.search_history_by_keyword("insurances renewing", 10).unwrap()),
+            ["00000000-0000-4000-8000-0000000000f2"]
+        );
+        let raw = Connection::open(&path).unwrap();
+        let rows: i64 = raw.query_row("SELECT count(*) FROM facts_fts", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 2);
+        let secure_delete: i64 = raw
+            .query_row("SELECT v FROM facts_fts_config WHERE k = 'secure-delete'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(secure_delete, 1);
+    }
+
+    #[test]
+    fn v47_switches_off_the_built_in_modes_that_are_not_a_default_and_keeps_the_users_own() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        drop(SqliteStore::open(&path).unwrap());
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "DELETE FROM schema_history WHERE version = 47;
+             INSERT INTO modes (id, position, name, symbol, description, command, prompt, retired) VALUES
+                 ('SPARRING', 0, 'Sparring', '>', '', 'spar', 'p', 0),
+                 ('BRAINDUMP', 1, 'Braindump', '=', '', 'dump', 'p', 0),
+                 ('ANSWER', 2, 'Answer', '?', '', 'answer', 'p', 0),
+                 ('PLAN', 3, 'Plan', '-', '', 'plan', 'p', 0),
+                 ('DECIDE', 4, 'Decide', '<', '', 'decide', 'p', 0),
+                 ('REFLECT', 5, 'Reflect', '~', '', 'reflect', 'p', 0),
+                 ('c0ffee', 6, 'Coach', '!', '', 'coach', 'p', 0);
+             INSERT INTO mode_defaults (id, session_mode, voice_note_mode) VALUES (1, 'PLAN', 'BRAINDUMP');",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+        let catalog = store.mode_catalog().unwrap().unwrap();
+        let on: Vec<&str> = catalog.modes.iter().filter(|m| !m.retired).map(|m| m.id.0.as_str()).collect();
+        assert_eq!(on, ["SPARRING", "BRAINDUMP", "PLAN", "c0ffee"]);
+    }
+
+    #[test]
+    fn v19_gives_a_message_stored_with_braindump_on_the_braindump_mode_and_every_other_message_sparring() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        let raw = migrated_up_to(&path, 18);
         raw.execute_batch(
             "INSERT INTO sessions (id, opened_at) VALUES ('s1', 0);
              INSERT INTO messages (id, session_id, role, authored_at, text, answers, recalled, braindump) VALUES
@@ -2062,5 +2951,364 @@ mod migrations {
             .collect::<Result<_, _>>()
             .unwrap();
         assert!(!columns.contains(&"intent".to_string()), "{columns:?}");
+    }
+}
+
+mod mail_inbox_runs {
+    use std::collections::HashSet;
+
+    use pa_application::port::outbound::MailInboxRunStore;
+    use pa_domain::mail::{InboxRowClosed, InboxRowState, InboxRunMail, InboxRunOrigin, MailRunOutcome};
+
+    use super::*;
+
+    fn at(hour: u32) -> DateTime<Utc> {
+        format!("2026-11-01T{hour:02}:00:00Z").parse().unwrap()
+    }
+
+    fn mail(id: &str, run: i64, position: u32) -> InboxRunMail {
+        InboxRunMail {
+            mail_id: id.into(),
+            run_id: run,
+            thread_id: format!("t-{id}"),
+            position,
+            state: InboxRowState::Proposed,
+            closed_as: None,
+            closed_at: None,
+            waiting_for: false,
+        }
+    }
+
+    #[test]
+    fn a_run_its_summary_and_its_mails_are_stored_and_a_mail_is_taken_once() {
+        let db = db();
+        let store = &db.store;
+        let first = store.start(InboxRunOrigin::User, at(1), true).unwrap();
+        store.add_mail(&mail("m1", first, 1)).unwrap();
+        store.add_mail(&mail("m2", first, 2)).unwrap();
+        store.end(first, MailRunOutcome::Done, Some("The batch."), at(2)).unwrap();
+        let second = store.start(InboxRunOrigin::Schedule, at(3), false).unwrap();
+        store.add_mail(&mail("m1", second, 1)).unwrap();
+        store.add_mail(&mail("m3", second, 2)).unwrap();
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+
+        let latest = reopened.latest().unwrap().unwrap();
+        assert_eq!(
+            (latest.id, latest.origin, latest.ended_at, latest.outcome),
+            (second, InboxRunOrigin::Schedule, None, None)
+        );
+        let runs = reopened.runs().unwrap();
+        assert_eq!(runs[0].summary.as_deref(), Some("The batch."));
+        assert_eq!(
+            (runs[0].outcome, runs[0].ended_at, runs[0].older_not_read),
+            (Some(MailRunOutcome::Done), Some(at(2)), true)
+        );
+        let mails: Vec<(String, i64)> =
+            reopened.mails().unwrap().into_iter().map(|m| (m.mail_id, m.run_id)).collect();
+        assert_eq!(mails, [("m1".into(), first), ("m2".into(), first), ("m3".into(), second)]);
+        assert_eq!(reopened.taken().unwrap(), HashSet::from(["m1".to_string(), "m2".into(), "m3".into()]));
+    }
+
+    #[test]
+    fn trimming_counts_only_runs_that_have_mails() {
+        let db = db();
+        let store = &db.store;
+        let old = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", old, 1)).unwrap();
+        store.end(old, MailRunOutcome::Done, Some("Old."), at(2)).unwrap();
+        let newer = store.start(InboxRunOrigin::User, at(3), false).unwrap();
+        store.add_mail(&mail("m2", newer, 1)).unwrap();
+        store.end(newer, MailRunOutcome::Done, Some("Newer."), at(4)).unwrap();
+        // A run that took no mail does not use up a place.
+        let empty = store.start(InboxRunOrigin::User, at(5), false).unwrap();
+        store.end(empty, MailRunOutcome::Stopped, None, at(6)).unwrap();
+
+        store.trim_runs(1).unwrap();
+
+        let summaries: Vec<Option<String>> = store.runs().unwrap().into_iter().map(|r| r.summary).collect();
+        assert_eq!(summaries, [None, Some("Newer.".to_string()), None]);
+    }
+
+    #[test]
+    fn clearing_the_summaries_empties_every_run_summary_and_keeps_the_rows() {
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", run, 1)).unwrap();
+        store.end(run, MailRunOutcome::Done, Some("The batch."), at(2)).unwrap();
+
+        store.clear_summaries().unwrap();
+
+        let runs = store.runs().unwrap();
+        assert_eq!((runs.len(), runs[0].summary.clone()), (1, None));
+        assert_eq!(store.mails().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn closing_a_row_marks_it_and_undo_clears_only_an_archived_mark() {
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", run, 1)).unwrap();
+        store.add_mail(&mail("m2", run, 2)).unwrap();
+
+        assert!(store.close("m1", Some(InboxRowClosed::Archived), at(2)).unwrap());
+        assert!(store.close("m2", Some(InboxRowClosed::Kept), at(2)).unwrap());
+        assert!(!store.close("m9", Some(InboxRowClosed::Skipped), at(2)).unwrap());
+        assert!(store.close("m1", None, at(3)).unwrap());
+        assert!(store.close("m2", None, at(3)).unwrap());
+
+        let closed: Vec<(Option<InboxRowClosed>, bool)> =
+            store.mails().unwrap().into_iter().map(|m| (m.closed_as, m.closed_at.is_some())).collect();
+        assert_eq!(closed, [(None, false), (Some(InboxRowClosed::Kept), true)]);
+    }
+
+    #[test]
+    fn a_draft_is_deleted_only_when_its_body_is_the_one_given() {
+        use pa_application::port::outbound::MailAssistStore;
+        use pa_domain::mail::{MailAssistEntry, MailAssistKind};
+        let db = db();
+        let entry = MailAssistEntry {
+            mail_id: "m1".into(),
+            thread_id: "t1".into(),
+            kind: MailAssistKind::Draft,
+            body: "Edited".into(),
+            model: None,
+            origin: None,
+            created_at: at(1),
+            updated_at: at(1),
+        };
+        MailAssistStore::save(&db.store, &entry).unwrap();
+
+        let none =
+            MailAssistStore::delete_if_body(&db.store, "m1", MailAssistKind::Draft, "Applied").unwrap();
+        let one = MailAssistStore::delete_if_body(&db.store, "m1", MailAssistKind::Draft, "Edited").unwrap();
+
+        assert_eq!((none, one), (0, 1));
+        assert!(MailAssistStore::find(&db.store, "m1", MailAssistKind::Draft).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_applied_draft_is_stored_and_removed() {
+        use pa_domain::mail::AppliedDraft;
+        let db = db();
+        let run = db.store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        db.store.add_mail(&mail("m1", run, 1)).unwrap();
+        let draft =
+            AppliedDraft { mail_id: "m1".into(), body: "Dear Anna".into(), created: true, applied_at: at(2) };
+        db.store.add_draft(&draft).unwrap();
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+
+        assert_eq!(reopened.drafts().unwrap(), [draft]);
+        reopened.remove_draft("m1").unwrap();
+        assert!(reopened.drafts().unwrap().is_empty());
+    }
+
+    #[test]
+    fn applied_acts_are_stored_in_order_and_removed_one_by_one() {
+        use pa_domain::mail::{AppliedAct, ProposedAct};
+        use pa_domain::model::TaskId;
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&InboxRunMail { waiting_for: true, ..mail("m1", run, 1) }).unwrap();
+        let (a, b) = (TaskId::mint(), TaskId::mint());
+        for (act, task_id) in [(ProposedAct::WaitingFor, a), (ProposedAct::Task, b)] {
+            store.add_act(&AppliedAct { mail_id: "m1".into(), act, task_id, applied_at: at(2) }).unwrap();
+        }
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+
+        let acts = reopened.acts().unwrap();
+        assert_eq!(
+            acts.iter().map(|x| (x.act, x.task_id)).collect::<Vec<_>>(),
+            [(ProposedAct::WaitingFor, a), (ProposedAct::Task, b)]
+        );
+        assert!(reopened.mails().unwrap()[0].waiting_for);
+        reopened.remove_act("m1", a).unwrap();
+        assert_eq!(reopened.acts().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_inform_is_stored_once_for_a_mail_and_forgotten_after_its_undo() {
+        use pa_domain::mail::AppliedInform;
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", run, 1)).unwrap();
+        let inform = AppliedInform {
+            mail_id: "m1".into(),
+            note: "Projects/House.md".into(),
+            written: "\n\nOffer accepted.\n".into(),
+            created: true,
+            applied_at: at(2),
+        };
+        store.add_inform(&inform).unwrap();
+        assert!(store.add_inform(&inform).is_err(), "one Inform for each mail");
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+
+        assert_eq!(reopened.informs().unwrap(), [inform]);
+        reopened.remove_inform("m1").unwrap();
+        assert!(reopened.informs().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_applied_row_is_not_replaced_by_keep_or_skip_and_undo_all_opens_it() {
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", run, 1)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Applied), at(2)).unwrap();
+
+        store.close("m1", Some(InboxRowClosed::Kept), at(3)).unwrap();
+        assert_eq!(store.mails().unwrap()[0].closed_as, Some(InboxRowClosed::Applied));
+        store.close("m1", Some(InboxRowClosed::Archived), at(4)).unwrap();
+        assert_eq!(store.mails().unwrap()[0].closed_as, Some(InboxRowClosed::Archived));
+        store.close("m1", Some(InboxRowClosed::Applied), at(5)).unwrap();
+        store.close("m1", None, at(6)).unwrap();
+        assert_eq!(store.mails().unwrap()[0].closed_as, None);
+    }
+
+    #[test]
+    fn migration_40_keeps_the_rows_of_runs_made_before_it() {
+        use rusqlite::Connection;
+        let db = db();
+        let run = db.store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        let mut row = mail("m1", run, 1);
+        row.closed_as = Some(InboxRowClosed::Kept);
+        row.closed_at = Some(at(2));
+        db.store.add_mail(&row).unwrap();
+        // Back to the schema of V39: the table as it was, and the history without 40.
+        let c = Connection::open(&db.path).unwrap();
+        c.execute_batch(
+            "DROP TABLE mail_inbox_run_acts;
+             ALTER TABLE mail_inbox_run_mails RENAME TO v40;
+             CREATE TABLE mail_inbox_run_mails (mail_id TEXT PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES mail_inbox_runs (id), thread_id TEXT NOT NULL, position INTEGER NOT NULL, state TEXT NOT NULL, closed_as TEXT CHECK (closed_as IN ('archived', 'kept', 'skipped', 'gone')), closed_at INTEGER);
+             INSERT INTO mail_inbox_run_mails SELECT mail_id, run_id, thread_id, position, state, closed_as, closed_at FROM v40;
+             DROP TABLE v40;
+             DELETE FROM schema_history WHERE version = 40;",
+        )
+        .unwrap();
+        drop(c);
+
+        let migrated = SqliteStore::open(&db.path).unwrap();
+
+        let kept = migrated.mails().unwrap().remove(0);
+        assert_eq!(
+            (kept.mail_id.as_str(), kept.closed_as, kept.waiting_for),
+            ("m1", Some(InboxRowClosed::Kept), false)
+        );
+        migrated.close("m1", Some(InboxRowClosed::Applied), at(3)).unwrap();
+    }
+
+    #[test]
+    fn the_latest_run_is_the_latest_that_took_a_mail() {
+        let db = db();
+        let store = &db.store;
+        let first = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", first, 1)).unwrap();
+        let empty = store.start(InboxRunOrigin::Schedule, at(2), false).unwrap();
+        store.end(empty, MailRunOutcome::Stopped, None, at(3)).unwrap();
+
+        assert_eq!(store.latest().unwrap().unwrap().id, first);
+        assert_eq!(store.runs().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn keep_and_skip_leave_an_archived_row_alone_and_archive_replaces_them() {
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", run, 1)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Archived), at(2)).unwrap();
+
+        assert!(store.close("m1", Some(InboxRowClosed::Kept), at(3)).unwrap());
+        let row = store.mails().unwrap().remove(0);
+        assert_eq!((row.closed_as, row.closed_at), (Some(InboxRowClosed::Archived), Some(at(2))));
+
+        store.close("m1", None, at(4)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Skipped), at(5)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Archived), at(6)).unwrap();
+        assert_eq!(store.mails().unwrap()[0].closed_as, Some(InboxRowClosed::Archived));
+    }
+
+    #[test]
+    fn keep_and_skip_leave_a_row_closed_as_spam_alone_and_undo_clears_it() {
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", run, 1)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Spam), at(2)).unwrap();
+
+        store.close("m1", Some(InboxRowClosed::Kept), at(3)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Skipped), at(4)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Gone), at(4)).unwrap();
+        let row = store.mails().unwrap().remove(0);
+        assert_eq!((row.closed_as, row.closed_at), (Some(InboxRowClosed::Spam), Some(at(2))));
+
+        store.close("m1", None, at(5)).unwrap();
+        assert_eq!(store.mails().unwrap()[0].closed_as, None);
+    }
+
+    /// ADR 0078: an applied row keeps its Tasks and its Undo all; Report spam would turn it into a row whose Undo opens it.
+    #[test]
+    fn a_row_closed_as_applied_is_not_closed_as_spam_and_a_kept_one_is_and_opens_again_with_undo() {
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("applied", run, 1)).unwrap();
+        store.add_mail(&mail("kept", run, 2)).unwrap();
+        store.close("applied", Some(InboxRowClosed::Applied), at(2)).unwrap();
+        store.close("kept", Some(InboxRowClosed::Kept), at(2)).unwrap();
+
+        store.close("applied", Some(InboxRowClosed::Spam), at(3)).unwrap();
+        store.close("kept", Some(InboxRowClosed::Spam), at(3)).unwrap();
+
+        let closed: Vec<_> = store.mails().unwrap().into_iter().map(|m| m.closed_as).collect();
+        assert_eq!(closed, [Some(InboxRowClosed::Applied), Some(InboxRowClosed::Spam)]);
+        store.close("kept", None, at(4)).unwrap();
+        assert_eq!(store.mails().unwrap()[1].closed_as, None);
+    }
+
+    #[test]
+    fn the_sweep_leaves_the_verdict_and_proposal_of_a_mail_in_an_open_row() {
+        use pa_application::port::outbound::MailAssistStore;
+        use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin};
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("held", run, 1)).unwrap();
+        let assist: &dyn MailAssistStore = store;
+        for id in ["held", "free"] {
+            for kind in [MailAssistKind::Verdict, MailAssistKind::Triage, MailAssistKind::Summary] {
+                assist
+                    .save(&MailAssistEntry {
+                        mail_id: id.into(),
+                        thread_id: format!("t-{id}"),
+                        kind,
+                        body: "b".into(),
+                        model: None,
+                        origin: Some(MailAssistOrigin::User),
+                        created_at: at(1),
+                        updated_at: at(1),
+                    })
+                    .unwrap();
+            }
+        }
+
+        let gone = assist.delete_older_than(MailAssistKind::Verdict, at(9)).unwrap()
+            + assist.delete_older_than(MailAssistKind::Triage, at(9)).unwrap()
+            + assist.delete_older_than(MailAssistKind::Summary, at(9)).unwrap()
+            + assist.delete_oldest_over(MailAssistKind::Verdict, 0).unwrap();
+
+        // Both summaries and the free mail's verdict and Proposal; the held mail keeps its verdict and Proposal.
+        assert_eq!(gone, 4);
+        assert!(assist.find("held", MailAssistKind::Verdict).unwrap().is_some());
+        assert!(assist.find("held", MailAssistKind::Triage).unwrap().is_some());
+        store.close("held", Some(InboxRowClosed::Skipped), at(10)).unwrap();
+        assert_eq!(assist.delete_older_than(MailAssistKind::Verdict, at(11)).unwrap(), 1);
     }
 }

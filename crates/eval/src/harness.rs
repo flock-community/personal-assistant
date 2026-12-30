@@ -4,13 +4,14 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use pa_adapters::outbound::documents::DocumentText;
 use pa_adapters::outbound::model::EstimatedTokenCounter;
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::inbound::{Consolidation, Sessions};
 use pa_application::port::outbound::{
-    Clock, FactStore, ModelError, ModelGateway, ModelSwitch, ModelTurn, NoCalendar, NoTranscriber, NoVault,
-    ReplyStats, ReplyStreams, ServedModels, SessionRepository, SessionStateStore, StoreError, StreamedReply,
-    SystemClock,
+    Clock, FactStore, ModelError, ModelGateway, ModelSwitch, ModelTurn, NoAddedConnectors, NoCalendar,
+    NoModelDownloads, NoSpeechServer, NoTranscriber, NoVault, ReplyStats, ReplyStreams, ServedModels,
+    SessionRepository, SessionStateStore, StoreError, StreamedReply, SystemClock,
 };
 use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
@@ -177,6 +178,10 @@ impl ModelGateway for RecordingModel {
         self.inner.check_mail(prompt).await
     }
 
+    async fn draft_mail_reply(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
+        self.inner.draft_mail_reply(prompt).await
+    }
+
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {
         self.inner.summarize_round(prompt).await
     }
@@ -291,6 +296,7 @@ impl Backend {
             disclosures: Arc::new(store.clone()),
             blocked: Arc::new(store.clone()),
             mail_assist: Arc::new(store.clone()),
+            mail_inbox_runs: Arc::new(store.clone()),
             rounds: Arc::new(store.clone()),
             briefs: Arc::new(store.clone()),
             assistant_name: Arc::new(store.clone()),
@@ -298,17 +304,24 @@ impl Backend {
             harness: Arc::new(store.clone()),
             pages: Arc::new(store.clone()),
             personal_data: Arc::new(store.clone()),
+            attachments: Arc::new(store.clone()),
+            documents: Arc::new(DocumentText),
             model: model.clone(),
             streams: Arc::new(NoStreams),
             clock: clock.clone(),
             calendar: Arc::new(NoCalendar),
+            calendars: Arc::new(store.clone()),
             transcriber: Arc::new(NoTranscriber),
+            speech: Arc::new(NoSpeechServer),
+            model_downloads: Arc::new(NoModelDownloads),
             connectors: Vec::new(),
+            added_connectors: Arc::new(NoAddedConnectors),
             notebook: None,
             vault: Arc::new(NoVault),
             vault_settings: Arc::new(store.clone()),
-            task_extension: None,
+            task_extensions: Vec::new(),
             sync: Arc::new(store.clone()),
+            extension_storage: Arc::new(store.clone()),
         };
         let services = Services::new(ports, settings.clone(), tokens())?;
         Ok(Self { store, services, model, clock, settings })
@@ -402,6 +415,7 @@ pub fn batch(at: DateTime<Utc>, texts: &[String], mode: Mode) -> Vec<UserMessage
             authored_at: at + chrono::Duration::seconds(10 * index as i64),
             text: text.clone(),
             mode: mode.into(),
+            attachments: Vec::new(),
         })
         .collect()
 }

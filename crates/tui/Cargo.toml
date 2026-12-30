@@ -11,6 +11,7 @@ name = "pa-tui"
 path = "src/main.rs"
 
 [dependencies]
+pa-contract.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 ratatui.workspace = true

@@ -9,6 +9,7 @@ import type { ErasableFact, RelationLink, RelationSummary } from "../capture/por
 /** What the user is doing to one Relation. Only one action is open at a time. */
 export type RelationAction =
   | { kind: "rename"; relationId: string; draft: string }
+  | { kind: "address"; relationId: string; draft: string }
   | { kind: "erase"; relationId: string; facts: ErasableFact[] }
   | { kind: "unlink"; relationId: string; link: RelationLink };
 
@@ -55,9 +56,11 @@ export function linkedNames(relation: RelationSummary): string | undefined {
   return `Same person as ${relation.links.map((link) => link.name).join(", ")}`;
 }
 
-export function eraseConfirmText(name: string, facts: ErasableFact[]): string {
+export function eraseConfirmText(name: string, facts: ErasableFact[], addresses: string[] = []): string {
   const what = facts.length === 0 ? "" : facts.length === 1 ? " and this Fact" : ` and these ${facts.length} Facts`;
-  return `Erase ${name}${what}? This cannot be undone. What you said about yourself that mentions ${name} stays.`;
+  const mail =
+    addresses.length === 0 ? "" : ` and the mail address${addresses.length === 1 ? "" : "es"} ${addresses.join(", ")}`;
+  return `Erase ${name}${what}${mail}? This cannot be undone. What you said about yourself that mentions ${name} stays.`;
 }
 
 export function unlinkConfirmText(name: string, link: RelationLink): string {
@@ -75,6 +78,12 @@ export function relationProblem(code: string, description?: string): string {
       return "The assistant learned more about this person since the list was shown. Nothing was erased; check the new list.";
     case "name-taken":
       return `${description ?? "Another Relation has that name"}.`;
+    case "address-taken":
+      return `${description ?? "Another person has that address"}.`;
+    case "invalid-address":
+      return "That is not a mail address the assistant can search for.";
+    case "address-not-held":
+      return "That person does not hold that address. Nothing was removed.";
     case "relation-not-found":
       return "That person is no longer held.";
     default:

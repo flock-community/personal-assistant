@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::port::inbound::Assistant;
 use crate::port::outbound::{AssistantNameStore, StoreError};
 
-/// The assistant's name (ADR 0035): the one the user gave, in the client or by asking in a Session, else the
+/// The assistant's name (ADR 0055): the one the user gave, in the client or by asking in a Session, else the
 /// configured one.
 pub struct AssistantService {
     store: Arc<dyn AssistantNameStore>,

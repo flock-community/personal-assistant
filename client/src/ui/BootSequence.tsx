@@ -4,12 +4,12 @@ import { prefersReducedMotion } from "./motion";
 
 const SEEN_KEY = "booted";
 const LINES = ["Core ignition", "Capture buffer", "Session link", "Recall index", "Interface online"];
-const BOOT_MS = 1900;
+const BOOT_MS = 900;
 
-// Once per tab: a reload should not replay it. Storage that throws counts as seen, so a private window never waits.
+// Once on this device, at the first launch: not per tab, nor on reload. Storage that throws counts as seen, so a private window never waits.
 function seen(): boolean {
   try {
-    return sessionStorage.getItem(SEEN_KEY) !== null;
+    return localStorage.getItem(SEEN_KEY) !== null;
   } catch {
     return true;
   }
@@ -17,7 +17,7 @@ function seen(): boolean {
 
 function markSeen() {
   try {
-    sessionStorage.setItem(SEEN_KEY, "1");
+    localStorage.setItem(SEEN_KEY, "1");
   } catch {
   }
 }
@@ -53,7 +53,7 @@ export function BootSequence() {
         </p>
         <ol className="boot-lines">
           {LINES.map((line, i) => (
-            <li key={line} style={{ animationDelay: `${120 + i * 230}ms` }}>
+            <li key={line} style={{ animationDelay: `${60 + i * 90}ms` }}>
               <span>{line}</span>
               <span className="boot-ok">ok</span>
             </li>

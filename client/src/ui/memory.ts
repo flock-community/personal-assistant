@@ -1,5 +1,5 @@
 /**
- * What the client says when the model server has no memory for the model (ADR 0028). Pure, like streaming.ts, so it
+ * What the client says when the model server has no memory for the model (ADR 0052). Pure, like streaming.ts, so it
  * is testable without React.
  */
 

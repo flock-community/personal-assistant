@@ -1,0 +1,28 @@
+{
+  "projects": [
+    { "id": "demo-project-work", "name": "Harbour app" },
+    { "id": "demo-project-home", "name": "Home" },
+    { "id": "demo-project-personal", "name": "Personal" }
+  ],
+  "tasks": [
+    {
+      "id": "demo-task-onboarding",
+      "project": "demo-project-work",
+      "title": "Send revised onboarding flow to Jules",
+      "description": "Move the permissions screen to after the first booking. Wireframes are enough.",
+      "due_in_days": 1
+    },
+    { "id": "demo-task-onboarding-1", "project": "demo-project-work", "parent": "demo-task-onboarding", "title": "Redraw step 3 without the location prompt" },
+    { "id": "demo-task-onboarding-2", "project": "demo-project-work", "parent": "demo-task-onboarding", "title": "Add the permissions screen after the booking confirmation" },
+    { "id": "demo-task-empty-states", "project": "demo-project-work", "title": "Decide on the empty states with Priya", "due_in_days": 4 },
+    { "id": "demo-task-slides", "project": "demo-project-work", "title": "Finish the slides for the meetup talk", "due_in_days": 2 },
+    { "id": "demo-task-bio", "project": "demo-project-work", "title": "Send bio and photo to Priya", "due_in_days": 0 },
+    { "id": "demo-task-boiler", "project": "demo-project-home", "title": "Clear the space around the boiler", "due_in_days": 0 },
+    { "id": "demo-task-plants", "project": "demo-project-home", "title": "Water the plants", "due_in_days": 0, "repeats": "every week", "repeat_days": 7 },
+    { "id": "demo-task-dentist", "project": "demo-project-home", "title": "Call the dentist for a check-up" },
+    { "id": "demo-task-dessert", "project": "demo-project-personal", "title": "Make a dessert for Saturday (no nuts)", "due_in_days": 4 },
+    { "id": "demo-task-gift", "project": "demo-project-personal", "title": "Buy a book for Anouk", "due_in_days": 3 },
+    { "id": "demo-task-running", "project": "demo-project-personal", "title": "Sign up for the half marathon training group", "due_in_days": 14 },
+    { "id": "demo-task-christmas", "project": "demo-project-personal", "title": "Tell mum where we celebrate Christmas" }
+  ]
+}

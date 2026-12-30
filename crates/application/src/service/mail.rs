@@ -8,13 +8,14 @@ use crate::port::inbound::{
 };
 use crate::port::outbound::Connector;
 
-const CONNECTOR: &str = "gmail";
+pub(crate) const CONNECTOR: &str = "gmail";
 const INBOX: &str = "in:inbox";
 /// The Connector's most hits for one call.
 const PAGE: u32 = 25;
 
 /// Reads the mailbox for the user through the Gmail Connector (ADR 0034). It names only the Connector's Lookups, so
-/// the Connector's tool list stays the limit, and it writes no Approval or Disclosure: nothing goes to the model.
+/// the Connector's tool list stays the limit, and it writes no Approval or Disclosure: nothing goes to the model. The
+/// Mail tab's changes to the mailbox go through `MailActService` and the OutboundPort (ADR 0066).
 pub struct MailService {
     gmail: Option<Arc<dyn Connector>>,
 }
@@ -88,6 +89,7 @@ impl Mail for MailService {
             .filter(|hit| hit.get("id").is_some_and(Value::is_string))
             .map(|hit| MailSummary {
                 id: text(hit, "id"),
+                thread_id: text(hit, "thread_id"),
                 from: text(hit, "from"),
                 subject: text(hit, "subject"),
                 date: text(hit, "date"),
@@ -128,7 +130,11 @@ impl Mail for MailService {
                 .filter_map(Value::as_str)
                 .map(str::to_string)
                 .collect(),
+            unsubscribe_link: found.get("unsubscribe_link").and_then(Value::as_str).map(str::to_string),
             truncated: found.get("truncated").and_then(Value::as_bool).unwrap_or(false),
+            in_inbox: found.get("in_inbox").and_then(Value::as_bool).unwrap_or(false),
+            archived: found.get("archived").and_then(Value::as_bool).unwrap_or(false),
+            in_spam: found.get("in_spam").and_then(Value::as_bool).unwrap_or(false),
         }))
     }
 }

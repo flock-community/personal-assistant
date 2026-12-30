@@ -7,7 +7,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::gmail::{GmailApi, MAX_LABEL_NAMES};
+use crate::gmail::{
+    InboxChange, Label, LabelChange, MAX_LABEL_NAMES, MessageDetail, MessageSummary, SearchPage, SpamChange,
+};
 use crate::{Failure, invalid};
 
 const PROTOCOL_VERSIONS: [&str; 4] = ["2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
@@ -19,12 +21,54 @@ const SEARCH_MESSAGES: &str = "search_messages";
 const GET_MESSAGE: &str = "get_message";
 const LIST_LABELS: &str = "list_labels";
 const MODIFY_LABELS: &str = "modify_labels";
+const ARCHIVE_MESSAGE: &str = "archive_message";
+const UNARCHIVE_MESSAGE: &str = "unarchive_message";
+const LABEL_ASSISTANT: &str = "label_assistant";
+const REPORT_SPAM: &str = "report_spam";
+const UNREPORT_SPAM: &str = "unreport_spam";
+
+/// The user's mailbox behind the nine tools: the Gmail API with a refresh token, or IMAP with an app password (ADR
+/// 0089). There is one method for each tool, so neither way can do more than the other.
+#[allow(async_fn_in_trait)]
+pub trait Mailbox {
+    async fn search(&self, query: &str, max_results: u32) -> Result<Vec<MessageSummary>, Failure> {
+        Ok(self.search_page(query, max_results, None).await?.messages)
+    }
+
+    async fn search_page(
+        &self,
+        query: &str,
+        max_results: u32,
+        page_token: Option<&str>,
+    ) -> Result<SearchPage, Failure>;
+
+    async fn get(&self, id: &str) -> Result<MessageDetail, Failure>;
+
+    async fn list_labels(&self) -> Result<Vec<Label>, Failure>;
+
+    async fn modify_labels(
+        &self,
+        message_id: &str,
+        add: &[String],
+        remove: &[String],
+    ) -> Result<LabelChange, Failure>;
+
+    async fn label_assistant(&self, message_id: &str) -> Result<LabelChange, Failure>;
+
+    async fn archive(&self, message_id: &str) -> Result<InboxChange, Failure>;
+
+    async fn unarchive(&self, message_id: &str) -> Result<InboxChange, Failure>;
+
+    async fn report_spam(&self, message_id: &str) -> Result<SpamChange, Failure>;
+
+    async fn unreport_spam(&self, message_id: &str) -> Result<SpamChange, Failure>;
+}
 
 fn tools() -> Value {
     json!([
         {
             "name": SEARCH_MESSAGES,
-            "description": "Search the user's Gmail with Gmail search syntax. Returns id, from, subject, date and snippet per hit.",
+            "description": "Search the user's Gmail with Gmail search syntax. Returns id, thread_id, from, subject, date and snippet per hit.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -71,13 +115,58 @@ fn tools() -> Value {
                 },
                 "required": ["message_id"]
             }
+        },
+        {
+            "name": ARCHIVE_MESSAGE,
+            "description": "Archive one Gmail message: remove it from the inbox. It stays in All Mail. Changes nothing else.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "message_id": { "type": "string", "description": "Message id from search_messages" } },
+                "required": ["message_id"]
+            }
+        },
+        {
+            "name": UNARCHIVE_MESSAGE,
+            "description": "Move one archived Gmail message back to the inbox. Changes nothing else.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "message_id": { "type": "string", "description": "Message id from search_messages" } },
+                "required": ["message_id"]
+            }
+        },
+        {
+            "name": LABEL_ASSISTANT,
+            "description": "Apply the Gmail label \"Assistant\" to one message, and create the label when it does not exist. Takes no label name. Changes nothing else.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "message_id": { "type": "string", "description": "Message id from search_messages" } },
+                "required": ["message_id"]
+            }
+        },
+        {
+            "name": REPORT_SPAM,
+            "description": "Move one Gmail message to Spam: take it out of the inbox. Gmail deletes mail in Spam after 30 days. Changes nothing else.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "message_id": { "type": "string", "description": "Message id from search_messages" } },
+                "required": ["message_id"]
+            }
+        },
+        {
+            "name": UNREPORT_SPAM,
+            "description": "Move one Gmail message in Spam back to the inbox. Changes nothing else.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "message_id": { "type": "string", "description": "Message id from search_messages" } },
+                "required": ["message_id"]
+            }
         }
     ])
 }
 
 /// Serves MCP on `input` and `output` until `input` ends. Requests are answered one at a time, in order.
 pub async fn serve(
-    gmail: &GmailApi,
+    gmail: &impl Mailbox,
     input: impl AsyncBufRead + Unpin,
     mut output: impl AsyncWrite + Unpin,
 ) -> std::io::Result<()> {
@@ -96,7 +185,7 @@ pub async fn serve(
     Ok(())
 }
 
-async fn answer(gmail: &GmailApi, line: &str) -> Option<Value> {
+async fn answer(gmail: &impl Mailbox, line: &str) -> Option<Value> {
     let Ok(message) = serde_json::from_str::<Value>(line) else {
         return Some(error(Value::Null, -32700, "Parse error"));
     };
@@ -141,13 +230,18 @@ fn text_result(text: String, is_error: bool) -> Value {
 }
 
 /// Logs the tool name, the outcome and the duration to stderr. Never the arguments or the mail.
-async fn call(gmail: &GmailApi, name: &str, arguments: &Value) -> Value {
+async fn call(gmail: &impl Mailbox, name: &str, arguments: &Value) -> Value {
     let started = Instant::now();
     let outcome = match name {
         SEARCH_MESSAGES => search(gmail, arguments).await,
         GET_MESSAGE => get_message(gmail, arguments).await,
         LIST_LABELS => to_json(gmail.list_labels().await),
         MODIFY_LABELS => modify_labels(gmail, arguments).await,
+        ARCHIVE_MESSAGE => inbox(gmail, arguments, false).await,
+        UNARCHIVE_MESSAGE => inbox(gmail, arguments, true).await,
+        LABEL_ASSISTANT => label_assistant(gmail, arguments).await,
+        REPORT_SPAM => spam(gmail, arguments, true).await,
+        UNREPORT_SPAM => spam(gmail, arguments, false).await,
         unknown => return text_result(format!("Tool {unknown} not found"), true),
     };
     eprintln!("tool={name} ok={} ms={}", outcome.is_ok(), started.elapsed().as_millis());
@@ -161,7 +255,7 @@ fn to_json(value: Result<impl Serialize, Failure>) -> Result<String, Failure> {
     Ok(serde_json::to_string(&value?).expect("a result serialises"))
 }
 
-async fn search(gmail: &GmailApi, arguments: &Value) -> Result<String, Failure> {
+async fn search(gmail: &impl Mailbox, arguments: &Value) -> Result<String, Failure> {
     let query = string_argument(arguments, "query")?;
     if query.trim().is_empty() {
         return Err(invalid("query must not be blank"));
@@ -178,15 +272,40 @@ async fn search(gmail: &GmailApi, arguments: &Value) -> Result<String, Failure> 
     }
 }
 
-async fn get_message(gmail: &GmailApi, arguments: &Value) -> Result<String, Failure> {
+async fn get_message(gmail: &impl Mailbox, arguments: &Value) -> Result<String, Failure> {
     to_json(gmail.get(&string_argument(arguments, "id")?).await)
 }
 
-async fn modify_labels(gmail: &GmailApi, arguments: &Value) -> Result<String, Failure> {
+async fn modify_labels(gmail: &impl Mailbox, arguments: &Value) -> Result<String, Failure> {
     let message_id = string_argument(arguments, "message_id")?;
     let add = string_list_argument(arguments, "add")?;
     let remove = string_list_argument(arguments, "remove")?;
     to_json(gmail.modify_labels(&message_id, &add, &remove).await)
+}
+
+/// Reads `message_id` only: any other argument, a label name included, is ignored.
+async fn label_assistant(gmail: &impl Mailbox, arguments: &Value) -> Result<String, Failure> {
+    to_json(gmail.label_assistant(&string_argument(arguments, "message_id")?).await)
+}
+
+/// Reads `message_id` only: any other argument is ignored.
+async fn inbox(gmail: &impl Mailbox, arguments: &Value, in_inbox: bool) -> Result<String, Failure> {
+    let message_id = string_argument(arguments, "message_id")?;
+    if in_inbox {
+        to_json(gmail.unarchive(&message_id).await)
+    } else {
+        to_json(gmail.archive(&message_id).await)
+    }
+}
+
+/// Reads `message_id` only: any other argument is ignored.
+async fn spam(gmail: &impl Mailbox, arguments: &Value, report: bool) -> Result<String, Failure> {
+    let message_id = string_argument(arguments, "message_id")?;
+    if report {
+        to_json(gmail.report_spam(&message_id).await)
+    } else {
+        to_json(gmail.unreport_spam(&message_id).await)
+    }
 }
 
 fn string_argument(arguments: &Value, name: &str) -> Result<String, Failure> {

@@ -25,7 +25,7 @@ import kotlin.concurrent.thread
 
 /**
  * Records one voice note. A foreground service, so the recording goes on while the screen is off and the phone is in
- * a pocket. The samples go to a file in the queue as they come; the audio is nowhere else (ADR 0034).
+ * a pocket. The samples go to a file in the queue as they come; the audio is nowhere else (ADR 0056).
  */
 class RecordingService : Service() {
     @Volatile
@@ -172,8 +172,8 @@ class RecordingService : Service() {
         val open = PendingIntent.getActivity(
             this,
             0,
-            // Not the assist action: the screen shows, and the recording goes on.
-            Intent(this, RecordActivity::class.java),
+            // Not the assist action: Voice notes shows, and the recording goes on.
+            Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.Tab.VOICE_NOTES.name),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val stop = PendingIntent.getService(this, 1, command(this, STOP), PendingIntent.FLAG_IMMUTABLE)
@@ -200,7 +200,7 @@ class RecordingService : Service() {
     }
 
     companion object {
-        private const val TAG = "Braindump"
+        private const val TAG = "Assistant"
         private const val START = "start"
         private const val STOP = "stop"
         private const val DISCARD = "discard"

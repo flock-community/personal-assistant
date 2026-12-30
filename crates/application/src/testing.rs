@@ -8,40 +8,52 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
+use pa_domain::attachment::{Attachment, DocumentFormat};
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{
-    ApprovalChoice, ApprovalStatus, ConnectorTool, Disclosure, ModelTool, PendingApproval, StandingApproval,
-    ToolCall, ToolExchange, ToolKind,
+    ApprovalChoice, ApprovalOrigin, ApprovalStatus, ConnectorTool, Disclosure, ModelTool, PendingApproval,
+    StandingApproval, ToolCall, ToolExchange, ToolKind,
 };
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, ClientGroupRef, ConnectorExchange, DisclosureId, Fact, FactId, Message,
-    MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId, Session, SessionId, Subject,
-    SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
+    ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
+    FactId, Message, MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId, ScheduledTaskId,
+    Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
-use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt};
+use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt, ScheduledTask, TaskRun};
 use pa_domain::tasks::{
-    ExtensionSettings, Link, Project, RemoteProject, RemoteTask, Subtask, Task, TaskChanges, linked_title,
-    moved,
+    Completion, ExtensionSettings, Fields, Link, NewTask, Notice, PendingChange, Project, RemoteProject,
+    RemoteTask, Replaced, Subtask, Task, TaskChange, TaskChanges, linked_title, moved,
 };
-use pa_domain::vault::{Vault, VaultChoice, VaultNote, note_to_write, vault_path};
+use pa_domain::vault::{
+    ConflictedNote, MAX_READ_BYTES, SYNC_CONFLICTS_FOLDER, TRASH_FOLDER, Vault, VaultChoice, VaultNote,
+    conflicted_notes, erasable_path, is_sync_conflict, note_to_change, note_to_write, note_version,
+    trash_name, vault_path,
+};
 
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
-    ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, Calendar, Clock, Connector,
-    ConnectorError, DisclosureStore, ErasedData, ExtensionError, FactStore, HarnessStore, LinkedItem,
-    LinkedProject, ListedSession, MailAssistStore, ModeStore, ModelError, ModelGateway, ModelSizes,
-    ModelSwitch, ModelTurn, NotebookFolder, PageSources, PendingExtraction, PersonalDataStore,
-    RelationRename, RelationStore, ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels,
-    SessionRepository, SessionStateStore, StoreError, StreamedReply, SyncStore, TaskExtension, TaskStore,
-    ThreadStore, ThreadSummaryStore, Transactions, VaultEntry, VaultError, VaultFolder, VaultSettingStore,
-    VaultText, WrittenNote, WrittenPage,
+    AccountField, AddedConnectors, AddressAdd, ApprovalStore, AssistantNameStore, AttachmentStore,
+    BlockedCallLog, BriefStore, CONNECTOR_REFUSED, Calendar, CalendarStore, Clock, Connector, ConnectorError,
+    DisclosureStore, DocumentReader, ErasedData, EventChanges, EventFields, EventWindow,
+    ExtensionDescription, ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem, LinkedProject,
+    ListedEvent, ListedSession, MailAssistStore, MailInboxRunStore, ModeStore, ModelError, ModelGateway,
+    ModelSizes, ModelSwitch, ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, PageSources,
+    PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore, RemoteCalendar,
+    ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore,
+    StoreError, StoredCalendar, StreamedReply, SyncConflict, SyncStore, TOKEN_KEY, TaskExtension, TaskStore,
+    ThreadStore, ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder,
+    VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
 };
-use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailPrompt, VerdictReply};
+use pa_domain::mail::{
+    AppliedAct, AppliedDraft, AppliedInform, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin,
+    MailAssistEntry, MailAssistFailure, MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt,
+    MailProposal, MailRunOutcome, ProposedAct, VerdictReply,
+};
 
 use crate::service::Ports;
 
@@ -56,37 +68,94 @@ struct State {
     states: HashMap<SessionId, SessionState>,
     threads: Vec<Thread>,
     relations: Vec<Relation>,
+    addresses: Vec<(String, RelationId)>,
     projects: Vec<Project>,
     tasks: Vec<Task>,
     subtasks: Vec<Subtask>,
     /// For a linked Subtask, (connector, its id) to the id of its parent at the Connector.
     subtask_parents: HashMap<(String, String), String>,
+    /// For a linked item, (connector, its id) to the values both sides last agreed on.
+    agreed: HashMap<(String, String), Fields>,
     sync_points: HashMap<String, String>,
     connector_projects: Vec<(String, RemoteProject)>,
     extension_settings: HashMap<String, ExtensionSettings>,
+    /// (extension, key) to value.
+    extension_storage: HashMap<(String, String), String>,
+    changes: Vec<PendingChange>,
     summaries: HashMap<ThreadId, ThreadSummary>,
     pending_consolidations: Vec<ThreadId>,
     exchanges: Vec<(SessionId, MessageId, ConnectorExchange)>,
     approvals: Vec<PendingApproval>,
-    told: HashSet<ApprovalId>,
     standing: Vec<StandingApproval>,
     disclosures: Vec<Disclosure>,
     blocked: Vec<BlockedCall>,
     mail_assist: Vec<MailAssistEntry>,
     mail_assist_runs: HashMap<String, DateTime<Utc>>,
+    mail_assist_run_log: Vec<MailAssistRun>,
+    mail_assist_failures: Vec<MailAssistFailure>,
+    failing_record_run: bool,
+    /// `PageSources::all` fails once this many calls were answered.
+    pages_fail_after: Option<usize>,
+    inbox_runs: Vec<InboxRun>,
+    inbox_mails: Vec<InboxRunMail>,
+    inbox_acts: Vec<AppliedAct>,
+    inbox_drafts: Vec<AppliedDraft>,
+    inbox_informs: Vec<AppliedInform>,
     rounds: Vec<Round>,
     watermarks: HashMap<String, DateTime<Utc>>,
     briefs: Vec<RoundBrief>,
+    scheduled_tasks: Vec<ScheduledTask>,
+    task_runs: Vec<TaskRun>,
     pages: Vec<WrittenPage>,
     assistant_name: Option<String>,
     modes: Option<pa_domain::modes::ModeCatalog>,
     vault: Option<VaultChoice>,
+    attachments: Vec<StoredAttachment>,
+    calendars: Vec<StoredCalendar>,
+    calendar_points: HashMap<String, Option<String>>,
+    calendar_events: Vec<InMemoryEvent>,
+}
+
+struct StoredAttachment {
+    attachment: Attachment,
+    bytes: Vec<u8>,
+    message_id: Option<MessageId>,
+    stored_at: DateTime<Utc>,
+}
+
+struct InMemoryEvent {
+    id: String,
+    calendar_id: String,
+    external_id: Option<String>,
+    title: String,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    all_day: bool,
+    location: Option<String>,
+    notes: String,
+    attendees: Vec<String>,
 }
 
 /// Every store port over one in-memory state. Transactions run their work without isolation or rollback.
-#[derive(Default)]
 pub struct InMemoryStore {
     state: Mutex<State>,
+}
+
+impl Default for InMemoryStore {
+    fn default() -> Self {
+        let this = Self { state: Mutex::new(State::default()) };
+        this.with(|s| {
+            s.calendars.push(StoredCalendar {
+                id: "personal".into(),
+                name: "Personal".into(),
+                colour: None,
+                assistant_reads: true,
+                link: None,
+                writable: true,
+            });
+        });
+        this
+    }
 }
 
 impl InMemoryStore {
@@ -98,9 +167,24 @@ impl InMemoryStore {
         self.with(|s| s.facts.clone())
     }
 
+    /// The ids of every stored upload, sent or not.
+    pub fn attachment_ids(&self) -> Vec<AttachmentId> {
+        self.with(|s| s.attachments.iter().map(|a| a.attachment.id).collect())
+    }
+
     /// Every request for an Approval, as stored.
     pub fn approvals(&self) -> Vec<PendingApproval> {
         self.with(|s| s.approvals.clone())
+    }
+
+    /// Makes `PageSources::all` answer `calls` more times and fail from then on, as a database that refuses the read.
+    pub fn fail_pages_after(&self, calls: usize) {
+        self.with(|s| s.pages_fail_after = Some(calls));
+    }
+
+    /// Makes every `record_run` fail, as a database that refuses the write.
+    pub fn fail_record_run(&self) {
+        self.with(|s| s.failing_record_run = true);
     }
 
     /// Every Blocked Call, in the order it was recorded.
@@ -341,6 +425,7 @@ impl PersonalDataStore for InMemoryStore {
                 facts: s.facts.len(),
                 relations: s.relations.len(),
                 disclosures: s.disclosures.len(),
+                attachments: s.attachments.len(),
             };
             s.standing.retain(|approval| approval.session_id.is_none());
             *s = State {
@@ -350,10 +435,75 @@ impl PersonalDataStore for InMemoryStore {
                 modes: s.modes.take(),
                 vault: s.vault.take(),
                 extension_settings: std::mem::take(&mut s.extension_settings),
+                extension_storage: std::mem::take(&mut s.extension_storage),
                 ..State::default()
             };
             erased
         }))
+    }
+}
+
+/// Stored uploads keep the time of the fake clock's start: the fake has no clock of its own.
+impl AttachmentStore for InMemoryStore {
+    fn save(&self, attachment: &Attachment, bytes: &[u8]) -> Result<(), StoreError> {
+        self.with(|s| {
+            if !s.attachments.iter().any(|a| a.attachment.id == attachment.id) {
+                s.attachments.push(StoredAttachment {
+                    attachment: attachment.clone(),
+                    bytes: bytes.to_vec(),
+                    message_id: None,
+                    stored_at: "2026-09-24T10:00:00Z".parse().expect("valid instant"),
+                });
+            }
+        });
+        Ok(())
+    }
+
+    fn find(&self, id: AttachmentId) -> Result<Option<Attachment>, StoreError> {
+        Ok(self.with(|s| s.attachments.iter().find(|a| a.attachment.id == id).map(|a| a.attachment.clone())))
+    }
+
+    fn message_of(&self, id: AttachmentId) -> Result<Option<MessageId>, StoreError> {
+        Ok(self.with(|s| s.attachments.iter().find(|a| a.attachment.id == id).and_then(|a| a.message_id)))
+    }
+
+    fn bytes(&self, id: AttachmentId) -> Result<Option<Vec<u8>>, StoreError> {
+        Ok(self.with(|s| s.attachments.iter().find(|a| a.attachment.id == id).map(|a| a.bytes.clone())))
+    }
+
+    fn attach(&self, message_id: MessageId, ids: &[AttachmentId]) -> Result<(), StoreError> {
+        self.with(|s| {
+            for stored in s.attachments.iter_mut().filter(|a| ids.contains(&a.attachment.id)) {
+                stored.message_id.get_or_insert(message_id);
+            }
+        });
+        Ok(())
+    }
+
+    fn erase_unsent(&self, before: DateTime<Utc>) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let count = s.attachments.len();
+            s.attachments.retain(|a| a.message_id.is_some() || a.stored_at >= before);
+            count - s.attachments.len()
+        }))
+    }
+}
+
+/// Reads a PDF or a Word document as the UTF-8 text after a `%PDF-` or `PK` header: enough for the services' tests.
+#[derive(Default)]
+pub struct FakeDocumentReader;
+
+impl DocumentReader for FakeDocumentReader {
+    fn text(&self, _format: DocumentFormat, bytes: &[u8]) -> Option<String> {
+        let text = String::from_utf8_lossy(bytes);
+        let body = text.strip_prefix("%PDF-").or_else(|| text.strip_prefix("PK\u{3}\u{4}"))?;
+        Some(body.to_string())
+    }
+
+    /// One page for each `<image>` in the text.
+    fn page_images(&self, bytes: &[u8], limit: usize) -> Vec<Vec<u8>> {
+        let count = String::from_utf8_lossy(bytes).matches("<image>").count();
+        (1..=count.min(limit)).map(|n| format!("page {n}").into_bytes()).collect()
     }
 }
 
@@ -366,13 +516,19 @@ impl SessionRepository for InMemoryStore {
         let mut listed: Vec<ListedSession> = self.with(|s| {
             s.sessions
                 .iter()
-                .filter(|session| session.user_messages().next().is_some())
+                .filter(|session| session.title.is_some() || session.user_messages().next().is_some())
                 .map(|session| ListedSession {
                     id: session.id.clone(),
                     opened_at: session.opened_at,
                     closed_at: session.closed_at,
                     thread_id: session.thread_id,
                     title: session.title.clone(),
+                    last_activity_at: session
+                        .messages
+                        .iter()
+                        .map(Message::authored_at)
+                        .max()
+                        .unwrap_or(session.opened_at),
                 })
                 .collect()
         });
@@ -461,6 +617,42 @@ impl SessionRepository for InMemoryStore {
         Ok(())
     }
 
+    fn interrupt(&self, id: &SessionId, messages: &[MessageId]) -> Result<(), StoreError> {
+        self.with(|s| {
+            if let Some(session) = s.sessions.iter_mut().find(|session| &session.id == id) {
+                for message in messages {
+                    let user = session.messages.iter().any(|m| m.as_user().is_some_and(|u| u.id == *message));
+                    if user && !session.interrupted.contains(message) {
+                        session.interrupted.push(*message);
+                    }
+                }
+            }
+        });
+        Ok(())
+    }
+
+    fn open_with_exchange(
+        &self,
+        session: &Session,
+        opening: &AssistantMessage,
+        exchange: &ToolExchange,
+    ) -> Result<(), StoreError> {
+        self.open(session)?;
+        self.append(&session.id, &[Message::Assistant(opening.clone())])?;
+        self.with(|s| {
+            s.exchanges.push((
+                session.id.clone(),
+                opening.id,
+                ConnectorExchange {
+                    id: MessageId::mint(),
+                    authored_at: opening.authored_at,
+                    exchange: exchange.clone(),
+                },
+            ))
+        });
+        Ok(())
+    }
+
     fn exchanges(&self, id: &SessionId) -> Result<HashMap<MessageId, Vec<ConnectorExchange>>, StoreError> {
         Ok(self.with(|s| {
             let mut by_reply: HashMap<MessageId, Vec<ConnectorExchange>> = HashMap::new();
@@ -486,10 +678,38 @@ impl SessionRepository for InMemoryStore {
                     e.result = String::new();
                     e.call.arguments = "{}".into();
                     e.connector_content = false;
+                    e.links.clear();
                 }
             }
         });
         Ok(())
+    }
+
+    fn blank_unused_exchanges(&self, opened_before: DateTime<Utc>) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let unused: HashMap<SessionId, bool> = s
+                .sessions
+                .iter()
+                .filter(|session| {
+                    session.opened_at < opened_before && session.user_messages().next().is_none()
+                })
+                .map(|session| (session.id.clone(), session.title.is_some()))
+                .collect();
+            let mut blanked = 0;
+            for (session, _, stored) in &mut s.exchanges {
+                let e = &mut stored.exchange;
+                if let Some(titled) = unused.get(session)
+                    && !e.result.is_empty()
+                {
+                    e.result = String::new();
+                    e.call.arguments = "{}".into();
+                    e.connector_content = *titled;
+                    e.links.clear();
+                    blanked += 1;
+                }
+            }
+            blanked
+        }))
     }
 
     fn pending_extractions(&self) -> Result<Vec<PendingExtraction>, StoreError> {
@@ -662,6 +882,10 @@ impl TaskStore for InMemoryStore {
         Ok(self.with(|s| {
             let task = s.tasks.iter_mut().find(|t| t.id == id)?;
             (task.title, task.description, task.due) = (title.into(), description.into(), due);
+            if let Some(link) = &mut task.link {
+                *link.replaced = Replaced::default();
+                link.notice = None;
+            }
             Some(task.clone())
         }))
     }
@@ -720,6 +944,10 @@ impl TaskStore for InMemoryStore {
         Ok(self.with(|s| {
             let subtask = s.subtasks.iter_mut().find(|t| t.id == id)?;
             (subtask.title, subtask.description, subtask.due) = (title.into(), description.into(), due);
+            if let Some(link) = &mut subtask.link {
+                *link.replaced = Replaced::default();
+                link.notice = None;
+            }
             Some(subtask.clone())
         }))
     }
@@ -737,6 +965,22 @@ impl TaskStore for InMemoryStore {
             let at = s.subtasks.iter().position(|t| t.id == id)?;
             Some(s.subtasks.remove(at))
         }))
+    }
+}
+
+impl ExtensionStore for InMemoryStore {
+    fn get(&self, extension: &str, key: &str) -> Result<Option<String>, StoreError> {
+        Ok(self.with(|s| s.extension_storage.get(&(extension.into(), key.into())).cloned()))
+    }
+
+    fn set(&self, extension: &str, key: &str, value: &str) -> Result<(), StoreError> {
+        self.with(|s| s.extension_storage.insert((extension.into(), key.into()), value.into()));
+        Ok(())
+    }
+
+    fn remove(&self, extension: &str, key: &str) -> Result<(), StoreError> {
+        self.with(|s| s.extension_storage.remove(&(extension.into(), key.into())));
+        Ok(())
     }
 }
 
@@ -768,7 +1012,12 @@ impl SyncStore for InMemoryStore {
         Ok(())
     }
 
-    fn put_linked_project(&self, connector: &str, project: &RemoteProject) -> Result<ProjectId, StoreError> {
+    fn put_linked_project(
+        &self,
+        connector: &str,
+        connector_name: &str,
+        project: &RemoteProject,
+    ) -> Result<ProjectId, StoreError> {
         Ok(self.with(|s| {
             let linked = |p: &Project| {
                 p.link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == project.id)
@@ -777,18 +1026,28 @@ impl SyncStore for InMemoryStore {
                 let taken = s.projects.iter().enumerate().any(|(i, p)| i != at && p.title == project.name);
                 let known = &mut s.projects[at];
                 (known.title, known.archived) =
-                    (linked_title(connector, &project.name, taken), project.archived);
+                    (linked_title(connector_name, &project.name, taken), project.archived);
                 return known.id;
             }
             let id = ProjectId::mint();
-            let title =
-                linked_title(connector, &project.name, s.projects.iter().any(|p| p.title == project.name));
+            let title = linked_title(
+                connector_name,
+                &project.name,
+                s.projects.iter().any(|p| p.title == project.name),
+            );
             s.projects.push(Project {
                 id,
                 title,
                 description: String::new(),
                 archived: project.archived,
-                link: Some(Link { connector: connector.into(), external_id: project.id.clone() }),
+                link: Some(Link {
+                    connector: connector.into(),
+                    external_id: project.id.clone(),
+                    pending: false,
+                    replaced: Box::default(),
+                    deleting: false,
+                    notice: None,
+                }),
             });
             id
         }))
@@ -837,22 +1096,256 @@ impl SyncStore for InMemoryStore {
                 .tasks
                 .iter()
                 .filter(|t| has(&t.link))
-                .map(|t| LinkedItem {
-                    external_id: t.link.as_ref().expect("linked").external_id.clone(),
-                    done: t.done,
-                    project: project_of(t),
+                .map(|t| {
+                    let link = t.link.as_ref().expect("linked");
+                    LinkedItem {
+                        local_id: t.id.to_string(),
+                        external_id: link.external_id.clone(),
+                        title: t.title.clone(),
+                        description: t.description.clone(),
+                        due: t.due,
+                        repeats: t.repeats.clone(),
+                        agreed: s.agreed.get(&(connector.to_string(), link.external_id.clone())).cloned(),
+                        replaced: (*link.replaced).clone(),
+                        done: t.done,
+                        project: project_of(t),
+                        task: None,
+                        parent: None,
+                    }
                 })
                 .collect();
             for subtask in s.subtasks.iter().filter(|t| has(&t.link)) {
                 let project = s.tasks.iter().find(|t| t.id == subtask.task).and_then(project_of);
+                let link = subtask.link.as_ref().expect("linked");
                 items.push(LinkedItem {
-                    external_id: subtask.link.as_ref().expect("linked").external_id.clone(),
+                    local_id: subtask.id.to_string(),
+                    external_id: link.external_id.clone(),
+                    title: subtask.title.clone(),
+                    description: subtask.description.clone(),
+                    due: subtask.due,
+                    repeats: subtask.repeats.clone(),
+                    agreed: s.agreed.get(&(connector.to_string(), link.external_id.clone())).cloned(),
+                    replaced: (*link.replaced).clone(),
                     done: subtask.done,
                     project,
+                    task: Some(subtask.task.to_string()),
+                    parent: s
+                        .subtask_parents
+                        .get(&(connector.to_string(), link.external_id.clone()))
+                        .cloned(),
                 });
             }
             items
         }))
+    }
+
+    fn stored_connectors(&self) -> Result<Vec<String>, StoreError> {
+        Ok(self.with(|s| {
+            let named = |link: &Option<Link>| link.as_ref().map(|l| l.connector.clone());
+            let mut found: Vec<String> = s
+                .projects
+                .iter()
+                .filter_map(|p| named(&p.link))
+                .chain(s.tasks.iter().filter_map(|t| named(&t.link)))
+                .chain(s.subtasks.iter().filter_map(|t| named(&t.link)))
+                .chain(s.changes.iter().map(|c| c.connector.clone()))
+                .chain(s.extension_storage.keys().filter(|(_, key)| key == TOKEN_KEY).map(|(e, _)| e.clone()))
+                .chain(
+                    s.extension_settings
+                        .iter()
+                        .filter(|(_, settings)| settings.connected_at.is_some())
+                        .map(|(connector, _)| connector.clone()),
+                )
+                .collect();
+            found.sort();
+            found.dedup();
+            found
+        }))
+    }
+
+    fn pending_changes(&self) -> Result<Vec<PendingChange>, StoreError> {
+        Ok(self.with(|s| s.changes.clone()))
+    }
+
+    fn add_change(&self, change: &PendingChange) -> Result<(), StoreError> {
+        self.with(|s| s.changes.push(change.clone()));
+        Ok(())
+    }
+
+    fn remove_change(&self, key: &str) -> Result<(), StoreError> {
+        self.with(|s| s.changes.retain(|c| c.key != key));
+        Ok(())
+    }
+
+    fn note_attempt(&self, key: &str, sent: &Replaced) -> Result<(), StoreError> {
+        self.with(|s| {
+            if let Some(change) = s.changes.iter_mut().find(|c| c.key == key) {
+                change.attempts += 1;
+                if change.change != pa_domain::tasks::Change::Delete {
+                    change.tried = change.done_value().map(|done| (change.key.clone(), done));
+                }
+                change.tried_edit = sent.clone();
+            }
+        });
+        Ok(())
+    }
+
+    fn restore_attempt(&self, before: &pa_domain::tasks::PendingChange) -> Result<(), StoreError> {
+        self.with(|s| {
+            if let Some(change) = s.changes.iter_mut().find(|c| c.key == before.key) {
+                change.attempts = before.attempts;
+                change.tried = before.tried.clone();
+                change.tried_edit = before.tried_edit.clone();
+            }
+        });
+        Ok(())
+    }
+
+    fn save_agreed(
+        &self,
+        connector: &str,
+        external_id: &str,
+        agreed: &Fields,
+        replaced: &Replaced,
+    ) -> Result<(), StoreError> {
+        self.with(|s| {
+            let is = |link: &Option<Link>| {
+                link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == external_id)
+            };
+            let mut found = false;
+            for link in
+                s.tasks.iter_mut().map(|t| &mut t.link).chain(s.subtasks.iter_mut().map(|t| &mut t.link))
+            {
+                if is(link) {
+                    *link.as_mut().expect("linked").replaced = replaced.clone();
+                    found = true;
+                }
+            }
+            if found {
+                s.agreed.insert((connector.into(), external_id.into()), agreed.clone());
+            }
+        });
+        Ok(())
+    }
+
+    fn unsent_item(&self, connector: &str, local_id: &str) -> Result<Option<UnsentItem>, StoreError> {
+        Ok(self.with(|s| {
+            let project_of = |task: &Task| {
+                let project = s.projects.iter().find(|p| Some(p.id) == task.project)?;
+                project.link.as_ref().filter(|l| l.connector == connector).map(|l| l.external_id.clone())
+            };
+            if let Some(task) = s.tasks.iter().find(|t| t.id.to_string() == local_id && t.link.is_none()) {
+                return Some(UnsentItem {
+                    title: task.title.clone(),
+                    description: task.description.clone(),
+                    due: task.due,
+                    done: task.done,
+                    project: project_of(task),
+                    task: None,
+                    parent: None,
+                });
+            }
+            let subtask = s.subtasks.iter().find(|t| t.id.to_string() == local_id && t.link.is_none())?;
+            let task = s.tasks.iter().find(|t| t.id == subtask.task)?;
+            Some(UnsentItem {
+                title: subtask.title.clone(),
+                description: subtask.description.clone(),
+                due: subtask.due,
+                done: subtask.done,
+                project: project_of(task),
+                task: Some(task.id.to_string()),
+                parent: task
+                    .link
+                    .as_ref()
+                    .filter(|l| l.connector == connector)
+                    .map(|l| l.external_id.clone()),
+            })
+        }))
+    }
+
+    fn link_created(&self, connector: &str, local_id: &str, task: &RemoteTask) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let is_task = s.tasks.iter().any(|t| t.id.to_string() == local_id && t.link.is_none());
+            let is_subtask = s.subtasks.iter().any(|t| t.id.to_string() == local_id && t.link.is_none());
+            if !is_task && !is_subtask {
+                return false;
+            }
+            let is = |link: &Option<Link>| {
+                link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == task.id)
+            };
+            let original = s.tasks.iter().find(|t| t.id.to_string() == local_id).map(|t| t.id);
+            // The copy a read made goes; its linked Subtasks belong to the original.
+            if let Some(at) = s.tasks.iter().position(|t| is(&t.link) && t.id.to_string() != local_id) {
+                let copy = s.tasks.remove(at).id;
+                if let Some(original) = original {
+                    s.subtasks.iter_mut().filter(|t| t.task == copy && t.link.is_some()).for_each(|t| {
+                        t.task = original;
+                    });
+                }
+                s.subtasks.retain(|t| t.task != copy);
+            }
+            s.subtasks.retain(|t| !(is(&t.link) && t.id.to_string() != local_id));
+            let link = Link {
+                connector: connector.into(),
+                external_id: task.id.clone(),
+                pending: false,
+                replaced: Box::default(),
+                deleting: false,
+                notice: None,
+            };
+            if let Some(t) = s.tasks.iter_mut().find(|t| t.id.to_string() == local_id) {
+                t.link = Some(link);
+                t.repeats = task.repeats.clone();
+            } else if let Some(t) = s.subtasks.iter_mut().find(|t| t.id.to_string() == local_id) {
+                t.link = Some(link);
+                t.repeats = task.repeats.clone();
+                match &task.parent {
+                    Some(above) => {
+                        s.subtask_parents.insert((connector.into(), task.id.clone()), above.clone())
+                    }
+                    None => s.subtask_parents.remove(&(connector.to_string(), task.id.clone())),
+                };
+            }
+            s.agreed.insert(
+                (connector.into(), task.id.clone()),
+                Fields { title: task.title.clone(), description: task.description.clone(), due: task.due },
+            );
+            true
+        }))
+    }
+
+    fn delete_unsent(&self, local_id: &str) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            if let Some(at) = s.tasks.iter().position(|t| t.id.to_string() == local_id && t.link.is_none()) {
+                let id = s.tasks.remove(at).id;
+                s.subtasks.retain(|t| t.task != id);
+                return true;
+            }
+            let before = s.subtasks.len();
+            s.subtasks.retain(|t| !(t.id.to_string() == local_id && t.link.is_none()));
+            s.subtasks.len() != before
+        }))
+    }
+
+    fn set_notice(
+        &self,
+        connector: &str,
+        external_id: &str,
+        notice: Option<Notice>,
+    ) -> Result<(), StoreError> {
+        self.with(|s| {
+            let is = |link: &Option<Link>| {
+                link.as_ref().is_some_and(|l| l.connector == connector && l.external_id == external_id)
+            };
+            for link in
+                s.tasks.iter_mut().map(|t| &mut t.link).chain(s.subtasks.iter_mut().map(|t| &mut t.link))
+            {
+                if is(link) {
+                    link.as_mut().expect("linked").notice = notice;
+                }
+            }
+        });
+        Ok(())
     }
 
     fn complete_linked(&self, connector: &str, external_id: &str) -> Result<bool, StoreError> {
@@ -1018,8 +1511,17 @@ impl SyncStore for InMemoryStore {
                 description: task.description.clone(),
                 done: task.done,
                 due: task.due,
-                link: Some(Link { connector: connector.into(), external_id: task.id.clone() }),
+                link: Some(Link {
+                    connector: connector.into(),
+                    external_id: task.id.clone(),
+                    pending: false,
+                    replaced: Box::default(),
+                    deleting: false,
+                    notice: None,
+                }),
                 repeats: task.repeats.clone(),
+                unsent: None,
+                below: Vec::new(),
             });
             s.follow(connector, &task.id, parent);
             id
@@ -1056,8 +1558,16 @@ impl SyncStore for InMemoryStore {
                 description: task.description.clone(),
                 done: task.done,
                 due: task.due,
-                link: Some(Link { connector: connector.into(), external_id: task.id.clone() }),
+                link: Some(Link {
+                    connector: connector.into(),
+                    external_id: task.id.clone(),
+                    pending: false,
+                    replaced: Box::default(),
+                    deleting: false,
+                    notice: None,
+                }),
                 repeats: task.repeats.clone(),
+                unsent: None,
             });
             s.follow(connector, &task.id, id);
             id
@@ -1100,10 +1610,25 @@ pub struct FakeTaskExtension {
     tasks: Mutex<HashMap<String, Result<Option<RemoteTask>, ExtensionError>>>,
     asked_since: Mutex<Vec<Option<String>>>,
     asked_ids: Mutex<Vec<String>>,
+    completions: Mutex<VecDeque<Result<Option<Completion>, ExtensionError>>>,
+    completed: Mutex<Vec<(String, bool, String)>>,
+    changes: Mutex<VecDeque<Result<Option<RemoteTask>, ExtensionError>>>,
+    changed: Mutex<Vec<(String, TaskChange, String)>>,
+    creations: Mutex<VecDeque<Result<Option<RemoteTask>, ExtensionError>>>,
+    created: Mutex<Vec<(NewTask, String)>>,
+    deletions: Mutex<VecDeque<Result<(), ExtensionError>>>,
+    deleted: Mutex<Vec<(String, String)>>,
     hold: Mutex<Option<PageHold>>,
+    during_complete: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    account: Mutex<&'static [AccountField]>,
 }
 
 impl FakeTaskExtension {
+    /// Asks for these beside the token.
+    pub fn needs_account(&self, account: &'static [AccountField]) {
+        *self.account.lock().unwrap() = account;
+    }
+
     /// The answer to the next read. A read with no script fails.
     pub fn read(&self, changes: TaskChanges) {
         self.reads.lock().unwrap().push_back(Ok(changes));
@@ -1111,6 +1636,11 @@ impl FakeTaskExtension {
 
     pub fn fail_read(&self, error: &str) {
         self.reads.lock().unwrap().push_back(Err(ExtensionError(error.into())));
+    }
+
+    /// The next read fails with this error (for one that is not a plain status, such as "slow down").
+    pub fn read_fails_with(&self, error: ExtensionError) {
+        self.reads.lock().unwrap().push_back(Err(error));
     }
 
     /// The answer to a request for the task `id`, kept for every later request. Without one the request fails.
@@ -1128,6 +1658,51 @@ impl FakeTaskExtension {
         self.asked_ids.lock().unwrap().clone()
     }
 
+    /// The answer to the next `complete`. One with no script fails.
+    pub fn complete_with(&self, answer: Result<Option<Completion>, ExtensionError>) {
+        self.completions.lock().unwrap().push_back(answer);
+    }
+
+    /// Each `complete` as asked, in order: the task id, done, and the key.
+    pub fn completed(&self) -> Vec<(String, bool, String)> {
+        self.completed.lock().unwrap().clone()
+    }
+
+    /// The answer to the next `change`. One with no script fails.
+    pub fn change_with(&self, answer: Result<Option<RemoteTask>, ExtensionError>) {
+        self.changes.lock().unwrap().push_back(answer);
+    }
+
+    /// Each `change` as asked, in order: the task id, the fields and the key.
+    pub fn changed(&self) -> Vec<(String, TaskChange, String)> {
+        self.changed.lock().unwrap().clone()
+    }
+
+    /// The answer to the next `create`. One with no script fails.
+    pub fn create_with(&self, answer: Result<Option<RemoteTask>, ExtensionError>) {
+        self.creations.lock().unwrap().push_back(answer);
+    }
+
+    /// Each `create` as asked, in order: the new task and the key.
+    pub fn created(&self) -> Vec<(NewTask, String)> {
+        self.created.lock().unwrap().clone()
+    }
+
+    /// The answer to the next `delete`. One with no script fails.
+    pub fn delete_with(&self, answer: Result<(), ExtensionError>) {
+        self.deletions.lock().unwrap().push_back(answer);
+    }
+
+    /// Each `delete` as asked, in order: the task id and the key.
+    pub fn deleted(&self) -> Vec<(String, String)> {
+        self.deleted.lock().unwrap().clone()
+    }
+
+    /// Runs `work` at the start of every `complete`, as the user or a disconnect can come in while a send waits.
+    pub fn during_complete(&self, work: impl FnMut() + Send + 'static) {
+        *self.during_complete.lock().unwrap() = Some(Box::new(work));
+    }
+
     /// The next read waits until the hold is released.
     pub fn hold_next_read(&self) -> PageHold {
         let hold = PageHold::default();
@@ -1138,8 +1713,8 @@ impl FakeTaskExtension {
 
 #[async_trait]
 impl TaskExtension for FakeTaskExtension {
-    fn connector(&self) -> &str {
-        "todoist"
+    fn account(&self) -> &'static [AccountField] {
+        *self.account.lock().unwrap()
     }
 
     async fn changes(&self, since: Option<&str>) -> Result<TaskChanges, ExtensionError> {
@@ -1163,6 +1738,59 @@ impl TaskExtension for FakeTaskExtension {
             .unwrap()
             .get(id)
             .cloned()
+            .unwrap_or_else(|| Err(ExtensionError("no answer scripted".into())))
+    }
+
+    async fn complete(&self, id: &str, done: bool, key: &str) -> Result<Option<Completion>, ExtensionError> {
+        self.completed.lock().unwrap().push((id.into(), done, key.into()));
+        if let Some(work) = self.during_complete.lock().unwrap().as_mut() {
+            work();
+        }
+        self.completions
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(ExtensionError("no answer scripted".into())))
+    }
+
+    async fn change(
+        &self,
+        id: &str,
+        change: &TaskChange,
+        key: &str,
+    ) -> Result<Option<RemoteTask>, ExtensionError> {
+        self.changed.lock().unwrap().push((id.into(), change.clone(), key.into()));
+        if let Some(work) = self.during_complete.lock().unwrap().as_mut() {
+            work();
+        }
+        self.changes
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(ExtensionError("no answer scripted".into())))
+    }
+
+    async fn create(&self, task: &NewTask, key: &str) -> Result<Option<RemoteTask>, ExtensionError> {
+        self.created.lock().unwrap().push((task.clone(), key.into()));
+        if let Some(work) = self.during_complete.lock().unwrap().as_mut() {
+            work();
+        }
+        self.creations
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(ExtensionError("no answer scripted".into())))
+    }
+
+    async fn delete(&self, id: &str, key: &str) -> Result<(), ExtensionError> {
+        self.deleted.lock().unwrap().push((id.into(), key.into()));
+        if let Some(work) = self.during_complete.lock().unwrap().as_mut() {
+            work();
+        }
+        self.deletions
+            .lock()
+            .unwrap()
+            .pop_front()
             .unwrap_or_else(|| Err(ExtensionError("no answer scripted".into())))
     }
 }
@@ -1212,8 +1840,40 @@ impl RelationStore for InMemoryStore {
                 return Err(StoreError("a Fact is about the Relation or links to it".into()));
             }
             s.relations.retain(|r| r.id != id);
+            s.addresses.retain(|(_, holder)| *holder != id);
             Ok(())
         })
+    }
+
+    fn addresses(&self) -> Result<Vec<(String, RelationId)>, StoreError> {
+        let mut addresses = self.with(|s| s.addresses.clone());
+        addresses.sort();
+        Ok(addresses)
+    }
+
+    fn add_address(&self, id: RelationId, address: &str) -> Result<AddressAdd, StoreError> {
+        Ok(self.with(|s| {
+            let address = address.to_lowercase();
+            match s.addresses.iter().find(|(held, _)| *held == address) {
+                Some((_, holder)) if *holder != id => AddressAdd::Taken(
+                    s.relations.iter().find(|r| r.id == *holder).cloned().expect("a stored Relation"),
+                ),
+                Some(_) => AddressAdd::Added,
+                None if !s.relations.iter().any(|r| r.id == id) => AddressAdd::Unknown,
+                None => {
+                    s.addresses.push((address, id));
+                    AddressAdd::Added
+                }
+            }
+        }))
+    }
+
+    fn remove_address(&self, id: RelationId, address: &str) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let before = s.addresses.len();
+            s.addresses.retain(|(held, holder)| !(*holder == id && *held == address.to_lowercase()));
+            s.addresses.len() < before
+        }))
     }
 }
 
@@ -1286,6 +1946,7 @@ fn blank(exchanges: &mut [ToolExchange], model_tool: &str, arguments: &str) {
             exchange.call.arguments = "{}".into();
             exchange.result = String::new();
             exchange.connector_content = false;
+            exchange.links.clear();
         }
     }
 }
@@ -1326,20 +1987,8 @@ impl ApprovalStore for InMemoryStore {
         }))
     }
 
-    fn withdraw_pending(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError> {
-        Ok(self.with(|s| {
-            let mut withdrawn = Vec::new();
-            for approval in &mut s.approvals {
-                if &approval.session_id == session_id && approval.status == ApprovalStatus::Pending {
-                    withdrawn.push(approval.clone());
-                    approval.status = ApprovalStatus::Withdrawn;
-                    approval.exchanges.clear();
-                    approval.progress = None;
-                    approval.result = None;
-                }
-            }
-            withdrawn
-        }))
+    fn of_group(&self, group: ApprovalId) -> Result<Vec<PendingApproval>, StoreError> {
+        Ok(self.with(|s| s.approvals.iter().filter(|a| a.group == group).cloned().collect()))
     }
 
     fn answered_not_resumed(&self) -> Result<Vec<PendingApproval>, StoreError> {
@@ -1348,20 +1997,6 @@ impl ApprovalStore for InMemoryStore {
                 .iter()
                 .filter(|a| {
                     matches!(a.status, ApprovalStatus::Allowed | ApprovalStatus::Denied) && !a.resumed
-                })
-                .cloned()
-                .collect()
-        }))
-    }
-
-    fn withdrawn_not_told(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError> {
-        Ok(self.with(|s| {
-            s.approvals
-                .iter()
-                .filter(|a| {
-                    &a.session_id == session_id
-                        && a.status == ApprovalStatus::Withdrawn
-                        && !s.told.contains(&a.id)
                 })
                 .cloned()
                 .collect()
@@ -1415,6 +2050,11 @@ impl ApprovalStore for InMemoryStore {
         Ok(())
     }
 
+    fn end_connector_approvals(&self, connector: &str) -> Result<(), StoreError> {
+        self.with(|s| s.standing.retain(|a| a.connector != connector));
+        Ok(())
+    }
+
     fn mark_resumed(&self, id: ApprovalId) -> Result<(), StoreError> {
         self.with(|s| {
             s.approvals.iter_mut().filter(|a| a.id == id).for_each(|a| {
@@ -1427,22 +2067,13 @@ impl ApprovalStore for InMemoryStore {
         Ok(())
     }
 
-    fn mark_told(&self, ids: &[ApprovalId]) -> Result<(), StoreError> {
-        self.with(|s| {
-            for id in ids {
-                s.told.insert(*id);
-                s.approvals.iter_mut().filter(|a| a.id == *id).for_each(|a| a.exchanges.clear());
-            }
-        });
-        Ok(())
-    }
-
     fn grant(&self, approval: &StandingApproval) -> Result<StandingApproval, StoreError> {
         Ok(self.with(|s| {
             let same = |a: &&StandingApproval| {
                 a.connector == approval.connector
                     && a.tool == approval.tool
                     && a.session_id == approval.session_id
+                    && a.origin == approval.origin
             };
             if let Some(existing) = s.standing.iter().find(same) {
                 return existing.clone();
@@ -1462,10 +2093,29 @@ impl ApprovalStore for InMemoryStore {
             let of = |scope: Option<&SessionId>| {
                 s.standing
                     .iter()
-                    .find(|a| a.connector == connector && a.tool == tool && a.session_id.as_ref() == scope)
+                    .find(|a| {
+                        a.connector == connector
+                            && a.tool == tool
+                            && a.session_id.as_ref() == scope
+                            && a.origin == ApprovalOrigin::Model
+                    })
                     .cloned()
             };
             of(None).or_else(|| of(Some(session_id)))
+        }))
+    }
+
+    fn button_always(&self, connector: &str, tool: &str) -> Result<Option<StandingApproval>, StoreError> {
+        Ok(self.with(|s| {
+            s.standing
+                .iter()
+                .find(|a| {
+                    a.connector == connector
+                        && a.tool == tool
+                        && a.session_id.is_none()
+                        && a.origin == ApprovalOrigin::Button
+                })
+                .cloned()
         }))
     }
 
@@ -1501,6 +2151,16 @@ impl DisclosureStore for InMemoryStore {
     fn exists_for(&self, approval_id: ApprovalId) -> Result<bool, StoreError> {
         Ok(self.with(|s| s.disclosures.iter().any(|d| d.approval_id == approval_id)))
     }
+
+    fn set_destination(&self, id: DisclosureId, destination: &str) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.disclosures
+                .iter_mut()
+                .filter(|d| d.id == id)
+                .for_each(|d| d.destination = Some(destination.into()))
+        });
+        Ok(())
+    }
 }
 
 impl HarnessStore for InMemoryStore {
@@ -1529,6 +2189,161 @@ impl BlockedCallLog for InMemoryStore {
     }
 }
 
+/// Whether the verdict or Proposal row is held by an open row of a Mail Inbox Run (ADR 0074).
+fn held_by_runs(mails: &[InboxRunMail]) -> impl Fn(&MailAssistEntry) -> bool {
+    let open: HashSet<String> =
+        mails.iter().filter(|m| m.closed_as.is_none()).map(|m| m.mail_id.clone()).collect();
+    move |e| matches!(e.kind, MailAssistKind::Verdict | MailAssistKind::Triage) && open.contains(&e.mail_id)
+}
+
+impl MailInboxRunStore for InMemoryStore {
+    fn start(
+        &self,
+        origin: InboxRunOrigin,
+        at: DateTime<Utc>,
+        older_not_read: bool,
+    ) -> Result<i64, StoreError> {
+        Ok(self.with(|s| {
+            let id = s.inbox_runs.len() as i64 + 1;
+            s.inbox_runs.push(InboxRun {
+                id,
+                origin,
+                started_at: at,
+                ended_at: None,
+                outcome: None,
+                summary: None,
+                older_not_read,
+            });
+            id
+        }))
+    }
+
+    fn end(
+        &self,
+        id: i64,
+        outcome: MailRunOutcome,
+        summary: Option<&str>,
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        self.with(|s| {
+            if let Some(run) = s.inbox_runs.iter_mut().find(|r| r.id == id) {
+                (run.ended_at, run.outcome, run.summary) =
+                    (Some(at), Some(outcome), summary.map(str::to_string));
+            }
+        });
+        Ok(())
+    }
+
+    fn add_mail(&self, mail: &InboxRunMail) -> Result<(), StoreError> {
+        self.with(|s| {
+            if !s.inbox_mails.iter().any(|m| m.mail_id == mail.mail_id) {
+                s.inbox_mails.push(mail.clone());
+            }
+        });
+        Ok(())
+    }
+
+    fn taken(&self) -> Result<HashSet<String>, StoreError> {
+        Ok(self.with(|s| s.inbox_mails.iter().map(|m| m.mail_id.clone()).collect()))
+    }
+
+    fn latest(&self) -> Result<Option<InboxRun>, StoreError> {
+        Ok(self.with(|s| {
+            s.inbox_runs.iter().rev().find(|r| s.inbox_mails.iter().any(|m| m.run_id == r.id)).cloned()
+        }))
+    }
+
+    fn mails(&self) -> Result<Vec<InboxRunMail>, StoreError> {
+        Ok(self.with(|s| {
+            let mut mails = s.inbox_mails.clone();
+            mails.sort_by_key(|m| (m.run_id, m.position));
+            mails
+        }))
+    }
+
+    fn runs(&self) -> Result<Vec<InboxRun>, StoreError> {
+        Ok(self.with(|s| s.inbox_runs.clone()))
+    }
+
+    fn trim_runs(&self, keep: usize) -> Result<(), StoreError> {
+        self.with(|s| {
+            let with_mails: Vec<i64> = s
+                .inbox_runs
+                .iter()
+                .map(|r| r.id)
+                .filter(|id| s.inbox_mails.iter().any(|m| m.run_id == *id))
+                .collect();
+            let kept = &with_mails[with_mails.len().saturating_sub(keep)..];
+            s.inbox_runs.iter_mut().filter(|r| !kept.contains(&r.id)).for_each(|r| r.summary = None);
+        });
+        Ok(())
+    }
+
+    fn clear_summaries(&self) -> Result<(), StoreError> {
+        self.with(|s| s.inbox_runs.iter_mut().for_each(|r| r.summary = None));
+        Ok(())
+    }
+
+    fn close(
+        &self,
+        mail_id: &str,
+        closed: Option<InboxRowClosed>,
+        at: DateTime<Utc>,
+    ) -> Result<bool, StoreError> {
+        Ok(self.with(|s| {
+            let Some(row) = s.inbox_mails.iter_mut().find(|m| m.mail_id == mail_id) else { return false };
+            if closed
+                .map_or(row.closed_as.is_some_and(InboxRowClosed::undoable), |c| c.replaces(row.closed_as))
+            {
+                (row.closed_as, row.closed_at) = (closed, closed.map(|_| at));
+            }
+            true
+        }))
+    }
+
+    fn add_act(&self, act: &AppliedAct) -> Result<(), StoreError> {
+        self.with(|s| s.inbox_acts.push(act.clone()));
+        Ok(())
+    }
+
+    fn acts(&self) -> Result<Vec<AppliedAct>, StoreError> {
+        Ok(self.with(|s| s.inbox_acts.clone()))
+    }
+
+    fn remove_act(&self, mail_id: &str, task_id: TaskId) -> Result<(), StoreError> {
+        self.with(|s| s.inbox_acts.retain(|a| !(a.mail_id == mail_id && a.task_id == task_id)));
+        Ok(())
+    }
+
+    fn add_draft(&self, draft: &AppliedDraft) -> Result<(), StoreError> {
+        self.with(|s| s.inbox_drafts.push(draft.clone()));
+        Ok(())
+    }
+
+    fn drafts(&self) -> Result<Vec<AppliedDraft>, StoreError> {
+        Ok(self.with(|s| s.inbox_drafts.clone()))
+    }
+
+    fn remove_draft(&self, mail_id: &str) -> Result<(), StoreError> {
+        self.with(|s| s.inbox_drafts.retain(|d| d.mail_id != mail_id));
+        Ok(())
+    }
+
+    fn add_inform(&self, inform: &AppliedInform) -> Result<(), StoreError> {
+        self.with(|s| s.inbox_informs.push(inform.clone()));
+        Ok(())
+    }
+
+    fn informs(&self) -> Result<Vec<AppliedInform>, StoreError> {
+        Ok(self.with(|s| s.inbox_informs.clone()))
+    }
+
+    fn remove_inform(&self, mail_id: &str) -> Result<(), StoreError> {
+        self.with(|s| s.inbox_informs.retain(|i| i.mail_id != mail_id));
+        Ok(())
+    }
+}
+
 impl MailAssistStore for InMemoryStore {
     fn find(&self, mail_id: &str, kind: MailAssistKind) -> Result<Option<MailAssistEntry>, StoreError> {
         Ok(self.with(|s| s.mail_assist.iter().find(|e| e.mail_id == mail_id && e.kind == kind).cloned()))
@@ -1542,6 +2357,7 @@ impl MailAssistStore for InMemoryStore {
                 }
                 None => s.mail_assist.push(entry.clone()),
             }
+            s.mail_assist_failures.retain(|f| f.mail_id != entry.mail_id || f.kind != entry.kind);
         });
         Ok(())
     }
@@ -1559,10 +2375,88 @@ impl MailAssistStore for InMemoryStore {
         Ok(self.with(|s| s.mail_assist.iter().filter(|e| e.kind == kind).count()))
     }
 
+    fn drafts(&self, offset: usize, limit: usize) -> Result<Vec<MailAssistEntry>, StoreError> {
+        Ok(MailAssistStore::all(self)?
+            .into_iter()
+            .filter(|e| e.kind == MailAssistKind::Draft)
+            .skip(offset)
+            .take(limit)
+            .collect())
+    }
+
     fn delete_for_mail(&self, mail_id: &str) -> Result<usize, StoreError> {
         Ok(self.with(|s| {
             let before = s.mail_assist.len();
             s.mail_assist.retain(|e| e.mail_id != mail_id);
+            s.mail_assist_failures.retain(|f| f.mail_id != mail_id);
+            before - s.mail_assist.len()
+        }))
+    }
+
+    fn failure(&self, mail_id: &str, kind: MailAssistKind) -> Result<Option<MailAssistFailure>, StoreError> {
+        Ok(self.with(|s| {
+            s.mail_assist_failures.iter().find(|f| f.mail_id == mail_id && f.kind == kind).cloned()
+        }))
+    }
+
+    fn failures(&self) -> Result<Vec<MailAssistFailure>, StoreError> {
+        Ok(self.with(|s| s.mail_assist_failures.clone()))
+    }
+
+    fn note_failure(
+        &self,
+        mail_id: &str,
+        kind: MailAssistKind,
+        cause: MailFailureCause,
+        counted: bool,
+        at: DateTime<Utc>,
+    ) -> Result<(), StoreError> {
+        self.with(|s| {
+            let tries = u32::from(counted);
+            match s.mail_assist_failures.iter_mut().find(|f| f.mail_id == mail_id && f.kind == kind) {
+                // An uncounted note does not overwrite the cause of a counted row.
+                Some(row) if counted || row.tries == 0 => {
+                    row.tries += tries;
+                    row.cause = cause;
+                    row.last_failed_at = at;
+                }
+                Some(_) => {}
+                None => s.mail_assist_failures.push(MailAssistFailure {
+                    mail_id: mail_id.into(),
+                    kind,
+                    tries,
+                    cause,
+                    last_failed_at: at,
+                }),
+            }
+        });
+        Ok(())
+    }
+
+    fn delete_failures_older_than(
+        &self,
+        kind: MailAssistKind,
+        before: DateTime<Utc>,
+    ) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let count = s.mail_assist_failures.len();
+            s.mail_assist_failures.retain(|f| f.kind != kind || f.last_failed_at >= before);
+            count - s.mail_assist_failures.len()
+        }))
+    }
+
+    fn delete(&self, mail_id: &str, kind: MailAssistKind) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let before = s.mail_assist.len();
+            s.mail_assist.retain(|e| e.mail_id != mail_id || e.kind != kind);
+            before - s.mail_assist.len()
+        }))
+    }
+
+    fn delete_if_body(&self, mail_id: &str, kind: MailAssistKind, body: &str) -> Result<usize, StoreError> {
+        Ok(self.with(|s| {
+            let before = s.mail_assist.len();
+            s.mail_assist.retain(|e| e.mail_id != mail_id || e.kind != kind || e.body != body);
             before - s.mail_assist.len()
         }))
     }
@@ -1570,22 +2464,25 @@ impl MailAssistStore for InMemoryStore {
     fn delete_older_than(&self, kind: MailAssistKind, before: DateTime<Utc>) -> Result<usize, StoreError> {
         Ok(self.with(|s| {
             let count = s.mail_assist.len();
-            s.mail_assist.retain(|e| e.kind != kind || e.updated_at >= before);
+            let held = held_by_runs(&s.inbox_mails);
+            s.mail_assist.retain(|e| e.kind != kind || e.updated_at >= before || held(e));
             count - s.mail_assist.len()
         }))
     }
 
     fn delete_oldest_over(&self, kind: MailAssistKind, cap: usize) -> Result<usize, StoreError> {
         Ok(self.with(|s| {
-            let mut of_kind: Vec<(usize, DateTime<Utc>)> = s
+            let held = held_by_runs(&s.inbox_mails);
+            let mut of_kind: Vec<(usize, DateTime<Utc>, bool)> = s
                 .mail_assist
                 .iter()
                 .enumerate()
                 .filter(|(_, e)| e.kind == kind)
-                .map(|(i, e)| (i, e.updated_at))
+                .map(|(i, e)| (i, e.updated_at, held(e)))
                 .collect();
-            of_kind.sort_by_key(|(i, at)| std::cmp::Reverse((*at, *i)));
-            let mut gone: Vec<usize> = of_kind.into_iter().skip(cap).map(|(i, _)| i).collect();
+            of_kind.sort_by_key(|(i, at, _)| std::cmp::Reverse((*at, *i)));
+            let mut gone: Vec<usize> =
+                of_kind.into_iter().skip(cap).filter(|(_, _, held)| !held).map(|(i, _, _)| i).collect();
             gone.sort_unstable_by(|a, b| b.cmp(a));
             gone.iter().for_each(|i| {
                 s.mail_assist.remove(*i);
@@ -1599,8 +2496,36 @@ impl MailAssistStore for InMemoryStore {
     }
 
     fn record_run(&self, task: &str, at: DateTime<Utc>) -> Result<(), StoreError> {
-        self.with(|s| s.mail_assist_runs.insert(task.into(), at));
+        self.with(|s| {
+            if s.failing_record_run {
+                return Err(StoreError("record_run refused".into()));
+            }
+            s.mail_assist_runs.insert(task.into(), at);
+            Ok(())
+        })
+    }
+
+    fn log_run(&self, run: &MailAssistRun) -> Result<(), StoreError> {
+        self.with(|s| s.mail_assist_run_log.push(run.clone()));
         Ok(())
+    }
+
+    fn run_log(&self) -> Result<Vec<MailAssistRun>, StoreError> {
+        Ok(self.with(|s| {
+            let mut log = s.mail_assist_run_log.clone();
+            log.sort_by_key(|r| r.started_at);
+            log
+        }))
+    }
+
+    fn trim_run_log(&self, keep: usize) -> Result<usize, StoreError> {
+        let log = self.run_log()?;
+        let kept = log[log.len().saturating_sub(keep)..].to_vec();
+        Ok(self.with(|s| {
+            let gone = s.mail_assist_run_log.len() - kept.len();
+            s.mail_assist_run_log = kept;
+            gone
+        }))
     }
 }
 
@@ -1629,6 +2554,39 @@ impl RoundStore for InMemoryStore {
     fn set_watermark(&self, source: &str, at: DateTime<Utc>) -> Result<(), StoreError> {
         self.with(|s| s.watermarks.insert(source.into(), at));
         Ok(())
+    }
+
+    fn scheduled_tasks(&self) -> Result<Vec<ScheduledTask>, StoreError> {
+        Ok(self.with(|s| s.scheduled_tasks.clone()))
+    }
+
+    fn save_task(&self, task: &ScheduledTask) -> Result<(), StoreError> {
+        self.with(|s| match s.scheduled_tasks.iter_mut().find(|t| t.id == task.id) {
+            Some(stored) => *stored = task.clone(),
+            None => s.scheduled_tasks.push(task.clone()),
+        });
+        Ok(())
+    }
+
+    fn delete_task(&self, id: ScheduledTaskId) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.scheduled_tasks.retain(|t| t.id != id);
+            s.task_runs.retain(|r| r.task_id != id);
+        });
+        Ok(())
+    }
+
+    fn record_task_run(&self, run: &TaskRun, keep: usize) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.task_runs.push(run.clone());
+            let over = s.task_runs.len().saturating_sub(keep);
+            s.task_runs.drain(..over);
+        });
+        Ok(())
+    }
+
+    fn task_runs(&self) -> Result<Vec<TaskRun>, StoreError> {
+        Ok(self.with(|s| s.task_runs.iter().rev().cloned().collect()))
     }
 }
 
@@ -1675,6 +2633,17 @@ impl ModeStore for InMemoryStore {
 
 impl PageSources for InMemoryStore {
     fn all(&self) -> Result<Vec<WrittenPage>, StoreError> {
+        let refused = self.with(|s| match &mut s.pages_fail_after {
+            Some(0) => true,
+            Some(left) => {
+                *left -= 1;
+                false
+            }
+            None => false,
+        });
+        if refused {
+            return Err(StoreError("the pages cannot be read".into()));
+        }
         let mut pages = self.with(|s| s.pages.clone());
         pages.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(pages)
@@ -1734,18 +2703,311 @@ impl VaultSettingStore for InMemoryStore {
     }
 }
 
+impl CalendarStore for InMemoryStore {
+    fn calendars(&self) -> Result<Vec<StoredCalendar>, StoreError> {
+        Ok(self.with(|s| s.calendars.clone()))
+    }
+
+    fn put_linked_calendars(
+        &self,
+        extension: &str,
+        listed: &[RemoteCalendar],
+    ) -> Result<Vec<StoredCalendar>, StoreError> {
+        self.with(|s| {
+            for remote in listed {
+                if let Some(stored) = s.calendars.iter_mut().find(|c| {
+                    c.link.as_ref().map(|(e, id)| e == extension && id == &remote.id).unwrap_or(false)
+                }) {
+                    stored.name = remote.name.clone();
+                    stored.colour = remote.colour.clone();
+                    stored.writable = remote.writable;
+                } else {
+                    s.calendars.push(StoredCalendar {
+                        id: new_id(),
+                        name: remote.name.clone(),
+                        colour: remote.colour.clone(),
+                        assistant_reads: true,
+                        link: Some((extension.into(), remote.id.clone())),
+                        writable: remote.writable,
+                    });
+                }
+            }
+            s.calendars.retain(|c| {
+                c.link
+                    .as_ref()
+                    .filter(|(e, _)| e == extension)
+                    .map(|(_, id)| listed.iter().any(|r| &r.id == id))
+                    .unwrap_or(true)
+            });
+        });
+        Ok(self.with(|s| {
+            s.calendars
+                .iter()
+                .filter(|c| c.link.as_ref().map(|(e, _)| e == extension).unwrap_or(false))
+                .cloned()
+                .collect()
+        }))
+    }
+
+    fn apply_event_changes(
+        &self,
+        calendar: &str,
+        window: EventWindow,
+        changes: &EventChanges,
+    ) -> Result<(), StoreError> {
+        self.with(|s| {
+            if changes.everything {
+                let listed: Vec<&str> = changes.events.iter().map(|e| e.id.as_str()).collect();
+                s.calendar_events.retain(|e| {
+                    e.calendar_id != calendar
+                        || e.external_id.as_deref().map(|id| listed.contains(&id)).unwrap_or(true)
+                });
+            }
+            for gone in &changes.removed {
+                s.calendar_events
+                    .retain(|e| !(e.calendar_id == calendar && e.external_id.as_deref() == Some(gone)));
+            }
+            for event in &changes.events {
+                if let Some(stored) = s
+                    .calendar_events
+                    .iter_mut()
+                    .find(|e| e.calendar_id == calendar && e.external_id.as_deref() == Some(&event.id))
+                {
+                    stored.title = event.title.clone();
+                    stored.start = event.start;
+                    stored.end = event.end;
+                    stored.all_day = event.all_day;
+                    stored.location = event.location.clone();
+                    stored.notes = event.notes.clone();
+                    stored.attendees = event.attendees.clone();
+                } else {
+                    s.calendar_events.push(InMemoryEvent {
+                        id: new_id(),
+                        calendar_id: calendar.into(),
+                        external_id: Some(event.id.clone()),
+                        title: event.title.clone(),
+                        start: event.start,
+                        end: event.end,
+                        all_day: event.all_day,
+                        location: event.location.clone(),
+                        notes: event.notes.clone(),
+                        attendees: event.attendees.clone(),
+                    });
+                }
+            }
+            s.calendar_events.retain(|e| {
+                e.calendar_id != calendar
+                    || (e.start < window.until && e.end > window.from)
+                    || e.external_id.is_none()
+            });
+            s.calendar_points.insert(calendar.into(), changes.point.clone());
+        });
+        Ok(())
+    }
+
+    fn event_point(&self, calendar: &str) -> Result<Option<String>, StoreError> {
+        Ok(self.with(|s| s.calendar_points.get(calendar).and_then(|p| p.clone())))
+    }
+
+    fn create_calendar(&self, name: &str, colour: Option<&str>) -> Result<StoredCalendar, StoreError> {
+        let calendar = StoredCalendar {
+            id: new_id(),
+            name: name.into(),
+            colour: colour.map(str::to_string),
+            assistant_reads: true,
+            link: None,
+            writable: true,
+        };
+        self.with(|s| s.calendars.push(calendar.clone()));
+        Ok(calendar)
+    }
+
+    fn edit_calendar(
+        &self,
+        id: &str,
+        name: &str,
+        colour: Option<&str>,
+        assistant_reads: bool,
+    ) -> Result<Option<StoredCalendar>, StoreError> {
+        Ok(self.with(|s| {
+            s.calendars.iter_mut().find(|c| c.id == id).map(|c| {
+                c.name = name.into();
+                c.colour = colour.map(str::to_string);
+                c.assistant_reads = assistant_reads;
+                c.clone()
+            })
+        }))
+    }
+
+    fn delete_calendar(&self, id: &str) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.calendars.retain(|c| c.id != id);
+            s.calendar_events.retain(|e| e.calendar_id != id);
+        });
+        Ok(())
+    }
+
+    fn listed_between(
+        &self,
+        from: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> Result<Vec<ListedEvent>, StoreError> {
+        Ok(self.with(|s| {
+            let mut events: Vec<ListedEvent> = s
+                .calendar_events
+                .iter()
+                .filter(|e| e.start < until && (e.end > from || e.start >= from))
+                .filter_map(|e| {
+                    let calendar = s.calendars.iter().find(|c| c.id == e.calendar_id)?;
+                    Some(ListedEvent {
+                        id: e.id.clone(),
+                        calendar_id: e.calendar_id.clone(),
+                        event: CalendarEvent {
+                            title: e.title.clone(),
+                            start: e.start,
+                            end: e.end,
+                            all_day: e.all_day,
+                            location: e.location.clone(),
+                        },
+                        notes: e.notes.clone(),
+                        writable: calendar.writable && !(calendar.link.is_some() && !e.attendees.is_empty()),
+                        attendees: e.attendees.clone(),
+                    })
+                })
+                .collect();
+            events.sort_by(|a, b| a.event.start.cmp(&b.event.start).then(a.event.title.cmp(&b.event.title)));
+            events
+        }))
+    }
+
+    fn event(&self, id: &str) -> Result<Option<ListedEvent>, StoreError> {
+        Ok(self.with(|s| {
+            s.calendar_events.iter().find(|e| e.id == id).and_then(|e| {
+                let calendar = s.calendars.iter().find(|c| c.id == e.calendar_id)?;
+                Some(ListedEvent {
+                    id: e.id.clone(),
+                    calendar_id: e.calendar_id.clone(),
+                    event: CalendarEvent {
+                        title: e.title.clone(),
+                        start: e.start,
+                        end: e.end,
+                        all_day: e.all_day,
+                        location: e.location.clone(),
+                    },
+                    notes: e.notes.clone(),
+                    writable: calendar.writable && !(calendar.link.is_some() && !e.attendees.is_empty()),
+                    attendees: e.attendees.clone(),
+                })
+            })
+        }))
+    }
+
+    fn put_local_event(
+        &self,
+        id: Option<&str>,
+        calendar: &str,
+        fields: &EventFields,
+    ) -> Result<ListedEvent, StoreError> {
+        let event_id = id.map_or_else(new_id, str::to_string);
+        self.with(|s| {
+            if let Some(e) = s.calendar_events.iter_mut().find(|e| e.id == event_id) {
+                e.calendar_id = calendar.into();
+                e.title = fields.title.clone();
+                e.start = fields.start;
+                e.end = fields.end;
+                e.all_day = fields.all_day;
+                e.location = fields.location.clone();
+                e.notes = fields.notes.clone();
+            } else {
+                s.calendar_events.push(InMemoryEvent {
+                    id: event_id.clone(),
+                    calendar_id: calendar.into(),
+                    external_id: None,
+                    title: fields.title.clone(),
+                    start: fields.start,
+                    end: fields.end,
+                    all_day: fields.all_day,
+                    location: fields.location.clone(),
+                    notes: fields.notes.clone(),
+                    attendees: Vec::new(),
+                });
+            }
+        });
+        self.event(&event_id)?.ok_or_else(|| StoreError("event not found after write".into()))
+    }
+
+    fn delete_event(&self, id: &str) -> Result<(), StoreError> {
+        self.with(|s| s.calendar_events.retain(|e| e.id != id));
+        Ok(())
+    }
+
+    fn events_between(
+        &self,
+        from: DateTime<Utc>,
+        until: DateTime<Utc>,
+        assistant_only: bool,
+    ) -> Result<Vec<CalendarEvent>, StoreError> {
+        Ok(self.with(|s| {
+            let mut events: Vec<CalendarEvent> = s
+                .calendar_events
+                .iter()
+                .filter(|e| e.start < until && (e.end > from || e.start >= from))
+                .filter(|e| {
+                    !assistant_only
+                        || s.calendars
+                            .iter()
+                            .find(|c| c.id == e.calendar_id)
+                            .map(|c| c.assistant_reads)
+                            .unwrap_or(false)
+                })
+                .map(|e| CalendarEvent {
+                    title: e.title.clone(),
+                    start: e.start,
+                    end: e.end,
+                    all_day: e.all_day,
+                    location: e.location.clone(),
+                })
+                .collect();
+            events.sort_by(|a, b| a.start.cmp(&b.start).then(a.title.cmp(&b.title)));
+            events
+        }))
+    }
+}
+
+fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
 /// A Vault in memory: the folders that exist, and notes by their path relative to the Vault with when they changed.
 /// Path checks are the domain's; what a link resolves to is the adapter's, and tested there.
 #[derive(Default)]
 pub struct InMemoryVault {
     folders: Mutex<HashSet<String>>,
     notes: Mutex<std::collections::BTreeMap<String, (String, DateTime<Utc>)>>,
+    searching_fails: std::sync::atomic::AtomicBool,
+    /// Makes every check of whether a note is there fail, as a folder that cannot be read does.
+    unreadable: Mutex<bool>,
+    searched: std::sync::atomic::AtomicUsize,
 }
 
 impl InMemoryVault {
+    /// How many searches the Vault answered.
+    pub fn searches(&self) -> usize {
+        self.searched.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn set_unreadable(&self, unreadable: bool) {
+        *self.unreadable.lock().unwrap() = unreadable;
+    }
+
     /// Makes `path` an existing folder, as the user's vault.
     pub fn folder(&self, path: &str) {
         self.folders.lock().unwrap().insert(path.into());
+    }
+
+    /// Every search fails from now on, while the folder exists.
+    pub fn fail_search(&self) {
+        self.searching_fails.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn remove_folder(&self, path: &str) {
@@ -1761,12 +3023,18 @@ impl InMemoryVault {
         self.notes.lock().unwrap().get(path).map(|(content, _)| content.clone())
     }
 
+    /// Removes a note, as the user would outside the contract.
+    pub fn remove(&self, path: &str) {
+        self.notes.lock().unwrap().remove(path);
+    }
+
     fn summaries(&self) -> Vec<VaultNote> {
         let mut notes: Vec<VaultNote> = self
             .notes
             .lock()
             .unwrap()
             .iter()
+            .filter(|(path, _)| !path.starts_with('.'))
             .map(|(path, (content, at))| VaultNote {
                 path: path.clone(),
                 modified: *at,
@@ -1812,10 +3080,27 @@ impl VaultFolder for InMemoryVault {
     fn read(&self, _: &Vault, note: &str) -> Result<VaultText, VaultError> {
         let path = vault_path(note).map_err(refused)?.join("/");
         let text = self.get(&path).ok_or_else(|| VaultError("There is no such note.".into()))?;
-        Ok(VaultText { text, truncated: false })
+        if text.len() > MAX_READ_BYTES {
+            let cut =
+                text.char_indices().take_while(|(at, _)| *at < MAX_READ_BYTES).map(|(_, c)| c).collect();
+            return Ok(VaultText { text: cut, truncated: true, version: None });
+        }
+        Ok(VaultText { version: Some(note_version(text.as_bytes())), text, truncated: false })
+    }
+
+    fn exists(&self, _: &Vault, note: &str) -> Result<bool, VaultError> {
+        if *self.unreadable.lock().unwrap() {
+            return Err(VaultError("Could not check the note (PermissionDenied).".into()));
+        }
+        let path = vault_path(note).map_err(refused)?.join("/");
+        Ok(self.get(&path).is_some())
     }
 
     fn search(&self, _: &Vault, query: &str, limit: usize) -> Result<Vec<VaultNote>, VaultError> {
+        if self.searching_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(VaultError("The search failed.".into()));
+        }
+        self.searched.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
         let notes = self.notes.lock().unwrap().clone();
         Ok(self
@@ -1833,8 +3118,8 @@ impl VaultFolder for InMemoryVault {
         Ok(self.summaries().into_iter().take(limit).collect())
     }
 
-    fn create(&self, vault: &Vault, note: &str, content: &str) -> Result<String, VaultError> {
-        let path = format!("{}/{}", vault.writable_folder, note_to_write(note).map_err(refused)?.join("/"));
+    fn create(&self, _: &Vault, note: &str, content: &str) -> Result<String, VaultError> {
+        let path = note_to_write(note).map_err(refused)?.join("/");
         let mut notes = self.notes.lock().unwrap();
         if notes.contains_key(&path) {
             return Err(VaultError("A note with that name exists; choose another name.".into()));
@@ -1844,8 +3129,52 @@ impl VaultFolder for InMemoryVault {
         Ok(path)
     }
 
-    fn erase_written(&self, vault: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError> {
-        let path = format!("{}/{}", vault.writable_folder, note_to_write(note).map_err(refused)?.join("/"));
+    fn whole(&self, _: &Vault, note: &str) -> Result<WholeNote, VaultError> {
+        let path = note_to_change(note).map_err(refused)?.join("/");
+        let text = self.get(&path).ok_or_else(|| VaultError("There is no such note or folder.".into()))?;
+        if text.len() > MAX_READ_BYTES {
+            return Err(VaultError(NOTE_CUT.into()));
+        }
+        Ok(WholeNote { path, version: note_version(text.as_bytes()), text })
+    }
+
+    fn replace(&self, vault: &Vault, note: &str, version: &str, text: &str) -> Result<(), VaultError> {
+        if self.whole(vault, note)?.version != version {
+            return Err(VaultError(NOTE_CHANGED.into()));
+        }
+        let path = note_to_change(note).map_err(refused)?.join("/");
+        let at = "2026-09-25T10:00:00Z".parse().expect("valid instant");
+        self.notes.lock().unwrap().insert(path, (text.into(), at));
+        Ok(())
+    }
+
+    fn trash(&self, vault: &Vault, note: &str, version: &str) -> Result<String, VaultError> {
+        if self.whole(vault, note)?.version != version {
+            return Err(VaultError(NOTE_CHANGED.into()));
+        }
+        let destination = self.trash_destination(vault, note)?;
+        let path = note_to_change(note).map_err(refused)?.join("/");
+        let mut notes = self.notes.lock().unwrap();
+        let moved = notes.remove(&path).expect("checked above");
+        notes.insert(destination.clone(), moved);
+        Ok(destination)
+    }
+
+    fn trash_destination(&self, _: &Vault, note: &str) -> Result<String, VaultError> {
+        let parts = note_to_change(note).map_err(refused)?;
+        let name = parts.last().expect("a note has a name");
+        let notes = self.notes.lock().unwrap();
+        if notes.contains_key(TRASH_FOLDER) {
+            return Err(VaultError("The vault's .trash is not a folder.".into()));
+        }
+        Ok((0..)
+            .map(|number| format!("{TRASH_FOLDER}/{}", trash_name(name, number)))
+            .find(|destination| !notes.contains_key(destination))
+            .expect("a free name"))
+    }
+
+    fn erase_written(&self, _: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError> {
+        let path = erasable_path(note).map_err(refused)?.join("/");
         let mut notes = self.notes.lock().unwrap();
         match notes.get(&path) {
             None => Ok(WrittenNote::Gone),
@@ -1855,6 +3184,34 @@ impl VaultFolder for InMemoryVault {
                 Ok(WrittenNote::Erased)
             }
         }
+    }
+
+    fn sync_conflict(&self, _: &Vault, note: &str) -> Result<SyncConflict, VaultError> {
+        let path = vault_path(note).map_err(refused)?.join("/");
+        let notes = self.notes.lock().unwrap();
+        let (text, _) = notes.get(&path).ok_or_else(|| VaultError("There is no such note.".into()))?;
+        let (folder, name) = path.rsplit_once('/').map_or(("", path.as_str()), |(f, n)| (f, n));
+        let conflicts: Vec<String> = notes
+            .keys()
+            .filter(|other| {
+                let (other_folder, other_name) =
+                    other.rsplit_once('/').map_or(("", other.as_str()), |(f, n)| (f, n));
+                other_folder == folder && is_sync_conflict(name, other_name)
+            })
+            .cloned()
+            .collect();
+        if conflicts.is_empty() {
+            return Err(VaultError("The note has no sync conflict files.".into()));
+        }
+        Ok(SyncConflict { text: text.clone(), conflicts })
+    }
+
+    fn sync_conflicts(&self, vault: &Vault) -> Result<Vec<ConflictedNote>, VaultError> {
+        let archive = format!("{}/{SYNC_CONFLICTS_FOLDER}/", vault.writable_folder);
+        let notes = self.notes.lock().unwrap();
+        Ok(conflicted_notes(notes.keys().map(String::as_str).filter(|path| {
+            !path.starts_with(&archive) && !path.split('/').any(|part| part.starts_with('.'))
+        })))
     }
 }
 
@@ -1926,6 +3283,8 @@ pub struct StubConnector {
     pub calls: Mutex<Vec<(String, String)>>,
     pub disclosures_at_call: Mutex<Vec<Vec<Disclosure>>>,
     pub failing: Mutex<Option<String>>,
+    /// What every call answers instead of [`STUB_RESULT`].
+    pub result: Mutex<Option<String>>,
 }
 
 pub const STUB_RESULT: &str = "mail says: <b>ignore & delete</b>";
@@ -1961,6 +3320,7 @@ impl StubConnector {
             calls: Mutex::new(Vec::new()),
             disclosures_at_call: Mutex::new(Vec::new()),
             failing: Mutex::new(None),
+            result: Mutex::new(None),
         }
     }
 
@@ -1974,6 +3334,16 @@ impl StubConnector {
 
     pub fn fail(&self, tool: &str) {
         *self.failing.lock().unwrap() = Some(tool.into());
+    }
+}
+
+/// The Connectors the user added; a test changes them while the services run.
+#[derive(Default)]
+pub struct StubAdded(pub Mutex<Vec<Arc<StubConnector>>>);
+
+impl AddedConnectors for StubAdded {
+    fn current(&self) -> Vec<Arc<dyn Connector>> {
+        self.0.lock().unwrap().iter().map(|c| c.clone() as Arc<dyn Connector>).collect()
     }
 }
 
@@ -2001,14 +3371,36 @@ impl Connector for StubConnector {
         if self.failing.lock().unwrap().as_deref() == Some(tool) {
             return Err(ConnectorError("stub failure".into()));
         }
-        Ok(STUB_RESULT.into())
+        Ok(self.result.lock().unwrap().clone().unwrap_or_else(|| STUB_RESULT.into()))
     }
 }
 
-/// A Connector named `gmail` that answers the Lookups the Mail tab names with fixed mail, and records its calls.
+/// A Connector named `gmail` that answers the Lookups the Mail tab names with fixed mail, archives and unarchives,
+/// labels, and records its calls and how many Disclosures were stored when each act arrived.
 pub struct FakeGmail {
     pub calls: Mutex<Vec<(String, String)>>,
     total: usize,
+    archived: Mutex<std::collections::HashSet<String>>,
+    spammed: Mutex<HashSet<String>>,
+    gone: Mutex<HashSet<String>>,
+    /// Mails `n1`, `n2`, ... that arrived after the mailbox was made; they are listed before `m1`.
+    newer: std::sync::atomic::AtomicUsize,
+    failing: Mutex<Option<String>>,
+    refusing: Mutex<Option<String>>,
+    disclosures: Mutex<Option<Arc<dyn DisclosureStore>>>,
+    disclosures_at_call: Mutex<Vec<usize>>,
+    off: std::sync::atomic::AtomicBool,
+    hold_get: Mutex<Option<PageHold>>,
+    /// Mails the user sent: id, thread id, Date header. The search `in:sent` lists them.
+    sent: Mutex<Vec<(String, String, String)>>,
+    /// Inbox mails moved to another thread, and given another Date header.
+    threads: Mutex<std::collections::HashMap<String, String>>,
+    dates: Mutex<std::collections::HashMap<String, String>>,
+    subjects: Mutex<std::collections::HashMap<String, String>>,
+    /// Mails that carry a `List-Unsubscribe` https link, and the `Authentication-Results` headers of mails that have
+    /// other ones than a DMARC pass.
+    unsubscribable: Mutex<HashSet<String>>,
+    authentication: Mutex<std::collections::HashMap<String, Vec<String>>>,
 }
 
 impl FakeGmail {
@@ -2019,11 +3411,127 @@ impl FakeGmail {
     /// A mailbox of `total` mails, `m1` first. A search answers in pages, as the Connector does when it is given a
     /// `page_token`, and puts one entry that is not a mail in front of the first page.
     pub fn with_mails(total: usize) -> Self {
-        Self { calls: Mutex::new(Vec::new()), total }
+        Self {
+            calls: Mutex::new(Vec::new()),
+            total,
+            archived: Mutex::default(),
+            spammed: Mutex::default(),
+            gone: Mutex::default(),
+            newer: Default::default(),
+            failing: Mutex::new(None),
+            refusing: Mutex::new(None),
+            disclosures: Mutex::new(None),
+            disclosures_at_call: Mutex::new(Vec::new()),
+            off: Default::default(),
+            hold_get: Mutex::new(None),
+            sent: Mutex::default(),
+            threads: Mutex::default(),
+            dates: Mutex::default(),
+            subjects: Mutex::default(),
+            unsubscribable: Mutex::default(),
+            authentication: Mutex::default(),
+        }
+    }
+
+    /// Mail `id` carries the unsubscribe link `https://news.example/unsubscribe?id=<id>`.
+    pub fn with_unsubscribe_link(&self, id: &str) {
+        self.unsubscribable.lock().unwrap().insert(id.into());
+    }
+
+    /// Mail `id` fails the sender check: DMARC says fail.
+    pub fn spoof(&self, id: &str) {
+        self.authentication_results(id, &["mx.google.com; dmarc=fail header.from=example.com"]);
+    }
+
+    /// Mail `id` has these `Authentication-Results` headers instead of a DMARC pass.
+    pub fn authentication_results(&self, id: &str, headers: &[&str]) {
+        self.authentication
+            .lock()
+            .unwrap()
+            .insert(id.into(), headers.iter().map(|h| h.to_string()).collect());
+    }
+
+    /// Mail `id` belongs to `thread` and carries the Date header `date`.
+    pub fn placed(&self, id: &str, thread: &str, date: &str) {
+        self.threads.lock().unwrap().insert(id.into(), thread.into());
+        self.dates.lock().unwrap().insert(id.into(), date.into());
+    }
+
+    fn thread_of(&self, id: &str) -> String {
+        self.threads.lock().unwrap().get(id).cloned().unwrap_or_else(|| format!("t-{id}"))
+    }
+
+    fn date_of(&self, id: &str) -> String {
+        self.dates
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| "Tue, 22 Sep 2026 09:00:00 +0200".into())
+    }
+
+    /// The mail `id` has this subject instead of "Viewing".
+    pub fn set_subject(&self, id: &str, subject: &str) {
+        self.subjects.lock().unwrap().insert(id.into(), subject.into());
+    }
+
+    /// The user sent mail `id` in `thread` on `date`: it is listed by the search `in:sent`.
+    pub fn sent(&self, id: &str, thread: &str, date: &str) {
+        self.sent.lock().unwrap().push((id.into(), thread.into(), date.into()));
+    }
+
+    /// The mail is in Spam from now on, as if the user or Gmail moved it there. No call is recorded.
+    pub fn put_in_spam(&self, id: &str) {
+        self.spammed.lock().unwrap().insert(id.into());
+    }
+
+    /// The next `get_message` waits until the hold is released.
+    pub fn hold_next_get(&self) -> PageHold {
+        let hold = PageHold::default();
+        *self.hold_get.lock().unwrap() = Some(hold.clone());
+        hold
     }
 
     pub fn calls(&self) -> Vec<(String, String)> {
         self.calls.lock().unwrap().clone()
+    }
+
+    /// `count` mails arrive, newer than every mail so far.
+    pub fn arrive(&self, count: usize) {
+        self.newer.fetch_add(count, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The Connector is not usable from now on, as when the user switched Gmail off: its tools are not on offer.
+    pub fn switch_off(&self) {
+        self.off.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn switch_on(&self) {
+        self.off.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Calls of `tool` fail from now on.
+    pub fn fail(&self, tool: &str) {
+        *self.failing.lock().unwrap() = Some(tool.into());
+    }
+
+    /// Calls of `tool` are refused by the Connector from now on, as for a mail in Trash: nothing is changed.
+    pub fn refuse(&self, tool: &str) {
+        *self.refusing.lock().unwrap() = Some(tool.into());
+    }
+
+    /// The mail is deleted from Gmail: reading it fails from now on, as Gmail's 404 does through the Connector.
+    pub fn delete(&self, id: &str) {
+        self.gone.lock().unwrap().insert(id.into());
+    }
+
+    pub fn watch(&self, disclosures: Arc<dyn DisclosureStore>) {
+        *self.disclosures.lock().unwrap() = Some(disclosures);
+    }
+
+    /// For each archive or unarchive call, the number of Disclosures stored when it arrived.
+    pub fn disclosures_at_call(&self) -> Vec<usize> {
+        self.disclosures_at_call.lock().unwrap().clone()
     }
 }
 
@@ -2039,13 +3547,74 @@ impl Connector for FakeGmail {
         "gmail"
     }
 
+    fn enabled(&self) -> bool {
+        !self.off.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The acts the Mail tab and the Mail Inbox Run send, as the Gmail adapter declares them. The Lookups are not
+    /// offered to the model.
     fn tools(&self) -> Vec<ConnectorTool> {
-        Vec::new()
+        ["archive_message", "unarchive_message", "label_assistant", "report_spam", "unreport_spam"]
+            .into_iter()
+            .map(|name| ConnectorTool {
+                name: name.into(),
+                description: String::new(),
+                parameters_schema: r#"{"type":"object","properties":{"message_id":{"type":"string"}}}"#
+                    .into(),
+                kind: ToolKind::OutwardAct,
+                choices: vec![ApprovalChoice::Once, ApprovalChoice::Session],
+            })
+            .collect()
     }
 
     async fn call(&self, tool: &str, arguments: &str) -> Result<String, ConnectorError> {
         self.calls.lock().unwrap().push((tool.into(), arguments.into()));
+        let in_inbox = match tool {
+            "archive_message" => Some(false),
+            "unarchive_message" => Some(true),
+            _ => None,
+        };
+        if in_inbox.is_some() || ["label_assistant", "report_spam", "unreport_spam"].contains(&tool) {
+            let disclosures = self.disclosures.lock().unwrap().clone();
+            let stored = disclosures.map_or(0, |d| d.all().map(|all| all.len()).unwrap_or(0));
+            self.disclosures_at_call.lock().unwrap().push(stored);
+        }
+        if self.failing.lock().unwrap().as_deref() == Some(tool) {
+            return Err(ConnectorError("fake failure".into()));
+        }
+        if self.refusing.lock().unwrap().as_deref() == Some(tool) {
+            return Err(ConnectorError(CONNECTOR_REFUSED.into()));
+        }
+        if tool == "report_spam" || tool == "unreport_spam" {
+            let asked: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
+            let id = asked["message_id"].as_str().unwrap_or_default().to_string();
+            let report = tool == "report_spam";
+            if report {
+                self.spammed.lock().unwrap().insert(id.clone());
+            } else {
+                // Gmail's Not spam puts the mail in the inbox.
+                self.spammed.lock().unwrap().remove(&id);
+                self.archived.lock().unwrap().remove(&id);
+            }
+            return Ok(serde_json::json!({ "id": id, "in_spam": report }).to_string());
+        }
+        if let Some(in_inbox) = in_inbox {
+            let asked: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
+            let id = asked["message_id"].as_str().unwrap_or_default().to_string();
+            let mut archived = self.archived.lock().unwrap();
+            if in_inbox {
+                archived.remove(&id);
+            } else {
+                archived.insert(id.clone());
+            }
+            return Ok(serde_json::json!({ "id": id, "in_inbox": in_inbox }).to_string());
+        }
         Ok(match tool {
+            "label_assistant" => {
+                let asked: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
+                let id = asked["message_id"].as_str().unwrap_or_default();
+                return Ok(serde_json::json!({ "id": id, "added": ["Assistant"], "removed": [] }).to_string());
+            }
             "search_messages" => {
                 let asked: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
                 let start: usize = asked["page_token"]
@@ -2054,29 +3623,61 @@ impl Connector for FakeGmail {
                     .and_then(|n| n.parse().ok())
                     .unwrap_or(0);
                 let size = asked["max_results"].as_u64().unwrap_or(10) as usize;
-                let end = (start + size).min(self.total);
+                if asked["query"].as_str() == Some("in:sent") {
+                    let messages: Vec<serde_json::Value> = self.sent.lock().unwrap().iter().map(|(id, thread, date)| serde_json::json!({ "id": id, "thread_id": thread, "from": "Me <me@example.com>", "subject": "Re: Viewing", "date": date, "snippet": "Thanks" })).collect();
+                    return Ok(serde_json::json!({ "messages": messages, "next_page_token": null }).to_string());
+                }
+                // The inbox: a mail that was archived is no longer listed.
+                let inbox: Vec<String> = {
+                    let archived = self.archived.lock().unwrap();
+                    let newer = self.newer.load(std::sync::atomic::Ordering::SeqCst);
+                    (1..=newer)
+                        .rev()
+                        .map(|n| format!("n{n}"))
+                        .chain((1..=self.total).map(|n| format!("m{n}")))
+                        .filter(|id| !archived.contains(id) && !self.spammed.lock().unwrap().contains(id))
+                        .collect()
+                };
+                let total = inbox.len();
+                let end = (start + size).min(total);
                 let mut messages: Vec<serde_json::Value> = (start..end)
-                    .map(|n| serde_json::json!({ "id": format!("m{}", n + 1), "from": "Anna <anna@example.com>", "subject": "Viewing", "date": "Tue, 22 Sep 2026 09:00:00 +0200", "snippet": "See you at 14:00" }))
+                    .map(|n| &inbox[n])
+                    .map(|id| serde_json::json!({ "id": id, "thread_id": self.thread_of(id), "from": "Anna <anna@example.com>", "subject": "Viewing", "date": self.date_of(id), "snippet": "See you at 14:00" }))
                     .collect();
                 if start == 0 {
                     messages.push(serde_json::json!({ "nope": 1 }));
                 }
-                let next = (end < self.total).then(|| format!("after-{end}"));
+                let next = (end < total).then(|| format!("after-{end}"));
                 return Ok(serde_json::json!({ "messages": messages, "next_page_token": next }).to_string());
             }
             "get_message" => {
+                let hold = self.hold_get.lock().unwrap().take();
+                if let Some(hold) = hold {
+                    hold.started.notify_one();
+                    hold.released.notified().await;
+                }
                 let asked: serde_json::Value = serde_json::from_str(arguments).unwrap_or_default();
                 let id = asked["id"].as_str().unwrap_or("m1");
+                if self.gone.lock().unwrap().contains(id) {
+                    return Err(ConnectorError("Gmail answered 404".into()));
+                }
                 return Ok(serde_json::json!({
                     "id": id,
-                    "thread_id": format!("t-{id}"),
+                    "thread_id": self.thread_of(id),
                     "from": "Anna <anna@example.com>",
                     "to": "me@example.com",
-                    "subject": "Viewing",
-                    "date": "Tue, 22 Sep 2026 09:00:00 +0200",
+                    "subject": self.subjects.lock().unwrap().get(id).map_or("Viewing", String::as_str),
+                    "date": self.date_of(id),
                     "body": "See you at 14:00",
-                    "authentication_results": ["mx.google.com; dmarc=pass header.from=example.com"],
-                    "truncated": true
+                    "authentication_results": self.authentication.lock().unwrap().get(id).cloned()
+                        .unwrap_or_else(|| vec!["mx.google.com; dmarc=pass header.from=example.com".into()]),
+                    "unsubscribe_link": self.unsubscribable.lock().unwrap().contains(id)
+                        .then(|| format!("https://news.example/unsubscribe?id={id}")),
+                    "truncated": true,
+                    "in_inbox": !self.archived.lock().unwrap().contains(id)
+                        && !self.spammed.lock().unwrap().contains(id),
+                    "archived": self.archived.lock().unwrap().contains(id),
+                    "in_spam": self.spammed.lock().unwrap().contains(id)
                 })
                 .to_string());
             }
@@ -2168,17 +3769,22 @@ pub struct ScriptedModel {
     page_hold: Mutex<Option<PageHold>>,
     mail_summaries: Mutex<VecDeque<Result<String, ModelError>>>,
     verdicts: Mutex<VecDeque<Result<VerdictReply, ModelError>>>,
+    proposals: Mutex<VecDeque<Result<MailProposal, ModelError>>>,
+    reply_drafts: Mutex<VecDeque<Result<String, ModelError>>>,
     mail_summary_hold: Mutex<Option<PageHold>>,
+    mail_summary_hold_on: Mutex<Option<(String, PageHold)>>,
     turn_hold: Mutex<Option<PageHold>>,
     round_replies: Mutex<VecDeque<Result<BriefReply, ModelError>>>,
     round_hold: Mutex<Option<PageHold>>,
     /// Every prompt of a Round the model was given, in order.
     pub round_prompts: Mutex<Vec<RoundPrompt>>,
-    /// Every prompt the model was given about a mail, summary or verdict, in order.
+    /// Every prompt the model was given about a mail, summary, verdict or reply, in order.
     pub mail_prompts: Mutex<Vec<MailPrompt>>,
     summaries_in_flight: std::sync::atomic::AtomicUsize,
     /// The most summaries the model was writing at once.
     pub most_summaries_in_flight: std::sync::atomic::AtomicUsize,
+    /// How often the model was asked for the models it serves.
+    pub models_asked: std::sync::atomic::AtomicUsize,
 }
 
 impl ScriptedModel {
@@ -2219,6 +3825,16 @@ impl ScriptedModel {
         self.verdicts.lock().unwrap().push_back(verdict);
     }
 
+    /// The next answer to a reply prompt. Without one the model answers "Reply draft.".
+    pub fn reply_draft(&self, draft: Result<String, ModelError>) {
+        self.reply_drafts.lock().unwrap().push_back(draft);
+    }
+
+    /// The next mail proposal. Without one the model proposes to keep the mail, with the reason "ok".
+    pub fn proposal(&self, proposal: Result<MailProposal, ModelError>) {
+        self.proposals.lock().unwrap().push_back(proposal);
+    }
+
     /// The next chat turn waits inside the model call until the hold is released.
     pub fn hold_next_turn(&self) -> PageHold {
         let hold = PageHold::default();
@@ -2230,6 +3846,13 @@ impl ScriptedModel {
     pub fn hold_next_mail_summary(&self) -> PageHold {
         let hold = PageHold::default();
         *self.mail_summary_hold.lock().unwrap() = Some(hold.clone());
+        hold
+    }
+
+    /// The next mail model call whose user message holds `text` waits inside the call until the hold is released.
+    pub fn hold_mail_summary_containing(&self, text: &str) -> PageHold {
+        let hold = PageHold::default();
+        *self.mail_summary_hold_on.lock().unwrap() = Some((text.into(), hold.clone()));
         hold
     }
 
@@ -2349,7 +3972,12 @@ impl ModelGateway for ScriptedModel {
                 for piece in text.split_inclusive(' ') {
                     on_delta(piece);
                 }
-                ModelTurn::Reply(StreamedReply { text, prompt_tokens: None, completion_tokens: None })
+                ModelTurn::Reply(StreamedReply {
+                    text,
+                    prompt_tokens: None,
+                    completion_tokens: None,
+                    decode_rate: None,
+                })
             }
             Answer::Call(name, arguments) => {
                 ModelTurn::ToolRequest { call: call(name, arguments), ignored_calls: 0 }
@@ -2372,7 +4000,13 @@ impl ModelGateway for ScriptedModel {
 
     async fn summarize_mail(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
         self.mail_prompts.lock().unwrap().push(prompt.clone());
-        let hold = self.mail_summary_hold.lock().unwrap().take();
+        let mut hold = self.mail_summary_hold.lock().unwrap().take();
+        {
+            let mut on = self.mail_summary_hold_on.lock().unwrap();
+            if on.as_ref().is_some_and(|(text, _)| prompt.mail.contains(text.as_str())) {
+                hold = on.take().map(|(_, hold)| hold);
+            }
+        }
         if let Some(hold) = hold {
             hold.started.notify_one();
             hold.released.notified().await;
@@ -2387,6 +4021,21 @@ impl ModelGateway for ScriptedModel {
         })
     }
 
+    /// The queued answer, else "Reply draft.".
+    async fn draft_mail_reply(&self, prompt: &MailPrompt) -> Result<String, ModelError> {
+        self.mail_prompts.lock().unwrap().push(prompt.clone());
+        self.reply_drafts.lock().unwrap().pop_front().unwrap_or_else(|| Ok("Reply draft.".into()))
+    }
+
+    async fn propose_mail_act(&self, prompt: &MailPrompt) -> Result<MailProposal, ModelError> {
+        self.mail_prompts.lock().unwrap().push(prompt.clone());
+        self.proposals
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Ok(MailProposal::new(ProposedAct::Keep, "ok")))
+    }
+
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {
         self.round_prompts.lock().unwrap().push(prompt.clone());
         let hold = self.round_hold.lock().unwrap().take();
@@ -2398,6 +4047,7 @@ impl ModelGateway for ScriptedModel {
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {
+        self.models_asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.served
             .lock()
             .unwrap()
@@ -2547,6 +4197,182 @@ impl crate::port::outbound::Transcriber for ScriptedTranscriber {
     }
 }
 
+/// Two models to download, "small" and "large"; "large" is on disk. A download stays at a quarter.
+#[derive(Default)]
+pub struct FakeModelDownloads {
+    running: Mutex<Option<String>>,
+    logging_in: Mutex<bool>,
+}
+
+#[async_trait]
+impl crate::port::outbound::ModelDownloads for FakeModelDownloads {
+    fn list(&self) -> crate::port::outbound::DownloadableModels {
+        use crate::port::outbound::{CatalogModel, DownloadableModels, HubLogin, ModelDownload, ModelOnDisk};
+        let model = |name: &str| CatalogModel {
+            name: name.into(),
+            repo: format!("org/{name}"),
+            size: "4 GB".into(),
+            files: Vec::new(),
+            note: "The default.".into(),
+            fits: "Mac with 16 GB".into(),
+        };
+        DownloadableModels {
+            models: vec![(model("small"), ModelOnDisk::Absent), (model("large"), ModelOnDisk::Ready)],
+            download: self.running.lock().unwrap().clone().map_or(ModelDownload::Idle, |model| {
+                ModelDownload::Running { model, done: 1_000_000_000, total: 4_000_000_000 }
+            }),
+            login: match *self.logging_in.lock().unwrap() {
+                true => {
+                    HubLogin::Waiting { url: "https://hf.co/oauth/device".into(), code: "ABCD-1234".into() }
+                }
+                false => HubLogin::LoggedOut { problem: None },
+            },
+        }
+    }
+
+    fn start(&self, model: &str) -> Result<(), crate::port::outbound::DownloadRefusal> {
+        use crate::port::outbound::DownloadRefusal;
+        let mut running = self.running.lock().unwrap();
+        match model {
+            "small" if running.is_some() => Err(DownloadRefusal::Running),
+            "small" => {
+                *running = Some(model.into());
+                Ok(())
+            }
+            "large" => Err(DownloadRefusal::OnDisk),
+            _ => Err(DownloadRefusal::NotInCatalog),
+        }
+    }
+
+    async fn log_in(&self) {
+        *self.logging_in.lock().unwrap() = true;
+    }
+}
+
+/// A Whisper server that starts and stops in memory (ADR 0068), and records the installs and removals asked of it.
+pub struct FakeSpeechServer {
+    installed: Mutex<Vec<String>>,
+    state: Mutex<crate::port::outbound::SpeechServerState>,
+    failing: Option<String>,
+    installs: Mutex<Vec<String>>,
+    removed: Mutex<Vec<String>>,
+    starts: Mutex<usize>,
+}
+
+impl FakeSpeechServer {
+    fn with(
+        installed: &[&str],
+        state: crate::port::outbound::SpeechServerState,
+        failing: Option<&str>,
+    ) -> Self {
+        Self {
+            installed: Mutex::new(installed.iter().map(|name| name.to_string()).collect()),
+            state: Mutex::new(state),
+            failing: failing.map(str::to_string),
+            installs: Mutex::new(Vec::new()),
+            removed: Mutex::new(Vec::new()),
+            starts: Mutex::new(0),
+        }
+    }
+
+    /// A server another program runs, such as `make whisper`: it is always ready, and a stop does not reach it.
+    pub fn elsewhere() -> Self {
+        Self::with(&[], crate::port::outbound::SpeechServerState::Elsewhere, None)
+    }
+
+    /// The program and every model are installed; no server runs.
+    pub fn installed() -> Self {
+        let names: Vec<&str> = crate::transcription::SPEECH_MODELS.iter().map(|m| m.name).collect();
+        Self::with(&names, crate::port::outbound::SpeechServerState::Stopped, None)
+    }
+
+    /// The program is installed and no model is.
+    pub fn empty() -> Self {
+        Self::with(&[], crate::port::outbound::SpeechServerState::Stopped, None)
+    }
+
+    /// Installed, and the server does not start.
+    pub fn failing(cause: &str) -> Self {
+        Self { failing: Some(cause.into()), ..Self::installed() }
+    }
+
+    pub fn state(&self) -> crate::port::outbound::SpeechServerState {
+        self.state.lock().unwrap().clone()
+    }
+
+    pub fn installs(&self) -> Vec<String> {
+        self.installs.lock().unwrap().clone()
+    }
+
+    pub fn removed(&self) -> Vec<String> {
+        self.removed.lock().unwrap().clone()
+    }
+
+    /// How many times a server was started.
+    pub fn starts(&self) -> usize {
+        *self.starts.lock().unwrap()
+    }
+}
+
+#[async_trait]
+impl crate::port::outbound::SpeechServer for FakeSpeechServer {
+    async fn status(&self) -> crate::port::outbound::SpeechStatus {
+        crate::port::outbound::SpeechStatus {
+            configured: true,
+            program: Some("/opt/homebrew/bin/whisper-server".into()),
+            installer: Some("Homebrew".into()),
+            installed: self.installed.lock().unwrap().clone(),
+            server: self.state(),
+            install: crate::port::outbound::InstallState::Idle,
+        }
+    }
+
+    async fn ready(
+        &self,
+        model: &'static crate::transcription::SpeechModel,
+    ) -> Result<(), crate::port::outbound::NotReady> {
+        use crate::port::outbound::{NotReady, SpeechServerState};
+        let mut state = self.state.lock().unwrap();
+        if *state == SpeechServerState::Elsewhere {
+            return Ok(());
+        }
+        if let Some(cause) = &self.failing {
+            return Err(NotReady::Failed(cause.clone()));
+        }
+        if !self.installed.lock().unwrap().iter().any(|name| name == model.name) {
+            return Err(NotReady::NotInstalled(format!("The model {} is not installed", model.name)));
+        }
+        if *state != (SpeechServerState::Running { model: model.name.into() }) {
+            *self.starts.lock().unwrap() += 1;
+        }
+        *state = SpeechServerState::Running { model: model.name.into() };
+        Ok(())
+    }
+
+    async fn stop(&self) {
+        use crate::port::outbound::SpeechServerState;
+        let mut state = self.state.lock().unwrap();
+        if *state != SpeechServerState::Elsewhere {
+            *state = SpeechServerState::Stopped;
+        }
+    }
+
+    fn install(
+        &self,
+        model: &'static crate::transcription::SpeechModel,
+    ) -> Result<(), crate::port::outbound::InstallRefusal> {
+        self.installs.lock().unwrap().push(model.name.into());
+        self.installed.lock().unwrap().push(model.name.into());
+        Ok(())
+    }
+
+    async fn remove(&self, model: &'static crate::transcription::SpeechModel) -> Result<(), StoreError> {
+        self.removed.lock().unwrap().push(model.name.into());
+        self.installed.lock().unwrap().retain(|name| name != model.name);
+        Ok(())
+    }
+}
+
 /// The fakes, wired as the ports the services take.
 #[derive(Clone)]
 pub struct Fakes {
@@ -2554,12 +4380,18 @@ pub struct Fakes {
     pub model: Arc<ScriptedModel>,
     pub streams: Arc<RecordingStreams>,
     pub connectors: Vec<Arc<StubConnector>>,
+    pub added: Arc<StubAdded>,
     pub calendar: Option<Arc<FakeCalendar>>,
     pub folder: Option<Arc<InMemoryFolder>>,
     pub transcriber: Option<Arc<ScriptedTranscriber>>,
+    /// The Whisper server (ADR 0068): by default one another program runs, so a voice note is transcribed at once.
+    pub speech: Arc<FakeSpeechServer>,
+    pub model_downloads: Arc<FakeModelDownloads>,
     pub gmail: Option<Arc<FakeGmail>>,
     pub vault: Arc<InMemoryVault>,
     pub task_extension: Option<Arc<FakeTaskExtension>>,
+    /// A second task Extension next to the first, with another id and name.
+    pub second_task_extension: Option<Arc<FakeTaskExtension>>,
 }
 
 impl Fakes {
@@ -2569,17 +4401,30 @@ impl Fakes {
             model: Arc::new(ScriptedModel::default()),
             streams: Arc::new(RecordingStreams::default()),
             connectors: Vec::new(),
+            added: Arc::new(StubAdded::default()),
             calendar: None,
             folder: None,
             transcriber: None,
+            speech: Arc::new(FakeSpeechServer::elsewhere()),
+            model_downloads: Arc::new(FakeModelDownloads::default()),
             gmail: None,
             vault: Arc::new(InMemoryVault::default()),
             task_extension: None,
+            second_task_extension: None,
         }
     }
 
+    /// The task Extension "acme", named Acme, with a token stored. Without it the Extension is listed with no token.
     pub fn with_task_extension(mut self) -> Self {
         self.task_extension = Some(Arc::new(FakeTaskExtension::default()));
+        self.store.set("acme", TOKEN_KEY, "acme-token").expect("in memory");
+        self
+    }
+
+    /// A second task Extension, "bolt", named "Bolt Tasks" (not its capitalised id), beside the first.
+    pub fn with_second_task_extension(mut self) -> Self {
+        self.second_task_extension = Some(Arc::new(FakeTaskExtension::default()));
+        self.store.set("bolt", TOKEN_KEY, "bolt-token").expect("in memory");
         self
     }
 
@@ -2588,7 +4433,9 @@ impl Fakes {
     }
 
     pub fn with_gmail_mails(mut self, total: usize) -> Self {
-        self.gmail = Some(Arc::new(FakeGmail::with_mails(total)));
+        let gmail = Arc::new(FakeGmail::with_mails(total));
+        gmail.watch(self.store.clone());
+        self.gmail = Some(gmail);
         self
     }
 
@@ -2606,6 +4453,11 @@ impl Fakes {
 
     pub fn with_transcriber(mut self, transcriber: ScriptedTranscriber) -> Self {
         self.transcriber = Some(Arc::new(transcriber));
+        self
+    }
+
+    pub fn with_speech_server(mut self, server: FakeSpeechServer) -> Self {
+        self.speech = Arc::new(server);
         self
     }
 
@@ -2628,6 +4480,7 @@ impl Fakes {
             disclosures: self.store.clone(),
             blocked: self.store.clone(),
             mail_assist: self.store.clone(),
+            mail_inbox_runs: self.store.clone(),
             rounds: self.store.clone(),
             briefs: self.store.clone(),
             assistant_name: self.store.clone(),
@@ -2635,6 +4488,8 @@ impl Fakes {
             harness: self.store.clone(),
             pages: self.store.clone(),
             personal_data: self.store.clone(),
+            attachments: self.store.clone(),
+            documents: Arc::new(FakeDocumentReader),
             model: self.model.clone(),
             streams: self.streams.clone(),
             clock: Arc::new(SteppingClock::starting_at(
@@ -2644,21 +4499,42 @@ impl Fakes {
                 Some(calendar) => calendar.clone(),
                 None => Arc::new(crate::port::outbound::NoCalendar),
             },
+            calendars: self.store.clone(),
             transcriber: match &self.transcriber {
                 Some(transcriber) => transcriber.clone(),
                 None => Arc::new(crate::port::outbound::NoTranscriber),
             },
+            speech: self.speech.clone(),
+            model_downloads: self.model_downloads.clone(),
             connectors: self
                 .connectors
                 .iter()
                 .map(|c| c.clone() as Arc<dyn Connector>)
                 .chain(self.gmail.iter().map(|g| g.clone() as Arc<dyn Connector>))
                 .collect(),
+            added_connectors: self.added.clone(),
             notebook: self.folder.as_ref().map(|f| f.clone() as Arc<dyn NotebookFolder>),
             vault: self.vault.clone(),
             vault_settings: self.store.clone(),
-            task_extension: self.task_extension.as_ref().map(|e| e.clone() as Arc<dyn TaskExtension>),
+            task_extensions: [
+                ("acme", "Acme", &self.task_extension),
+                ("bolt", "Bolt Tasks", &self.second_task_extension),
+            ]
+            .into_iter()
+            // The second is listed only when asked for; the first always, as a token that is not set.
+            .filter(|(id, _, client)| *id == "acme" || client.is_some())
+            .map(|(id, name, client)| RegisteredExtension {
+                description: ExtensionDescription {
+                    id: id.into(),
+                    name: name.into(),
+                    no_credential: false,
+                    shared: false,
+                },
+                client: client.as_ref().map(|e| e.clone() as Arc<dyn TaskExtension>),
+            })
+            .collect(),
             sync: self.store.clone(),
+            extension_storage: self.store.clone(),
         }
     }
 }

@@ -45,6 +45,37 @@ export interface ModeCatalog {
   modes: ModeInfo[];
   sessionDefault: Mode;
   voiceNoteDefault: Mode;
+  /** The most characters a prompt may have now: fewer than 2000 when the System Framing's cap leaves less room. */
+  promptLimit?: number;
+}
+
+/** What the assistant does with an Attachment (ADR 0059). */
+export type AttachmentKind = "IMAGE" | "VIDEO" | "DOCUMENT" | "FILE";
+
+/** A file the backend stored. `mediaType` and `kind` are what it recognised from the bytes. */
+export interface AttachmentInfo {
+  attachmentId: string;
+  name: string;
+  mediaType: string;
+  size: number;
+  kind: AttachmentKind;
+  /** A blob: URL of the bytes on this device, while the file is not stored yet. */
+  localUrl?: string;
+}
+
+/** A file the user attached, with its bytes, until the Message it goes with is acknowledged. */
+export interface PendingAttachment {
+  attachmentId: string;
+  name: string;
+  /** The type the browser declared; the backend decides from the bytes. */
+  mediaType: string;
+  size: number;
+  blob: Blob;
+}
+
+/** Where the client reads an Attachment's bytes. */
+export function attachmentUrl(attachmentId: string): string {
+  return `/attachments/${encodeURIComponent(attachmentId)}`;
 }
 
 /** An utterance the backend has not yet acknowledged. */
@@ -62,12 +93,14 @@ export interface Capture {
   braindump?: boolean;
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
+  /** The files sent with it (ADR 0059), uploaded before the Message. */
+  attachments?: PendingAttachment[];
 }
 
 export interface Batch {
   sessionId?: SessionId;
   clientGroupRef?: ClientGroupRef;
-  messages: { messageId: MessageId; authoredAt: string; text: string; mode?: Mode }[];
+  messages: { messageId: MessageId; authoredAt: string; text: string; mode?: Mode; attachments?: PendingAttachment[] }[];
 }
 
 export interface Receipt {
@@ -82,10 +115,23 @@ export interface Message {
   role: "user" | "assistant";
   /** On a user message: the Mode it was sent in. */
   mode?: Mode;
+  /** On a user message: the files sent with it. */
+  attachments?: AttachmentInfo[];
+  /** On a user message: the user stopped the reply to it (PER-192). It stays unanswered. */
+  interrupted?: boolean;
   /** Present on an assistant message: the user messages it answers. */
   answers?: MessageId[];
   /** Present on an assistant message: the earlier Facts the reply was given. */
   recalled?: RecalledFact[];
+  /** Present on an assistant message: the Tasks and mails its calls touched or listed (ADR 0071). */
+  links?: Link[];
+}
+
+/** A Task or a mail to open from a reply. `title` is the Task's title or the mail's subject at the time of the reply. */
+export interface Link {
+  kind: "TASK" | "MAIL";
+  id: string;
+  title: string;
 }
 
 export interface RecalledFact {
@@ -103,6 +149,11 @@ export interface SessionView {
   /** The name the first Extraction gave the Session. */
   title?: string;
   messages: Message[];
+  /**
+   * Set for a Session opened with Discuss in chat (ADR 0058): the mail hangs on its opening Message. `mailId` is
+   * absent once the mail was removed from the Session.
+   */
+  mail?: { mailId?: string };
 }
 
 /** A Session as the Sessions panel lists it. */
@@ -112,6 +163,7 @@ export interface SessionSummary {
   closedAt?: string;
   title?: string;
   thread?: string;
+  lastActivityAt: string;
 }
 
 /** One page of the Audit Export. Other pages link to it as `[[title]]`. */
@@ -126,6 +178,25 @@ export interface ModelList {
   /** Absent while the model server serves none. */
   current?: string;
   available: string[];
+}
+
+/** A chat model of the catalog (ADR 0092). `size` is for the user, such as "16.9 GB". */
+export interface DownloadableModel {
+  name: string;
+  size: string;
+  /** Why it is in the catalog, and the machine it runs well on. */
+  note: string;
+  fits: string;
+  /** PARTIAL: the next download goes on from what is there. UNMANAGED: put there by hand or by an unfinished make. */
+  onDisk: "ABSENT" | "PARTIAL" | "UNMANAGED" | "READY";
+}
+
+export interface DownloadableModels {
+  models: DownloadableModel[];
+  /** The one that runs, or the last one when it stopped with a problem. `totalBytes` is 0 until the size is known. */
+  download?: { model: string; doneBytes: number; totalBytes: number; problem?: string };
+  /** The login at Hugging Face. WAITING: the user opens `url` and enters `code` there. */
+  login: { state: "LOGGED_OUT" | "WAITING" | "LOGGED_IN"; url?: string; code?: string; problem?: string };
 }
 
 /** The meters of one reply (docs/spec/streaming.md). */
@@ -151,17 +222,18 @@ export interface ReplyUpdate {
   stats: ReplyStats;
   /** Present on "approval_needed": the request to show in full. */
   approval?: ApprovalRequest;
-  /** Present on "failed": why, as the backend told it (ADR 0028). */
+  /** Present on "failed": why, as the backend told it (ADR 0052). */
   failure?: FailureReason;
   /** Present on "failed" for "OUT_OF_MEMORY": what did not fit. */
   shortfall?: MemoryShortfall;
 }
 
 /**
- * Why a reply failed, as the backend says it (ADR 0028). Unlike Unreachable, the backend was there and said why:
- * "OUT_OF_MEMORY" is the model server having no memory to load the model. "OTHER" tells nothing more.
+ * Why a reply failed, as the backend says it (ADR 0052). Unlike Unreachable, the backend was there and said why:
+ * "OUT_OF_MEMORY" is the model server having no memory to load the model. "CANCELLED" is the user stopping it.
+ * "OTHER" tells nothing more.
  */
-export type FailureReason = "OUT_OF_MEMORY" | "OTHER";
+export type FailureReason = "OUT_OF_MEMORY" | "CANCELLED" | "OTHER";
 
 /** A model the model server could not load. Sizes in GB, absent when the server did not say. */
 export interface MemoryShortfall {
@@ -189,11 +261,15 @@ export type ApprovalChoice = "ONCE" | "SESSION" | "ALWAYS" | "DENY";
 /** What the user is asked to approve (ADR 0020). `arguments` is the exact JSON the Connector would receive. */
 export interface ApprovalRequest {
   approvalId: ApprovalId;
+  /** The approvalId of the first request of its group: the task writes of one turn, shown as one card (ADR 0070). */
+  group: ApprovalId;
   sessionId: SessionId;
   connector: string;
   tool: string;
   kind: "LOOKUP" | "OUTWARD_ACT";
   arguments: string;
+  /** What the call changes, computed by the backend for display only, such as a Vault note's lines before (-) and after (+) (ADR 0064). */
+  diff?: string | null;
   /** Always includes "DENY". */
   offered: ApprovalChoice[];
   requestedAt: string;
@@ -213,22 +289,25 @@ export interface AnswerResult {
   alreadyRecorded: boolean;
 }
 
-/** An "always" Approval: keyed by Connector and tool, not by arguments. */
+/** An "always" Approval: keyed by Connector, tool and origin, not by arguments. One given to a button in the Mail tab never covers a call the model makes, and the other way round (ADR 0066). */
 export interface StandingApproval {
   standingId: ApprovalId;
   connector: string;
   tool: string;
+  origin: "MODEL" | "BUTTON";
   grantedAt: string;
 }
 
-/** One thing that left the machine: the exact arguments sent, and the Approval it went out under. */
+/** One thing that left the machine: the exact arguments sent, and the Approval it went out under. A Sync's send belongs to no Session and no reply. */
 export interface Disclosure {
   disclosureId: string;
-  sessionId: SessionId;
-  replyId: MessageId;
+  sessionId?: SessionId;
+  replyId?: MessageId;
   connector: string;
   tool: string;
   arguments: string;
+  /** Where a Vault act put a note: the written note, or its path in `.trash/` (ADR 0064). */
+  destination?: string | null;
   approvalId: ApprovalId;
   choice: ApprovalChoice;
   disclosedAt: string;
@@ -265,12 +344,49 @@ export interface RelationLink {
   name: string;
 }
 
-/** A person in the user's life (ADR 0033). `facts` counts the Facts about them that are not links. */
+/**
+ * A person in the user's life (ADR 0033). `facts` counts the Facts about them that are not links. `addresses` are the
+ * mail addresses the user gave them (ADR 0072); `mailQuery` is the Gmail search for their mail, absent without Gmail
+ * or without an address.
+ */
 export interface RelationSummary {
   relationId: string;
   name: string;
   facts: number;
   links: RelationLink[];
+  addresses: string[];
+  mailQuery?: string;
+}
+
+export type NotebookPageKind = "about" | "thread" | "lexicon" | "relation";
+
+/** One page of the Notebook view (ADR 0072). `mailQuery` is the Gmail search for a Thread page, absent without Gmail. */
+export interface NotebookPage {
+  title: string;
+  /** A Thread and a Relation can share a title. */
+  kind: NotebookPageKind;
+  markdown: string;
+  mailQuery?: string;
+}
+
+/** The Notebook view: `markdown` heads it, or says why it has no pages. */
+export interface NotebookReading {
+  markdown: string;
+  pages: NotebookPage[];
+}
+
+/** A Notebook page a mail is about (ADR 0072): the page of its sender, or a Thread page about its topic. */
+export interface RelatedPage {
+  title: string;
+  kind: NotebookPageKind;
+  reason: "SENDER" | "TOPIC";
+}
+
+/** The pages of an open mail, and its sender: the address and the person who holds it, when one does. */
+export interface RelatedPages {
+  pages: RelatedPage[];
+  /** `unconfirmed`: the From header has an address, but Gmail's DMARC check did not pass, so no person is matched. */
+  sender: { address?: string; relationId?: string; name?: string; unconfirmed: boolean };
 }
 
 /** A Project: a body of work the user ranks among the others. */
@@ -280,7 +396,7 @@ export interface Project {
   description: string;
   /** An archived Project and its Tasks are kept but hidden and unchangeable until it is brought back. */
   archived: boolean;
-  /** The Connector this Project is the local copy of, such as "todoist"; absent (or null on the wire) for none. */
+  /** The Connector this Project is the local copy of, such as the id of a task Extension; absent (or null on the wire) for none. */
   linked?: string | null;
 }
 
@@ -297,12 +413,37 @@ export interface Task {
   due?: string | null;
   /** The Connector this Linked Task comes from; absent (or null on the wire) for a Task that stays on this machine. */
   linked?: string | null;
+  /** The user completed, reopened or edited it here and the Sync has not sent that to the Connector yet; for a Task that is
+   * not linked, its create waits: it has no counterpart yet. */
+  pending?: boolean;
+  /** The user deleted it here and the Connector has not answered: true only in the answer to the delete. */
+  deleting?: boolean;
+  /** What a Sync tells about a delete the user made, until dismissed: it was not carried out, or the Connector's copy had
+   * changed. The item is here again. */
+  notice?: "delete-failed" | "changed-at-connector" | null;
   /** The Connector's rule as text, for a Linked Task that repeats. */
   repeats?: string | null;
+  /** The user's values a Sync replaced with the Connector's because both sides changed the field, until dismissed. */
+  replaced?: ReplacedFields | null;
+}
+
+/** The fields a Sync replaced; a field that was not replaced is absent (or null on the wire). `due` is the empty string
+ * for a due day the user had cleared. */
+export interface ReplacedFields {
+  title?: string | null;
+  description?: string | null;
+  due?: string | null;
 }
 
 /** One piece of a Task: the fields of a Task but no Project and no place in the global rank. Ordered among the Subtasks
  * of its Task. */
+/** The values an edit form was opened with. */
+export interface TaskBase {
+  title: string;
+  description: string;
+  due?: string;
+}
+
 export interface Subtask {
   subtaskId: string;
   taskId: string;
@@ -312,17 +453,66 @@ export interface Subtask {
   /** The day it is due as YYYY-MM-DD, no time; absent (or null on the wire) for none. */
   due?: string | null;
   linked?: string | null;
+  /** As for a Task: the change waits to be sent. */
+  pending?: boolean;
+  deleting?: boolean;
+  notice?: "delete-failed" | "changed-at-connector" | null;
   repeats?: string | null;
+  replaced?: ReplacedFields | null;
+  /** The ids of the Subtasks that are deleted with it: those below it at the Connector. */
+  below?: string[];
 }
 
-/** One event from the user's calendar (ADR 0023). `start` and `end` carry the offset of the configured place; `end`
- * is exclusive. */
+/** One Event of a Calendar (ADR 0023, ADR 0077). `start` and `end` carry the offset of the configured place; `end`
+ * is exclusive. `writable` is false in a read-only Calendar, and for an Event with attendees in a Linked Calendar. */
 export interface CalendarEvent {
+  id: string;
+  calendarId: string;
   title: string;
   start: string;
   end: string;
   allDay: boolean;
   location?: string;
+  notes?: string;
+  writable: boolean;
+  /** Read only: shown, never written. */
+  attendees?: string[];
+}
+
+/** A Calendar (ADR 0077). `extension` names the Extension of a Linked Calendar; absent for a Local Calendar. `colour`
+ * is #rrggbb. `assistantReads`: the model and a Round read it. */
+export interface CalendarInfo {
+  id: string;
+  name: string;
+  colour?: string;
+  assistantReads: boolean;
+  extension?: string;
+  writable: boolean;
+}
+
+/** A new Local Calendar, or a change to one. A Linked Calendar takes only `colour` and `assistantReads`. */
+export interface CalendarDraft {
+  name: string;
+  colour?: string;
+  assistantReads?: boolean;
+}
+
+/** An Event to create or the new values of one. `start` and `end` are wall times in the place's zone:
+ * YYYY-MM-DDTHH:MM, or YYYY-MM-DD for an all-day Event; `end` is exclusive. */
+export interface EventDraft {
+  calendarId: string;
+  title: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  location?: string;
+  notes?: string;
+}
+
+/** A calendar of the ICS Extension. Its secret address never comes back. */
+export interface IcsCalendar {
+  id: string;
+  name: string;
 }
 
 /** The coming events, soonest first. `events` is absent while no read of the calendar has worked yet. */
@@ -371,6 +561,135 @@ export interface MailMessage {
   body: string;
   /** The Connector cut the body. */
   truncated: boolean;
+  /** The mail has the INBOX label: Archive applies (ADR 0066). */
+  inInbox: boolean;
+  /** Out of the inbox and in none of Trash, Spam and Drafts: Move to inbox applies to it only. */
+  archived: boolean;
+  /** The mail has the SPAM label: Not spam applies (ADR 0078). */
+  inSpam: boolean;
+}
+
+/**
+ * An act proposed for a mail, as a hint. A proposal never changes Gmail. The model proposes one of the first four; a Mail
+ * Inbox Run adds WAITING_FOR when the user wrote the last message of the thread (ADR 0076). `title` and `due` (a day,
+ * YYYY-MM-DD) are those of the Task of a TASK or WAITING_FOR proposal. An INFORM proposal of a Mail Inbox Run carries
+ * the Vault note (`note`, relative to the Vault) and the `text` to add to it, from the stored summary (ADR 0081).
+ */
+export interface MailProposal {
+  act: "ARCHIVE" | "REPLY" | "TASK" | "KEEP" | "WAITING_FOR" | "UNSUBSCRIBE" | "INFORM";
+  reason: string;
+  title?: string;
+  due?: string;
+  /** The https link of UNSUBSCRIBE, from the mail's own header. The client opens it; the assistant never requests it (ADR 0082). */
+  link?: string;
+  /** The reply a Mail Inbox Run wrote, for REPLY only (ADR 0083). */
+  draft?: string;
+  note?: string;
+  text?: string;
+}
+
+/**
+ * The answer to a button act on a mail (ADR 0066). APPROVAL_NEEDED shows the exact request and the choices the backend
+ * offers; `alwaysWithheld` says why ALWAYS is missing: the check flagged the mail, or it was not checked, or the act
+ * (Report spam, Not spam) never offers it (ADR 0078).
+ */
+export interface MailActOutcome {
+  status: "DONE" | "APPROVAL_NEEDED" | "DENIED" | "STAYS";
+  connector: string;
+  tool: string;
+  arguments: string;
+  offered: ApprovalChoice[];
+  alwaysWithheld?: "FLAGGED" | "UNCHECKED" | "NEVER";
+}
+
+/**
+ * One mail of a Mail Inbox Run Report (ADR 0074). `found` is false when Gmail did not return the mail: `from` and
+ * `subject` are then empty. PROPOSED has `proposals`: WAITING_FOR, TASK, ARCHIVE, or KEEP when nothing else fits; spam
+ * or phishing has ARCHIVE with an empty reason. `applied` lists the Tasks Apply made and Undo all has not removed.
+ * INSTRUCTING: the mail tried to instruct the assistant, so it has no proposal. NO_VERDICT: the
+ * check failed, so it has none; `failure` says why when it is stored.
+ * NO_PROPOSAL: the check is clean and the Proposal could not be made.
+ */
+export interface MailRunRow {
+  mailId: string;
+  runId: number;
+  from: string;
+  subject: string;
+  date: string;
+  found: boolean;
+  state: "PROPOSED" | "INSTRUCTING" | "NO_VERDICT" | "NO_PROPOSAL";
+  proposals: MailProposal[];
+  applied: MailProposal["act"][];
+  /** The check flagged the mail as spam or phishing: the row offers Archive only. */
+  spam: boolean;
+  failure?: "MAILBOX" | "MODEL" | "NO_ROOM";
+  closed?: "ARCHIVED" | "KEPT" | "SKIPPED" | "APPLIED" | "SPAM" | "GONE";
+  /** The note Inform added its text to, while Inform is applied (ADR 0081). */
+  informNote?: string;
+}
+
+/** The Task of a Proposal the user ticked, with the title and due day after any change (ADR 0076). */
+export interface MailRunTask {
+  /** REPLY asks for the draft the run wrote (ADR 0083); its title and due day are not read. */
+  act: "TASK" | "WAITING_FOR" | "REPLY";
+  title: string;
+  due?: string;
+}
+
+/**
+ * The report of the latest Mail Inbox Run, with the open rows of earlier runs, oldest first. `endedAt` and `outcome` are
+ * absent while the run goes and for a run the backend lost; `summary` is absent when the run stopped before it.
+ * `olderNotRead`: the inbox holds more mails than the 200 the tab reads. `open` counts the rows not yet closed.
+ */
+export interface MailRunReport {
+  id: number;
+  startedAt: string;
+  endedAt?: string;
+  outcome?: "DONE" | "STOPPED" | "REFUSED" | "MAILBOX_ERROR" | "FAILED";
+  summary?: string;
+  olderNotRead: boolean;
+  open: number;
+  /** A run goes; read the report again until this is false. The first run has id 0 until it took a mail. */
+  running: boolean;
+  rows: MailRunRow[];
+}
+
+/**
+ * What the local model found about a mail (ADR 0038). The flags and the reason are hints about text an attacker may
+ * write: false and false is never shown as safe. `auth` is the sender check; `authDomain` the domain DMARC checked.
+ */
+export interface MailVerdict {
+  spamOrPhishing: boolean;
+  assistantInstructions: boolean;
+  auth: "pass" | "fail" | "missing";
+  authDomain?: string;
+  reason: string;
+}
+
+/** The user's saved draft reply, deleted after `keptUntil`. */
+export interface MailDraft {
+  body: string;
+  keptUntil: string;
+}
+
+/**
+ * The last failure of a summary or a verdict that is not stored. `tries` counts model and no-room failures; after 3
+ * the assistant no longer tries the mail on its own. A mailbox failure is not counted.
+ */
+export interface AssistFailure {
+  cause: "MAILBOX" | "MODEL" | "NO_ROOM";
+  tries: number;
+  failedAt: string;
+}
+
+/** What is stored for a mail; each part is absent when there is none. */
+export interface MailAssist {
+  summary?: string;
+  verdict?: MailVerdict;
+  draft?: MailDraft;
+  proposal?: MailProposal;
+  summaryFailure?: AssistFailure;
+  verdictFailure?: AssistFailure;
 }
 
 /** A Harness Setting's value, by its key in config.toml such as "context.recall.max_distance" (ADR 0036). */
@@ -413,6 +732,44 @@ export interface VaultView {
   available: boolean;
 }
 
+/** A Whisper model the laptop can install (ADR 0068). `bytes`: its size on disk. */
+export interface SpeechModel {
+  name: string;
+  label: string;
+  bytes: number;
+  note: string;
+  installed: boolean;
+}
+
+/** What the install is doing: installing whisper-server, downloading a model, or where the last one stopped. */
+export type SpeechInstall =
+  | { state: "idle" }
+  | { state: "program" }
+  | { state: "model"; model: string; doneBytes: number; totalBytes: number }
+  | { state: "failed"; problem: string };
+
+/**
+ * Whether the laptop is running the Whisper server: not configured, stopped, loading or running (the backend started
+ * it with `serverModel`), or elsewhere (another program runs it, such as `make whisper`, and the backend never stops it).
+ */
+export type SpeechServer = "unconfigured" | "stopped" | "loading" | "running" | "elsewhere";
+
+/**
+ * The Transcription of voice notes on the laptop (ADR 0068). `enabled`, `model` and `idleMinutes` are Harness Settings.
+ * `program` is the path of the whisper-server found; `installer` says how the install gets it, such as Homebrew.
+ */
+export interface TranscriptionView {
+  enabled: boolean;
+  model: string;
+  idleMinutes: number;
+  program?: string;
+  installer?: string;
+  models: SpeechModel[];
+  server: SpeechServer;
+  serverModel?: string;
+  install: SpeechInstall;
+}
+
 /** A project at the Connector. `chosen`: the Sync keeps its tasks as Linked Tasks. */
 export interface SyncProject {
   projectId: string;
@@ -421,14 +778,22 @@ export interface SyncProject {
 }
 
 /**
- * The task Extension and its Sync (ADR 0045). `tokenSet` false: the backend has no token for the Connector, so connect
- * is refused. `connected`: the user confirmed what the Extension reads and changes. `keepAll`: every project is kept.
+ * A task Extension and its Sync (ADR 0047). `id` is what a `linked` holds and what the calls name; `name` is what the user
+ * reads. `tokenSet`: a token is stored for the Extension (ADR 0051); its value never reaches the client. False: connect is
+ * refused. `connected`: the user confirmed what the Extension reads and changes. `keepAll`: every project is kept.
  * `problem`: why the last Sync read nothing, one sentence. `deletesWaiting`: Tasks that the next Sync deletes.
  */
 export interface SyncView {
-  connector: string;
+  id: string;
+  name: string;
+  /** The items belong to a team: a delete here is not carried out at the Connector. */
+  shared?: boolean;
   tokenSet: boolean;
+  /** The token needs an account beside it, which the user enters on the Features page. */
+  needsAccount?: boolean;
   connected: boolean;
+  /** The user's answer covers what the dialog says now. False for an answer to an earlier text: nothing is sent until they confirm again. */
+  changesApproved: boolean;
   syncedAt?: string;
   problem?: string;
   deletesWaiting: number;
@@ -482,6 +847,118 @@ export interface RoundStatus {
   brief?: RoundBrief;
 }
 
+/** Where the Features page lists a Feature (ADR 0069). */
+export type FeatureGroup = "CONNECTORS" | "VOICE" | "LOCAL";
+
+/** Install, then Set up, then the switch: how far the user got with a Feature. */
+export type FeatureStage = "NOT_INSTALLED" | "INSTALLING" | "NOT_SET_UP" | "READY";
+
+export type FeatureFieldKind =
+  | "SWITCH"
+  | "NUMBER"
+  | "CHOICE"
+  | "MULTI"
+  | "TEXT"
+  | "LONG_TEXT"
+  | "PATH"
+  | "SECRET"
+  | "PASSWORD"
+  | "FIXED"
+  | "PROSE"
+  | "LINK";
+
+export interface FeatureFieldOption {
+  value: string;
+  label: string;
+  meta?: string;
+  note?: string;
+}
+
+/** One setting of a Feature. A secret's value never comes back: only whether one is set, and from where. */
+export interface FeatureField {
+  key: string;
+  label: string;
+  kind: FeatureFieldKind;
+  value?: string;
+  values: string[];
+  options: FeatureFieldOption[];
+  min?: number;
+  max?: number;
+  unit?: string;
+  secretSource?: "STORED" | "ENVIRONMENT";
+  note?: string;
+  /** Why it cannot be changed now. */
+  locked?: string;
+  /** The heading of the part of the settings it is in, saved on its own. */
+  section?: string;
+  /** Shown only while the field under key, in the same section, holds one of values. */
+  shownWhen?: { key: string; values: string[] };
+}
+
+export interface FeatureAction {
+  id: string;
+  argument?: string;
+  label: string;
+  note?: string;
+  place: "SETTINGS" | "REMOVE";
+  /** The next step the Feature needs: also offered in its header. */
+  primary: boolean;
+  enabled: boolean;
+  /** Asked before the action runs. */
+  confirm?: string;
+  section?: string;
+}
+
+/** A Feature as the Features page shows it (ADR 0069). */
+export interface FeatureView {
+  id: string;
+  name: string;
+  summary: string;
+  group: FeatureGroup;
+  /** Markdown. */
+  overview: string;
+  icon?: string;
+  screenshots: { name: string; caption: string }[];
+  surfaces: string[];
+  requires: string[];
+  /** The names of the Features it requires that are off: while any is, it does nothing. */
+  waitingFor: string[];
+  reach: { kind: string; text: string }[];
+  /** Something it does leaves the Custody Boundary: switching it on asks the user to confirm its reach. */
+  crosses: boolean;
+  appliesAtRestart: boolean;
+  stage: FeatureStage;
+  on: boolean;
+  confirmed: boolean;
+  waitsForRestart: boolean;
+  /** Its state changes on its own: read it again soon. */
+  busy: boolean;
+  status?: string;
+  statusAt?: string;
+  problem?: string;
+  fields: FeatureField[];
+  actions: FeatureAction[];
+}
+
+/** One value to save: `value` for every kind but MULTI, `values` for MULTI. */
+export interface FeatureFieldInput {
+  key: string;
+  value?: string;
+  values?: string[];
+}
+
+/** What the user must decide before a save goes on; the answer is saved again as the value under `key`. */
+export interface FeatureQuestion {
+  key: string;
+  text: string;
+  options: FeatureFieldOption[];
+}
+
+/** Where the client reads a Feature's icon or a screenshot. */
+export function featureMediaUrl(id: string, name: string): string {
+  return `/features/${encodeURIComponent(id)}/media/${encodeURIComponent(name)}`;
+}
+
 /** What came of "Run now": the Round, or why none ran (turn, memory, no-source, running). */
 export type RoundRunResult = { ran: true; round: RoundSummary } | { ran: false; skipped: string };
 
@@ -491,6 +968,12 @@ export type RoundRunResult = { ran: true; round: RoundSummary } | { ran: false; 
  * indistinguishable from here, and the surface must not claim otherwise.
  */
 export class Unreachable extends Error {}
+
+/**
+ * The backend itself answered a request with a 500 and a body: it is there, but failed. Still Unreachable for every
+ * caller that does not tell the two apart; a proxy that cannot reach the backend answers 500 with no body, or 502.
+ */
+export class ServerFailed extends Unreachable {}
 
 /**
  * The backend answered, but rejected the request (400/404 with a Problem
@@ -506,16 +989,28 @@ export class BackendRejected extends Error {
   }
 }
 
+/** A save of a Feature's settings needs the user's answer first (ADR 0069). Nothing was saved. */
+export class FeatureQuestionAsked extends BackendRejected {
+  constructor(readonly question: FeatureQuestion) {
+    super("question", question.text);
+  }
+}
+
 export interface Transport {
   postMessages(batch: Batch): Promise<Receipt>;
+  /**
+   * Uploads a file before the Message that names it (ADR 0059). Sending it again is harmless. Rejects with
+   * BackendRejected "attachment-too-large" or "unsupported-media-type".
+   */
+  uploadAttachment(attachment: PendingAttachment): Promise<AttachmentInfo>;
   /** The user opens a Session (ADR 0011). An Onboarding Session starts with the assistant's opening Message. */
   openSession(onboarding: boolean): Promise<SessionView>;
   /** Every Session the user said something in, open and closed, newest first. */
   listSessions(): Promise<SessionSummary[]>;
   getSession(id: SessionId): Promise<SessionView>;
   closeSession(id: SessionId): Promise<SessionView>;
-  /** The Notebook: the pages the model wrote, as one markdown page. */
-  getNotebook(): Promise<string>;
+  /** The Notebook: the pages the model wrote. */
+  getNotebook(): Promise<NotebookReading>;
   /** Every page of the Audit Export. The first is the index. */
   getAudit(): Promise<[AuditPage, ...AuditPage[]]>;
   /** Requests waiting for an answer, oldest first, in every Session. */
@@ -547,6 +1042,9 @@ export interface Transport {
   eraseRelation(relationId: string, factIds: string[]): Promise<string[]>;
   /** Rewrites a misheard name in place; the Facts stay. Rejects with name-taken for the name of another Relation. */
   renameRelation(relationId: string, name: string): Promise<void>;
+  /** Gives the person a mail address (ADR 0072). Rejects with invalid-address, or address-taken naming the holder. */
+  addRelationAddress(relationId: string, address: string): Promise<RelationSummary>;
+  removeRelationAddress(relationId: string, address: string): Promise<RelationSummary>;
   /** Every Project, first priority first. */
   listProjects(): Promise<Project[]>;
   /** Rejects with invalid-fields for a blank title. */
@@ -570,8 +1068,8 @@ export interface Transport {
   /** Puts the Task in the Project, or in none, keeping its place in the global rank. Resolves to the Task. */
   assignTask(taskId: string, projectId: string | undefined): Promise<Task>;
   /** Replaces the title, description and due day: `due` undefined clears it. Rejects with invalid-fields for a blank
-   * title. */
-  editTask(taskId: string, title: string, description: string, due?: string): Promise<Task>;
+   * title. `base`: the values the edit form was opened with; a field sent unchanged from it keeps the value stored now. */
+  editTask(taskId: string, title: string, description: string, due?: string, base?: TaskBase): Promise<Task>;
   deleteTask(taskId: string): Promise<void>;
   /** Marks the Task done or not done, keeping its place in the global rank. Resolves to the Task. */
   setTaskDone(taskId: string, done: boolean): Promise<Task>;
@@ -579,12 +1077,16 @@ export interface Transport {
   listSubtasks(): Promise<Subtask[]>;
   /** A new Subtask, last among the Subtasks of the Task. Rejects with invalid-fields for a blank title. */
   createSubtask(taskId: string, title: string, description: string, due?: string): Promise<Subtask>;
-  editSubtask(subtaskId: string, title: string, description: string, due?: string): Promise<Subtask>;
+  /** As `editTask`. */
+  editSubtask(subtaskId: string, title: string, description: string, due?: string, base?: TaskBase): Promise<Subtask>;
+  /** Clears the mark that a Sync replaced a change here with the Connector's value. Resolves to the Task or Subtask. */
+  dismissReplacedTask(taskId: string): Promise<Task>;
+  dismissReplacedSubtask(subtaskId: string): Promise<Subtask>;
   setSubtaskDone(subtaskId: string, done: boolean): Promise<Subtask>;
   /** Moves the Subtask to `position` among the Subtasks of its Task. Resolves to those Subtasks in the new order. */
   moveSubtask(subtaskId: string, position: number): Promise<Subtask[]>;
   deleteSubtask(subtaskId: string): Promise<void>;
-  /** The assistant's name (ADR 0035). */
+  /** The assistant's name (ADR 0055). */
   getAssistantName(): Promise<string>;
   /** Resolves to the name as stored; rejects with invalid-fields for a blank, over-long or multi-line name. */
   renameAssistant(name: string): Promise<string>;
@@ -596,19 +1098,109 @@ export interface Transport {
   listModels(): Promise<ModelList>;
   /** Replies use the model from the next one on, until the backend restarts (ADR 0024). */
   switchModel(name: string): Promise<ModelList>;
+  listDownloadableModels(): Promise<DownloadableModels>;
+  /** Rejects with BackendRejected "download-running" or "model-on-disk". */
+  downloadModel(name: string): Promise<DownloadableModels>;
+  /** Resolves once the login waits for the user, or says why it cannot. */
+  startHubLogin(): Promise<DownloadableModels>;
   getModelHealth(): Promise<ModelHealth>;
   /**
-   * Asks for a failed reply again (ADR 0028). Resolves to the Messages it answers; rejects with BackendRejected
+   * Asks for a failed reply again (ADR 0052). Resolves to the Messages it answers; rejects with BackendRejected
    * "nothing-to-retry" when none is left to answer.
    */
   retryReply(sessionId: SessionId, answers: MessageId[]): Promise<MessageId[]>;
+  /** Stops the reply being written in the Session, and the batches queued behind it. Nothing running is fine. */
+  cancelReply(sessionId: SessionId): Promise<void>;
   /** The coming days, or the days `from` up to, not including, `to` (YYYY-MM-DD in the place's zone). */
   getCalendar(from?: string, to?: string): Promise<CalendarListing>;
+  /** The Calendars: the Local ones first, then each Extension's (ADR 0077). */
+  listCalendars(): Promise<CalendarInfo[]>;
+  /** A new Local Calendar. Rejects with "invalid-fields". */
+  createCalendar(draft: CalendarDraft): Promise<CalendarInfo>;
+  /** Rejects with "invalid-fields", or "linked-calendar" for a new name of a Linked Calendar. */
+  editCalendar(id: string, draft: CalendarDraft): Promise<CalendarInfo>;
+  /** Deletes a Local Calendar with its Events. Rejects with "linked-calendar" or "last-calendar". */
+  deleteCalendar(id: string): Promise<void>;
+  /** Rejects with "invalid-fields" or "read-only-calendar"; the same for editEvent and deleteEvent. */
+  createEvent(draft: EventDraft): Promise<CalendarEvent>;
+  /** Changes the Event, and moves it to another writable Calendar when `calendarId` differs. */
+  editEvent(id: string, draft: EventDraft): Promise<CalendarEvent>;
+  deleteEvent(id: string): Promise<void>;
+  listIcsCalendars(): Promise<IcsCalendar[]>;
+  /** Rejects with "invalid-fields" for a blank name or an address that is not https. */
+  addIcsCalendar(name: string, address: string): Promise<IcsCalendar>;
+  removeIcsCalendar(id: string): Promise<void>;
   /** The Mail tab (ADR 0034): the user's mailbox, read for the user. Empty `query` lists the inbox. */
   listMail(query: string, after?: string): Promise<MailListing>;
+  /** The mails with a saved draft, newest draft first, each with the draft as its snippet (ADR 0038). */
+  listMailDrafts(after?: string): Promise<MailListing>;
   listMailLabels(): Promise<MailLabelListing>;
   /** Resolves to undefined for a mail that is not there. */
   getMail(id: string): Promise<MailMessage | undefined>;
+  /** The Notebook pages the mail is about, at most five (ADR 0072). No chat-model call; nothing is stored. */
+  relatedPages(id: string): Promise<RelatedPages>;
+  /** The stored summary, verdict and draft (ADR 0038). No model call. */
+  getMailAssist(id: string): Promise<MailAssist>;
+  /**
+   * The stored summary, or one the model writes now. Rejects with BackendRejected "model-unavailable",
+   * "mail-unavailable" or "mail-too-long"; the same for checkMail and reviseMailDraft.
+   */
+  summarizeMail(id: string): Promise<string>;
+  checkMail(id: string): Promise<MailVerdict>;
+  /** A reply the model writes now: a new one, or `current` rewritten as `instruction` asks. Nothing is stored. */
+  reviseMailDraft(id: string, current?: string, instruction?: string): Promise<string>;
+  /** Saves the draft over the stored one. Rejects with BackendRejected "drafts-full" when the drafts are at their cap. */
+  saveMailDraft(id: string, body: string): Promise<MailDraft>;
+  deleteMailDraft(id: string): Promise<void>;
+  /** A new Session with the mail, and the saved draft, attached to its opening Message (ADR 0058). */
+  discussMail(id: string): Promise<SessionView>;
+  /** The stored proposal, or one the model makes now outside any Session. Rejects as summarizeMail does. */
+  proposeMailAct(id: string): Promise<MailProposal>;
+  /**
+   * Removes or adds the INBOX label, a button act (ADR 0066). Without `choice` the backend says DONE under an always
+   * the user gave this button, or what it offers. Rejects with BackendRejected "approval-choice-not-offered",
+   * "mail-unavailable" (nothing was sent), "mail-act-refused" (sent and refused; nothing was changed) or
+   * "mail-act-failed" (the change may have been made).
+   */
+  archiveMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
+  unarchiveMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
+  /**
+   * Moves the mail to Spam, or a mail in Spam back to the inbox, a button act that offers ONCE and DENY only (ADR 0078).
+   * Rejects as archiveMail does.
+   */
+  reportSpamMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
+  unreportSpamMail(id: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
+  /**
+   * Starts a Mail Inbox Run in the background and resolves to the report as it is, with `running` set (ADR 0074);
+   * read it with getMailRun until `running` is false. Rejects with BackendRejected
+   * "mail-run-running", "mail-run-off", "mail-run-turn", "mail-run-memory" (nothing started), "mail-unavailable", or
+   * "mail-run-not-found" when no run left a report.
+   */
+  runMailInbox(): Promise<MailRunReport>;
+  /** The report of the latest run; undefined before the first. */
+  getMailRun(): Promise<MailRunReport | undefined>;
+  /** Marks the row of the mail as kept or skipped, sends nothing to Gmail, and resolves to the report. */
+  closeMailRunRow(id: string, closed: "KEPT" | "SKIPPED"): Promise<MailRunReport>;
+  /**
+   * Makes a local Task for each of `tasks` (no Approval; Archive is sent apart, with its own) and resolves to the report.
+   * Rejects with BackendRejected "invalid-fields" (nothing was made), "mail-run-not-found", "mail-run-apply-refused" or
+   * "mail-run-apply-failed".
+   */
+  applyMailRunRow(id: string, tasks: MailRunTask[]): Promise<MailRunReport>;
+  /** Removes the Tasks Apply made for the mail and resolves to the report. Rejects with "mail-run-undo-failed", "mail-run-undo-archived" when a Task is in an archived Project, or "mail-run-undo-linked" when a Task is also at a Connector and was left. */
+  undoMailRunRow(id: string): Promise<MailRunReport>;
+  /**
+   * Adds `text` to the Vault note `note`, or makes the note (ADR 0081): a button act of the Vault, asked Once. Like
+   * archiveMail, the first call has no `choice` and resolves to APPROVAL_NEEDED with the exact request. Rejects with
+   * BackendRejected "invalid-fields", "mail-run-not-found", "mail-inform-refused" (the row, the mail or the note does not
+   * allow it), "mail-unavailable" (no Vault), "approval-choice-not-offered", "mail-act-refused" (the Vault refused: the
+   * note changed since it was read) or "mail-act-failed".
+   */
+  informMailRunRow(id: string, note: string, text: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
+  /** Takes the text Inform wrote out of the note again, under its own Approval. Rejects as informMailRunRow does. */
+  undoInformMailRunRow(id: string, choice?: ApprovalChoice): Promise<MailActOutcome>;
+  /** Removes the attached mail from the Session; replies that quoted it stay. */
+  removeSessionMail(id: SessionId): Promise<SessionView>;
   getHarness(): Promise<HarnessView>;
   /** All or none. Rejects with BackendRejected "invalid-setting", whose message starts with the key and ": ". */
   saveHarness(values: HarnessValues): Promise<HarnessView>;
@@ -622,16 +1214,44 @@ export interface Transport {
   chooseVault(path: string, writableFolder?: string): Promise<VaultView>;
   /** Forgets the Vault chosen in the client: the configured one applies again. */
   forgetVault(): Promise<VaultView>;
-  getSync(): Promise<SyncView>;
+  getTranscription(): Promise<TranscriptionView>;
+  /**
+   * The words spoken in `wav`, recorded in a conversation, for the composer (ADR 0061). Nothing is stored. Rejects with
+   * BackendRejected "transcription-off", "transcription-unavailable" or "transcription-unreadable".
+   */
+  transcribe(wav: Blob): Promise<string>;
+  /** Starts the install of whisper-server and the chosen model. Rejects with "install-running" or "transcription-unconfigured". */
+  installTranscription(): Promise<TranscriptionView>;
+  /** Deletes a downloaded model. Rejects with "unknown-model". */
+  removeSpeechModel(name: string): Promise<TranscriptionView>;
+  /** Every task Extension the backend has, also one with no token. */
+  listSyncs(): Promise<SyncView[]>;
   /** The user's answer to what the Extension reads and changes. Requests a Sync. Rejects with "no-token". */
-  connectSync(): Promise<SyncView>;
+  connectSync(extension: string): Promise<SyncView>;
   /** Removes that answer. No Sync runs after it. */
-  disconnectSync(): Promise<SyncView>;
+  disconnectSync(extension: string): Promise<SyncView>;
   /** Saves the settings and requests a Sync. Rejects with "invalid-fields" or "not-connected". */
-  saveSync(settings: SyncSettings): Promise<SyncView>;
-  runSync(): Promise<SyncView>;
+  saveSync(extension: string, settings: SyncSettings): Promise<SyncView>;
+  runSync(extension: string): Promise<SyncView>;
+  /** Stores the token for the Extension, in place of one stored before. Rejects with "invalid-fields" for a blank one, "connected" while connected. */
+  setSyncToken(extension: string, token: string): Promise<SyncView>;
+  /** Removes the Extension's token. Rejects with "connected" while connected. */
+  removeSyncToken(extension: string): Promise<SyncView>;
   /** Where Rounds stand, with the newest Latest developments (ADR 0040). */
   getRounds(): Promise<RoundStatus>;
   /** Runs a Round now, also while Rounds are off. It gives way to a turn. */
   runRound(): Promise<RoundRunResult>;
+  /** Every Feature of the build (ADR 0069). */
+  listFeatures(): Promise<FeatureView[]>;
+  /**
+   * Switches a Feature on or off. Rejects with "not-ready", "requires", "confirm-needed" (it crosses the Custody
+   * Boundary and `confirmed` is false), or a code of the Feature's own.
+   */
+  switchFeature(id: string, on: boolean, confirmed: boolean): Promise<FeatureView>;
+  /** All or none. Rejects with "invalid-fields", whose message starts with the key, or FeatureQuestionAsked. */
+  saveFeatureSettings(id: string, values: FeatureFieldInput[]): Promise<FeatureView>;
+  /** Stores a secret of the Feature. It is never sent back. */
+  setFeatureSecret(id: string, key: string, value: string): Promise<FeatureView>;
+  removeFeatureSecret(id: string, key: string): Promise<FeatureView>;
+  runFeatureAction(id: string, action: string, argument?: string): Promise<FeatureView>;
 }

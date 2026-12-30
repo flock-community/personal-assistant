@@ -8,7 +8,7 @@ use super::codec::{
     Id, decode_embedding, decode_instant, encode_embedding, encode_instant, fact_id, message_id, relation_id,
     thread_id,
 };
-use super::fts::to_fts_match_query;
+use super::fts::{dutch_stems, english_stems, to_fts_match_query};
 
 const COLUMNS: &str = "facts.id, facts.statement, facts.subject_type, facts.subject_id, facts.provenance, facts.valid_from, facts.valid_to, facts.thread_id, facts.message_id, facts.embedding, facts.part, facts.linked_to";
 
@@ -37,7 +37,10 @@ impl FactStore for SqliteStore {
                     fact.linked_to.map(|id| Id(id.0)),
                 ],
             )?;
-            c.execute("INSERT INTO facts_fts (id, statement) VALUES (?1, ?2)", params![Id(fact.id.0), fact.statement])?;
+            c.execute(
+                "INSERT INTO facts_fts (id, statement, stems_nl, stems_en) VALUES (?1, ?2, ?3, ?4)",
+                params![Id(fact.id.0), fact.statement, dutch_stems(&fact.statement), english_stems(&fact.statement)],
+            )?;
             Ok(())
         })
     }
@@ -173,7 +176,10 @@ impl FactStore for SqliteStore {
                 params![statement, embedding.map(encode_embedding), Id(id.0)],
             )?;
             if updated > 0 {
-                c.execute("UPDATE facts_fts SET statement = ?1 WHERE id = ?2", params![statement, Id(id.0)])?;
+                c.execute(
+                    "UPDATE facts_fts SET statement = ?1, stems_nl = ?2, stems_en = ?3 WHERE id = ?4",
+                    params![statement, dutch_stems(statement), english_stems(statement), Id(id.0)],
+                )?;
             }
             Ok(())
         })

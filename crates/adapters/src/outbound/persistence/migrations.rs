@@ -5,7 +5,7 @@ use super::failed;
 
 /// The versioned migrations, applied in order and never edited once merged (ADR 0016). They are the Flyway
 /// migrations the Kotlin backend applied, so a database it wrote opens here (see `adopt_flyway_history`).
-const MIGRATIONS: [(i64, &str, &str); 23] = [
+const MIGRATIONS: [(i64, &str, &str); 47] = [
     (1, "initial schema", include_str!("../../../migrations/V1__initial_schema.sql")),
     (2, "thread summaries", include_str!("../../../migrations/V2__thread_summaries.sql")),
     (
@@ -30,9 +30,41 @@ const MIGRATIONS: [(i64, &str, &str); 23] = [
     (18, "task due", include_str!("../../../migrations/V18__task_due.sql")),
     (19, "message mode", include_str!("../../../migrations/V19__message_mode.sql")),
     (20, "modes", include_str!("../../../migrations/V20__modes.sql")),
-    (21, "subtasks", include_str!("../../../migrations/V21__subtasks.sql")),
-    (22, "project archived", include_str!("../../../migrations/V22__project_archived.sql")),
-    (23, "linked tasks", include_str!("../../../migrations/V23__linked_tasks.sql")),
+    (21, "attachments", include_str!("../../../migrations/V21__attachments.sql")),
+    (22, "subtasks", include_str!("../../../migrations/V22__subtasks.sql")),
+    (23, "project archived", include_str!("../../../migrations/V23__project_archived.sql")),
+    (24, "linked tasks", include_str!("../../../migrations/V24__linked_tasks.sql")),
+    (25, "pending changes", include_str!("../../../migrations/V25__pending_changes.sql")),
+    (
+        26,
+        "disclosure without session",
+        include_str!("../../../migrations/V26__disclosure_without_session.sql"),
+    ),
+    (27, "changes of every kind", include_str!("../../../migrations/V27__changes_of_every_kind.sql")),
+    (
+        28,
+        "what a sync tells about a delete",
+        include_str!("../../../migrations/V28__what_a_sync_tells_about_a_delete.sql"),
+    ),
+    (29, "extension storage", include_str!("../../../migrations/V29__extension_storage.sql")),
+    (30, "stemmed keyword index", include_str!("../../../migrations/V30__stemmed_keyword_index.sql")),
+    (31, "vault changes", include_str!("../../../migrations/V31__vault_changes.sql")),
+    (32, "mail assist run log", include_str!("../../../migrations/V32__mail_assist_run_log.sql")),
+    (33, "button acts", include_str!("../../../migrations/V33__button_acts.sql")),
+    (34, "interrupted messages", include_str!("../../../migrations/V34__interrupted_messages.sql")),
+    (35, "approval groups", include_str!("../../../migrations/V35__approval_groups.sql")),
+    (36, "exchange links", include_str!("../../../migrations/V36__exchange_links.sql")),
+    (37, "mail assist failures", include_str!("../../../migrations/V37__mail_assist_failures.sql")),
+    (38, "relation addresses", include_str!("../../../migrations/V38__relation_addresses.sql")),
+    (39, "mail inbox runs", include_str!("../../../migrations/V39__mail_inbox_runs.sql")),
+    (40, "mail inbox run acts", include_str!("../../../migrations/V40__mail_inbox_run_acts.sql")),
+    (41, "calendars", include_str!("../../../migrations/V41__calendars.sql")),
+    (42, "mail run spam", include_str!("../../../migrations/V42__mail_run_spam.sql")),
+    (43, "scheduled tasks", include_str!("../../../migrations/V43__scheduled_tasks.sql")),
+    (44, "scheduled task names", include_str!("../../../migrations/V44__scheduled_task_names.sql")),
+    (45, "mail inbox run drafts", include_str!("../../../migrations/V45__mail_inbox_run_drafts.sql")),
+    (46, "mail inbox run informs", include_str!("../../../migrations/V46__mail_inbox_run_informs.sql")),
+    (47, "built in modes off", include_str!("../../../migrations/V47__built_in_modes_off.sql")),
 ];
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
@@ -83,4 +115,34 @@ fn adopt_flyway_history(connection: &Connection) -> Result<(), StoreError> {
             .map_err(failed("adopt the Flyway history"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MIGRATIONS;
+
+    /// The list numbers 1, 2, 3, … with no gap or repeat, and each entry is the file `V{n}__{description}.sql`.
+    #[test]
+    fn migrations_are_numbered_in_order_and_match_their_files() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+        let mut files: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort_by_key(|name| name[1..name.find("__").unwrap()].parse::<i64>().unwrap());
+        assert_eq!(
+            files.len(),
+            MIGRATIONS.len(),
+            "every file in {dir} is listed in MIGRATIONS, and only those"
+        );
+        for (index, ((version, description, sql), file)) in MIGRATIONS.iter().zip(&files).enumerate() {
+            assert_eq!(*version, index as i64 + 1, "migration versions count up by one from 1");
+            assert_eq!(*file, format!("V{version}__{}.sql", description.replace(' ', "_")));
+            assert_eq!(
+                *sql,
+                std::fs::read_to_string(format!("{dir}/{file}")).unwrap(),
+                "{file} is the one included"
+            );
+        }
+    }
 }

@@ -1,14 +1,23 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use chrono::DateTime;
 use futures_util::StreamExt;
 use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
-use pa_application::port::outbound::{ReplyStreams, TranscriptionError};
+use pa_application::port::outbound::{
+    MailAssistStore as _, ReplyStreams, SyncStore as _, TranscriptionError,
+};
 use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
-use pa_application::testing::{Fakes, ScriptedTranscriber};
-use pa_domain::model::{MessageId, SessionId};
+use pa_application::testing::{Answer, FakeSpeechServer, Fakes, ScriptedTranscriber};
+use pa_contract::Wire;
+use pa_contract::endpoint::open_reply_stream::{self, OpenReplyStream};
+use pa_contract::wirespec::RawResponse;
+use pa_domain::mail::{MailAssistEntry, MailAssistKind};
+use pa_domain::model::{ApprovalId, MessageId, SessionId};
 use pa_domain::round::BriefReply;
+use pa_domain::tasks::{CONSENT_VERSION, Consent, ExtensionSettings, Kept, RemoteTask};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use topcoat::router::{Body, Router};
@@ -25,13 +34,27 @@ fn api() -> Api {
 }
 
 fn api_on(fakes: Fakes) -> Api {
+    api_with(fakes, Settings::default())
+}
+
+fn api_with(fakes: Fakes, settings: Settings) -> Api {
     let streams = Arc::new(ReplyStreamHub::default());
     let ports = Ports { streams: streams.clone(), ..fakes.ports() };
     let fakes = fakes.clone();
-    let services = Services::new(ports, Settings::default(), Arc::new(|text: &str| text.len() / 4)).unwrap();
-    let router =
-        http::routes(Router::builder()).app_context(Inbound::over(&services, streams.clone())).build();
+    let services = Services::new(ports, settings, Arc::new(|text: &str| text.len() / 4)).unwrap();
+    let router = http::routes(Router::builder()).with(Inbound::over(&services, streams.clone())).build();
     Api { fakes, router, services, streams }
+}
+
+/// With `PA_WIRE_CAPTURE` set to a file, every exchange is appended to it as a JSON line: the samples of
+/// `tests/fixtures/wire` come from `PA_WIRE_CAPTURE=... cargo test -p pa-adapters --test http_api`.
+fn capture(method: &str, path: &str, request: Option<&Value>, status: u16, response: &Value) {
+    use std::io::Write;
+    let Ok(file) = std::env::var("PA_WIRE_CAPTURE") else { return };
+    let line =
+        json!({ "method": method, "path": path, "request": request, "status": status, "response": response });
+    let mut out = std::fs::OpenOptions::new().create(true).append(true).open(file).unwrap();
+    out.write_all(format!("{line}\n").as_bytes()).unwrap();
 }
 
 impl Api {
@@ -40,19 +63,27 @@ impl Api {
             .method(method)
             .uri(path)
             .header("content-type", "application/json")
-            .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
+            .body(body.as_ref().map_or(Body::empty(), |b| Body::from(b.to_string())))
             .unwrap();
         let response = self.router.handle(request).await;
         let status = response.status().as_u16();
         let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        let answer = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        capture(method, path, body.as_ref(), status, &answer);
+        (status, answer)
+    }
+
+    /// The view of the first task Extension in the list `GET /sync` answers.
+    async fn sync_view(&self) -> (u16, Value) {
+        let (status, list) = self.call("GET", "/sync", None).await;
+        (status, list[0].clone())
     }
 
     async fn send(&self, session_id: Option<&str>, text: &str) -> (u16, Value) {
         let body = json!({
             "sessionId": session_id,
             "clientGroupRef": null,
-            "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00+02:00", "text": text }],
+            "messages": [{ "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00+02:00", "text": text }],
         });
         self.call("POST", "/messages", Some(body)).await
     }
@@ -76,6 +107,7 @@ async fn a_batch_without_session_opens_one_and_the_session_shows_the_reply() {
     assert_eq!(messages[1]["text"], "ok");
     assert_eq!(messages[1]["answers"][0], messages[0]["messageId"]);
     assert_eq!(messages[1]["recalled"], json!([]));
+    assert_eq!(messages[1]["links"], json!([]));
     assert_eq!(receipt["accepted"][0], messages[0]["messageId"]);
 }
 
@@ -94,7 +126,8 @@ async fn an_unknown_session_is_a_bad_request_and_not_found() {
 #[tokio::test]
 async fn a_message_id_that_is_not_a_lowercase_uuid_or_a_time_without_offset_is_a_bad_request() {
     let api = api();
-    let message = |id: &str, at: &str| json!({ "messages": [{ "role": "USER", "messageId": id, "authoredAt": at, "text": "x" }] });
+    let message =
+        |id: &str, at: &str| json!({ "messages": [{ "messageId": id, "authoredAt": at, "text": "x" }] });
 
     let (status, problem) = api
         .call(
@@ -109,6 +142,25 @@ async fn a_message_id_that_is_not_a_lowercase_uuid_or_a_time_without_offset_is_a
         .call("POST", "/messages", Some(message(&MessageId::mint().to_string(), "2026-09-24T10:00:00")))
         .await;
     assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-authored-at")));
+}
+
+#[tokio::test]
+async fn a_retry_names_the_answer_that_is_not_a_lowercase_uuid() {
+    let api = api();
+    let answers =
+        json!({ "answers": [MessageId::mint().to_string(), "ABCDEF00-0000-4000-8000-000000000000"] });
+
+    let (status, problem) = api.call("POST", "/sessions/s-1/retry", Some(answers)).await;
+
+    assert_eq!(
+        (status, problem["code"].as_str(), problem["description"].as_str()),
+        (400, Some("invalid-fields"), Some("answers[1]"))
+    );
+}
+
+#[tokio::test]
+async fn cancelling_a_reply_answers_no_content_also_with_nothing_running() {
+    assert_eq!(api().call("POST", "/sessions/s-1/cancel", None).await.0, 204);
 }
 
 #[tokio::test]
@@ -143,6 +195,28 @@ async fn a_body_posted_as_text_plain_is_read_as_json_like_the_react_client_sends
 }
 
 #[tokio::test]
+async fn a_body_that_is_not_the_json_a_route_reads_or_is_too_large_answers_a_problem() {
+    let api = api();
+
+    let (status, problem) = api.call("POST", "/sessions", Some(json!({ "onboarding": "yes" }))).await;
+    assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "onboarding" })));
+
+    let (status, problem) = api.call("POST", "/sessions", Some(json!([]))).await;
+    assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")), "{problem}");
+
+    let request = topcoat::router::request::Request::builder()
+        .method("POST")
+        .uri("/transcriptions")
+        .body(Body::from(vec![0_u8; 64 * 1024 * 1024 + 1]))
+        .unwrap();
+    let response = api.router.handle(request).await;
+    let status = response.status().as_u16();
+    let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let problem: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    assert_eq!((status, problem["code"].as_str()), (413, Some("too-large")), "{bytes:?}");
+}
+
+#[tokio::test]
 async fn the_session_list_the_notebook_and_the_audit_export_answer_with_their_wire_types() {
     let api = api();
     let (_, receipt) = api.send(None, "hi").await;
@@ -152,10 +226,15 @@ async fn the_session_list_the_notebook_and_the_audit_export_answer_with_their_wi
     let (_, list) = api.call("GET", "/sessions", None).await;
     assert_eq!(
         list,
-        json!([{ "sessionId": id, "openedAt": "2026-09-24T08:00:00Z", "closedAt": null, "thread": null, "title": null }])
+        json!([{
+            "sessionId": id,
+            "openedAt": "2026-09-24T08:00:00Z",
+            "lastActivityAt": "2026-09-24T10:00:03Z"
+        }])
     );
     let (_, notebook) = api.call("GET", "/notebook", None).await;
     assert!(notebook["markdown"].as_str().unwrap().starts_with("# Notebook"));
+    assert_eq!(notebook["pages"], json!([]), "the Notebook is off");
     let (_, audit) = api.call("GET", "/audit", None).await;
     assert_eq!(audit["pages"][0]["path"], "Index.md");
 }
@@ -172,12 +251,14 @@ async fn serve(api: &Api) -> std::net::SocketAddr {
 async fn a_client_that_connects_mid_reply_gets_the_reply_so_far_then_the_rest_over_the_websocket() {
     let api = api();
     let address = serve(&api).await;
-    let session = SessionId("s1".into());
+    let (_, opened) = api.call("POST", "/sessions", Some(json!({ "onboarding": false }))).await;
+    let id = opened["sessionId"].as_str().unwrap();
+    let session = SessionId(id.into());
     let answers = [MessageId::mint()];
     api.streams.delta(&session, &answers, "Hel", Default::default());
 
     let (mut socket, _) =
-        tokio_tungstenite::connect_async(format!("ws://{address}/sessions/s1/stream")).await.unwrap();
+        tokio_tungstenite::connect_async(format!("ws://{address}/sessions/{id}/stream")).await.unwrap();
     api.streams.delta(&session, &answers, "lo", Default::default());
 
     let next = |message: tokio_tungstenite::tungstenite::Message| -> Value {
@@ -188,6 +269,29 @@ async fn a_client_that_connects_mid_reply_gets_the_reply_so_far_then_the_rest_ov
     let delta = next(socket.next().await.unwrap().unwrap());
     assert_eq!((delta["kind"].as_str(), delta["text"].as_str()), (Some("DELTA"), Some("lo")));
     socket.close(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_stream_of_a_session_that_does_not_exist_is_refused_as_the_contract_says() {
+    let api = api();
+    let address = serve(&api).await;
+
+    let refused = tokio_tungstenite::connect_async(format!("ws://{address}/sessions/nope/stream")).await;
+
+    let Err(tokio_tungstenite::tungstenite::Error::Http(response)) = refused else {
+        panic!("the handshake was accepted")
+    };
+    let raw = RawResponse {
+        status_code: response.status().as_u16().into(),
+        headers: HashMap::new(),
+        body: response.body().clone(),
+    };
+    let Ok(open_reply_stream::Response::Response404(not_found)) =
+        OpenReplyStream::from_raw_response(&Wire, raw)
+    else {
+        panic!("not the contract's 404")
+    };
+    assert_eq!(not_found.body.code, "session-not-found");
 }
 
 #[tokio::test]
@@ -210,7 +314,7 @@ fn trusting(patterns: &[&str]) -> Api {
     let trusted = TrustedOrigins::new(patterns.iter().copied()).unwrap();
     api.router = trusted
         .guard(http::routes(Router::builder()))
-        .app_context(Inbound::over(&api.services, api.streams.clone()))
+        .with(Inbound::over(&api.services, api.streams.clone()))
         .build();
     api
 }
@@ -288,8 +392,10 @@ async fn the_own_origin_a_safe_method_and_a_client_without_browser_headers_pass_
 async fn a_page_of_a_trusted_pattern_opens_the_stream_and_another_is_refused() {
     let api = trusting(&["https://*.ts.net"]);
     let address = serve(&api).await;
+    let (_, opened) = api.call("POST", "/sessions", Some(json!({ "onboarding": false }))).await;
+    let id = opened["sessionId"].as_str().unwrap();
     let handshake = |origin: &str| {
-        let mut request = format!("ws://{address}/sessions/s1/stream").into_client_request().unwrap();
+        let mut request = format!("ws://{address}/sessions/{id}/stream").into_client_request().unwrap();
         request.headers_mut().insert("origin", origin.parse().unwrap());
         tokio_tungstenite::connect_async(request)
     };
@@ -314,7 +420,7 @@ fn a_trusted_origin_that_is_not_an_origin_or_pattern_stops_the_start() {
 #[tokio::test]
 async fn a_message_sent_in_braindump_reads_back_with_its_mode_and_the_framing_holds_the_braindump_stance() {
     let api = api();
-    let body = json!({ "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "groceries, call mum", "mode": "BRAINDUMP" }] });
+    let body = json!({ "messages": [{ "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "groceries, call mum", "mode": "BRAINDUMP" }] });
     let (_, receipt) = api.call("POST", "/messages", Some(body)).await;
     let id = receipt["sessionId"].as_str().unwrap().to_string();
     api.services.replies.idle(&SessionId(id.clone())).await;
@@ -331,7 +437,7 @@ async fn a_message_sent_in_braindump_reads_back_with_its_mode_and_the_framing_ho
 async fn a_message_without_a_mode_or_in_an_unknown_one_is_stored_in_the_default_never_refused() {
     let api = api();
     for mode in [None, Some("SHOUTING")] {
-        let mut message = json!({ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hello" });
+        let mut message = json!({ "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hello" });
         if let Some(mode) = mode {
             message["mode"] = json!(mode);
         }
@@ -356,6 +462,8 @@ mod modes {
         assert_eq!(catalog["voiceNoteDefault"], "BRAINDUMP");
         assert_eq!(catalog["modes"][3]["id"], "PLAN");
         assert_eq!(catalog["modes"][3]["builtIn"]["command"], "plan");
+        let limit = catalog["promptLimit"].as_u64().unwrap();
+        assert!((1..2000).contains(&limit), "promptLimit {limit} is the room under the framing cap");
 
         let mut change = catalog.clone();
         change["modes"].as_array_mut().unwrap().push(json!({
@@ -368,8 +476,9 @@ mod modes {
         assert_eq!(saved["modes"][6]["name"], "Coach");
         assert_eq!(saved["modes"][6]["builtIn"], Value::Null);
         assert_eq!(saved["sessionDefault"], "c0ffee");
+        assert_eq!(saved["promptLimit"], limit);
 
-        let plain = json!({ "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hi" }] });
+        let plain = json!({ "messages": [{ "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hi" }] });
         let (_, receipt) = api.call("POST", "/messages", Some(plain)).await;
         let id = receipt["sessionId"].as_str().unwrap().to_string();
         api.services.replies.idle(&SessionId(id.clone())).await;
@@ -391,6 +500,24 @@ mod modes {
         assert_eq!(problem["code"], "invalid-fields");
         assert_eq!(problem["description"], "modes[2].command");
         assert_eq!(api.call("GET", "/modes", None).await.1, catalog);
+    }
+
+    #[tokio::test]
+    async fn a_mode_saved_without_a_description_or_retired_reads_them_as_empty_and_false() {
+        let api = api();
+        let (_, catalog) = api.call("GET", "/modes", None).await;
+        let mut change = catalog.clone();
+        change["modes"].as_array_mut().unwrap().push(json!({
+            "id": "c0ffee", "name": "Coach", "symbol": "!", "command": "coach", "prompt": "You coach."
+        }));
+
+        let (status, saved) = api.call("PUT", "/modes", Some(change)).await;
+
+        assert_eq!(status, 200, "{saved}");
+        assert_eq!(
+            (&saved["modes"][6]["description"], &saved["modes"][6]["retired"]),
+            (&json!(""), &json!(false))
+        );
     }
 }
 
@@ -596,6 +723,65 @@ mod relations {
         let (_, listed) = api.call("GET", "/relations", None).await;
         assert_eq!((listed[0]["name"].as_str(), listed[0]["facts"].as_u64()), (Some("Albert"), Some(1)));
     }
+
+    #[tokio::test]
+    async fn an_address_is_added_in_lower_case_refused_for_another_relation_or_a_bad_shape_and_removed() {
+        let api = api();
+        let listed = linked(&api).await;
+        let (al, alice) =
+            (listed[0]["relationId"].as_str().unwrap(), listed[1]["relationId"].as_str().unwrap());
+        assert_eq!(
+            (listed[0]["addresses"].clone(), listed[0]["mailQuery"].clone()),
+            (json!([]), Value::Null)
+        );
+
+        let (status, added) =
+            api.call("PUT", &format!("/relations/{al}/addresses/Al%40Example.com"), None).await;
+        assert_eq!(status, 200, "{added}");
+        assert_eq!(
+            (added["name"].as_str(), added["addresses"].clone()),
+            (Some("Al"), json!(["al@example.com"]))
+        );
+        assert_eq!(added["mailQuery"], Value::Null, "Gmail is not connected");
+
+        let (status, problem) =
+            api.call("PUT", &format!("/relations/{alice}/addresses/al%40example.com"), None).await;
+        assert_eq!((status, problem["code"].as_str()), (409, Some("address-taken")));
+        assert!(problem["description"].as_str().unwrap().starts_with("Al has this address"));
+        let (status, problem) =
+            api.call("PUT", &format!("/relations/{alice}/addresses/a%20OR%20from%3Ax%40y.nl"), None).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-address")));
+
+        let (status, removed) =
+            api.call("DELETE", &format!("/relations/{al}/addresses/al%40example.com"), None).await;
+        assert_eq!((status, removed["addresses"].clone()), (200, json!([])));
+        let (status, problem) =
+            api.call("DELETE", &format!("/relations/{al}/addresses/al%40example.com"), None).await;
+        assert_eq!((status, problem["code"].as_str()), (404, Some("address-not-held")));
+        let unknown = MessageId::mint().to_string();
+        let (_, problem) =
+            api.call("DELETE", &format!("/relations/{unknown}/addresses/x%40y.nl"), None).await;
+        assert_eq!(problem["code"], "relation-not-found");
+        let unknown = MessageId::mint().to_string();
+        let (status, _) = api.call("PUT", &format!("/relations/{unknown}/addresses/x%40y.nl"), None).await;
+        assert_eq!(status, 404);
+    }
+
+    #[tokio::test]
+    async fn with_gmail_a_relation_with_an_address_gives_the_search_for_its_mail() {
+        let api = api_on(Fakes::new().with_gmail());
+        let listed = linked(&api).await;
+        let al = listed[0]["relationId"].as_str().unwrap();
+
+        api.call("PUT", &format!("/relations/{al}/addresses/al%40example.com"), None).await;
+
+        let (_, listed) = api.call("GET", "/relations", None).await;
+        let query = "from:al@example.com OR to:al@example.com";
+        assert_eq!(
+            (listed[0]["mailQuery"].as_str(), listed[1]["mailQuery"].as_str()),
+            (Some(query), Some(query))
+        );
+    }
 }
 
 mod tasks {
@@ -646,9 +832,8 @@ mod tasks {
                 "title": "Report",
                 "description": "",
                 "done": false,
-                "due": null,
-                "linked": null,
-                "repeats": null,
+                "pending": false,
+                "deleting": false,
             })
         );
         let (_, listed) = api.call("GET", "/projects", None).await;
@@ -728,10 +913,7 @@ mod tasks {
             .await;
         assert_eq!(
             (status, edited),
-            (
-                200,
-                json!({ "projectId": work, "title": "Job", "description": "pays", "archived": false, "linked": null })
-            )
+            (200, json!({ "projectId": work, "title": "Job", "description": "pays", "archived": false }))
         );
         let (status, edited) = api
             .call(
@@ -760,13 +942,11 @@ mod tasks {
             listed,
             json!([{
                 "taskId": report,
-                "projectId": null,
                 "title": "Q3 report",
                 "description": "",
                 "done": false,
-                "due": null,
-                "linked": null,
-                "repeats": null,
+                "pending": false,
+                "deleting": false,
             }])
         );
     }
@@ -823,6 +1003,57 @@ mod tasks {
             "subtaskId",
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn a_draft_or_change_without_a_description_reads_it_as_empty() {
+        let api = api();
+        let (status, created) =
+            api.call("POST", "/projects", Some(json!({ "title": "Home", "description": "old" }))).await;
+        assert_eq!(status, 200, "{created}");
+        let home = created["projectId"].as_str().unwrap();
+        let (status, edited) =
+            api.call("PUT", &format!("/projects/{home}"), Some(json!({ "title": "Home" }))).await;
+        assert_eq!((status, &edited["description"]), (200, &json!("")));
+        let (status, created) = api.call("POST", "/projects", Some(json!({ "title": "Work" }))).await;
+        assert_eq!((status, &created["description"]), (200, &json!("")));
+
+        let report = task(&api, "Report", Some(home)).await;
+        let (status, edited) =
+            api.call("PUT", &format!("/tasks/{report}"), Some(json!({ "title": "Report" }))).await;
+        assert_eq!((status, &edited["description"]), (200, &json!("")));
+        let (status, created) =
+            api.call("POST", &format!("/tasks/{report}/subtasks"), Some(json!({ "title": "Draft" }))).await;
+        assert_eq!((status, &created["description"]), (200, &json!("")), "{created}");
+        let draft = created["subtaskId"].as_str().unwrap();
+        let (status, edited) =
+            api.call("PUT", &format!("/subtasks/{draft}"), Some(json!({ "title": "Draft" }))).await;
+        assert_eq!((status, &edited["description"]), (200, &json!("")));
+    }
+
+    #[tokio::test]
+    async fn a_negative_position_is_refused_naming_the_field_before_the_id_is_looked_up() {
+        let api = api();
+        let home = project(&api, "Home").await;
+        let report = task(&api, "Report", Some(&home)).await;
+        let draft = subtask(&api, &report, "Draft").await;
+        let unknown = MessageId::mint();
+
+        for path in [
+            format!("/projects/{home}/position"),
+            format!("/tasks/{report}/position"),
+            format!("/subtasks/{draft}/position"),
+            format!("/projects/{unknown}/position"),
+            format!("/tasks/{unknown}/position"),
+            format!("/subtasks/{unknown}/position"),
+        ] {
+            let (status, problem) = api.call("PUT", &path, Some(json!({ "position": -1 }))).await;
+            assert_eq!(
+                (status, problem),
+                (400, json!({ "code": "invalid-fields", "description": "position" })),
+                "{path}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -946,7 +1177,7 @@ mod tasks {
             .await;
         assert_eq!(
             edited,
-            json!({ "subtaskId": call, "taskId": rent, "title": "Phone", "description": "now", "done": false, "due": "2026-12-01", "linked": null, "repeats": null })
+            json!({ "subtaskId": call, "taskId": rent, "title": "Phone", "description": "now", "done": false, "due": "2026-12-01", "pending": false, "deleting": false, "below": [] })
         );
         assert_eq!(status, 200);
         let (status, done) =
@@ -1032,8 +1263,17 @@ mod tasks {
     /// can". Returns the ids of the Project, the Task and the Subtask.
     fn linked(api: &Api) -> (String, String, String) {
         use pa_application::port::outbound::{SyncStore, TaskStore};
-        use pa_domain::tasks::{RemoteProject, RemoteTask};
+        use pa_domain::tasks::{
+            CONSENT_VERSION, Consent, ExtensionSettings, Kept, RemoteProject, RemoteTask,
+        };
         let store = &api.fakes.store;
+        let settings = ExtensionSettings {
+            connected_at: Some("2026-11-19T08:00:00Z".parse().unwrap()),
+            consent: Some(Consent { id: pa_domain::model::ApprovalId::mint(), version: CONSENT_VERSION }),
+            kept: Kept::All,
+            interval_minutes: 5,
+        };
+        store.save_extension_settings("acme", &settings).unwrap();
         let remote = |id: &str, parent: Option<&str>, title: &str| RemoteTask {
             id: id.into(),
             project_id: "p1".into(),
@@ -1046,32 +1286,23 @@ mod tasks {
         };
         let project = store
             .put_linked_project(
-                "todoist",
+                "acme",
+                "Acme",
                 &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
             )
             .unwrap();
-        let task =
-            store.put_linked_task("todoist", project, &remote("t1", None, "Water the plants")).unwrap();
-        store.put_linked_subtask("todoist", task, &remote("s1", Some("t1"), "Fill the can")).unwrap();
+        let task = store.put_linked_task("acme", project, &remote("t1", None, "Water the plants")).unwrap();
+        store.put_linked_subtask("acme", task, &remote("s1", Some("t1"), "Fill the can")).unwrap();
         let subtask = store.all_subtasks().unwrap()[0].id;
         (project.to_string(), task.to_string(), subtask.to_string())
     }
 
-    #[tokio::test]
-    async fn changing_anything_linked_is_a_conflict() {
-        let api = api();
-        let (project, task, subtask) = linked(&api);
-        let mine = self::task(&api, "Mine", None).await;
+    /// Every write on a linked Task, Subtask and Project except moving, ticking, editing, adding a Subtask to a Task and
+    /// deleting a Task or Subtask answers 409 with its code.
+    async fn assert_linked_writes_refused(api: &Api, project: &str, task: &str, _subtask: &str) {
         let body = json!({ "title": "New", "description": "" });
         let refused = [
-            ("PUT", format!("/tasks/{task}"), Some(body.clone()), "linked-task"),
-            ("PUT", format!("/tasks/{task}/done"), Some(json!({ "done": true })), "linked-task"),
-            ("DELETE", format!("/tasks/{task}"), None, "linked-task"),
             ("PUT", format!("/tasks/{task}/project"), Some(json!({ "projectId": null })), "linked-task"),
-            ("POST", format!("/tasks/{task}/subtasks"), Some(body.clone()), "linked-task"),
-            ("PUT", format!("/subtasks/{subtask}"), Some(body.clone()), "linked-subtask"),
-            ("PUT", format!("/subtasks/{subtask}/done"), Some(json!({ "done": true })), "linked-subtask"),
-            ("DELETE", format!("/subtasks/{subtask}"), None, "linked-subtask"),
             ("PUT", format!("/projects/{project}"), Some(body), "linked-project"),
             (
                 "PUT",
@@ -1085,7 +1316,17 @@ mod tasks {
         for (method, path, body, code) in refused {
             let (status, problem) = api.call(method, &path, body).await;
             assert_eq!((status, problem["code"].as_str()), (409, Some(code)), "{method} {path}");
+            // The refusal names the Extension the item belongs to.
+            assert_eq!(problem["description"], json!("acme"), "{method} {path}");
         }
+    }
+
+    #[tokio::test]
+    async fn changing_anything_linked_is_a_conflict() {
+        let api = api();
+        let (project, task, subtask) = linked(&api);
+        let mine = self::task(&api, "Mine", None).await;
+        assert_linked_writes_refused(&api, &project, &task, &subtask).await;
 
         let (status, _) =
             api.call("PUT", &format!("/tasks/{task}/position"), Some(json!({ "position": 1 }))).await;
@@ -1101,6 +1342,296 @@ mod tasks {
     }
 
     #[tokio::test]
+    async fn editing_a_linked_task_or_subtask_answers_200_pending_and_the_due_day_of_one_that_repeats_is_a_conflict()
+     {
+        let api = api();
+        let (_, task, subtask) = linked(&api);
+
+        let (status, edited) = api
+            .call(
+                "PUT",
+                &format!("/tasks/{task}"),
+                Some(json!({ "title": "Water the ferns", "description": "daily" })),
+            )
+            .await;
+        assert_eq!(
+            (status, edited["title"].clone(), edited["pending"].clone(), edited["replaced"].clone()),
+            (200, json!("Water the ferns"), json!(true), json!(null))
+        );
+        let (status, edited) = api
+            .call("PUT", &format!("/subtasks/{subtask}"), Some(json!({ "title": "Fill", "description": "" })))
+            .await;
+        assert_eq!((status, edited["pending"].clone()), (200, json!(true)));
+        for path in [format!("/tasks/{task}"), format!("/subtasks/{subtask}")] {
+            let (status, problem) = api
+                .call("PUT", &path, Some(json!({ "title": "x", "description": "", "due": "2026-12-01" })))
+                .await;
+            assert_eq!((status, problem["code"].clone()), (409, json!("repeating-task")), "{path}");
+            assert_eq!(problem["description"], json!("acme"), "{path}");
+        }
+        let (_, tasks) = api.call("GET", "/tasks", None).await;
+        assert_eq!(tasks[0]["title"], json!("Water the ferns"), "the refused edit changed nothing");
+    }
+
+    #[tokio::test]
+    async fn a_task_created_in_a_linked_project_and_a_subtask_of_a_linked_task_answer_pending_and_ask_for_a_sync_now()
+     {
+        let api = api_on(Fakes::new().with_task_extension());
+        let (project, task, _) = linked(&api);
+        let running = || async { api.sync_view().await.1["running"].clone() };
+        assert_eq!(running().await, json!(false));
+
+        let (status, created) = api
+            .call("POST", "/tasks", Some(json!({ "title": "Eggs", "description": "", "projectId": project })))
+            .await;
+        assert_eq!(
+            (status, created["pending"].clone(), created["linked"].clone(), running().await),
+            (200, json!(true), json!(null), json!(true))
+        );
+        let (status, soy) = api
+            .call(
+                "POST",
+                &format!("/tasks/{task}/subtasks"),
+                Some(json!({ "title": "Soy", "description": "" })),
+            )
+            .await;
+        assert_eq!((status, soy["pending"].clone(), soy["linked"].clone()), (200, json!(true), json!(null)));
+        let (_, listed) = api.call("GET", "/tasks", None).await;
+        assert!(
+            listed.as_array().unwrap().iter().any(|t| t["title"] == "Eggs" && t["pending"] == json!(true))
+        );
+        // A task in no linked project stores nothing.
+        let (_, mine) = api
+            .call("POST", "/tasks", Some(json!({ "title": "Mine", "description": "", "projectId": null })))
+            .await;
+        assert_eq!(mine["pending"], json!(false));
+    }
+
+    #[tokio::test]
+    async fn deleting_a_linked_task_answers_200_deleting_hides_it_and_its_subtasks_and_asks_for_a_sync_now() {
+        let api = api_on(Fakes::new().with_task_extension());
+        let (_, task, subtask) = linked(&api);
+
+        let (status, deleted) = api.call("DELETE", &format!("/tasks/{task}"), None).await;
+
+        assert_eq!(
+            (status, deleted["deleting"].clone(), deleted["pending"].clone()),
+            (200, json!(true), json!(true))
+        );
+        let (_, tasks) = api.call("GET", "/tasks", None).await;
+        let (_, subtasks) = api.call("GET", "/subtasks", None).await;
+        assert_eq!((tasks, subtasks), (json!([]), json!([])));
+        assert_eq!(api.sync_view().await.1["running"], json!(true));
+        let (status, again) = api.call("DELETE", &format!("/tasks/{task}"), None).await;
+        assert_eq!((status, again["code"].clone()), (404, json!("task-not-found")));
+        let _ = subtask;
+    }
+
+    #[tokio::test]
+    async fn a_task_that_is_being_deleted_is_left_out_of_the_archived_tasks_too() {
+        use pa_application::port::outbound::TaskStore;
+        let api = api_on(Fakes::new().with_task_extension());
+        let (_, task, _) = linked(&api);
+        let (status, _) = api.call("DELETE", &format!("/tasks/{task}"), None).await;
+        assert_eq!(status, 200);
+        let project = api.fakes.store.projects().unwrap()[0].id;
+        api.fakes.store.set_project_archived(project, true).unwrap();
+
+        let (status, archived) = api.call("GET", "/archived-tasks", None).await;
+
+        assert_eq!((status, archived), (200, json!([])));
+    }
+
+    #[tokio::test]
+    async fn deleting_a_linked_subtask_answers_200_and_a_linked_task_with_a_subtask_only_here_is_a_conflict()
+    {
+        let api = api();
+        let (_, task, subtask) = linked(&api);
+        let (status, deleted) = api.call("DELETE", &format!("/subtasks/{subtask}"), None).await;
+        assert_eq!((status, deleted["deleting"].clone()), (200, json!(true)));
+
+        // Added while the connection is off: no create waits for it.
+        api.call("POST", "/sync/acme/disconnect", None).await;
+        let (status, _) = api
+            .call(
+                "POST",
+                &format!("/tasks/{task}/subtasks"),
+                Some(json!({ "title": "Mine", "description": "" })),
+            )
+            .await;
+        assert_eq!(status, 200);
+        let settings = pa_domain::tasks::ExtensionSettings {
+            connected_at: Some("2026-11-19T08:00:00Z".parse().unwrap()),
+            consent: Some(pa_domain::tasks::Consent {
+                id: pa_domain::model::ApprovalId::mint(),
+                version: pa_domain::tasks::CONSENT_VERSION,
+            }),
+            kept: pa_domain::tasks::Kept::All,
+            interval_minutes: 5,
+        };
+        pa_application::port::outbound::SyncStore::save_extension_settings(
+            &*api.fakes.store,
+            "acme",
+            &settings,
+        )
+        .unwrap();
+
+        let (status, problem) = api.call("DELETE", &format!("/tasks/{task}"), None).await;
+
+        assert_eq!((status, problem["code"].clone()), (409, json!("local-subtasks")));
+        assert_eq!(problem["description"], json!("acme"));
+    }
+
+    #[tokio::test]
+    async fn an_edit_that_stores_a_change_asks_for_a_sync_now() {
+        let api = api_on(Fakes::new().with_task_extension());
+        let (_, _, subtask) = linked(&api);
+        let running = || async { api.sync_view().await.1["running"].clone() };
+        assert_eq!(running().await, json!(false));
+
+        let (status, edited) = api
+            .call("PUT", &format!("/subtasks/{subtask}"), Some(json!({ "title": "Fill", "description": "" })))
+            .await;
+
+        assert_eq!((status, edited["pending"].clone(), running().await), (200, json!(true), json!(true)));
+    }
+
+    #[tokio::test]
+    async fn an_edit_sent_with_its_base_keeps_the_stored_value_of_every_field_that_is_unchanged_from_it() {
+        use pa_application::port::outbound::{SyncStore, TaskStore};
+        use pa_domain::tasks::RemoteTask;
+        let api = api();
+        let (_, task, subtask) = linked(&api);
+        let store = &api.fakes.store;
+        // A Sync put a description in while the form was open.
+        let project = store.projects().unwrap()[0].id;
+        let changed = RemoteTask {
+            id: "t1".into(),
+            project_id: "p1".into(),
+            parent: None,
+            title: "Water the plants".into(),
+            description: "from Acme".into(),
+            done: false,
+            due: None,
+            repeats: Some("every day".into()),
+        };
+        store.put_linked_task("acme", project, &changed).unwrap();
+        let base = json!({ "title": "Water the plants", "description": "", "due": null });
+
+        let (status, edited) = api
+            .call(
+                "PUT",
+                &format!("/tasks/{task}"),
+                Some(json!({ "title": "Water the ferns", "description": "", "due": null, "base": base })),
+            )
+            .await;
+
+        assert_eq!(
+            (status, edited["title"].clone(), edited["description"].clone()),
+            (200, json!("Water the ferns"), json!("from Acme"))
+        );
+        let (status, edited) = api
+            .call(
+                "PUT",
+                &format!("/subtasks/{subtask}"),
+                Some(json!({ "title": "Fill", "description": "", "base": { "title": "Fill the can", "description": "" } })),
+            )
+            .await;
+        assert_eq!((status, edited["title"].clone()), (200, json!("Fill")));
+        let (status, problem) = api
+            .call(
+                "PUT",
+                &format!("/tasks/{task}"),
+                Some(json!({ "title": "x", "description": "", "base": { "title": "a", "description": "", "due": "soon" } })),
+            )
+            .await;
+        assert_eq!((status, problem["code"].clone()), (400, json!("invalid-fields")));
+    }
+
+    #[tokio::test]
+    async fn dismissing_the_replaced_mark_answers_the_item_and_an_unknown_or_not_linked_one_is_404() {
+        use pa_application::port::outbound::SyncStore;
+        use pa_domain::tasks::{Fields, Replaced};
+        let api = api();
+        let (_, task, subtask) = linked(&api);
+        let agreed = Fields { title: "Water the plants".into(), description: String::new(), due: None };
+        let replaced = Replaced { title: Some("Mine".into()), ..Replaced::default() };
+        api.fakes.store.save_agreed("acme", "t1", &agreed, &replaced).unwrap();
+        let (_, tasks) = api.call("GET", "/tasks", None).await;
+        assert_eq!(tasks[0]["replaced"], json!({ "title": "Mine" }));
+
+        let (status, dismissed) = api.call("DELETE", &format!("/tasks/{task}/replaced"), None).await;
+        assert_eq!((status, dismissed["replaced"].clone()), (200, json!(null)));
+        let (status, dismissed) = api.call("DELETE", &format!("/subtasks/{subtask}/replaced"), None).await;
+        assert_eq!((status, dismissed["replaced"].clone()), (200, json!(null)));
+        let mine = self::task(&api, "Mine", None).await;
+        let (status, problem) = api.call("DELETE", &format!("/tasks/{mine}/replaced"), None).await;
+        assert_eq!((status, problem["code"].clone()), (404, json!("task-not-found")));
+    }
+
+    #[tokio::test]
+    async fn ticking_a_linked_task_or_subtask_answers_200_and_the_listing_marks_it_pending_while_other_changes_stay_refused()
+     {
+        let api = api();
+        let (project, task, subtask) = linked(&api);
+
+        let (status, ticked) =
+            api.call("PUT", &format!("/subtasks/{subtask}/done"), Some(json!({ "done": true }))).await;
+        assert_eq!(
+            (status, ticked["done"].clone(), ticked["pending"].clone()),
+            (200, json!(true), json!(true))
+        );
+        let (status, ticked) =
+            api.call("PUT", &format!("/tasks/{task}/done"), Some(json!({ "done": true }))).await;
+        assert_eq!(
+            (status, ticked["done"].clone(), ticked["pending"].clone()),
+            (200, json!(true), json!(true))
+        );
+        let (_, tasks) = api.call("GET", "/tasks", None).await;
+        let (_, subtasks) = api.call("GET", "/subtasks", None).await;
+        assert_eq!((tasks[0]["pending"].clone(), subtasks[0]["pending"].clone()), (json!(true), json!(true)));
+
+        // Unticking replaces the waiting change; it is still waiting.
+        let (status, reopened) =
+            api.call("PUT", &format!("/tasks/{task}/done"), Some(json!({ "done": false }))).await;
+        assert_eq!(
+            (status, reopened["done"].clone(), reopened["pending"].clone()),
+            (200, json!(false), json!(true))
+        );
+        assert_linked_writes_refused(&api, &project, &task, &subtask).await;
+    }
+
+    #[tokio::test]
+    async fn a_disclosure_that_belongs_to_no_session_lists_with_null_session_and_reply_and_can_be_erased() {
+        use pa_application::port::outbound::DisclosureStore;
+        use pa_domain::connector::{ApprovalChoice, Disclosure};
+        use pa_domain::model::{ApprovalId, DisclosureId};
+        let api = api();
+        let sent = Disclosure {
+            id: DisclosureId::mint(),
+            session_id: None,
+            reply_id: None,
+            connector: "acme".into(),
+            tool: "complete".into(),
+            arguments: r#"{"id":"t1","key":"k1"}"#.into(),
+            destination: None,
+            approval_id: ApprovalId::mint(),
+            choice: ApprovalChoice::Always,
+            disclosed_at: "2026-11-19T08:00:00Z".parse().unwrap(),
+        };
+        DisclosureStore::save(&*api.fakes.store, &sent).unwrap();
+
+        let (_, listed) = api.call("GET", "/disclosures", None).await;
+        assert_eq!(
+            (listed[0]["sessionId"].clone(), listed[0]["replyId"].clone(), listed[0]["tool"].clone()),
+            (json!(null), json!(null), json!("complete"))
+        );
+        let (status, _) = api.call("DELETE", &format!("/disclosures/{}", sent.id), None).await;
+        assert_eq!(status, 200);
+        assert_eq!(api.call("GET", "/disclosures", None).await.1, json!([]));
+    }
+
+    #[tokio::test]
     async fn a_task_reads_with_the_connector_it_is_linked_to_and_its_rule_text() {
         let api = api();
         linked(&api);
@@ -1111,12 +1642,12 @@ mod tasks {
 
         assert_eq!(
             (tasks[0]["linked"].clone(), tasks[0]["repeats"].clone()),
-            (json!("todoist"), json!("every day"))
+            (json!("acme"), json!("every day"))
         );
         assert_eq!((tasks[1]["linked"].clone(), tasks[1]["repeats"].clone()), (json!(null), json!(null)));
         assert_eq!(
             (subtasks[0]["linked"].clone(), subtasks[0]["repeats"].clone()),
-            (json!("todoist"), json!("every day"))
+            (json!("acme"), json!("every day"))
         );
     }
 }
@@ -1174,36 +1705,45 @@ mod models {
     }
 }
 
+/// ADR 0092.
 #[tokio::test]
-async fn the_calendar_lists_its_events_in_the_place_zone_and_says_when_it_is_not_configured() {
-    use pa_application::testing::FakeCalendar;
-
-    let (status, off) = api().call("GET", "/calendar", None).await;
-    assert_eq!((status, off), (200, json!({ "configured": false, "events": null })));
-
-    let calendar = FakeCalendar { events: vec![("Viewing".into(), Some("Kerkstraat 3".into()))] };
-    let (status, on) = api_on(Fakes::new().with_calendar(calendar)).call("GET", "/calendar", None).await;
+async fn a_model_of_the_catalog_is_downloaded_once_and_its_progress_is_in_the_list() {
+    let api = api();
+    let models = json!([
+        { "name": "small", "size": "4 GB", "note": "The default.", "fits": "Mac with 16 GB", "onDisk": "ABSENT" },
+        { "name": "large", "size": "4 GB", "note": "The default.", "fits": "Mac with 16 GB", "onDisk": "READY" },
+    ]);
     assert_eq!(
-        (status, on),
-        (
-            200,
-            json!({ "configured": true, "events": [
-                { "title": "Viewing", "start": "2026-09-24T14:00:01+03:00", "end": "2026-09-24T15:00:01+03:00", "allDay": false, "location": "Kerkstraat 3" },
-            ] })
-        )
+        api.call("GET", "/models/downloads", None).await,
+        (200, json!({ "models": models, "login": { "state": "LOGGED_OUT" } }))
     );
+
+    let (status, list) = api.call("POST", "/models/downloads/login", None).await;
+    let waiting = json!({ "state": "WAITING", "url": "https://hf.co/oauth/device", "code": "ABCD-1234" });
+    assert_eq!((status, list["login"].clone()), (202, waiting));
+
+    let start = |name: &str| Some(json!({ "name": name }));
+    let (status, list) = api.call("POST", "/models/downloads", start("small")).await;
+    let running = json!({ "model": "small", "doneBytes": 1_000_000_000u64, "totalBytes": 4_000_000_000u64 });
+    assert_eq!((status, list["download"].clone()), (202, running));
+
+    for (name, status, code) in [
+        ("small", 409, "download-running"),
+        ("large", 409, "model-on-disk"),
+        ("../x", 400, "model-not-in-catalog"),
+    ] {
+        let (answered, problem) = api.call("POST", "/models/downloads", start(name)).await;
+        assert_eq!((answered, problem["code"].as_str()), (status, Some(code)));
+    }
 }
 
+/// The listing reads the Calendars of the store (ADR 0077), which `crates/app/tests/calendars.rs` covers with the
+/// composed backend. Here, with none wired, the calendar is configured and empty, and a wrong span is refused.
 #[tokio::test]
-async fn the_calendar_lists_the_days_from_up_to_to_in_the_place_zone_and_refuses_a_wrong_span() {
-    use pa_application::testing::FakeCalendar;
-
-    let calendar = FakeCalendar { events: vec![("Viewing".into(), None)] };
-    let api = api_on(Fakes::new().with_calendar(calendar));
-    let (status, found) = api.call("GET", "/calendar?from=2026-10-05&to=2026-10-12", None).await;
-    assert_eq!(status, 200);
-    assert_eq!(found["events"][0]["start"], "2026-10-05T01:00:00+03:00");
-    assert_eq!(found["events"][0]["end"], "2026-10-05T02:00:00+03:00");
+async fn the_calendar_with_no_calendars_wired_is_empty_and_a_wrong_span_is_refused() {
+    let api = api();
+    let (status, empty) = api.call("GET", "/calendar", None).await;
+    assert_eq!((status, empty), (200, json!({ "configured": true, "events": [] })));
 
     for query in [
         "from=2026-10-05",
@@ -1216,13 +1756,90 @@ async fn the_calendar_lists_the_days_from_up_to_to_in_the_place_zone_and_refuses
     }
 }
 
+/// The addresses of one ICS calendar, "Work"; adding or removing changes nothing.
+struct OneAddress;
+
+#[async_trait::async_trait]
+impl pa_application::port::inbound::CalendarAddresses for OneAddress {
+    fn list(&self) -> Result<Vec<(String, String)>, pa_application::port::outbound::StoreError> {
+        Ok(vec![("work".into(), "Work".into())])
+    }
+
+    async fn add(
+        &self,
+        name: &str,
+        _: &str,
+    ) -> Result<(String, String), pa_application::port::inbound::CalendarRefusal> {
+        Ok(("new".into(), name.into()))
+    }
+
+    async fn remove(
+        &self,
+        id: &str,
+    ) -> Result<(String, String), pa_application::port::inbound::CalendarRefusal> {
+        Ok((id.into(), "Work".into()))
+    }
+}
+
+/// The Calendar routes over a real store (ADR 0077), so the wire samples hold every calendar type.
+#[tokio::test]
+async fn the_calendar_routes_list_create_change_and_delete_calendars_and_events() {
+    let api = api();
+    let router = http::routes(Router::builder())
+        .with(Inbound::over(&api.services, api.streams.clone()).with_calendar_addresses(Arc::new(OneAddress)))
+        .build();
+    let api = Api { router, ..api };
+
+    let (status, sport) =
+        api.call("POST", "/calendars", Some(json!({ "name": "Sport", "colour": "#22aa55" }))).await;
+    assert_eq!(status, 200, "{sport}");
+    let sport = sport["id"].as_str().unwrap().to_string();
+    let (status, event) = api
+        .call(
+            "POST",
+            "/calendar/events",
+            Some(json!({ "calendarId": sport, "title": "Run", "start": "2026-10-05T07:00", "end": "2026-10-05T08:00",
+                         "allDay": false, "location": "Park", "notes": "Easy pace" })),
+        )
+        .await;
+    assert_eq!(status, 200, "{event}");
+    let id = event["id"].as_str().unwrap().to_string();
+    let (_, week) = api.call("GET", "/calendar?from=2026-10-05&to=2026-10-12", None).await;
+    assert_eq!(week["events"][0]["title"], "Run");
+    let (status, moved) = api
+        .call(
+            "PUT",
+            &format!("/calendar/events/{id}"),
+            Some(json!({ "calendarId": sport, "title": "Run", "start": "2026-10-06", "end": "2026-10-07", "allDay": true })),
+        )
+        .await;
+    assert_eq!((status, moved["allDay"].as_bool()), (200, Some(true)));
+    let (_, calendars) = api.call("GET", "/calendars", None).await;
+    assert_eq!(calendars.as_array().unwrap().len(), 2);
+    let (status, _) = api
+        .call(
+            "PUT",
+            &format!("/calendars/{sport}"),
+            Some(json!({ "name": "Running", "assistantReads": false })),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(api.call("DELETE", &format!("/calendar/events/{id}"), None).await.0, 200);
+    assert_eq!(api.call("DELETE", &format!("/calendars/{sport}"), None).await.0, 200);
+    let (status, missing) = api.call("DELETE", &format!("/calendars/{sport}"), None).await;
+    assert_eq!((status, missing["code"].as_str()), (404, Some("not-found")));
+
+    let (_, addresses) = api.call("GET", "/calendars/ics", None).await;
+    assert_eq!(addresses, json!([{ "id": "work", "name": "Work" }]));
+    let added = json!({ "name": "Home", "address": "https://calendar.example/home.ics" });
+    assert_eq!(api.call("POST", "/calendars/ics", Some(added)).await.0, 200);
+    assert_eq!(api.call("DELETE", "/calendars/ics/work", None).await.0, 200);
+}
+
 #[tokio::test]
 async fn the_mail_routes_say_when_gmail_is_off_and_otherwise_list_labels_search_and_read() {
     let (status, off) = api().call("GET", "/mail", None).await;
-    assert_eq!(
-        (status, off),
-        (200, json!({ "configured": false, "messages": [], "next": null, "capped": false }))
-    );
+    assert_eq!((status, off), (200, json!({ "configured": false, "messages": [], "capped": false })));
     let (status, off) = api().call("GET", "/mail/labels", None).await;
     assert_eq!((status, off), (200, json!({ "configured": false, "labels": [] })));
     assert_eq!(api().call("GET", "/mail/m1", None).await.0, 404);
@@ -1253,6 +1870,558 @@ async fn the_mail_routes_say_when_gmail_is_off_and_otherwise_list_labels_search_
         (message["body"].clone(), message["truncated"].clone()),
         (json!("See you at 14:00"), json!(true))
     );
+}
+
+#[tokio::test]
+async fn the_related_pages_of_a_mail_name_its_sender_and_answer_each_failure_with_its_problem() {
+    let (status, problem) = api().call("GET", "/mail/m1/related-pages", None).await;
+    assert_eq!((status, problem["code"].as_str()), (404, Some("mail-not-found")));
+
+    let on = api_on(Fakes::new().with_gmail());
+    let (status, related) = on.call("GET", "/mail/m1/related-pages", None).await;
+    assert_eq!(
+        (status, related),
+        (
+            200,
+            json!({
+                "pages": [],
+                "sender": { "address": "anna@example.com", "unconfirmed": false }
+            })
+        )
+    );
+
+    on.fakes.gmail.as_ref().unwrap().fail("get_message");
+    let (status, problem) = on.call("GET", "/mail/m1/related-pages", None).await;
+    assert_eq!((status, problem["code"].as_str()), (424, Some("mail-unavailable")));
+}
+
+#[tokio::test]
+async fn the_mail_assist_routes_compute_store_and_read_back_the_summary_verdict_and_draft() {
+    let api = api_on(Fakes::new().with_gmail());
+    let (status, empty) = api.call("GET", "/mail/m1/assist", None).await;
+    assert_eq!((status, empty), (200, json!({})));
+
+    let (status, summary) = api.call("POST", "/mail/m1/summary", None).await;
+    assert_eq!((status, summary), (200, json!({ "summary": "Mail summary." })));
+    let (status, verdict) = api.call("POST", "/mail/m1/verdict", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        verdict,
+        json!({ "spamOrPhishing": false, "assistantInstructions": false, "auth": "pass", "authDomain": "example.com", "reason": "ok" })
+    );
+    let asked = json!({ "current": "Yes.", "instruction": "Warmer" });
+    let (status, revision) = api.call("POST", "/mail/m1/draft/revision", Some(asked)).await;
+    assert_eq!((status, revision), (200, json!({ "body": "Reply draft." })));
+    let (status, draft) = api.call("PUT", "/mail/m1/draft", Some(json!({ "body": "Dear Anna" }))).await;
+    assert_eq!((status, draft["body"].clone()), (200, json!("Dear Anna")));
+
+    let (_, stored) = api.call("GET", "/mail/m1/assist", None).await;
+    assert_eq!((stored["summary"].clone(), stored["verdict"].clone()), (json!("Mail summary."), verdict));
+    assert_eq!(stored["draft"], draft);
+    assert!(draft["keptUntil"].as_str().unwrap().ends_with('Z'));
+
+    assert_eq!(api.call("DELETE", "/mail/m1/draft", None).await.0, 204);
+    let (_, stored) = api.call("GET", "/mail/m1/assist", None).await;
+    assert_eq!((stored["draft"].clone(), stored["summary"].clone()), (Value::Null, json!("Mail summary.")));
+}
+
+#[tokio::test]
+async fn the_mails_with_a_saved_draft_are_listed_a_page_at_a_time() {
+    let api = api_on(Fakes::new().with_gmail_mails(0));
+    for n in 1..=26 {
+        api.fakes
+            .store
+            .save(&MailAssistEntry {
+                mail_id: format!("m{n}"),
+                thread_id: format!("t-m{n}"),
+                kind: MailAssistKind::Draft,
+                body: format!("Reply {n}"),
+                model: None,
+                origin: None,
+                created_at: DateTime::from_timestamp(1_800_000_000 + n, 0).unwrap(),
+                updated_at: DateTime::from_timestamp(1_800_000_000 + n, 0).unwrap(),
+            })
+            .unwrap();
+    }
+
+    let (status, first) = api.call("GET", "/mail/drafts", None).await;
+    assert_eq!(
+        (status, first["configured"].clone(), first["capped"].clone()),
+        (200, json!(true), json!(false))
+    );
+    assert_eq!(first["messages"].as_array().unwrap().len(), 25);
+    assert_eq!(
+        first["messages"][0],
+        json!({ "id": "m26", "from": "Anna <anna@example.com>", "subject": "Viewing", "date": "Tue, 22 Sep 2026 09:00:00 +0200", "snippet": "Reply 26" })
+    );
+    let next = first["next"].as_str().unwrap().to_string();
+    let (status, second) = api.call("GET", &format!("/mail/drafts?after={next}"), None).await;
+    assert_eq!(status, 200);
+    assert_eq!((second["messages"][0]["id"].clone(), second["next"].clone()), (json!("m1"), Value::Null));
+
+    let (status, off) = self::api().call("GET", "/mail/drafts", None).await;
+    assert_eq!((status, off), (200, json!({ "configured": false, "messages": [], "capped": false })));
+}
+
+#[tokio::test]
+async fn the_mail_inbox_run_is_run_read_as_a_report_and_closed_row_by_row() {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    let api = api_with(Fakes::new().with_gmail_mails(2), settings.clone());
+    let (status, none) = api.call("GET", "/mail/runs/latest", None).await;
+    assert_eq!((status, none["code"].clone()), (404, json!("mail-run-not-found")));
+
+    // The run goes on in the background: 202 answers at once, and the report is read until the run ended.
+    let (status, started) = api.call("POST", "/mail/runs", None).await;
+    assert_eq!(status, 202);
+    let mut report = started;
+    while report["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        report = api.call("GET", "/mail/runs/latest", None).await.1;
+    }
+
+    assert_eq!(
+        (
+            report["id"].clone(),
+            report["outcome"].clone(),
+            report["open"].clone(),
+            report["olderNotRead"].clone()
+        ),
+        (json!(1), json!("DONE"), json!(2), json!(false))
+    );
+    assert_eq!(report["summary"], json!("Mail summary."));
+    assert_eq!(
+        report["rows"][0],
+        json!({
+            "mailId": "m2", "runId": 1, "from": "Anna <anna@example.com>", "subject": "Viewing",
+            "date": "Tue, 22 Sep 2026 09:00:00 +0200", "found": true, "state": "PROPOSED",
+            "proposals": [{ "act": "KEEP", "reason": "ok" }], "applied": [],
+            "spam": false
+        })
+    );
+    let (status, again) = api.call("GET", "/mail/runs/latest", None).await;
+    assert_eq!((status, again), (200, report));
+
+    let (status, closed) =
+        api.call("POST", "/mail/runs/mails/m2/close", Some(json!({ "closed": "KEPT" }))).await;
+    assert_eq!(
+        (status, closed["rows"][0]["closed"].clone(), closed["open"].clone()),
+        (200, json!("KEPT"), json!(1))
+    );
+    let (status, missing) =
+        api.call("POST", "/mail/runs/mails/m9/close", Some(json!({ "closed": "SKIPPED" }))).await;
+    assert_eq!((status, missing["code"].clone()), (404, json!("mail-run-not-found")));
+
+    let (status, off) = self::api().call("POST", "/mail/runs", None).await;
+    assert_eq!((status, off["code"].clone()), (409, json!("mail-run-off")));
+    let (status, unavailable) = api_with(Fakes::new(), settings).call("POST", "/mail/runs", None).await;
+    assert_eq!((status, unavailable["code"].clone()), (424, json!("mail-unavailable")));
+}
+
+#[tokio::test]
+async fn apply_makes_the_tasks_of_a_row_and_undo_removes_them() {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    let api = api_with(Fakes::new().with_gmail_mails(1), settings);
+    let (_, mut report) = api.call("POST", "/mail/runs", None).await;
+    while report["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        report = api.call("GET", "/mail/runs/latest", None).await.1;
+    }
+    let apply = |tasks: Value| json!({ "tasks": tasks });
+    let task = |act: &str, title: &str, due: Value| json!({ "act": act, "title": title, "due": due });
+
+    for (tasks, code) in [
+        (json!([]), "invalid-fields"),
+        (json!([task("ARCHIVE", "x", Value::Null)]), "invalid-fields"),
+        (json!([task("TASK", "x", json!("soon"))]), "invalid-fields"),
+        (json!([task("TASK", "  ", Value::Null)]), "invalid-fields"),
+    ] {
+        let (status, problem) = api.call("POST", "/mail/runs/mails/m1/apply", Some(apply(tasks))).await;
+        assert_eq!((status, problem["code"].clone()), (400, json!(code)));
+    }
+    let (status, missing) = api
+        .call("POST", "/mail/runs/mails/m9/apply", Some(apply(json!([task("TASK", "x", Value::Null)]))))
+        .await;
+    assert_eq!((status, missing["code"].clone()), (404, json!("mail-run-not-found")));
+
+    let (status, applied) = api
+        .call(
+            "POST",
+            "/mail/runs/mails/m1/apply",
+            Some(apply(json!([task("WAITING_FOR", "Waiting for Anna", json!("2026-09-29"))]))),
+        )
+        .await;
+    assert_eq!(
+        (status, applied["rows"][0]["closed"].clone(), applied["rows"][0]["applied"].clone()),
+        (200, json!("APPLIED"), json!(["WAITING_FOR"]))
+    );
+    let (_, tasks) = api.call("GET", "/tasks", None).await;
+    assert_eq!(
+        (tasks[0]["title"].clone(), tasks[0]["description"].clone(), tasks[0]["due"].clone()),
+        (json!("Waiting for Anna"), json!("#/mail/m1"), json!("2026-09-29"))
+    );
+    let (status, twice) = api
+        .call("POST", "/mail/runs/mails/m1/apply", Some(apply(json!([task("TASK", "x", Value::Null)]))))
+        .await;
+    assert_eq!((status, twice["code"].clone()), (409, json!("mail-run-apply-refused")));
+
+    let (status, undone) = api.call("POST", "/mail/runs/mails/m1/undo", None).await;
+    assert_eq!(
+        (status, undone["rows"][0]["closed"].clone(), undone["rows"][0]["applied"].clone()),
+        (200, Value::Null, json!([]))
+    );
+    assert_eq!(api.call("GET", "/tasks", None).await.1, json!([]));
+    let (status, missing) = api.call("POST", "/mail/runs/mails/m9/undo", None).await;
+    assert_eq!((status, missing["code"].clone()), (404, json!("mail-run-not-found")));
+
+    // A Task in an archived Project is not deleted: 409, and the Task and its record stay.
+    api.call("POST", "/mail/runs/mails/m1/apply", Some(apply(json!([task("TASK", "Pay", Value::Null)]))))
+        .await;
+    let (_, tasks) = api.call("GET", "/tasks", None).await;
+    let task_id = tasks[0]["taskId"].as_str().unwrap().to_string();
+    let (_, project) =
+        api.call("POST", "/projects", Some(json!({ "title": "Shelf", "description": "" }))).await;
+    let project_id = project["projectId"].as_str().unwrap().to_string();
+    api.call("PUT", &format!("/tasks/{task_id}/project"), Some(json!({ "projectId": project_id }))).await;
+    api.call("PUT", &format!("/projects/{project_id}/archived"), Some(json!({ "archived": true }))).await;
+    let (status, refused) = api.call("POST", "/mail/runs/mails/m1/undo", None).await;
+    assert_eq!((status, refused["code"].clone()), (409, json!("mail-run-undo-archived")));
+    let (_, latest) = api.call("GET", "/mail/runs/latest", None).await;
+    assert_eq!(latest["rows"][0]["applied"], json!(["TASK"]));
+}
+
+#[tokio::test]
+async fn undo_of_a_row_with_a_linked_task_answers_409_and_the_row_stays_applied() {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    let fakes = Fakes::new().with_gmail_mails(1).with_task_extension();
+    let connected = ExtensionSettings {
+        connected_at: Some("2026-09-24T08:00:00Z".parse().unwrap()),
+        consent: Some(Consent { id: ApprovalId::mint(), version: CONSENT_VERSION }),
+        kept: Kept::All,
+        interval_minutes: 5,
+    };
+    fakes.store.save_extension_settings("acme", &connected).unwrap();
+    let api = api_with(fakes.clone(), settings);
+    let (_, mut report) = api.call("POST", "/mail/runs", None).await;
+    while report["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        report = api.call("GET", "/mail/runs/latest", None).await.1;
+    }
+    let apply = json!({ "tasks": [{ "act": "TASK", "title": "Pay", "due": null }] });
+    api.call("POST", "/mail/runs/mails/m1/apply", Some(apply)).await;
+    let (_, tasks) = api.call("GET", "/tasks", None).await;
+    let remote = RemoteTask {
+        id: "r1".into(),
+        project_id: "p1".into(),
+        parent: None,
+        title: "Pay".into(),
+        description: String::new(),
+        done: false,
+        due: None,
+        repeats: None,
+    };
+    fakes.store.link_created("acme", tasks[0]["taskId"].as_str().unwrap(), &remote).unwrap();
+
+    let (status, refused) = api.call("POST", "/mail/runs/mails/m1/undo", None).await;
+
+    assert_eq!((status, refused["code"].clone()), (409, json!("mail-run-undo-linked")));
+    let (_, latest) = api.call("GET", "/mail/runs/latest", None).await;
+    assert_eq!(latest["rows"][0]["applied"], json!(["TASK"]));
+}
+
+#[tokio::test]
+async fn a_reply_row_carries_its_draft_and_apply_at_the_draft_cap_answers_409_and_makes_nothing() {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    settings.mail_assist.draft.cap = 0;
+    let fakes = Fakes::new().with_gmail_mails(1);
+    fakes
+        .model
+        .proposal(Ok(pa_domain::mail::MailProposal::new(pa_domain::mail::ProposedAct::Reply, "Anna asks.")));
+    let api = api_with(fakes, settings);
+    let (_, mut report) = api.call("POST", "/mail/runs", None).await;
+    while report["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        report = api.call("GET", "/mail/runs/latest", None).await.1;
+    }
+    assert_eq!(report["rows"][0]["proposals"][0]["act"], json!("REPLY"));
+    assert_eq!(report["rows"][0]["proposals"][0]["draft"], json!("Reply draft."));
+
+    let reply = json!({ "tasks": [{ "act": "REPLY", "title": "", "due": null }] });
+    let (status, full) = api.call("POST", "/mail/runs/mails/m1/apply", Some(reply)).await;
+
+    assert_eq!((status, full["code"].clone()), (409, json!("mail-run-drafts-full")));
+    let (_, latest) = api.call("GET", "/mail/runs/latest", None).await;
+    assert_eq!(
+        (latest["rows"][0]["closed"].clone(), latest["rows"][0]["applied"].clone()),
+        (json!(null), json!([]))
+    );
+}
+
+#[tokio::test]
+async fn the_mail_assist_routes_answer_each_failure_with_its_own_problem() {
+    let off = api();
+    for (method, path) in [("POST", "/mail/m1/summary"), ("POST", "/mail/m1/verdict")] {
+        let (status, problem) = off.call(method, path, None).await;
+        assert_eq!((status, problem["code"].clone()), (404, json!("mail-not-found")), "{path}");
+    }
+    let (status, _) = off.call("PUT", "/mail/m1/draft", Some(json!({ "body": "x" }))).await;
+    assert_eq!(status, 404);
+
+    let gmail = pa_application::testing::StubConnector::with_tools("gmail", Vec::new());
+    gmail.fail("get_message");
+    let (status, problem) =
+        api_on(Fakes::new().with_connector(gmail)).call("POST", "/mail/m1/summary", None).await;
+    assert_eq!((status, problem["code"].clone()), (424, json!("mail-unavailable")));
+
+    let fakes = Fakes::new().with_gmail();
+    fakes.model.verdict(Err(pa_application::port::outbound::ModelError::Failed("x".into())));
+    let (status, problem) = api_on(fakes).call("POST", "/mail/m1/verdict", None).await;
+    assert_eq!((status, problem["code"].clone()), (503, json!("model-unavailable")));
+
+    let mut settings = Settings::default();
+    settings.budget.window = settings.budget.reply + 10;
+    let small = api_with(Fakes::new().with_gmail(), settings);
+    let (status, problem) = small.call("POST", "/mail/m1/draft/revision", Some(json!({}))).await;
+    assert_eq!((status, problem["code"].clone()), (422, json!("mail-too-long")));
+
+    let mut settings = Settings::default();
+    settings.mail_assist.draft.cap = 1;
+    let full = api_with(Fakes::new().with_gmail(), settings);
+    assert_eq!(full.call("PUT", "/mail/m1/draft", Some(json!({ "body": "a" }))).await.0, 200);
+    let (status, problem) = full.call("PUT", "/mail/m2/draft", Some(json!({ "body": "b" }))).await;
+    assert_eq!((status, problem["code"].clone()), (409, json!("drafts-full")));
+}
+
+/// PER-151: the reading pane shows the last failure of a part that is not stored, with its cause code.
+#[tokio::test]
+async fn the_assist_answer_carries_the_last_failure_of_a_part_that_is_not_stored() {
+    let fakes = Fakes::new().with_gmail();
+    fakes.model.verdict(Err(pa_application::port::outbound::ModelError::Failed("x".into())));
+    let api = api_on(fakes);
+    assert_eq!(api.call("POST", "/mail/m1/verdict", None).await.0, 503);
+
+    let (status, assist) = api.call("GET", "/mail/m1/assist", None).await;
+
+    assert_eq!(status, 200);
+    assert_eq!(assist["summaryFailure"], Value::Null);
+    let failure = &assist["verdictFailure"];
+    assert_eq!(
+        (failure["cause"].clone(), failure["tries"].clone()),
+        (json!("MODEL"), json!(0)),
+        "a read the user starts counts no try"
+    );
+    assert!(failure["failedAt"].is_string());
+}
+
+/// ADR 0066: archive asks first, with the exact request and the choices; ALWAYS is kept for the button, and the next
+/// archive is done without asking. Each sent act has a Disclosure without a Session.
+#[tokio::test]
+async fn archive_asks_then_always_is_kept_for_the_button_and_the_second_archive_is_done_with_two_disclosures()
+{
+    let api = api_on(Fakes::new().with_gmail());
+    assert_eq!(api.call("POST", "/mail/m1/verdict", None).await.0, 200);
+    let (_, open) = api.call("GET", "/mail/m1", None).await;
+    assert_eq!((open["inInbox"].clone(), open["archived"].clone()), (json!(true), json!(false)));
+
+    let (status, asked) = api.call("POST", "/mail/m1/archive", Some(json!({}))).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        asked,
+        json!({
+            "status": "APPROVAL_NEEDED",
+            "connector": "gmail",
+            "tool": "archive_message",
+            "arguments": "{\"message_id\":\"m1\"}",
+            "offered": ["ONCE", "ALWAYS", "DENY"],
+        })
+    );
+    assert_eq!(api.call("GET", "/disclosures", None).await.1, json!([]));
+    assert_eq!(api.call("GET", "/approvals/pending", None).await.1, json!([]));
+
+    let (status, done) = api.call("POST", "/mail/m1/archive", Some(json!({ "choice": "ALWAYS" }))).await;
+    assert_eq!((status, done["status"].clone()), (200, json!("DONE")));
+    let (_, archived) = api.call("GET", "/mail/m1", None).await;
+    assert_eq!((archived["inInbox"].clone(), archived["archived"].clone()), (json!(false), json!(true)));
+    let (status, again) = api.call("POST", "/mail/m1/archive", Some(json!({}))).await;
+    assert_eq!((status, again["status"].clone()), (200, json!("DONE")));
+
+    let (_, disclosures) = api.call("GET", "/disclosures", None).await;
+    let disclosures = disclosures.as_array().unwrap();
+    assert_eq!(disclosures.len(), 2);
+    for disclosure in disclosures {
+        assert_eq!(
+            (disclosure["sessionId"].clone(), disclosure["replyId"].clone()),
+            (Value::Null, Value::Null)
+        );
+        assert_eq!(
+            (disclosure["connector"].clone(), disclosure["tool"].clone()),
+            (json!("gmail"), json!("archive_message"))
+        );
+    }
+    let (_, standing) = api.call("GET", "/approvals/standing", None).await;
+    assert_eq!(standing.as_array().unwrap().len(), 1);
+    assert_eq!(
+        (standing[0]["tool"].clone(), standing[0]["origin"].clone()),
+        (json!("archive_message"), json!("BUTTON"))
+    );
+    assert_eq!(disclosures[0]["approvalId"], standing[0]["standingId"]);
+
+    // Undo is its own tool: the grant for archive does not cover it.
+    let (_, undo) = api.call("POST", "/mail/m1/unarchive", Some(json!({}))).await;
+    assert_eq!(
+        (undo["status"].clone(), undo["tool"].clone()),
+        (json!("APPROVAL_NEEDED"), json!("unarchive_message"))
+    );
+    let (status, undone) = api.call("POST", "/mail/m1/unarchive", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, undone["status"].clone()), (200, json!("DONE")));
+    assert_eq!(api.call("GET", "/mail/m1", None).await.1["inInbox"], json!(true));
+    let (status, denied) = api.call("POST", "/mail/m1/archive", Some(json!({ "choice": "DENY" }))).await;
+    assert_eq!((status, denied["status"].clone()), (200, json!("DENIED")));
+}
+
+#[tokio::test]
+async fn archive_offers_no_always_for_a_mail_without_a_verdict_refuses_it_and_answers_each_failure_with_its_problem()
+ {
+    let api = api_on(Fakes::new().with_gmail());
+
+    let (status, asked) = api.call("POST", "/mail/m2/archive", Some(json!({}))).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        (asked["offered"].clone(), asked["alwaysWithheld"].clone()),
+        (json!(["ONCE", "DENY"]), json!("UNCHECKED"))
+    );
+    let (status, refused) = api.call("POST", "/mail/m2/archive", Some(json!({ "choice": "ALWAYS" }))).await;
+    assert_eq!((status, refused["code"].clone()), (400, json!("approval-choice-not-offered")));
+    let (status, _) = api.call("POST", "/mail/m2/archive", Some(json!({ "choice": "SESSION" }))).await;
+    assert_eq!(status, 400);
+    assert_eq!(api.call("GET", "/disclosures", None).await.1, json!([]));
+    assert_eq!(api.call("GET", "/approvals/standing", None).await.1, json!([]));
+
+    let (status, problem) =
+        api_on(Fakes::new()).call("POST", "/mail/m1/archive", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, problem["code"].clone()), (424, json!("mail-unavailable")));
+
+    let fakes = Fakes::new().with_gmail();
+    fakes.gmail.as_ref().unwrap().fail("archive_message");
+    let failing = api_on(fakes);
+    let (status, problem) = failing.call("POST", "/mail/m1/archive", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, problem["code"].clone()), (424, json!("mail-act-failed")));
+    assert_eq!(failing.call("GET", "/disclosures", None).await.1.as_array().unwrap().len(), 1);
+
+    let fakes = Fakes::new().with_gmail();
+    fakes.gmail.as_ref().unwrap().refuse("unarchive_message");
+    let refusing = api_on(fakes);
+    let (status, problem) =
+        refusing.call("POST", "/mail/m1/unarchive", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!(
+        (status, problem["code"].clone(), problem["description"].clone()),
+        (409, json!("mail-act-refused"), json!("The change was refused. Nothing was changed"))
+    );
+    assert_eq!(refusing.call("GET", "/disclosures", None).await.1.as_array().unwrap().len(), 1);
+}
+
+/// ADR 0078: Report spam offers once and deny only, whatever the verdict says, and says why. ALWAYS answers 400. A sent
+/// Report spam moves the mail to Spam and the mail says so; Not spam moves it back.
+#[tokio::test]
+async fn report_spam_asks_with_once_and_deny_only_moves_the_mail_to_spam_and_not_spam_moves_it_back() {
+    let api = api_on(Fakes::new().with_gmail());
+    assert_eq!(api.call("POST", "/mail/m1/verdict", None).await.0, 200);
+
+    let (status, asked) = api.call("POST", "/mail/m1/spam", Some(json!({}))).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        asked,
+        json!({
+            "status": "APPROVAL_NEEDED",
+            "connector": "gmail",
+            "tool": "report_spam",
+            "arguments": "{\"message_id\":\"m1\"}",
+            "offered": ["ONCE", "DENY"],
+            "alwaysWithheld": "NEVER"
+        })
+    );
+    let (status, refused) = api.call("POST", "/mail/m1/spam", Some(json!({ "choice": "ALWAYS" }))).await;
+    assert_eq!((status, refused["code"].clone()), (400, json!("approval-choice-not-offered")));
+    assert_eq!(api.call("GET", "/disclosures", None).await.1, json!([]));
+
+    let (status, done) = api.call("POST", "/mail/m1/spam", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, done["status"].clone()), (200, json!("DONE")));
+    let (_, spam) = api.call("GET", "/mail/m1", None).await;
+    assert_eq!(
+        (spam["inInbox"].clone(), spam["archived"].clone(), spam["inSpam"].clone()),
+        (json!(false), json!(false), json!(true))
+    );
+    assert_eq!(api.call("GET", "/approvals/standing", None).await.1, json!([]));
+
+    let (status, undo) = api.call("POST", "/mail/m1/unspam", Some(json!({}))).await;
+    assert_eq!(
+        (status, undo["tool"].clone(), undo["offered"].clone()),
+        (200, json!("unreport_spam"), json!(["ONCE", "DENY"]))
+    );
+    let (status, undone) = api.call("POST", "/mail/m1/unspam", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, undone["status"].clone()), (200, json!("DONE")));
+    let (_, back) = api.call("GET", "/mail/m1", None).await;
+    assert_eq!((back["inInbox"].clone(), back["inSpam"].clone()), (json!(true), json!(false)));
+    assert_eq!(api.call("GET", "/disclosures", None).await.1.as_array().unwrap().len(), 2);
+
+    // The mail is back in the inbox: Not spam asks nothing and writes no Disclosure.
+    let (status, problem) = api.call("POST", "/mail/m1/unspam", Some(json!({}))).await;
+    assert_eq!((status, problem["code"].clone()), (409, json!("mail-not-in-spam")));
+    assert_eq!(api.call("GET", "/disclosures", None).await.1.as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn the_proposal_route_asks_once_and_the_stored_proposal_comes_with_the_assist() {
+    let api = api_on(Fakes::new().with_gmail());
+
+    let (status, proposal) = api.call("POST", "/mail/m1/proposal", None).await;
+
+    assert_eq!((status, proposal.clone()), (200, json!({ "act": "KEEP", "reason": "ok" })));
+    assert_eq!(api.call("GET", "/mail/m1/assist", None).await.1["proposal"], proposal);
+    let (status, problem) = api_on(Fakes::new()).call("POST", "/mail/m1/proposal", None).await;
+    assert_eq!((status, problem["code"].clone()), (404, json!("mail-not-found")));
+
+    let fakes = Fakes::new().with_gmail();
+    fakes.model.verdict(Ok(pa_domain::mail::VerdictReply {
+        spam_or_phishing: true,
+        assistant_instructions: false,
+        reason: "A bulk offer.".into(),
+    }));
+    let flagged = api_on(fakes);
+    let (status, problem) = flagged.call("POST", "/mail/m1/proposal", None).await;
+    assert_eq!((status, problem["code"].clone()), (409, json!("mail-flagged")));
+    assert_eq!(flagged.call("GET", "/mail/m1/assist", None).await.1["proposal"], Value::Null);
+}
+
+#[tokio::test]
+async fn discuss_opens_a_session_with_the_mail_and_removing_the_mail_keeps_the_session() {
+    let api = api_on(Fakes::new().with_gmail());
+
+    let (status, session) = api.call("POST", "/mail/m1/discuss", None).await;
+
+    assert_eq!(status, 200);
+    assert_eq!(session["mail"], json!({ "mailId": "m1" }));
+    assert_eq!(session["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(session["messages"][0]["role"], "ASSISTANT");
+    let id = session["sessionId"].as_str().unwrap();
+    let (status, removed) = api.call("DELETE", &format!("/sessions/{id}/mail"), None).await;
+    assert_eq!((status, removed["mail"].clone()), (200, json!({})));
+    let (_, plain) = api.call("POST", "/sessions", Some(json!({ "onboarding": false }))).await;
+    assert_eq!(plain["mail"], Value::Null);
+    let plain_id = plain["sessionId"].as_str().unwrap();
+    let (status, problem) = api.call("DELETE", &format!("/sessions/{plain_id}/mail"), None).await;
+    assert_eq!((status, problem["code"].clone()), (404, json!("mail-not-found")));
+
+    let (status, problem) = self::api().call("POST", "/mail/m1/discuss", None).await;
+    assert_eq!((status, problem["code"].clone()), (404, json!("mail-not-found")));
+    let gmail = pa_application::testing::StubConnector::with_tools("gmail", Vec::new());
+    gmail.fail("get_message");
+    let (status, problem) =
+        api_on(Fakes::new().with_connector(gmail)).call("POST", "/mail/m1/discuss", None).await;
+    assert_eq!((status, problem["code"].clone()), (424, json!("mail-unavailable")));
 }
 
 mod approvals {
@@ -1297,10 +2466,7 @@ mod approvals {
         assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
         let (status, decision) = api.call("POST", &path, Some(json!({ "choice": "ALWAYS" }))).await;
         assert_eq!(status, 200);
-        assert_eq!(
-            decision,
-            json!({ "approvalId": approval, "status": "ALLOWED", "choice": "ALWAYS", "reason": null })
-        );
+        assert_eq!(decision, json!({ "approvalId": approval, "status": "ALLOWED", "choice": "ALWAYS" }));
         api.services.replies.idle(&SessionId(id.clone())).await;
 
         let (status, again) =
@@ -1370,6 +2536,25 @@ mod approvals {
         assert_eq!(frame["approval"]["tool"], "search");
         assert_eq!(frame["approval"]["arguments"], r#"{"query":"visa"}"#);
         assert_eq!(frame["answers"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            frame.as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(),
+            ["answers", "approval", "kind", "sessionId", "stats", "text"]
+        );
+        assert_eq!((&frame["failure"], &frame["shortfall"]), (&Value::Null, &Value::Null));
+        assert_eq!(
+            frame["approval"].as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "approvalId",
+                "arguments",
+                "connector",
+                "group",
+                "kind",
+                "offered",
+                "requestedAt",
+                "sessionId",
+                "tool"
+            ]
+        );
     }
 
     #[tokio::test]
@@ -1399,9 +2584,24 @@ impl Api {
         self.voice_note_as("audio/wav", id, authored_at, audio).await
     }
 
-    /// A voice note the phone transcribed itself (ADR 0035).
+    /// A voice note the phone transcribed itself (ADR 0057).
     async fn voice_note_transcript(&self, id: &str, text: &str) -> (u16, Value) {
         self.voice_note_as("text/plain; charset=utf-8", id, NOTE_AT, text.as_bytes().to_vec()).await
+    }
+
+    async fn post_bytes(&self, uri: &str, media: &str, body: Vec<u8>) -> (u16, Value) {
+        let request = topcoat::router::request::Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", media)
+            .body(Body::from(body))
+            .unwrap();
+        let response = self.router.handle(request).await;
+        let status = response.status().as_u16();
+        let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let answer = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        capture("POST", uri, None, status, &answer);
+        (status, answer)
     }
 
     async fn voice_note_as(&self, media: &str, id: &str, authored_at: &str, body: Vec<u8>) -> (u16, Value) {
@@ -1416,7 +2616,9 @@ impl Api {
         let response = self.router.handle(request).await;
         let status = response.status().as_u16();
         let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        let answer = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        capture("POST", "/voice-notes", None, status, &answer);
+        (status, answer)
     }
 }
 
@@ -1449,6 +2651,7 @@ async fn a_voice_note_starts_in_the_mode_the_user_chose_for_voice_notes() {
     let api = api_on(Fakes::new().with_transcriber(ScriptedTranscriber::hearing("Pack the van.")));
     let (_, mut catalog) = api.call("GET", "/modes", None).await;
     catalog["voiceNoteDefault"] = json!("PLAN");
+    catalog["modes"][3]["retired"] = json!(false);
     assert_eq!(api.call("PUT", "/modes", Some(catalog)).await.0, 200);
 
     let (_, receipt) = api.voice_note(&MessageId::mint().to_string(), NOTE_AT, vec![1]).await;
@@ -1536,6 +2739,85 @@ async fn a_voice_note_without_a_capture_id_a_capture_time_or_audio_is_a_bad_requ
 }
 
 #[tokio::test]
+async fn a_voice_note_while_transcription_is_off_or_not_installed_is_kept_on_the_phone_with_the_reason() {
+    let api = api_on(
+        Fakes::new()
+            .with_transcriber(ScriptedTranscriber::hearing("Buy milk."))
+            .with_speech_server(FakeSpeechServer::empty()),
+    );
+
+    let (status, problem) = api.voice_note(&MessageId::mint().to_string(), NOTE_AT, vec![1]).await;
+    assert_eq!((status, problem["code"].as_str()), (503, Some("transcription-off")));
+    assert_eq!(problem["description"], "The model large-v3-turbo is not installed");
+
+    let off = json!({ "transcription": { "enabled": false } });
+    assert_eq!(api.call("PUT", "/harness", Some(off)).await.0, 200);
+    let (status, problem) = api.voice_note(&MessageId::mint().to_string(), NOTE_AT, vec![1]).await;
+    assert_eq!((status, problem["code"].as_str()), (503, Some("transcription-off")));
+    assert_eq!(problem["description"], "Transcription is switched off under Features, Voice notes");
+    assert!(api.fakes.transcriber.as_ref().unwrap().heard().is_empty());
+}
+
+#[tokio::test]
+async fn the_transcription_view_lists_the_models_and_the_install_and_removal_follow_the_chosen_model() {
+    let api = api_on(Fakes::new().with_speech_server(FakeSpeechServer::empty()));
+    let choose = json!({ "transcription": { "model": "small", "idleMinutes": 10 } });
+    assert_eq!(api.call("PUT", "/harness", Some(choose)).await.0, 200);
+
+    let (status, view) = api.call("GET", "/transcription", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        (view["enabled"].clone(), view["model"].clone(), view["idleMinutes"].clone()),
+        (json!(true), json!("small"), json!(10))
+    );
+    assert_eq!(view["server"], "stopped");
+    assert_eq!(view["install"], json!({ "state": "idle" }));
+    let small = view["models"].as_array().unwrap().iter().find(|m| m["name"] == "small").unwrap().clone();
+    assert_eq!((small["bytes"].clone(), small["installed"].clone()), (json!(487_601_967u64), json!(false)));
+
+    let (status, view) = api.call("POST", "/transcription/install", None).await;
+    assert_eq!(status, 202);
+    assert_eq!(api.fakes.speech.installs(), ["small"]);
+    assert!(
+        view["models"].as_array().unwrap().iter().any(|m| m["name"] == "small" && m["installed"] == true)
+    );
+
+    assert_eq!(api.call("DELETE", "/transcription/models/small", None).await.0, 200);
+    assert_eq!(api.fakes.speech.removed(), ["small"]);
+    let (status, problem) = api.call("DELETE", "/transcription/models/tiny", None).await;
+    assert_eq!((status, problem["code"].as_str()), (404, Some("unknown-model")));
+}
+
+#[tokio::test]
+async fn speech_recorded_in_a_conversation_comes_back_as_text_and_nothing_is_stored() {
+    let api = api_on(Fakes::new().with_transcriber(ScriptedTranscriber::hearing(" Call Anouk.\n")));
+    let (_, before) = api.call("GET", "/sessions", None).await;
+
+    let (status, answer) = api.post_bytes("/transcriptions", "audio/wav", vec![0; 1024]).await;
+
+    assert_eq!((status, answer), (200, json!({ "text": "Call Anouk." })));
+    assert_eq!(api.fakes.transcriber.as_ref().unwrap().heard(), [1024]);
+    assert_eq!(api.call("GET", "/sessions", None).await.1, before);
+
+    let off = json!({ "transcription": { "enabled": false } });
+    assert_eq!(api.call("PUT", "/harness", Some(off)).await.0, 200);
+    let (status, problem) = api.post_bytes("/transcriptions", "audio/wav", vec![0; 1024]).await;
+    assert_eq!((status, problem["code"].as_str()), (503, Some("transcription-off")));
+    assert_eq!(api.post_bytes("/transcriptions", "audio/wav", vec![]).await.0, 400);
+}
+
+#[tokio::test]
+async fn a_model_outside_the_list_is_not_a_setting() {
+    let api = api();
+    let (status, problem) =
+        api.call("PUT", "/harness", Some(json!({ "transcription": { "model": "tiny" } }))).await;
+    assert_eq!(status, 400);
+    assert!(
+        problem["description"].as_str().unwrap().starts_with("transcription.model: must be one of small,")
+    );
+}
+
+#[tokio::test]
 async fn a_transcript_the_phone_made_becomes_a_braindump_message_without_the_transcriber() {
     // No transcriber at all: a transcript needs none.
     let api = api();
@@ -1613,6 +2895,39 @@ async fn the_harness_settings_are_nested_as_in_the_configuration_and_a_save_appl
 }
 
 #[tokio::test]
+async fn a_harness_save_names_the_key_a_value_is_refused_for_or_the_path_of_a_value_of_the_wrong_type() {
+    let api = api();
+    let refused = |body: Value| {
+        let api = &api;
+        async move {
+            let (status, problem) = api.call("PUT", "/harness", Some(body)).await;
+            (
+                status,
+                problem["code"].as_str().map(String::from),
+                problem["description"].as_str().map(String::from),
+            )
+        }
+    };
+    let setting =
+        |description: &str| (400, Some("invalid-setting".to_string()), Some(description.to_string()));
+
+    assert_eq!(
+        refused(json!({ "context": { "recall": { "maxDistance": 5 } } })).await,
+        setting("context.recall.max_distance: must be from 0 to 2")
+    );
+    assert_eq!(
+        refused(json!({ "place": { "zone": "Mars/Base" } })).await,
+        setting("place.zone: must be an IANA time zone, such as Europe/Athens")
+    );
+    let fields = |path: &str| (400, Some("invalid-fields".to_string()), Some(path.to_string()));
+    assert_eq!(refused(json!({ "context": { "window": true } })).await, fields("context.window"));
+    assert_eq!(refused(json!({ "context": { "window": [1] } })).await, fields("context.window"));
+    assert_eq!(refused(json!({ "context": { "window": "20000" } })).await, fields("context.window"));
+    assert_eq!(refused(json!({ "inference": true })).await, fields("inference"));
+    assert_eq!(refused(json!([])).await.1.as_deref(), Some("invalid-fields"));
+}
+
+#[tokio::test]
 async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
     let fakes = Fakes::new();
     fakes.vault.folder("/home/me/vault");
@@ -1620,10 +2935,7 @@ async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
 
     let (status, none) = api.call("GET", "/vault", None).await;
     assert_eq!(status, 200);
-    assert_eq!(
-        none,
-        json!({ "path": null, "writableFolder": "Assistant", "source": "NONE", "available": false })
-    );
+    assert_eq!(none, json!({ "writableFolder": "Assistant", "source": "NONE", "available": false }));
 
     let (status, saved) = api
         .call("PUT", "/vault", Some(json!({ "path": "/home/me/vault", "writableFolder": "Claude/" })))
@@ -1644,10 +2956,7 @@ async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
 
     let (status, off) = api.call("PUT", "/vault", Some(json!({ "path": "" }))).await;
     assert_eq!(status, 200);
-    assert_eq!(
-        off,
-        json!({ "path": null, "writableFolder": "Assistant", "source": "SAVED", "available": false })
-    );
+    assert_eq!(off, json!({ "writableFolder": "Assistant", "source": "SAVED", "available": false }));
 
     let (status, forgotten) = api.call("DELETE", "/vault", None).await;
     assert_eq!(status, 200);
@@ -1665,10 +2974,7 @@ async fn a_round_run_from_the_client_writes_the_latest_developments_that_the_sta
     let api = api_on(fakes);
     api.call("PUT", "/vault", Some(json!({ "path": "/home/me/vault" }))).await;
     let (_, before) = api.call("GET", "/rounds", None).await;
-    assert_eq!(
-        before,
-        json!({ "enabled": false, "last": null, "nextDueAt": null, "quiet": false, "brief": null })
-    );
+    assert_eq!(before, json!({ "enabled": false, "quiet": false }));
 
     let (status, run) = api.call("POST", "/rounds/run", None).await;
 
@@ -1742,18 +3048,24 @@ mod sync {
 
     #[tokio::test]
     async fn the_sync_view_says_whether_a_token_is_set_and_lists_the_projects_with_the_choice() {
-        let (_, without) = api().call("GET", "/sync", None).await;
+        let (_, without) = api().sync_view().await;
         assert_eq!(without["tokenSet"], false);
-        assert_eq!(without["connected"], false);
+        assert_eq!(
+            (without["connected"].clone(), without["changesApproved"].clone()),
+            (json!(false), json!(false))
+        );
         let api = with_extension();
 
-        let (status, connected) = api.call("POST", "/sync/connect", None).await;
+        let (status, connected) = api.call("POST", "/sync/acme/connect", None).await;
         assert_eq!(status, 200);
         assert_eq!(connected["tokenSet"], true);
-        assert_eq!(connected["connected"], true);
+        assert_eq!(
+            (connected["connected"].clone(), connected["changesApproved"].clone()),
+            (json!(true), json!(true))
+        );
         assert_eq!((connected["running"].clone(), connected["syncedAt"].clone()), (json!(true), json!(null)));
-        api.services.sync.run().await;
-        let (_, connected) = api.call("GET", "/sync", None).await;
+        api.services.sync.get("acme").unwrap().run().await;
+        let (_, connected) = api.sync_view().await;
         assert_eq!(connected["running"], false);
         assert_eq!(connected["intervalMinutes"], 5);
         assert_eq!(connected["keepAll"], false);
@@ -1772,13 +3084,146 @@ mod sync {
     }
 
     #[tokio::test]
+    async fn the_list_shows_every_task_extension_with_its_own_name_and_an_unknown_id_is_not_found() {
+        let api = api_on(Fakes::new().with_task_extension().with_second_task_extension());
+
+        let (status, list) = api.call("GET", "/sync", None).await;
+        assert_eq!(status, 200);
+        let shown: Vec<(&str, &str, bool)> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                (v["id"].as_str().unwrap(), v["name"].as_str().unwrap(), v["tokenSet"].as_bool().unwrap())
+            })
+            .collect();
+        assert_eq!(shown, [("acme", "Acme", true), ("bolt", "Bolt Tasks", true)]);
+
+        let (status, connected) = api.call("POST", "/sync/bolt/connect", None).await;
+        assert_eq!(
+            (status, connected["name"].clone(), connected["connected"].clone()),
+            (200, json!("Bolt Tasks"), json!(true))
+        );
+        let (_, list) = api.call("GET", "/sync", None).await;
+        assert_eq!((list[0]["connected"].clone(), list[1]["connected"].clone()), (json!(false), json!(true)));
+
+        let settings = json!({ "keepAll": true, "projectIds": [], "intervalMinutes": 5 });
+        for (method, path, body) in [
+            ("POST", "/sync/nope/connect", None),
+            ("POST", "/sync/nope/disconnect", None),
+            ("PUT", "/sync/nope/settings", Some(settings)),
+            ("POST", "/sync/nope/run", None),
+            ("PUT", "/sync/nope/token", Some(json!({ "token": "secret-value" }))),
+            ("DELETE", "/sync/nope/token", None),
+        ] {
+            let (status, problem) = api.call(method, path, body).await;
+            assert_eq!(
+                (status, problem["code"].clone()),
+                (404, json!("extension-not-found")),
+                "{method} {path}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_token_is_stored_and_removed_and_no_answer_shows_its_value() {
+        let api = with_extension();
+        let (status, view) = api.call("DELETE", "/sync/acme/token", None).await;
+        assert_eq!((status, view["tokenSet"].clone()), (200, json!(false)));
+
+        let (status, view) =
+            api.call("PUT", "/sync/acme/token", Some(json!({ "token": "  secret-value\n" }))).await;
+        assert_eq!((status, view["tokenSet"].clone()), (200, json!(true)));
+        assert!(!view.to_string().contains("secret-value"));
+        let (_, list) = api.call("GET", "/sync", None).await;
+        assert_eq!(list[0]["tokenSet"], true);
+        assert!(!list.to_string().contains("secret-value"));
+        assert_eq!(
+            pa_application::port::outbound::ExtensionStore::get(&*api.fakes.store, "acme", "token").unwrap(),
+            Some("secret-value".to_string())
+        );
+
+        let (status, view) = api.call("DELETE", "/sync/acme/token", None).await;
+        assert_eq!((status, view["tokenSet"].clone()), (200, json!(false)));
+    }
+
+    #[tokio::test]
+    async fn a_blank_token_is_a_bad_request_and_changes_nothing() {
+        let api = with_extension();
+        for token in ["", "   \n"] {
+            let (status, problem) =
+                api.call("PUT", "/sync/acme/token", Some(json!({ "token": token }))).await;
+            assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+        }
+        let (_, view) = api.sync_view().await;
+        assert_eq!(view["tokenSet"], true);
+    }
+
+    #[tokio::test]
+    async fn a_token_that_is_not_a_string_is_refused_by_its_field_and_another_field_is_ignored() {
+        let api = with_extension();
+        api.call("DELETE", "/sync/acme/token", None).await;
+
+        for body in [json!({ "token": 5 }), json!({ "token": null }), json!({})] {
+            let (status, problem) = api.call("PUT", "/sync/acme/token", Some(body.clone())).await;
+            assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")), "{body}");
+        }
+        let (status, problem) = api.call("PUT", "/sync/acme/token", Some(json!({ "token": 5 }))).await;
+        assert_eq!((status, problem["description"].as_str()), (400, Some("token")));
+        assert_eq!(api.sync_view().await.1["tokenSet"], false);
+        let (status, view) =
+            api.call("PUT", "/sync/acme/token", Some(json!({ "token": "secret-value", "extra": 1 }))).await;
+        assert_eq!((status, view["tokenSet"].clone()), (200, json!(true)));
+    }
+
+    #[tokio::test]
+    async fn the_token_cannot_be_replaced_or_removed_while_connected_and_disconnecting_keeps_it() {
+        let api = with_extension();
+        api.call("POST", "/sync/acme/connect", None).await;
+
+        let (status, problem) = api.call("PUT", "/sync/acme/token", Some(json!({ "token": "other" }))).await;
+        assert_eq!((status, problem["code"].as_str()), (409, Some("connected")));
+        assert_eq!(problem["description"], "Disconnect before the token is replaced or removed.");
+        let (status, problem) = api.call("DELETE", "/sync/acme/token", None).await;
+        assert_eq!((status, problem["code"].as_str()), (409, Some("connected")));
+        let (_, view) = api.sync_view().await;
+        assert_eq!(view["tokenSet"], true);
+
+        api.call("POST", "/sync/acme/disconnect", None).await;
+        let (_, view) = api.sync_view().await;
+        assert_eq!((view["connected"].clone(), view["tokenSet"].clone()), (json!(false), json!(true)));
+        let (status, view) = api.call("DELETE", "/sync/acme/token", None).await;
+        assert_eq!((status, view["tokenSet"].clone()), (200, json!(false)));
+    }
+
+    #[tokio::test]
+    async fn an_answer_given_to_the_first_text_is_connected_but_does_not_approve_changes_until_confirmed_again()
+     {
+        use pa_application::port::outbound::SyncStore;
+        use pa_domain::tasks::{ExtensionSettings, Kept};
+        let api = with_extension();
+        let old = ExtensionSettings {
+            connected_at: Some("2026-11-18T08:00:00Z".parse().unwrap()),
+            consent: None,
+            kept: Kept::All,
+            interval_minutes: 5,
+        };
+        api.fakes.store.save_extension_settings("acme", &old).unwrap();
+
+        let (_, view) = api.sync_view().await;
+        assert_eq!((view["connected"].clone(), view["changesApproved"].clone()), (json!(true), json!(false)));
+        let (_, view) = api.call("POST", "/sync/acme/connect", None).await;
+        assert_eq!((view["connected"].clone(), view["changesApproved"].clone()), (json!(true), json!(true)));
+    }
+
+    #[tokio::test]
     async fn connecting_with_no_token_is_a_conflict_and_saving_settings_while_not_connected_is_one_too() {
         let api = api();
-        let (status, problem) = api.call("POST", "/sync/connect", None).await;
+        let (status, problem) = api.call("POST", "/sync/acme/connect", None).await;
         assert_eq!((status, problem["code"].as_str()), (409, Some("no-token")));
 
         let settings = json!({ "keepAll": true, "projectIds": [], "intervalMinutes": 5 });
-        let (status, problem) = api.call("PUT", "/sync/settings", Some(settings)).await;
+        let (status, problem) = api.call("PUT", "/sync/acme/settings", Some(settings)).await;
         assert_eq!((status, problem["code"].as_str()), (409, Some("not-connected")));
     }
 
@@ -1786,28 +3231,27 @@ mod sync {
     async fn dropping_a_kept_project_with_no_choice_is_a_conflict_and_a_word_that_is_not_a_choice_is_a_bad_request()
      {
         let api = with_extension();
-        api.call("POST", "/sync/connect", None).await;
-        api.services.sync.run().await;
+        api.call("POST", "/sync/acme/connect", None).await;
+        api.services.sync.get("acme").unwrap().run().await;
         let keep = json!({ "keepAll": false, "projectIds": ["p1"], "intervalMinutes": 5 });
-        api.call("PUT", "/sync/settings", Some(keep)).await;
-        api.services.sync.run().await;
+        api.call("PUT", "/sync/acme/settings", Some(keep)).await;
+        api.services.sync.get("acme").unwrap().run().await;
 
         let drop = json!({ "keepAll": false, "projectIds": [], "intervalMinutes": 5 });
-        let (status, problem) = api.call("PUT", "/sync/settings", Some(drop.clone())).await;
+        let (status, problem) = api.call("PUT", "/sync/acme/settings", Some(drop.clone())).await;
         assert_eq!((status, problem["code"].as_str()), (409, Some("choice-needed")));
-        let (_, view) = api.call("GET", "/sync", None).await;
+        let (_, view) = api.sync_view().await;
         assert_eq!(view["projects"].as_array().unwrap().iter().filter(|p| p["chosen"] == true).count(), 1);
 
         let mut bad = drop.clone();
         bad["unkept"] = json!("maybe");
-        let (status, problem) = api.call("PUT", "/sync/settings", Some(bad)).await;
-        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+        let (status, problem) = api.call("PUT", "/sync/acme/settings", Some(bad)).await;
+        assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "unkept" })));
 
-        let mut remove = drop;
-        remove["unkept"] = json!("remove");
-        let (status, _) = api.call("PUT", "/sync/settings", Some(remove)).await;
-        assert_eq!(status, 200);
-        api.services.sync.run().await;
+        let remove = json!({ "keepAll": false, "intervalMinutes": 5, "unkept": "remove" });
+        let (status, view) = api.call("PUT", "/sync/acme/settings", Some(remove)).await;
+        assert_eq!((status, view["keptIds"].clone()), (200, json!([])));
+        api.services.sync.get("acme").unwrap().run().await;
         let (_, tasks) = api.call("GET", "/tasks", None).await;
         assert_eq!(tasks, json!([]));
     }
@@ -1815,13 +3259,13 @@ mod sync {
     #[tokio::test]
     async fn saving_the_settings_answers_the_new_view_and_an_interval_out_of_range_is_a_bad_request() {
         let api = with_extension();
-        api.call("POST", "/sync/connect", None).await;
-        api.services.sync.run().await;
+        api.call("POST", "/sync/acme/connect", None).await;
+        api.services.sync.get("acme").unwrap().run().await;
 
         let settings = json!({ "keepAll": false, "projectIds": ["p1"], "intervalMinutes": 10 });
-        let (status, _) = api.call("PUT", "/sync/settings", Some(settings)).await;
-        api.services.sync.run().await;
-        let (_, view) = api.call("GET", "/sync", None).await;
+        let (status, _) = api.call("PUT", "/sync/acme/settings", Some(settings)).await;
+        api.services.sync.get("acme").unwrap().run().await;
+        let (_, view) = api.sync_view().await;
 
         assert_eq!(status, 200);
         assert_eq!((view["keepAll"].clone(), view["intervalMinutes"].clone()), (json!(false), json!(10)));
@@ -1837,12 +3281,21 @@ mod sync {
         let (_, tasks) = api.call("GET", "/tasks", None).await;
         assert_eq!(tasks[0]["title"], "Buy milk");
         let bad = json!({ "keepAll": true, "projectIds": [], "intervalMinutes": 0 });
-        let (status, problem) = api.call("PUT", "/sync/settings", Some(bad)).await;
+        let (status, problem) = api.call("PUT", "/sync/acme/settings", Some(bad)).await;
         assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+        for interval in [json!(-1), json!(u64::from(u32::MAX) + 1)] {
+            let bad = json!({ "keepAll": true, "intervalMinutes": interval });
+            let (status, problem) = api.call("PUT", "/sync/nope/settings", Some(bad)).await;
+            assert_eq!(
+                (status, problem),
+                (400, json!({ "code": "invalid-fields", "description": "intervalMinutes" })),
+                "{interval}"
+            );
+        }
 
-        let (status, view) = api.call("POST", "/sync/disconnect", None).await;
+        let (status, view) = api.call("POST", "/sync/acme/disconnect", None).await;
         assert_eq!((status, view["connected"].clone()), (200, json!(false)));
-        let (status, _) = api.call("POST", "/sync/run", None).await;
+        let (status, _) = api.call("POST", "/sync/acme/run", None).await;
         assert_eq!(status, 200);
     }
 
@@ -1850,21 +3303,337 @@ mod sync {
     async fn after_erase_everything_the_view_still_names_the_kept_projects_so_a_save_of_the_interval_keeps_them()
      {
         let api = with_extension();
-        api.call("POST", "/sync/connect", None).await;
-        api.services.sync.run().await;
+        api.call("POST", "/sync/acme/connect", None).await;
+        api.services.sync.get("acme").unwrap().run().await;
         let keep = json!({ "keepAll": false, "projectIds": ["p1"], "intervalMinutes": 5 });
-        api.call("PUT", "/sync/settings", Some(keep)).await;
-        api.services.sync.run().await;
+        api.call("PUT", "/sync/acme/settings", Some(keep)).await;
+        api.services.sync.get("acme").unwrap().run().await;
         api.call("POST", "/personal-data/erase", Some(json!({ "confirmation": "ERASE" }))).await;
 
-        let (_, view) = api.call("GET", "/sync", None).await;
+        let (_, view) = api.sync_view().await;
         assert_eq!((view["projects"].clone(), view["keptIds"].clone()), (json!([]), json!(["p1"])));
         let interval_only = json!({ "keepAll": false, "projectIds": view["keptIds"], "intervalMinutes": 10 });
-        let (status, saved) = api.call("PUT", "/sync/settings", Some(interval_only)).await;
+        let (status, saved) = api.call("PUT", "/sync/acme/settings", Some(interval_only)).await;
 
         assert_eq!(
             (status, saved["keptIds"].clone(), saved["intervalMinutes"].clone()),
             (200, json!(["p1"]), json!(10))
         );
     }
+}
+
+/// What the routes that read their body through a request type of their own take and refuse: older clients keep
+/// sending what they sent, and each refusal keeps its status.
+mod request_bodies {
+    use pa_application::testing::StubConnector;
+    use pa_domain::model::AttachmentId;
+
+    use super::*;
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n-pixels-";
+
+    async fn upload(api: &Api) -> String {
+        let id = AttachmentId::mint().to_string();
+        let request = topcoat::router::request::Request::builder()
+            .method("PUT")
+            .uri(format!("/attachments/{id}"))
+            .header("content-type", "image/png")
+            .header("attachment-name", "cat.png")
+            .body(Body::from(PNG.to_vec()))
+            .unwrap();
+        assert_eq!(api.router.handle(request).await.status().as_u16(), 200);
+        id
+    }
+
+    async fn post_text(api: &Api, path: &str, body: &str) -> (u16, Value) {
+        let request = topcoat::router::request::Request::builder()
+            .method("POST")
+            .uri(path)
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = api.router.handle(request).await;
+        let status = response.status().as_u16();
+        let bytes = topcoat::router::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    async fn attachments_of(api: &Api, receipt: &Value) -> Value {
+        let id = receipt["sessionId"].as_str().unwrap();
+        let (_, session) = api.call("GET", &format!("/sessions/{id}"), None).await;
+        session["messages"][0]["attachments"].clone()
+    }
+
+    #[tokio::test]
+    async fn a_batch_is_taken_with_the_role_and_full_attachments_older_clients_send_and_with_ids_only() {
+        let api = api();
+        let (first, second) = (upload(&api).await, upload(&api).await);
+        let stored = |id: &str| json!([{ "attachmentId": id, "name": "cat.png", "mediaType": "image/png", "size": PNG.len(), "kind": "IMAGE" }]);
+
+        let (status, old) = api
+            .call(
+                "POST",
+                "/messages",
+                Some(json!({ "sessionId": null, "clientGroupRef": null, "messages": [{
+                    "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00Z",
+                    "text": "Look", "mode": null, "interrupted": null,
+                    "attachments": [{ "attachmentId": first, "name": "x", "mediaType": "x/y", "size": 0, "kind": "FILE" }],
+                }] })),
+            )
+            .await;
+        assert_eq!(status, 200, "{old}");
+        assert_eq!(attachments_of(&api, &old).await, stored(&first));
+
+        let (status, new) = api
+            .call(
+                "POST",
+                "/messages",
+                Some(json!({ "messages": [{
+                    "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00Z", "text": "Look",
+                    "attachments": [{ "attachmentId": second }],
+                }] })),
+            )
+            .await;
+        assert_eq!(status, 200, "{new}");
+        assert_eq!(attachments_of(&api, &new).await, stored(&second));
+    }
+
+    #[tokio::test]
+    async fn a_batch_names_every_malformed_id_and_refuses_a_time_that_is_not_rfc_3339() {
+        let api = api();
+        let message = |id: &str, at: &str, attachment: &str| json!({ "messages": [{ "messageId": id, "authoredAt": at, "text": "hi", "attachments": [{ "attachmentId": attachment }] }] });
+        let valid = MessageId::mint().to_string();
+
+        let (status, problem) =
+            api.call("POST", "/messages", Some(message("m-1", "2026-09-24T10:00:00Z", "a-1"))).await;
+        assert_eq!(
+            (status, problem),
+            (
+                400,
+                json!({ "code": "invalid-fields", "description": "messages[0].messageId, messages[0].attachments[0].attachmentId" })
+            )
+        );
+        let (status, problem) =
+            api.call("POST", "/messages", Some(message(&valid, "yesterday", &valid))).await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-authored-at")));
+        let (status, problem) = api
+            .call(
+                "POST",
+                "/messages",
+                Some(json!({ "messages": [{ "messageId": valid, "authoredAt": "x" }] })),
+            )
+            .await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")), "{problem}");
+    }
+
+    #[tokio::test]
+    async fn an_answer_to_an_approval_has_its_body_read_before_its_id_is_looked_up() {
+        let api = api_on(Fakes::new().with_connector(StubConnector::new()));
+        let unknown = format!("/approvals/{}/answer", MessageId::mint());
+
+        let (status, _) = api.call("POST", "/approvals/nope/answer", Some(json!({ "choice": "ONCE" }))).await;
+        assert_eq!(status, 404);
+        let (status, problem) = api.call("POST", &unknown, Some(json!({ "choice": "NEVER" }))).await;
+        assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "choice" })));
+        let (status, problem) =
+            api.call("POST", &unknown, Some(json!({ "choice": "ONCE", "reason": 1 }))).await;
+        assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "reason" })));
+        let (status, problem) =
+            api.call("POST", &unknown, Some(json!({ "choice": "ONCE", "extra": 1 }))).await;
+        assert_eq!((status, problem["code"].as_str()), (404, Some("approval-not-found")));
+        let (status, _) = api.call("POST", "/approvals/nope/answer", Some(json!({}))).await;
+        assert_eq!(status, 400);
+        let (status, problem) = post_text(&api, &unknown, "not json").await;
+        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+    }
+
+    #[tokio::test]
+    async fn a_mail_act_refuses_an_unknown_choice_before_it_looks_for_the_mail() {
+        let api = api();
+
+        let (status, problem) =
+            api.call("POST", "/mail/m1/archive", Some(json!({ "choice": "NEVER" }))).await;
+        assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "choice" })));
+        for body in [json!({}), json!({ "choice": null }), json!({ "choice": "ONCE", "extra": 1 })] {
+            let (status, problem) = api.call("POST", "/mail/m1/unarchive", Some(body.clone())).await;
+            assert_eq!((status, problem["code"].as_str()), (424, Some("mail-unavailable")), "{body}");
+        }
+    }
+}
+
+/// What the types Wirespec 0.24.0 generates for Rust make of this backend's wire (PER-178).
+/// Each test pins today's answer; one that flips means the emitter changed.
+mod wirespec_wire {
+    use pa_contract::model::assistant_role::AssistantRole;
+    use pa_contract::model::context_settings::ContextSettings;
+    use pa_contract::model::harness_settings::HarnessSettings;
+    use pa_contract::model::harness_view::HarnessView;
+    use pa_contract::model::instant::Instant;
+    use pa_contract::model::message::Message;
+    use pa_contract::model::message_id::MessageId as WireMessageId;
+    use pa_contract::model::model_health::ModelHealth;
+    use pa_contract::model::model_list::ModelList;
+    use pa_contract::model::send_messages::SendMessages;
+    use pa_contract::model::send_messages_receipt::SendMessagesReceipt;
+    use pa_contract::model::session::Session;
+    use pa_contract::model::session_summary::SessionSummary;
+    use pa_contract::model::user_message_input::UserMessageInput;
+    use pa_contract::model::user_role::UserRole;
+
+    use super::*;
+
+    fn batch() -> SendMessages {
+        SendMessages {
+            session_id: None,
+            client_group_ref: None,
+            messages: vec![UserMessageInput {
+                message_id: WireMessageId { value: MessageId::mint().to_string() },
+                authored_at: Instant { value: "2026-09-24T10:00:00+02:00".into() },
+                text: "hi".into(),
+                mode: None,
+                attachments: None,
+            }],
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_reads_its_reply_through_the_generated_message_union() {
+        let api = api();
+        let (_, receipt) = api.send(None, "hi").await;
+        let id = receipt["sessionId"].as_str().unwrap().to_string();
+        api.services.replies.idle(&SessionId(id.clone())).await;
+        let (_, session) = api.call("GET", &format!("/sessions/{id}"), None).await;
+        assert_eq!(session["messages"][1]["role"], "ASSISTANT", "{session}");
+
+        let read = serde_json::from_value::<Session>(session.clone()).unwrap();
+
+        assert!(matches!(&read.messages[0], Message::UserMessage(m) if m.role == UserRole::USER), "{read:?}");
+        let Message::AssistantMessage(reply) = &read.messages[1] else { panic!("{read:?}") };
+        assert_eq!(reply.role, AssistantRole::ASSISTANT);
+        assert_eq!(reply.answers[0].value, session["messages"][0]["messageId"].as_str().unwrap());
+        let (_, list) = api.call("GET", "/sessions", None).await;
+        assert_eq!(serde_json::from_value::<Vec<SessionSummary>>(list).unwrap()[0].session_id.value, id);
+    }
+
+    #[tokio::test]
+    async fn a_generated_batch_is_taken_with_its_absent_fields_sent_as_null() {
+        let api = api();
+        let sent = serde_json::to_value(batch()).unwrap();
+        assert_eq!(sent["messages"][0]["attachments"], Value::Null);
+        assert_eq!(sent["clientGroupRef"], Value::Null);
+
+        let (status, receipt) = api.call("POST", "/messages", Some(sent)).await;
+
+        assert_eq!(status, 200, "{receipt}");
+        assert_eq!(serde_json::from_value::<SendMessagesReceipt>(receipt).unwrap().accepted.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_generated_partial_harness_save_sets_only_the_field_it_carries() {
+        let api = api();
+        let save = HarnessSettings {
+            context: Some(ContextSettings { part5_floor: Some(2000), ..Default::default() }),
+            ..Default::default()
+        };
+
+        let (status, view) = api.call("PUT", "/harness", Some(serde_json::to_value(save).unwrap())).await;
+
+        assert_eq!(status, 200, "{view}");
+        assert_eq!(view["settings"]["context"]["part5Floor"], 2000);
+        assert_eq!(view["overridden"], json!(["context.part5_floor"]));
+    }
+
+    #[tokio::test]
+    async fn the_leaf_views_read_as_the_generated_types() {
+        let api = api();
+        let (_, health) = api.call("GET", "/models/health", None).await;
+        assert_eq!(serde_json::from_value::<ModelHealth>(health).unwrap().waiting, 0);
+        let (_, view) = api.call("GET", "/harness", None).await;
+        let view = serde_json::from_value::<HarnessView>(view).unwrap();
+        assert_eq!(view.settings.context.unwrap().window, Some(16000));
+        let (status, models) = api.call("GET", "/models", None).await;
+        assert_eq!(status, 200, "{models}");
+        serde_json::from_value::<ModelList>(models).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_reply_lists_the_task_its_call_created_as_a_link() {
+    let api = api();
+    api.fakes.model.answer(Answer::Call("create_task".into(), r#"{"title":"Report"}"#.into()));
+    api.fakes.model.answer(Answer::Text("Added.".into()));
+    let (_, receipt) = api.send(None, "add the report").await;
+    let id = receipt["sessionId"].as_str().unwrap().to_string();
+    api.services.replies.idle(&SessionId(id.clone())).await;
+
+    let (_, session) = api.call("GET", &format!("/sessions/{id}"), None).await;
+    let (_, tasks) = api.call("GET", "/tasks", None).await;
+
+    assert_eq!(
+        session["messages"][1]["links"],
+        json!([{ "kind": "TASK", "id": tasks[0]["taskId"], "title": "Report" }])
+    );
+}
+
+#[tokio::test]
+async fn the_undo_of_inform_answers_stays_when_the_text_cannot_be_removed_and_424_with_a_vault_word_when_the_vault_is_off()
+ {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    settings.mail_assist.enabled = true;
+    settings.vault = Some(pa_domain::vault::VaultChoice::new("/home/me/vault", None));
+    let fakes = Fakes::new().with_gmail_mails(1);
+    fakes.vault.folder("/home/me/vault");
+    fakes.vault.put("Projects/Plan.md", "# Plan\n\nPapers.\n", "2026-09-20T10:00:00Z");
+    fakes
+        .model
+        .proposal(Ok(pa_domain::mail::MailProposal::new(pa_domain::mail::ProposedAct::Inform, "News.")));
+    let api = api_with(fakes, settings);
+    api.call("POST", "/mail/runs", None).await;
+    while api.call("GET", "/mail/runs/latest", None).await.1["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let inform = json!({ "note": "Projects/Plan.md", "text": "Viewing at 14:00.", "choice": "ONCE" });
+    let (status, done) = api.call("POST", "/mail/runs/mails/m1/inform", Some(inform)).await;
+    assert_eq!((status, done["status"].clone()), (200, json!("DONE")));
+
+    api.fakes.vault.remove_folder("/home/me/vault");
+    let (status, off) =
+        api.call("POST", "/mail/runs/mails/m1/inform/undo", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, off["code"].clone()), (424, json!("mail-unavailable")));
+    assert!(!off["description"].as_str().unwrap().contains("mailbox"), "{off}");
+    api.fakes.vault.folder("/home/me/vault");
+
+    let edited = api.fakes.vault.get("Projects/Plan.md").unwrap().replace("Viewing at 14:00.", "My words.");
+    api.fakes.vault.put("Projects/Plan.md", &edited, "2026-09-26T10:00:00Z");
+    let (status, stays) =
+        api.call("POST", "/mail/runs/mails/m1/inform/undo", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, stays["status"].clone()), (200, json!("STAYS")));
+    let shown: Value = serde_json::from_str(stays["arguments"].as_str().unwrap()).unwrap();
+    assert_eq!(shown["note"], json!("Projects/Plan.md"));
+    assert_eq!(api.fakes.vault.get("Projects/Plan.md").unwrap(), edited);
+}
+
+#[tokio::test]
+async fn inform_on_a_row_whose_proposals_do_not_include_inform_is_refused_with_409_and_writes_nothing() {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    settings.mail_assist.enabled = true;
+    settings.vault = Some(pa_domain::vault::VaultChoice::new("/home/me/vault", None));
+    let fakes = Fakes::new().with_gmail_mails(1);
+    fakes.vault.folder("/home/me/vault");
+    fakes.vault.put("Projects/Plan.md", "# Plan\n\nPapers.\n", "2026-09-20T10:00:00Z");
+    fakes
+        .model
+        .proposal(Ok(pa_domain::mail::MailProposal::new(pa_domain::mail::ProposedAct::Archive, "News.")));
+    let api = api_with(fakes, settings);
+    api.call("POST", "/mail/runs", None).await;
+    while api.call("GET", "/mail/runs/latest", None).await.1["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let inform = json!({ "note": "Projects/Plan.md", "text": "Viewing at 14:00.", "choice": "ONCE" });
+
+    let (status, refused) = api.call("POST", "/mail/runs/mails/m1/inform", Some(inform)).await;
+
+    assert_eq!((status, refused["code"].clone()), (409, json!("mail-inform-refused")));
+    assert_eq!(api.fakes.vault.get("Projects/Plan.md").as_deref(), Some("# Plan\n\nPapers.\n"));
 }

@@ -9,9 +9,9 @@ use ratatui::crossterm::execute;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::connect_async;
-use tokio_tungstenite::tungstenite::Message as Frame;
+use tokio_tungstenite::tungstenite::{Error as TungsteniteError, Message as Frame};
 
-use crate::api::{Backend, parse_reply_event, stream_url};
+use crate::api::{Backend, parse_reply_event, stream_refused, stream_url};
 use crate::app::{App, Effect, Event};
 use crate::view::draw;
 
@@ -19,7 +19,7 @@ const FRAME: Duration = Duration::from_millis(125);
 /// The client's poll: how a stored reply reaches a client whose socket is down (ADR 0011).
 const POLL_EVERY: Duration = Duration::from_secs(3);
 const REFRESH_EVERY: Duration = Duration::from_secs(30);
-/// How often the client asks whether the model server has memory for the model (ADR 0028).
+/// How often the client asks whether the model server has memory for the model (ADR 0052).
 const HEALTH_EVERY: Duration = Duration::from_secs(15);
 /// The client's reconnect backoff (docs/spec/streaming.md).
 const RETRY: [Duration; 4] =
@@ -58,7 +58,7 @@ impl Driver {
             }
             Effect::Send(batch) => {
                 tokio::spawn(async move {
-                    let message_id = batch.messages[0].message_id.clone();
+                    let message_id = batch.messages[0].message_id.value.clone();
                     let _ = tx.send(Event::Sent { message_id, result: backend.send(&batch).await });
                 });
             }
@@ -112,6 +112,11 @@ impl Driver {
                     let _ = tx.send(Event::Retried(backend.retry_reply(&session_id, &answers).await));
                 });
             }
+            Effect::CancelReply(id) => {
+                tokio::spawn(async move {
+                    let _ = tx.send(Event::Cancelled(backend.cancel_reply(&id).await));
+                });
+            }
             Effect::Calendar => {
                 tokio::spawn(async move {
                     let _ = tx.send(Event::Calendar(backend.calendar().await));
@@ -133,13 +138,25 @@ impl Driver {
                     let _ = tx.send(Event::MailRead(backend.mail_message(&id).await));
                 });
             }
+            Effect::MailAssist(id) => {
+                tokio::spawn(async move {
+                    let result = backend.mail_assist(&id).await;
+                    let _ = tx.send(Event::MailAssist { id, result });
+                });
+            }
+            Effect::DiscussMail(id) => {
+                tokio::spawn(async move {
+                    let _ = tx.send(Event::Discussed(backend.discuss_mail(&id).await));
+                });
+            }
             Effect::Follow(id) => self.follow(id),
             Effect::Quit => self.follow(None),
         }
     }
 
     /// The stream is a view: a socket that never opens costs the live text and the meters, and the poll still
-    /// brings the stored reply. A dropped socket reconnects with the client's backoff.
+    /// brings the stored reply. A dropped socket reconnects with the client's backoff, unless the backend refused it
+    /// because the Session is gone.
     fn follow(&mut self, session_id: Option<String>) {
         if let Some(old) = self.follower.take() {
             old.abort();
@@ -153,21 +170,25 @@ impl Driver {
         self.follower = Some(tokio::spawn(async move {
             let mut attempt = 0;
             loop {
-                if let Ok((mut socket, _)) = connect_async(url.as_str()).await {
-                    attempt = 0;
-                    if tx.send(Event::StreamUp).is_err() {
-                        return;
-                    }
-                    while let Some(Ok(frame)) = socket.next().await {
-                        if let Frame::Text(text) = frame
-                            && let Some(event) = parse_reply_event(&text)
-                            && tx.send(Event::Reply(event)).is_err()
-                        {
+                match connect_async(url.as_str()).await {
+                    Err(TungsteniteError::Http(response)) if stream_refused(&response) => return,
+                    Err(_) => {}
+                    Ok((mut socket, _)) => {
+                        attempt = 0;
+                        if tx.send(Event::StreamUp).is_err() {
                             return;
                         }
-                    }
-                    if tx.send(Event::StreamDown).is_err() {
-                        return;
+                        while let Some(Ok(frame)) = socket.next().await {
+                            if let Frame::Text(text) = frame
+                                && let Some(event) = parse_reply_event(&text)
+                                && tx.send(Event::Reply(event)).is_err()
+                            {
+                                return;
+                            }
+                        }
+                        if tx.send(Event::StreamDown).is_err() {
+                            return;
+                        }
                     }
                 }
                 tokio::time::sleep(RETRY[attempt.min(RETRY.len() - 1)]).await;

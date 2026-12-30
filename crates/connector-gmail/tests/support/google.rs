@@ -20,6 +20,7 @@ pub struct Request {
     pub query: HashMap<String, Vec<String>>,
     pub authorization: Option<String>,
     pub form: HashMap<String, String>,
+    pub body: String,
 }
 
 #[derive(Clone)]
@@ -104,6 +105,10 @@ fn mails() -> Vec<Mail> {
                 ("Date", "Mon, 5 Oct 2026 09:00:00 +0000"),
                 ("Authentication-Results", "mx.google.com; dmarc=pass header.from=example.invalid"),
                 ("authentication-results", "evil.example; dmarc=fail"),
+                (
+                    "List-Unsubscribe",
+                    "<mailto:off@example.invalid>, <https://example.invalid/unsubscribe?u=1>",
+                ),
             ]),
             mime_type: "multipart/alternative".into(),
             parts: json!([
@@ -184,6 +189,7 @@ impl FakeGoogle {
                     .into_iter()
                     .map(|(k, mut v)| (k, v.remove(0)))
                     .collect(),
+                body: String::from_utf8_lossy(&r.body).to_string(),
             })
             .collect()
     }
@@ -194,6 +200,14 @@ impl FakeGoogle {
 
     pub async fn gmail_requests(&self) -> Vec<Request> {
         self.requests().await.into_iter().filter(|r| r.path.starts_with("/gmail/")).collect()
+    }
+
+    pub async fn label_creations(&self) -> Vec<Request> {
+        self.requests()
+            .await
+            .into_iter()
+            .filter(|r| r.method == "POST" && r.path == "/gmail/v1/users/me/labels")
+            .collect()
     }
 
     pub async fn modify_requests(&self) -> Vec<Request> {
@@ -223,6 +237,8 @@ impl Respond for Google {
             (401, json!({ "error": { "code": 401 } }).to_string())
         } else if method == "POST" && is_modify_path(path) {
             modify(&mut state, path, &body)
+        } else if method == "POST" && path == "/gmail/v1/users/me/labels" {
+            create_label(&mut state, &body)
         } else if method != "GET" {
             (405, "{}".into())
         } else if path == "/gmail/v1/users/me/labels" {
@@ -277,6 +293,18 @@ fn token_response(state: &State, form: &HashMap<String, Vec<String>>) -> (u16, S
     }
 }
 
+/// users.labels.create: a name that exists answers 409, as Gmail does.
+fn create_label(state: &mut State, body: &str) -> (u16, String) {
+    let body: Value = serde_json::from_str(body).unwrap();
+    let name = body["name"].as_str().unwrap_or_default().to_string();
+    if state.labels.iter().any(|l| l.name.eq_ignore_ascii_case(&name)) {
+        return (409, json!({ "error": { "code": 409 } }).to_string());
+    }
+    let id = format!("Label_{}", state.labels.len() + 1);
+    state.labels.push(LabelDef { id: id.clone(), name: name.clone(), kind: "user".into() });
+    (200, json!({ "id": id, "name": name, "type": "user" }).to_string())
+}
+
 fn modify(state: &mut State, path: &str, body: &str) -> (u16, String) {
     let id = path.trim_start_matches("/gmail/v1/users/me/messages/").trim_end_matches("/modify").to_string();
     if !state.mails.iter().any(|m| m.id == id) {
@@ -307,9 +335,10 @@ fn message(state: &State, id: &str, format: Option<&str>) -> (u16, String) {
         .map(|(name, value)| json!({ "name": name, "value": value }))
         .collect();
     let payload = json!({ "mimeType": mail.mime_type, "headers": headers, "parts": mail.parts });
+    let label_ids: Vec<String> = state.label_ids_of_mail.get(id).into_iter().flatten().cloned().collect();
     (
         200,
-        json!({ "id": id, "threadId": format!("t-{id}"), "snippet": mail.snippet, "payload": payload })
+        json!({ "id": id, "threadId": format!("t-{id}"), "labelIds": label_ids, "snippet": mail.snippet, "payload": payload })
             .to_string(),
     )
 }

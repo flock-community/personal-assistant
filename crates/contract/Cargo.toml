@@ -1,0 +1,17 @@
+[package]
+name = "pa-contract"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true
+wirespec-serde.workspace = true
+
+[lints]
+workspace = true

@@ -1,18 +1,59 @@
 //! The OpenAI-compatible wire format the model servers speak.
 
+use std::iter;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use pa_application::port::outbound::ModelError;
+use pa_domain::attachment::{AttachmentKind, image_type};
 use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
-use pa_domain::mail::VerdictReply;
+use pa_domain::mail::{MailProposal, ProposedAct, VerdictReply, task_title};
 use pa_domain::round::BriefReply;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+/// A message's content: text, or text and the images and videos after it (ADR 0059).
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum Content<'a> {
+    Text(&'a str),
+    Parts(Vec<Part<'a>>),
+}
+
+/// A content part in the OpenAI shape that llama-server, oMLX and vLLM read: a media file is a data URL. `video_url`
+/// is the part vLLM and the Qwen-VL servers take for a video.
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(super) enum Part<'a> {
+    Text { text: &'a str },
+    ImageUrl { image_url: DataUrl },
+    VideoUrl { video_url: DataUrl },
+}
+
+#[derive(Serialize)]
+pub(super) struct DataUrl {
+    pub url: String,
+}
+
+impl Part<'_> {
+    pub fn media(kind: AttachmentKind, media_type: &str, bytes: &[u8]) -> Option<Self> {
+        let url =
+            |media_type| DataUrl { url: format!("data:{media_type};base64,{}", STANDARD.encode(bytes)) };
+        match kind {
+            AttachmentKind::Image => Some(Part::ImageUrl { image_url: url(media_type) }),
+            AttachmentKind::Video => Some(Part::VideoUrl { video_url: url(media_type) }),
+            AttachmentKind::Document => Some(Part::ImageUrl { image_url: url(image_type(bytes)?) }),
+            AttachmentKind::File => None,
+        }
+    }
+}
 
 /// An assistant message that asks for a tool has no content, and a tool message answers one call by its id.
 #[derive(Serialize)]
 pub(super) struct ChatMessage<'a> {
     pub role: &'static str,
-    pub content: Option<&'a str>,
+    pub content: Option<Content<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<WireToolCall<'a>>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -21,7 +62,16 @@ pub(super) struct ChatMessage<'a> {
 
 impl<'a> ChatMessage<'a> {
     pub fn text(role: &'static str, content: &'a str) -> Self {
-        Self { role, content: Some(content), tool_calls: None, tool_call_id: None }
+        Self { role, content: Some(Content::Text(content)), tool_calls: None, tool_call_id: None }
+    }
+
+    /// A user message with its images and videos after its text.
+    pub fn with_media(content: &'a str, media: Vec<Part<'a>>) -> Self {
+        if media.is_empty() {
+            return Self::text("user", content);
+        }
+        let parts = iter::once(Part::Text { text: content }).chain(media).collect();
+        Self { role: "user", content: Some(Content::Parts(parts)), tool_calls: None, tool_call_id: None }
     }
 
     /// A Connector exchange is the call the model made and the tool message that answered it.
@@ -40,7 +90,7 @@ impl<'a> ChatMessage<'a> {
             },
             Self {
                 role: "tool",
-                content: Some(&exchange.result),
+                content: Some(Content::Text(&exchange.result)),
                 tool_calls: None,
                 tool_call_id: Some(&call.id),
             },
@@ -131,6 +181,10 @@ impl<'a> ChatCompletionRequest<'a> {
         Self { response_format: Some(verdict_format()), ..self }
     }
 
+    pub fn with_proposal_format(self) -> Self {
+        Self { response_format: Some(proposal_format()), ..self }
+    }
+
     pub fn with_round_format(self) -> Self {
         Self { response_format: Some(round_format()), ..self }
     }
@@ -162,6 +216,24 @@ pub(super) fn verdict_format() -> Value {
                 ("reason", json!({ "type": "string" })),
                 ("spamOrPhishing", json!({ "type": "boolean" })),
                 ("assistantInstructions", json!({ "type": "boolean" })),
+            ]),
+        },
+    })
+}
+
+/// The reason comes before the act it supports, and the act before the title and day that only a task has: field order
+/// is generation order.
+pub(super) fn proposal_format() -> Value {
+    json!({
+        "type": "json_schema",
+        "json_schema": {
+            "name": "mail_proposal",
+            "strict": true,
+            "schema": object(&[
+                ("reason", json!({ "type": "string" })),
+                ("act", json!({ "type": "string", "enum": ["archive", "reply", "task", "keep", "inform"] })),
+                ("title", json!({ "type": "string" })),
+                ("due", json!({ "type": "string" })),
             ]),
         },
     })
@@ -283,6 +355,17 @@ pub(super) struct Timings {
     pub prompt_n: Option<usize>,
     pub cache_n: Option<usize>,
     pub prompt_ms: Option<f64>,
+    pub predicted_n: Option<usize>,
+    pub predicted_ms: Option<f64>,
+}
+
+impl Timings {
+    /// llama-server's own decode speed: the tokens it generated over the time it spent generating them.
+    pub fn decode_rate(&self) -> Option<f64> {
+        let tokens = self.predicted_n? as f64;
+        let ms = self.predicted_ms.filter(|ms| *ms > 0.0)?;
+        (tokens > 0.0).then_some(tokens * 1000.0 / ms)
+    }
 }
 
 /// One server-sent event of a streamed completion. The last events carry the usage and, from llama-server, timings.
@@ -304,7 +387,17 @@ pub(super) struct ChunkChoice {
 #[derive(Deserialize)]
 pub(super) struct Delta {
     pub content: Option<String>,
+    pub reasoning_content: Option<String>,
+    pub reasoning: Option<String>,
     pub tool_calls: Option<Vec<ToolCallDelta>>,
+}
+
+impl Delta {
+    /// Whether the model generated anything in this event: text, thinking or a piece of a call.
+    pub fn generated(&self) -> bool {
+        [&self.content, &self.reasoning_content, &self.reasoning].into_iter().flatten().any(|t| !t.is_empty())
+            || self.tool_calls.as_ref().is_some_and(|c| !c.is_empty())
+    }
 }
 
 /// A fragment of a call the model writes: the calls of a reply are told apart by `index`, and the arguments arrive
@@ -361,7 +454,7 @@ impl ToolCallFragments {
 }
 
 /// oMLX's `/v1/models/status`: its estimate of each model's size and the ceiling a model must fit under, in bytes
-/// (ADR 0028). oMLX writes GB for 2^30 bytes.
+/// (ADR 0052). oMLX writes GB for 2^30 bytes.
 #[derive(Deserialize)]
 pub(super) struct ModelStatusResponse {
     final_ceiling: Option<u64>,
@@ -502,6 +595,37 @@ pub(super) fn parse_verdict(content: &str) -> Result<VerdictReply, ModelError> {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ProposalDto {
+    reason: String,
+    act: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    due: String,
+}
+
+/// The reason and the act are required, the act is one of the four, and nothing may follow the object. A title and a
+/// day count for a task only; a title that is blank after cleaning, or a day that is not `YYYY-MM-DD`, is left out.
+/// The error text is fixed: the content is the model's output about someone's mail.
+pub(super) fn parse_proposal(content: &str) -> Result<MailProposal, ModelError> {
+    let refused = || ModelError::Failed("the model's proposal does not parse".into());
+    let dto: ProposalDto = serde_json::from_str(content).map_err(|_| refused())?;
+    let act = ProposedAct::from_answer(&dto.act).ok_or_else(refused)?;
+    let task = act == ProposedAct::Task;
+    Ok(MailProposal {
+        act,
+        reason: dto.reason,
+        title: task.then(|| task_title(&dto.title)).flatten(),
+        due: task.then(|| dto.due.parse().ok()).flatten(),
+        link: None,
+        draft: None,
+        note: None,
+        text: None,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BriefDto {
     brief: String,
 }
@@ -565,6 +689,12 @@ mod tests {
     }
 
     #[test]
+    fn a_thinking_delta_under_both_the_old_and_the_new_key_reads_as_generated() {
+        let delta: Delta = serde_json::from_str(r#"{"reasoning":"Hm","reasoning_content":"Hm"}"#).unwrap();
+        assert!(delta.generated());
+    }
+
+    #[test]
     fn each_statement_names_its_own_language_before_its_text_so_a_batch_can_mix_languages() {
         let format = extraction_format();
         let order = required(&format["json_schema"]["schema"]["properties"]["statements"]["items"]);
@@ -583,6 +713,38 @@ mod tests {
         let order = required(&verdict_format()["json_schema"]["schema"]);
         assert!(position(&order, "reason") < position(&order, "spamOrPhishing"));
         assert!(position(&order, "reason") < position(&order, "assistantInstructions"));
+    }
+
+    #[test]
+    fn the_reason_precedes_the_act_in_the_proposal_schema_and_a_proposal_parses_only_with_one_of_the_four_acts()
+     {
+        let order = required(&proposal_format()["json_schema"]["schema"]);
+        assert!(position(&order, "reason") < position(&order, "act"));
+        let parsed =
+            parse_proposal(r#"{"reason":"A receipt.","act":"archive","title":"","due":""}"#).unwrap();
+        assert_eq!((parsed.act, parsed.reason.as_str()), (ProposedAct::Archive, "A receipt."));
+        for refused in
+            [r#"{"reason":"x","act":"delete"}"#, r#"{"reason":"x"}"#, r#"{"reason":"x","act":"keep","y":1}"#]
+        {
+            assert!(parse_proposal(refused).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_task_proposal_carries_a_clean_title_and_a_day_and_another_act_carries_neither() {
+        let task = parse_proposal(
+            r#"{"reason":"Pay.","act":"task","title":"  Pay\nthe invoice ","due":"2026-12-15"}"#,
+        )
+        .unwrap();
+        assert_eq!(task.title.as_deref(), Some("Pay the invoice"));
+        assert_eq!(task.due, chrono::NaiveDate::from_ymd_opt(2026, 12, 15));
+        let loose = parse_proposal(r#"{"reason":"x","act":"task","title":"","due":"next week"}"#).unwrap();
+        assert_eq!((loose.title, loose.due), (None, None));
+        let keep = parse_proposal(r#"{"reason":"x","act":"keep","title":"Pay","due":"2026-12-15"}"#).unwrap();
+        assert_eq!((keep.title, keep.due), (None, None));
+        assert!(parse_proposal(r#"{"reason":"x","act":"waiting_for"}"#).is_err());
+        let order = required(&proposal_format()["json_schema"]["schema"]);
+        assert!(position(&order, "act") < position(&order, "title"));
     }
 
     #[test]

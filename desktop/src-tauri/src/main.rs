@@ -1,22 +1,17 @@
-mod control;
-mod login_env;
-mod stack;
-
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex},
     thread,
-    time::SystemTime,
 };
 
-use serde::Deserialize;
+use pa_stack::{CLIENT_PORT, Launched, Screen, Stack, Status, control};
+use serde::{Deserialize, Serialize};
 use signal_hook::{
     consts::{SIGHUP, SIGINT, SIGTERM},
     iterator::Signals,
 };
-use stack::{CLIENT_PORT, Screen, Stack, Status};
 use tauri::{
     AppHandle, Manager, RunEvent, Runtime, State, Url, WindowEvent,
     menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu},
@@ -176,9 +171,30 @@ fn own_quit(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The client's theme, which the client sends on every change so the status view, on another origin with its own
+/// storage, shows in the same colours. `None` until the client has loaded in this run.
+#[derive(Default)]
+struct ClientTheme(Mutex<Option<String>>);
+
+/// The status view's state, with the client's theme beside the stack's status.
+#[derive(Serialize)]
+struct StatusView {
+    #[serde(flatten)]
+    status: Status,
+    theme: Option<String>,
+}
+
 #[tauri::command]
-fn status(stack: State<Arc<Stack>>) -> Status {
-    stack.status()
+fn status(stack: State<Arc<Stack>>, theme: State<ClientTheme>) -> StatusView {
+    StatusView { status: stack.status(), theme: theme.0.lock().unwrap().clone() }
+}
+
+/// Called by the client (capabilities/client.json). The status view applies only the themes it knows.
+#[tauri::command]
+fn set_theme(theme: String, state: State<ClientTheme>) {
+    if theme.len() <= 64 {
+        *state.0.lock().unwrap() = Some(theme);
+    }
 }
 
 #[tauri::command]
@@ -213,18 +229,17 @@ fn answer_quit(app: AppHandle, stack: State<Arc<Stack>>, keep: Option<bool>, rem
     app.exit(0);
 }
 
-struct Launched {
-    exe: Option<PathBuf>,
-    at: SystemTime,
-}
+/// Update and Restart from the client: a relaunch is pending once `make desktop` rebuilt the app.
+struct Window(AppHandle);
 
-impl Launched {
-    /// Whether the app's binary was rebuilt (`make desktop`) since it started, so a relaunch would run the new one.
+impl control::Host for Window {
     fn relaunch_pending(&self) -> bool {
-        self.exe
-            .as_ref()
-            .and_then(|exe| fs::metadata(exe).and_then(|meta| meta.modified()).ok())
-            .is_some_and(|modified| modified > self.at)
+        self.0.state::<Launched>().relaunch_pending()
+    }
+
+    fn relaunch(&self) {
+        keep_model_server_without_asking(&self.0, true);
+        self.0.request_restart();
     }
 }
 
@@ -266,7 +281,7 @@ fn main() {
                 let _ = webview.eval("document.documentElement.dataset.desktop = ''");
             }
         })
-        .invoke_handler(tauri::generate_handler![status, restart, log, assistant, answer_quit])
+        .invoke_handler(tauri::generate_handler![status, restart, log, assistant, answer_quit, set_theme])
         // Closing the window quits the app through the same question as Quit.
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -281,13 +296,14 @@ fn main() {
             let repo = repo_path(&config);
             app.manage(ConfigPath(config));
             app.manage(KeepModelServer::default());
+            app.manage(ClientTheme::default());
             let to_screen = {
                 let (handle, status_url) = (handle.clone(), status_url.clone());
                 move |screen| show(&handle, &status_url, screen)
             };
             let stack = Stack::new(repo, &app.path().app_log_dir()?, Box::new(to_screen))?;
             app.manage(status_url);
-            app.manage(Launched { exe: env::current_exe().ok(), at: SystemTime::now() });
+            app.manage(Launched::now());
             app.manage(stack.clone());
             if let Some(client) = demo_client() {
                 app.get_webview_window("main").expect("the main window").navigate(client)?;
@@ -295,7 +311,7 @@ fn main() {
                 return Ok(());
             }
             app.set_menu(menu(&handle)?)?;
-            control::serve(handle.clone());
+            control::serve(stack.clone(), Window(handle.clone()));
             quit_on_signal(handle);
             stack.start();
             stack.watch_for_updates();

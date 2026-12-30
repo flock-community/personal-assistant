@@ -1,4 +1,4 @@
-//! ADR 0034: the web search Connector sends the query to the search origin only, as a Lookup that offers Once only.
+//! ADR 0054: the web search Connector sends the query to the search origin only, as a Lookup that offers Once only.
 
 use std::sync::Arc;
 

@@ -1,6 +1,8 @@
 # Erase Everything destroys all Personal Data and keeps the user's setup
 
-Amended by ADR 0045: the next Sync brings the Linked Tasks back.
+Amended by ADR 0081: with the Vault notes ticked, Erase Everything also takes the text a Mail Inbox Run's Inform added out of the notes Inform made, and deletes such a note when nothing else is in it.
+
+Amended by ADR 0047: the next Sync brings the Linked Tasks back.
 
 Amends ADR 0001 and ADR 0013.
 
@@ -14,7 +16,7 @@ Amends ADR 0001 and ADR 0013.
   exchanges, Notebook page records, Blocked Calls, the Projects and Tasks the user keeps, what the assistant stored
   about the user's mail (ADR 0038) and the Rounds with their Watermarks and Latest developments (ADR 0040). The user's
   setup: the Approvals that stand for every Session (ALWAYS), the Harness Settings (ADR 0036), the Vault the user
-  chose (ADR 0037) and the assistant's name (ADR 0035).
+  chose (ADR 0037) and the assistant's name (ADR 0055).
 - The Connectors' credentials are not in the store. They are in the environment and in `.env` (ADR 0022, ADR 0023).
 - The Notebook folder holds pages the model wrote from Facts, an index and a log, each marked with the owned-by line
   (ADR 0025). Their text is Personal Data.
@@ -68,10 +70,12 @@ Erase Everything does not reach, so a summary it stores after is what a new user
   text is still exactly what the assistant wrote. A note the user changed stays, and the answer counts it. The
   Disclosures are the only record of which notes the assistant wrote, so a later Erase Everything no longer finds them.
 - A Page edit not yet read back is lost with its page.
-- A voice note still on the phone (ADR 0034) arrives after it as a new Session.
+- A voice note still on the phone (ADR 0056) arrives after it as a new Session.
 - The next Round reads the Vault as if for the first time: it has no Watermark left. The mail prefetch, when switched
   on, runs at its next wake, because it has no last run left, unless a prefetch ended while the erase ran. That one
   may leave its last-run time, a timestamp without mail content, and the next prefetch then runs at its usual interval.
+  It, or a sweep that ended while the erase ran, may also leave its row in the run log, with times and counts but no
+  mail content.
 - A new table of Personal Data must be added to the statements of `persistence/personal_data.rs`. The adapter test
   fills every table and fails when one is not emptied.
 - The Audit Export shows the focus of each day, the whole session state and the part of each Fact, so the user can see

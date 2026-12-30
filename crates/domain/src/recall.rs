@@ -65,6 +65,7 @@ mod tests {
             authored_at: Utc.timestamp_opt(0, 0).unwrap(),
             text: text.into(),
             mode: Mode::Sparring.id(),
+            attachments: Vec::new(),
         }
     }
 

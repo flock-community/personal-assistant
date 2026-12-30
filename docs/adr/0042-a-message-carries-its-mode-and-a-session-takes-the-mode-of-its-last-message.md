@@ -15,7 +15,7 @@ and the per-Message instructions below are gone.
   the backend yet when the user writes in it: the backend mints it from the first batch (ADR 0011).
 - The System Framing has a cap of 950 tokens. The framing outside an Onboarding Session is close to it. It must stay
   the same between turns, so the cached prefix is reused (ADR 0018).
-- A Voice note is a Braindump (ADR 0034). Its transcript is stored in a Session of its own.
+- A Voice note is a Braindump (ADR 0056). Its transcript is stored in a Session of its own.
 
 ## Decision
 

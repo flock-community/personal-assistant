@@ -85,6 +85,7 @@ async fn a_reply_the_model_fails_is_void_the_stream_is_told_and_nothing_is_store
 async fn a_client_group_ref_maps_to_one_session() {
     let app = App::new();
     let send = |text: &str| SendMessages {
+        attached: Default::default(),
         session_id: None,
         client_group_ref: Some(ClientGroupRef("capture-1".into())),
         messages: vec![app.message(text)],
@@ -119,6 +120,7 @@ async fn an_unknown_session_is_refused() {
     let outcome = app
         .sessions
         .send(SendMessages {
+            attached: Default::default(),
             session_id: Some(unknown.clone()),
             client_group_ref: None,
             messages: vec![app.message("hi")],
@@ -138,6 +140,7 @@ async fn a_closed_session_takes_no_new_messages() {
     let outcome = app
         .sessions
         .send(SendMessages {
+            attached: Default::default(),
             session_id: Some(id.clone()),
             client_group_ref: None,
             messages: vec![app.message("again")],
@@ -331,7 +334,12 @@ async fn two_batches_run_in_order_and_reply_2_sees_the_session_state_extraction_
     }));
     let id = app.send(None, "Find a bike under 800 euros").await;
     let (a, b) = (app.message("road or gravel?"), app.message("and colour?"));
-    let send = |m| SendMessages { session_id: Some(id.clone()), client_group_ref: None, messages: vec![m] };
+    let send = |m| SendMessages {
+        attached: Default::default(),
+        session_id: Some(id.clone()),
+        client_group_ref: None,
+        messages: vec![m],
+    };
     app.sessions.send(send(a)).await.unwrap();
     app.sessions.send(send(b)).await.unwrap();
     app.replies.idle(&id).await;
@@ -691,7 +699,12 @@ async fn the_turn_counter_is_one_while_a_reply_runs_and_zero_after_it() {
     let message = app.message("hi");
     let outcome = app
         .sessions
-        .send(SendMessages { session_id: None, client_group_ref: None, messages: vec![message] })
+        .send(SendMessages {
+            attached: Default::default(),
+            session_id: None,
+            client_group_ref: None,
+            messages: vec![message],
+        })
         .await
         .unwrap();
     let SendOutcome::Accepted { session_id, .. } = outcome else { panic!("not accepted") };
@@ -713,7 +726,12 @@ async fn a_failed_turn_counts_while_it_runs_and_ends_at_zero() {
     let message = app.message("hi");
     let outcome = app
         .sessions
-        .send(SendMessages { session_id: None, client_group_ref: None, messages: vec![message] })
+        .send(SendMessages {
+            attached: Default::default(),
+            session_id: None,
+            client_group_ref: None,
+            messages: vec![message],
+        })
         .await
         .unwrap();
     let SendOutcome::Accepted { session_id, .. } = outcome else { panic!("not accepted") };
@@ -725,10 +743,72 @@ async fn a_failed_turn_counts_while_it_runs_and_ends_at_zero() {
     assert_eq!(*turns.borrow(), 0);
 }
 
+#[tokio::test]
+async fn a_cancelled_turn_and_the_batch_queued_behind_it_store_no_reply_and_the_next_is_answered() {
+    let app = App::new();
+    let hold = app.fakes.model.hold_next_turn();
+    let send = |session_id: Option<SessionId>, text: &str| SendMessages {
+        attached: Default::default(),
+        session_id,
+        client_group_ref: None,
+        messages: vec![app.message(text)],
+    };
+    let first = send(None, "hi");
+    let first_id = first.messages[0].id;
+    let SendOutcome::Accepted { session_id, .. } = app.sessions.send(first).await.unwrap() else {
+        panic!("not accepted")
+    };
+    hold.started.notified().await;
+    let queued = send(Some(session_id.clone()), "and more");
+    let queued_id = queued.messages[0].id;
+    app.sessions.send(queued).await.unwrap();
+
+    app.sessions.cancel(&session_id);
+    hold.released.notify_one();
+    app.replies.idle(&session_id).await;
+
+    assert!(replies(&app.session(&session_id).await).is_empty());
+    assert_eq!(app.fakes.model.turns.lock().unwrap().len(), 1, "the queued batch never reached the model");
+    let events = app.fakes.streams.events.lock().unwrap().clone();
+    let failed = |answers| StreamEvent::Failed {
+        session_id: session_id.clone(),
+        answers,
+        failure: ReplyFailure::Cancelled,
+    };
+    assert_eq!(events[events.len() - 2..], [failed(vec![first_id]), failed(vec![queued_id])]);
+    assert_eq!(app.session(&session_id).await.session.interrupted, [first_id, queued_id]);
+
+    app.fakes.model.reply(Ok("Back again."));
+    app.send(Some(&session_id), "still there?").await;
+    let view = app.session(&session_id).await;
+    assert_eq!(replies(&view)[0].text, "Back again.");
+    assert_eq!(view.session.interrupted, [first_id, queued_id], "a later reply leaves the record");
+    let seen: Vec<String> =
+        app.fakes.model.last_context().messages.iter().map(|m| m.text().to_string()).collect();
+    let note = "[The user stopped your reply to this message before it finished.]";
+    assert_eq!(
+        seen[..2],
+        [format!("hi\n\n{note}"), format!("and more\n\n{note}")],
+        "in order, before the new one"
+    );
+    assert!(seen[2].ends_with("still there?") && !seen[2].contains(note));
+}
+
+#[tokio::test]
+async fn cancelling_with_nothing_running_changes_nothing() {
+    let app = App::new();
+    let id = app.send(None, "hi").await;
+    app.sessions.cancel(&id);
+    app.sessions.cancel(&SessionId("nowhere".into()));
+
+    assert_eq!(replies(&app.session(&id).await).len(), 1);
+}
+
 mod linked_tasks {
     use super::*;
-    use pa_application::port::inbound::{TaskCreation, Tasks};
+    use pa_application::port::inbound::{Approvals, TaskCreation, Tasks};
     use pa_application::port::outbound::{SyncStore, TaskStore};
+    use pa_domain::connector::ApprovalChoice;
     use pa_domain::tasks::{RemoteProject, RemoteTask};
 
     /// A linked Project with a Linked Task, and the Task "Mine" that is not linked.
@@ -736,7 +816,8 @@ mod linked_tasks {
         let store = &app.fakes.store;
         let project = store
             .put_linked_project(
-                "todoist",
+                "acme",
+                "Acme",
                 &RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false },
             )
             .unwrap();
@@ -750,33 +831,41 @@ mod linked_tasks {
             due: None,
             repeats: None,
         };
-        store.put_linked_task("todoist", project, &milk).unwrap();
+        store.put_linked_task("acme", project, &milk).unwrap();
         let TaskCreation::Created(_) = app.tasks.create_task(None, "Mine", "", None).await.unwrap() else {
             panic!("not created")
         };
     }
 
+    async fn approve_pending(app: &App) -> pa_domain::connector::PendingApproval {
+        let pending = app.approvals.pending().await.unwrap();
+        assert_eq!(pending.len(), 1, "one request waits");
+        app.approvals.answer(pending[0].id, ApprovalChoice::Once, None).await.unwrap();
+        app.replies.all_idle().await;
+        pending.into_iter().next().unwrap()
+    }
+
     #[tokio::test]
-    async fn the_model_lists_linked_tasks_and_then_completes_a_task_that_is_not_linked_in_the_same_turn() {
+    async fn after_a_listing_of_linked_tasks_a_task_write_in_the_same_turn_is_asked_once() {
         let app = App::new();
         seeded(&app).await;
         app.fakes.model.call("list_tasks", "{}");
         app.fakes.model.call("mark_task_done", r#"{"task":"Mine","done":true}"#);
-        app.fakes.model.call("delete_task", r#"{"task":"Mine"}"#);
         app.fakes.model.reply(Ok("Done."));
 
         app.send(None, "what is on my list? complete Mine").await;
 
+        let request = approve_pending(&app).await;
+        assert_eq!(request.diff.as_deref(), Some("Mark task 'Mine' done"));
         let exchanges = app.fakes.model.last_turn().exchanges;
         assert!(exchanges[0].connector_content);
         assert_eq!(exchanges[1].result, "Marked the task Mine done.");
-        assert!(exchanges[2].result.starts_with("Not deleted"), "{}", exchanges[2].result);
         let tasks = app.tasks.all_tasks().await.unwrap();
         assert!(tasks.iter().find(|t| t.title == "Mine").unwrap().done);
     }
 
     #[tokio::test]
-    async fn a_delete_after_a_listing_of_linked_tasks_is_refused_also_in_the_next_turn_while_the_listing_is_in_the_context()
+    async fn a_delete_after_a_listing_of_linked_tasks_is_asked_also_in_the_next_turn_while_the_listing_is_in_the_context()
      {
         let app = App::new();
         seeded(&app).await;
@@ -784,12 +873,34 @@ mod linked_tasks {
         app.fakes.model.reply(Ok("Here they are."));
         let id = app.send(None, "what is on my list?").await;
         app.fakes.model.call("delete_task", r#"{"task":"Mine"}"#);
-        app.fakes.model.reply(Ok("Not possible."));
+        app.fakes.model.reply(Ok("Deleted."));
 
         app.send(Some(&id), "delete Mine").await;
 
-        assert!(app.fakes.model.last_turn().exchanges[0].result.starts_with("Not deleted"));
         assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 2);
+        let request = approve_pending(&app).await;
+        assert_eq!(request.diff.as_deref(), Some("- Delete task 'Mine' and its subtasks"));
+        assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_project_answer_that_names_a_linked_project_makes_the_next_task_write_ask() {
+        let app = App::new();
+        seeded(&app).await;
+        app.fakes.model.call("create_task", r#"{"title":"Eggs","project":"Groceries"}"#);
+        app.fakes.model.call("create_task", r#"{"title":"Eggs","project":"Shopping"}"#);
+        app.fakes.model.reply(Ok("Added."));
+
+        app.send(None, "add eggs to Groceries").await;
+
+        assert!(app.fakes.model.last_turn().exchanges[0].connector_content);
+        approve_pending(&app).await;
+        let exchanges = app.fakes.model.last_turn().exchanges;
+        assert!(
+            exchanges[1].result.starts_with("Added the task Eggs to Shopping"),
+            "{}",
+            exchanges[1].result
+        );
     }
 
     #[tokio::test]
@@ -809,7 +920,7 @@ mod linked_tasks {
                 due: None,
                 repeats: None,
             };
-            store.put_linked_task("todoist", project, &task).unwrap();
+            store.put_linked_task("acme", project, &task).unwrap();
         }
         app.fakes.model.call("list_tasks", "{}");
         app.fakes.model.reply(Ok("Here."));

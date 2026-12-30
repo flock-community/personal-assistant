@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "client",
+  "description": "The client in the main window, served on :14173 (pa_stack::CLIENT_PORT). It may only tell the app its theme, so the status view follows it.",
+  "windows": ["main"],
+  "remote": { "urls": ["http://127.0.0.1:14173/*"] },
+  "permissions": ["allow-set-theme"]
+}

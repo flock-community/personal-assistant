@@ -9,7 +9,7 @@ import org.junit.rules.TemporaryFolder
 import java.time.Instant
 import java.util.UUID
 
-/** Transcription on the phone (ADR 0035): the transcript takes the audio's place, and what fails stays on the phone. */
+/** Transcription on the phone (ADR 0057): the transcript takes the audio's place, and what fails stays on the phone. */
 class TranscribeWaitingTest {
     @get:Rule
     val folder = TemporaryFolder()

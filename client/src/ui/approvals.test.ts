@@ -6,16 +6,19 @@ import {
   disclosuresByReply,
   formatArguments,
   dropAfterReply,
+  groupCards,
+  unanswered,
   mergePending,
   offeredChoices,
-  withdrawSession,
   outcomeSentence,
+  toolKindExplanation,
   waitingElsewhere,
   withOutcome,
 } from "./approvals";
 
-const request = (approvalId: string, sessionId = "s-1", offered: ApprovalRequest["offered"] = ["DENY", "ALWAYS", "ONCE"]): ApprovalRequest => ({
+const request = (approvalId: string, sessionId = "s-1", offered: ApprovalRequest["offered"] = ["DENY", "ALWAYS", "ONCE"], group = approvalId): ApprovalRequest => ({
   approvalId,
+  group,
   sessionId,
   connector: "Mailbox",
   tool: "search",
@@ -52,10 +55,36 @@ describe("mergePending", () => {
   });
 });
 
+describe("groupCards", () => {
+  it("puts the requests of one group on one card, in the order they came, and a request alone on its own", () => {
+    const tasks = (id: string) => request(id, "s-1", ["ONCE", "DENY"], "t1");
+    const cards = [request("a1"), tasks("t1"), tasks("t2"), request("a2"), tasks("t3")].reduce((all, each) => addRequest(all, each, 1), [] as ReturnType<typeof addRequest>);
+    expect(groupCards(cards).map((group) => group.map((card) => card.request.approvalId))).toEqual([["a1"], ["t1", "t2", "t3"], ["a2"]]);
+  });
+
+  it("leaves out the answered ones from what still waits", () => {
+    const cards = withOutcome([request("t1", "s-1", ["ONCE", "DENY"], "t1"), request("t2", "s-1", ["ONCE", "DENY"], "t1")].reduce((all, each) => addRequest(all, each, 1), [] as ReturnType<typeof addRequest>), "t1", {
+      kind: "decided",
+      decision: { approvalId: "t1", status: "DENIED", choice: "DENY" },
+      alreadyRecorded: false,
+    }, 0);
+    expect(unanswered(cards).map((card) => card.request.approvalId)).toEqual(["t2"]);
+  });
+});
+
 describe("waitingElsewhere", () => {
   it("lists unanswered requests of other Sessions only", () => {
     const cards = [addRequest([], request("a1", "s-1"), 1), addRequest([], request("a2", "s-2"), 1)].flat();
     expect(waitingElsewhere(cards, "s-1").map((card) => card.request.approvalId)).toEqual(["a2"]);
+  });
+});
+
+describe("toolKindExplanation", () => {
+  it("says a task write changes the Tasks, not something outside this machine", () => {
+    expect(toolKindExplanation({ connector: "tasks", kind: "OUTWARD_ACT" })).toMatch(/^A change to your Tasks\./);
+    expect(toolKindExplanation({ connector: "gmail", kind: "OUTWARD_ACT" })).toBe(
+      "An Outward Act changes something outside this machine.",
+    );
   });
 });
 
@@ -90,14 +119,12 @@ describe("offeredChoices without DENY", () => {
   });
 });
 
-describe("withdrawSession and dropAfterReply", () => {
-  it("withdraws the waiting requests of the Session, and drops them once a later reply is stored", () => {
-    const cards = [addRequest([], request("a1", "s-1"), 1), addRequest([], request("a2", "s-2"), 1)].flat();
-    const withdrawn = withdrawSession(cards, "s-1", 2);
-    expect(withdrawn[0]?.outcome).toMatchObject({ kind: "decided", decision: { status: "WITHDRAWN" } });
-    expect(withdrawn[1]?.outcome).toBeUndefined();
-    expect(dropAfterReply(withdrawn, "s-1", 2)).toBe(withdrawn);
-    expect(dropAfterReply(withdrawn, "s-1", 3).map((card) => card.request.approvalId)).toEqual(["a2"]);
+describe("dropAfterReply", () => {
+  it("keeps a waiting request through later replies, and drops an answered one once a later reply is stored", () => {
+    const cards = [addRequest([], request("a1", "s-1"), 1), addRequest([], request("a2", "s-1"), 1)].flat();
+    const answered = withOutcome(cards, "a1", { kind: "settled-elsewhere" }, 2);
+    expect(dropAfterReply(answered, "s-1", 2)).toBe(answered);
+    expect(dropAfterReply(answered, "s-1", 3).map((card) => card.request.approvalId)).toEqual(["a2"]);
   });
 });
 

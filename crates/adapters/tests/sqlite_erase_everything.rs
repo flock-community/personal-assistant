@@ -4,24 +4,33 @@
 use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    ApprovalStore, AssistantNameStore, BlockedCallLog, BriefStore, DisclosureStore, ErasedData, FactStore,
-    HarnessStore, MailAssistStore, PageSources, PersonalDataStore, RelationStore, RoundStore,
-    SessionRepository, SessionStateStore, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore,
-    VaultSettingStore, WrittenPage,
+    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, CalendarStore,
+    DisclosureStore, ErasedData, EventChanges, EventWindow, ExtensionStore, FactStore, HarnessStore,
+    MailAssistStore, MailInboxRunStore, PageSources, PersonalDataStore, RelationStore, RemoteCalendar,
+    RemoteEvent, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore, ThreadStore,
+    ThreadSummaryStore, VaultSettingStore, WrittenPage,
 };
+use pa_domain::attachment::{Attachment, AttachmentKind};
 use pa_domain::connector::{
     ApprovalChoice, ApprovalStatus, Disclosure, PendingApproval, StandingApproval, ToolCall, ToolExchange,
     ToolKind,
 };
 use pa_domain::context::SessionState;
 use pa_domain::egress::BlockedCall;
-use pa_domain::mail::{MailAssistEntry, MailAssistKind};
-use pa_domain::model::{
-    ApprovalId, AssistantMessage, DisclosureId, Fact, FactId, Message, MessageId, ProjectId, Provenance,
-    RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary, UserMessage,
+use pa_domain::mail::{
+    InboxRowState, InboxRunMail, InboxRunOrigin, MailAssistEntry, MailAssistKind, MailAssistOrigin,
+    MailAssistRun, MailFailureCause, MailRunOutcome,
 };
-use pa_domain::round::{Round, RoundBrief, RoundOutcome};
-use pa_domain::tasks::{ExtensionSettings, Kept, Project, RemoteProject, RemoteTask, Subtask, Task};
+use pa_domain::model::{
+    ApprovalId, AssistantMessage, AttachmentId, DisclosureId, Fact, FactId, Message, MessageId, ProjectId,
+    Provenance, RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
+    UserMessage,
+};
+use pa_domain::round::{Round, RoundBrief, RoundOutcome, ScheduledTask, TaskRun};
+use pa_domain::tasks::{
+    Author, Change, Consent, ExtensionSettings, Fields, Kept, PendingChange, Project, RemoteProject,
+    RemoteTask, Replaced, Subtask, Task,
+};
 use pa_domain::vault::VaultChoice;
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -35,11 +44,16 @@ const KEPT: &[&str] = &[
     "modes",
     "mode_defaults",
     "extension_settings",
+    "extension_storage",
+    // The Calendars are setup (ADR 0077); their Events and points are erased.
+    "calendars",
     "schema_history",
 ];
 
 /// A word that appears in nothing but the Personal Data, so the file can be searched for it.
 const TOKEN: &str = "zzqwombatrix";
+
+const CONSENT: Consent = Consent { id: ApprovalId(uuid::Uuid::from_u128(7)), version: 1 };
 
 fn at(text: &str) -> DateTime<Utc> {
     text.parse().unwrap()
@@ -59,6 +73,7 @@ fn grant(session_id: Option<SessionId>, tool: &str) -> StandingApproval {
         connector: "gmail".into(),
         tool: tool.into(),
         session_id,
+        origin: pa_domain::connector::ApprovalOrigin::Model,
         granted_at: at("2026-09-25T06:00:00Z"),
     }
 }
@@ -76,6 +91,17 @@ fn fill(store: &SqliteStore) -> SessionId {
     let question =
         UserMessage::new(MessageId::mint(), at("2026-09-25T06:00:00Z"), format!("we move {TOKEN}"));
     store.append(&session, &[Message::User(question.clone())]).unwrap();
+    let attachment = Attachment {
+        id: AttachmentId::mint(),
+        name: format!("{TOKEN}.txt"),
+        media_type: "text/plain".into(),
+        size: 12,
+        kind: AttachmentKind::Document,
+        text: Some(TOKEN.into()),
+        page_images: 0,
+    };
+    AttachmentStore::save(store, &attachment, format!("bytes {TOKEN}").as_bytes()).unwrap();
+    store.attach(question.id, &[attachment.id]).unwrap();
     let reply = AssistantMessage {
         id: MessageId::mint(),
         authored_at: at("2026-09-25T06:01:00Z"),
@@ -91,6 +117,7 @@ fn fill(store: &SqliteStore) -> SessionId {
         },
         result: format!("mail about {TOKEN}"),
         connector_content: true,
+        links: Vec::new(),
     };
     store.append_reply(&session, &reply, std::slice::from_ref(&exchange)).unwrap();
     SessionStateStore::save(
@@ -105,6 +132,7 @@ fn fill(store: &SqliteStore) -> SessionId {
     .unwrap();
 
     let relation = store.named(&format!("Anouk{TOKEN}")).unwrap();
+    store.add_address(relation.id, &format!("anouk{TOKEN}@example.com")).unwrap();
     let mine = Fact {
         id: FactId::mint(),
         statement: format!("I move to {TOKEN}."),
@@ -146,10 +174,12 @@ fn fill(store: &SqliteStore) -> SessionId {
     )
     .unwrap();
 
+    let approval_id = ApprovalId::mint();
     ApprovalStore::save(
         store,
         &PendingApproval {
-            id: ApprovalId::mint(),
+            id: approval_id,
+            group: approval_id,
             session_id: session.clone(),
             connector: "gmail".into(),
             tool: "search_messages".into(),
@@ -157,6 +187,7 @@ fn fill(store: &SqliteStore) -> SessionId {
             offered: vec![ApprovalChoice::Once, ApprovalChoice::Deny],
             call: exchange.call.clone(),
             arguments_hash: "hash".into(),
+            diff: None,
             answers: vec![question.id],
             reply_id: reply.id,
             exchanges: vec![exchange.clone()],
@@ -174,11 +205,12 @@ fn fill(store: &SqliteStore) -> SessionId {
         store,
         &Disclosure {
             id: DisclosureId::mint(),
-            session_id: session.clone(),
-            reply_id: reply.id,
+            session_id: Some(session.clone()),
+            reply_id: Some(reply.id),
             connector: "gmail".into(),
             tool: "search_messages".into(),
             arguments: exchange.call.arguments.clone(),
+            destination: None,
             approval_id: ApprovalId::mint(),
             choice: ApprovalChoice::Once,
             disclosed_at: at("2026-09-25T06:00:02Z"),
@@ -204,12 +236,89 @@ fn fill(store: &SqliteStore) -> SessionId {
             kind: MailAssistKind::Summary,
             body: format!("Anouk writes about {TOKEN}."),
             model: Some("test-model".into()),
+            origin: Some(MailAssistOrigin::Prefetch),
             created_at: at("2026-09-25T06:04:00Z"),
             updated_at: at("2026-09-25T06:04:00Z"),
         },
     )
     .unwrap();
     store.record_run("prefetch", at("2026-09-25T06:04:00Z")).unwrap();
+    store
+        .note_failure(
+            "m1",
+            MailAssistKind::Verdict,
+            MailFailureCause::Model,
+            true,
+            at("2026-09-25T06:04:00Z"),
+        )
+        .unwrap();
+    store
+        .log_run(&MailAssistRun {
+            task: "prefetch".into(),
+            started_at: at("2026-09-25T06:03:00Z"),
+            ended_at: at("2026-09-25T06:04:00Z"),
+            outcome: MailRunOutcome::Done,
+            handled: 1,
+            skipped: 0,
+            deleted: 0,
+            blanked: 0,
+        })
+        .unwrap();
+    let inbox_run =
+        MailInboxRunStore::start(store, InboxRunOrigin::User, at("2026-09-25T06:03:00Z"), false).unwrap();
+    MailInboxRunStore::add_mail(
+        store,
+        &InboxRunMail {
+            mail_id: "m1".into(),
+            run_id: inbox_run,
+            thread_id: "t1".into(),
+            position: 1,
+            state: InboxRowState::Proposed,
+            closed_as: None,
+            closed_at: None,
+            waiting_for: false,
+        },
+    )
+    .unwrap();
+    MailInboxRunStore::add_act(
+        store,
+        &pa_domain::mail::AppliedAct {
+            mail_id: "m1".into(),
+            act: pa_domain::mail::ProposedAct::Task,
+            task_id: pa_domain::model::TaskId::mint(),
+            applied_at: at("2026-09-25T06:03:30Z"),
+        },
+    )
+    .unwrap();
+    MailInboxRunStore::add_draft(
+        store,
+        &pa_domain::mail::AppliedDraft {
+            mail_id: "m1".into(),
+            body: format!("Dear Anouk, {TOKEN}"),
+            created: true,
+            applied_at: at("2026-09-25T06:03:40Z"),
+        },
+    )
+    .unwrap();
+    MailInboxRunStore::add_inform(
+        store,
+        &pa_domain::mail::AppliedInform {
+            mail_id: "m1".into(),
+            note: "Projects/Viewing plan.md".into(),
+            written: "\n\nSummary of a mail.\n".into(),
+            created: false,
+            applied_at: at("2026-09-25T06:03:40Z"),
+        },
+    )
+    .unwrap();
+    MailInboxRunStore::end(
+        store,
+        inbox_run,
+        MailRunOutcome::Done,
+        Some(&format!("Anouk writes about {TOKEN}.")),
+        at("2026-09-25T06:04:00Z"),
+    )
+    .unwrap();
     let round = Round {
         id: RoundId::mint(),
         started_at: at("2026-09-25T06:05:00Z"),
@@ -231,6 +340,28 @@ fn fill(store: &SqliteStore) -> SessionId {
                 text: format!("The move to {TOKEN} is Friday."),
                 fingerprint: "f".into(),
                 from_mail: true,
+                model: None,
+            },
+            10,
+        )
+        .unwrap();
+    let task = ScheduledTask {
+        name: Some(format!("Move {TOKEN}")),
+        prompt: format!("Remind me of the move to {TOKEN}"),
+        enabled: true,
+        ..ScheduledTask::off_the_list(at("2026-09-25T06:00:00Z"))
+    };
+    store.save_task(&task).unwrap();
+    store
+        .record_task_run(
+            &TaskRun {
+                id: RoundId::mint(),
+                task_id: task.id,
+                started_at: at("2026-09-25T06:07:00Z"),
+                ended_at: at("2026-09-25T06:08:00Z"),
+                outcome: RoundOutcome::Briefed,
+                failure: None,
+                session_id: Some(SessionId(TOKEN.into())),
                 model: None,
             },
             10,
@@ -262,6 +393,7 @@ fn fill(store: &SqliteStore) -> SessionId {
         due: Some(chrono::NaiveDate::from_ymd_opt(2026, 11, 20).unwrap()),
         link: None,
         repeats: None,
+        unsent: None,
     };
     store.add_task(&task).unwrap();
     store
@@ -274,19 +406,54 @@ fn fill(store: &SqliteStore) -> SessionId {
             due: None,
             link: None,
             repeats: None,
+            unsent: None,
+            below: Vec::new(),
         })
         .unwrap();
     // Linked rows: the link and the rule text are Personal Data too.
-    store.save_sync_point("todoist", TOKEN).unwrap();
+    store.save_sync_point("acme", TOKEN).unwrap();
+    // A Linked Calendar is setup; its Events and its point are Personal Data (ADR 0077).
+    let calendar = &store
+        .put_linked_calendars(
+            "ics",
+            &[RemoteCalendar { id: "work".into(), name: "Work".into(), colour: None, writable: false }],
+        )
+        .unwrap()[0];
+    let start = at("2026-11-19T09:00:00Z");
+    store
+        .apply_event_changes(
+            &calendar.id,
+            EventWindow { from: at("2026-01-01T00:00:00Z"), until: at("2027-01-01T00:00:00Z") },
+            &EventChanges {
+                events: vec![RemoteEvent {
+                    id: format!("uid-{TOKEN}"),
+                    title: format!("Meeting {TOKEN}"),
+                    start,
+                    end: start,
+                    all_day: false,
+                    location: None,
+                    notes: String::new(),
+                    series: None,
+                    original_start: None,
+                    version: None,
+                    attendees: vec![TOKEN.into()],
+                }],
+                removed: Vec::new(),
+                point: Some(TOKEN.into()),
+                everything: true,
+            },
+        )
+        .unwrap();
     store
         .put_connector_project(
-            "todoist",
+            "acme",
             &RemoteProject { id: TOKEN.into(), name: format!("Shop {TOKEN}"), archived: false },
         )
         .unwrap();
     let linked = store
         .put_linked_project(
-            "todoist",
+            "acme",
+            "Acme",
             &RemoteProject { id: TOKEN.into(), name: format!("Shop {TOKEN}"), archived: false },
         )
         .unwrap();
@@ -300,19 +467,88 @@ fn fill(store: &SqliteStore) -> SessionId {
         due: None,
         repeats: Some(format!("every {TOKEN}")),
     };
-    let linked_task = store.put_linked_task("todoist", linked, &remote).unwrap();
+    let linked_task = store.put_linked_task("acme", linked, &remote).unwrap();
     let sub = RemoteTask { id: format!("sub-{TOKEN}"), parent: Some(TOKEN.into()), ..remote };
-    store.put_linked_subtask("todoist", linked_task, &sub).unwrap();
+    store.put_linked_subtask("acme", linked_task, &sub).unwrap();
+    // The values both sides last agreed on, and the user's values a merge replaced, hold Personal Data too.
+    let agreed = Fields { title: format!("Agreed {TOKEN}"), description: TOKEN.into(), due: None };
+    let replaced =
+        Replaced { title: Some(format!("Mine {TOKEN}")), description: Some(TOKEN.into()), due: Some(None) };
+    store.save_agreed("acme", TOKEN, &agreed, &replaced).unwrap();
+    store.save_agreed("acme", &format!("sub-{TOKEN}"), &agreed, &replaced).unwrap();
     store
         .save_extension_settings(
-            "todoist",
+            "acme",
             &ExtensionSettings {
                 connected_at: Some(at("2026-11-19T08:00:00Z")),
+                consent: Some(CONSENT),
                 kept: Kept::Some(vec!["p1".into()]),
                 interval_minutes: 15,
             },
         )
         .unwrap();
+    // The Extension's storage is setup and stays.
+    store.set("acme", "token", "stored-secret-value").unwrap();
+    // A change waiting to be sent, and the Disclosure of an earlier send, which belongs to no Session (ADR 0049).
+    store
+        .add_change(&PendingChange {
+            connector: "acme".into(),
+            external_id: format!("t-{TOKEN}"),
+            change: Change::Done(true),
+            key: format!("key-{TOKEN}"),
+            author: Author::User,
+            made_at: at("2026-11-19T08:00:00Z"),
+            attempts: 0,
+            tried: None,
+            tried_edit: Replaced::default(),
+        })
+        .unwrap();
+    store
+        .add_change(&PendingChange {
+            connector: "acme".into(),
+            external_id: format!("t-{TOKEN}"),
+            change: Change::Edit,
+            key: format!("edit-{TOKEN}"),
+            author: Author::User,
+            made_at: at("2026-11-19T08:00:00Z"),
+            attempts: 0,
+            tried: None,
+            tried_edit: Replaced::default(),
+        })
+        .unwrap();
+    // A create waiting for a Task with no link, a delete that is hiding a Linked Task, and the notice of an earlier delete.
+    for (kind, id) in [(Change::Create, format!("local-{TOKEN}")), (Change::Delete, TOKEN.to_string())] {
+        store
+            .add_change(&PendingChange {
+                connector: "acme".into(),
+                external_id: id,
+                change: kind,
+                key: format!("{kind:?}-{TOKEN}"),
+                author: Author::User,
+                made_at: at("2026-11-19T08:00:00Z"),
+                attempts: 0,
+                tried: None,
+                tried_edit: Replaced::default(),
+            })
+            .unwrap();
+    }
+    store.set_notice("acme", &format!("sub-{TOKEN}"), Some(pa_domain::tasks::Notice::DeleteFailed)).unwrap();
+    DisclosureStore::save(
+        store,
+        &Disclosure {
+            id: DisclosureId::mint(),
+            session_id: None,
+            reply_id: None,
+            connector: "acme".into(),
+            tool: "item_close".into(),
+            arguments: format!("{{\"id\":\"t-{TOKEN}\",\"title\":\"Milk {TOKEN}\"}}"),
+            destination: None,
+            approval_id: CONSENT.id,
+            choice: ApprovalChoice::Always,
+            disclosed_at: at("2026-11-19T08:00:01Z"),
+        },
+    )
+    .unwrap();
     session
 }
 
@@ -343,7 +579,10 @@ fn every_table_of_personal_data_is_emptied_and_leaves_no_trace_in_the_file_while
 
     let erased = store.erase_personal_data().unwrap();
 
-    assert_eq!(erased, ErasedData { sessions: 1, messages: 2, facts: 2, relations: 1, disclosures: 1 });
+    assert_eq!(
+        erased,
+        ErasedData { sessions: 1, messages: 2, facts: 2, relations: 1, disclosures: 2, attachments: 1 }
+    );
     let raw = Connection::open(&path).unwrap();
     let tables: Vec<String> = raw
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'facts_fts_%' AND name NOT LIKE 'sqlite_%'")
@@ -361,13 +600,18 @@ fn every_table_of_personal_data_is_emptied_and_leaves_no_trace_in_the_file_while
     assert_eq!(store.saved_vault().unwrap().unwrap().path, "~/Notes");
     assert_eq!(store.overrides().unwrap(), [("recall.limit".to_string(), "12".to_string())]);
     assert_eq!(
-        store.extension_settings("todoist").unwrap(),
+        store.extension_settings("acme").unwrap(),
         ExtensionSettings {
             connected_at: Some(at("2026-11-19T08:00:00Z")),
+            consent: Some(CONSENT),
             kept: Kept::Some(vec!["p1".into()]),
             interval_minutes: 15
         }
     );
+    assert_eq!(store.get("acme", "token").unwrap().as_deref(), Some("stored-secret-value"));
+    let calendars: Vec<String> = store.calendars().unwrap().into_iter().map(|c| c.name).collect();
+    assert_eq!(calendars, ["Personal", "Work"]);
+    assert!(store.event_point(&store.calendars().unwrap()[1].id).unwrap().is_none());
     assert!(ThreadStore::all(&store).unwrap().is_empty());
     assert!(BlockedCallLog::all(&store).unwrap().is_empty());
 

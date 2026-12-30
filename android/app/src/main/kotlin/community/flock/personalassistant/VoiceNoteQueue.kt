@@ -1,12 +1,16 @@
 package community.flock.personalassistant
 
+import android.content.Context
 import java.io.File
 import java.time.Instant
 import java.util.UUID
 
+/** The queue of this app's voice notes, in its private storage. */
+fun Context.voiceNoteQueue(): VoiceNoteQueue = VoiceNoteQueue(File(filesDir, "voice-notes"))
+
 /**
  * A recorded voice note that waits on this phone. [id] is the capture id the backend stores it under once. Its file
- * holds the audio, or the transcript once the phone transcribed it (ADR 0035).
+ * holds the audio, or the transcript once the phone transcribed it (ADR 0057).
  */
 data class VoiceNote(val id: UUID, val authoredAt: Instant, val file: File) {
     val isTranscript: Boolean
@@ -14,13 +18,13 @@ data class VoiceNote(val id: UUID, val authoredAt: Instant, val file: File) {
 }
 
 /**
- * The capture buffer of voice notes (ADR 0010, ADR 0034): one WAV file per voice note in a directory private to the
+ * The capture buffer of voice notes (ADR 0010, ADR 0056): one WAV file per voice note in a directory private to the
  * app. A file is there from the first sample and is deleted when the backend acknowledges it. The file name carries
  * the capture time and the capture id: `<epoch millis>-<uuid>.<state>`.
  *
  * - `.part`: being recorded, or cut off before it was finished.
  * - `.wav`: waiting to be sent, or, with transcription on the phone, to be transcribed.
- * - `.text`: the transcript the phone made of it, waiting to be sent; the audio is gone (ADR 0035).
+ * - `.text`: the transcript the phone made of it, waiting to be sent; the audio is gone (ADR 0057).
  * - `.untranscribed`: the phone could not transcribe it. Kept until the user tries again or deletes it.
  * - `.refused`, `.refused-text`: the backend could not read it. Kept until the user sends it again or deletes it.
  */
@@ -62,6 +66,22 @@ class VoiceNoteQueue(private val directory: File) {
         val transcripts = notes(TRANSCRIPT)
         val transcribed = transcripts.mapTo(mutableSetOf()) { it.id }
         return (notes(WAITING).filter { it.id !in transcribed } + transcripts).sortedBy { it.authoredAt }
+    }
+
+    /** How many voice notes the phone holds, by what they wait for. */
+    data class Counts(val waiting: Int, val refused: Int, val untranscribed: Int)
+
+    /** The counts the screen and the client show, from one listing of the directory. */
+    fun counts(): Counts {
+        val names = directory.list().orEmpty()
+        fun ids(state: String) = names.filter { it.endsWith(state) }.mapNotNull { id(it.removeSuffix(state)) }
+        val transcripts = ids(TRANSCRIPT)
+        return Counts(
+            // Audio the phone already transcribed is left out, as in waiting().
+            waiting = (ids(WAITING).toSet() - transcripts.toSet()).size + transcripts.size,
+            refused = ids(REFUSED).size + ids(REFUSED_TRANSCRIPT).size,
+            untranscribed = ids(UNTRANSCRIBED).size,
+        )
     }
 
     /** The voice notes whose audio waits, for the phone to transcribe. */
@@ -122,8 +142,13 @@ class VoiceNoteQueue(private val directory: File) {
     private fun parse(file: File, state: String): VoiceNote? {
         val name = file.name.removeSuffix(state)
         val millis = name.substringBefore('-').toLongOrNull() ?: return null
-        val id = runCatching { UUID.fromString(name.substringAfter('-')) }.getOrNull() ?: return null
-        return VoiceNote(id, Instant.ofEpochMilli(millis), file)
+        return VoiceNote(id(name) ?: return null, Instant.ofEpochMilli(millis), file)
+    }
+
+    /** The capture id in a file's name without its state, `<epoch millis>-<uuid>`; null when the name is not one. */
+    private fun id(name: String): UUID? {
+        name.substringBefore('-').toLongOrNull() ?: return null
+        return runCatching { UUID.fromString(name.substringAfter('-')) }.getOrNull()
     }
 
     /** The name before the state is `<epoch millis>-<uuid>`, without a dot. */

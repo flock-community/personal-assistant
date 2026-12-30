@@ -3,17 +3,21 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
+use pa_domain::connector::Link;
 use pa_domain::context::{check_in_message, opening_message};
 use pa_domain::model::{
-    AssistantMessage, ClientGroupRef, Fact, Message, MessageId, Session, SessionId, Thread, ThreadId,
-    UserMessage,
+    AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, Fact, Message, MessageId, Session,
+    SessionId, Thread, ThreadId, UserMessage,
 };
 
+use super::mail_assist::DISCUSSED_MAIL;
 use super::{AssistantService, ConsolidationService, ModeService, NotebookService, Ports, ReplyService};
 use crate::port::inbound::{
-    Consolidation, RetryOutcome, SendMessages, SendOutcome, SessionListItem, SessionView, Sessions,
+    Consolidation, RetryOutcome, SendMessages, SendOutcome, SessionListItem, SessionMail, SessionView,
+    Sessions,
 };
-use crate::port::outbound::StoreError;
+use crate::port::outbound::{StoreError, in_transaction};
+use crate::settings::LiveSettings;
 
 pub struct SessionService {
     ports: Ports,
@@ -22,6 +26,7 @@ pub struct SessionService {
     notebook: Arc<NotebookService>,
     assistant: Arc<AssistantService>,
     modes: Arc<ModeService>,
+    settings: LiveSettings,
 }
 
 impl SessionService {
@@ -32,8 +37,41 @@ impl SessionService {
         notebook: Arc<NotebookService>,
         assistant: Arc<AssistantService>,
         modes: Arc<ModeService>,
+        settings: LiveSettings,
     ) -> Self {
-        Self { ports, replies, consolidation, notebook, assistant, modes }
+        Self { ports, replies, consolidation, notebook, assistant, modes, settings }
+    }
+
+    /// Each Message with the uploads `attached` names for it (ADR 0059), or why they cannot be sent with it.
+    fn with_attachments(
+        &self,
+        messages: Vec<UserMessage>,
+        attached: &HashMap<MessageId, Vec<AttachmentId>>,
+    ) -> Result<Result<Vec<UserMessage>, String>, StoreError> {
+        let max = self.settings.get().attachments.max_per_message as usize;
+        let mut resolved = Vec::new();
+        let mut named = HashSet::new();
+        for message in messages {
+            let ids = attached.get(&message.id).map(Vec::as_slice).unwrap_or_default();
+            if ids.len() > max {
+                return Ok(Err(format!("Message {} has more than {max} attachments", message.id)));
+            }
+            let mut attachments = Vec::new();
+            for id in ids {
+                if !named.insert(*id) {
+                    return Ok(Err(format!("Attachment {id} is named twice")));
+                }
+                let Some(attachment) = self.ports.attachments.find(*id)? else {
+                    return Ok(Err(format!("No upload with id {id}")));
+                };
+                if self.ports.attachments.message_of(*id)?.is_some_and(|sent_with| sent_with != message.id) {
+                    return Ok(Err(format!("Attachment {id} was sent with another Message")));
+                }
+                attachments.push(attachment);
+            }
+            resolved.push(UserMessage { attachments, ..message });
+        }
+        Ok(Ok(resolved))
     }
 
     /// The Session minted for this client group ref, if one was.
@@ -61,11 +99,43 @@ impl SessionService {
         let mut disclosures: HashMap<MessageId, Vec<_>> = HashMap::new();
         let replies: Vec<MessageId> = session.messages.iter().map(Message::id).collect();
         for disclosure in self.ports.disclosures.all()?.into_iter().rev() {
-            if disclosure.session_id == session.id && replies.contains(&disclosure.reply_id) {
-                disclosures.entry(disclosure.reply_id).or_default().push(disclosure);
+            if let (Some(session_id), Some(reply_id)) = (&disclosure.session_id, disclosure.reply_id)
+                && *session_id == session.id
+                && replies.contains(&reply_id)
+            {
+                disclosures.entry(reply_id).or_default().push(disclosure);
             }
         }
-        Ok(SessionView { session, thread, recalled, disclosures })
+        let mail = self.attached_mail(&session)?.map(|exchange| SessionMail {
+            mail_id: serde_json::from_str::<serde_json::Value>(&exchange.exchange.call.arguments)
+                .ok()
+                .and_then(|arguments| arguments.get("id")?.as_str().map(str::to_string)),
+        });
+        let mut links: HashMap<MessageId, Vec<Link>> = HashMap::new();
+        for (reply, exchanges) in self.ports.sessions.exchanges(&session.id)? {
+            let of_reply = links.entry(reply).or_default();
+            for link in exchanges.into_iter().flat_map(|e| e.exchange.links) {
+                // A Task renamed later in the reply shows its last title.
+                match of_reply.iter_mut().find(|l| (l.kind, &l.id) == (link.kind, &link.id)) {
+                    Some(seen) => seen.title = link.title,
+                    None => of_reply.push(link),
+                }
+            }
+        }
+        Ok(SessionView { session, thread, recalled, disclosures, mail, links })
+    }
+
+    /// The exchange on the opening Message of a Session the user opened with Discuss in chat (ADR 0058). A reply to
+    /// the user always follows a Message of the user, so only an attached mail hangs on the first Message. A Scheduled
+    /// Task's run also stores what it read there (ADR 0080), as a search, which is no attached mail.
+    fn attached_mail(&self, session: &Session) -> Result<Option<ConnectorExchange>, StoreError> {
+        let Some(Message::Assistant(opening)) = session.messages.first() else { return Ok(None) };
+        Ok(self
+            .ports
+            .sessions
+            .exchanges(&session.id)?
+            .remove(&opening.id)
+            .and_then(|e| e.into_iter().find(|e| e.exchange.call.name == DISCUSSED_MAIL)))
     }
 
     fn found(&self, id: &SessionId) -> Result<Session, StoreError> {
@@ -113,6 +183,11 @@ impl Sessions for SessionService {
 
     async fn send(&self, command: SendMessages) -> Result<SendOutcome, StoreError> {
         let sessions = &self.ports.sessions;
+        // Before a Session is opened for the batch, so a refused batch stores nothing.
+        let resolved = match self.with_attachments(command.messages.clone(), &command.attached)? {
+            Ok(resolved) => resolved,
+            Err(reason) => return Ok(SendOutcome::InvalidAttachments(reason)),
+        };
         let session_id = match command.session_id {
             Some(id) => {
                 if sessions.find(&id)?.is_none() {
@@ -141,17 +216,23 @@ impl Sessions for SessionService {
         }
         // A Message in a Mode the catalog does not know, or in none, is stored in the default (ADR 0043).
         let catalog = self.modes.current()?;
-        let messages: Vec<Message> = command
-            .messages
-            .iter()
-            .cloned()
+        let messages: Vec<Message> = resolved
+            .into_iter()
             .map(|message| Message::User(UserMessage { mode: catalog.received(&message.mode), ..message }))
             .collect();
-        let new: Vec<_> = sessions
-            .append(&session_id, &messages)?
-            .into_iter()
-            .filter_map(|m| m.as_user().cloned())
-            .collect();
+        let new: Vec<_> = in_transaction(self.ports.transactions.as_ref(), || {
+            let appended = sessions.append(&session_id, &messages)?;
+            for message in messages.iter().filter_map(Message::as_user) {
+                let ids: Vec<AttachmentId> = message.attachments.iter().map(|a| a.id).collect();
+                if !ids.is_empty() {
+                    self.ports.attachments.attach(message.id, &ids)?;
+                }
+            }
+            Ok(appended)
+        })?
+        .into_iter()
+        .filter_map(|m| m.as_user().cloned())
+        .collect();
         tracing::debug!(session = %session_id, messages = command.messages.len(), new = new.len(), "received batch");
         if !new.is_empty() {
             self.replies.reply_to(&session_id, new);
@@ -195,6 +276,10 @@ impl Sessions for SessionService {
         Ok(RetryOutcome::Queued(queued))
     }
 
+    fn cancel(&self, id: &SessionId) {
+        self.replies.cancel(id);
+    }
+
     async fn get(&self, id: &SessionId) -> Result<Option<SessionView>, StoreError> {
         self.ports.sessions.find(id)?.map(|session| self.view(session)).transpose()
     }
@@ -212,6 +297,7 @@ impl Sessions for SessionService {
                 opened_at: listed.opened_at,
                 closed_at: listed.closed_at,
                 title: listed.title,
+                last_activity_at: listed.last_activity_at,
             })
             .collect())
     }
@@ -231,6 +317,15 @@ impl Sessions for SessionService {
             self.notebook.update_in_background();
         }
         self.view(closed).map(Some)
+    }
+
+    async fn remove_mail(&self, id: &SessionId) -> Result<Option<SessionView>, StoreError> {
+        let Some(session) = self.ports.sessions.find(id)? else { return Ok(None) };
+        let Some(attached) = self.attached_mail(&session)? else { return Ok(None) };
+        let call = &attached.exchange.call;
+        self.ports.sessions.erase_exchange_content(session.messages[0].id(), &call.name, &call.arguments)?;
+        tracing::debug!(session = %id, "removed the mail from a session");
+        self.view(self.found(id)?).map(Some)
     }
 
     async fn audit(&self) -> Result<Vec<AuditPage>, StoreError> {
@@ -263,8 +358,15 @@ impl Sessions for SessionService {
             disclosures: &disclosures,
             exchanges: &exchanges,
             relations: &self.ports.relations.all()?.into_iter().map(|r| (r.id, r)).collect(),
+            addresses: &self.ports.relations.addresses()?,
             mail_assist: &self.ports.mail_assist.all()?,
+            mail_runs: &self.ports.mail_assist.run_log()?,
+            mail_failures: &self.ports.mail_assist.failures()?,
+            inbox_runs: &self.ports.mail_inbox_runs.runs()?,
+            inbox_mails: &self.ports.mail_inbox_runs.mails()?,
             briefs: &self.ports.briefs.briefs()?,
+            tasks: &self.ports.rounds.scheduled_tasks()?,
+            task_runs: &self.ports.rounds.task_runs()?,
             place: &self.replies.place(),
         });
         tracing::debug!(

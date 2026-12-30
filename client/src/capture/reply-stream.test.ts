@@ -80,6 +80,7 @@ describe("approval events", () => {
   it("carries the ApprovalRequest of an APPROVAL_NEEDED event", () => {
     const approval = {
       approvalId: "a1",
+      group: "a1",
       sessionId: "s-1",
       connector: "Mailbox",
       tool: "search",

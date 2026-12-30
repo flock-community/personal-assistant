@@ -3,12 +3,12 @@ use std::collections::HashMap;
 use chrono::{DateTime, TimeZone, Utc};
 use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
 use pa_domain::context::{Place, SessionState};
-use pa_domain::mail::{MailAssistEntry, MailAssistKind};
+use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailRunOutcome};
 use pa_domain::model::{
     AssistantMessage, Fact, FactId, Message, MessageId, Mode, Provenance, Relation, RelationId, RoundId,
-    Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
+    ScheduledTaskId, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
 };
-use pa_domain::round::RoundBrief;
+use pa_domain::round::{GMAIL, RoundBrief, RoundOutcome, ScheduledTask, TaskFailure, TaskRun, Trigger};
 use regex::Regex;
 use uuid::Uuid;
 
@@ -63,6 +63,7 @@ fn records() -> Records {
         authored_at: at(16, 0),
         text: "we move in march".into(),
         mode: Mode::Sparring.id(),
+        attachments: Vec::new(),
     };
     let march_fact = fact(
         "The move is planned for March.",
@@ -84,6 +85,7 @@ fn records() -> Records {
         authored_at: at(23, 0),
         text: "it's april now, and I dread it".into(),
         mode: Mode::Sparring.id(),
+        attachments: Vec::new(),
     };
     let april_fact = fact(
         "The move is planned for April.",
@@ -137,8 +139,15 @@ fn render(records: &Records) -> Vec<AuditPage> {
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        addresses: &[],
         mail_assist: &[],
+        mail_runs: &[],
+        mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     })
 }
@@ -168,20 +177,35 @@ fn the_index_links_every_page_with_its_counts() {
         page(&render(&records()), "Index"),
         "# Index
 
-## Sessions (2)
+## Sessions · 2
 
-- [[Session 2026-09-16 aaaa]] · House move · Messages: 2 · Statements: 1
-- [[Session 2026-09-23 bbbb]] · House move · Messages: 2 · Statements: 2
+- [[Session 2026-09-16 aaaa|House move]] · 16 Sep · 2 messages
+- [[Session 2026-09-23 bbbb|House move]] · 23 Sep · 2 messages · *open*
 
-## Threads (1)
+## Threads · 1
 
 - [[Thread House move 7a7a]] · current Facts: 2 · superseded: 1
 
-## Subjects (1)
+## Subjects · 1
 
 - [[The user]] · Facts: 3
 "
     );
+}
+
+#[test]
+fn an_index_line_reads_as_the_sessions_title_else_its_threads_name_else_session() {
+    let mut records = records();
+    records.first.thread_id = None;
+    records.second.title = Some("Moving date".into());
+    let index = page(&render(&records), "Index").to_string();
+
+    assert!(index.contains("- [[Session 2026-09-16 aaaa|Session]] · 16 Sep · 2 messages\n"), "{index}");
+    assert!(
+        index.contains("- [[Session 2026-09-23 bbbb|Moving date]] · 23 Sep · 2 messages · *open*\n"),
+        "{index}"
+    );
+    assert!(!index.contains("No thread"), "{index}");
 }
 
 #[test]
@@ -295,8 +319,15 @@ fn a_thread_page_without_a_thread_summary_says_so() {
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        addresses: &[],
         mail_assist: &[],
+        mail_runs: &[],
+        mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     });
     assert!(
@@ -361,8 +392,15 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        addresses: &[],
         mail_assist: &[],
+        mail_runs: &[],
+        mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     });
 
@@ -386,11 +424,12 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
     let close_reply = records.first.messages[1].id();
     let disclosure = Disclosure {
         id: DisclosureId(uuid("d15c0000")),
-        session_id: records.first.id.clone(),
-        reply_id: close_reply,
+        session_id: Some(records.first.id.clone()),
+        reply_id: Some(close_reply),
         connector: "mail".into(),
         tool: "search".into(),
         arguments: r#"{"query":"visa"}"#.into(),
+        destination: None,
         approval_id: ApprovalId(uuid("a0a00000")),
         choice: ApprovalChoice::Once,
         disclosed_at: at(16, 1),
@@ -402,6 +441,7 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
             call: ToolCall { id: "c".into(), name: "mail_search".into(), arguments: "{}".into() },
             result: result.into(),
             connector_content: true,
+            links: Vec::new(),
         },
     };
     let threads = HashMap::from([(records.r#move.id, records.r#move.clone())]);
@@ -415,8 +455,15 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
         disclosures: std::slice::from_ref(&disclosure),
         exchanges: &exchanges,
         relations: &HashMap::new(),
+        addresses: &[],
         mail_assist: &[],
+        mail_runs: &[],
+        mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     });
 
@@ -428,8 +475,56 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
     assert_eq!(first.matches("## Connector").count(), 1);
     assert!(!page(&pages, "Session 2026-09-23 bbbb").contains("Sent out"));
     assert!(page(&pages, "Disclosures").contains(r#"{"query":"visa"}"#));
-    assert!(page(&pages, "Index").contains("## Disclosures (1)\n\n- [[Disclosures]]"));
+    assert!(page(&pages, "Index").contains("## Disclosures · 1\n\n- [[Disclosures]]"));
     assert!(render(&records).iter().all(|p| p.title != "Disclosures"));
+}
+
+#[test]
+fn a_disclosure_of_a_sync_has_no_session_and_no_reply_and_shows_on_the_disclosures_page_and_in_no_session() {
+    use pa_domain::connector::{ApprovalChoice, Disclosure};
+    use pa_domain::model::{ApprovalId, DisclosureId};
+
+    let records = records();
+    let sent = Disclosure {
+        id: DisclosureId(uuid("d15c0001")),
+        session_id: None,
+        reply_id: None,
+        connector: "acme".into(),
+        tool: "item_close".into(),
+        arguments: r#"{"id":"t1","title":"Buy milk"}"#.into(),
+        destination: None,
+        approval_id: ApprovalId(uuid("a0a00001")),
+        choice: ApprovalChoice::Always,
+        disclosed_at: at(16, 2),
+    };
+    let pages = audit_export(&AuditRecords {
+        sessions: &[records.first.clone(), records.second.clone()],
+        facts: &records.facts,
+        threads: &HashMap::from([(records.r#move.id, records.r#move.clone())]),
+        summaries: &HashMap::new(),
+        session_states: &HashMap::new(),
+        disclosures: std::slice::from_ref(&sent),
+        exchanges: &HashMap::new(),
+        relations: &HashMap::new(),
+        addresses: &[],
+        mail_assist: &[],
+        mail_runs: &[],
+        mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
+        briefs: &[],
+        tasks: &[],
+        task_runs: &[],
+        place: &place(),
+    });
+
+    assert!(page(&pages, "Disclosures").contains(
+        "- 2026-09-16 08:02 · acme item_close · {\"id\":\"t1\",\"title\":\"Buy milk\"} · always · no Session\n"
+    ));
+    assert!(page(&pages, "Index").contains("## Disclosures · 1\n\n- [[Disclosures]]"));
+    for title in ["Session 2026-09-16 aaaa", "Session 2026-09-23 bbbb"] {
+        assert!(!page(&pages, title).contains("Sent out"));
+    }
 }
 
 #[test]
@@ -451,8 +546,15 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &[(al.id, al.clone()), (alice.id, alice.clone())].into_iter().collect(),
+        addresses: &[],
         mail_assist: &[],
+        mail_runs: &[],
+        mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     });
 
@@ -465,6 +567,50 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
     );
 }
 
+#[test]
+fn a_relations_page_lists_the_mail_addresses_the_user_gave_it_also_without_facts() {
+    let records = records();
+    let anna = Relation { id: RelationId(uuid("a2a20000")), name: "Anna".into() };
+    let bob = Relation { id: RelationId(uuid("b0b00000")), name: "Bob".into() };
+    let rows = Fact {
+        subject: Subject::Relation(anna.id),
+        ..fact("Anna rows.", Provenance::Asserted, at(16, 0), None, None, records.march.id)
+    };
+    let pages = audit_export(&AuditRecords {
+        sessions: std::slice::from_ref(&records.first),
+        facts: &[rows],
+        threads: &HashMap::new(),
+        summaries: &HashMap::new(),
+        session_states: &HashMap::new(),
+        disclosures: &[],
+        exchanges: &HashMap::new(),
+        relations: &[(anna.id, anna.clone()), (bob.id, bob.clone())].into_iter().collect(),
+        addresses: &[
+            ("a.smit@work.nl".into(), anna.id),
+            ("anna@example.com".into(), anna.id),
+            ("bob@example.com".into(), bob.id),
+        ],
+        mail_assist: &[],
+        mail_runs: &[],
+        mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
+        briefs: &[],
+        tasks: &[],
+        task_runs: &[],
+        place: &place(),
+    });
+
+    assert!(
+        page(&pages, "Relation Anna a2a2")
+            .contains("Mail addresses you gave this person: a.smit@work.nl, anna@example.com\n")
+    );
+    assert!(
+        page(&pages, "Relation Bob b0b0").contains("Mail addresses you gave this person: bob@example.com\n")
+    );
+    assert!(page(&pages, "Relation Bob b0b0").contains("No Facts."));
+}
+
 fn mail_assist_row(mail: &str, kind: MailAssistKind, model: Option<&str>, body: &str) -> MailAssistEntry {
     MailAssistEntry {
         mail_id: mail.into(),
@@ -472,12 +618,13 @@ fn mail_assist_row(mail: &str, kind: MailAssistKind, model: Option<&str>, body: 
         kind,
         body: body.into(),
         model: model.map(str::to_string),
+        origin: Some(MailAssistOrigin::Prefetch),
         created_at: at(16, 1),
         updated_at: at(16, 5),
     }
 }
 
-fn render_mail_assist(rows: &[MailAssistEntry]) -> Vec<AuditPage> {
+fn render_mail_assist(rows: &[MailAssistEntry], runs: &[MailAssistRun]) -> Vec<AuditPage> {
     audit_export(&AuditRecords {
         sessions: &[],
         facts: &[],
@@ -487,40 +634,85 @@ fn render_mail_assist(rows: &[MailAssistEntry]) -> Vec<AuditPage> {
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        addresses: &[],
         mail_assist: rows,
+        mail_runs: runs,
+        mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     })
 }
 
 #[test]
 fn the_mail_assist_page_lists_every_row_with_its_mail_thread_kind_model_dates_and_body() {
-    let pages = render_mail_assist(&[
-        mail_assist_row("m1", MailAssistKind::Summary, Some("test-model"), "Anna asks\nfor a viewing."),
-        mail_assist_row("m2", MailAssistKind::Draft, None, "Dear Anna"),
-    ]);
+    let pages = render_mail_assist(
+        &[
+            mail_assist_row("m1", MailAssistKind::Summary, Some("test-model"), "Anna asks\nfor a viewing."),
+            MailAssistEntry {
+                origin: Some(MailAssistOrigin::User),
+                ..mail_assist_row("m2", MailAssistKind::Draft, None, "Dear Anna")
+            },
+            MailAssistEntry { origin: None, ..mail_assist_row("m3", MailAssistKind::Verdict, None, "{}") },
+        ],
+        &[],
+    );
 
     assert_eq!(
         page(&pages, "Mail assist"),
         "# Mail assist\n\n\
-         m1 · thread t-m1 · summary · test-model · created 2026-09-16 08:01 · updated 2026-09-16 08:05\n\n\
+         m1 · thread t-m1 · summary · asked by the prefetch · test-model · created 2026-09-16 08:01 · updated 2026-09-16 08:05\n\n\
          > Anna asks\n> for a viewing.\n\n\
-         m2 · thread t-m2 · draft · no model · created 2026-09-16 08:01 · updated 2026-09-16 08:05\n\n\
-         > Dear Anna\n"
+         m2 · thread t-m2 · draft · asked by the user · no model · created 2026-09-16 08:01 · updated 2026-09-16 08:05\n\n\
+         > Dear Anna\n\n\
+         m3 · thread t-m3 · verdict · origin unknown · no model · created 2026-09-16 08:01 · updated 2026-09-16 08:05\n\n\
+         > {}\n"
     );
     assert_eq!(pages.iter().find(|p| p.title == "Mail assist").unwrap().path, "Mail assist.md");
-    assert!(page(&pages, "Index").contains("## Mail assist (2)\n\n- [[Mail assist]]"));
+    assert!(page(&pages, "Index").contains("## Mail assist (3)\n\n- [[Mail assist]] · Runs: 0\n"));
 }
 
 #[test]
 fn without_mail_assist_rows_there_is_no_mail_assist_page() {
-    let pages = render_mail_assist(&[]);
+    let pages = render_mail_assist(&[], &[]);
 
     assert!(pages.iter().all(|p| p.title != "Mail assist"));
     assert!(!page(&pages, "Index").contains("Mail assist"));
 }
 
-fn render_briefs(briefs: &[RoundBrief]) -> Vec<AuditPage> {
+#[test]
+fn the_mail_assist_page_lists_the_runs_oldest_first_also_without_rows() {
+    let run = |task: &str, start: u32, outcome, counts: [usize; 4]| MailAssistRun {
+        task: task.into(),
+        started_at: at(16, start),
+        ended_at: at(16, start + 1),
+        outcome,
+        handled: counts[0],
+        skipped: counts[1],
+        deleted: counts[2],
+        blanked: counts[3],
+    };
+    let pages = render_mail_assist(
+        &[],
+        &[
+            run("prefetch", 10, MailRunOutcome::Stopped, [2, 1, 0, 0]),
+            run("sweep", 5, MailRunOutcome::Done, [0, 0, 4, 1]),
+        ],
+    );
+
+    assert_eq!(
+        page(&pages, "Mail assist"),
+        "# Mail assist\n\n## Runs\n\n\
+         - sweep · started 2026-09-16 08:05 · ended 2026-09-16 08:06 · done · deleted 4 · blanked 1\n\
+         - prefetch · started 2026-09-16 08:10 · ended 2026-09-16 08:11 · stopped · handled 2 · skipped 1\n"
+    );
+    assert!(page(&pages, "Index").contains("## Mail assist (0)\n\n- [[Mail assist]] · Runs: 2\n"));
+}
+
+fn render_scheduled(briefs: &[RoundBrief], tasks: &[ScheduledTask], task_runs: &[TaskRun]) -> Vec<AuditPage> {
     audit_export(&AuditRecords {
         sessions: &[],
         facts: &[],
@@ -530,10 +722,75 @@ fn render_briefs(briefs: &[RoundBrief]) -> Vec<AuditPage> {
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        addresses: &[],
         mail_assist: &[],
+        mail_runs: &[],
+        mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs,
+        tasks,
+        task_runs,
         place: &place(),
     })
+}
+
+fn render_briefs(briefs: &[RoundBrief]) -> Vec<AuditPage> {
+    render_scheduled(briefs, &[], &[])
+}
+
+#[test]
+fn the_scheduled_tasks_page_lists_each_task_with_its_prompt_and_its_runs() {
+    let task = ScheduledTask {
+        id: ScheduledTaskId::mint(),
+        name: Some("Garage".into()),
+        prompt: "Remind me to call the garage".into(),
+        enabled: true,
+        trigger: Trigger::Once,
+        next_at: None,
+        ..ScheduledTask::off_the_list(at(16, 0))
+    };
+    let mail = ScheduledTask {
+        id: ScheduledTaskId::mint(),
+        name: None,
+        prompt: "Tell me what the school newsletter means for our week".into(),
+        wait_for_idle: false,
+        scope: vec![GMAIL.into()],
+        ..task.clone()
+    };
+    let run = TaskRun {
+        id: RoundId::mint(),
+        task_id: task.id,
+        started_at: at(16, 5),
+        ended_at: at(16, 6),
+        outcome: RoundOutcome::Briefed,
+        failure: None,
+        session_id: None,
+        model: None,
+    };
+    let failed = TaskRun {
+        id: RoundId::mint(),
+        started_at: at(16, 30),
+        ended_at: at(16, 31),
+        outcome: RoundOutcome::Failed,
+        failure: Some(TaskFailure::GaveWay),
+        ..run.clone()
+    };
+
+    let pages = render_scheduled(&[], &[task, mail], &[failed, run]);
+
+    assert_eq!(
+        page(&pages, "Scheduled tasks"),
+        "# Scheduled tasks\n\n\
+         ## Garage\n\n\
+         Created 2026-09-16 08:00 · Once · done · waits until you are idle · local only\n\n\
+         > Remind me to call the garage\n\n- 2026-09-16 08:05 · briefed\n\
+         - 2026-09-16 08:30 · failed (gave_way)\n\n\
+         ## Tell me what the school newsletter means for our week\n\n\
+         Created 2026-09-16 08:00 · Once · done · reads Gmail\n\n\
+         > Tell me what the school newsletter means for our week\n"
+    );
+    assert!(page(&pages, "Index").contains("## Scheduled tasks (2)\n\n- [[Scheduled tasks]]"));
 }
 
 #[test]
@@ -574,6 +831,7 @@ fn check_in(id: &str, opened_at: DateTime<Utc>, answer: Option<(&str, &str)>) ->
             authored_at: opened_at + chrono::Duration::minutes(1),
             text: text.into(),
             mode: Mode::Sparring.id(),
+            attachments: Vec::new(),
         }));
     }
     Session { messages, ..Session::new(SessionId(uuid(id).to_string()), opened_at, None) }
@@ -593,8 +851,15 @@ fn render_sessions(
         disclosures: &[],
         exchanges: &HashMap::new(),
         relations: &HashMap::new(),
+        addresses: &[],
         mail_assist: &[],
+        mail_runs: &[],
+        mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
         briefs: &[],
+        tasks: &[],
+        task_runs: &[],
         place: &place(),
     })
 }
@@ -693,4 +958,62 @@ fn a_fact_line_names_the_part_of_the_model_it_belongs_to() {
     let pages = render_sessions(std::slice::from_ref(&records.first), &[backstory], &HashMap::new());
 
     assert!(page(&pages, "The user").contains(" · asserted · Backstory · I live in Utrecht. · "));
+}
+
+#[test]
+fn the_mail_inbox_runs_page_lists_each_run_with_its_summary_and_the_mails_it_took() {
+    use pa_domain::mail::{InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin};
+    let run = InboxRun {
+        id: 1,
+        origin: InboxRunOrigin::User,
+        started_at: at(16, 1),
+        ended_at: Some(at(16, 4)),
+        outcome: Some(MailRunOutcome::Done),
+        summary: Some("Anna asks for a viewing.".into()),
+        older_not_read: true,
+    };
+    let mail = |id: &str, state, closed_as| InboxRunMail {
+        mail_id: id.into(),
+        run_id: 1,
+        thread_id: format!("t-{id}"),
+        position: 1,
+        state,
+        closed_as,
+        closed_at: closed_as.map(|_| at(16, 6)),
+        waiting_for: false,
+    };
+    let mails = [
+        mail("m1", InboxRowState::Proposed, None),
+        mail("m2", InboxRowState::Instructing, Some(InboxRowClosed::Skipped)),
+    ];
+
+    let pages = audit_export(&AuditRecords {
+        sessions: &[],
+        facts: &[],
+        threads: &HashMap::new(),
+        summaries: &HashMap::new(),
+        session_states: &HashMap::new(),
+        disclosures: &[],
+        exchanges: &HashMap::new(),
+        relations: &HashMap::new(),
+        addresses: &[],
+        mail_assist: &[],
+        mail_runs: &[],
+        mail_failures: &[],
+        inbox_runs: &[run],
+        inbox_mails: &mails,
+        briefs: &[],
+        tasks: &[],
+        task_runs: &[],
+        place: &place(),
+    });
+
+    assert_eq!(
+        page(&pages, "Mail inbox runs"),
+        "# Mail inbox runs\n\n## Run 1 · user · started 2026-09-16 08:01 · ended 2026-09-16 08:04 · done\n\n\
+         Older mail was not read.\n\n> Anna asks for a viewing.\n\n\
+         - m1 · thread t-m1 · proposed · open\n\
+         - m2 · thread t-m2 · instructing · skipped 2026-09-16 08:06\n"
+    );
+    assert!(page(&pages, "Index").contains("## Mail inbox runs (1)\n\n- [[Mail inbox runs]]\n"));
 }

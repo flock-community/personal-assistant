@@ -9,7 +9,7 @@ use crate::port::inbound::{
 };
 use crate::port::outbound::{StoreError, Transcriber, TranscriptionError};
 
-/// Receives a voice note (ADR 0034): the transcript enters as a Braindump Message, exactly as a typed one does.
+/// Receives a voice note (ADR 0056): the transcript enters as a Braindump Message, exactly as a typed one does.
 /// The audio is not stored and is dropped when the call returns.
 pub struct VoiceNoteService {
     transcriber: Arc<dyn Transcriber>,
@@ -52,7 +52,7 @@ impl VoiceNotes for VoiceNoteService {
             return Ok(VoiceNoteOutcome::Stored { session_id });
         }
         let text = match note.content {
-            // The phone transcribed it (ADR 0035): the laptop's transcriber is not asked.
+            // The phone transcribed it (ADR 0057): the laptop's transcriber is not asked.
             VoiceNoteContent::Transcript(text) => text.trim().to_string(),
             VoiceNoteContent::Audio(audio) => {
                 let bytes = audio.len();
@@ -64,6 +64,7 @@ impl VoiceNotes for VoiceNoteService {
                         return Ok(match error {
                             TranscriptionError::Unavailable(_) => VoiceNoteOutcome::Unavailable,
                             TranscriptionError::Failed(_) => VoiceNoteOutcome::Unreadable,
+                            TranscriptionError::Off(why) => VoiceNoteOutcome::Off(why),
                         });
                     }
                 };
@@ -83,8 +84,12 @@ impl VoiceNotes for VoiceNoteService {
             mode: self.modes.current()?.voice_note_default,
             ..UserMessage::new(note.message_id, note.authored_at, text)
         };
-        let command =
-            SendMessages { session_id: None, client_group_ref: Some(group.clone()), messages: vec![message] };
+        let command = SendMessages {
+            attached: Default::default(),
+            session_id: None,
+            client_group_ref: Some(group.clone()),
+            messages: vec![message],
+        };
         match self.sessions.send(command).await? {
             SendOutcome::Accepted { session_id, .. } => Ok(VoiceNoteOutcome::Stored { session_id }),
             SendOutcome::UnknownSession(id) | SendOutcome::ClosedSession(id) => {
@@ -93,6 +98,9 @@ impl VoiceNotes for VoiceNoteService {
                     Some(session_id) => Ok(VoiceNoteOutcome::Stored { session_id }),
                     None => Err(StoreError(format!("session {id} minted for a voice note is not open"))),
                 }
+            }
+            SendOutcome::InvalidAttachments(_) => {
+                Err(StoreError("a voice note carries no attachments".into()))
             }
         }
     }

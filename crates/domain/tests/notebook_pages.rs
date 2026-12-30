@@ -5,8 +5,8 @@ use pa_domain::model::{
     Fact, FactId, MessageId, ModelPart, Provenance, RelationId, Subject, Thread, ThreadId,
 };
 use pa_domain::notebook::{
-    PageEdit, PageKind, index_file, is_owned, log_entry, page_body, page_file, page_prompt, plan_pages,
-    readable,
+    PageEdit, PageKind, ReadingPage, index_file, is_owned, log_entry, page_body, page_file, page_prompt,
+    plan_pages, readable, reading_page,
 };
 use uuid::Uuid;
 
@@ -260,5 +260,51 @@ fn a_page_edit_is_the_lines_removed_and_added_and_its_message_frames_them_as_pag
     assert!(
         PageEdit::between(&before, &before.replace("updated: 2026-09-23T08:00", "updated: 2026-09-24T08:00"))
             .is_empty()
+    );
+}
+
+const THREAD_FILE: &str =
+    "---\ntype: thread\nowned-by: personal-assistant\n---\n\n# Move to Utrecht\n\nYou move in May.\n";
+
+#[test]
+fn a_thread_page_in_the_reading_copy_carries_a_mail_search_for_its_title_next_to_its_text() {
+    let page = reading_page("Threads/Move to Utrecht.md", "Move to Utrecht", THREAD_FILE, true);
+
+    assert_eq!(
+        page,
+        ReadingPage {
+            title: "Move to Utrecht".into(),
+            kind: PageKind::Thread,
+            markdown: "## Move to Utrecht\n\nYou move in May.".into(),
+            mail_query: Some("\"Move to Utrecht\"".into()),
+        }
+    );
+}
+
+#[test]
+fn no_other_page_kind_and_no_page_without_gmail_has_a_mail_search() {
+    for (path, kind) in [
+        ("About you.md", PageKind::About),
+        ("Lexicon/Lexicon of Move to Utrecht.md", PageKind::Lexicon),
+        ("Relations/Anna.md", PageKind::Relation),
+    ] {
+        let page = reading_page(path, "Move to Utrecht", THREAD_FILE, true);
+        assert_eq!((page.kind, page.mail_query), (kind, None), "{path}");
+    }
+    assert_eq!(
+        reading_page("Threads/Move to Utrecht.md", "Move to Utrecht", THREAD_FILE, false).mail_query,
+        None
+    );
+}
+
+#[test]
+fn the_page_text_is_kept_as_the_model_wrote_it_and_gets_no_link_from_the_backend() {
+    let file = "---\nowned-by: personal-assistant\n---\n\n# Work\n\nSee [the boss](#/mail?q=from%3Aboss) and [Acme](https://acme.example).\n\n[x]: #/tasks/t1\n";
+
+    let page = reading_page("Threads/Boss.md", "Boss", file, true);
+
+    assert_eq!(
+        page.markdown,
+        "## Work\n\nSee [the boss](#/mail?q=from%3Aboss) and [Acme](https://acme.example).\n\n[x]: #/tasks/t1"
     );
 }

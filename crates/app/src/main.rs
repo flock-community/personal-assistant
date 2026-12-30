@@ -13,6 +13,7 @@ async fn main() -> anyhow::Result<()> {
     let config = Config::load(&environment)?;
     let app = pa_app::compose(&config, &environment)?;
     pa_app::start_background_work(&app.services)?;
+    pa_app::watch_calendars(app.services.clone(), app.calendar_sync.clone());
     let listener = tokio::net::TcpListener::bind((config.server.host, config.server.port)).await?;
     tracing::info!(address = %listener.local_addr()?, "listening");
     topcoat::serve(listener, app.router).await?;

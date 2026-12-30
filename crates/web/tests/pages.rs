@@ -25,7 +25,7 @@ fn web_on(fakes: Fakes) -> Web {
     let streams = Arc::new(ReplyStreamHub::default());
     let ports = Ports { streams: streams.clone(), ..fakes.ports() };
     let services = Services::new(ports, Settings::default(), Arc::new(|text: &str| text.len() / 4)).unwrap();
-    let router = pa_web::pages(Router::builder()).app_context(Inbound::over(&services, streams)).build();
+    let router = pa_web::pages(Router::builder()).with(Inbound::over(&services, streams)).build();
     Web { router, services, fakes }
 }
 
@@ -228,6 +228,22 @@ mod connectors_and_settings {
     }
 
     #[tokio::test]
+    async fn the_reply_events_are_named_by_their_kind() {
+        let web = web_on(Fakes::new().with_connector(StubConnector::new()));
+        let url = web.open(false).await;
+        let request = Request::builder().uri(format!("{url}/events")).body(Body::empty()).unwrap();
+        let mut events = web.router.handle(request).await.into_body().into_data_stream();
+        events.next().await.unwrap().unwrap();
+        web.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
+
+        web.say(&url, "find my visa mail").await;
+
+        let next = String::from_utf8_lossy(&events.next().await.unwrap().unwrap()).into_owned();
+        assert!(next.starts_with("event: approval_needed\ndata: {"), "{next}");
+        assert!(next.contains("\"kind\":\"APPROVAL_NEEDED\""), "{next}");
+    }
+
+    #[tokio::test]
     async fn a_disclosure_is_erased_from_under_its_reply() {
         let web = web_on(Fakes::new().with_connector(StubConnector::new()));
         let url = web.open(false).await;
@@ -288,6 +304,37 @@ mod connectors_and_settings {
         assert!(
             web.get("/settings?problem=model-not-served").await.body.contains("serves no model by that name")
         );
+    }
+
+    /// ADR 0066: an Always given to the Mail tab button and one given to the assistant are told apart.
+    #[tokio::test]
+    async fn the_settings_say_which_always_is_for_the_mail_tab_button_and_which_for_the_assistant() {
+        use pa_domain::connector::{ApprovalOrigin, StandingApproval};
+        let web = web();
+        for (tool, origin) in [
+            ("archive_message", ApprovalOrigin::Button),
+            ("label", ApprovalOrigin::Model),
+            ("label_assistant", ApprovalOrigin::Button),
+        ] {
+            pa_application::port::outbound::ApprovalStore::grant(
+                &*web.fakes.store,
+                &StandingApproval {
+                    id: pa_domain::model::ApprovalId::mint(),
+                    connector: "gmail".into(),
+                    tool: tool.into(),
+                    session_id: None,
+                    origin,
+                    granted_at: chrono::Utc::now(),
+                },
+            )
+            .unwrap();
+        }
+
+        let page = web.get("/settings").await.body;
+
+        assert!(page.contains("gmail archive_message · Mail tab button · since"), "{page}");
+        assert!(page.contains("gmail label · Assistant · since"), "{page}");
+        assert!(page.contains("gmail label_assistant · Mail inbox run · since"), "{page}");
     }
 
     #[tokio::test]

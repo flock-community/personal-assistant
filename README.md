@@ -1,152 +1,101 @@
-# Personal Assistant
+<p align="center">
+  <img src="desktop/icon.svg" width="96" alt="Personal Assistant icon">
+</p>
 
-A personal assistant you can spar with: one that remembers what you concluded last time, and that you can trust with the things worth sparring about.
+<h1 align="center">Personal Assistant</h1>
 
-You say something, into a phone, on a walk, at a desk. The assistant takes it in, argues with you about it, and keeps what you landed on. Weeks later, when the subject comes back, the conversation opens already grounded in where you left it.
+<p align="center">
+  <b>A sparring partner that remembers what you concluded last time, and runs on your own hardware.</b>
+</p>
 
-Two properties are load-bearing:
+<p align="center">
+  <a href="https://github.com/flock-community/personal-assistant/actions/workflows/rust.yml"><img src="https://github.com/flock-community/personal-assistant/actions/workflows/rust.yml/badge.svg" alt="Rust CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue" alt="License: AGPL-3.0-or-later"></a>
+  <img src="https://img.shields.io/badge/backend-Rust-orange" alt="Rust backend">
+  <img src="https://img.shields.io/badge/model-local-success" alt="Local model">
+</p>
 
-🔒 **Sovereign.** Your data exists in readable form only under your own custody, and the model runs on your hardware. [The threat model](docs/threat-model.md) says what is claimed today and what is not yet claimed.
+Say something into your phone on a walk or at your desk. The assistant argues with you about it and keeps what you landed on. Weeks later, when the subject comes back, the conversation opens where you left it.
 
-📱 **At-hand.** Thought to captured, in seconds, from wherever you are. Captures made while the backend sleeps are answered when it wakes ([ADR-0011](docs/adr/0011-captures-are-answered-when-the-backend-wakes.md)), so hardware that stays awake is recommended, not required.
-
-## 🚀 Install
-
-`install.sh` is a setup wizard for macOS on Apple Silicon and Linux. It checks the build tools, clones the repository, installs the model server, downloads a model, asks for the Notebook folder, the optional folder of your own notes, your place and time zone, and the optional calendar and Gmail Connector, then builds your own assistant, the terminal client and the desktop app. It asks before installing anything and keeps your answers when you run it again.
-
-```bash
-bash -c "$(gh api repos/flock-community/personal-assistant/contents/install.sh -H 'Accept: application/vnd.github.raw')"
-```
-
-From a checkout, run `./install.sh`. `PA_REPO` and `PA_REF` point it at another remote or branch. The sections below are what it does, step by step.
-
-## 🏗️ Architecture
-
-![v0 architecture: three clients (the React PWA on the phone, the terminal client and the server-rendered browser pages) reach the laptop through a TrustedOrigins origin check; inbound adapters (the session.ws JSON API, the ReplyStream WebSocket, the topcoat pages) call a Rust hexagon core of pa-application services and ports around the pure pa-domain; outbound adapters reach the SQLite fact store and the Notebook folder locally, and cross an egress boundary only through the model gateway, the Gmail Connector and the ICS calendar](docs/architecture-v0.webp)
-
-The backend is a Rust workspace ([ADR-0027](docs/adr/0027-rust-for-the-backend.md)): a pure domain crate, an application crate that owns the ports, adapters on both sides, and a composition root that builds one `personal-assistant` binary. Every outbound call leaves through one port, and a test fails the build when anything else could open a connection.
+## ✨ What it does
 
 | | |
 | --- | --- |
-| [`crates/`](crates/) | The Rust crates. [`crates/README.md`](crates/README.md) has the crate map, the ports, the HTTP surface, the tests and the evaluations. |
-| [`contract/session.ws`](contract/session.ws) | The Wirespec contract of the HTTP API. |
-| [`client/`](client/) | The PWA (React, Vite). |
-| [`desktop/`](desktop/) | The desktop app (Tauri, macOS and Linux). |
-| [`CONTEXT.md`](CONTEXT.md) | The glossary: the project's vocabulary, and the words it avoids. Start here. |
-| [`docs/adr/`](docs/adr/) | Architecture decisions, append-only. Open questions live in Linear, team `Personal Assistant`. |
+| 🧠 **Memory** | Facts are extracted after each reply and recalled (keyword plus embedding) before the next. |
+| 📓 **Notebook** | A Markdown wiki the model writes from your conversations. Opens as an Obsidian vault. |
+| 🔒 **Sovereign** | Local model, encrypted SQLite, and every outbound call asks for your Approval. |
+| 📱 **At-hand** | PWA, desktop app, terminal client, and an Android side-button recorder for voice notes. |
+| 🔌 **Connectors** | Gmail, ICS calendar, SearXNG web search, Todoist, Jira, your own notes, and MCP servers you add yourself. All off until you switch them on. |
 
-## 🛠️ The model server
+## 🚀 Quick start
 
-The `Makefile` picks the engine from the platform: oMLX on an Apple Silicon Mac, llama.cpp's `llama-server` (CUDA, or CPU when no `nvcc` is found) on Linux.
+The setup wizard (macOS on Apple Silicon, or Linux) checks your tools, fetches a model and builds everything. It asks before installing anything.
 
-```
-make setup    # the model server
-make serve    # asks which model to fetch, then serves 127.0.0.1:8000
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/flock-community/personal-assistant/main/install.sh)"
 ```
 
-Weights live in `~/models` (`MODEL_DIR`), one directory per model, and the port is `MODEL_PORT`. `make serve` remembers the chosen model in `.model`; `make forget-model` clears it, and `make help` lists every target. oMLX serves every model in the directory, and the Model control in the client switches between them ([ADR-0024](docs/adr/0024-the-user-switches-the-chat-model-among-the-models-the-model-server-serves.md)). On Linux `llama-server` runs in router mode: it serves every chat model in `MODEL_DIR`, loads one at a time (first the one in `.model`), and the first reply after a switch waits 30 to 60 s while the model loads.
+From a checkout:
 
-On Linux, `make setup` installs the build tools, CUDA and the `hf` CLI with `pacman` and `pipx`, and builds `llama-server` from a pinned release into `vendor/`. The backend also needs the OpenSSL headers (`libssl-dev`, `openssl-devel`, or Arch's `openssl`). The default model, Gemma 4 26B-A4B, fits in 12 GB of VRAM with its expert tensors on the CPU. Each model gets its own flags: `CPU_MOE_<name>` for a MoE model, `NGL_<name>` (GPU layers) for a dense one, `--fit` for any other, and extra preset keys in `PRESET_<name>`. The dense Qwen3.8 27B drafts with the MTP head in its `mtp/` folder and puts 24 layers on the GPU, the most that loads next to the embedding server (7 to 9 tok/s); `LLAMA_MTP=0` turns MTP off (then 32 layers, about 4.6 tok/s). Tune the rest with `LLAMA_CTX`, `LLAMA_KV_TYPE`, `LLAMA_THREADS` and `CUDA_ARCH`.
-
-## ▶️ Running
-
-The backend needs Rust 1.99 or newer and a C compiler.
-
-```
-make dev          # the model server (or a running one, left running), the dev backend on :8090 and the client on :5173
-make backend      # only the dev backend, after `make serve`
-make tui          # the terminal client against the dev backend
-make assistant    # your own assistant: release build on :18080, encrypted database
+```bash
+make setup && make serve   # install the model server, pick and serve a model on :8000
+make dev                   # dev backend on :8090 and client on :5173
+make demo                  # real inference over fixture mail, calendar and tasks
+make assistant             # your own assistant on :18080, encrypted database
 ```
 
-The dev backend keeps its database in `dev.db` and its Notebook in `dev-notebook/` (`DEV_NOTEBOOK_PATH`), both git-ignored, so test conversations never mix with yours.
+`make help` lists every target. Configuration lives in [`config.example.toml`](config.example.toml).
 
-### 🗣️ Your own assistant
+### Releases
 
-`make assistant` runs the assistant you actually talk to, apart from the one you develop. Open `http://127.0.0.1:18080`, or point a client at it with `BACKEND_URL=http://127.0.0.1:18080 npm run dev` or `PA_BACKEND_URL=http://127.0.0.1:18080 make tui`. Its data is in `~/.local/share/personal-assistant/` (`ASSISTANT_DATA`), and `.claude/settings.json` denies Claude Code reads of that folder, the key folder and any `personal-assistant.db`.
+A release is a `vX.Y.Z` tag on `main`. Update in the app moves the checkout to the newest one, whatever branch it is on.
 
-The database is encrypted with SQLCipher ([ADR-0030](docs/adr/0030-the-users-own-database-is-encrypted-with-sqlcipher.md)). The key is created on the first start: in your login Keychain on a Mac (service `community.flock.personal-assistant`, account `database-key`; choose Always Allow when macOS asks), or in `~/.config/personal-assistant/database.key` on Linux (`ASSISTANT_KEY_FILE`). `dev.db` stays plain.
+**Run a stable version while you develop.** Give your own assistant a checkout of its own, so that the branches and tags you test do not touch it. Your conversations are not in a checkout, so it picks up the ones you already have.
 
-**Without the key your data cannot be read.** Save a copy in your password manager: `security find-generic-password -s community.flock.personal-assistant -a database-key -w` on a Mac, or the key file on Linux. The database file is safe to back up anywhere; keep the key apart from it. The encryption protects copies of the file, not your running account: a process that runs as you can still call the API or ask for the key.
+1. In the checkout you develop in, get the newest `main`:
 
-### ⚙️ Configuration
+   ```bash
+   git switch main && git pull
+   ```
 
-Every setting has a default. To change one, copy `config.example.toml` to `config.toml` (not committed) or set the matching `PA_*` variable listed in it. Secrets come from the environment only: `LLAMA_API_KEY` or `OMLX_API_KEY`, `CALENDAR_ICS_URL` and the three `GMAIL_*` values. The `make` targets load `.env` from the repository root, so put them there.
+2. In the same checkout, create the stable one. This makes the folder `~/personal-assistant-stable`, puts the newest release in it and copies your `.env`, `config.toml` and `.model`:
 
-- **Calendar.** Set `CALENDAR_ICS_URL` to the calendar's secret iCal address. Anyone with that address reads the whole calendar. The model sees the next 7 days on every turn ([ADR-0023](docs/adr/0023-the-calendar-is-read-from-its-secret-ics-address-into-the-current-message.md)).
-- **Web search.** Off by default ([ADR-0034](docs/adr/0034-web-search-is-a-searxng-connector-with-an-approval-for-every-query.md)). Run a [SearXNG](https://docs.searxng.org) instance with `json` in `search.formats`, set `connectors.web_search.enabled = true` (or `PA_WEB_SEARCH_ENABLED=true`) and, if it is not on `127.0.0.1:8888`, `PA_SEARXNG_URL`. Every query asks for an Approval and shows the query; only "once" is offered. `make searxng` (or `install.sh`) runs one on `127.0.0.1:8888` from `docker-compose.yml`. SearXNG then needs Docker or Podman running (`COMPOSE="podman compose"` for Podman); without it every search fails, and Settings says SearXNG is not reachable.
-- **Gmail.** Off by default ([ADR-0022](docs/adr/0022-gmail-is-a-bundled-mcp-connector-with-read-only-access.md)). Create an OAuth client of type "Desktop app" for the Gmail API, copy `.env.example` to `.env` with its ID and secret, run `make gmail-consent`, and add the `GMAIL_REFRESH_TOKEN` it prints. Nothing reaches Gmail until you answer the Approval in the client.
-- **Todoist.** Not connected by default ([ADR-0044](docs/adr/0044-an-extension-joins-a-connector-to-the-assistant-through-a-contract-for-one-kind-of-data.md)). Put `TODOIST_API_TOKEN` in `.env`, start the backend, open Settings, press "Connect Todoist" and confirm what it reads and changes. Then choose which projects are kept (none at the start) and how often the Sync runs (5 minutes at the start). Their tasks appear as Linked Tasks; in this version nothing is changed at Todoist. Without the token Settings says so and offers no connect. Disconnecting stops the reads and leaves the Linked Tasks.
-- **Your notes.** Off by default ([ADR-0037](docs/adr/0037-the-assistant-reads-the-users-vault-and-writes-only-in-its-own-folder.md)). Set `vault.path` (or `PA_VAULT_PATH`) to a folder of your own notes, such as your Obsidian vault, or choose it in the client's settings. The assistant sees the notes you changed last on every turn and can list, search and read the others; the notes stay on this machine, so reads ask nothing. It writes new notes only in `vault.writable_folder` (`Assistant/`), never over a file, and asks for an Approval for each. It never reads hidden folders such as `.obsidian` or the Notebook folder.
-- **Notebook.** A wiki the model writes from what you tell it, in `~/vaults/assistant` ([ADR-0025](docs/adr/0025-the-notebook-is-a-wiki-the-model-writes.md)). `NOTEBOOK_PATH` moves it, and an empty value turns it off. Pages are plain markdown, so the folder opens as an Obsidian vault. Edit a page and the assistant reads the edit back as a Message. It writes and deletes only pages that carry `owned-by: personal-assistant` in their frontmatter; remove that line and the page is yours.
+   ```bash
+   make stable-checkout
+   ```
 
-### 💻 The terminal client
+3. Quit the assistant if it is running, then build the desktop app from the stable folder and install it:
 
-`make tui` speaks the same HTTP contract as the PWA ([ADR-0026](docs/adr/0026-a-terminal-client-speaks-the-same-http-contract.md)). `/help` lists the commands: `/sessions` (or Ctrl+O), `/new`, `/close`, `/notebook` and `/audit`.
+   ```bash
+   make -C ~/personal-assistant-stable desktop-install
+   ```
 
-### 🖥️ The desktop app
+4. Open Personal Assistant from `/Applications` (on Linux, from the launcher). It runs the version in the stable folder.
 
-The desktop app runs the model server and your own assistant from this checkout and shows the client in its own window ([ADR-0029](docs/adr/0029-a-macos-desktop-app-runs-the-stack-from-a-checkout.md), [ADR-0030](docs/adr/0030-the-desktop-app-also-runs-on-linux.md)). Run `make serve` once first to choose a model.
+Without the desktop app, use `make stack` or `make assistant` in the stable folder instead of steps 3 and 4. For another folder, add `STABLE_DIR=/path/you/want` to step 2.
 
-```
-make desktop            # macOS: builds the app into desktop/src-tauri/target/release/bundle/macos/
-make desktop-install    # Linux: builds it and adds "Personal Assistant" to the application launcher
-make desktop-dev        # runs it from its sources
-```
+Keep developing in your first checkout: check out any branch or tag there and run `make dev`, which has its own ports and `dev.db`. Update does not rebuild the desktop app itself, so run step 3 again after a change in `desktop/`.
 
-Linux needs the WebView first (`webkit2gtk-4.1` on Arch, `libwebkit2gtk-4.1-dev` with apt, `webkit2gtk4.1-devel` with dnf). If the window stays empty on an NVIDIA GPU, start it with `WEBKIT_DISABLE_DMABUF_RENDERER=1`.
+**Settings → Updates** shows the version you run and chooses what Update installs. *Stable*, the default, is the newest release. *Latest* is the newest commit on `main`, before it is released: it may break. Update never goes back to an older version, so after a switch from Latest to Stable you keep what you have until the next release. Without the client, use `make desktop-update UPDATE_CHANNEL=latest`. ([ADR-0091](docs/adr/0091-a-release-is-a-version-tag-and-update-moves-the-checkout-to-the-newest-one.md))
 
-The app uses whatever already answers on :8000, :18080 and :14173 and starts the rest. Quitting it stops what it started, except that it asks whether the model server keeps running, so the model stays loaded; the next start takes that server over, and `make dev` can use it. `keep_model_server = true` or `false` in the app's `config.toml` answers the question for good. The model server's output is in `model-server.log` next to the app's log. The Assistant menu has Restart, Update (`git pull`, a release build, then a restart) and Open Log. The client's header offers Update, and Restart after `make desktop`, in the window and in a browser on :14173 (ADR 0035). `repo_path` in the app's `config.toml` (`~/Library/Application Support/community.flock.personal-assistant/` or `~/.config/community.flock.personal-assistant/`) points it at another checkout.
+**Make a release.** Check that CI is green on `main`, then tag it. Update ignores a tag with another form, such as `v0.2.0-rc.1`.
 
-### 📲 Installing on a phone
-
-The installed app needs HTTPS. Enable HTTPS certificates for your tailnet, then serve the build on it:
-
-```
-cd client && npm run build && BACKEND_URL=http://127.0.0.1:18080 npm run preview -- --port 14173   # proxies to your own assistant
-tailscale serve --bg 14173                                                        # https://<machine>.<tailnet>.ts.net
+```bash
+make tag-release RELEASE=v0.2.0
 ```
 
-Open the `ts.net` URL on the phone and use "Add to Home Screen" in Safari or "Install app" in Chrome. Everything listens on loopback only and the backend has no authentication of its own, so `tailscale serve` is the only way in from another device.
+## 🏗️ Architecture
 
-### 🎙️ Voice notes from the side button (Android)
+One Rust binary built from a pure domain crate, an application crate that owns the ports, and adapters on both sides ([ADR-0027](docs/adr/0027-rust-for-the-backend.md)). A build-time test fails if anything other than the one outbound port could open a connection. Start with the glossary in [`CONTEXT.md`](CONTEXT.md), then the crate map in [`crates/README.md`](crates/README.md) and the decisions in [`docs/adr/`](docs/adr/).
 
-The Android app in [`android/`](android/) records a Braindump from the phone's side button, also while the phone is locked ([ADR-0034](docs/adr/0034-an-android-app-records-voice-notes-and-the-laptop-transcribes-them.md)). Press to start, press again to stop. The note waits on the phone until the laptop is reachable; the laptop transcribes it with Whisper and the assistant answers in a new Session. The audio is then deleted from the phone and is never stored on the laptop.
+## 🛡️ Privacy
 
-```
-brew install whisper-cpp     # once; elsewhere build whisper.cpp's whisper-server
-make whisper                 # fetches the Whisper model the first time (1.6 GB), then serves on :8002
-make android-install         # with the phone on USB debugging; needs the Android SDK and JDK 17+
-```
+Your data is readable only under your own custody. Your own assistant's database is encrypted with SQLCipher ([ADR-0030](docs/adr/0030-the-users-own-database-is-encrypted-with-sqlcipher.md)) and the key stays in your Keychain or key file, so **back the key up**: without it the data is gone. Everything listens on loopback; reach it from a phone over `tailscale serve`. [The threat model](docs/threat-model.md) says what is claimed today and what is not yet.
 
-Open **Braindump** once, unlocked: allow the microphone and notifications and enter the `https://<machine>.<tailnet>.ts.net` address. Then bind the side button: make Braindump the digital assistant app (Settings → Apps → Default apps → Digital assistant app) and set Settings → Advanced features → Side button → Press and hold to the digital assistant. Tailscale must be on for a note to leave the phone. The side button starts a recording and stops it again; the Braindump icon only opens the screen, where you tap Record.
+## 🤝 Contributing
 
-### 🧪 Tests
+Open questions are worked in Linear and decisions that are hard to reverse become ADRs. The types of the HTTP contract are generated from `contract/session.ws` during the build, so building the backend needs Node as well as Rust. Before a PR, run `make check` (what CI runs) and `cd client && npm run check`.
 
-```
-make check                    # the workspace: cargo fmt --check, clippy -D warnings, cargo test (what CI runs)
-cd client && npm run check    # the client: types, unit tests, build
-cd client && npm run e2e      # the client against an in-process fake backend
-cd client && npm run e2e:real # the client, the Rust backend, a stub model server and a fake Gmail
-```
+## 📄 License
 
-`FAKE_BACKEND=1 npm run dev` runs the client on the same fake. The evaluations (`make eval-sparring`, `make eval-extraction` and the others in [`crates/README.md`](crates/README.md#evaluations)) measure and do not fail; commit the rows they append to `crates/eval/results/`.
-
-## 📍 Status
-
-Slices 0, 1 and 1b of [the tracer bullet](docs/spec/v0-tracer-bullet.md) are built, and parts of the later slices:
-
-- ✅ **Memory.** Sessions and Facts in SQLite; Extraction after each reply, Recall by keyword and embedding before the next ([ADR-0015](docs/adr/0015-recall-runs-before-the-reply-and-extraction-after-it.md), [ADR-0017](docs/adr/0017-recall-merges-vector-and-keyword-search.md)); [Context Assembly](docs/spec/context-assembly.md), [Onboarding](docs/spec/onboarding.md), Consolidation into Thread summaries, and the Notebook.
-- ✅ **Conversation.** Sparring and Braindump, [streamed replies](docs/spec/streaming.md), captures while the laptop sleeps, the model switcher, the terminal client and the desktop app.
-- ✅ **Outbound calls.** One port with Approvals and Disclosures ([ADR-0020](docs/adr/0020-every-outbound-call-goes-through-one-port-with-approval-and-disclosure.md)), Blocked Calls recorded at `/blocked-calls` ([ADR-0031](docs/adr/0031-outbound-calls-nothing-the-user-allowed-are-blocked-and-recorded.md)), the Gmail Connector and the calendar.
-- ✅ **Todoist.** The Sync keeps the tasks of the projects you choose as Linked Tasks, read only.
-- ✅ **Control.** Privacy Status lists every "always" Approval and Disclosure, each one revocable or erasable. Erase of a Fact is asked in your own words and confirmed in the client ([ADR-0013](docs/adr/0013-erase-is-requested-in-a-session-and-confirmed-outside-the-model.md)). People can be renamed, unlinked or erased ([ADR-0033](docs/adr/0033-the-user-renames-unlinks-and-erases-a-relation-in-the-client.md)).
-
-Not built yet:
-
-- 🚧 Erase of the Message a Fact came from ([ADR-0001](docs/adr/0001-erasure-path-in-a-bitemporal-store.md)). Until then the threat model does not claim that what you erase is destroyed.
-- 🚧 The erase confirmation of a person does not yet list the Facts about you that mention them.
-- 🚧 Blocked Calls in Privacy Status and the Audit Export.
-- 🚧 The count of pending captures in Privacy Status ([ADR-0010](docs/adr/0010-the-capture-buffer-drains-in-the-foreground.md)).
-
-The project is built by deciding before building: open questions are worked one at a time in Linear, and decisions that are hard to reverse become ADRs.
+[AGPL-3.0-or-later](LICENSE).

@@ -1,4 +1,4 @@
-use pa_application::port::outbound::{RelationRename, RelationStore, StoreError};
+use pa_application::port::outbound::{AddressAdd, RelationRename, RelationStore, StoreError};
 use pa_domain::model::{Relation, RelationId};
 use rusqlite::{OptionalExtension, Row, params};
 
@@ -56,6 +56,57 @@ impl RelationStore for SqliteStore {
     }
 
     fn erase(&self, id: RelationId) -> Result<(), StoreError> {
-        self.with(|c| c.execute("DELETE FROM relations WHERE id = ?1", [Id(id.0)])).map(drop)
+        self.atomic(|c| {
+            c.execute("DELETE FROM relation_addresses WHERE relation_id = ?1", [Id(id.0)])?;
+            c.execute("DELETE FROM relations WHERE id = ?1", [Id(id.0)])
+        })
+        .map(drop)
+    }
+
+    fn addresses(&self) -> Result<Vec<(String, RelationId)>, StoreError> {
+        self.with(|c| {
+            c.prepare("SELECT address, relation_id FROM relation_addresses ORDER BY address")?
+                .query_map([], |row| Ok((row.get(0)?, relation_id(row.get(1)?))))?
+                .collect()
+        })
+    }
+
+    fn add_address(&self, id: RelationId, address: &str) -> Result<AddressAdd, StoreError> {
+        self.atomic(|c| {
+            let holder = c
+                .query_row(
+                    "SELECT r.id, r.name FROM relation_addresses a JOIN relations r ON r.id = a.relation_id WHERE a.address = ?1",
+                    [address],
+                    to_relation,
+                )
+                .optional()?;
+            match holder {
+                Some(other) if other.id != id => Ok(AddressAdd::Taken(other)),
+                Some(_) => Ok(AddressAdd::Added),
+                None => {
+                    let known = c
+                        .query_row("SELECT 1 FROM relations WHERE id = ?1", [Id(id.0)], |_| Ok(()))
+                        .optional()?;
+                    if known.is_none() {
+                        return Ok(AddressAdd::Unknown);
+                    }
+                    c.execute(
+                        "INSERT INTO relation_addresses (address, relation_id) VALUES (?1, ?2)",
+                        params![address, Id(id.0)],
+                    )?;
+                    Ok(AddressAdd::Added)
+                }
+            }
+        })
+    }
+
+    fn remove_address(&self, id: RelationId, address: &str) -> Result<bool, StoreError> {
+        self.with(|c| {
+            c.execute(
+                "DELETE FROM relation_addresses WHERE address = ?1 AND relation_id = ?2",
+                params![address, Id(id.0)],
+            )
+        })
+        .map(|removed| removed > 0)
     }
 }

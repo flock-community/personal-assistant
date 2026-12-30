@@ -55,3 +55,27 @@ domain crate without IO, an application crate that owns the ports, an adapter cr
 - CI runs `make check`: `cargo fmt --check`, clippy with warnings denied, and the tests.
 - The Rust toolchain must be 1.99 or newer.
 - We open this decision again if a library the backend needs has no maintained Rust crate.
+
+## Amendment: Wirespec 0.23.11 has a Rust emitter (2026-11-22, PER-178)
+
+Wirespec has a Rust emitter since 0.23.11. `make generate-rust` writes its output to `crates/contract` (`pa-contract`),
+checked in. Rust uses a generated type only where it reads JSON: the terminal client's views and the backend's request
+bodies that have no union. Responses the backend writes, `Message`, `Session` and the request batch stay hand-written,
+because the emitter tags unions with a `type` field and sends an absent optional field as null, which the wire does not
+do. The `wirespec_wire` tests in `crates/adapters/tests/http_api.rs` pin both mismatches.
+
+## Amendment: Wirespec 0.23.12 leaves unions untagged (2026-11-22)
+
+Since 0.23.12 the emitter writes `Message` as an untagged union, so a `Session` reads and writes without a `type`
+field. The backend now writes `Session`, `SessionSummary` and `Attachment` through the generated types; their fields
+it leaves empty were null on the wire already. Serde picks the first variant that fits, and every reply fits
+`UserMessage`, whose extra fields are optional: a reply reads as a `UserMessage` with role `ASSISTANT` and loses its
+answers and recalled Facts. So `role`, not the variant, tells them apart, and the terminal client still reads
+`Session` and `Message` through its own types. An absent optional field still goes out as null; the backend reads
+null as left out in a batch and a harness save, so the terminal client sends the generated `SendMessages`. The
+`wirespec_wire` tests pin both, and `wirespec_roundtrip` pins every type against the captured wire.
+
+## Amendment: `AssistantMessage` comes first in `Message` (2026-12-03)
+
+The contract now declares `type Message = AssistantMessage | UserMessage`, so Rust code reads each Message as its own
+variant through the generated union; see the amendment of the same date in ADR 0026.

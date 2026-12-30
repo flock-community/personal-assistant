@@ -39,12 +39,30 @@ fn the_mail_assist_defaults_are_the_ones_of_the_decision() {
         (m.prefetch, m.wake_minutes, m.sweep_every_hours, m.prefetch_every_hours, m.prefetch_max_mails),
         (false, 15, 6, 1, 25)
     );
+    assert!(!m.summarize_on_open);
+}
+
+#[test]
+fn the_mail_inbox_run_is_off_by_default_and_takes_twenty_mails() {
+    let r = Config::parse(EXAMPLE).unwrap().settings().unwrap().mail_inbox_run;
+    assert_eq!((r.enabled, r.max_mails, r.hours, r.use_notes), (false, 20, vec![8], false));
+}
+
+#[test]
+fn the_mail_inbox_run_hours_are_one_to_twenty_four_different_hours_of_the_day() {
+    let with =
+        |hours: &str| Config::parse(&format!("[mail_inbox_run]\nhours = {hours}\n")).unwrap().settings();
+    assert_eq!(with("[6, 12, 18]").unwrap().mail_inbox_run.hours, vec![6, 12, 18]);
+    for bad in ["[]", "[8, 8]", "[24]"] {
+        assert!(with(bad).is_err(), "{bad}");
+    }
 }
 
 #[test]
 fn rounds_are_off_by_default_with_the_defaults_of_the_decision() {
     let r = Config::parse(EXAMPLE).unwrap().settings().unwrap().rounds;
     assert!(!r.enabled);
+    assert!(r.developments);
     assert_eq!(
         (
             r.interval_minutes,
@@ -278,17 +296,55 @@ fn the_vault_is_off_by_default_and_the_environment_names_its_folder() {
 }
 
 #[test]
-fn the_todoist_token_comes_from_the_environment_only_and_its_absence_does_not_stop_the_start() {
+fn a_mail_assist_kind_table_requires_both_cap_and_ttl_days() {
+    assert!(Config::parse("[mail_assist]\nsummary = { cap = 100 }\n").is_err());
+    assert!(Config::parse("[mail_assist]\nsummary = { ttl_days = 7 }\n").is_err());
+    assert!(Config::parse("[mail_assist]\nsummary = { cap = 100, ttl_days = 7 }\n").is_ok());
+}
+
+#[test]
+fn the_todoist_token_is_in_no_configuration_and_the_address_is_fixed() {
     assert!(Config::parse("[connectors.todoist]\ntoken = \"x\"\n").is_err());
     let config = Config::default();
     assert_eq!(config.connectors.todoist.url, "https://api.todoist.com");
-    assert_eq!(config.todoist_setup(&none()), None);
-    assert_eq!(config.todoist_setup(&Vars(HashMap::from([("TODOIST_API_TOKEN", "  ")]))), None);
+    assert!(config.secrets(&none()).iter().all(|s| !s.source.contains("TODOIST")));
+    let fixed = config.fixed(&none());
+    assert!(fixed.contains(&("connectors.todoist.url", Some("https://api.todoist.com".to_string()))));
+}
 
-    let set = Vars(HashMap::from([("TODOIST_API_TOKEN", "abc")]));
-    assert_eq!(config.todoist_setup(&set), Some(("https://api.todoist.com".to_string(), "abc".to_string())));
-    let secrets = config.secrets(&set);
-    let status = secrets.iter().find(|s| s.source == "TODOIST_API_TOKEN").unwrap();
-    assert!(status.set);
-    assert!(!config.secrets(&none()).iter().find(|s| s.source == "TODOIST_API_TOKEN").unwrap().set);
+#[test]
+fn the_settings_jira_had_in_the_configuration_are_ignored_so_an_old_file_still_starts() {
+    let old =
+        Config::parse("[connectors.jira]\nurl = \"https://acme.example\"\nemail = \"me@acme.example\"\n");
+    let shown = format!("{:?}", old.unwrap().fixed(&none()));
+    assert!(!shown.contains("acme.example"), "{shown}");
+    assert!(Config::parse("[connectors.gira]\nurl = \"\"\n").is_err());
+}
+
+#[test]
+fn the_makefile_hands_over_the_models_the_user_can_download() {
+    assert_eq!(Config::model_catalog(&none()).unwrap(), None);
+
+    let entries = "gemma|unsloth/gemma-GGUF|16.9 GB|Q4/a.gguf mmproj.gguf|The default.|Mac with 32 GB; qwen|mlx/qwen|16.1 GB| ||;";
+    let environment = Vars(HashMap::from([("PA_MODEL_DIR", "/models"), ("PA_MODEL_CATALOG", entries)]));
+    let (dir, models) = Config::model_catalog(&environment).unwrap().unwrap();
+    assert_eq!(dir, std::path::PathBuf::from("/models"));
+    assert_eq!((models[0].name.as_str(), models[0].size.as_str()), ("gemma", "16.9 GB"));
+    assert_eq!((models[0].note.as_str(), models[0].fits.as_str()), ("The default.", "Mac with 32 GB"));
+    assert_eq!(models[0].files, ["Q4/a.gguf", "mmproj.gguf"]);
+    assert_eq!((models[1].repo.as_str(), models[1].files.len()), ("mlx/qwen", 0));
+
+    let broken = Vars(HashMap::from([("PA_MODEL_DIR", "/models"), ("PA_MODEL_CATALOG", "gemma")]));
+    assert!(Config::model_catalog(&broken).is_err());
+}
+
+#[test]
+fn the_hugging_face_login_is_looked_up_where_the_hf_program_keeps_it() {
+    let file = |vars: &[(&'static str, &'static str)]| {
+        pa_app::config::hub_token(&Vars(vars.iter().copied().collect())).file.unwrap()
+    };
+    assert_eq!(file(&[("HOME", "/h")]), PathBuf::from("/h/.cache/huggingface/token"));
+    assert_eq!(file(&[("HOME", "/h"), ("HF_HOME", "/hf")]), PathBuf::from("/hf/token"));
+    let token = pa_app::config::hub_token(&Vars(HashMap::from([("HF_TOKEN", "hf_abc")])));
+    assert_eq!((token.value.as_deref(), token.file), (Some("hf_abc"), None));
 }

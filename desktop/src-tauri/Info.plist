@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- ADR 0061: the composer records speech for Whisper on this Mac. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>The assistant records what you say into the message box, and Whisper on this Mac turns it into text.</string>
+</dict>
+</plist>
