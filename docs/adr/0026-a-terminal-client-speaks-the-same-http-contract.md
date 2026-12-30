@@ -74,3 +74,84 @@ null as left out in a batch and a harness save, so the terminal client sends the
 The contract now declares `type Message = AssistantMessage | UserMessage`. A user Message lacks the fields a reply
 requires, so serde reads each Message as its own variant, and the terminal client reads `Message` through the
 generated type. Its `Session` stays hand-written, as it also reads a `SessionSummary`.
+
+## Amendment: the routes and the terminal client go through the generated endpoints (2026-12-21)
+
+Since Wirespec 0.24.3 the generated endpoint functions (`to_raw_request`, `from_raw_request`, `to_raw_response`,
+`from_raw_response`) encode path segments, leave an absent query parameter out, read and write headers of a refined
+type and keep the body of a status the contract does not declare. Both Rust sides now go through them, with one
+`Serialization`, `pa_contract::Wire`:
+
+- Every backend route but the ReplyStream reads its request as the endpoint's generated `Request` and answers its
+  generated `Response` (`crates/adapters/src/inbound/http/wire.rs`). The contract declares every status the backend
+  answers; a Problem at a status it does not declare is still answered, and logged as an error.
+- The terminal client builds each request with `to_raw_request` and reads the answer with `from_raw_response`. It no
+  longer writes a wire type of its own.
+- A Bytes body declares its `Content-Type` as a header, as the content type is up to the transport: Wirespec
+  describes the shape and the status. `Wire` passes a Bytes body through as it is and reads every other body as JSON.
+- The web client uploads attachments and speech with the generated client.
+
+The generated `Handler` and `Call` traits are not used, as their futures are not Send, and the ReplyStream stays a
+hand-written WebSocket, as a channel has no path. `docs/research/wirespec-rust-mismatches-2026-11.md` lists what stays
+hand-written and why.
+
+## Amendment: Message union discriminated by singleton role enums; bounded integer types (2026-12-21)
+
+Two upstream issues handled in the contract:
+
+- **Issue 1 (untagged union):** `UserMessage` now carries `role: UserRole` (`enum UserRole { USER }`) and
+  `AssistantMessage` carries `role: AssistantRole` (`enum AssistantRole { ASSISTANT }`). A reply payload cannot
+  deserialize as `UserMessage` because `"ASSISTANT"` is not a valid `UserRole`; serde falls through to
+  `AssistantMessage`. Variant order no longer matters.
+- **Issue 3 (Integer always i64):** `Position.position` is `Ordinal = Integer(0, _)` and
+  `SyncSettings.intervalMinutes` is `SyncInterval = Integer(1, 1440)`. The backend calls the generated `validate()`
+  instead of `usize::try_from` / `u32::try_from`, keeping the same Problem responses.
+
+## Amendment: the shared types and the serialization traits come from `wirespec-serde` (2026-12-23)
+
+Wirespec 0.26.0 publishes the `wirespec-serde` crate, which holds the shared types of the generated Rust code and
+implements the serialization traits for every `Format`. `pa_contract::Wire` is now such a `Format`, and both Rust sides
+let the crate add `application/json` to a message without a `Content-Type`. The wire is the same as before.
+
+`Wire` is not the crate's own `Json`, because that writes an absent `T?` as null, writes a Bytes body as a base64
+string, and reports an unreadable value as one text with the path and the reason. The Wirespec that generates the Rust
+and the crate in `Cargo.toml` have to be the same version. Since 0.26.0 the futures of the generated `Handler` and `Call`
+traits are Send; the routes and the terminal client do not use them yet.
+
+## Amendment: the generated code is not checked in (2026-12-24)
+
+Both sides generate their types from `contract/session.ws` when they are built, so a checkout cannot hold output that
+is behind the contract:
+
+- `crates/contract/build.rs` writes the Rust to Cargo's `OUT_DIR`, on the first build and after a change to the
+  contract. It replaces `make generate-rust`.
+- `client/scripts/generate.mjs` writes the TypeScript to `client/src/generated`, which Git ignores. `npm ci` and the npm
+  commands that read it run it first; it does nothing while the output is up to date.
+
+The cost: building the backend needs Node, and the first build needs the network to fetch the Wirespec compiler.
+
+## Amendment: only the contract, the handlers and what the Wirespec packages lack (2026-12-24)
+
+What Wirespec generates or ships in its packages is no longer written here:
+
+- **Backend.** An endpoint is one line in `http::routes` and a handler from the generated `Request` to the generated
+  `Response`. The method, the path and the reading and writing come from the generated code, through the `endpoints!`
+  macro in `crates/adapters/src/inbound/http/wire.rs`. A handler answers a Problem as an error, which the `Problems`
+  layer writes. Only the ReplyStream's route still names its path, as a channel has none.
+- **Terminal client.** It calls the generated `Client`; `Http` is its `Transportation`.
+- **Web client.** It sends with `@flock/wirespec/fetch`, which percent-encodes the path segments, and reads and writes
+  with `@flock/wirespec/serialization`. A JSON body now has the `Content-Type` `application/json`.
+- **Tests of Wirespec itself** are gone: that its Rust and TypeScript agree, and how its endpoint code reads and writes.
+
+The wire changes in two ways no client notices. The members of a JSON object come in alphabetical order. An answer to an
+Approval with both a malformed id and an unreadable body is 400, where it was 404.
+
+What stays, and what Wirespec would need for it to go:
+
+- `pa_contract::Wire`: an option to leave an absent `T?` out, and the path of an unreadable value apart from the reason.
+- `crates/contract/build.rs`: a crate that runs the compiler from a build script.
+- `client/scripts/generate.mjs`: a compiler that leaves files that did not change alone and removes the ones it no longer
+  writes.
+- The Bytes case of the web client's serialization: raw bytes for a Bytes body.
+- `wire.rs` and `Http`: conversions between its raw messages and the types of the `http` crate, and a `Handler` that can
+  fail.

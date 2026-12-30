@@ -5,7 +5,7 @@ use super::failed;
 
 /// The versioned migrations, applied in order and never edited once merged (ADR 0016). They are the Flyway
 /// migrations the Kotlin backend applied, so a database it wrote opens here (see `adopt_flyway_history`).
-const MIGRATIONS: [(i64, &str, &str); 41] = [
+const MIGRATIONS: [(i64, &str, &str); 48] = [
     (1, "initial schema", include_str!("../../../migrations/V1__initial_schema.sql")),
     (2, "thread summaries", include_str!("../../../migrations/V2__thread_summaries.sql")),
     (
@@ -58,7 +58,14 @@ const MIGRATIONS: [(i64, &str, &str); 41] = [
     (38, "relation addresses", include_str!("../../../migrations/V38__relation_addresses.sql")),
     (39, "mail inbox runs", include_str!("../../../migrations/V39__mail_inbox_runs.sql")),
     (40, "mail inbox run acts", include_str!("../../../migrations/V40__mail_inbox_run_acts.sql")),
-    (41, "editable approvals", include_str!("../../../migrations/V41__editable_approvals.sql")),
+    (41, "calendars", include_str!("../../../migrations/V41__calendars.sql")),
+    (42, "mail run spam", include_str!("../../../migrations/V42__mail_run_spam.sql")),
+    (43, "scheduled tasks", include_str!("../../../migrations/V43__scheduled_tasks.sql")),
+    (44, "scheduled task names", include_str!("../../../migrations/V44__scheduled_task_names.sql")),
+    (45, "mail inbox run drafts", include_str!("../../../migrations/V45__mail_inbox_run_drafts.sql")),
+    (46, "mail inbox run informs", include_str!("../../../migrations/V46__mail_inbox_run_informs.sql")),
+    (47, "built in modes off", include_str!("../../../migrations/V47__built_in_modes_off.sql")),
+    (48, "editable approvals", include_str!("../../../migrations/V48__editable_approvals.sql")),
 ];
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {

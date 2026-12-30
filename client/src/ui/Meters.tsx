@@ -12,7 +12,7 @@ export function Meters({ stats }: { stats: ReplyStats }) {
   if (!shown) return null;
   const filled = filledCells(shown.contextPercent);
   return (
-    <p className="m-0 flex items-center gap-2 font-mono text-[0.6875rem] tracking-[0.08em] tabular-nums" data-meters>
+    <p className="m-0 flex items-center gap-2 font-mono text-xs tracking-[0.08em] tabular-nums" data-meters>
       <span aria-label={`Context ${shown.contextPercent}% full`}>
         <span aria-hidden="true">
           context {shown.contextPercent}%{" "}

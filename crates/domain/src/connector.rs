@@ -87,7 +87,7 @@ pub struct ConnectorTool {
     pub parameters_schema: String,
     pub kind: ToolKind,
     pub choices: Vec<ApprovalChoice>,
-    /// The user may change the arguments in the Approval before allowing the call (ADR 0078). The Connector checks
+    /// The user may change the arguments in the Approval before allowing the call (ADR 0099). The Connector checks
     /// what the user wrote with `preview`, as it checks what the model wrote.
     pub editable: bool,
 }
@@ -167,7 +167,7 @@ pub struct PendingApproval {
     /// What the user is shown besides the arguments, such as the diff of a Vault note (ADR 0064). Display only: the
     /// arguments stay the authority.
     pub diff: Option<String>,
-    /// The tool lets the user change the arguments before allowing the call (ADR 0078).
+    /// The tool lets the user change the arguments before allowing the call (ADR 0099).
     pub editable: bool,
     /// The user changed the arguments: `call` and `arguments_hash` hold what they allowed, not what the model wrote.
     pub edited: bool,

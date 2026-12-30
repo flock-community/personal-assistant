@@ -31,7 +31,7 @@ async fn api() -> Api {
         Vec::new(),
     ))]);
     let router = http::routes(Router::builder())
-        .app_context(Inbound::over(&services, streams).with_features(Arc::new(features)))
+        .with(Inbound::over(&services, streams).with_features(Arc::new(features)))
         .build();
     Api { router, id: extension.id }
 }

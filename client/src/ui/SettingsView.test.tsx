@@ -39,7 +39,7 @@ const view: HarnessView = {
   fixed: [{ key: "inference.engine", value: "omlx" }, { key: "notebook.path" }],
   secrets: [
     { name: "Model server API key", source: "OMLX_API_KEY", set: true },
-    { name: "Calendar address", source: "CALENDAR_ICS_URL", set: false },
+    { name: "Gmail client id", source: "GMAIL_CLIENT_ID", set: false },
   ],
   unreachable: [],
 };
@@ -61,7 +61,7 @@ describe("SettingsView", () => {
   it("groups the settings by config.toml's sections, each input labelled, with when it applies", () => {
     const html = render(view);
 
-    expect(html).toContain('<legend class="page-heading">Inference</legend>');
+    expect(html).toContain('<legend class="hud-label mb-2 p-0 text-accent">Inference</legend>');
     expect(html).toContain(
       '<legend class="settings-group-heading">Context budgets</legend>',
     );
@@ -81,7 +81,7 @@ describe("SettingsView", () => {
       /<details class="settings-disclosure"><summary><span>Advanced settings<\/span><\/summary>/,
     );
     expect(html).not.toContain(
-      '<legend class="page-heading">Context budgets</legend>',
+      '<legend class="hud-label mb-2 p-0 text-accent">Context budgets</legend>',
     );
     const [top, advanced] = html.split("Advanced settings");
     expect(top).toContain('data-key="inference.enable_thinking"');
@@ -141,7 +141,7 @@ describe("SettingsView", () => {
     }
     expect(html).not.toContain("SearXNG is not reachable");
     expect(html).not.toContain(
-      '<legend class="page-heading">Connectors</legend>',
+      '<legend class="hud-label mb-2 p-0 text-accent">Connectors</legend>',
     );
   });
 
@@ -160,7 +160,7 @@ describe("SettingsView", () => {
     expect(html).toMatch(
       /Model server API key[\s\S]*OMLX_API_KEY[\s\S]*Set <span aria-hidden="true">••••••<\/span>/,
     );
-    expect(html).toMatch(/CALENDAR_ICS_URL[\s\S]*Not set/);
+    expect(html).toMatch(/GMAIL_CLIENT_ID[\s\S]*Not set/);
     expect(html).not.toMatch(/<input[^>]*OMLX_API_KEY/);
   });
 
@@ -221,6 +221,16 @@ describe("the section of a task Extension", () => {
     expect(html).toContain(">Save token</button>");
     expect(html).not.toContain("Connect");
     expect(html).not.toContain("Remove token");
+  });
+
+  it("sends the user to the Features page for one that needs an account, and has no token field", () => {
+    for (const connected of [false, true]) {
+      const html = renderToStaticMarkup(
+        <ExtensionSection {...actions} initial={{ ...acme, needsAccount: true, connected }} />,
+      );
+      expect(html).not.toContain('type="password"');
+      if (!connected) expect(html).toContain("Set it up on the Features page.");
+    }
   });
 
   it("with a token offers Connect, and once connected shows the projects, the interval and the buttons", () => {

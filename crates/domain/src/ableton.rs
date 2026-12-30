@@ -1,4 +1,4 @@
-//! Preparing a set in Ableton Live (ADR 0077): the Set plan the model writes, checked before the user is asked, the
+//! Preparing a set in Ableton Live (ADR 0098): the Set plan the model writes, checked before the user is asked, the
 //! text the Approval shows for it, and the brief the model designs the set from.
 
 use std::fmt::Write as _;

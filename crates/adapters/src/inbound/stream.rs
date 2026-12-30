@@ -134,6 +134,8 @@ impl ReplyStreams for ReplyStreamHub {
 mod tests {
     use pa_application::port::outbound::MemoryShortfall;
 
+    use pa_contract::Wire;
+
     use super::*;
 
     fn stats() -> ReplyStats {
@@ -185,28 +187,28 @@ mod tests {
         hub.failed(&session, &answers, &ReplyFailure::OutOfMemory(shortfall));
         hub.failed(&session, &answers, &ReplyFailure::Cancelled);
 
-        let mut next = async || serde_json::to_value(subscription.events.recv().await.unwrap()).unwrap();
+        let mut next = async || Wire::value(&subscription.events.recv().await.unwrap());
         let stats =
             serde_json::json!({"promptTokens":0,"completionTokens":0,"window":0,"tokensPerSecond":0.0});
         assert_eq!(
             next().await,
             serde_json::json!({"kind":"FAILED","sessionId":"s","answers":["00000000-0000-0000-0000-000000000000"],
-                "text":"","stats":stats,"approval":null,"failure":"OUT_OF_MEMORY","shortfall":{"model":"big","modelGb":18.0,
-                "ceilingGb":null,"fits":["small"],"sizeUnknown":[],"at":"2026-11-06T13:44:25Z"}})
+                "text":"","stats":stats,"failure":"OUT_OF_MEMORY","shortfall":{"model":"big","modelGb":18.0,
+                "fits":["small"],"sizeUnknown":[],"at":"2026-11-06T13:44:25Z"}})
         );
         assert_eq!(
             next().await,
             serde_json::json!({"kind":"FAILED","sessionId":"s","answers":["00000000-0000-0000-0000-000000000000"],
-                "text":"","stats":stats,"approval":null,"failure":"CANCELLED","shortfall":null})
+                "text":"","stats":stats,"failure":"CANCELLED"})
         );
     }
 
     #[test]
-    fn an_event_serialises_as_the_reply_stream_channel_message_with_null_for_what_it_leaves_out() {
+    fn an_event_serialises_as_the_reply_stream_channel_message_without_what_it_leaves_out() {
         let event = reply_event(ReplyEventKind::DELTA, &SessionId("s".into()), &[], "x", stats());
         assert_eq!(
-            serde_json::to_value(event).unwrap(),
-            serde_json::json!({"kind":"DELTA","sessionId":"s","answers":[],"text":"x","stats":{"promptTokens":10,"completionTokens":1,"window":100,"tokensPerSecond":0.0},"approval":null,"failure":null,"shortfall":null})
+            Wire::value(&event),
+            serde_json::json!({"kind":"DELTA","sessionId":"s","answers":[],"text":"x","stats":{"promptTokens":10,"completionTokens":1,"window":100,"tokensPerSecond":0.0}})
         );
     }
 }

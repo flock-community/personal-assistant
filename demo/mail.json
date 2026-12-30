@@ -81,7 +81,8 @@
       "from": "Utrecht Running Club <info@utrechtrunning.example>",
       "subject": "Half marathon: training group starts in January",
       "body": "Hi runners,\n\nThe training group for the spring half marathon starts on the first Saturday of January. We meet at 09:00 at the park entrance. The schedule builds up from 8 km to 21 km over twelve weeks.\n\nSign up via the club page before 20 December.\n\nSee you on the road!",
-      "labels": []
+      "labels": [],
+      "unsubscribe_link": "https://utrechtrunning.example/mail/unsubscribe?list=training"
     },
     {
       "id": "demo-mail-11",

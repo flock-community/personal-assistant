@@ -1,7 +1,9 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, NaiveTime, TimeZone, Utc};
 use chrono_tz::Tz;
-use pa_application::port::outbound::Calendar;
+use pa_application::port::outbound::{
+    CalendarExtension, EventChanges, EventFields, EventWindow, ExtensionError, RemoteCalendar, RemoteEvent,
+};
 use pa_domain::calendar::CalendarEvent;
 use serde::Deserialize;
 
@@ -91,24 +93,58 @@ impl DemoCalendar {
     }
 }
 
+/// The one calendar of the demo, read only, as an ICS address is (ADR 0077).
 #[async_trait]
-impl Calendar for DemoCalendar {
-    fn enabled(&self) -> bool {
-        true
+impl CalendarExtension for DemoCalendar {
+    async fn calendars(&self) -> Result<Vec<RemoteCalendar>, ExtensionError> {
+        Ok(vec![RemoteCalendar { id: "demo".into(), name: "Calendar".into(), colour: None, writable: false }])
     }
 
-    async fn between(
+    async fn changes(
         &self,
-        now: DateTime<Utc>,
-        from: DateTime<Utc>,
-        until: DateTime<Utc>,
-    ) -> Option<Vec<CalendarEvent>> {
-        Some(
-            self.at(now)
-                .into_iter()
-                .filter(|event| event.start < until && (event.end > from || event.start >= from))
-                .collect(),
-        )
+        _: &str,
+        _: Option<&str>,
+        window: EventWindow,
+    ) -> Result<EventChanges, ExtensionError> {
+        let events = self
+            .at(Utc::now())
+            .into_iter()
+            .filter(|event| event.start < window.until && event.end > window.from)
+            .enumerate()
+            .map(|(index, event)| RemoteEvent {
+                id: index.to_string(),
+                title: event.title,
+                start: event.start,
+                end: event.end,
+                all_day: event.all_day,
+                location: event.location,
+                notes: String::new(),
+                series: None,
+                original_start: None,
+                version: None,
+                attendees: Vec::new(),
+            })
+            .collect();
+        Ok(EventChanges { events, removed: Vec::new(), point: None, everything: true })
+    }
+
+    async fn create(&self, _: &str, _: &EventFields, _: &str) -> Result<RemoteEvent, ExtensionError> {
+        Err(ExtensionError::read_only())
+    }
+
+    async fn change(
+        &self,
+        _: &str,
+        _: &str,
+        _: &EventFields,
+        _: Option<&str>,
+        _: &str,
+    ) -> Result<Option<RemoteEvent>, ExtensionError> {
+        Err(ExtensionError::read_only())
+    }
+
+    async fn delete(&self, _: &str, _: &str, _: Option<&str>, _: &str) -> Result<(), ExtensionError> {
+        Err(ExtensionError::read_only())
     }
 }
 
@@ -116,8 +152,8 @@ impl Calendar for DemoCalendar {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn events_fall_on_days_counted_from_today_in_the_zone() {
+    #[test]
+    fn events_fall_on_days_counted_from_today_in_the_zone() {
         let fixture: CalendarFixture = serde_json::from_value(serde_json::json!({ "events": [
             { "day": 1, "start": "09:30", "minutes": 30, "title": "Standup", "location": "Online" },
             { "day": 0, "title": "Mum's birthday" },
@@ -127,7 +163,11 @@ mod tests {
         let calendar = DemoCalendar::new(fixture, chrono_tz::Europe::Amsterdam).unwrap();
         // 22:30 UTC on 3 December is 23:30 in Amsterdam: still the 3rd there.
         let now = Utc.with_ymd_and_hms(2026, 12, 3, 22, 30, 0).unwrap();
-        let events = calendar.upcoming(now, 7).await.unwrap();
+        let events: Vec<CalendarEvent> = calendar
+            .at(now)
+            .into_iter()
+            .filter(|e| e.start < now + Duration::days(7) && e.end > now)
+            .collect();
         let titles: Vec<&str> = events.iter().map(|e| e.title.as_str()).collect();
         assert_eq!(titles, ["Mum's birthday", "Standup"]);
         assert!(events[0].all_day);

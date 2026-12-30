@@ -1,6 +1,7 @@
 //! Gmail REST v1. GET: users.messages.list, users.messages.get and users.labels.list. POST: users.messages.modify,
-//! only to apply or remove labels that exist, and to remove or add INBOX for archive and its undo (ADR 0066), and
-//! users.labels.create for the one label "Assistant" (ADR 0075). Nothing else is called.
+//! only to apply or remove labels that exist, to remove or add INBOX for archive and its undo (ADR 0066), to swap
+//! INBOX and SPAM for report_spam and its undo (ADR 0078), and users.labels.create for the one label "Assistant"
+//! (ADR 0075). Nothing else is called.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -11,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::http::HttpTransport;
 use crate::message_text::{self, take};
+use crate::server::Mailbox;
 use crate::token::AccessTokenSource;
 use crate::{Failure, invalid};
 
@@ -24,15 +26,18 @@ pub const ALLOWED_SYSTEM_LABELS: [&str; 3] = ["STARRED", "IMPORTANT", "UNREAD"];
 /// The one label archive_message removes and unarchive_message adds. No tool reaches it any other way.
 const INBOX: &str = "INBOX";
 
+/// The one label report_spam adds and unreport_spam removes (ADR 0078). Only those two functions put it into a request.
+const SPAM: &str = "SPAM";
+
 /// The one label `label_assistant` creates and applies. The name is fixed here: no argument reaches it.
-const ASSISTANT_LABEL: &str = "Assistant";
+pub(crate) const ASSISTANT_LABEL: &str = "Assistant";
 
 /// A mail with one of these labels is not archived, so unarchive_message refuses it before the POST (ADR 0066). The
 /// list is only read; no request adds or removes these labels. SENT is left out: a mail sent to yourself is archived
 /// and put back as any other (decision #33).
 const NOT_ARCHIVED: [&str; 3] = ["TRASH", "SPAM", "DRAFT"];
 
-static PAGE_TOKEN: LazyLock<Regex> =
+pub(crate) static PAGE_TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[\x21-\x7E]{1,1024}$").expect("a valid pattern"));
 
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9_-]{1,64}$").expect("a valid pattern"));
@@ -65,11 +70,14 @@ pub struct MessageDetail {
     pub date: String,
     pub body: String,
     pub authentication_results: Vec<String>,
+    /// The https link of the `List-Unsubscribe` header, checked by [`message_text::unsubscribe_link`].
+    pub unsubscribe_link: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
     pub in_inbox: bool,
     /// Out of the inbox and in none of Trash, Spam and Drafts: Move to inbox applies to it.
     pub archived: bool,
+    pub in_spam: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -85,6 +93,13 @@ pub struct Label {
 pub struct InboxChange {
     pub id: String,
     pub in_inbox: bool,
+}
+
+/// What report_spam and unreport_spam did: the mail is now in Spam, or back in the inbox.
+#[derive(Debug, Serialize)]
+pub struct SpamChange {
+    pub id: String,
+    pub in_spam: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -104,14 +119,13 @@ impl GmailApi {
     pub fn new(base_url: &str, tokens: AccessTokenSource, http: HttpTransport) -> Self {
         Self { base_url: base_url.trim_end_matches('/').to_string(), tokens, http }
     }
+}
 
+impl Mailbox for GmailApi {
     /// Listed ids that are not message ids are skipped.
-    pub async fn search(&self, query: &str, max_results: u32) -> Result<Vec<MessageSummary>, Failure> {
-        Ok(self.search_page(query, max_results, None).await?.messages)
-    }
-
+    ///
     /// One page of a search. `page_token` is the `next_page_token` of the page before; an empty one asks for the first.
-    pub async fn search_page(
+    async fn search_page(
         &self,
         query: &str,
         max_results: u32,
@@ -161,7 +175,7 @@ impl GmailApi {
     }
 
     /// The body is cut at [`MAX_BODY_CHARS`] characters, and `truncated` says so.
-    pub async fn get(&self, id: &str) -> Result<MessageDetail, Failure> {
+    async fn get(&self, id: &str) -> Result<MessageDetail, Failure> {
         if !ID.is_match(id) {
             return Err(invalid("id is not a Gmail message id"));
         }
@@ -178,15 +192,17 @@ impl GmailApi {
             subject: message_text::header(&payload, "Subject"),
             date: message_text::header(&payload, "Date"),
             authentication_results: message_text::headers(&payload, "Authentication-Results"),
+            unsubscribe_link: message_text::unsubscribe_link(&payload),
             truncated: kept.len() < body.len(),
             body: kept.to_string(),
             in_inbox: labels.contains(&INBOX),
             archived: is_archived(&labels),
+            in_spam: is_in_spam(&labels),
         })
     }
 
     /// A label that does not say it is a user label is listed as a system label, which modify_labels refuses.
-    pub async fn list_labels(&self) -> Result<Vec<Label>, Failure> {
+    async fn list_labels(&self) -> Result<Vec<Label>, Failure> {
         let listing = self.get_json("/gmail/v1/users/me/labels").await?;
         listing
             .get("labels")
@@ -205,7 +221,7 @@ impl GmailApi {
     }
 
     /// Names are resolved to ids first, and every check is made before the one POST is sent.
-    pub async fn modify_labels(
+    async fn modify_labels(
         &self,
         message_id: &str,
         add: &[String],
@@ -214,34 +230,8 @@ impl GmailApi {
         if !ID.is_match(message_id) {
             return Err(invalid("message_id is not a Gmail message id"));
         }
-        if add.len() > MAX_LABEL_NAMES || remove.len() > MAX_LABEL_NAMES {
-            return Err(invalid(format!("add and remove take at most {MAX_LABEL_NAMES} label names each")));
-        }
-        if add.is_empty() && remove.is_empty() {
-            return Err(invalid("add or remove must name at least one label"));
-        }
-        let known: HashMap<String, Label> =
-            self.list_labels().await?.into_iter().map(|label| (label.name.clone(), label)).collect();
-        let resolve = |names: &[String]| -> Result<Vec<Label>, Failure> {
-            let mut resolved: Vec<Label> = Vec::new();
-            for name in names {
-                if resolved.iter().any(|label| &label.name == name) {
-                    continue;
-                }
-                let label =
-                    known.get(name).ok_or_else(|| invalid("a label name is not an existing label"))?;
-                if label.kind != "user" && !ALLOWED_SYSTEM_LABELS.contains(&label.name.as_str()) {
-                    return Err(invalid("a label name is a system label this tool does not change"));
-                }
-                resolved.push(label.clone());
-            }
-            Ok(resolved)
-        };
-        let adding = resolve(add)?;
-        let removing = resolve(remove)?;
-        if adding.iter().any(|a| removing.iter().any(|r| r.id == a.id)) {
-            return Err(invalid("a label is both added and removed"));
-        }
+        label_names_accepted(add, remove)?;
+        let (adding, removing) = named_labels(self.list_labels().await?, add, remove)?;
         let ids = |labels: &[Label]| labels.iter().map(|l| l.id.clone()).collect::<Vec<_>>();
         self.modify(message_id, &ids(&adding), &ids(&removing)).await?;
         let names = |labels: Vec<Label>| labels.into_iter().map(|l| l.name).collect();
@@ -251,7 +241,7 @@ impl GmailApi {
     /// Applies the label "Assistant" to the message, and creates the label first when the user has none by that name
     /// (Gmail compares label names without regard to case). Nothing else is added or removed. The labels are listed on
     /// every call and no id is kept, so a label the user renamed or deleted is never written.
-    pub async fn label_assistant(&self, message_id: &str) -> Result<LabelChange, Failure> {
+    async fn label_assistant(&self, message_id: &str) -> Result<LabelChange, Failure> {
         if !ID.is_match(message_id) {
             return Err(invalid("message_id is not a Gmail message id"));
         }
@@ -286,13 +276,13 @@ impl GmailApi {
     }
 
     /// Removes INBOX from the message, and nothing else.
-    pub async fn archive(&self, message_id: &str) -> Result<InboxChange, Failure> {
+    async fn archive(&self, message_id: &str) -> Result<InboxChange, Failure> {
         self.inbox(message_id, false).await
     }
 
     /// Adds INBOX to an archived message, and nothing else. Reads its labels first, and refuses a mail in Trash, Spam
     /// or Drafts before the POST.
-    pub async fn unarchive(&self, message_id: &str) -> Result<InboxChange, Failure> {
+    async fn unarchive(&self, message_id: &str) -> Result<InboxChange, Failure> {
         if !ID.is_match(message_id) {
             return Err(invalid("message_id is not a Gmail message id"));
         }
@@ -304,6 +294,32 @@ impl GmailApi {
         self.inbox(message_id, true).await
     }
 
+    /// Adds SPAM and removes INBOX, and nothing else. Reads nothing first.
+    async fn report_spam(&self, message_id: &str) -> Result<SpamChange, Failure> {
+        if !ID.is_match(message_id) {
+            return Err(invalid("message_id is not a Gmail message id"));
+        }
+        self.modify(message_id, &[SPAM.to_string()], &[INBOX.to_string()]).await?;
+        Ok(SpamChange { id: message_id.to_string(), in_spam: true })
+    }
+
+    /// Adds INBOX and removes SPAM, and nothing else. Reads the labels first and refuses a mail without SPAM before
+    /// the POST.
+    async fn unreport_spam(&self, message_id: &str) -> Result<SpamChange, Failure> {
+        if !ID.is_match(message_id) {
+            return Err(invalid("message_id is not a Gmail message id"));
+        }
+        let message =
+            self.get_json(&format!("/gmail/v1/users/me/messages/{message_id}?format=minimal")).await?;
+        if !label_ids(&message).contains(&SPAM) {
+            return Err(invalid("the mail is not in Spam"));
+        }
+        self.modify(message_id, &[INBOX.to_string()], &[SPAM.to_string()]).await?;
+        Ok(SpamChange { id: message_id.to_string(), in_spam: false })
+    }
+}
+
+impl GmailApi {
     async fn inbox(&self, message_id: &str, in_inbox: bool) -> Result<InboxChange, Failure> {
         if !ID.is_match(message_id) {
             return Err(invalid("message_id is not a Gmail message id"));
@@ -340,6 +356,46 @@ impl GmailApi {
     }
 }
 
+/// The checks of modify_labels that need no label list.
+pub(crate) fn label_names_accepted(add: &[String], remove: &[String]) -> Result<(), Failure> {
+    if add.len() > MAX_LABEL_NAMES || remove.len() > MAX_LABEL_NAMES {
+        return Err(invalid(format!("add and remove take at most {MAX_LABEL_NAMES} label names each")));
+    }
+    if add.is_empty() && remove.is_empty() {
+        return Err(invalid("add or remove must name at least one label"));
+    }
+    Ok(())
+}
+
+/// The labels of `listed` that `add` and `remove` name. Fails on a name that is not listed, on a system label
+/// modify_labels does not change, and on a label named on both sides.
+pub(crate) fn named_labels(
+    listed: Vec<Label>,
+    add: &[String],
+    remove: &[String],
+) -> Result<(Vec<Label>, Vec<Label>), Failure> {
+    let known: HashMap<String, Label> = listed.into_iter().map(|label| (label.name.clone(), label)).collect();
+    let resolve = |names: &[String]| -> Result<Vec<Label>, Failure> {
+        let mut resolved: Vec<Label> = Vec::new();
+        for name in names {
+            if resolved.iter().any(|label| &label.name == name) {
+                continue;
+            }
+            let label = known.get(name).ok_or_else(|| invalid("a label name is not an existing label"))?;
+            if label.kind != "user" && !ALLOWED_SYSTEM_LABELS.contains(&label.name.as_str()) {
+                return Err(invalid("a label name is a system label this tool does not change"));
+            }
+            resolved.push(label.clone());
+        }
+        Ok(resolved)
+    };
+    let (adding, removing) = (resolve(add)?, resolve(remove)?);
+    if adding.iter().any(|a| removing.iter().any(|r| r.id == a.id)) {
+        return Err(invalid("a label is both added and removed"));
+    }
+    Ok((adding, removing))
+}
+
 fn label_ids(message: &Value) -> Vec<&str> {
     message
         .get("labelIds")
@@ -352,4 +408,8 @@ fn label_ids(message: &Value) -> Vec<&str> {
 
 fn is_archived(labels: &[&str]) -> bool {
     !labels.contains(&INBOX) && !labels.iter().any(|id| NOT_ARCHIVED.contains(id))
+}
+
+fn is_in_spam(labels: &[&str]) -> bool {
+    labels.contains(&SPAM)
 }

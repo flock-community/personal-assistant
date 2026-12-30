@@ -10,7 +10,7 @@ const SHORTFALL = { model: QWEN, modelGb: 15, ceilingGb: 14.64, fits: [GEMMA], s
 let streamSocket: WebSocketRoute | undefined;
 
 async function send(page: Page, text: string) {
-  await page.getByPlaceholder("Say the thing").fill(text);
+  await page.getByPlaceholder(/^Message/).fill(text);
   await page.getByRole("button", { name: "Send" }).click();
 }
 
@@ -87,6 +87,14 @@ test("the header light shows while memory is short and clears once a reply is wr
   await expect(light).toBeVisible();
   await light.click();
   await expect(page.getByRole("region", { name: "Model memory" })).toContainText("needs 15.0 GB, 14.6 GB free");
+  // Focus stays on the light: Escape there closes the panel, and a click opens it again.
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("region", { name: "Model memory" })).toHaveCount(0);
+  await expect(light).toHaveAttribute("aria-expanded", "false");
+  await light.click();
+  // A press on the panel's text (to select it) keeps it open.
+  await page.getByRole("region", { name: "Model memory" }).click();
+  await expect(light).toHaveAttribute("aria-expanded", "true");
 
   await page.getByRole("region", { name: "Reply failed" }).getByRole("button", { name: "Retry" }).click();
   await expect(page.getByText("Stored.")).toBeVisible({ timeout: 10_000 });

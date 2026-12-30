@@ -1,8 +1,10 @@
 //! ADR 0002 and ADR 0020: every model call goes through the model gateway adapter, every other call that leaves the
 //! machine goes through the OutboundPort to a Connector adapter, which speaks to its own process over stdio, and the
 //! calendar adapter reaches its configured host (ADR 0023), and so does the web search adapter its search origin
-//! (ADR 0054), and each task Extension its own origin (ADR 0046). The Todoist Extension is a crate of its own. The Gmail Connector is a program
-//! of its own that the backend starts; its HTTP module is the only place it reaches Google from (ADR 0022). The
+//! (ADR 0054), and each task Extension its own origin (ADR 0046). The Todoist and Jira Extensions are crates of their own,
+//! and so is the client of the MCP servers the user adds, which reaches the origin of each server (ADR 0094). The Gmail Connector is a program
+//! of its own that the backend starts; its HTTP module and its IMAP connection are the only places it reaches Google from (ADR 0022,
+//! ADR 0089). The
 //! backend's HTTP clients are built by the egress module only, over the Egress Allowlist (ADR 0031). Not covered:
 //! libraries that open their own connections, and a base URL overridden at start-up.
 
@@ -15,7 +17,8 @@ const OUTBOUND: [&str; 7] =
     ["reqwest", "TcpStream", "UdpSocket", "hyper::client", "ureq", "connect_async", "std::net::TcpStream"];
 
 // The ways it could start a process.
-const PROCESS: [&str; 3] = ["process::Command", "Command::new", "tokio::process"];
+const PROCESS: [&str; 5] =
+    ["process::Command", "Command::new", "tokio::process", "program::run", "program::start"];
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
@@ -64,7 +67,7 @@ fn offenders(patterns: &[&str], allowed: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_adapter_the_todoist_extension_and_the_gmail_connectors_http_module_open_outbound_connections()
+fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_adapter_the_task_extensions_and_the_gmail_connectors_http_and_imap_modules_open_outbound_connections()
  {
     let found = offenders(
         &OUTBOUND,
@@ -76,15 +79,19 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_
             "crates/adapters/src/outbound/transcription.rs",
             "crates/adapters/src/outbound/connector/web_search.rs",
             "crates/extension-todoist/src/lib.rs",
+            "crates/extension-jira/src/lib.rs",
+            "crates/feature-mcp/src",
             "crates/connector-gmail/src/http.rs",
-            // Ableton Live (ADR 0077): a connection to this machine only, pinned below.
+            // Ableton Live (ADR 0098): a connection to this machine only, pinned below.
             "crates/adapters/src/outbound/ableton.rs",
+            // ADR 0089: Gmail over IMAP; the Connector's own egress test pins where it goes and what it sends.
+            "crates/connector-gmail/src/imap_connection.rs",
         ],
     );
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// ADR 0077: the link to Live's Remote Script connects to loopback and nowhere else, so nothing leaves the machine
+/// ADR 0098: the link to Live's Remote Script connects to loopback and nowhere else, so nothing leaves the machine
 /// through it.
 #[test]
 fn the_ableton_link_connects_to_loopback_only() {
@@ -96,16 +103,21 @@ fn the_ableton_link_connects_to_loopback_only() {
     assert!(!source.contains("reqwest") && !source.contains("UdpSocket"));
 }
 
-/// ADR 0068, ADR 0077: the Whisper server and its install, and Ableton Live, are the only programs the backend
-/// starts besides a Connector.
+/// ADR 0068, ADR 0092, ADR 0098: the Whisper server and its install, Ableton Live and the download of a chat model are
+/// the only programs the backend starts besides a Connector.
 #[test]
-fn the_only_places_that_start_a_process_are_the_connector_process_the_whisper_server_and_ableton_live() {
+fn the_only_places_that_start_a_process_are_the_connector_whisper_ableton_live_and_the_model_download() {
     let found = offenders(
         &PROCESS,
         &[
             "crates/adapters/src/outbound/connector/process.rs",
             "crates/adapters/src/outbound/transcription/server.rs",
             "crates/adapters/src/outbound/ableton.rs",
+            "crates/adapters/src/outbound/model_download.rs",
+            "crates/adapters/src/outbound/model_download",
+            "crates/adapters/src/outbound/program.rs",
+            // The Things library spawns osascript; it is a local app on this machine, not a network call.
+            "crates/things/src/lib.rs",
         ],
     );
     assert!(found.is_empty(), "{found:?}");
@@ -125,7 +137,7 @@ fn only_the_egress_module_builds_an_http_client() {
 }
 
 #[test]
-fn the_model_gateway_the_calendar_adapter_and_the_todoist_extension_get_their_clients_from_the_egress_allowlist()
+fn the_model_gateway_the_calendar_adapter_and_the_task_extensions_get_their_clients_from_the_egress_allowlist()
  {
     let bare_client = Regex::new(r":\s*(reqwest::)?Client\b").unwrap();
     for file in [
@@ -135,6 +147,8 @@ fn the_model_gateway_the_calendar_adapter_and_the_todoist_extension_get_their_cl
         "crates/adapters/src/outbound/transcription.rs",
         "crates/adapters/src/outbound/transcription/server.rs",
         "crates/extension-todoist/src/lib.rs",
+        "crates/extension-jira/src/lib.rs",
+        "crates/feature-mcp/src/client.rs",
     ] {
         let source = std::fs::read_to_string(workspace().join(file)).unwrap();
         assert!(source.contains("Egress::allowing("), "{file}");
@@ -199,11 +213,12 @@ fn the_mail_service_calls_only_the_gmail_lookups_so_the_exemption_from_approval_
     assert!(!source.contains("modify_labels"));
 }
 
-/// ADR 0066, ADR 0075: the Mail tab and the Mail Inbox Run write to the mailbox only through the OutboundPort's button
-/// act, which writes the Disclosure before the call, and the port sends a button act only for Gmail's archive_message,
-/// unarchive_message and label_assistant. The run's one call sits in one place and names only the label tool.
+/// ADR 0066, ADR 0075, ADR 0078: the Mail tab and the Mail Inbox Run write to the mailbox only through the OutboundPort's
+/// button act, which writes the Disclosure before the call, and the port sends a button act only for Gmail's
+/// archive_message, unarchive_message, label_assistant, report_spam and unreport_spam. The run's one call sits in one
+/// place and names only the label tool.
 #[test]
-fn the_mail_tabs_and_the_runs_only_writes_are_the_button_act_of_the_port_for_exactly_archive_unarchive_and_the_label()
+fn the_mail_tabs_and_the_runs_only_writes_are_the_button_act_of_the_port_for_exactly_archive_unarchive_the_label_and_report_spam()
  {
     let root = workspace();
     let mut callers: Vec<String> = all_sources()
@@ -218,6 +233,7 @@ fn the_mail_tabs_and_the_runs_only_writes_are_the_button_act_of_the_port_for_exa
         [
             "crates/application/src/service/mail_acts.rs",
             "crates/application/src/service/mail_inbox_run.rs",
+            "crates/application/src/service/mail_run_inform.rs",
             "crates/application/src/service/outbound.rs"
         ]
     );
@@ -231,13 +247,39 @@ fn the_mail_tabs_and_the_runs_only_writes_are_the_button_act_of_the_port_for_exa
     let port = std::fs::read_to_string(root.join("crates/application/src/service/outbound.rs")).unwrap();
     let allowed = Regex::new(r"(?s)const BUTTON_ACTS: \[\(&str, &str\); (\d)\] =\s*\[(.*?)\];").unwrap();
     let found = allowed.captures(&port).expect("the port names its button acts in one list");
-    assert_eq!(&found[1], "3");
+    assert_eq!(&found[1], "8");
     let names: Vec<&str> = Regex::new(r#""([a-z_-]+)""#)
         .unwrap()
         .captures_iter(found.get(2).unwrap().as_str())
         .map(|c| c.get(1).unwrap().as_str())
         .collect();
-    assert_eq!(names, ["gmail", "archive_message", "gmail", "unarchive_message", "gmail", "label_assistant"]);
+    // The last three are the Vault's, for Inform and its undo (ADR 0081); only the Gmail ones reach Gmail.
+    assert_eq!(
+        names,
+        [
+            "gmail",
+            "archive_message",
+            "gmail",
+            "unarchive_message",
+            "gmail",
+            "label_assistant",
+            "gmail",
+            "report_spam",
+            "gmail",
+            "unreport_spam",
+            "vault",
+            "write",
+            "vault",
+            "edit",
+            "vault",
+            "trash"
+        ]
+    );
+    let inform =
+        std::fs::read_to_string(root.join("crates/application/src/service/mail_run_inform.rs")).unwrap();
+    assert!(!calls_a_connector(&inform), "Inform never calls a Connector itself");
+    assert_eq!(inform.matches("send_button_act(").count(), 1);
+    assert!(!inform.contains("gmail"), "Inform names no Gmail tool");
     let mail = std::fs::read_to_string(root.join("crates/application/src/service/mail.rs")).unwrap();
     assert!(!mail.contains("archive_message"), "the read-only Mail service names no act");
 }
@@ -300,6 +342,36 @@ fn the_todoist_extension_sends_only_the_two_reads_and_the_commands_that_complete
     );
 }
 
+/// ADR 0093: the Jira Extension reads the account, the search, one issue, its transitions and the issue types of a
+/// project. It writes a transition, a changed issue and a new issue. It has no request that deletes.
+#[test]
+fn the_jira_extension_sends_only_its_five_reads_and_three_writes_and_never_a_delete() {
+    let source = std::fs::read_to_string(workspace().join("crates/extension-jira/src/lib.rs")).unwrap();
+    assert!(!source.contains(".delete(") && !source.contains(".patch(") && !source.contains(".request("));
+    let calls = |of: &str, verb: &str| source.matches(&format!("{of}.{verb}(")).count();
+    assert_eq!((calls("client", "get"), calls("client", "post"), calls("client", "put")), (1, 1, 1));
+    assert_eq!((calls("self", "get"), calls("self", "post"), calls("self", "put")), (4, 3, 1));
+    let paths: std::collections::BTreeSet<&str> = Regex::new(r#""(/rest/[^"]*)""#)
+        .unwrap()
+        .captures_iter(&source)
+        .map(|c| c.get(1).unwrap().as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "/rest/api/3/issue",
+            "/rest/api/3/issue/createmeta/{project}/issuetypes",
+            "/rest/api/3/issue/{id}",
+            "/rest/api/3/issue/{id}/transitions",
+            "/rest/api/3/issue/{id}?fields={}",
+            "/rest/api/3/myself",
+            "/rest/api/3/search/jql",
+        ]
+        .into_iter()
+        .collect()
+    );
+}
+
 /// ADR 0047: the Sync reads from an Extension; the one service that does is the Sync service. The Extension is its own
 /// port, as the Calendar is, so it does not pass the OutboundPort.
 #[test]
@@ -311,6 +383,8 @@ fn only_the_sync_service_reads_from_a_task_extension() {
         "crates/application/src/service.rs",
         "crates/application/src/testing.rs",
         "crates/extension-todoist/src",
+        "crates/extension-things/src",
+        "crates/extension-jira/src",
         // The demo task manager is an Extension in Todoist's place (ADR 0073).
         "crates/adapters/src/outbound/demo/tasks.rs",
         "crates/app/src/extensions.rs",
@@ -344,4 +418,5 @@ fn the_calendar_address_and_the_gmail_credentials_are_in_no_committed_file() {
     assert!(example.contains("[connectors.web_search]\nenabled = false"));
     assert!(example.contains("[connectors.todoist]"));
     assert!(!example.contains("TODOIST_API_TOKEN"));
+    assert!(!example.contains("connectors.jira") && !example.contains("PA_JIRA"));
 }

@@ -1,4 +1,7 @@
 /* Foundation: the session contract between client and backend (ADR 0009, ADR 0011).
+   Transport: every route can answer 403 to a request from a page of another origin (TrustedOrigins). It belongs to the
+   transport, so no endpoint declares it; a generated client keeps the body of a status its endpoint does not declare
+   (Wirespec 0.24.3).
    RFC 3339 with offset. A UserMessage.authoredAt is capture time on the device (ADR 0011), not arrival time; the assistant writes against it. */
 type Instant = String
 
@@ -6,9 +9,14 @@ type MessageId = String(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 type SessionId = String
 type ClientGroupRef = String
 
-/* The Wirespec TypeScript emitter does not discriminate the Message union (no shared tag; TS narrows only on the presence of answers), so role carries the split per §2's stated fallback. Not the forbidden role-of-the-user field: this discriminates the message type, not the user's assertion. */
-enum Role {
-  USER,
+/* The role field discriminates the Message union. Each variant carries a singleton enum so the Rust untagged union and
+   the TypeScript structural union both resolve the variant from the role value alone, with no dependency on field order
+   or presence. Not the forbidden role-of-the-user field: this discriminates the message type, not the user's assertion. */
+enum UserRole {
+  USER
+}
+
+enum AssistantRole {
   ASSISTANT
 }
 
@@ -36,7 +44,7 @@ type Attachment {
 
 /* messageId is minted by the client (the capture id of ADR 0010) and is the idempotency key; a repeated messageId is acknowledged again and stored once. mode: the id of the mode the user sent this message in (ADR 0042, ADR 0043): a built-in code such as PLAN, or the id of a mode the user added. Absent, or a mode the catalog does not know, means the default for a new session; never refused. The backend always returns it. interrupted: the user stopped the reply to this message with CancelReply before it was stored; the message stays unanswered and the model is told on the next turn. Only the backend sets it. */
 type UserMessage {
-  role: Role,
+  role: UserRole,
   messageId: MessageId,
   authoredAt: Instant,
   text: String,
@@ -65,7 +73,7 @@ type Link {
 
 /* One AssistantMessage per session per batch; answers lists the user messages it answers, in order. recalled lists the earlier Facts the reply was given, so the user can see what was used. links lists what the reply's calls touched or listed, each once, for the client to link under the reply. */
 type AssistantMessage {
-  role: Role,
+  role: AssistantRole,
   messageId: MessageId,
   authoredAt: Instant,
   text: String,
@@ -74,7 +82,10 @@ type AssistantMessage {
   links: Link[]
 }
 
-/* No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011). AssistantMessage comes first: it has more required fields, and the Rust union is untagged, so it reads the first variant that fits (wirespec#803). */
+/* No provenance, no facts, no inference on the wire: every stored utterance is asserted by definition (ADR 0011). The
+   role field discriminates the union: AssistantRole accepts only "ASSISTANT" and UserRole only "USER", so the Rust
+   untagged serde union and the TypeScript structural union both resolve the variant from the role value alone, with no
+   dependency on field order or presence (wirespec#803 issue 1 addressed in the contract). */
 type Message = AssistantMessage | UserMessage
 
 /* An upload a UserMessageInput names, by its id. */
@@ -130,12 +141,19 @@ type SessionSummary {
   lastActivityAt: Instant
 }
 
-/* One page of the Notebook view (ADR 0072). kind is about, thread, lexicon or relation: a Thread and a Relation can share
-   a title. markdown is the page the model wrote, links shown as page names, each heading one level down. mailQuery: on a Thread page while Gmail is connected, the Gmail search for the title; the client
-   shows it as a link under the page heading. No text the model wrote opens an address of the client. */
+enum NotebookPageKind {
+  about,
+  thread,
+  lexicon,
+  relation
+}
+
+/* One page of the Notebook view (ADR 0072). A Thread and a Relation can share a title, so kind tells them apart.
+   markdown is the page the model wrote, links shown as page names, each heading one level down. mailQuery: on a Thread
+   page while Gmail is connected, the Gmail search for the title; the client shows it as a link under the page heading. No text the model wrote opens an address of the client. */
 type NotebookPage {
   title: String,
-  kind: String,
+  kind: NotebookPageKind,
   markdown: String,
   mailQuery: String?
 }
@@ -175,11 +193,11 @@ endpoint PostMessages POST SendMessages /messages -> {
 
 /* A file the user sends with a message, uploaded before the message (ADR 0059). The client mints the id; an upload
    sent again under the same id is stored once and answered with what was stored. Content-Type is the type the client
-   declares, Attachment-Name the file name, percent-encoded UTF-8. 400 invalid-fields: a bad id or an empty body.
+   declares (none is the empty type), Attachment-Name the file name, percent-encoded UTF-8. 400 invalid-fields: a bad id or an empty body.
    413 attachment-too-large: over attachments.maxFileMb, or attachments.maxVideoMb for a video. 415
    unsupported-media-type: declared an image or a video and the bytes are not one the assistant sends. An upload no
    message names is erased after 7 days. */
-endpoint UploadAttachment PUT Bytes /attachments/{id: AttachmentId} # {`Attachment-Name`: String} -> {
+endpoint UploadAttachment PUT Bytes /attachments/{id: AttachmentId} # {`Attachment-Name`: String, `Content-Type`: String?} -> {
   200 -> Attachment
   400 -> Problem
   413 -> Problem
@@ -188,12 +206,14 @@ endpoint UploadAttachment PUT Bytes /attachments/{id: AttachmentId} # {`Attachme
 
 /* The bytes of an Attachment. An image or a video comes inline with its type; any other file as a download of type
    application/octet-stream, so it never runs as a page of the client's origin. Range asks for one span, bytes=start-end,
-   as WebKit does before it plays a video: 206 with that span, or 416 when the span is not in the file. */
+   as WebKit does before it plays a video: 206 with that span, or 416 when the span is not in the file. Content-Type is
+   the type of the bytes, Content-Disposition inline or attachment with the file name (RFC 6266, filename*), and
+   Content-Range the span sent (bytes start-end/total) or, on a 416, the size of the file. */
 endpoint GetAttachment GET /attachments/{id: AttachmentId} # {`Range`: String?} -> {
-  200 -> Bytes
-  206 -> Bytes
+  200 -> Bytes # {`Content-Type`: String, `Content-Disposition`: String}
+  206 -> Bytes # {`Content-Type`: String, `Content-Disposition`: String, `Content-Range`: String}
   404 -> Problem
-  416 -> Unit
+  416 -> Unit # {`Content-Range`: String}
 }
 
 /* A voice note the Android app recorded (ADR 0056). sessionId is the Session minted for its transcript; absent when nothing was said in the audio, so nothing was stored. Either way the phone deletes the voice note. */
@@ -203,7 +223,7 @@ type VoiceNoteReceipt {
 }
 
 /* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. With Content-Type text/plain the body is instead the UTF-8 transcript the phone made itself (ADR 0057); the backend stores it without transcribing, and everything else below holds for it. The headers carry the capture id, which is the idempotency key (ADR 0010), and the capture time on the device (ADR 0011). The ack follows the transcription and the durable write of the transcript as a UserMessage with mode BRAINDUMP, so its session starts in BRAINDUMP; the backend does not store the audio. 422 voice-note-unreadable: the phone keeps the voice note for the user to decide on. 503 transcription-unavailable: the phone sends it again later. 503 transcription-off: transcription is switched off or not installed on the laptop (ADR 0068), and the description says which; the phone also sends it again later. */
-endpoint PostVoiceNote POST Bytes /voice-notes # {`Voice-Note-Id`: MessageId, `Voice-Note-Authored-At`: Instant} -> {
+endpoint PostVoiceNote POST Bytes /voice-notes # {`Voice-Note-Id`: MessageId, `Voice-Note-Authored-At`: Instant, `Content-Type`: String?} -> {
   200 -> VoiceNoteReceipt
   400 -> Problem
   413 -> Problem
@@ -216,10 +236,10 @@ type Transcript {
   text: String
 }
 
-/* The body is a WAV file: 16 kHz, mono, 16-bit PCM, at most 64 MiB. The backend transcribes it with Whisper on the
-   laptop and stores neither the audio nor the text. 400 invalid-fields: an empty body. 422 transcription-unreadable.
+/* The body is a WAV file (Content-Type audio/wav): 16 kHz, mono, 16-bit PCM, at most 64 MiB. The backend transcribes
+   it with Whisper on the laptop and stores neither the audio nor the text. 400 invalid-fields: an empty body. 422 transcription-unreadable.
    503 transcription-off (switched off or not installed; the description says which) or transcription-unavailable. */
-endpoint PostTranscription POST Bytes /transcriptions -> {
+endpoint PostTranscription POST Bytes /transcriptions # {`Content-Type`: String?} -> {
   200 -> Transcript
   400 -> Problem
   413 -> Problem
@@ -331,11 +351,13 @@ type ModeDefinition {
   builtIn: BuiltInMode?
 }
 
-/* Every mode in menu order, and the modes a new session and a voice note start in. */
+/* Every mode in menu order, and the modes a new session and a voice note start in. promptLimit: the most characters
+   (UTF-16 code units) a prompt may have now, up to 2000; fewer when the System Framing's cap leaves less room. */
 type ModeCatalog {
   modes: ModeDefinition[],
   sessionDefault: String,
-  voiceNoteDefault: String
+  voiceNoteDefault: String,
+  promptLimit: Integer
 }
 
 endpoint GetModes GET /modes -> {
@@ -420,6 +442,74 @@ endpoint SwitchModel PUT ModelChoice /models/current -> {
   503 -> Problem
 }
 
+/* PARTIAL: a download stopped part way, and the next one goes on from there. UNMANAGED: its folder is there without the
+   mark of a finished download, put there by hand or by make; StartModelDownload leaves it alone. */
+enum ModelOnDisk {
+  ABSENT,
+  PARTIAL,
+  UNMANAGED,
+  READY
+}
+
+/* For the user: size, such as "16.9 GB"; note, why the model is in the catalog; fits, the machine it runs well on. */
+type DownloadableModel {
+  name: String,
+  size: String,
+  note: String,
+  fits: String,
+  onDisk: ModelOnDisk
+}
+
+/* totalBytes is 0 until the size of the files is known. problem is set when the download stopped, in words for the user. */
+type ModelDownload {
+  model: String,
+  doneBytes: Integer,
+  totalBytes: Integer,
+  problem: String?
+}
+
+/* models: the catalog of the Makefile, the default first, empty when the backend was started without it. download: the one that runs, or
+   the last one when it stopped; absent when none runs and the last one finished. */
+type DownloadableModels {
+  models: DownloadableModel[],
+  download: ModelDownload?,
+  login: HubLogin
+}
+
+enum HubLoginState {
+  LOGGED_OUT,
+  WAITING,
+  LOGGED_IN
+}
+
+/* The user's login at Hugging Face, which makes the downloads faster. WAITING: the user opens url, an https address at
+   Hugging Face, and enters code there. problem: why the last login did not work, in words for the user. */
+type HubLogin {
+  state: HubLoginState,
+  url: String?,
+  code: String?,
+  problem: String?
+}
+
+endpoint ListDownloadableModels GET /models/downloads -> {
+  200 -> DownloadableModels
+}
+
+/* Starts a login with the hf program of Hugging Face; the token stays where hf keeps it. Poll ListDownloadableModels while
+   it is WAITING. A login that waits already is replaced. */
+endpoint StartHubLogin POST /models/downloads/login -> {
+  202 -> DownloadableModels
+}
+
+/* Downloads a model of the catalog from Hugging Face in the background (ADR 0092). Poll ListDownloadableModels for its
+   progress. The model server serves it from its next start. 400 model-not-in-catalog. 409 download-running: one runs;
+   409 model-on-disk. */
+endpoint StartModelDownload POST ModelChoice /models/downloads -> {
+  202 -> DownloadableModels
+  400 -> Problem
+  409 -> Problem
+}
+
 /* Harness Settings (ADR 0036): the values of config.toml the user may change in the client, nested and named as there
    in camelCase. Every field of a body is optional: a PUT sets the fields it carries over what is saved. */
 type InferenceSettings {
@@ -470,10 +560,14 @@ type ContextSettings {
   parts: ContextPartSwitches?
 }
 
-/* enabled: the switch of the Calendar on the Features page (ADR 0069); off, nothing reads the calendar. */
+/* enabled: the switch of the Calendar on the Features page (ADR 0069); off, nothing reads the calendar.
+   createEvents, changeEvents and deleteEvents: what the assistant may do to the Events of the Local Calendars (ADR 0095). */
 type CalendarSettings {
   enabled: Boolean?,
-  days: Integer?
+  days: Integer?,
+  createEvents: Boolean?,
+  changeEvents: Boolean?,
+  deleteEvents: Boolean?
 }
 
 /* enabled: the switch of the Vault on the Features page (ADR 0069); off, no Vault is in use and the choice stays. */
@@ -504,11 +598,13 @@ type MailAssistSettings {
 
 /* enabled: the switch of the Mail Inbox Run on the Features page (ADR 0069, ADR 0074), off by default. maxMails: the most
    open mails its report holds; a run takes only as many as bring the report up to it. hours: the hours of the day, in
-   place.zone, at which a run starts, as "8, 13": 1 to 24 different hours, 0 to 23. */
+   place.zone, at which a run starts, as "8, 13": 1 to 24 different hours, 0 to 23. useNotes: the summary of a run reads
+   the Notebook pages and Vault notes about its mails (ADR 0079), off by default. */
 type MailInboxRunSettings {
   enabled: Boolean?,
   maxMails: Integer?,
-  hours: String?
+  hours: String?,
+  useNotes: Boolean?
 }
 
 /* mail is off by default: it sends a fixed inbox query to Gmail in the background. */
@@ -519,9 +615,12 @@ type RoundSources {
   mail: Boolean?
 }
 
-/* Rounds (ADR 0040), off by default. The quiet hours run from quietStart up to quietEnd, hours in place.zone. */
+/* Rounds (ADR 0040), off by default. enabled starts and stops every Scheduled Task (ADR 0080); developments is the
+   switch of the built-in Latest developments alone, on by default. The quiet hours run from quietStart up to quietEnd,
+   hours in place.zone. */
 type RoundSettings {
   enabled: Boolean?,
+  developments: Boolean?,
   intervalMinutes: Integer?,
   idleMinutes: Integer?,
   quietStart: Integer?,
@@ -560,6 +659,12 @@ type ConnectorSettings {
   webSearch: ConnectorSwitch?
 }
 
+/* autoMode (ADR 0086): on, the model creates Projects and Tasks without an Approval, also in a turn that holds Connector
+   content. Every other task write and every Outward Act still asks. */
+type ApprovalSettings {
+  autoMode: Boolean?
+}
+
 type HarnessSettings {
   inference: InferenceSettings?,
   place: PlaceSettings?,
@@ -572,6 +677,7 @@ type HarnessSettings {
   rounds: RoundSettings?,
   attachments: AttachmentSettings?,
   transcription: TranscriptionSettings?,
+  approvals: ApprovalSettings?,
   connectors: ConnectorSettings?
 }
 
@@ -631,14 +737,29 @@ type SpeechModelView {
   installed: Boolean
 }
 
+enum SpeechInstallState {
+  idle,
+  program,
+  model,
+  failed
+}
+
 /* state: idle, program (installing whisper-server), model (downloading model: doneBytes of totalBytes) or failed
    (problem says where, for the user). */
 type SpeechInstall {
-  state: String,
+  state: SpeechInstallState,
   model: String?,
   doneBytes: Integer?,
   totalBytes: Integer?,
   problem: String?
+}
+
+enum SpeechServerStatus {
+  unconfigured,
+  stopped,
+  loading,
+  running,
+  elsewhere
 }
 
 /* enabled, model and idleMinutes are the Harness Settings of transcription; change them with PUT /harness.
@@ -653,7 +774,7 @@ type TranscriptionView {
   program: String?,
   installer: String?,
   models: SpeechModelView[],
-  server: String,
+  server: SpeechServerStatus,
   serverModel: String?,
   install: SpeechInstall
 }
@@ -676,28 +797,145 @@ endpoint RemoveSpeechModel DELETE /transcription/models/{name: String} -> {
   404 -> Problem
 }
 
-/* One event from the user's calendar (ADR 0023). start carries the offset of place.zone, so a client reads the date
+/* One Event of a Calendar (ADR 0023, ADR 0077). start carries the offset of place.zone, so a client reads the date
    and time the event has there. An all-day event starts at midnight. end is exclusive and carries the same offset;
-   it equals start for an event without length. */
+   it equals start for an event without length. calendarId names its Calendar. writable is false for an Event of a
+   read-only Calendar, and for one with attendees in a Linked Calendar. attendees are read only. */
 type CalendarEvent {
+  id: String,
+  calendarId: String,
   title: String,
   start: Instant,
   end: Instant,
   allDay: Boolean,
-  location: String?
+  location: String?,
+  notes: String?,
+  writable: Boolean,
+  attendees: String[]?
 }
 
-/* The events of the next calendar.days days, or of the days from up to, not including, to (YYYY-MM-DD in place.zone,
-   at most 42 days apart), soonest first. configured is false when no calendar address is set.
-   events is absent while no read of the calendar has worked yet. */
+/* The Events of every Calendar over the next calendar.days days, or over the days from up to, not including, to
+   (YYYY-MM-DD in place.zone, at most 42 days apart), soonest first. configured is always true since ADR 0077: the
+   Local Calendar Personal exists from the start. */
 type Calendar {
   configured: Boolean,
   events: CalendarEvent[]?
 }
 
+/* One Calendar (ADR 0077). extension is the id of the Extension that keeps a Linked Calendar, absent for a Local
+   Calendar. colour is #rrggbb. assistantReads: whether the model and a Round read it. */
+type CalendarInfo {
+  id: String,
+  name: String,
+  colour: String?,
+  assistantReads: Boolean,
+  extension: String?,
+  writable: Boolean
+}
+
+/* A new Local Calendar, or a change to one. For a Linked Calendar only colour and assistantReads change; its name
+   comes from the Connector. */
+type CalendarDraft {
+  name: String,
+  colour: String?,
+  assistantReads: Boolean?
+}
+
+/* An Event to create or the new values of one. calendarId must name a writable Calendar. start and end are wall
+   times in place.zone: YYYY-MM-DDTHH:MM, or YYYY-MM-DD for an all-day Event, end exclusive. */
+type EventDraft {
+  calendarId: String,
+  title: String,
+  start: String,
+  end: String,
+  allDay: Boolean,
+  location: String?,
+  notes: String?
+}
+
+/* One calendar of the ICS Extension: a name and its secret address, which no answer shows. */
+type IcsCalendar {
+  id: String,
+  name: String
+}
+
+type IcsCalendarDraft {
+  name: String,
+  address: String
+}
+
 endpoint GetCalendar GET /calendar ?{from: String?, to: String?} -> {
   200 -> Calendar
   400 -> Problem
+}
+
+/* The Calendars: the Local ones first, then each Extension's, each by name. */
+endpoint ListCalendars GET /calendars -> {
+  200 -> CalendarInfo[]
+}
+
+/* A new Local Calendar. 400 with code invalid-fields: the name is blank or the colour is not #rrggbb. */
+endpoint CreateCalendar POST CalendarDraft /calendars -> {
+  200 -> CalendarInfo
+  400 -> Problem
+}
+
+/* 409 with code linked-calendar: a new name for a Linked Calendar. */
+endpoint EditCalendar PUT CalendarDraft /calendars/{id: String} -> {
+  200 -> CalendarInfo
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* Deletes a Local Calendar with its Events. 409 with code linked-calendar: a Linked Calendar is removed in its
+   Extension's settings; 409 with code last-calendar: the last Local Calendar stays. */
+endpoint DeleteCalendar DELETE /calendars/{id: String} -> {
+  200 -> CalendarInfo
+  404 -> Problem
+  409 -> Problem
+}
+
+/* 400 with code invalid-fields: a blank title, a time that does not parse, or an end before the start. 409 with code
+   read-only-calendar: the Calendar cannot be written. */
+endpoint CreateEvent POST EventDraft /calendar/events -> {
+  200 -> CalendarEvent
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* Changes the Event, and moves it to another writable Calendar when calendarId differs. As CreateEvent. */
+endpoint EditEvent PUT EventDraft /calendar/events/{id: String} -> {
+  200 -> CalendarEvent
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* 409 with code read-only-calendar. */
+endpoint DeleteEvent DELETE /calendar/events/{id: String} -> {
+  200 -> CalendarEvent
+  404 -> Problem
+  409 -> Problem
+}
+
+/* The calendars of the ICS Extension (ADR 0077). Adding or removing one starts a Sync of the calendars. */
+endpoint ListIcsCalendars GET /calendars/ics -> {
+  200 -> IcsCalendar[]
+}
+
+/* 400 with code invalid-fields: a blank name, or an address that is not https. The description never names the
+   address. */
+endpoint AddIcsCalendar POST IcsCalendarDraft /calendars/ics -> {
+  200 -> IcsCalendar
+  400 -> Problem
+}
+
+/* Removes the calendar from the Extension; the next Sync removes its Linked Calendar and Events. */
+endpoint RemoveIcsCalendar DELETE /calendars/ics/{id: String} -> {
+  200 -> IcsCalendar
+  404 -> Problem
 }
 
 /* The Mail tab (ADR 0034): the user's own Gmail, read through the Gmail Connector for the user. The model sees a mail only when the user asks for mail assist (ADR 0038) or attaches it to a Session with DiscussMail (ADR 0058). configured is false when the Connector is off; the lists are then empty. kind is system or user. */
@@ -731,7 +969,8 @@ type MailList {
 
 /* truncated is true when the Connector cut the body. inInbox is true when the mail has the INBOX label: Archive
    applies to it. archived is true when the mail is out of the inbox and in none of Trash, Spam and Drafts: Move
-   to inbox applies to it only (ADR 0066). */
+   to inbox applies to it only (ADR 0066). inSpam is true when the mail has the SPAM label: Not spam applies to it
+   (ADR 0078). */
 type MailMessage {
   id: String,
   from: String,
@@ -741,7 +980,8 @@ type MailMessage {
   body: String,
   truncated: Boolean,
   inInbox: Boolean,
-  archived: Boolean
+  archived: Boolean,
+  inSpam: Boolean
 }
 
 endpoint ListMailLabels GET /mail/labels -> {
@@ -772,7 +1012,7 @@ endpoint GetMail GET /mail/{id: String} -> {
    first (reason SENDER), then the Thread pages whose Facts match the subject and the start of the body (reason TOPIC).
    A display name never matches. No chat-model call; the mail's text goes to the local embedding model only and nothing
    of it is stored. sender.address is absent when the From header holds none; relationId and name are absent when no
-   Relation holds the address. kind is a page kind: about, thread, lexicon or relation. */
+   Relation holds the address. */
 enum RelatedReason {
   SENDER,
   TOPIC
@@ -780,7 +1020,7 @@ enum RelatedReason {
 
 type RelatedPage {
   title: String,
-  kind: String,
+  kind: NotebookPageKind,
   reason: RelatedReason
 }
 
@@ -804,14 +1044,19 @@ endpoint RelatedMailPages GET /mail/{id: String}/related-pages -> {
   424 -> Problem
 }
 
+enum MailAuth {
+  pass,
+  fail,
+  missing
+}
+
 /* Mail assist (ADR 0038): what the local model writes about one mail, stored with a cap and a TTL. The model's flags
    and reason are hints written about text an attacker may write; a client never shows false and false as safe. auth is
-   pass, fail or missing: what Gmail found when it checked the sender. authDomain is the domain DMARC checked, absent
-   without a DMARC result. */
+   what Gmail found when it checked the sender. authDomain is the domain DMARC checked, absent without a DMARC result. */
 type MailVerdictView {
   spamOrPhishing: Boolean,
   assistantInstructions: Boolean,
-  auth: String,
+  auth: MailAuth,
   authDomain: String?,
   reason: String
 }
@@ -823,23 +1068,34 @@ type MailDraft {
 }
 
 /* An act proposed for a mail (ADR 0066), with its reason. A hint for the user: a proposal never changes Gmail. The model
-   proposes one of the first four; a Mail Inbox Run adds WAITING_FOR when the user wrote the last message of the thread
-   (ADR 0076). */
+   proposes one of the first four and INFORM; a Mail Inbox Run adds WAITING_FOR when the user wrote the last message of the
+   thread (ADR 0076), and UNSUBSCRIBE when the mail's own List-Unsubscribe header has an https link (ADR 0082). */
 enum MailProposalAct {
   ARCHIVE,
   REPLY,
   TASK,
   KEEP,
-  WAITING_FOR
+  WAITING_FOR,
+  UNSUBSCRIBE,
+  INFORM
 }
 
 /* title and due are the Task of the proposal, for TASK and WAITING_FOR only: a line of text made from the mail, and the
-   day (YYYY-MM-DD) it is due. Both are absent when the model gave none. */
+   day (YYYY-MM-DD) it is due. Both are absent when the model gave none. link is the https link of UNSUBSCRIBE, taken
+   from the mail's header and never from the model; the client opens it in the browser, the assistant never requests it.
+   draft is the reply a Mail Inbox Run wrote, for REPLY only (ADR 0083): text made from the mail, shown read-only; Apply
+   saves it as the local draft. note and text are those of an INFORM proposal in a Mail Inbox Run Report (ADR 0081): the
+   Vault note, relative to the Vault, and the text to add to it, from the stored summary of the mail. Both are absent
+   anywhere else. */
 type MailProposal {
   act: MailProposalAct,
   reason: String,
   title: String?,
-  due: String?
+  due: String?,
+  link: String?,
+  draft: String?,
+  note: String?,
+  text: String?
 }
 
 /* Why the last try at a summary or a verdict failed: MAILBOX, Gmail did not answer; MODEL, the model did not answer
@@ -897,10 +1153,12 @@ endpoint GetMailAssist GET /mail/{id: String}/assist -> {
 
 /* The stored summary, or one the model writes now and that is stored. 404 mail-not-found. 424 mail-unavailable: the
    mailbox did not answer. 503 model-unavailable: the model did not answer with a usable result. 422 mail-too-long: the
-   model window cannot hold the mail, so no call is made; asking again gives the same answer. */
+   model window cannot hold the mail, so no call is made; asking again gives the same answer. 409 mail-assist-off: Mail
+   assist is switched off and nothing is stored. */
 endpoint SummarizeMail POST /mail/{id: String}/summary -> {
   200 -> MailSummaryText
   404 -> Problem
+  409 -> Problem
   422 -> Problem
   424 -> Problem
   503 -> Problem
@@ -910,6 +1168,7 @@ endpoint SummarizeMail POST /mail/{id: String}/summary -> {
 endpoint CheckMail POST /mail/{id: String}/verdict -> {
   200 -> MailVerdictView
   404 -> Problem
+  409 -> Problem
   422 -> Problem
   424 -> Problem
   503 -> Problem
@@ -921,6 +1180,7 @@ endpoint ReviseMailDraft POST DraftRevisionRequest /mail/{id: String}/draft/revi
   200 -> DraftRevision
   400 -> Problem
   404 -> Problem
+  409 -> Problem
   422 -> Problem
   424 -> Problem
   503 -> Problem
@@ -959,16 +1219,21 @@ endpoint ProposeMailAct POST /mail/{id: String}/proposal -> {
    flags nothing, ONCE and DENY for a flagged mail, a mail whose sender check failed (FLAGGED) or a mail without a
    verdict (UNCHECKED), and alwaysWithheld says which. The second
    request carries the user's choice; the backend decides again what it offers and refuses any other choice. Nothing is
-   stored while the user decides. A request that is sent writes a Disclosure without a Session first. */
+   stored while the user decides. A request that is sent writes a Disclosure without a Session first. STAYS answers only
+   the undo of Inform (ADR 0081): the text cannot be removed, so the backend dropped its record and sent nothing; the
+   arguments name the note it stays in. */
 enum MailActStatus {
   DONE,
   APPROVAL_NEEDED,
-  DENIED
+  DENIED,
+  STAYS
 }
 
+/* NEVER: Report spam and Not spam never offer ALWAYS, whatever the verdict says (ADR 0078). */
 enum AlwaysWithheld {
   FLAGGED,
-  UNCHECKED
+  UNCHECKED,
+  NEVER
 }
 
 type MailActAnswer {
@@ -1004,6 +1269,25 @@ endpoint UnarchiveMail POST MailActAnswer /mail/{id: String}/unarchive -> {
   424 -> Problem
 }
 
+/* Moves the mail to Spam in Gmail: adds SPAM and removes INBOX (ADR 0078). Only ONCE and DENY are offered, for every
+   mail; ALWAYS answers 400 approval-choice-not-offered. Gmail deletes mail in Spam after 30 days. Errors as ArchiveMail. */
+endpoint ReportSpam POST MailActAnswer /mail/{id: String}/spam -> {
+  200 -> MailActOutcome
+  400 -> Problem
+  409 -> Problem
+  424 -> Problem
+}
+
+/* Moves a mail in Spam back to the inbox: Undo after Report spam, and Not spam. Errors as ArchiveMail. The Connector
+   refuses a mail without the SPAM label before any change, which answers 409 mail-act-refused. The backend reads the
+   mail first: for a mail that is not in Spam it asks nothing, writes no Disclosure and answers 409 mail-not-in-spam. */
+endpoint UnreportSpam POST MailActAnswer /mail/{id: String}/unspam -> {
+  200 -> MailActOutcome
+  400 -> Problem
+  409 -> Problem
+  424 -> Problem
+}
+
 /* The Mail Inbox Run (ADR 0074): a pass over a batch of inbox mail that proposes and changes nothing. It ends in a report: one
    short summary of the batch, and for each mail its Proposals: Waiting-for, Task, Archive, or Keep when nothing else fits.
    proposals is empty for a row without a Proposal; applied lists the Tasks Apply made for the row and Undo all has not
@@ -1030,13 +1314,14 @@ enum MailRunRowState {
   NO_PROPOSAL
 }
 
-/* What the user did with the row: ARCHIVED after the Archive act, KEPT and SKIPPED after Keep and Skip, APPLIED after
-   Apply made the Tasks and the mail stayed in the inbox. */
+/* What the user did with the row: ARCHIVED after the Archive act, SPAM after Report spam (ADR 0078), KEPT and SKIPPED
+   after Keep and Skip, APPLIED after Apply made the Tasks and the mail stayed in the inbox. */
 enum MailRunRowClosed {
   ARCHIVED,
   KEPT,
   SKIPPED,
   APPLIED,
+  SPAM,
   GONE
 }
 
@@ -1052,7 +1337,8 @@ type MailRunRow {
   applied: MailProposalAct[],
   spam: Boolean,
   failure: MailAssistFailureCause?,
-  closed: MailRunRowClosed?
+  closed: MailRunRowClosed?,
+  informNote: String?
 }
 
 /* id, startedAt and outcome are those of the latest run. endedAt and outcome are absent while it runs, and for a run the
@@ -1101,10 +1387,12 @@ endpoint GetMailRun GET /mail/runs/latest -> {
    the mail is in no run. */
 endpoint CloseMailRunRow POST MailRunCloseRequest /mail/runs/mails/{id: String}/close -> {
   200 -> MailRunReport
+  400 -> Problem
   404 -> Problem
 }
 
-/* The Task of a Proposal the user ticked, with the title and due day after any change. act is TASK or WAITING_FOR. */
+/* The Task of a Proposal the user ticked, with the title and due day after any change. act is TASK or WAITING_FOR; REPLY
+   asks for the draft the run wrote (ADR 0083): the client sends a fixed title, which is not read, and no due; the text comes from the stored Proposal. */
 type MailRunApplyTask {
   act: MailProposalAct,
   title: String,
@@ -1121,7 +1409,8 @@ type MailRunApplyRequest {
    invalid-fields (no Task, a blank title, an act that makes no Task, or a due that is not a day): nothing was made.
    404 mail-run-not-found. 409 mail-run-apply-refused: the row has no Proposal, was closed by Keep or Skip, or was applied
    already (Undo all first). 500 mail-run-apply-failed: a Task could not be made; the ones made before it are removed
-   again and the row stays open. */
+   again and the row stays open. 409 mail-run-drafts-full: a REPLY was asked and the drafts are at their cap; the whole set is
+   refused, nothing was made or deleted, and the row stays open. */
 endpoint ApplyMailRunRow POST MailRunApplyRequest /mail/runs/mails/{id: String}/apply -> {
   200 -> MailRunReport
   400 -> Problem
@@ -1133,12 +1422,53 @@ endpoint ApplyMailRunRow POST MailRunApplyRequest /mail/runs/mails/{id: String}/
 /* Removes every Task Apply made for the mail, also one the user changed since, and opens an APPLIED row again. A row
    closed as ARCHIVED stays so: the client sends UnarchiveMail first. Answers the report. 404 mail-run-not-found. 500
    mail-run-undo-failed: a Task could not be removed; the others stay recorded. 409 mail-run-undo-archived: a Task is in
-   an archived Project; the user brings the Project back first, and the others stay recorded. */
+   an archived Project; the user brings the Project back first, and the others stay recorded. 409 mail-run-undo-linked:
+   a Task is also at a Connector (or its create waits to be sent); it is left as it is, the others are removed, the row
+   stays applied, and the user deletes the Task in Tasks first. */
 endpoint UndoMailRunRow POST /mail/runs/mails/{id: String}/undo -> {
   200 -> MailRunReport
   404 -> Problem
   409 -> Problem
   500 -> Problem
+}
+
+/* The note and the text of an Inform the user ticked, after any change, and the user's answer once asked. Like the button acts
+   of ArchiveMail, the first request has no choice and answers APPROVAL_NEEDED with the exact request: connector vault, tool
+   write (the note is new) or edit (the text is added at its end), and in arguments the note and the text. Only ONCE and DENY
+   are offered. The second request carries the choice. */
+type MailRunInformRequest {
+  note: String,
+  text: String,
+  choice: ApprovalChoice?
+}
+
+/* Adds text to a Vault note, or makes the note (ADR 0081), after an Approval; the Vault's own change shows the same text.
+   Records it so that UndoInformMailRunRow can take it out, and closes an open row as APPLIED. 404 mail-run-not-found. 409
+   mail-inform-refused: the row is closed by Keep, Skip or Archive, has an Inform already or no Proposal, the mail is flagged,
+   unchecked or failed its sender check, or the note is too long to change. 424 mail-unavailable: no Vault is in use, or
+   a folder of it cannot be read. 400
+   invalid-fields (the note or the text) and approval-choice-not-offered. 409 mail-act-refused: the Vault refused, such as
+   when the note changed since it was read; nothing was changed. 424 mail-act-failed. */
+endpoint InformMailRunRow POST MailRunInformRequest /mail/runs/mails/{id: String}/inform -> {
+  200 -> MailActOutcome
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+  424 -> Problem
+}
+
+/* Takes the text Inform wrote out of the note, after an Approval: a note Inform made and nobody changed moves to .trash,
+   else the text is removed from the note. Tool trash or edit. A row Apply closed stays APPLIED while its Tasks remain.
+   200 with status STAYS: the text cannot be removed (the user changed it, it is not in the note once, or the note is
+   too long to change); nothing was sent and the Inform record is dropped. 404 mail-run-not-found: no Inform recorded
+   for the mail. 424 mail-unavailable: no Vault is in use, or a folder of it cannot be read; the record stays, and the client undoes the Tasks and the Archive anyway. STAYS also answers a note that is no longer there. Errors as
+   InformMailRunRow. */
+endpoint UndoInformMailRunRow POST MailActAnswer /mail/runs/mails/{id: String}/inform/undo -> {
+  200 -> MailActOutcome
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+  424 -> Problem
 }
 
 /* Opens a new Session with the mail, and the saved draft if there is one, attached to its opening Message for the model to read (ADR 0058). No model call; the reply comes when the user writes. Like any Session, it is left out of ListSessions until the user writes in it. 404 mail-not-found. 424 mail-unavailable. */
@@ -1192,16 +1522,20 @@ type SyncProject {
 
 /* A task Extension and its Sync (ADR 0047). id is the Connector's name as a link stores it (the linked of a Project, Task
    or Subtask) and what the paths below take; name is what the client shows the user. tokenSet: a token is stored for the
-   Extension (ADR 0051); the value is never in a view. False: connect is refused. connected: the user confirmed what the Extension reads and changes. changesApproved: that answer covers
-   the current text; false for an answer given to an earlier text, and then nothing is sent, completions, new tasks
+   Extension (ADR 0051), with the account it is for when needsAccount; the token is never in a view. False: connect is refused.
+   needsAccount: the token needs an account beside it, which the user enters on the Features page.
+   connected: the user confirmed what the Extension reads and changes. changesApproved: that answer covers the current text; false for an answer given to an earlier text, and then nothing is sent, completions, new tasks
    and deletes included, until the user confirms again with ConnectSync. keepAll: every project is kept,
    also one created later. keptIds: the ids of the kept projects when keepAll is false, also those the Connector no
    longer lists. running: a Sync is requested or under way. problem: why the last Sync read nothing, one sentence.
-   deletesWaiting: Tasks the Connector named as deleted that the next Sync deletes. */
+   deletesWaiting: Tasks the Connector named as deleted that the next Sync deletes. shared: the items belong to a team, and
+   a delete here is not carried out at the Connector. */
 type SyncView {
   id: String,
   name: String,
+  shared: Boolean,
   tokenSet: Boolean,
+  needsAccount: Boolean,
   connected: Boolean,
   changesApproved: Boolean,
   syncedAt: Instant?,
@@ -1214,6 +1548,14 @@ type SyncView {
   projects: SyncProject[]
 }
 
+/* 1 to 1440 minutes between Syncs; the backend enforces both bounds. */
+type SyncInterval = Integer(1, 1440)
+
+enum UnkeptTasks {
+  keep,
+  remove
+}
+
 /* keepAll true keeps every project and ignores projectIds. keepAll false with no projectIds, or with them left out,
    keeps none. intervalMinutes is 1 to 1440. unkept answers what happens to the Tasks of a project that has a local
    Project and is no longer kept: keep leaves them as Tasks that are not linked, remove deletes them with the local
@@ -1221,8 +1563,8 @@ type SyncView {
 type SyncSettings {
   keepAll: Boolean,
   projectIds: String[]?,
-  intervalMinutes: Integer,
-  unkept: String?
+  intervalMinutes: SyncInterval,
+  unkept: UnkeptTasks?
 }
 
 /* Every task Extension the backend has, also one with no token, each with its own Sync. An Extension the backend no
@@ -1263,8 +1605,8 @@ type SyncToken {
 }
 
 /* Stores the token for the Extension, trimmed, in place of one stored before. 400 with code invalid-fields when it is
-   blank. 409 with code connected while the Extension is connected: a different token can be a different account, and the
-   links would then point at the wrong tasks. Disconnect first. */
+   blank, or when needsAccount and no account is stored. 409 with code connected while the Extension is
+   connected: a different token can be a different account, and the links would then point at the wrong tasks. Disconnect first. */
 endpoint SetSyncToken PUT SyncToken /sync/{extension: String}/token -> {
   200 -> SyncView
   400 -> Problem
@@ -1311,9 +1653,13 @@ enum FeatureFieldKind {
   CHOICE,
   MULTI,
   TEXT,
+  LONG_TEXT,
   PATH,
   SECRET,
-  FIXED
+  PASSWORD,
+  FIXED,
+  PROSE,
+  LINK
 }
 
 /* SETTINGS: offered with the settings. REMOVE: offered under Remove, on the Privacy tab. */
@@ -1341,9 +1687,22 @@ type FeatureFieldOption {
   note: String?
 }
 
+/* Shown only while the field under key, in the same section, holds one of values. */
+type FeatureFieldCondition {
+  key: String,
+  values: String[]
+}
+
+enum FeatureSecretSource {
+  STORED,
+  ENVIRONMENT
+}
+
 /* One setting. value: of every kind but MULTI, which has values ("true" or "false" for a SWITCH). min, max and unit:
-   of a NUMBER. secretSource: of a SECRET that is set, STORED or ENVIRONMENT; absent when none is set. A secret's value
-   is never sent. locked: why it cannot be changed now. */
+   of a NUMBER. secretSource: of a SECRET that is set; absent when none is set. A secret's value is never sent. PASSWORD: a secret that SaveFeatureSettings takes with the other fields; its value is never sent either.
+   locked: why it cannot be changed now. FIXED, PROSE and LINK are shown, not changed; the value of a LINK is
+   the https address it opens. section: the heading of
+   the part of the settings it is in, saved on its own; absent for the one part without a heading. */
 type FeatureField {
   key: String,
   label: String,
@@ -1354,13 +1713,16 @@ type FeatureField {
   min: Integer?,
   max: Integer?,
   unit: String?,
-  secretSource: String?,
+  secretSource: FeatureSecretSource?,
   note: String?,
-  locked: String?
+  locked: String?,
+  section: String?,
+  shownWhen: FeatureFieldCondition?
 }
 
 /* argument: sent back with the action, such as the name of a model. primary: the next step the Feature needs, which
-   the client also offers in its header. confirm: the question the client asks before it runs it. */
+   the client also offers in its header. confirm: the question the client asks before it runs it. section: as a
+   field's. */
 type FeatureAction {
   id: String,
   argument: String?,
@@ -1369,7 +1731,8 @@ type FeatureAction {
   place: FeatureActionPlace,
   primary: Boolean,
   enabled: Boolean,
-  confirm: String?
+  confirm: String?,
+  section: String?
 }
 
 /* icon: the name of its icon for GetFeatureMedia. requires: the ids of the Features it needs on. waitingFor: the names
@@ -1460,6 +1823,7 @@ endpoint GetFeature GET /features/{id: String} -> {
    false), or a code of the Feature's own. Switching on what is on records the confirmation again. */
 endpoint SwitchFeature POST FeatureSwitch /features/{id: String}/switch -> {
   200 -> FeatureView
+  400 -> Problem
   404 -> Problem
   409 -> FeatureProblem
 }
@@ -1484,6 +1848,7 @@ endpoint SetFeatureSecret PUT FeatureSecret /features/{id: String}/secrets/{key:
 
 endpoint RemoveFeatureSecret DELETE /features/{id: String}/secrets/{key: String} -> {
   200 -> FeatureView
+  400 -> Problem
   404 -> Problem
   409 -> FeatureProblem
 }
@@ -1499,7 +1864,7 @@ endpoint RunFeatureAction POST FeatureActionRequest /features/{id: String}/actio
 
 /* The icon or a screenshot of a Feature, with its type. */
 endpoint GetFeatureMedia GET /features/{id: String}/media/{name: String} -> {
-  200 -> Bytes
+  200 -> Bytes # {`Content-Type`: String}
   404 -> Problem
 }
 
@@ -1651,15 +2016,24 @@ type ReplyEvent {
   shortfall: MemoryShortfall?
 }
 
-/* Pushed over a WebSocket at /sessions/{id}/stream. Channels carry no path in Wirespec, so the socket is hand-rolled on
-   both sides; the message type is this one, and an absent approval, failure or shortfall is null. The stream is a view:
-   the stored reply stays the one GetSession returns, so a client that skips an event it cannot read, such as one of a
-   kind it does not know, still gets the reply from GetSession. */
+/* Pushed over the WebSocket that OpenReplyStream opens, one ReplyEvent per text frame; approval, failure and
+   shortfall are absent when there is none. The stream is a view: the stored reply stays the one GetSession returns, so
+   a client that skips an event it cannot read, such as one of a kind it does not know, still gets the reply from
+   GetSession. */
 channel ReplyStream -> ReplyEvent
+
+/* The WebSocket handshake of the ReplyStream. A channel carries no path in Wirespec (wirespec#803, issue 9), so the
+   path, its parameter and the refusal are this endpoint; the socket itself is transport. 101 is the upgrade, written by
+   the transport, not by the generated code. 404: no such Session. A browser never sees the 404, as a WebSocket that
+   fails its handshake only closes. */
+endpoint OpenReplyStream GET /sessions/{id: SessionId}/stream -> {
+  101 -> Unit
+  404 -> Problem
+}
 
 /* The user's answer to an ApprovalRequest. reason is only kept with DENY and goes to the model with the refusal.
    arguments is what the user changed the request to before allowing it, for an ApprovalRequest that is editable
-   (ADR 0078); the backend checks it as it checks the model's call, and ignores it with DENY. */
+   (ADR 0099); the backend checks it as it checks the model's call, and ignores it with DENY. */
 type ApprovalAnswer {
   choice: ApprovalChoice,
   reason: String?,
@@ -1685,7 +2059,7 @@ endpoint AnswerApproval POST ApprovalAnswer /approvals/{id: ApprovalId}/answer -
   409 -> ApprovalDecision
 }
 
-/* What the editor of an editable ApprovalRequest offers to choose from (ADR 0078). data is JSON whose kind says which
+/* What the editor of an editable ApprovalRequest offers to choose from (ADR 0099). data is JSON whose kind says which
    editor it is for, such as ableton-set: the instruments, drum kits and audio effects of Live's library and the limits
    of a plan. */
 type ApprovalEditor {
@@ -1958,12 +2332,17 @@ endpoint RemoveRelationAddress DELETE /relations/{id: String}/addresses/{address
   404 -> Problem
 }
 
+enum DeleteNotice {
+  delete-failed,
+  changed-at-connector
+}
+
 /* Projects in the order of priority the user gives them, and every Task in one global rank across Projects, first
-   priority first. A Task is in at most one Project: projectId null is none. linked names the Connector a Project,
-   Task or Subtask is the local copy of, such as the id of a task Extension; null for one that stays on this machine. repeats is that
+   priority first. A Task is in at most one Project: projectId absent is none. linked names the Connector a Project,
+   Task or Subtask is the local copy of, such as the id of a task Extension; absent for one that stays on this machine. repeats is that
    Connector's rule for a Linked Task that repeats, as text. pending: the user completed, reopened or edited the Linked
-   Task or linked Subtask here and the Sync has not sent it to the Connector yet; for a Task or Subtask with linked null
-   it says that its create waits, so it has no counterpart yet (a Task in a linked Project with linked null and pending
+   Task or linked Subtask here and the Sync has not sent it to the Connector yet; for a Task or Subtask without linked
+   it says that its create waits, so it has no counterpart yet (a Task in a linked Project without linked and with pending
    false stays on this machine only). deleting: the user deleted the Linked Task or linked Subtask here and the
    Connector has not answered: it is in no list, and is true only in the answer to the delete. notice: what the Sync
    tells about a delete the user made, until the user dismisses it or changes the item: "delete-failed" (the Connector
@@ -1989,12 +2368,12 @@ type Task {
   linked: String?,
   pending: Boolean,
   deleting: Boolean,
-  notice: String?,
+  notice: DeleteNotice?,
   repeats: String?,
   replaced: ReplacedFields?
 }
 
-/* The user's values that were replaced. A field that was not replaced is null; due is the day, or the empty string for a
+/* The user's values that were replaced. A field that was not replaced is left out; due is the day, or the empty string for a
    due day the user had cleared. */
 type ReplacedFields {
   title: String?,
@@ -2016,7 +2395,7 @@ type Subtask {
   linked: String?,
   pending: Boolean,
   deleting: Boolean,
-  notice: String?,
+  notice: DeleteNotice?,
   repeats: String?,
   replaced: ReplacedFields?,
   below: String[]
@@ -2067,10 +2446,13 @@ type TaskProject {
   projectId: String?
 }
 
+/* 0-based index; a value past the end moves the item last. The backend enforces the lower bound. */
+type Ordinal = Integer(0, _)
+
 /* The place to move to in the order, 0 first. A position past the end moves it last. A negative one is 400 with code
    invalid-fields and description position. */
 type Position {
-  position: Integer
+  position: Ordinal
 }
 
 endpoint ListProjects GET /projects -> {
@@ -2133,7 +2515,7 @@ endpoint ListArchivedTasks GET /archived-tasks -> {
 
 /* A new Task, last in the global rank, in the Project or in none. 400 with code invalid-fields: the title is blank.
    404: the Project is unknown. In a linked Project of a connected Connector the Task is added at the Connector by the
-   next Sync, so the answer has pending true and linked null until then (ADR 0049). */
+   next Sync, so the answer has pending true and no linked until then (ADR 0049). */
 endpoint CreateTask POST TaskDraft /tasks -> {
   200 -> Task
   400 -> Problem
@@ -2203,7 +2585,7 @@ endpoint ListSubtasks GET /subtasks -> {
 
 /* A new Subtask, last among the Subtasks of the Task, not done. 400 with code invalid-fields: the title is blank or
    the due day malformed. 404: the Task is unknown. Under a Linked Task, or a Task whose create waits, the Subtask is
-   added at the Connector by the Sync after its Task, so the answer has pending true and linked null until then. */
+   added at the Connector by the Sync after its Task, so the answer has pending true and no linked until then. */
 endpoint CreateSubtask POST TaskChange /tasks/{id: String}/subtasks -> {
   200 -> Subtask
   400 -> Problem

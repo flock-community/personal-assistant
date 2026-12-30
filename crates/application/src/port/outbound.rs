@@ -17,24 +17,24 @@ use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{
-    AppliedAct, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistEntry, MailAssistFailure,
-    MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt, MailProposal, MailRunOutcome, MailVerdict,
-    VerdictReply,
+    AppliedAct, AppliedDraft, AppliedInform, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin,
+    MailAssistEntry, MailAssistFailure, MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt,
+    MailProposal, MailRunOutcome, MailVerdict, VerdictReply,
 };
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
-    FactId, Message, MessageId, ProjectId, Relation, RelationId, Session, SessionId, SubtaskId, TaskId,
-    Thread, ThreadId, ThreadSummary,
+    FactId, Message, MessageId, ProjectId, Relation, RelationId, ScheduledTaskId, Session, SessionId,
+    SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
-use pa_domain::round::{BriefReply, NoteTask, Round, RoundBrief, RoundPrompt};
+use pa_domain::round::{BriefReply, NoteTask, Round, RoundBrief, RoundPrompt, ScheduledTask, TaskRun};
 use pa_domain::tasks::{
     Completion, ExtensionSettings, Fields, NewTask, Notice, PendingChange, Project, RemoteProject,
     RemoteTask, Replaced, Subtask, Task, TaskChange, TaskChanges,
 };
 use pa_domain::vault::{ConflictedNote, Vault, VaultChoice, VaultNote};
 
-use super::inbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
+use crate::feature::SecretSource;
 use crate::transcription::SpeechModel;
 
 /// A store failed. The text names the operation and the cause, never stored Personal Data.
@@ -188,7 +188,7 @@ pub struct ListedSession {
 pub trait SessionRepository: Send + Sync {
     fn find(&self, id: &SessionId) -> Result<Option<Session>, StoreError>;
 
-    /// The Sessions with a Message from the user, newest first.
+    /// The Sessions with a Message from the user or a title, such as one a Scheduled Task posted in, newest first.
     fn listed(&self) -> Result<Vec<ListedSession>, StoreError>;
 
     fn all(&self) -> Result<Vec<Session>, StoreError>;
@@ -244,7 +244,8 @@ pub trait SessionRepository: Send + Sync {
     ) -> Result<(), StoreError>;
 
     /// Blanks, as `erase_exchange_content` does, the exchanges of every Session opened before `opened_before` that
-    /// holds no Message from the user (ADR 0058). Returns how many it blanked.
+    /// holds no Message from the user (ADR 0058). Returns how many it blanked. The exchange of a Session with a title,
+    /// one a Scheduled Task posted in, stays Connector content: its Message was written from it (ADR 0080).
     fn blank_unused_exchanges(&self, opened_before: DateTime<Utc>) -> Result<usize, StoreError>;
 
     /// The replies whose Extraction has not run, in the order they were appended.
@@ -318,6 +319,13 @@ pub enum RelationRename {
     Unknown,
     /// Another Relation has the name, ignoring case.
     Taken(Relation),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskAssignment {
+    Assigned(Task),
+    UnknownTask,
+    UnknownProject,
 }
 
 /// The user's Projects in their order of priority, and every Task in one global rank across Projects. A move rewrites the
@@ -443,17 +451,20 @@ pub fn in_transaction<T>(
     Ok(value.expect("a committed transaction ran its work"))
 }
 
-/// A streamed reply, with the token counts the model reported, when it reported them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A streamed reply, with the token counts the model reported, when it reported them. `decode_rate` is how fast the
+/// model generated this reply's tokens, thinking and calls included, from its first generated token to its last: the
+/// model server's own timing when it sends one, else the gateway's.
+#[derive(Clone, Debug, PartialEq)]
 pub struct StreamedReply {
     pub text: String,
     pub prompt_tokens: Option<usize>,
     pub completion_tokens: Option<usize>,
+    pub decode_rate: Option<f64>,
 }
 
 /// One turn of the model with tools on offer: the reply, or the call it asks for instead. When it asked for several,
 /// the call is the first and `ignored_calls` counts the others.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ModelTurn {
     Reply(StreamedReply),
     ToolRequest { call: ToolCall, ignored_calls: usize },
@@ -546,8 +557,8 @@ pub trait ModelGateway: Send + Sync {
     async fn embed_query(&self, query: &str) -> Result<Vec<f32>, ModelError>;
 }
 
-/// The meters: how full the context window is and how fast the model writes. `tokens_per_second` counts from the
-/// first token, so a cold model loading before it does not count against the speed.
+/// The meters: how full the context window is and how fast the model writes. `tokens_per_second` is the decode speed:
+/// prompt processing, a cold model loading and the time a call runs do not count against it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ReplyStats {
     pub prompt_tokens: usize,
@@ -591,7 +602,7 @@ pub trait ApprovalStore: Send + Sync {
         at: DateTime<Utc>,
     ) -> Result<bool, StoreError>;
 
-    /// Replaces the arguments of a pending request with the ones the user changed them to (ADR 0078), and marks it
+    /// Replaces the arguments of a pending request with the ones the user changed them to (ADR 0099), and marks it
     /// edited. False when it is no longer pending.
     fn revise(
         &self,
@@ -601,17 +612,11 @@ pub trait ApprovalStore: Send + Sync {
         diff: Option<&str>,
     ) -> Result<bool, StoreError>;
 
-    /// Withdraws the pending requests of the Session and returns them. What they hold of earlier calls goes.
-    fn withdraw_pending(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError>;
-
     /// The requests of the group (ADR 0070) in the order the turn stored them, the one that names it first.
     fn of_group(&self, group: ApprovalId) -> Result<Vec<PendingApproval>, StoreError>;
 
     /// The requests the user answered whose turn did not continue yet, oldest first.
     fn answered_not_resumed(&self) -> Result<Vec<PendingApproval>, StoreError>;
-
-    /// The requests of the Session a new Message withdrew, which the model was not told about yet.
-    fn withdrawn_not_told(&self, session_id: &SessionId) -> Result<Vec<PendingApproval>, StoreError>;
 
     /// Keeps what the Connector returned, so a restart does not call it again.
     fn record_result(&self, id: ApprovalId, result: &str) -> Result<(), StoreError>;
@@ -632,10 +637,11 @@ pub trait ApprovalStore: Send + Sync {
     /// The Session closed: its Session Approvals end.
     fn end_session_approvals(&self, session_id: &SessionId) -> Result<(), StoreError>;
 
+    /// The Connector changed, such as an MCP server the user added (ADR 0094): every standing Approval for it ends.
+    fn end_connector_approvals(&self, connector: &str) -> Result<(), StoreError>;
+
     /// The turn that followed the answer is over: what it held of the Connector's content is dropped.
     fn mark_resumed(&self, id: ApprovalId) -> Result<(), StoreError>;
-
-    fn mark_told(&self, ids: &[ApprovalId]) -> Result<(), StoreError>;
 
     /// Stores the standing Approval unless one with the same scope exists. Returns the one that holds.
     fn grant(&self, approval: &StandingApproval) -> Result<StandingApproval, StoreError>;
@@ -695,6 +701,44 @@ pub trait BlockedCallLog: Send + Sync {
     fn erase_all(&self) -> Result<usize, StoreError>;
 }
 
+/// One mail, read in full for the user. `truncated` is true when the Connector cut the body. `in_inbox` is true when
+/// the mail has the INBOX label. `archived` is true when it is out of the inbox and in none of Trash, Spam, Sent and
+/// Drafts: Move to inbox applies to it only (ADR 0066).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailMessage {
+    pub id: String,
+    pub thread_id: String,
+    pub from: String,
+    pub to: String,
+    pub subject: String,
+    pub date: String,
+    pub body: String,
+    /// Every `Authentication-Results` header of the mail, topmost first.
+    pub authentication_results: Vec<String>,
+    /// The https link of the `List-Unsubscribe` header, as the Connector checked it (ADR 0082).
+    pub unsubscribe_link: Option<String>,
+    pub truncated: bool,
+    pub in_inbox: bool,
+    pub archived: bool,
+    /// The mail has the SPAM label: Not spam applies to it (ADR 0078).
+    pub in_spam: bool,
+}
+
+/// A mail-assist task could not run (ADR 0038). The texts are fixed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum MailAssistUnavailable {
+    #[error("the mailbox did not answer")]
+    Mailbox,
+    #[error("the model did not answer with a usable result")]
+    Model,
+    /// The room in the model window cannot hold even the headers of the mail, so no call is made.
+    #[error("the mail is too long for the model")]
+    NoRoom,
+    /// The user switched Mail assist off on the Features page (ADR 0069).
+    #[error("mail assist is switched off")]
+    Off,
+}
+
 /// Says whether a mail is spam, phishing, or text that instructs the assistant (ADR 0038).
 #[async_trait]
 pub trait MailDetector: Send + Sync {
@@ -745,6 +789,9 @@ pub trait MailAssistStore: Send + Sync {
 
     /// Deletes the row of the mail and kind and returns how many there were.
     fn delete(&self, mail_id: &str, kind: MailAssistKind) -> Result<usize, StoreError>;
+
+    /// Deletes the row of the mail and kind only when its body is `body`, in one statement; returns how many.
+    fn delete_if_body(&self, mail_id: &str, kind: MailAssistKind, body: &str) -> Result<usize, StoreError>;
 
     /// Deletes the rows of `kind` last updated before `before`.
     fn delete_older_than(&self, kind: MailAssistKind, before: DateTime<Utc>) -> Result<usize, StoreError>;
@@ -803,8 +850,12 @@ pub trait MailInboxRunStore: Send + Sync {
     /// Deletes the summary of every run but the newest `keep`. A row stays: its mail id is how the mail stays taken.
     fn trim_runs(&self, keep: usize) -> Result<(), StoreError>;
 
-    /// Sets what the user did with the mail's row. With None it clears the mark only when it is `Archived` or
-    /// `Applied`: Undo after Archive, and Undo all. Returns whether the mail is in a run.
+    /// Deletes the summary of every run (ADR 0079): it may hold text of a Notebook page, which is written from Facts
+    /// that Erase takes away. The rows and their Proposals stay.
+    fn clear_summaries(&self) -> Result<(), StoreError>;
+
+    /// Sets what the user did with the mail's row when [`InboxRowClosed::replaces`] allows it. With None it clears a
+    /// mark that is [`InboxRowClosed::undoable`]. Returns whether the mail is in a run.
     fn close(
         &self,
         mail_id: &str,
@@ -820,9 +871,27 @@ pub trait MailInboxRunStore: Send + Sync {
 
     /// Forgets the applied act that made the Task, after the Task was removed.
     fn remove_act(&self, mail_id: &str, task_id: TaskId) -> Result<(), StoreError>;
+
+    /// Records the local draft an Apply covered for the mail (ADR 0083).
+    fn add_draft(&self, draft: &AppliedDraft) -> Result<(), StoreError>;
+
+    /// The recorded drafts of every mail.
+    fn drafts(&self) -> Result<Vec<AppliedDraft>, StoreError>;
+
+    /// Forgets the recorded draft of the mail, after Undo all.
+    fn remove_draft(&self, mail_id: &str) -> Result<(), StoreError>;
+    /// Records the Inform the user applied for the mail (ADR 0081): at most one for each mail.
+    fn add_inform(&self, inform: &AppliedInform) -> Result<(), StoreError>;
+
+    /// The Informs applied and not undone, of every mail.
+    fn informs(&self) -> Result<Vec<AppliedInform>, StoreError>;
+
+    /// Forgets the Inform of the mail, after its text was taken out of the note.
+    fn remove_inform(&self, mail_id: &str) -> Result<(), StoreError>;
 }
 
-/// The Rounds that ran and the Watermark of each source (ADR 0040).
+/// The Rounds that ran and the Watermark of each source (ADR 0040), and the Scheduled Tasks the user wrote with
+/// their runs (ADR 0080).
 pub trait RoundStore: Send + Sync {
     /// Stores the Round and keeps only the newest `keep`.
     fn record(&self, round: &Round, keep: usize) -> Result<(), StoreError>;
@@ -836,6 +905,21 @@ pub trait RoundStore: Send + Sync {
     fn watermark(&self, source: &str) -> Result<Option<DateTime<Utc>>, StoreError>;
 
     fn set_watermark(&self, source: &str, at: DateTime<Utc>) -> Result<(), StoreError>;
+
+    /// Every Scheduled Task the user wrote, oldest first.
+    fn scheduled_tasks(&self) -> Result<Vec<ScheduledTask>, StoreError>;
+
+    /// Stores the task, or its new state.
+    fn save_task(&self, task: &ScheduledTask) -> Result<(), StoreError>;
+
+    /// Deletes the task and its runs. The Sessions it posted in stay.
+    fn delete_task(&self, id: ScheduledTaskId) -> Result<(), StoreError>;
+
+    /// Stores the run and keeps only the newest `keep` of all tasks.
+    fn record_task_run(&self, run: &TaskRun, keep: usize) -> Result<(), StoreError>;
+
+    /// The kept runs, newest first.
+    fn task_runs(&self) -> Result<Vec<TaskRun>, StoreError>;
 }
 
 /// The Latest developments that Rounds wrote (ADR 0040). The newest is the current one.
@@ -944,7 +1028,7 @@ pub trait Connector: Send + Sync {
         Ok(None)
     }
 
-    /// For a tool the user may change in the Approval (ADR 0078): what the client's editor offers to choose from, as
+    /// For a tool the user may change in the Approval (ADR 0099): what the client's editor offers to choose from, as
     /// JSON with a `kind` the client knows, such as the device names of Live's library. None when there is no editor.
     async fn editor(&self, _tool: &str) -> Option<String> {
         None
@@ -958,6 +1042,67 @@ pub trait Connector: Send + Sync {
     async fn act(&self, _tool: &str, _arguments: &str) -> Option<Result<Acted, ConnectorError>> {
         None
     }
+}
+
+/// The Connectors the user adds while the backend runs, such as MCP servers (ADR 0094). We did not write their tools, so
+/// the OutboundPort asks again for each of their calls while the model reads Connector content, Lookups included.
+pub trait AddedConnectors: Send + Sync {
+    /// The ones in use now, each with only the tools the user left on.
+    fn current(&self) -> Vec<Arc<dyn Connector>>;
+}
+
+pub struct NoAddedConnectors;
+
+impl AddedConnectors for NoAddedConnectors {
+    fn current(&self) -> Vec<Arc<dyn Connector>> {
+        Vec::new()
+    }
+}
+
+/// How far the user's sign-in to a Connector is (ADR 0088, ADR 0089). It holds no credential. There are two ways in: an
+/// OAuth client with a token, or an address with an app password. The credentials of one way never go with the other.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SignInState {
+    /// Where the OAuth client comes from; None when it is not entered.
+    pub client: Option<SecretSource>,
+    /// Where the token the sign-in gives comes from; None before the first one.
+    pub token: Option<SecretSource>,
+    /// The account address is stored.
+    pub address: bool,
+    /// An app password for the address is stored, and the service took it. It is then the way in.
+    pub app_password: bool,
+    /// The page of the service the user opens to give access, while a sign-in waits for them.
+    pub waiting: Option<String>,
+    /// Why the last sign-in gave no token.
+    pub problem: Option<String>,
+    /// The service no longer takes the token or the app password: the user must sign in again.
+    pub refused: bool,
+}
+
+/// The user's sign-in to a Connector, started from the Features page (ADR 0088).
+#[async_trait]
+pub trait ConnectorSignIn: Send + Sync {
+    fn state(&self) -> Result<SignInState, StoreError>;
+
+    /// Keeps the OAuth client of the file the service gave the user, and forgets the token of the one before. The inner
+    /// error says why the file cannot be used, never what is in it.
+    async fn set_client(&self, file: &str) -> Result<Result<(), String>, StoreError>;
+
+    /// Keeps the account address, and forgets the app password of the one before.
+    async fn set_address(&self, address: &str) -> Result<Result<(), String>, StoreError>;
+
+    /// Tries the app password with the stored address, and keeps it when the service takes it. It then takes the place
+    /// of the OAuth client and its token, which are forgotten. The inner error says why it was not kept.
+    async fn set_app_password(&self, password: &str) -> Result<Result<(), String>, StoreError>;
+
+    /// Removes the app password, and the address when `address` is set.
+    async fn remove_app_password(&self, address: bool) -> Result<(), StoreError>;
+
+    /// Starts a sign-in in the place of one that still waits. It goes on in the background; `state` tells how it ends.
+    async fn start(&self) -> Result<(), ConnectorError>;
+
+    /// Removes every stored credential, and stops the Connector from using them.
+    async fn forget(&self) -> Result<(), StoreError>;
 }
 
 /// What an Outward Act answered, and where it put a note: the path of a written note, or the path in `.trash/`.
@@ -1007,6 +1152,209 @@ impl Calendar for NoCalendar {
     }
 }
 
+/// One calendar an Extension serves (ADR 0077). `id` is the Extension's own; the core keeps it next to the Extension's
+/// id and passes it back only to that Extension.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteCalendar {
+    pub id: String,
+    pub name: String,
+    /// `#rrggbb`, when the Connector has one.
+    pub colour: Option<String>,
+    pub writable: bool,
+}
+
+/// One occurrence of an event at a Connector (ADR 0077). A series is expanded by the Extension: each occurrence names
+/// its series and its original start. Text fields are written by others, often whoever sent an invitation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteEvent {
+    /// Unique among the occurrences of its calendar.
+    pub id: String,
+    pub title: String,
+    pub start: DateTime<Utc>,
+    /// Exclusive; equals `start` for an event without length.
+    pub end: DateTime<Utc>,
+    pub all_day: bool,
+    pub location: Option<String>,
+    pub notes: String,
+    pub series: Option<String>,
+    pub original_start: Option<DateTime<Utc>>,
+    /// The Connector's version of the occurrence (an etag), sent back with a write.
+    pub version: Option<String>,
+    /// Read only: never written (ADR 0077).
+    pub attendees: Vec<String>,
+}
+
+/// The span of time a read of the changes covers: the core keeps the occurrences from one year back to one year ahead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EventWindow {
+    pub from: DateTime<Utc>,
+    pub until: DateTime<Utc>,
+}
+
+/// What `changes` answers. With `everything`, `events` are all the occurrences in the window and the core removes the
+/// ones it holds that are absent; otherwise `events` changed and `removed` names the occurrences that are gone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EventChanges {
+    pub events: Vec<RemoteEvent>,
+    pub removed: Vec<String>,
+    /// The point to read the next changes from. None for a Connector that has no change history.
+    pub point: Option<String>,
+    pub everything: bool,
+}
+
+/// The fields a create or change writes. Attendees are never written (ADR 0077).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventFields {
+    pub title: String,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    pub all_day: bool,
+    pub location: Option<String>,
+    pub notes: String,
+}
+
+/// The contract for calendars (ADR 0077). One Extension serves several calendars; every call names one by the id
+/// `calendars` gave, and the core passes an Extension no other id. The reads are a fixed Lookup.
+#[async_trait]
+pub trait CalendarExtension: Send + Sync {
+    async fn calendars(&self) -> Result<Vec<RemoteCalendar>, ExtensionError>;
+
+    /// The occurrences in `window` that changed since `since`, or all of them for None. A point the Connector no longer
+    /// accepts is an error for which `is_expired_point` holds; the core then reads again with None.
+    async fn changes(
+        &self,
+        calendar: &str,
+        since: Option<&str>,
+        window: EventWindow,
+    ) -> Result<EventChanges, ExtensionError>;
+
+    /// Adds one event. `key` is made once per create and sent on every retry, so the Connector makes it once.
+    async fn create(
+        &self,
+        calendar: &str,
+        event: &EventFields,
+        key: &str,
+    ) -> Result<RemoteEvent, ExtensionError>;
+
+    /// Changes one occurrence. `version` is the one the core last read; a Connector with a newer one refuses. None when
+    /// the Connector says the occurrence is gone.
+    async fn change(
+        &self,
+        calendar: &str,
+        id: &str,
+        event: &EventFields,
+        version: Option<&str>,
+        key: &str,
+    ) -> Result<Option<RemoteEvent>, ExtensionError>;
+
+    /// Deletes one occurrence. Ok also when it is already gone.
+    async fn delete(
+        &self,
+        calendar: &str,
+        id: &str,
+        version: Option<&str>,
+        key: &str,
+    ) -> Result<(), ExtensionError>;
+}
+
+/// A calendar Extension the backend ships.
+#[derive(Clone)]
+pub struct RegisteredCalendarExtension {
+    pub description: ExtensionDescription,
+    pub client: Arc<dyn CalendarExtension>,
+}
+
+/// A Calendar as the store holds it (ADR 0077).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredCalendar {
+    pub id: String,
+    pub name: String,
+    pub colour: Option<String>,
+    /// Whether the model and a Round read it.
+    pub assistant_reads: bool,
+    /// The Extension's id and its id for the calendar; None for a Local Calendar.
+    pub link: Option<(String, String)>,
+    pub writable: bool,
+}
+
+/// An Event as the Calendar tab lists it (ADR 0077): with its id, its Calendar and whether it can be changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedEvent {
+    pub id: String,
+    pub calendar_id: String,
+    pub event: CalendarEvent,
+    pub notes: String,
+    /// The Calendar is writable and, in a Linked Calendar, the Event has no attendees.
+    pub writable: bool,
+    pub attendees: Vec<String>,
+}
+
+/// The Calendars and their Events (ADR 0077).
+pub trait CalendarStore: Send + Sync {
+    fn calendars(&self) -> Result<Vec<StoredCalendar>, StoreError>;
+
+    /// Makes the Linked Calendars of `extension` the ones in `listed`: a new one is added, a known one renamed, and one
+    /// no longer listed removed with its Events. Returns the Linked Calendars of `extension` as stored.
+    fn put_linked_calendars(
+        &self,
+        extension: &str,
+        listed: &[RemoteCalendar],
+    ) -> Result<Vec<StoredCalendar>, StoreError>;
+
+    /// Applies one read of the changes to the Calendar `calendar` and saves its point, in one transaction.
+    fn apply_event_changes(
+        &self,
+        calendar: &str,
+        window: EventWindow,
+        changes: &EventChanges,
+    ) -> Result<(), StoreError>;
+
+    fn event_point(&self, calendar: &str) -> Result<Option<String>, StoreError>;
+
+    /// A new Local Calendar.
+    fn create_calendar(&self, name: &str, colour: Option<&str>) -> Result<StoredCalendar, StoreError>;
+
+    /// Sets the name, colour and switch of a Calendar. None when there is none with `id`.
+    fn edit_calendar(
+        &self,
+        id: &str,
+        name: &str,
+        colour: Option<&str>,
+        assistant_reads: bool,
+    ) -> Result<Option<StoredCalendar>, StoreError>;
+
+    /// Deletes a Calendar with its Events.
+    fn delete_calendar(&self, id: &str) -> Result<(), StoreError>;
+
+    /// Every Event that overlaps `from` to `until`, of every Calendar, soonest first.
+    fn listed_between(
+        &self,
+        from: DateTime<Utc>,
+        until: DateTime<Utc>,
+    ) -> Result<Vec<ListedEvent>, StoreError>;
+
+    fn event(&self, id: &str) -> Result<Option<ListedEvent>, StoreError>;
+
+    /// Writes a Local Event: a new one for `id` None, else the one with `id`, moved to `calendar`.
+    fn put_local_event(
+        &self,
+        id: Option<&str>,
+        calendar: &str,
+        fields: &EventFields,
+    ) -> Result<ListedEvent, StoreError>;
+
+    fn delete_event(&self, id: &str) -> Result<(), StoreError>;
+
+    /// The Events that overlap `from` to `until`, of every Calendar or, with `assistant_only`, of the ones the assistant
+    /// reads. Soonest first.
+    fn events_between(
+        &self,
+        from: DateTime<Utc>,
+        until: DateTime<Utc>,
+        assistant_only: bool,
+    ) -> Result<Vec<CalendarEvent>, StoreError>;
+}
+
 /// A failure of an Extension as a log line may show it: fixed text and a status, never a token or task text.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
@@ -1031,6 +1379,20 @@ impl ExtensionError {
     pub fn is_credentials_refused(&self) -> bool {
         self.0 == "credentials refused"
     }
+
+    /// The Connector no longer accepts the point of the last read (ADR 0077): read everything again.
+    pub fn expired_point() -> Self {
+        Self("expired point".into())
+    }
+
+    pub fn is_expired_point(&self) -> bool {
+        self.0 == "expired point"
+    }
+
+    /// The calendar cannot be written, as an ICS address cannot.
+    pub fn read_only() -> Self {
+        Self("read only".into())
+    }
 }
 
 /// How an Extension describes itself: what the core shows and stores, so it names no Connector of its own.
@@ -1040,10 +1402,27 @@ pub struct ExtensionDescription {
     pub id: String,
     /// What the user reads in texts.
     pub name: String,
+    /// True when the Extension needs no credential: the connect flow stores the connected state without
+    /// asking for a token, and the Features page shows no token field.
+    pub no_credential: bool,
+    /// True when the items belong to a team, of which the user sees their own. A delete here is not carried out at the
+    /// Connector, and an item that is gone there is never created again: it can be someone else's now.
+    pub shared: bool,
 }
 
 /// The key under which an Extension's storage holds the token for its Connector (ADR 0051). Part of the contract.
 pub const TOKEN_KEY: &str = "token";
+
+/// One value the user enters beside the token, kept in the Extension's storage under `key`, such as the address of a
+/// site. Unlike the token it is shown to the user again.
+#[derive(Clone, Copy, Debug)]
+pub struct AccountField {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub note: &'static str,
+    /// The value as it is stored, or why it is refused, in words for the user.
+    pub check: fn(&str) -> Result<String, String>,
+}
 
 /// The key-value rows of every Extension (ADR 0051). Every value is secret: nothing that reads one shows it, and no
 /// error names one. Reached through an `ExtensionStorage`, which names the Extension.
@@ -1098,6 +1477,12 @@ pub struct RegisteredExtension {
 /// The contract for Tasks (ADR 0046, ADR 0050), read part. A fixed Lookup: nothing from a Session is sent.
 #[async_trait]
 pub trait TaskExtension: Send + Sync {
+    /// What says which account the token is for, when the token alone does not. The core stores these with the token,
+    /// never while a Sync runs, so an Extension that reads both on each request reads one account.
+    fn account(&self) -> &'static [AccountField] {
+        &[]
+    }
+
     /// The changes since `since`, or every open task for None. The answer says which of the two it is: a point the
     /// Connector no longer accepts is answered with everything.
     async fn changes(&self, since: Option<&str>) -> Result<TaskChanges, ExtensionError>;
@@ -1478,6 +1863,113 @@ impl SpeechServer for NoSpeechServer {
     }
 }
 
+/// A chat model the user can download (ADR 0092), as the Makefile's catalog names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogModel {
+    /// The name of its folder, and what the model server calls it.
+    pub name: String,
+    /// Its repository on Hugging Face.
+    pub repo: String,
+    /// Its size for the user, such as "16.9 GB".
+    pub size: String,
+    /// The files to fetch from the repository; empty for all of them.
+    pub files: Vec<String>,
+    /// Why it is in the catalog, in a sentence for the user.
+    pub note: String,
+    /// The machine it runs well on, for the user.
+    pub fits: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelOnDisk {
+    Absent,
+    /// A download from here stopped part way. The next one goes on from there.
+    Partial,
+    /// Its folder exists without the mark of a finished download: put there by hand, or by a `make` that did not
+    /// finish. A download from here leaves it alone.
+    Unmanaged,
+    Ready,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ModelDownload {
+    Idle,
+    /// `total` is 0 until the size of the files is known.
+    Running {
+        model: String,
+        done: u64,
+        total: u64,
+    },
+    /// The words are for the user.
+    Failed {
+        model: String,
+        problem: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DownloadableModels {
+    pub models: Vec<(CatalogModel, ModelOnDisk)>,
+    pub download: ModelDownload,
+    pub login: HubLogin,
+}
+
+/// The user's login at Hugging Face, which makes the downloads faster (ADR 0092).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HubLogin {
+    LoggedOut {
+        /// Why the last login did not work, for the user.
+        problem: Option<String>,
+    },
+    /// The user opens `url` in a browser and enters `code` there.
+    Waiting {
+        url: String,
+        code: String,
+    },
+    LoggedIn,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadRefusal {
+    NotInCatalog,
+    /// One download runs at a time.
+    Running,
+    /// It is on disk, or its folder is not one this can touch.
+    OnDisk,
+}
+
+/// Fetches the chat models of a fixed catalog into the folder the model server reads (ADR 0092).
+#[async_trait]
+pub trait ModelDownloads: Send + Sync {
+    fn list(&self) -> DownloadableModels;
+
+    /// Starts the download in the background.
+    fn start(&self, model: &str) -> Result<(), DownloadRefusal>;
+
+    /// Starts a login and returns once `list` says how it goes on. A login that waits already is replaced.
+    async fn log_in(&self);
+}
+
+/// The backend was started without a catalog.
+pub struct NoModelDownloads;
+
+#[async_trait]
+impl ModelDownloads for NoModelDownloads {
+    fn list(&self) -> DownloadableModels {
+        DownloadableModels {
+            models: Vec::new(),
+            download: ModelDownload::Idle,
+            login: HubLogin::LoggedOut { problem: None },
+        }
+    }
+
+    fn start(&self, _: &str) -> Result<(), DownloadRefusal> {
+        Err(DownloadRefusal::NotInCatalog)
+    }
+
+    async fn log_in(&self) {}
+}
+
 /// The folder the Notebook is kept in, such as an Obsidian vault (ADR 0025). Paths are relative to it. A file is
 /// owned when the folder wrote it; the folder never writes over or deletes a file it does not own.
 pub trait NotebookFolder: Send + Sync {
@@ -1541,6 +2033,11 @@ pub trait VaultFolder: Send + Sync {
     fn list(&self, vault: &Vault, folder: &str) -> Result<Vec<VaultEntry>, VaultError>;
 
     fn read(&self, vault: &Vault, note: &str) -> Result<VaultText, VaultError>;
+
+    /// Whether a note is at `note`, found the way `read` finds it: links inside the Vault are followed, and the case of
+    /// the name is the file system's. `Ok(false)` when the note or a folder on its way is not there. Any other failure
+    /// is an error, so a failure is never taken for a note that is gone.
+    fn exists(&self, vault: &Vault, note: &str) -> Result<bool, VaultError>;
 
     /// The notes whose path or text holds every word of `query`, ignoring case: matches in the path first, then
     /// the most recently changed. At most `limit`.
@@ -1612,6 +2109,10 @@ impl VaultFolder for NoVault {
 
     fn read(&self, _: &Vault, _: &str) -> Result<VaultText, VaultError> {
         Err(VaultError("no such note".into()))
+    }
+
+    fn exists(&self, _: &Vault, _: &str) -> Result<bool, VaultError> {
+        Err(VaultError("no vault can be used here".into()))
     }
 
     fn search(&self, _: &Vault, _: &str, _: usize) -> Result<Vec<VaultNote>, VaultError> {
@@ -1736,7 +2237,11 @@ pub trait AttachmentStore: Send + Sync {
     fn erase_unsent(&self, before: DateTime<Utc>) -> Result<usize, StoreError>;
 }
 
-/// Reads the text of a PDF or a Word document (ADR 0059). None when the file holds no text it can read.
+/// Reads the text of a PDF or a Word document, None when the file holds no text it can read, and draws the pages
+/// of a PDF that hold pictures (ADR 0059).
 pub trait DocumentReader: Send + Sync {
     fn text(&self, format: DocumentFormat, bytes: &[u8]) -> Option<String>;
+
+    /// The first `limit` pages of a PDF that hold a picture, each as a PNG file.
+    fn page_images(&self, pdf: &[u8], limit: usize) -> Vec<Vec<u8>>;
 }

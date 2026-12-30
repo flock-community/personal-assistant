@@ -17,7 +17,22 @@ MODEL_API_KEY_VAR := OMLX_API_KEY
 # oMLX loads each model from a direct subdirectory of MODEL_DIR holding a config.json.
 MODEL_MARKER := config.json
 
-MODELS_ALL := Qwen3.8-27B-4bit gemma-4-26b-a4b-it-4bit
+# ADR 0092: chosen for this assistant, the default first. NOTE_ and FITS_ are what the client says about each; they hold
+# no quote, "|" or ";". On a Mac about three quarters of the memory can hold the model, its context and the embedding
+# model; the FITS_ below are estimates from the size.
+MODELS_ALL := Qwen3.6-35B-A3B-4bit Qwen4-35B-A3B-MLX-4bit
+
+NOTE_Qwen3.6-35B-A3B-4bit := Default
+FITS_Qwen3.6-35B-A3B-4bit := 36 GB Mac (estimate)
+NOTE_Qwen4-35B-A3B-MLX-4bit := Newer, larger
+# About 11 GB of it is an n-gram table that oMLX leaves on the SSD when the whole model does not fit in memory.
+FITS_Qwen4-35B-A3B-MLX-4bit := 48 GB Mac, tight on 36 GB (estimate)
+
+REPO_Qwen3.6-35B-A3B-4bit := mlx-community/Qwen3.6-35B-A3B-4bit
+SIZE_Qwen3.6-35B-A3B-4bit := 20.4 GB
+
+REPO_Qwen4-35B-A3B-MLX-4bit := unsloth/Qwen4-35B-A3B-MLX-4bit
+SIZE_Qwen4-35B-A3B-MLX-4bit := 35.5 GB
 
 REPO_Qwen3.8-27B-4bit := mlx-community/Qwen3.8-27B-4bit
 SIZE_Qwen3.8-27B-4bit := 16.1 GB
@@ -31,7 +46,7 @@ EMBED_MODEL   := Qwen3-Embedding-0.6B-8bit
 EMBED_REPO    := mlx-community/Qwen3-Embedding-0.6B-8bit
 EMBED_FILE    :=
 # The backend names both models in each request; oMLX serves every model in MODEL_DIR on one port.
-BACKEND_ENV = PA_ENGINE=omlx PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" \
+BACKEND_ENV = PA_ENGINE=omlx PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" $(CATALOG_ENV) \
               PA_EMBEDDING_URL=http://127.0.0.1:$(MODEL_PORT) PA_EMBEDDING_MODEL=$(EMBED_MODEL)
 else ifeq ($(UNAME_S),Linux)
 ENGINE      := llama-cpp
@@ -39,13 +54,28 @@ SERVE_PREREQ = $(LLAMA_SERVER)
 MODEL_API_KEY_VAR := LLAMA_API_KEY
 MODEL_MARKER := *.gguf
 
-# Gemma first: the MoE fits a 12 GB GPU with its expert tensors on the CPU. Qwen is dense and fits only partly (NGL_<name>).
-MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen3.6-35B-A3B-Q4_K_M Qwen3.8-27B-Q4_K_M Inkling-2-Mini-Q4_K_M
+# ADR 0092: chosen for this assistant, the default first. NOTE_ and FITS_ are what the client says about each; they hold
+# no quote, "|" or ";". They
+# are MoE models, which fit a 12 GB GPU with expert tensors on the CPU.
+MODELS_ALL := Qwen3.6-35B-A3B-Q4_K_M Qwen4-35B-A3B-Q4_K_XL
+# No longer in the list above, and still served from the HF cache and fetched by name.
+MODELS_OLD := gemma-4-26b-a4b-it-Q4_K_M Qwen3.8-27B-Q4_K_M Inkling-2-Mini-Q4_K_M
+
+NOTE_Qwen3.6-35B-A3B-Q4_K_M := Default
+FITS_Qwen3.6-35B-A3B-Q4_K_M := 12 GB graphics card, 32 GB memory
+NOTE_Qwen4-35B-A3B-Q4_K_XL := Newer, larger
+FITS_Qwen4-35B-A3B-Q4_K_XL := 12 GB graphics card, 32 GB memory
 
 REPO_gemma-4-26b-a4b-it-Q4_K_M := unsloth/gemma-4-26B-A4B-it-GGUF
 FILE_gemma-4-26b-a4b-it-Q4_K_M := gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
 MMPROJ_gemma-4-26b-a4b-it-Q4_K_M := mmproj-F16.gguf
 SIZE_gemma-4-26b-a4b-it-Q4_K_M := 16.9 GB
+
+# Split in two shards under UD-Q4_K_XL/; fetch moves them up, where the server looks for them.
+REPO_Qwen4-35B-A3B-Q4_K_XL := unsloth/Qwen4-35B-A3B-GGUF
+FILE_Qwen4-35B-A3B-Q4_K_XL := UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf
+MMPROJ_Qwen4-35B-A3B-Q4_K_XL := mmproj-F16.gguf
+SIZE_Qwen4-35B-A3B-Q4_K_XL := 36.2 GB
 
 REPO_Qwen3.6-35B-A3B-Q4_K_M := unsloth/Qwen3.6-35B-A3B-GGUF
 FILE_Qwen3.6-35B-A3B-Q4_K_M := Qwen3.6-35B-A3B-UD-Q4_K_M.gguf
@@ -65,16 +95,21 @@ SIZE_Inkling-2-Mini-Q4_K_M := 16.6 GB
 # A catalog model already fetched with a plain `hf download` sits in the HF cache; use it from there.
 HF_HUB ?= $(or $(HF_HUB_CACHE),$(HF_HOME:%=%/hub),$(HOME)/.cache/huggingface/hub)
 cached_gguf = $(firstword $(wildcard $(HF_HUB)/models--$(subst /,--,$(REPO_$(1)))/snapshots/*/$(FILE_$(1))))
-CACHED_NAMES := $(foreach m,$(MODELS_ALL),$(if $(call cached_gguf,$(m)),$(m)))
+CACHED_NAMES := $(foreach m,$(MODELS_ALL) $(MODELS_OLD),$(if $(call cached_gguf,$(m)),$(m)))
 
 # ADR 0017: the embedding model, served by a second llama-server on EMBED_PORT.
 EMBED_MODEL   := Qwen3-Embedding-0.6B-Q8_0
 EMBED_REPO    := Qwen/Qwen3-Embedding-0.6B-GGUF
 EMBED_FILE    := Qwen3-Embedding-0.6B-Q8_0.gguf
 # The backend names the model in each request; the router loads it (ADR 0024).
-BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" \
+BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" $(CATALOG_ENV) \
               PA_EMBEDDING_URL=http://127.0.0.1:$(EMBED_PORT)
 endif
+
+# ADR 0092: the models the user can download in the client, as name|repository|size|files|note|fits; no files means all of them. A
+# model that sits in the HF cache is left out: it is served from there.
+CATALOG_ENV = PA_MODEL_DIR="$(MODEL_DIR)" \
+              PA_MODEL_CATALOG='$(foreach m,$(filter-out $(CACHED_NAMES),$(MODELS_ALL)),$(m)|$(REPO_$(m))|$(SIZE_$(m))|$(FILE_$(m)) $(MMPROJ_$(m))|$(NOTE_$(m))|$(FITS_$(m));)'
 
 LLAMA_CPP_TAG := v1.1.1
 LLAMA_CPP_DIR := vendor/llama.cpp/$(LLAMA_CPP_TAG)
@@ -108,7 +143,11 @@ CPU_MOE_Qwen3.6-35B-A3B-Q4_K_M ?= 28
 # 31 peaks at 10.9 GB, prefills 590 tok/s and decodes 48-53; 30 peaks at 11.5 GB for no gain; 29 runs out of memory on
 # the image; 41 peaks at 5.9 GB and decodes 41-44. Its MTP head (unsloth's MTP/ folder) is left out: at 37 it cost
 # 2.3 GB, accepted 34% of drafts, decoded no faster and read the image in 35 s instead of 13.
-CPU_MOE_Qwen4-35B-A3B-Q4_K_XL ?= 31
+# Re-measured 2026-12-05 at 131072 context, ubatch 2048, a 920x2000 image and a 21.7k-token prompt: every expert on the
+# CPU plus a 3072 MiB GPU expert cache peaks at 11.1 GB and decodes 52-53 (33 decodes 47-48); a 4096 MiB cache runs out
+# of memory on the image. MTP with 2 drafts at 40 decodes 51-52 and does not fit next to a cache.
+CPU_MOE_Qwen4-35B-A3B-Q4_K_XL ?= 99
+PRESET_Qwen4-35B-A3B-Q4_K_XL ?= moe-cache-mib=3072 moe-cache-cpu-share=0.5
 CPU_MOE_gemma-4-26b-a4b-it-Q4_K_M ?= 99
 # Inkling 2 Mini has 24 blocks and runs blocks 6-17 three times, so CPU_MOE above 24 changes nothing; each block's
 # experts take ~790 MB.
@@ -162,8 +201,8 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: generate-rust wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
-        desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli stack
+.PHONY: wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-metal check-kernels check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+        desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli stack tag-release stable-checkout
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -186,10 +225,13 @@ check-platform:
 deps: check-platform ## Install the model server and the HF CLI
 	@$(MAKE) --no-print-directory deps-$(ENGINE)
 
-deps-omlx:
+# Without its custom kernels oMLX runs Qwen3.5/3.6/4 and Gemma on slower generic paths; building them needs full Xcode.
+deps-omlx: check-metal
 	brew install hf
 	brew tap jundot/omlx https://github.com/jundot/omlx
-	brew install jundot/omlx/omlx
+	@echo "==> oMLX builds its Rust packages and Metal kernels from source: expect several minutes without output"
+	@if ! brew list omlx >/dev/null 2>&1; then brew install jundot/omlx/omlx --with-custom-kernel; \
+	 elif ! $(MAKE) -s check-kernels >/dev/null 2>&1; then brew reinstall jundot/omlx/omlx --with-custom-kernel; fi
 	$$(brew --prefix omlx)/libexec/bin/pip install 'xgrammar==0.2.3' 'apache-tvm-ffi==0.1.11'
 	@$(MAKE) --no-print-directory check-grammar
 
@@ -209,6 +251,21 @@ $(LLAMA_SERVER):
 	cmake -S $(LLAMA_CPP_DIR) -B $(LLAMA_CPP_DIR)/build -DCMAKE_BUILD_TYPE=Release \
 		$(if $(NVCC),-DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=$(CUDA_ARCH) -DCMAKE_CUDA_COMPILER=$(NVCC),-DGGML_CUDA=OFF)
 	cmake --build $(LLAMA_CPP_DIR)/build --target llama-server -j
+
+check-metal: ## Check full Xcode and its Metal toolchain are there to build oMLX's custom kernels
+	@xcrun metal --version >/dev/null 2>&1 || { \
+	  red=$$'\033[1;31m'; bold=$$'\033[1m'; off=$$'\033[0m'; \
+	  printf '\n%s✗ oMLX needs the Metal compiler to build its custom kernels, and it is missing.%s\n' "$$red" "$$off"; \
+	  if [ -d /Applications/Xcode.app ]; then printf '%sRun this, then try again:%s\n' "$$red" "$$off"; \
+	  else printf '%sInstall Xcode from the App Store (the Command Line Tools are not enough), then run:%s\n' "$$red" "$$off"; fi; \
+	  printf '\n  %ssudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -license accept && xcodebuild -downloadComponent MetalToolchain%s\n\n' "$$bold" "$$off"; \
+	  exit 1; \
+	} >&2
+
+check-kernels: ## Check oMLX was installed with its custom kernels
+	@brew info --json=v2 omlx | python3 -c 'import json, sys; i = json.load(sys.stdin)["formulae"][0]["installed"]; \
+	  sys.exit(0 if i and "--with-custom-kernel" in i[0]["used_options"] else 1)' || { \
+	  echo "oMLX is not installed with its custom kernels; 'make deps' reinstalls it with them."; exit 1; }
 
 check-grammar: ## Check oMLX still has the grammar extra (ADR 0005)
 	@$$(brew --prefix omlx)/libexec/bin/python -c \
@@ -305,10 +362,12 @@ fetch:
 	elif [ -d "$(MODEL_PATH)" ]; then \
 	  echo "==> resuming $(REPO_$(MODEL))"; \
 	  hf download "$(REPO_$(MODEL))" $(FILE_$(MODEL)) --local-dir "$(MODEL_PATH)"; \
+	  for f in $(FILE_$(MODEL)); do [ "$$f" = "$${f##*/}" ] || mv -f "$(MODEL_PATH)/$$f" "$(MODEL_PATH)/"; done; \
 	  touch "$(MODEL_PATH)/.download-complete"; \
 	else \
 	  echo "==> downloading $(REPO_$(MODEL))"; \
 	  hf download "$(REPO_$(MODEL))" $(FILE_$(MODEL)) --local-dir "$(MODEL_PATH)"; \
+	  for f in $(FILE_$(MODEL)); do [ "$$f" = "$${f##*/}" ] || mv -f "$(MODEL_PATH)/$$f" "$(MODEL_PATH)/"; done; \
 	  touch "$(MODEL_PATH)/.download-complete"; \
 	fi; \
 	if [ -n "$(MMPROJ_$(MODEL))" ] && [ ! -f "$(MODEL_PATH)/$(MMPROJ_$(MODEL))" ]; then \
@@ -561,17 +620,10 @@ release: ## Build the workspace with optimisations
 test: ## Run the workspace's tests
 	cargo test --workspace
 
-# The Rust types of contract/session.ws (crates/contract). Checked in, as client/src/generated is, so a build needs no
-# Node.
-WIRESPEC_RUST := 0.24.0
 wire-samples: ## Capture the http_api wire again into crates/adapters/tests/fixtures/wire/samples.json
 	capture=$$(mktemp) && trap 'rm -f "$$capture"' EXIT && \
 	PA_WIRE_CAPTURE="$$capture" cargo test -q -p pa-adapters --test http_api && \
 	python3 scripts/wire-samples.py "$$capture" crates/adapters/tests/fixtures/wire/samples.json
-
-generate-rust: ## Regenerate crates/contract from contract/session.ws
-	rm -rf crates/contract/src/generated
-	npx -y @flock/wirespec@$(WIRESPEC_RUST) compile -i contract -o crates/contract/src -l Rust --shared -e RustSerde -p generated
 
 lint: ## Run clippy with warnings as errors
 	cargo clippy --workspace --all-targets --all-features -- -D warnings
@@ -589,7 +641,7 @@ check: ## What CI runs for the workspace: rustfmt, clippy -D warnings, tests
 # crates/eval/results/, reports to target/eval/; commit the appended rows. prefix-reuse runs on a stub model and needs
 # no server. The commit is worked out here so the harness itself starts no process (crates/app/tests/egress.rs); it is
 # "-dirty" when the Rust sources have changes besides the results files.
-EVAL_SUITES := session-state extraction sparring recall backstory-cost replay lookup injection mail-verdict router-lookup router-injection
+EVAL_SUITES := session-state extraction sparring recall backstory-cost replay lookup injection mail-verdict mail-run-summary router-lookup router-injection
 EVAL_COMMIT = $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)$(shell test -n "$$(git status --porcelain -- crates contract Cargo.toml Cargo.lock ':!crates/eval/results' 2>/dev/null)" && echo -dirty)
 EVAL_RUN    = PA_EVAL_COMMIT=$(EVAL_COMMIT) cargo run --bin pa-eval --
 .PHONY: $(addprefix eval-,$(EVAL_SUITES))
@@ -620,7 +672,8 @@ gmail-consent: ## Run the one-time Gmail consent flow (ADR 0022); prints the ref
 
 # The desktop app (ADR 0029, ADR 0053): a macOS or Linux app that runs the model server, your own assistant
 # (`make assistant`) and the built client from this checkout, and shows the client. Its Update menu item runs
-# desktop-update. On Linux it is the release binary, which desktop-install adds to the application launcher.
+# desktop-update. desktop-install puts it in /Applications, or on Linux adds the release
+# binary to the application launcher.
 DESKTOP := desktop/src-tauri
 DESKTOP_BIN := $(CURDIR)/$(DESKTOP)/target/release/pa-desktop
 DESKTOP_ENTRY := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/applications/personal-assistant.desktop
@@ -628,24 +681,46 @@ DESKTOP_ENTRY := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/applications/person
 desktop: desktop-client tauri-cli ## Build the desktop app (macOS: target/release/bundle/macos, Linux: target/release/pa-desktop)
 	cd $(DESKTOP) && cargo tauri build $(if $(filter Darwin,$(UNAME_S)),--bundles app,--no-bundle)
 
-desktop-install: desktop ## Linux: build the desktop app and add it to the application launcher
-	@[ "$(UNAME_S)" = Linux ] || { echo "desktop-install is for Linux; on macOS copy the .app to /Applications"; exit 1; }
+ifeq ($(UNAME_S),Darwin)
+APPLICATIONS ?= /Applications
+DESKTOP_APP := Personal Assistant.app
+
+# Moves the bundle instead of copying it: a second copy in target/ shows up in Spotlight and gets opened by mistake.
+desktop-install: desktop ## Build the desktop app and put it in /Applications (macOS) or the application launcher (Linux)
+	rm -rf "$(APPLICATIONS)/$(DESKTOP_APP)"
+	mv "$(DESKTOP)/target/release/bundle/macos/$(DESKTOP_APP)" "$(APPLICATIONS)/"
+	@echo "==> installed $(APPLICATIONS)/$(DESKTOP_APP); it runs the stack from $(CURDIR)"
+else
+desktop-install: desktop
 	mkdir -p "$(dir $(DESKTOP_ENTRY))"
 	printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Personal Assistant' \
 	  'Exec="$(DESKTOP_BIN)"' 'Icon=$(CURDIR)/$(DESKTOP)/icons/icon.png' 'Categories=Office;' \
 	  'StartupWMClass=pa-desktop' > "$(DESKTOP_ENTRY)"
 	@echo "==> added Personal Assistant to the launcher ($(DESKTOP_ENTRY))"
+endif
 
 desktop-dev: tauri-cli ## Run the desktop app from its sources
 	cd $(DESKTOP) && cargo tauri dev
 
 desktop-client: client/node_modules client/dist/index.html ## Build the client the desktop app serves, when its sources changed
 
-client/dist/index.html: $(shell find client/src client/public -type f) client/index.html client/vite.config.ts client/package-lock.json
+client/dist/index.html: $(shell find client/src client/public -type f) contract/session.ws client/index.html client/vite.config.ts client/package-lock.json
 	cd client && npm run build
 
-desktop-update: ## Pull the latest sources and build what the desktop app runs (make assistant builds the backend too)
-	git pull --ff-only
+# ADR 0091: a release is a vX.Y.Z tag. Any other tag is yours to test with: Update never offers it.
+STABLE_DIR ?= $(HOME)/personal-assistant-stable
+
+tag-release: ## Release origin/main as RELEASE=v1.2.3: tag it and push the tag
+	@scripts/tag-release.sh "$(RELEASE)"
+
+stable-checkout: ## Clone the newest release into STABLE_DIR, to run your assistant apart from the checkout you develop in
+	@scripts/stable-checkout.sh "$(STABLE_DIR)"
+
+# The channel chosen in Settings, which the stack runner keeps in .update-channel (ADR 0091).
+UPDATE_CHANNEL ?= $(shell cat .update-channel 2>/dev/null)
+
+desktop-update: ## Move this checkout to the newest release (or RELEASE=v1.2.3, or UPDATE_CHANNEL=latest for main) and build what the desktop app runs
+	scripts/checkout-release.sh "$(or $(RELEASE),$(filter latest,$(UPDATE_CHANNEL)))"
 	cargo build --release --bin personal-assistant --bin connector-gmail --bin pa-stack
 	@$(MAKE) --no-print-directory desktop-client
 
@@ -657,7 +732,10 @@ stack: ## Run the stack as the desktop app does, without a window; the client's 
 tauri-cli:
 	@cargo tauri --version >/dev/null 2>&1 || cargo install tauri-cli --version '^2' --locked
 
-client/node_modules: client/package-lock.json
+# npm writes node_modules/.package-lock.json only once an install completes, so an interrupted npm ci runs again.
+client/node_modules: client/node_modules/.package-lock.json
+
+client/node_modules/.package-lock.json: client/package-lock.json
 	cd client && npm ci
 	@touch $@
 

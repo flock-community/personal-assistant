@@ -4,7 +4,7 @@ test.use({ viewport: { width: 1280, height: 800 } });
 
 /** The Model section of the Settings page, opened from the header. */
 async function modelSection(page: Page) {
-  await page.getByRole("banner").getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" }).click();
   return page.getByRole("article", { name: "Settings" }).getByRole("region", { name: "Model" });
 }
 
@@ -19,7 +19,7 @@ test("switches the model on the Settings page and shows the new one", async ({ p
   await page.goto("/");
   const panel = await modelSection(page);
   const control = panel.getByRole("button", { name: /^Model:/ });
-  await expect(control).toHaveText(`Model: ${QWEN}`);
+  await expect(control).toContainText(QWEN);
 
   await control.click();
   const list = panel.getByRole("group", { name: "Model" });
@@ -27,9 +27,10 @@ test("switches the model on the Settings page and shows the new one", async ({ p
   await list.getByRole("button", { name: GEMMA }).click();
 
   await expect(list).toBeHidden();
-  await expect(control).toHaveText(`Model: ${GEMMA}`);
+  await expect(control).toContainText(GEMMA);
+  // The address keeps Settings open across the reload.
   await page.reload();
-  await expect((await modelSection(page)).getByRole("button", { name: /^Model:/ })).toHaveText(`Model: ${GEMMA}`);
+  await expect(page.getByRole("article", { name: "Settings" }).getByRole("region", { name: "Model" }).getByRole("button", { name: /^Model:/ })).toContainText(GEMMA);
 });
 
 test("choosing the current model closes the list and switches nothing", async ({ page }) => {
@@ -54,11 +55,11 @@ test("a switch the model server refuses keeps the list open and says why", async
 
   await expect(list.getByRole("alert")).toContainText("serves only the model it started with");
   await expect(list.getByRole("button", { name: GEMMA })).toBeFocused();
-  await expect(panel.getByRole("button", { name: /^Model:/ })).toHaveText(`Model: ${QWEN}`);
+  await expect(panel.getByRole("button", { name: /^Model:/ })).toContainText(QWEN);
 });
 
 test("a model name longer than the Settings page is wide stays inside it", async ({ page }) => {
-  const long = "mlx-community/Very-Long-Model-Name-Instruct-2607-128k-context-8bit-DWQ";
+  const long = "mlx-community/Very-Long-Model-Name-Instruct-2607-128k-context-8bit-DWQ-with-an-extra-long-quantisation-suffix";
   await page.route("**/models", (route) =>
     route.fulfill({ contentType: "application/json", body: JSON.stringify({ current: long, available: [long, QWEN] }) }),
   );
@@ -78,9 +79,43 @@ test("a model name longer than the Settings page is wide stays inside it", async
   }
 });
 
+test("downloads a model from the Settings page, shows the progress, and says how to use it", async ({ page }) => {
+  await page.goto("/");
+  const panel = await modelSection(page);
+  const downloads = panel.getByRole("group", { name: "Downloads" });
+  await downloads.getByRole("button", { name: "Download Qwen3.6-35B-A3B-4bit" }).click();
+
+  await expect(downloads.getByRole("status")).toContainText(/Downloading: \d+%/);
+  await expect(downloads.getByRole("status")).toHaveCount(0, { timeout: 10_000 });
+  await expect(downloads.getByText("On disk. Restart the model server to use it.")).toHaveCount(2);
+  await expect(downloads.getByRole("button", { name: /^Download/ })).toHaveCount(0);
+});
+
+test("logs in to Hugging Face with a code, and says so once the user entered it", async ({ page }) => {
+  await page.goto("/");
+  const downloads = (await modelSection(page)).getByRole("group", { name: "Downloads" });
+  await downloads.getByRole("button", { name: "Log in to Hugging Face" }).click();
+
+  await expect(downloads.getByRole("status")).toContainText("ABCD-1234");
+  await expect(downloads.getByRole("link", { name: "Enter it at Hugging Face" })).toHaveAttribute("href", "https://hf.co/oauth/device");
+  await expect(downloads).toContainText("Logged in to Hugging Face.", { timeout: 10_000 });
+});
+
 test("the Sessions panel no longer holds the model switcher", async ({ page }) => {
   await page.goto("/");
   const panel = page.getByRole("navigation", { name: "Sessions" });
   await expect(panel.getByRole("button", { name: "Search" })).toBeVisible();
   await expect(panel.getByRole("button", { name: /^Model:/ })).toHaveCount(0);
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("the model button shares the name field's right edge", async ({ page }) => {
+    await page.goto("/#/settings");
+    const settings = page.getByRole("article", { name: "Settings" });
+    const control = (await settings.getByRole("button", { name: /^Model:/ }).boundingBox())!;
+    const name = (await settings.getByLabel("Assistant name").boundingBox())!;
+    expect(Math.abs(control.x + control.width - (name.x + name.width))).toBeLessThan(1);
+  });
 });

@@ -31,13 +31,13 @@ describe("sessionList", () => {
 
   it("puts a current Session the backend does not list yet first, as a new session", () => {
     expect(sessionList([bike], "s-9", awake)).toEqual([
-      { sessionId: "s-9", label: "New session", current: true, settled: false },
+      { sessionId: "s-9", label: "New session", current: true, settled: false, fresh: true },
       { sessionId: "s-2", label: "Choosing a bike", current: false, openedAt: bike.openedAt, settled: false },
     ]);
   });
 
   it("shows a new session while none is current", () => {
-    expect(sessionList([], undefined, awake)).toEqual([{ sessionId: undefined, label: "New session", current: true, settled: false }]);
+    expect(sessionList([], undefined, awake)).toEqual([{ sessionId: undefined, label: "New session", current: true, settled: false, fresh: true }]);
   });
 
   const settledIds = (settling: Settling, current?: string) =>

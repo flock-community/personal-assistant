@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ApprovalChoice, HarnessValues, MailActOutcome, MailLabel, MailLabelListing, MailListing, MailMessage, MailRunRow, MailSummary } from "../capture/port";
+import type { ApprovalChoice, HarnessValues, MailActOutcome, MailLabel, MailLabelListing, MailListing, MailMessage, MailSummary } from "../capture/port";
 import { BusyButton, MailAssistPane, type MailAssistActions } from "./MailAssist";
-import { MailActsPanel, useMailActs, type MailAct } from "./MailActs";
+import { MailActsPanel, useMailActs, type MailAct, type MailActsView } from "./MailActs";
 import { RelatedPagesPanel, type RelatedPagesActions } from "./RelatedPages";
-import { MailRun, type MailRunActions } from "./MailRun";
-import { nextOpenRow } from "./runView";
+import { MailRun, type MailRunActions, type RunMailProps } from "./MailRun";
+import { LoadingRows } from "./LoadingRows";
+import { SegmentedTabs } from "./SegmentedTabs";
+import { useMediaQuery } from "./motion";
 import { DRAFT_REPLIES, INBOX_RUN, fullDate, folders, initials, listDate, paragraphs, parseSender, stepSelection, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 export interface MailViewProps {
@@ -26,6 +28,8 @@ export interface MailViewProps {
   openQuery?: string;
   /** The Notebook pages of the open mail (ADR 0072). */
   related?: RelatedPagesActions;
+  /** Opens the Features page on one Feature: Gmail, while Mail is off. */
+  onOpenFeature?: (id: string) => void;
 }
 
 const INBOX = "in:inbox";
@@ -54,7 +58,7 @@ function typing(target: EventTarget | null): boolean {
  * The Mail tab (ADR 0034): the user's own mailbox, read for the user. Folders, the list of a search and one mail in
  * a reading pane. The mailbox is read-only; the reading pane asks the local model about the open mail (ADR 0038).
  */
-export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run, openId, onOpenId, openQuery, related }: MailViewProps) {
+export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run, openId, onOpenId, openQuery, related, onOpenFeature }: MailViewProps) {
   const [labels, setLabels] = useState<MailLabel[]>(() => shownLabels.get(onLabels) ?? []);
   const [configured, setConfigured] = useState<boolean | undefined>(undefined);
   const [query, setQuery] = useState(openQuery ?? INBOX);
@@ -65,20 +69,12 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
   const [more, setMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  /** Counts Retry presses: each one reads the list again. */
+  const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState(-1);
   const [open, setOpen] = useState<MailMessage | undefined>(undefined);
   const [openFailed, setOpenFailed] = useState(false);
   const [reading, setReading] = useState(false);
-  /** Changes when a mail was archived or undone in the reading pane, so the Run view reads its report again. */
-  const [runVersion, setRunVersion] = useState(0);
-  /** The rows of the Run view as last reported, for Next and Keep in the reading pane. */
-  const [runRows, setRunRows] = useState<MailRunRow[]>([]);
-  const [keepFailed, setKeepFailed] = useState(false);
-  /** The last act in the reading pane on a mail of the Run view, for its Undo toast; cleared when the view is left. */
-  const [paneActed, setPaneActed] = useState<{ id: string; act: MailAct; n: number } | undefined>(undefined);
-  useEffect(() => {
-    if (query !== INBOX_RUN.query) setPaneActed(undefined);
-  }, [query]);
   /** Said in the status line under the list, e.g. after a discard that closed the pane. */
   const [notice, setNotice] = useState("");
   /** The index of the row to focus once the list is on screen again; past the end, the last row or the empty state. */
@@ -99,7 +95,39 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
   const archived = useRef(new Map<string, { mail: MailSummary; at: number }>());
   const now = useMemo(() => new Date(), [messages]);
   const folderList = useMemo(() => folders(labels), [labels]);
+  /** The example in the search placeholder only fits a wide pane. */
+  const wide = useMediaQuery("(min-width: 768px)");
+  /** Which ends of the sideways-scrolling folder chips have more chips past them: those ends fade out. */
+  const chipsRef = useRef<HTMLDivElement>(null);
+  const [chipsMore, setChipsMore] = useState({ start: false, end: false });
+  const measureChips = useCallback(() => {
+    const row = chipsRef.current;
+    if (!row) return;
+    const start = row.scrollLeft > 1;
+    const end = row.scrollLeft + row.clientWidth < row.scrollWidth - 1;
+    setChipsMore((now) => (now.start === start && now.end === end ? now : { start, end }));
+  }, []);
+  useEffect(() => {
+    measureChips();
+    window.addEventListener("resize", measureChips);
+    return () => window.removeEventListener("resize", measureChips);
+  }, [measureChips, folderList]);
+  // The selected folder's chip is scrolled into the row on open, whenever the folder changes and when the row shows
+  // again after reading a mail on a phone. A chip under an end's fade (2.5rem) counts as out of view.
+  useEffect(() => {
+    const row = chipsRef.current;
+    const chip = row?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!row || !chip || row.clientWidth === 0) return;
+    const rowBox = row.getBoundingClientRect();
+    const chipBox = chip.getBoundingClientRect();
+    const fade = 40;
+    if (chipBox.left < rowBox.left + fade || chipBox.right > rowBox.left + row.clientWidth - fade)
+      row.scrollLeft += chipBox.left - rowBox.left - (row.clientWidth - chipBox.width) / 2;
+    measureChips();
+  }, [query, folderList, measureChips, reading]);
   const queryRef = useRef(query);
+  const runRef = useRef(run);
+  runRef.current = run;
   shownRef.current = messages;
   selectedRef.current = selected;
   queryRef.current = query;
@@ -224,7 +252,7 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
         setLoading(false);
       },
     );
-  }, [query, onList, listOf]);
+  }, [query, onList, listOf, attempt]);
 
   useEffect(() => {
     if (focusRow === undefined) return;
@@ -264,6 +292,8 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
       const request = ++reads.current;
       readId.current = id;
       setOpenFailed(false);
+      // The pane of another mail goes at once: text typed in its Draft box would go to that mail and be lost.
+      setOpen((current) => (current?.id === id ? current : undefined));
       onGet(id).then(
         (found) => {
           if (request !== reads.current) return;
@@ -282,10 +312,26 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
 
   // A mail opened from its address (#/mail/<id>) need not be in the list on screen.
   useEffect(() => {
-    if (openId === undefined || openId === readId.current) return;
-    fromAddress.current = true;
-    setReading(true);
-    read(openId);
+    if (openId === undefined || openId === readId.current || queryRef.current === INBOX_RUN.query) return; // a Run card opens its own
+    let stale = false;
+    setReading(true); // at once, so an Escape while the report is read closes the open (and drops the answer, see close())
+    const inInbox = () => {
+      if (stale) return;
+      fromAddress.current = true;
+      read(openId);
+    };
+    // A mail of the latest run opens as a card in the Run folder; any other mail opens in the pane.
+    runRef.current.onReport().then(
+      (report) => {
+        if (stale) return;
+        if (report?.rows.some((row) => row.mailId === openId && row.found)) setQuery(INBOX_RUN.query);
+        else inInbox();
+      },
+      inInbox,
+    );
+    return () => {
+      stale = true;
+    };
   }, [openId, read]);
 
   useEffect(() => {
@@ -317,41 +363,40 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
     [messages, open, read, onOpenId],
   );
 
+  // The handler is renewed on every render and listened to once: a key pressed while React swaps listeners is not lost.
+  const onKey = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  onKey.current = (event: KeyboardEvent) => {
+    // Taken already, as the letter of a G sequence (App).
+    if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (typing(event.target)) {
+      if (event.key === "Escape") (event.target as HTMLElement).blur();
+      return;
+    }
+    if (event.key !== "/" && queryRef.current === INBOX_RUN.query) return; // the Run view has its own keys
+    if (event.key === "/") {
+      event.preventDefault();
+      searchRef.current?.focus();
+    } else if (event.key === "j" || event.key === "ArrowDown") {
+      event.preventDefault();
+      select(stepSelection(selected, messages.length, 1), false);
+    } else if (event.key === "k" || event.key === "ArrowUp") {
+      event.preventDefault();
+      select(stepSelection(selected, messages.length, -1), false);
+    } else if (event.key === "Enter" && selected >= 0) {
+      select(selected, true);
+    } else if (event.key === "Escape" && reading) {
+      event.preventDefault();
+      close();
+    }
+  };
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (typing(event.target)) {
-        if (event.key === "Escape") (event.target as HTMLElement).blur();
-        return;
-      }
-      if (event.key === "/") {
-        event.preventDefault();
-        searchRef.current?.focus();
-      } else if (event.key === "j" || event.key === "ArrowDown") {
-        event.preventDefault();
-        select(stepSelection(selected, messages.length, 1), false);
-      } else if (event.key === "k" || event.key === "ArrowUp") {
-        event.preventDefault();
-        select(stepSelection(selected, messages.length, -1), false);
-      } else if (event.key === "Enter" && selected >= 0) {
-        select(selected, true);
-      } else if (event.key === "Escape" && reading) {
-        event.preventDefault();
-        close();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [select, selected, messages.length, reading]);
+    const forward = (event: KeyboardEvent) => onKey.current(event);
+    window.addEventListener("keydown", forward);
+    return () => window.removeEventListener("keydown", forward);
+  }, []);
 
   /** The mail leaves the shown and the cached inbox on archive, and comes back to both. Other lists keep it: it is in All Mail. */
   function acted(act: MailAct, message: MailMessage) {
-    setRunVersion((version) => version + 1);
-    if (query === INBOX_RUN.query) setPaneActed((last) => ({ id: message.id, act, n: (last?.n ?? 0) + 1 }));
-    if (act === "archive" && query === INBOX_RUN.query) {
-      const following = nextOpenRow(runRows, message.id);
-      if (following) openRun(following);
-    }
     const lists = listsOf(onList);
     const cached = lists.get(INBOX);
     const shownInbox = query === INBOX ? messages : undefined;
@@ -374,25 +419,6 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
         setSelected(restored.findIndex((hit) => hit.id === message.id));
       }
     }
-  }
-
-  function openRun(id: string) {
-    setReading(true);
-    read(id);
-    onOpenId?.(id);
-  }
-
-  /** Keep on the open run row marks it kept and opens the next open mail. */
-  function keepRunRow(id: string) {
-    const following = nextOpenRow(runRows, id);
-    setKeepFailed(false);
-    run.onClose(id, "KEPT").then(
-      () => {
-        setRunVersion((version) => version + 1);
-        if (following) openRun(following);
-      },
-      () => setKeepFailed(true),
-    );
   }
 
   /** The index of the mail after this one in the shown list, by its old place when it left the list; -1 for none. */
@@ -435,89 +461,128 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
 
   if (configured === false) {
     return (
-      <article aria-label="Mail" className="page hud-frame">
-        <p aria-hidden="true" className="hud-label page-kicker">
-          Mail <span className="text-accent">//</span> off
-        </p>
-        <h2 className="page-heading">Gmail is not connected</h2>
-        <p className="m-0 text-muted">
-          The Mail tab reads your mailbox through the Gmail Connector. Turn it on with <code>connectors.gmail.enabled</code>{" "}
-          in <code>config.toml</code> and run <code>make gmail-consent</code> to grant access, then restart the backend.
-        </p>
+      <article aria-labelledby="view-title-mail" className="page">
+        <div className="view-head">
+          <h2 id="view-title-mail" className="page-heading page-heading-repeat">
+            Mail
+          </h2>
+        </div>
+        <p className="m-0 mb-4">Mail is off. Turn on the Gmail Connector in Features.</p>
+        {onOpenFeature && (
+          <button type="button" onClick={() => onOpenFeature("gmail")} className="hud-button hud-button-primary">
+            Open Gmail in Features
+          </button>
+        )}
       </article>
     );
   }
 
-  const folderButtons = (vertical: boolean) =>
-    folderList.map((folder) => (
-      <button
-        key={folder.query}
-        type="button"
-        aria-pressed={query === folder.query}
-        onClick={() => choose(folder.query)}
-        className={vertical ? "mail-folder" : "mail-chip"}
-      >
-        {folder.name}
-      </button>
-    ));
+  // Both the chips and the rail are rendered (one hidden by width), so each has its own tab ids.
+  const folderTabs = (vertical: boolean, rows = false) => (
+    <SegmentedTabs
+      label="Folders"
+      vertical={vertical}
+      rows={rows}
+      manual
+      panelId="mail-folder-panel"
+      idPrefix={rows ? "mail-folder" : "mail-chip"}
+      tabs={folderList.map((folder) => ({ id: folder.query, label: folder.name }))}
+      selected={folderList.some((folder) => folder.query === query) ? query : undefined}
+      onSelect={choose}
+    />
+  );
+  const folderName = folderList.find((folder) => folder.query === query)?.name;
 
-  const runRow = query === INBOX_RUN.query ? runRows.find((row) => row.mailId === open?.id) : undefined;
+  const inRun = query === INBOX_RUN.query;
   return (
-    <section aria-label="Mail" className="mail @container flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-none flex-col gap-2 border-b border-line-soft px-4 py-3">
-        <form role="search" onSubmit={search} className="flex items-center gap-2">
-          <span aria-hidden="true" className="hud-label flex-none">
-            Mail <span className="text-accent">//</span>
-          </span>
-          <input
-            ref={searchRef}
-            type="search"
-            aria-label="Search mail"
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder="Search, e.g. from:anna"
-            className="hud-input min-w-0 flex-1 text-sm"
-            enterKeyHint="search"
-          />
-          <button type="submit" className="hud-button flex-none">
-            Search
-          </button>
-        </form>
-        <div className="mail-chips flex gap-2 overflow-x-auto @5xl:hidden" role="group" aria-label="Folders">
-          {folderButtons(false)}
+    <section aria-labelledby="view-title-mail" className="mail page-wide @container flex min-h-0 flex-1 flex-col">
+      {/* The top offset of a .page's 1.25rem padding (the 1rem margin is .page-wide's own), so the rule lands where it does on the other views. */}
+      {/* A mail open on a phone takes the screen: its Back returns to the search and the folders. */}
+      <div className={`${reading ? "hidden @3xl:flex" : "flex"} flex-none flex-col gap-2 border-b border-line px-[var(--gutter)] pt-5 pb-3 @3xl:mx-[var(--gutter)] @3xl:px-0`}>
+        {/*
+          The title row: the page title with the search beside it; the pane's own rule below stands for the view-head's.
+          As tall as a view-head's row without its padding and rule.
+        */}
+        <div className="view-head m-0 min-h-[calc(2.75rem-1px)] border-0 p-0">
+          <h2 id="view-title-mail" className="page-heading page-heading-repeat">
+            Mail
+          </h2>
+          <form role="search" onSubmit={search} className="flex min-w-[min(100%,14rem)] flex-1 items-center gap-2">
+            <input
+              ref={searchRef}
+              type="search"
+              aria-label="Search mail"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              placeholder={wide ? "Search, e.g. from:anna" : "Search mail"}
+              className="hud-input min-w-0 flex-1 text-sm"
+              enterKeyHint="search"
+            />
+            <button type="submit" className="hud-button flex-none">
+              Search
+            </button>
+          </form>
         </div>
-        <p aria-hidden="true" className="m-0 hidden font-mono text-[0.625rem] tracking-[0.14em] text-muted uppercase @3xl:block">
-          / search · j k move · ⏎ open · esc back
-        </p>
+        <div
+          ref={chipsRef}
+          onScroll={measureChips}
+          data-more-start={chipsMore.start || undefined}
+          data-more-end={chipsMore.end || undefined}
+          className="mail-chips overflow-x-auto @5xl:hidden"
+        >
+          {folderTabs(false)}
+        </div>
       </div>
-      <div className="flex min-h-0 flex-1">
-        <nav aria-label="Folders" className="hidden w-44 flex-none flex-col gap-0.5 overflow-y-auto border-r border-line-soft p-2 @5xl:flex">
-          {folderButtons(true)}
+      {/* On a wide pane the three columns keep the gutter of the search row above them, so both share their edges. */}
+      <div className="flex min-h-0 flex-1 @3xl:mx-[var(--gutter)]">
+        <nav aria-label="Folders" className="hidden w-44 flex-none flex-col gap-0.5 overflow-y-auto border-r border-line py-2 pr-2 @5xl:flex">
+          {folderTabs(true, true)}
         </nav>
         <div
-          className={`min-h-0 w-full flex-none flex-col border-line-soft @3xl:flex @3xl:w-[22rem] @3xl:border-r ${reading ? "hidden" : "flex"}`}
+          id="mail-folder-panel"
+          role="tabpanel"
+          // A label of its own: the folder tabs are a list on a wide pane and chips on a phone, with different ids.
+          aria-label={folderName ? `${folderName} messages` : "Search results"}
+          className={`min-h-0 w-full flex-none flex-col border-line @3xl:flex ${inRun ? "@3xl:flex-1" : "@3xl:w-[22rem] @3xl:border-r"} ${reading && !inRun ? "hidden" : "flex"}`}
         >
-          {query === INBOX_RUN.query ? (
+          {inRun ? (
             <MailRun
               actions={run}
               onAct={onAct}
-              version={runVersion}
-              openId={open?.id}
-              onOpen={openRun}
-              onRows={setRunRows}
-              actedInPane={paneActed}
+              renderMail={(props) => (
+                <RunMail
+                  id={props.id}
+                  key={`${props.id}:${props.version}`}
+                  onGet={onGet}
+                  assist={assistHere}
+                  settings={settings}
+                  related={related}
+                />
+              )}
+              onOpenDrafts={() => choose(DRAFT_REPLIES.query)}
+              openId={openId}
+              onOpenId={onOpenId}
             />
           ) : (
             <>
-          {loading && <p role="status" className="m-0 p-4 text-sm text-muted">Loading…</p>}
+          {loading && <LoadingRows label="Loading mail." row={<MailRowSkeleton />} />}
           {failed && (
-            <p role="alert" className="m-0 p-4 text-sm text-danger">
-              Gmail did not answer. Check the Connector and try again.
-            </p>
+            <div className="flex flex-col items-start gap-3 p-4">
+              <p role="alert" className="m-0 text-sm text-danger">
+                Gmail did not answer. Check the Connector and try again.
+              </p>
+              <button type="button" onClick={() => setAttempt((count) => count + 1)} className="hud-button">
+                Retry
+              </button>
+            </div>
           )}
           {!loading && !failed && messages.length === 0 && (
             <p ref={emptyRef} tabIndex={-1} className="m-0 p-4 text-sm text-muted">
-              {query === DRAFT_REPLIES.query ? "No draft replies. A reply you save under a mail is listed here." : "Nothing found."}
+              {query === DRAFT_REPLIES.query
+                ? "No draft replies. A reply you save under a mail is listed here."
+                : folderName
+                  ? `Nothing in ${folderName}.`
+                  : "No mail matches this search. Try fewer words, or pick a folder."}
             </p>
           )}
           {/* Out of the flow while empty, but kept in the tree, so the first announcement is read out. */}
@@ -541,7 +606,7 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline gap-2">
                         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{sender.name || "(unknown sender)"}</span>
-                        <span className="flex-none font-mono text-[0.6875rem] text-muted">{listDate(message.date, now)}</span>
+                        <span className="flex-none font-mono text-xs text-muted">{listDate(message.date, now)}</span>
                       </span>
                       <span className="block truncate text-sm text-ink">{message.subject || "(no subject)"}</span>
                       <span className="block truncate text-xs text-muted">{message.snippet}</span>
@@ -558,7 +623,7 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
               </li>
             )}
             {capped && (
-              <li className="m-0 p-3 text-center font-mono text-[0.6875rem] tracking-[0.1em] text-muted uppercase">
+              <li className="m-0 p-3 text-center font-mono text-xs tracking-[0.1em] text-muted uppercase">
                 Showing the 200 most recent mails. Narrow the search to reach older ones.
               </li>
             )}
@@ -566,35 +631,18 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
             </>
           )}
         </div>
+        {!inRun && (
         <article
           ref={paneRef}
           aria-label="Message"
-          className={`min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @3xl:flex ${reading ? "flex" : "hidden"}`}
+          className={`mail-reading min-h-0 min-w-0 flex-1 flex-col overflow-y-auto @3xl:flex ${reading ? "flex" : "hidden"}`}
         >
-          {runRow && runRow.closed === undefined && (
-            <div role="group" aria-label="Run row" className="flex flex-wrap gap-2 border-b border-line-soft p-3">
-              {runRow.state === "PROPOSED" && !runRow.spam && (
-                <button type="button" className="hud-button" onClick={() => keepRunRow(runRow.mailId)}>
-                  Keep
-                </button>
-              )}
-              {nextOpenRow(runRows, runRow.mailId) && (
-                <button type="button" className="hud-button" onClick={() => openRun(nextOpenRow(runRows, runRow.mailId)!)}>
-                  Next
-                </button>
-              )}
-              {keepFailed && (
-                <p role="alert" className="m-0 text-sm text-danger">
-                  The row was not marked. Try again.
-                </p>
-              )}
-            </div>
-          )}
           <ReadingPane
             message={open}
             failed={openFailed}
             loading={openId !== undefined}
             onBack={close}
+            backLabel={`Back to ${folderName ?? "search results"}`}
             onDiscardUnread={
               openFailed && query === DRAFT_REPLIES.query && readId.current !== undefined
                 ? discardUnread(readId.current)
@@ -609,13 +657,16 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
             onOpenIndex={(index) => select(index, true)}
           />
         </article>
+        )}
       </div>
     </section>
   );
 }
 
 interface OpenMailProps {
-  onBack: () => void;
+  onBack?: () => void;
+  /** What Back returns to: the folder or the search results. */
+  backLabel: string;
   assist: MailAssistActions;
   settings: Promise<HarnessValues>;
   onAct: MailViewProps["onAct"];
@@ -636,7 +687,7 @@ function ReadingPane({
     return (
       <div className="flex flex-col gap-4 p-4">
         <button type="button" onClick={rest.onBack} className="hud-button back-button self-start @3xl:hidden">
-          Back
+          {rest.backLabel}
         </button>
         <p role="alert" tabIndex={-1} className="m-0 text-sm text-danger">
           That mail could not be read.
@@ -647,14 +698,75 @@ function ReadingPane({
   }
   if (!message) {
     return loading ? (
-      <p role="status" className="m-0 p-6 text-sm text-muted">
-        Loading…
-      </p>
+      <LoadingRows
+        label="Loading…"
+        count={1}
+        className="p-4 @3xl:p-6"
+        row={
+          <div className="flex flex-col gap-3">
+            <span className="skeleton h-6 w-3/4" />
+            <span className="skeleton h-4 w-1/3" />
+            <span className="skeleton mt-3 h-24 w-full" />
+          </div>
+        }
+      />
     ) : (
-      <p className="m-0 p-6 text-sm text-muted">Select a mail to read it.</p>
+      <div className="flex flex-1 flex-col items-center justify-center gap-1 p-6 text-center">
+        <p className="m-0 text-sm text-muted">Select a mail to read it.</p>
+        <p aria-hidden="true" className="m-0 text-xs text-muted">
+          J/K to move · Enter to open · / to search · Esc to go back
+        </p>
+      </div>
     );
   }
   return <OpenMail key={message.id} message={message} {...rest} />;
+}
+
+/** The mail of a Run card: read when the card opens it, with the related pages and the assist of the reading pane. */
+function RunMail({
+  id,
+  onGet,
+  assist,
+  settings,
+  related,
+}: Pick<RunMailProps, "id"> & Pick<MailViewProps, "onGet" | "related"> & { assist: MailAssistActions; settings: Promise<HarnessValues> }) {
+  const [found, setFound] = useState<{ message?: MailMessage } | undefined>(undefined);
+  useEffect(() => {
+    let live = true;
+    onGet(id).then(
+      (message) => live && setFound({ message }),
+      () => live && setFound({}),
+    );
+    return () => {
+      live = false;
+    };
+  }, [id, onGet]);
+  if (!found) return <p className="m-0 text-sm text-muted">Loading…</p>;
+  if (!found.message)
+    return (
+      <p role="alert" className="m-0 text-sm text-danger">
+        That mail could not be read.
+      </p>
+    );
+  return (
+    <article aria-label="Message" className="mail-reading flex min-w-0 flex-col gap-4">
+      <MailContent message={found.message} assist={assist} settings={settings} related={related} />
+    </article>
+  );
+}
+
+/** The shape of one mail row while the list loads. */
+function MailRowSkeleton() {
+  return (
+    <div className="flex gap-3 border-b border-line px-[var(--gutter)] py-2.5">
+      <span className="skeleton h-8 w-8 flex-none" />
+      <span className="flex min-w-0 flex-1 flex-col gap-1.5 pt-0.5">
+        <span className="skeleton h-3.5 w-2/5" />
+        <span className="skeleton h-3.5 w-4/5" />
+        <span className="skeleton h-3 w-3/5" />
+      </span>
+    </div>
+  );
 }
 
 /** Discards the draft reply of a mail Gmail did not return, which has no reading pane to discard it from. */
@@ -684,17 +796,43 @@ function DiscardUnread({ onDiscard }: { onDiscard: () => Promise<void> }) {
 }
 
 /** One open mail, keyed by it: the acts and what the model wrote about it start again for each mail. */
-function OpenMail({ message, onBack, assist, settings, onAct, related, onActed, nextIndex, onOpenIndex }: { message: MailMessage } & OpenMailProps) {
-  const acts = useMailActs(message.id, message.inInbox, message.archived, onAct, (act) => onActed(act, message));
+function OpenMail({ message, onBack, backLabel, assist, settings, onAct, related, onActed, nextIndex, onOpenIndex }: { message: MailMessage } & OpenMailProps) {
+  const acts = useMailActs(message.id, message.inInbox, message.archived, onAct, (act) => onActed(act, message), message.inSpam);
   const next = nextIndex(message.id);
   const openNext = next >= 0 ? () => onOpenIndex(next) : undefined;
-  const sender = parseSender(message.from);
   return (
     <div className="flex flex-col gap-4 p-4 @3xl:p-6">
       <button type="button" onClick={onBack} className="hud-button back-button self-start @3xl:hidden">
-        Back
+        {backLabel}
       </button>
-      <header className="flex flex-col gap-3 border-b border-line-soft pb-4">
+      <MailContent message={message} assist={assist} settings={settings} related={related} acts={acts} onNext={openNext} />
+    </div>
+  );
+}
+
+/**
+ * The mail itself: header, the acts when `acts` is given, the related pages and the assist with the body. A Run card
+ * has its own acts, so it passes none.
+ */
+function MailContent({
+  message,
+  assist,
+  settings,
+  related,
+  acts,
+  onNext,
+}: {
+  message: MailMessage;
+  assist: MailAssistActions;
+  settings: Promise<HarnessValues>;
+  related?: RelatedPagesActions;
+  acts?: MailActsView;
+  onNext?: () => void;
+}) {
+  const sender = parseSender(message.from);
+  return (
+    <>
+      <header className="flex flex-col gap-3 border-b border-line pb-4">
         <h2 tabIndex={-1} className="m-0 text-xl leading-snug font-semibold break-words text-ink">
           {message.subject || "(no subject)"}
         </h2>
@@ -712,16 +850,25 @@ function OpenMail({ message, onBack, assist, settings, onAct, related, onActed, 
           To <span className="text-ink">{message.to || "(unknown)"}</span>
         </p>
       </header>
-      <MailActsPanel acts={acts} onNext={openNext} />
-      {related && <RelatedPagesPanel mailId={message.id} senderName={sender.name} actions={related} />}
+      {/* The Archive is in the assist row: with nothing else to show, the group takes no gap either. */}
+      {acts && <MailActsPanel acts={acts} onNext={onNext} hideArchive className={acts.inInbox && acts.state.kind === "idle" ? "-mb-4" : ""} />}
+      {/* The related pages follow the mail, so its first lines show without a scroll. */}
+      {related && (
+        <RelatedPagesPanel
+          mailId={message.id}
+          senderName={sender.name}
+          actions={related}
+          className="order-1 border-t pt-4"
+        />
+      )}
       <MailAssistPane
         mailId={message.id}
         subject={message.subject}
         actions={assist}
         settings={settings}
-        onArchive={acts.inInbox ? acts.archive : undefined}
-        archiveWaiting={acts.state.kind === "busy" || acts.state.kind === "asking"}
-        onKeep={openNext}
+        onArchive={acts?.inInbox ? acts.archive : undefined}
+        archiveWaiting={acts !== undefined && (acts.state.kind === "busy" || acts.state.kind === "asking")}
+        onKeep={onNext}
       >
         <div className="mail-body flex flex-col gap-3 text-sm leading-relaxed break-words text-ink">
           {paragraphs(message.body).map((paragraph, index) => (
@@ -732,6 +879,6 @@ function OpenMail({ message, onBack, assist, settings, onAct, related, onActed, 
         </div>
         {message.truncated && <p className="m-0 text-xs text-warn">The mail is longer than this; the rest is cut off.</p>}
       </MailAssistPane>
-    </div>
+    </>
   );
 }

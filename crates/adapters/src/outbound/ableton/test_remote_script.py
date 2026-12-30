@@ -1,4 +1,4 @@
-# Tests of how the Remote Script finds a parameter and a value (ADR 0077), against stand-ins for Live's parameters.
+# Tests of how the Remote Script finds a parameter and a value (ADR 0098), against stand-ins for Live's parameters.
 # Live is not needed:
 #
 #   python -m unittest discover -s crates/adapters/src/outbound/ableton

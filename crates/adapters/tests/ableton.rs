@@ -1,4 +1,4 @@
-//! The `ableton` Connector against a stand-in for Live's Remote Script (ADR 0077): a loopback server that speaks the
+//! The `ableton` Connector against a stand-in for Live's Remote Script (ADR 0098): a loopback server that speaks the
 //! script's lines and records what it was asked.
 
 use std::path::PathBuf;

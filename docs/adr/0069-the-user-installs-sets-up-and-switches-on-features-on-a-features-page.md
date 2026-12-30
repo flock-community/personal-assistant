@@ -2,6 +2,9 @@
 
 Amends ADR 0023, ADR 0036, ADR 0037, ADR 0038, ADR 0040, ADR 0046, ADR 0051 and ADR 0068.
 
+Amended by ADR 0084: every new optional part is a Feature, with at most two places in the client.
+Amended by ADR 0088: the credentials of Gmail are entered on the page, and a field can be a link.
+
 ## Context
 
 - The optional parts of the assistant are set up in different places. A Connector is a Harness Setting that applies at

@@ -105,6 +105,10 @@ fn mails() -> Vec<Mail> {
                 ("Date", "Mon, 5 Oct 2026 09:00:00 +0000"),
                 ("Authentication-Results", "mx.google.com; dmarc=pass header.from=example.invalid"),
                 ("authentication-results", "evil.example; dmarc=fail"),
+                (
+                    "List-Unsubscribe",
+                    "<mailto:off@example.invalid>, <https://example.invalid/unsubscribe?u=1>",
+                ),
             ]),
             mime_type: "multipart/alternative".into(),
             parts: json!([

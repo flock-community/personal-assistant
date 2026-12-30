@@ -3,9 +3,11 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
   type CSSProperties,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import {
   featureMediaUrl,
@@ -15,10 +17,18 @@ import {
   type FeatureQuestion,
   type FeatureView,
 } from "../capture/port";
+import type { Outcome } from "./outcome";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { Icon } from "./Icon";
+import { LoadingRows } from "./LoadingRows";
+import { useMediaQuery } from "./motion";
 import { Markdown } from "./Markdown";
+import { ScheduledTasks } from "./ScheduledTasks";
+import { SegmentedTabs, tabId } from "./SegmentedTabs";
+import { SCHEDULED_TASKS } from "./scheduled";
 import {
   GROUPS,
+  applies,
   cannotSwitchOn,
   editable,
   inputs,
@@ -26,6 +36,7 @@ import {
   invalid,
   needsConfirmation,
   refusedKey,
+  sections,
   shown,
   shownValue,
   shownValues,
@@ -35,13 +46,9 @@ import {
   type Draft,
 } from "./features";
 
-export type FeatureOutcome =
-  | { ok: true; value: FeatureView }
-  | { ok: false; problem: string; code?: string; question?: FeatureQuestion };
+export type FeatureOutcome = Outcome<FeatureView> & { question?: FeatureQuestion };
 
-export type FeatureListOutcome =
-  | { ok: true; value: FeatureView[] }
-  | { ok: false; problem: string };
+export type FeatureListOutcome = Outcome<FeatureView[]>;
 
 /** What the Features page asks of the backend (ADR 0069). The model has none of these controls. */
 export interface FeatureActions {
@@ -91,11 +98,17 @@ type Dialog =
 export function FeaturesView({
   actions,
   initial,
+  openId,
   mediaUrl = featureMediaUrl,
+  sections = {},
 }: {
   actions: FeatureActions;
   initial?: FeatureView[];
+  /** The Feature to show first, such as Gmail when the Mail tab sends the user here to turn it on. */
+  openId?: string;
   mediaUrl?: (id: string, name: string) => string;
+  /** A part of a Feature's Settings the client draws itself, by Feature id, such as the Calendar's addresses. */
+  sections?: Partial<Record<string, ReactNode>>;
 }) {
   const { onList, onSwitch, onSave, onSetSecret, onRemoveSecret, onAction } =
     actions;
@@ -103,7 +116,11 @@ export function FeaturesView({
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
   const [tab, setTab] = useState<Tab | undefined>(undefined);
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<string | undefined>(undefined);
+  const [selected, setSelected] = useState<string | undefined>(openId);
+  // On a phone the list and the detail are two screens: the detail shows once a row is picked.
+  const phone = useMediaQuery("(max-width: 640px)");
+  const [picked, setPicked] = useState(openId !== undefined);
+  const listRef = useRef<HTMLElement>(null);
   const [sub, setSub] = useState<Sub>("overview");
   const [dialog, setDialog] = useState<Dialog | undefined>(undefined);
   const [problem, setProblem] = useState<
@@ -135,8 +152,10 @@ export function FeaturesView({
     return () => clearTimeout(timer);
   }, [views, changing, read]);
 
+  const opened = openId ? views?.find((view) => view.id === openId) : undefined;
   const currentTab: Tab =
     tab ??
+    (opened ? (installed(opened) ? "installed" : "available") : undefined) ??
     (views && views.length > 0 && !views.some(installed)
       ? "available"
       : "installed");
@@ -180,6 +199,20 @@ export function FeaturesView({
     return outcome;
   }
 
+  /** A call whose outcome its caller shows where it was asked, such as on a task's card: the page shows none. */
+  async function inPlace(
+    work: () => Promise<FeatureOutcome>,
+  ): Promise<FeatureOutcome> {
+    const outcome = await work();
+    if (outcome.ok)
+      setViews((current) =>
+        current?.map((each) =>
+          each.id === outcome.value.id ? outcome.value : each,
+        ),
+      );
+    return outcome;
+  }
+
   function toggle(view: FeatureView, on: boolean) {
     if (on && needsConfirmation(view)) setDialog({ kind: "switch", view });
     else void run(view, () => onSwitch(view.id, on, false));
@@ -205,6 +238,15 @@ export function FeaturesView({
   function choose(view: FeatureView) {
     setSelected(view.id);
     setProblem(undefined);
+    setPicked(true);
+  }
+
+  function backToList() {
+    setPicked(false);
+    // The row the user came from takes the focus again, once the list is back.
+    requestAnimationFrame(() =>
+      listRef.current?.querySelector<HTMLElement>(`[data-feature="${detail?.id}"]`)?.focus(),
+    );
   }
 
   /** The next step of a Feature that is not ready: its primary action, or its settings. */
@@ -220,64 +262,101 @@ export function FeaturesView({
   if (!views) {
     return (
       <article
-        aria-label="Features"
-        className="page page-wide hud-frame text-ink"
+        aria-labelledby="view-title-features"
+        className="page page-wide text-ink"
       >
-        <p aria-hidden="true" className="hud-label page-kicker">
-          Features <span className="text-accent">//</span> install, set up,
-          switch on
-        </p>
-        <p
-          role={loadError ? "alert" : "status"}
-          className={`m-0 ${loadError ? "text-danger" : "text-muted"}`}
-        >
-          {loadError ?? "Loading the Features."}
-        </p>
+        <div className="view-head">
+          <h2 id="view-title-features" className="page-heading page-heading-repeat">
+            Features
+          </h2>
+        </div>
+        {loadError ? (
+          <LoadError text={loadError} onRetry={read} />
+        ) : (
+          <div className="features-layout">
+            <LoadingRows
+              label="Loading the Features."
+              className="features-list gap-1"
+              row={
+                <div className="feature-row items-center gap-3 p-2">
+                  <span className="skeleton h-5 w-5 flex-none" />
+                  <span className="flex flex-1 flex-col gap-1.5">
+                    <span className="skeleton h-4 w-2/5" />
+                    <span className="skeleton h-3 w-1/4" />
+                  </span>
+                  <span className="skeleton h-6 w-11 flex-none" />
+                </div>
+              }
+            />
+            {/* The detail's shape too, so nothing moves when the list arrives. */}
+            <div aria-hidden="true" className="features-detail hud-frame flex flex-col gap-3">
+              <div className="flex items-start gap-4">
+                <span className="skeleton h-14 w-14 flex-none" />
+                <span className="flex flex-1 flex-col gap-2 pt-1">
+                  <span className="skeleton h-5 w-1/3" />
+                  <span className="skeleton h-3 w-4/5" />
+                  <span className="skeleton h-3 w-3/5" />
+                </span>
+              </div>
+              <span className="skeleton mt-4 h-4 w-1/2" />
+              <span className="skeleton h-16 w-full" />
+              <span className="skeleton h-16 w-full" />
+            </div>
+          </div>
+        )}
       </article>
     );
   }
 
   const installedCount = views.filter(installed).length;
+  const detailOnly = phone && picked && detail !== undefined;
 
   return (
     <article
-      aria-label="Features"
-      className="page page-wide hud-frame text-ink"
+      aria-labelledby="view-title-features"
+      className="page page-wide text-ink"
     >
-      <p aria-hidden="true" className="hud-label page-kicker">
-        Features <span className="text-accent">//</span> install, set up, switch
-        on
-      </p>
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <div
-          role="group"
-          aria-label="Which Features"
-          className="flex flex-wrap gap-2"
-        >
-          <button
-            type="button"
-            aria-pressed={currentTab === "installed"}
-            onClick={() => setTab("installed")}
-            className="hud-button hud-button-quiet"
-          >
-            Installed{" "}
-            <span className="font-mono text-xs text-muted">
-              {installedCount}
-            </span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={currentTab === "available"}
-            onClick={() => setTab("available")}
-            className="hud-button hud-button-quiet"
-          >
-            Available{" "}
-            <span className="font-mono text-xs text-muted">
-              {views.length - installedCount}
-            </span>
-          </button>
-        </div>
-        <span className="flex-1" />
+      {detailOnly && (
+        <button type="button" onClick={backToList} className="header-back mb-3">
+          <span aria-hidden="true">←</span>
+          All Features
+        </button>
+      )}
+      <div className={`view-head ${detailOnly ? "hidden" : ""}`}>
+        <h2 id="view-title-features" className="page-heading page-heading-repeat">
+          Features
+        </h2>
+        <SegmentedTabs
+          label="Which Features"
+          tabs={[
+            {
+              id: "installed",
+              label: (
+                <>
+                  Installed{" "}
+                  <span className="text-xs text-muted tabular-nums">
+                    {installedCount}
+                  </span>
+                </>
+              ),
+            },
+            {
+              id: "available",
+              label: (
+                <>
+                  Available{" "}
+                  <span className="text-xs text-muted tabular-nums">
+                    {views.length - installedCount}
+                  </span>
+                </>
+              ),
+            },
+          ]}
+          selected={currentTab}
+          onSelect={setTab}
+          panelId="features-tab-panel"
+          idPrefix="features"
+        />
         <label htmlFor={searchId} className="sr-only">
           Search Features
         </label>
@@ -285,9 +364,9 @@ export function FeaturesView({
           id={searchId}
           type="search"
           value={query}
-          placeholder="Search Features"
+          placeholder="Search features"
           onChange={(event) => setQuery(event.target.value)}
-          className="hud-input w-64 max-w-full text-sm"
+          className="hud-input w-full text-sm sm:ml-auto sm:w-64"
         />
       </div>
       {loadError && (
@@ -296,33 +375,40 @@ export function FeaturesView({
         </p>
       )}
 
-      <div className="features-layout">
+      <div
+        id="features-tab-panel"
+        role="tabpanel"
+        aria-labelledby={tabId("features", currentTab)}
+        className="features-layout"
+      >
         <nav
+          ref={listRef}
           aria-label={
             currentTab === "installed"
               ? "Installed Features"
               : "Available Features"
           }
-          className="features-list"
+          className={`features-list ${detailOnly ? "hidden" : ""}`}
         >
           {GROUPS.map(({ group, label }) => {
             const inGroup = listed.filter((view) => view.group === group);
             if (inGroup.length === 0) return null;
             return (
               <section key={group} aria-label={label}>
-                <h2 className="settings-group-heading">{label}</h2>
-                <ul className="m-0 flex list-none flex-col gap-1 p-0">
+                <h3 className="hud-label m-0 mb-2 text-accent">{label}</h3>
+                <ul className="m-0 flex list-none flex-col p-0">
                   {inGroup.map((view) => (
                     <li key={view.id} className="feature-row">
                       <button
                         type="button"
-                        aria-pressed={detail?.id === view.id}
+                        aria-pressed={(!phone || picked) && detail?.id === view.id}
+                        data-feature={view.id}
                         onClick={() => choose(view)}
                         className="feature-row-select"
                       >
                         <FeatureIcon view={view} mediaUrl={mediaUrl} />
                         <span className="min-w-0">
-                          <span className="block truncate font-display text-base font-semibold tracking-[0.04em]">
+                          <span className="block truncate text-sm font-semibold">
                             {view.name}
                           </span>
                           <span className="block truncate text-xs text-muted">
@@ -330,7 +416,9 @@ export function FeaturesView({
                           </span>
                         </span>
                       </button>
-                      <span className="feature-row-end">
+                      <span className="feature-row-end gap-2">
+                        {/* On a phone a row opens its own screen. */}
+                        {phone && <Icon name="chevron" className="pointer-events-none h-4 w-4 -rotate-90 text-muted" />}
                         {currentTab === "installed" ? (
                           <input
                             type="checkbox"
@@ -372,18 +460,18 @@ export function FeaturesView({
           {listed.length === 0 && (
             <p className="m-0 text-sm text-muted">
               {query.trim() !== ""
-                ? `No Feature matches “${query.trim()}”.`
+                ? `No Feature matches “${query.trim()}”. Try another word, or look under ${currentTab === "installed" ? "Available" : "Installed"}.`
                 : currentTab === "available"
                   ? "Everything this build ships is installed."
                   : "Nothing is installed yet. Look under Available."}
             </p>
           )}
           <p className="m-0 border-t border-line-soft pt-2 text-xs text-muted">
-            Shipped with this build. Nothing is fetched to list them.
+            Built in. Nothing is downloaded to show this list.
           </p>
         </nav>
 
-        {detail && (
+        {detail && (!phone || picked) && (
           <FeatureDetail
             key={detail.id}
             view={detail}
@@ -393,11 +481,16 @@ export function FeaturesView({
             busy={busy}
             problem={problem?.id === detail.id ? problem : undefined}
             mediaUrl={mediaUrl}
+            section={sections[detail.id]}
             onToggle={(on) => toggle(detail, on)}
             onConfirm={() => setDialog({ kind: "switch", view: detail })}
             onNextStep={() => nextStep(detail)}
             onAction={(action) => act(detail, action)}
             onSave={(values) => save(detail, values)}
+            onSaveInPlace={(values) => inPlace(() => onSave(detail.id, values))}
+            onActInPlace={(action) =>
+              inPlace(() => onAction(detail.id, action.id, action.argument))
+            }
             onSetSecret={(key, value) =>
               run(detail, () => onSetSecret(detail.id, key, value))
             }
@@ -524,6 +617,7 @@ export function FeaturesView({
 }
 
 /** The Feature's icon, in the colour of the theme; its initials while it has none. */
+/** The Feature's own icon, in the theme's accent; a Feature without one shows none (no letter monogram). */
 function FeatureIcon({
   view,
   mediaUrl,
@@ -533,27 +627,50 @@ function FeatureIcon({
   mediaUrl: (id: string, name: string) => string;
   large?: boolean;
 }) {
-  const style = view.icon
-    ? ({
-        "--feature-icon": `url("${mediaUrl(view.id, view.icon)}")`,
-      } as CSSProperties)
-    : undefined;
-  const initials = view.name
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((word) => word[0])
-    .join("");
+  if (!view.icon) return null;
+  const style = {
+    "--feature-icon": `url("${mediaUrl(view.id, view.icon)}")`,
+  } as CSSProperties;
   return (
     <span
       aria-hidden="true"
-      className={`feature-icon ${large ? "feature-icon-large" : ""}`}
+      className={large ? "feature-icon feature-icon-large" : "feature-icon-plain"}
     >
-      {view.icon ? (
-        <span className="feature-icon-mask" style={style} />
-      ) : (
-        initials
-      )}
+      <span className="feature-icon-mask" style={style} />
     </span>
+  );
+}
+
+/**
+ * The list could not be read, said as the cold open says a lost link, in a HUD frame with danger corner marks: a danger
+ * glyph in the reactor's ring style, its caption, what went wrong, and Retry, which says it is trying while it does. The glyph is not the reactor itself: the
+ * backend may well be up, only this read failed.
+ */
+export function LoadError({ text, onRetry }: { text: string; onRetry: () => Promise<void> }) {
+  const [trying, setTrying] = useState(false);
+  return (
+    <div role="alert" className="load-error hud-frame">
+      <svg aria-hidden="true" viewBox="0 0 96 96" className="load-error-glyph">
+        <circle cx="48" cy="48" r="45" className="load-error-ticks" />
+        <circle cx="48" cy="48" r="36" className="load-error-ring" />
+        <path d="M48 26l20 36H28z" className="load-error-mark" />
+        <path d="M48 40v10M48 55v1" className="load-error-mark" />
+      </svg>
+      <span className="hud-label load-error-caption">Read failed</span>
+      <p className="m-0 max-w-[40ch] text-center break-words">{text}</p>
+      <button
+        type="button"
+        disabled={trying}
+        onClick={async () => {
+          setTrying(true);
+          await onRetry();
+          setTrying(false);
+        }}
+        className="hud-button"
+      >
+        {trying ? "Trying again…" : "Retry"}
+      </button>
+    </div>
   );
 }
 
@@ -578,11 +695,14 @@ function FeatureDetail({
   busy,
   problem,
   mediaUrl,
+  section,
   onToggle,
   onConfirm,
   onNextStep,
   onAction,
   onSave,
+  onSaveInPlace,
+  onActInPlace,
   onSetSecret,
   onRemoveSecret,
 }: {
@@ -593,11 +713,14 @@ function FeatureDetail({
   busy: boolean;
   problem?: { text: string; key?: string };
   mediaUrl: (id: string, name: string) => string;
+  section?: ReactNode;
   onToggle: (on: boolean) => void;
   onConfirm: () => void;
   onNextStep: () => void;
   onAction: (action: FeatureAction) => void;
   onSave: (values: FeatureFieldInput[]) => Promise<boolean>;
+  onSaveInPlace: (values: FeatureFieldInput[]) => Promise<FeatureOutcome>;
+  onActInPlace: (action: FeatureAction) => Promise<FeatureOutcome>;
   onSetSecret: (key: string, value: string) => Promise<FeatureOutcome>;
   onRemoveSecret: (key: string) => Promise<FeatureOutcome>;
 }) {
@@ -617,32 +740,37 @@ function FeatureDetail({
       <div className="flex flex-wrap items-start gap-4">
         <FeatureIcon view={view} mediaUrl={mediaUrl} large />
         <div className="min-w-0 flex-1">
-          <h2 className="page-heading m-0">{view.name}</h2>
+          <h2 className="page-heading m-0 text-xl normal-case tracking-normal">{view.name}</h2>
           <p className="m-0 mt-1 text-sm">{view.summary}</p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <span
-              className={`hud-chip ${tone === "on" ? "text-accent" : tone === "warn" ? "hud-chip-warn" : ""}`}
-            >
-              {stateWord(view)}
-            </span>
+            {/* A plain On or Off is said by the switch and the Enable button already. */}
+            {!["On", "Off"].includes(stateWord(view)) && (
+              <span
+                className={`hud-chip ${tone === "on" ? "text-accent" : tone === "warn" ? "hud-chip-warn" : ""}`}
+              >
+                {stateWord(view)}
+              </span>
+            )}
             <span className={`hud-chip ${view.crosses ? "hud-chip-warn" : ""}`}>
-              {view.crosses ? "Crosses the Custody Boundary" : "Local only"}
+              {view.crosses ? "Sends data off this machine" : "Local only"}
             </span>
-            <span className="hud-chip">
-              {view.appliesAtRestart ? "Applies at restart" : "Applies live"}
-            </span>
+            {/* As on the settings page: only a change that waits for a restart is marked. */}
+            {view.appliesAtRestart && <span className="hud-chip hud-chip-warn">Restart</span>}
           </div>
+          {status && (
+            <p role="status" className={`m-0 mt-2 text-xs ${view.busy ? "text-pending" : "text-muted"}`}>
+              {status}
+            </p>
+          )}
         </div>
-        <div className="flex-none">
+        <div className="feature-enable flex-none">
           {ready ? (
             <button
               type="button"
               disabled={busy || blocked !== undefined}
               title={blocked}
               onClick={() => onToggle(!view.on)}
-              className={
-                view.on ? "hud-button" : "hud-button hud-button-primary"
-              }
+              className="hud-button"
             >
               {view.on ? "Disable" : "Enable"}
             </button>
@@ -659,14 +787,6 @@ function FeatureDetail({
         </div>
       </div>
 
-      {status && (
-        <p
-          role="status"
-          className={`m-0 mt-3 text-sm ${view.busy ? "text-pending" : "text-muted"}`}
-        >
-          {status}
-        </p>
-      )}
       {view.waitingFor.length > 0 && (
         <p className="m-0 mt-2 text-sm text-muted">
           Requires {view.waitingFor.join(", ")}, which{" "}
@@ -702,128 +822,142 @@ function FeatureDetail({
         </p>
       )}
 
-      <div
-        role="group"
-        aria-label={`${view.name} details`}
-        className="mt-4 mb-3 flex flex-wrap gap-2 border-b border-line-soft pb-2"
-      >
-        {(["overview", "settings", "privacy"] as const).map((name) => (
-          <button
-            key={name}
-            type="button"
-            aria-pressed={sub === name}
-            onClick={() => onSub(name)}
-            className="hud-button hud-button-quiet"
-          >
-            {name === "overview"
-              ? "Overview"
-              : name === "settings"
-                ? "Settings"
-                : "Privacy"}
-          </button>
-        ))}
-      </div>
+      <SegmentedTabs
+        label={`${view.name} details`}
+        tabs={[
+          { id: "overview", label: "Overview" },
+          { id: "settings", label: "Settings" },
+          { id: "privacy", label: "Privacy" },
+        ]}
+        selected={sub}
+        onSelect={onSub}
+        panelId="feature-detail-panel"
+        idPrefix="feature-detail"
+        variant="underline"
+        className="mt-4 mb-3"
+      />
 
-      {sub === "overview" && (
-        <div className="flex flex-col gap-4">
-          {view.screenshots.length > 0 && (
-            <div className="feature-shots">
-              {view.screenshots.map((shot) => (
-                <figure key={shot.name} className="m-0">
-                  <img
-                    src={mediaUrl(view.id, shot.name)}
-                    alt={shot.caption}
-                    className="w-full border border-line-soft"
-                  />
-                  <figcaption className="mt-1 text-xs text-muted">
-                    {shot.caption}
-                  </figcaption>
-                </figure>
-              ))}
+      <div id="feature-detail-panel" role="tabpanel" aria-labelledby={tabId("feature-detail", sub)}>
+
+        {sub === "overview" && (
+          <div className="flex flex-col gap-4">
+            {view.screenshots.length > 0 && (
+              <div className="feature-shots">
+                {view.screenshots.map((shot) => (
+                  <figure key={shot.name} className="m-0">
+                    <img
+                      src={mediaUrl(view.id, shot.name)}
+                      alt={shot.caption}
+                      className="w-full border border-line-soft"
+                    />
+                    <figcaption className="mt-1 text-xs text-muted">
+                      {shot.caption}
+                    </figcaption>
+                  </figure>
+                ))}
+              </div>
+            )}
+            <div className="prose-hud text-sm leading-relaxed break-words">
+              <Markdown text={view.overview} />
             </div>
-          )}
-          <div className="prose-hud text-sm leading-relaxed break-words">
-            <Markdown text={view.overview} />
-          </div>
-          <div>
-            <h3 className="settings-group-heading">Where it shows up</h3>
-            <ul className="hud-list m-0 space-y-1 pl-5 text-sm">
-              {view.surfaces.map((surface) => (
-                <li key={surface}>{surface}</li>
-              ))}
-            </ul>
-          </div>
-          <div>
-            <h3 className="settings-group-heading">Requires</h3>
-            <p className="m-0 text-sm">
-              {required.length > 0
-                ? `${required.join(", ")} on.`
-                : "Nothing else."}
-            </p>
-          </div>
-        </div>
-      )}
-
-      {sub === "settings" && (
-        <FeatureSettings
-          view={view}
-          busy={busy}
-          problem={problem}
-          onAction={onAction}
-          onSave={onSave}
-          onSetSecret={onSetSecret}
-          onRemoveSecret={onRemoveSecret}
-        />
-      )}
-
-      {sub === "privacy" && (
-        <div className="flex flex-col gap-4">
-          <div>
-            <h3 className="settings-group-heading">What it reaches</h3>
-            <Reach view={view} />
-          </div>
-          <div>
-            <h3 className="settings-group-heading">Disclosures</h3>
-            <p className="m-0 text-sm text-muted">
-              {view.crosses
-                ? "What it sends is recorded as a Disclosure. Privacy Status lists every Disclosure, of this Feature and the others."
-                : "None. Nothing it does leaves this machine."}
-            </p>
-          </div>
-          {view.actions.some((action) => action.place === "REMOVE") && (
-            <section aria-label={`Remove ${view.name}`} className="danger-zone">
-              <h3 className="settings-group-heading text-danger">Remove</h3>
-              <ul className="m-0 flex list-none flex-col gap-3 p-0">
-                {view.actions
-                  .filter((action) => action.place === "REMOVE")
-                  .map((action) => (
-                    <li
-                      key={`${action.id}-${action.argument ?? ""}`}
-                      className="flex flex-wrap items-center gap-2"
-                    >
-                      <span className="min-w-0 flex-1 text-sm">
-                        {action.note}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={busy || !action.enabled}
-                        onClick={() => onAction(action)}
-                        className="hud-button hud-button-warn"
-                      >
-                        {action.label}
-                      </button>
-                    </li>
-                  ))}
+            <div>
+              <h3 className="hud-label m-0 mb-2 text-accent">Where it shows up</h3>
+              <ul className="hud-list m-0 space-y-1 pl-5 text-sm">
+                {view.surfaces.map((surface) => (
+                  <li key={surface}>{surface}</li>
+                ))}
               </ul>
-            </section>
-          )}
-        </div>
-      )}
+            </div>
+            <div>
+              <h3 className="hud-label m-0 mb-2 text-accent">Requires</h3>
+              <p className="m-0 text-sm">
+                {required.length > 0
+                  ? `${required.join(", ")} on.`
+                  : "Nothing else."}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {sub === "settings" && (
+          <div className="flex flex-col gap-6">
+            {view.id === SCHEDULED_TASKS ? (
+              <ScheduledTasks
+                view={view}
+                disabled={busy}
+                onSave={onSaveInPlace}
+                onAction={onActInPlace}
+              />
+            ) : (
+              !(section && view.fields.length === 0 && view.actions.every((action) => action.place !== "SETTINGS")) &&
+              sections(view).map((heading) => (
+                <FeatureSettings
+                  key={heading ?? ""}
+                  heading={heading}
+                  view={view}
+                  busy={busy}
+                  problem={problem}
+                  onAction={onAction}
+                  onSave={onSave}
+                  onSetSecret={onSetSecret}
+                  onRemoveSecret={onRemoveSecret}
+                />
+              ))
+            )}
+            {section}
+          </div>
+        )}
+
+        {sub === "privacy" && (
+          <div className="flex flex-col gap-4">
+            <div>
+              <h3 className="hud-label m-0 mb-2 text-accent">What it reaches</h3>
+              <Reach view={view} />
+            </div>
+            <div>
+              <h3 className="hud-label m-0 mb-2 text-accent">Disclosures</h3>
+              <p className="m-0 text-sm text-muted">
+                {view.crosses
+                  ? "What it sends is recorded as a Disclosure. Privacy lists every Disclosure, of this Feature and the others."
+                  : "None. Nothing it does leaves this machine."}
+              </p>
+            </div>
+            {view.actions.some((action) => action.place === "REMOVE") && (
+              <section aria-label={`Remove ${view.name}`} className="danger-zone">
+                <h3 className="hud-label m-0 mb-2 text-danger">Remove</h3>
+                <ul className="m-0 flex list-none flex-col gap-3 p-0">
+                  {view.actions
+                    .filter((action) => action.place === "REMOVE")
+                    .map((action) => (
+                      <li
+                        key={`${action.id}-${action.argument ?? ""}`}
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <span className="min-w-0 flex-1 text-sm">
+                          {action.note}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy || !action.enabled}
+                          onClick={() => onAction(action)}
+                          className="hud-button hud-button-warn"
+                        >
+                          {action.label}
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              </section>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }
 
 function FeatureSettings({
+  heading,
   view,
   busy,
   problem,
@@ -832,6 +966,7 @@ function FeatureSettings({
   onSetSecret,
   onRemoveSecret,
 }: {
+  heading?: string;
   view: FeatureView;
   busy: boolean;
   problem?: { text: string; key?: string };
@@ -842,13 +977,15 @@ function FeatureSettings({
 }) {
   const [draft, setDraft] = useState<Draft>({});
   const [saved, setSaved] = useState(false);
-  const changes = inputs(view.fields, draft);
-  const anyInvalid = view.fields.some(
+  const own = view.fields.filter((field) => field.section === heading);
+  const fields = own.filter((field) => applies(field, own, draft));
+  const changes = inputs(fields, draft);
+  const anyInvalid = fields.some(
     (field) => invalid(field, draft) !== undefined,
   );
-  const savable = view.fields.some(editable);
+  const savable = fields.some(editable);
   const settingsActions = view.actions.filter(
-    (action) => action.place === "SETTINGS",
+    (action) => action.place === "SETTINGS" && action.section === heading,
   );
 
   function edit(key: string, value: string | string[]) {
@@ -865,17 +1002,17 @@ function FeatureSettings({
     }
   }
 
-  if (view.fields.length === 0 && settingsActions.length === 0) {
+  if (fields.length === 0 && settingsActions.length === 0) {
     return <p className="m-0 text-sm text-muted">Nothing to set.</p>;
   }
 
-  return (
+  const form = (
     <form
       onSubmit={(event) => void submit(event)}
-      aria-label={`${view.name} settings`}
+      aria-label={heading === undefined ? `${view.name} settings` : undefined}
       noValidate
     >
-      {view.fields.map((field) => (
+      {fields.map((field) => (
         <FieldRow
           key={field.key}
           field={field}
@@ -892,7 +1029,7 @@ function FeatureSettings({
         />
       ))}
       {settingsActions.length > 0 && (
-        <ul className="m-0 mt-3 flex list-none flex-col gap-2 p-0">
+        <ul className="m-0 mt-3 flex list-none flex-wrap gap-2 p-0">
           {settingsActions.map((action) => (
             <li
               key={`${action.id}-${action.argument ?? ""}`}
@@ -918,7 +1055,12 @@ function FeatureSettings({
         </ul>
       )}
       {savable && (
-        <div className="settings-actions feature-save mt-3">
+        <div
+          className={`settings-actions feature-save mt-3 ${changes.length > 0 ? "feature-save-dirty" : ""}`}
+        >
+          {changes.length > 0 && (
+            <span className="mr-auto text-sm text-warn">Unsaved changes</span>
+          )}
           <button
             type="submit"
             disabled={busy || changes.length === 0 || anyInvalid}
@@ -935,16 +1077,27 @@ function FeatureSettings({
               Discard changes
             </button>
           )}
-          <span role="status" className="text-xs text-muted">
+          <span role="status" className="saved-note text-xs">
             {saved ? "Saved." : ""}
           </span>
         </div>
       )}
     </form>
   );
+  return heading === undefined ? (
+    form
+  ) : (
+    <section aria-label={heading}>
+      <h3 className="hud-label m-0 text-accent">{heading}</h3>
+      {form}
+    </section>
+  );
 }
 
-function FieldRow({
+/** The backend's units as a reader takes them: a bare "h" is a clock hour. */
+const unitText = (unit: string): string => (unit === "h" ? "hour, 0–23" : unit);
+
+export function FieldRow({
   field,
   draft,
   busy,
@@ -958,18 +1111,21 @@ function FieldRow({
   busy: boolean;
   refused?: string;
   onEdit: (key: string, value: string | string[]) => void;
-  onSetSecret: (key: string, value: string) => Promise<FeatureOutcome>;
-  onRemoveSecret: (key: string) => Promise<FeatureOutcome>;
+  onSetSecret?: (key: string, value: string) => Promise<FeatureOutcome>;
+  onRemoveSecret?: (key: string) => Promise<FeatureOutcome>;
 }) {
   const id = useId();
+  const notesId = `${id}-notes`;
   const [secret, setSecret] = useState("");
   const locked = field.locked !== undefined;
   const problem = refused ?? invalid(field, draft);
+  const described = problem ? notesId : undefined;
   const value = shownValue(field, draft);
   const values = shownValues(field, draft);
 
+  const group = field.kind === "CHOICE" || field.kind === "MULTI";
   const label =
-    field.kind === "CHOICE" || field.kind === "MULTI" ? (
+    group || field.kind === "PROSE" || field.kind === "LINK" ? (
       <span className="text-ink">{field.label}</span>
     ) : (
       <label htmlFor={id} className="text-ink">
@@ -995,7 +1151,7 @@ function FieldRow({
       break;
     case "NUMBER":
       control = (
-        <span className="flex items-center gap-2">
+        <span className="flex items-baseline gap-2">
           <input
             id={id}
             type="number"
@@ -1004,27 +1160,66 @@ function FieldRow({
             value={value}
             disabled={busy || locked}
             aria-invalid={problem ? true : undefined}
+            aria-describedby={described}
             onChange={(event) => onEdit(field.key, event.target.value)}
             className="hud-input w-24 font-mono text-sm"
           />
           {field.unit && (
-            <span className="font-mono text-xs text-muted">{field.unit}</span>
+            <span className="settings-unit shrink-0 font-mono text-xs text-muted">{unitText(field.unit)}</span>
           )}
         </span>
       );
       break;
     case "TEXT":
     case "PATH":
+    case "PASSWORD":
       control = (
         <input
           id={id}
-          type="text"
+          type={field.kind === "PASSWORD" ? "password" : "text"}
+          autoComplete={field.kind === "PASSWORD" ? "new-password" : undefined}
           value={value}
           disabled={busy || locked}
           aria-invalid={problem ? true : undefined}
+          aria-describedby={described}
           onChange={(event) => onEdit(field.key, event.target.value)}
-          className="hud-input w-full font-mono text-sm"
+          className="hud-input w-full text-sm"
         />
+      );
+      break;
+    case "LONG_TEXT":
+      control = (
+        <textarea
+          id={id}
+          rows={4}
+          value={value}
+          disabled={busy || locked}
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={described}
+          onChange={(event) => onEdit(field.key, event.target.value)}
+          className="hud-input w-full resize-y text-sm leading-relaxed [field-sizing:content]"
+        />
+      );
+      break;
+    case "PROSE":
+      control = (
+        <p className="m-0 text-sm leading-relaxed break-words whitespace-pre-line">
+          {field.value}
+        </p>
+      );
+      break;
+    case "LINK":
+      control = (
+        <a
+          id={id}
+          href={field.value}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-describedby={described}
+          className="hud-button hud-button-primary"
+        >
+          {field.label}
+        </a>
       );
       break;
     case "FIXED":
@@ -1054,7 +1249,7 @@ function FieldRow({
                 autoComplete="new-password"
                 value={secret}
                 onChange={(event) => setSecret(event.target.value)}
-                className="hud-input w-56 max-w-full font-mono text-sm"
+                className="hud-input w-56 max-w-full text-sm"
               />
               <button
                 type="button"
@@ -1063,7 +1258,7 @@ function FieldRow({
                   const entered = secret.trim();
                   // The field is emptied at once: the value is not kept in the page.
                   setSecret("");
-                  void onSetSecret(field.key, entered);
+                  void onSetSecret?.(field.key, entered);
                 }}
                 className="hud-button hud-button-primary"
               >
@@ -1073,7 +1268,7 @@ function FieldRow({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void onRemoveSecret(field.key)}
+                  onClick={() => void onRemoveSecret?.(field.key)}
                   className="hud-button hud-button-warn"
                 >
                   Remove
@@ -1159,22 +1354,24 @@ function FieldRow({
       break;
   }
 
-  const wide = field.kind === "CHOICE" || field.kind === "MULTI";
+  const wide = group || field.kind === "LONG_TEXT" || field.kind === "PROSE";
   return (
     <div
       className={wide ? "py-2" : "settings-row"}
-      role={wide ? "group" : undefined}
-      aria-label={wide ? field.label : undefined}
+      role={group ? "group" : undefined}
+      aria-label={group ? field.label : undefined}
     >
       <div className={wide ? "mb-1" : "settings-label"}>{label}</div>
       <div className={wide ? "" : "settings-control"}>{control}</div>
       <div
+        id={notesId}
         className={
           wide ? "mt-1 text-xs text-muted" : "settings-notes text-xs text-muted"
         }
       >
         {problem && (
-          <span role="alert" className="block text-danger">
+          <span role="alert" className="field-error">
+            <Icon name="warning" className="h-3.5 w-3.5" />
             {problem}
           </span>
         )}

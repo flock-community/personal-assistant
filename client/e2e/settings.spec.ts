@@ -6,13 +6,13 @@ test.afterEach(async ({ page }) => {
   await page.request.delete("/harness");
 });
 
-test("opens the settings with the gear, saves a change and keeps it after a reload", async ({
+test("opens the settings from the rail, saves a change and keeps it after a reload", async ({
   page,
 }) => {
   await page.goto("/");
-  const gear = page.getByRole("button", { name: "Settings" });
-  await gear.click();
-  await expect(gear).toHaveAttribute("aria-pressed", "true");
+  const row = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" });
+  await row.click();
+  await expect(row).toHaveAttribute("aria-current", "page");
   const settings = page.getByRole("article", { name: "Settings" });
 
   const window = settings.getByLabel("Window", { exact: true });
@@ -25,7 +25,7 @@ test("opens the settings with the gear, saves a change and keeps it after a relo
 
   await expect(
     settings
-      .getByRole("form", { name: "Harness Settings" })
+      .getByRole("form", { name: "Settings", exact: true })
       .getByRole("status"),
   ).toHaveText("Saved. They apply from the next reply.");
   await expect(
@@ -35,8 +35,8 @@ test("opens the settings with the gear, saves a change and keeps it after a relo
   await settings.getByText("Diagnostics").click();
   await expect(settings.getByLabel("Secrets")).toContainText("OMLX_API_KEY");
 
+  // The address keeps the open view, so Settings shows again after the reload.
   await page.reload();
-  await page.getByRole("button", { name: "Settings" }).click();
   const reloaded = page.getByRole("article", { name: "Settings" });
   await expect(reloaded.getByText("· 2 changed")).toBeVisible();
   await expect(reloaded.getByLabel("Window", { exact: true })).toBeVisible();
@@ -52,7 +52,7 @@ test("a value the backend refuses is named next to its field and nothing is save
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" }).click();
   const settings = page.getByRole("article", { name: "Settings" });
 
   await settings.getByText("Advanced settings").click();
@@ -76,11 +76,11 @@ test("a value the backend refuses is named next to its field and nothing is save
   ).toEqual([]);
 });
 
-test("a setting that applies at a restart says so, and the gear closes the page", async ({
+test("a setting that applies at a restart says so, and the Session row closes the page", async ({
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" }).click();
   const settings = page.getByRole("article", { name: "Settings" });
 
   await settings
@@ -91,7 +91,7 @@ test("a setting that applies at a restart says so, and the gear closes the page"
   await expect(
     settings.getByText("Saved; applies when the backend restarts."),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("navigation", { name: "Sessions" }).locator("[aria-current=true]").getByRole("button").first().click();
   await expect(settings).toBeHidden();
 });
 
@@ -99,7 +99,7 @@ test("the settings page renames the assistant through the assistant's own route"
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" }).click();
   const assistant = page
     .getByRole("article", { name: "Settings" })
     .getByRole("region", { name: "Assistant" });
@@ -107,10 +107,9 @@ test("the settings page renames the assistant through the assistant's own route"
   await assistant.getByLabel("Assistant name").fill("Juno");
   await assistant.getByRole("button", { name: "Rename" }).click();
 
-  // Rename is disabled once the field holds the current name.
-  await expect(
-    assistant.getByRole("button", { name: "Rename" }),
-  ).toBeDisabled();
+  // Rename goes away once the field holds the current name, and the focus stays in the field.
+  await expect(assistant.getByRole("button", { name: "Rename" })).toHaveCount(0);
+  await expect(assistant.getByLabel("Assistant name")).toBeFocused();
   expect(await (await page.request.get("/assistant")).json()).toMatchObject({
     name: "Juno",
   });
@@ -121,7 +120,7 @@ test("an invalid advanced value is counted on Advanced settings, also while it i
   page,
 }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" }).click();
   const settings = page.getByRole("article", { name: "Settings" });
   const summary = settings.getByText("Advanced settings");
 
@@ -135,8 +134,36 @@ test("an invalid advanced value is counted on Advanced settings, also while it i
     settings.getByRole("button", { name: "Save", exact: true }),
   ).toBeDisabled();
   await settings
-    .getByRole("form", { name: "Harness Settings" })
+    .getByRole("form", { name: "Settings", exact: true })
     .getByRole("button", { name: "Discard changes" })
     .click();
   await expect(settings.getByText("· 1 to fix")).toHaveCount(0);
+});
+
+test("an unsaved change is named by the Save bar, and Reset to defaults asks once more in the button itself", async ({ page }) => {
+  await page.goto("/#/settings");
+  const settings = page.getByRole("article", { name: "Settings" });
+  const form = settings.getByRole("form", { name: "Settings", exact: true });
+  const location = settings.getByRole("textbox", { name: "Location" });
+  const configured = await location.inputValue();
+
+  await location.fill("Somewhere else");
+  await expect(form.getByText("Unsaved changes")).toBeVisible();
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form.getByText("Unsaved changes")).toBeHidden();
+
+  await form.getByRole("button", { name: "Reset to defaults" }).click();
+  await expect(location).toHaveValue("Somewhere else");
+  await form.getByRole("button", { name: "Reset? Confirm" }).click();
+  await expect(form.getByRole("status")).toHaveText("Every setting is back to the configuration.");
+  await expect(location).toHaveValue(configured);
+});
+
+test("a view opened by its address starts at its top, not where the transcript would pin it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/settings");
+  await expect(page.getByRole("article", { name: "Settings" })).toBeVisible();
+  // The Session's messages load after the view: they must not scroll #main, which the view shares.
+  await page.waitForTimeout(800);
+  expect(await page.locator("#main").evaluate((main) => main.scrollTop)).toBe(0);
 });

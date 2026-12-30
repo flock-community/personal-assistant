@@ -1,9 +1,12 @@
+# A workspace of its own: without this, cargo in a worktree under .claude/worktrees/ finds the main checkout's workspace.
+[workspace]
+
 [package]
 name = "pa-desktop"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-license = "MIT"
+license = "AGPL-3.0-or-later"
 publish = false
 
 [build-dependencies]

@@ -156,7 +156,7 @@ function tasks(state: FakeFeatureState): FeatureView {
   const ready = tokenSet || on;
   return {
     id: "todoist",
-    name: "Todoist Tasks",
+    name: "Todoist",
     summary:
       "Keeps the tasks of the Todoist projects you choose here as Linked Tasks, and carries your changes back to Todoist.",
     group: "CONNECTORS",
@@ -320,7 +320,7 @@ const HARNESS_BACKED: HarnessBacked[] = [
       "Reads your mailbox, read-only: the Mail tab, and a mail the assistant looks up when you ask.",
     group: "CONNECTORS",
     overview:
-      "Gmail reads your mailbox, read-only. Every lookup in a conversation asks for an Approval first.",
+      "Gmail reads your mailbox, read-only. Every lookup in a conversation asks for an Approval first.\n\nTo set it up: paste the JSON file of your Google \"Desktop app\" client under Settings, press Connect Gmail, turn Gmail on, and restart the backend.",
     surfaces: [
       "The Mail tab",
       "Mail lookups in a conversation, each after an Approval",
@@ -388,38 +388,33 @@ const HARNESS_BACKED: HarnessBacked[] = [
     id: "calendar",
     name: "Calendar",
     summary:
-      "Reads your coming events from the calendar's secret address, for the Agenda and each conversation.",
+      "Keeps your Calendars: Personal on this laptop, and a read-only calendar for each secret ICS address.",
     group: "CONNECTORS",
-    overview: "The calendar reads your events from its secret ICS address.",
+    overview:
+      "The assistant keeps its own Calendars. Add a secret ICS address under Settings to read a calendar from elsewhere.",
     surfaces: [
+      "The Calendar tab",
       "The Agenda",
-      "The coming days in each conversation",
-      "The next day in a Round",
+      "The calendar tools in a conversation",
+      "The next day in Latest developments",
     ],
     requires: [],
     reach: [
       {
         kind: "Reads",
-        text: "Your events, from the calendar's secret ICS address.",
+        text: "Your events, from each calendar's secret ICS address.",
       },
-      { kind: "Changes", text: "Nothing." },
+      { kind: "Changes", text: "Nothing at the addresses: they are read only." },
     ],
     crosses: true,
     appliesAtRestart: false,
     switch: "calendar.enabled",
     settings: [
-      {
-        key: "calendar.days",
-        label: "Days ahead",
-        min: 1,
-        max: 60,
-        unit: "days",
-        note: "How far ahead each conversation sees.",
-      },
+      { key: "calendar.create_events", label: "The assistant creates events" },
+      { key: "calendar.change_events", label: "The assistant changes events" },
+      { key: "calendar.delete_events", label: "The assistant deletes events" },
     ],
-    secrets: [
-      { key: "address", label: "Calendar address", source: "CALENDAR_ICS_URL" },
-    ],
+    secrets: [],
     fixed: [],
   },
   {
@@ -471,12 +466,12 @@ const HARNESS_BACKED: HarnessBacked[] = [
   },
   {
     id: "rounds",
-    name: "Rounds",
+    name: "Scheduled tasks",
     summary:
-      "While you are idle, the assistant reads what changed and writes itself a brief for your next conversation. A Round never acts.",
+      "While you are idle, the assistant writes itself a brief of what changed for your next conversation. No task acts.",
     group: "LOCAL",
     overview:
-      "While you are idle, a Round reads your changed Vault notes, their open checkboxes and the next day's calendar, and writes itself a short brief.",
+      "While you are idle, Latest developments reads your changed Vault notes, their open checkboxes and the next day's calendar, and writes itself a short brief.",
     surfaces: ["The latest developments, read in your next conversation"],
     requires: [],
     reach: [
@@ -503,6 +498,7 @@ const HARNESS_BACKED: HarnessBacked[] = [
         max: 23,
         unit: "h",
       },
+      { key: "rounds.developments", label: "On" },
       { key: "rounds.sources.vault", label: "Read changed notes" },
       { key: "rounds.sources.calendar", label: "Read the calendar" },
       {
@@ -583,7 +579,7 @@ function harnessBacked(spec: HarnessBacked, harness: object): FeatureView {
     busy: false,
     status: ready
       ? spec.id === "rounds"
-        ? "No Round yet."
+        ? "No Latest developments yet."
         : undefined
       : `Needs ${spec.secrets.map((secret) => secret.label).join(", ")} in the environment of the backend.`,
     fields,
@@ -592,7 +588,7 @@ function harnessBacked(spec: HarnessBacked, harness: object): FeatureView {
         ? [
             {
               id: "run",
-              label: "Run a Round now",
+              label: "Run now",
               place: "SETTINGS" as const,
               primary: false,
               enabled: true,
@@ -831,7 +827,7 @@ export function answerFeatures(
         if (!vault.path)
           return refuse(
             "round-no-source",
-            "No Round ran: there is nothing to read, no Vault, calendar or mail.",
+            "Latest developments did not run: there is nothing to read, no Vault, calendar or mail.",
           );
       } else return { status: 404, body: { code: "unknown-action" } };
       return { status: 200, body: view() };

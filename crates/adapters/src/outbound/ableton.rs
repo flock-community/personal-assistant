@@ -1,4 +1,4 @@
-//! Ableton Live on this machine (ADR 0077): the Remote Script the Feature installs, the loopback link to it, the start
+//! Ableton Live on this machine (ADR 0098): the Remote Script the Feature installs, the loopback link to it, the start
 //! of Live, and the `ableton` Connector the model prepares a set through. The link reaches 127.0.0.1 only, so nothing
 //! here leaves the machine.
 
@@ -541,7 +541,7 @@ impl Report {
     }
 }
 
-/// The `ableton` Connector (ADR 0077): one Lookup that reads what Live can load, and one Outward Act that prepares a
+/// The `ableton` Connector (ADR 0098): one Lookup that reads what Live can load, and one Outward Act that prepares a
 /// set. Live is on this machine, so the Lookup asks nothing; the Outward Act asks Once, with the plan shown.
 pub struct AbletonConnector {
     live: Arc<AbletonLive>,

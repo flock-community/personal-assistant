@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 import type { FeatureField, FeatureView } from "../capture/port";
 import { FeaturesView, type FeatureActions } from "./FeaturesView";
 import {
+  applies,
   cannotSwitchOn,
   inputs,
   installed,
   invalid,
   refusedKey,
+  sections,
   shown,
   stateWord,
   statusLine,
@@ -91,7 +93,7 @@ describe("the state of a Feature", () => {
     expect(stateWord(voice)).toBe("Not installed");
     expect(stateWord(feature({ stage: "INSTALLING" }))).toBe("Installing");
     expect(stateWord(feature({ on: true, waitingFor: ["Gmail"] }))).toBe(
-      "Waiting for Gmail",
+      "On · waits for Gmail",
     );
     expect(stateWord(feature({ on: true, confirmed: false }))).toBe(
       "Waits for your confirmation",
@@ -171,6 +173,26 @@ describe("the settings of a Feature", () => {
     expect(invalid(number({}), { interval: "" })).toBe("A whole number.");
   });
 
+  it("shows a field only while the field it depends on holds one of its values", () => {
+    const trigger = number({ key: "trigger", kind: "CHOICE", value: "once" });
+    const query = number({ key: "query", kind: "TEXT", shownWhen: { key: "trigger", values: ["mail"] } });
+    expect(applies(query, [trigger, query], {})).toBe(false);
+    expect(applies(query, [trigger, query], { trigger: "mail" })).toBe(true);
+    expect(applies(trigger, [trigger, query], {})).toBe(true);
+  });
+
+  it("is split into parts by their headings, in order", () => {
+    expect(sections(feature({}))).toEqual([undefined]);
+    expect(
+      sections(
+        feature({
+          fields: [number({ section: "Round" }), number({ key: "b", section: "Task" })],
+          actions: [{ id: "run", label: "Run now", place: "SETTINGS", primary: false, enabled: true, section: "Task" }],
+        }),
+      ),
+    ).toEqual(["Round", "Task"]);
+  });
+
   it("names the field a refusal of the backend is about", () => {
     const view = { fields: [{ key: "interval" }] } as unknown as Parameters<
       typeof refusedKey
@@ -197,7 +219,7 @@ describe("the Features page", () => {
     expect(html).toContain('aria-label="Installed Features"');
     expect(html).toContain('role="switch" aria-label="Acme Tasks"');
     expect(html).not.toContain('aria-label="Voice notes"');
-    expect(html).toContain("Crosses the Custody Boundary");
+    expect(html).toContain("Sends data off this machine");
     expect(html).toContain("<strong>Acme</strong>");
     expect(html).toContain("Linked tasks in Tasks");
   });
@@ -222,7 +244,7 @@ describe("the Features page", () => {
     expect(alone).not.toContain(">Disable</button>");
   });
 
-  it("draws the icon the build carries in the theme's colour, and initials for a Feature without one", () => {
+  it("draws the icon the build carries in the theme's colour, and no tile or initials for a Feature without one", () => {
     const html = renderToStaticMarkup(
       <FeaturesView
         actions={actions}
@@ -238,7 +260,7 @@ describe("the Features page", () => {
       renderToStaticMarkup(
         <FeaturesView actions={actions} initial={[feature({})]} />,
       ),
-    ).toContain(">AT</span>");
+    ).not.toContain("feature-icon");
   });
 
   it("asks a Feature that is on under an earlier reach to be confirmed again", () => {
@@ -259,6 +281,18 @@ describe("the Features page", () => {
       "What Acme changes has grown since you turned it on.",
     );
     expect(html).toContain("Confirm what Acme Tasks reaches");
+  });
+
+  it("never edits or saves a link", () => {
+    const link: FeatureField = {
+      key: "consent",
+      label: "Give access",
+      kind: "LINK",
+      value: "https://accounts.example/auth",
+      values: [],
+      options: [],
+    };
+    expect(inputs([link], { consent: "https://evil.example" })).toEqual([]);
   });
 
   it("says a Feature waits for the one it requires", () => {

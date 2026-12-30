@@ -51,19 +51,6 @@ export function withOutcome(cards: ApprovalCardState[], id: ApprovalId, outcome:
   return cards.map((card) => (card.request.approvalId === id ? { ...card, outcome, repliesAtOutcome: replies, error: undefined } : card));
 }
 
-/** A new Message from the user withdraws every request of the Session still waiting (ADR 0020). */
-export function withdrawSession(cards: ApprovalCardState[], sessionId: SessionId, replies: number): ApprovalCardState[] {
-  return cards.map((card) =>
-    card.request.sessionId === sessionId && !card.outcome
-      ? {
-          ...card,
-          outcome: { kind: "decided", decision: { approvalId: card.request.approvalId, status: "WITHDRAWN" }, alreadyRecorded: false },
-          repliesAtOutcome: replies,
-        }
-      : card,
-  );
-}
-
 /** Drops the cards of the Session whose outcome came before the latest stored reply. */
 export function dropAfterReply(cards: ApprovalCardState[], sessionId: SessionId, replies: number): ApprovalCardState[] {
   const kept = cards.filter(
@@ -114,10 +101,13 @@ export function toolKindLabel(kind: ApprovalRequest["kind"]): string {
   return kind === "LOOKUP" ? "Lookup" : "Outward Act";
 }
 
-/** A task write asks only while the turn holds outside content, and changes nothing outside this machine (ADR 0065). */
+/** A Task or Event write asks only while the turn holds outside content, and changes nothing outside this machine (ADR 0065, ADR 0095). */
 export function toolKindExplanation({ connector, kind }: Pick<ApprovalRequest, "connector" | "kind">): string {
   if (connector === "tasks") {
     return "A change to your Tasks. The assistant read outside content in this turn, so it asks first.";
+  }
+  if (connector === "calendar") {
+    return "A change to your own calendar. The assistant read outside content in this turn, so it asks first.";
   }
   return kind === "LOOKUP"
     ? "A Lookup sends the arguments below to the Connector and reads an answer back."
@@ -148,7 +138,7 @@ export const DISCLOSED_LABEL: Record<ApprovalChoice, string> = {
 const ALLOWED_SENTENCE: Record<ApprovalChoice, string> = {
   ONCE: "Allowed once.",
   SESSION: "Allowed for this Session.",
-  ALWAYS: "Always allowed. Revoke it in Privacy Status.",
+  ALWAYS: "Always allowed. Revoke it in Privacy.",
   DENY: "Denied.",
 };
 
@@ -159,7 +149,7 @@ export function decisionSentence(decision: ApprovalDecision): string {
     case "DENIED":
       return decision.reason ? `Denied. Reason: ${decision.reason}` : "Denied.";
     case "WITHDRAWN":
-      return "Withdrawn. A new Message from you ended the request before it was answered.";
+      return "Withdrawn before it was answered.";
     case "PENDING":
       return "Waiting for an answer.";
   }

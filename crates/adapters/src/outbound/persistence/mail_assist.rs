@@ -220,6 +220,15 @@ impl MailAssistStore for SqliteStore {
         })
     }
 
+    fn delete_if_body(&self, mail_id: &str, kind: MailAssistKind, body: &str) -> Result<usize, StoreError> {
+        self.with(|c| {
+            c.execute(
+                "DELETE FROM mail_assist WHERE mail_id = ?1 AND kind = ?2 AND body = ?3",
+                params![mail_id, kind.name(), body],
+            )
+        })
+    }
+
     fn delete_older_than(&self, kind: MailAssistKind, before: DateTime<Utc>) -> Result<usize, StoreError> {
         self.with(|c| {
             c.execute(

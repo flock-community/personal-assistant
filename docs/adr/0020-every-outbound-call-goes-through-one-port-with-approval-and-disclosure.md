@@ -6,6 +6,7 @@ Amended by ADR 0048: a listing of Linked Tasks does not stop the task tools.
 Amended by ADR 0049: a Disclosure can belong to no Session.
 Amended by ADR 0065: in a tainted turn a task write asks for an Approval instead of being refused.
 Amended by ADR 0070: the task writes of one turn wait as one group, and the turn goes on once the user answered each.
+Amended by ADR 0085: a new Message leaves a waiting request open.
 
 ## Context
 
@@ -63,8 +64,7 @@ Session, allow always, or refuse. A refusal can carry a reason.
   new Approval, even one approved "always". A Lookup approved "always" stays silent.
 - **Waiting.** A request for an Approval is stored, and the turn ends. The user's answer arrives as its own request,
   and the backend resumes the turn from the stored request. The stored request survives a restart and does not
-  expire. If the user sends a new Message instead, the request is withdrawn, and the model is told that the user went
-  on without approving.
+  expire. A new Message does not withdraw it (ADR 0085).
 - **Refusal.** The model receives "the user declined" and the reason, if the user gave one. The model replies without
   the call. The turn continues.
 - **Two devices.** The laptop and the phone can both show the request. The first answer counts. The other device then

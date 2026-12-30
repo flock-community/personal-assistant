@@ -29,10 +29,10 @@
             "panel": "#ffffffff",
             "chrome": "#fafbfce6",
             "ink": "#1f2430ff",
-            "muted": "#5d6573ff",
+            "muted": "#525a67ff",
             "line": "#8a93a35c",
             "line-soft": "#8a93a32e",
-            "accent": "#8f6a12ff",
+            "accent": "#86630fff",
             "accent-strong": "#6f520aff",
             "on-accent": "#ffffffff",
             "core": "#fff6d8ff",
@@ -40,8 +40,8 @@
             "frame": "#c9a227ff",
             "reactor": "#c99a1eff",
             "light": "#f0cd5cff",
-            "reactor-caption": "#8f6a12ff",
-            "pending": "#c2410cff",
+            "reactor-caption": "#86630fff",
+            "pending": "#a8430aff",
             "danger": "#b4232cff",
             "vignette": "#6b748426"
           }

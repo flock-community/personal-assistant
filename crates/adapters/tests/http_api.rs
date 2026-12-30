@@ -1,16 +1,23 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::DateTime;
 use futures_util::StreamExt;
 use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
-use pa_application::port::outbound::{MailAssistStore as _, ReplyStreams, TranscriptionError};
+use pa_application::port::outbound::{
+    MailAssistStore as _, ReplyStreams, SyncStore as _, TranscriptionError,
+};
 use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
 use pa_application::testing::{Answer, FakeSpeechServer, Fakes, ScriptedTranscriber};
+use pa_contract::Wire;
+use pa_contract::endpoint::open_reply_stream::{self, OpenReplyStream};
+use pa_contract::wirespec::RawResponse;
 use pa_domain::mail::{MailAssistEntry, MailAssistKind};
-use pa_domain::model::{MessageId, SessionId};
+use pa_domain::model::{ApprovalId, MessageId, SessionId};
 use pa_domain::round::BriefReply;
+use pa_domain::tasks::{CONSENT_VERSION, Consent, ExtensionSettings, Kept, RemoteTask};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use topcoat::router::{Body, Router};
@@ -35,8 +42,7 @@ fn api_with(fakes: Fakes, settings: Settings) -> Api {
     let ports = Ports { streams: streams.clone(), ..fakes.ports() };
     let fakes = fakes.clone();
     let services = Services::new(ports, settings, Arc::new(|text: &str| text.len() / 4)).unwrap();
-    let router =
-        http::routes(Router::builder()).app_context(Inbound::over(&services, streams.clone())).build();
+    let router = http::routes(Router::builder()).with(Inbound::over(&services, streams.clone())).build();
     Api { fakes, router, services, streams }
 }
 
@@ -223,9 +229,6 @@ async fn the_session_list_the_notebook_and_the_audit_export_answer_with_their_wi
         json!([{
             "sessionId": id,
             "openedAt": "2026-09-24T08:00:00Z",
-            "closedAt": null,
-            "thread": null,
-            "title": null,
             "lastActivityAt": "2026-09-24T10:00:03Z"
         }])
     );
@@ -248,12 +251,14 @@ async fn serve(api: &Api) -> std::net::SocketAddr {
 async fn a_client_that_connects_mid_reply_gets_the_reply_so_far_then_the_rest_over_the_websocket() {
     let api = api();
     let address = serve(&api).await;
-    let session = SessionId("s1".into());
+    let (_, opened) = api.call("POST", "/sessions", Some(json!({ "onboarding": false }))).await;
+    let id = opened["sessionId"].as_str().unwrap();
+    let session = SessionId(id.into());
     let answers = [MessageId::mint()];
     api.streams.delta(&session, &answers, "Hel", Default::default());
 
     let (mut socket, _) =
-        tokio_tungstenite::connect_async(format!("ws://{address}/sessions/s1/stream")).await.unwrap();
+        tokio_tungstenite::connect_async(format!("ws://{address}/sessions/{id}/stream")).await.unwrap();
     api.streams.delta(&session, &answers, "lo", Default::default());
 
     let next = |message: tokio_tungstenite::tungstenite::Message| -> Value {
@@ -264,6 +269,29 @@ async fn a_client_that_connects_mid_reply_gets_the_reply_so_far_then_the_rest_ov
     let delta = next(socket.next().await.unwrap().unwrap());
     assert_eq!((delta["kind"].as_str(), delta["text"].as_str()), (Some("DELTA"), Some("lo")));
     socket.close(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_stream_of_a_session_that_does_not_exist_is_refused_as_the_contract_says() {
+    let api = api();
+    let address = serve(&api).await;
+
+    let refused = tokio_tungstenite::connect_async(format!("ws://{address}/sessions/nope/stream")).await;
+
+    let Err(tokio_tungstenite::tungstenite::Error::Http(response)) = refused else {
+        panic!("the handshake was accepted")
+    };
+    let raw = RawResponse {
+        status_code: response.status().as_u16().into(),
+        headers: HashMap::new(),
+        body: response.body().clone(),
+    };
+    let Ok(open_reply_stream::Response::Response404(not_found)) =
+        OpenReplyStream::from_raw_response(&Wire, raw)
+    else {
+        panic!("not the contract's 404")
+    };
+    assert_eq!(not_found.body.code, "session-not-found");
 }
 
 #[tokio::test]
@@ -286,7 +314,7 @@ fn trusting(patterns: &[&str]) -> Api {
     let trusted = TrustedOrigins::new(patterns.iter().copied()).unwrap();
     api.router = trusted
         .guard(http::routes(Router::builder()))
-        .app_context(Inbound::over(&api.services, api.streams.clone()))
+        .with(Inbound::over(&api.services, api.streams.clone()))
         .build();
     api
 }
@@ -364,8 +392,10 @@ async fn the_own_origin_a_safe_method_and_a_client_without_browser_headers_pass_
 async fn a_page_of_a_trusted_pattern_opens_the_stream_and_another_is_refused() {
     let api = trusting(&["https://*.ts.net"]);
     let address = serve(&api).await;
+    let (_, opened) = api.call("POST", "/sessions", Some(json!({ "onboarding": false }))).await;
+    let id = opened["sessionId"].as_str().unwrap();
     let handshake = |origin: &str| {
-        let mut request = format!("ws://{address}/sessions/s1/stream").into_client_request().unwrap();
+        let mut request = format!("ws://{address}/sessions/{id}/stream").into_client_request().unwrap();
         request.headers_mut().insert("origin", origin.parse().unwrap());
         tokio_tungstenite::connect_async(request)
     };
@@ -432,6 +462,8 @@ mod modes {
         assert_eq!(catalog["voiceNoteDefault"], "BRAINDUMP");
         assert_eq!(catalog["modes"][3]["id"], "PLAN");
         assert_eq!(catalog["modes"][3]["builtIn"]["command"], "plan");
+        let limit = catalog["promptLimit"].as_u64().unwrap();
+        assert!((1..2000).contains(&limit), "promptLimit {limit} is the room under the framing cap");
 
         let mut change = catalog.clone();
         change["modes"].as_array_mut().unwrap().push(json!({
@@ -444,6 +476,7 @@ mod modes {
         assert_eq!(saved["modes"][6]["name"], "Coach");
         assert_eq!(saved["modes"][6]["builtIn"], Value::Null);
         assert_eq!(saved["sessionDefault"], "c0ffee");
+        assert_eq!(saved["promptLimit"], limit);
 
         let plain = json!({ "messages": [{ "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-23T06:00:00Z", "text": "hi" }] });
         let (_, receipt) = api.call("POST", "/messages", Some(plain)).await;
@@ -799,13 +832,8 @@ mod tasks {
                 "title": "Report",
                 "description": "",
                 "done": false,
-                "due": null,
-                "linked": null,
                 "pending": false,
                 "deleting": false,
-                "notice": null,
-                "repeats": null,
-                "replaced": null,
             })
         );
         let (_, listed) = api.call("GET", "/projects", None).await;
@@ -885,10 +913,7 @@ mod tasks {
             .await;
         assert_eq!(
             (status, edited),
-            (
-                200,
-                json!({ "projectId": work, "title": "Job", "description": "pays", "archived": false, "linked": null })
-            )
+            (200, json!({ "projectId": work, "title": "Job", "description": "pays", "archived": false }))
         );
         let (status, edited) = api
             .call(
@@ -917,17 +942,11 @@ mod tasks {
             listed,
             json!([{
                 "taskId": report,
-                "projectId": null,
                 "title": "Q3 report",
                 "description": "",
                 "done": false,
-                "due": null,
-                "linked": null,
                 "pending": false,
                 "deleting": false,
-                "notice": null,
-                "repeats": null,
-                "replaced": null,
             }])
         );
     }
@@ -1158,7 +1177,7 @@ mod tasks {
             .await;
         assert_eq!(
             edited,
-            json!({ "subtaskId": call, "taskId": rent, "title": "Phone", "description": "now", "done": false, "due": "2026-12-01", "linked": null, "pending": false, "deleting": false, "notice": null, "repeats": null, "replaced": null, "below": [] })
+            json!({ "subtaskId": call, "taskId": rent, "title": "Phone", "description": "now", "done": false, "due": "2026-12-01", "pending": false, "deleting": false, "below": [] })
         );
         assert_eq!(status, 200);
         let (status, done) =
@@ -1539,7 +1558,7 @@ mod tasks {
         let replaced = Replaced { title: Some("Mine".into()), ..Replaced::default() };
         api.fakes.store.save_agreed("acme", "t1", &agreed, &replaced).unwrap();
         let (_, tasks) = api.call("GET", "/tasks", None).await;
-        assert_eq!(tasks[0]["replaced"], json!({ "title": "Mine", "description": null, "due": null }));
+        assert_eq!(tasks[0]["replaced"], json!({ "title": "Mine" }));
 
         let (status, dismissed) = api.call("DELETE", &format!("/tasks/{task}/replaced"), None).await;
         assert_eq!((status, dismissed["replaced"].clone()), (200, json!(null)));
@@ -1686,53 +1705,45 @@ mod models {
     }
 }
 
+/// ADR 0092.
 #[tokio::test]
-async fn the_calendar_lists_its_events_in_the_place_zone_and_says_when_it_is_not_configured() {
-    use pa_application::testing::FakeCalendar;
-
-    let (status, off) = api().call("GET", "/calendar", None).await;
-    assert_eq!((status, off), (200, json!({ "configured": false, "events": null })));
-
-    let calendar = FakeCalendar { events: vec![("Viewing".into(), Some("Kerkstraat 3".into()))] };
-    let (status, on) = api_on(Fakes::new().with_calendar(calendar)).call("GET", "/calendar", None).await;
+async fn a_model_of_the_catalog_is_downloaded_once_and_its_progress_is_in_the_list() {
+    let api = api();
+    let models = json!([
+        { "name": "small", "size": "4 GB", "note": "The default.", "fits": "Mac with 16 GB", "onDisk": "ABSENT" },
+        { "name": "large", "size": "4 GB", "note": "The default.", "fits": "Mac with 16 GB", "onDisk": "READY" },
+    ]);
     assert_eq!(
-        (status, on),
-        (
-            200,
-            json!({ "configured": true, "events": [
-                { "title": "Viewing", "start": "2026-09-24T14:00:01+03:00", "end": "2026-09-24T15:00:01+03:00", "allDay": false, "location": "Kerkstraat 3" },
-            ] })
-        )
+        api.call("GET", "/models/downloads", None).await,
+        (200, json!({ "models": models, "login": { "state": "LOGGED_OUT" } }))
     );
+
+    let (status, list) = api.call("POST", "/models/downloads/login", None).await;
+    let waiting = json!({ "state": "WAITING", "url": "https://hf.co/oauth/device", "code": "ABCD-1234" });
+    assert_eq!((status, list["login"].clone()), (202, waiting));
+
+    let start = |name: &str| Some(json!({ "name": name }));
+    let (status, list) = api.call("POST", "/models/downloads", start("small")).await;
+    let running = json!({ "model": "small", "doneBytes": 1_000_000_000u64, "totalBytes": 4_000_000_000u64 });
+    assert_eq!((status, list["download"].clone()), (202, running));
+
+    for (name, status, code) in [
+        ("small", 409, "download-running"),
+        ("large", 409, "model-on-disk"),
+        ("../x", 400, "model-not-in-catalog"),
+    ] {
+        let (answered, problem) = api.call("POST", "/models/downloads", start(name)).await;
+        assert_eq!((answered, problem["code"].as_str()), (status, Some(code)));
+    }
 }
 
-/// The contract: "configured is false when no calendar address is set". Switched off on the Features page (ADR 0069) the
-/// address is still set: the Calendar tab must not tell the user to set CALENDAR_ICS_URL.
+/// The listing reads the Calendars of the store (ADR 0077), which `crates/app/tests/calendars.rs` covers with the
+/// composed backend. Here, with none wired, the calendar is configured and empty, and a wrong span is refused.
 #[tokio::test]
-async fn the_calendar_switched_off_on_the_features_page_still_says_its_address_is_configured_and_lists_nothing()
- {
-    use pa_application::testing::FakeCalendar;
-
-    let calendar = FakeCalendar { events: vec![("Viewing".into(), None)] };
-    let off = Settings { calendar_enabled: false, ..Settings::default() };
-    let (status, listing) =
-        api_with(Fakes::new().with_calendar(calendar), off).call("GET", "/calendar", None).await;
-
-    assert_eq!(status, 200);
-    assert!(!listing.to_string().contains("Viewing"), "{listing}");
-    assert_eq!(listing["configured"], true, "{listing}");
-}
-
-#[tokio::test]
-async fn the_calendar_lists_the_days_from_up_to_to_in_the_place_zone_and_refuses_a_wrong_span() {
-    use pa_application::testing::FakeCalendar;
-
-    let calendar = FakeCalendar { events: vec![("Viewing".into(), None)] };
-    let api = api_on(Fakes::new().with_calendar(calendar));
-    let (status, found) = api.call("GET", "/calendar?from=2026-10-05&to=2026-10-12", None).await;
-    assert_eq!(status, 200);
-    assert_eq!(found["events"][0]["start"], "2026-10-05T01:00:00+03:00");
-    assert_eq!(found["events"][0]["end"], "2026-10-05T02:00:00+03:00");
+async fn the_calendar_with_no_calendars_wired_is_empty_and_a_wrong_span_is_refused() {
+    let api = api();
+    let (status, empty) = api.call("GET", "/calendar", None).await;
+    assert_eq!((status, empty), (200, json!({ "configured": true, "events": [] })));
 
     for query in [
         "from=2026-10-05",
@@ -1745,13 +1756,90 @@ async fn the_calendar_lists_the_days_from_up_to_to_in_the_place_zone_and_refuses
     }
 }
 
+/// The addresses of one ICS calendar, "Work"; adding or removing changes nothing.
+struct OneAddress;
+
+#[async_trait::async_trait]
+impl pa_application::port::inbound::CalendarAddresses for OneAddress {
+    fn list(&self) -> Result<Vec<(String, String)>, pa_application::port::outbound::StoreError> {
+        Ok(vec![("work".into(), "Work".into())])
+    }
+
+    async fn add(
+        &self,
+        name: &str,
+        _: &str,
+    ) -> Result<(String, String), pa_application::port::inbound::CalendarRefusal> {
+        Ok(("new".into(), name.into()))
+    }
+
+    async fn remove(
+        &self,
+        id: &str,
+    ) -> Result<(String, String), pa_application::port::inbound::CalendarRefusal> {
+        Ok((id.into(), "Work".into()))
+    }
+}
+
+/// The Calendar routes over a real store (ADR 0077), so the wire samples hold every calendar type.
+#[tokio::test]
+async fn the_calendar_routes_list_create_change_and_delete_calendars_and_events() {
+    let api = api();
+    let router = http::routes(Router::builder())
+        .with(Inbound::over(&api.services, api.streams.clone()).with_calendar_addresses(Arc::new(OneAddress)))
+        .build();
+    let api = Api { router, ..api };
+
+    let (status, sport) =
+        api.call("POST", "/calendars", Some(json!({ "name": "Sport", "colour": "#22aa55" }))).await;
+    assert_eq!(status, 200, "{sport}");
+    let sport = sport["id"].as_str().unwrap().to_string();
+    let (status, event) = api
+        .call(
+            "POST",
+            "/calendar/events",
+            Some(json!({ "calendarId": sport, "title": "Run", "start": "2026-10-05T07:00", "end": "2026-10-05T08:00",
+                         "allDay": false, "location": "Park", "notes": "Easy pace" })),
+        )
+        .await;
+    assert_eq!(status, 200, "{event}");
+    let id = event["id"].as_str().unwrap().to_string();
+    let (_, week) = api.call("GET", "/calendar?from=2026-10-05&to=2026-10-12", None).await;
+    assert_eq!(week["events"][0]["title"], "Run");
+    let (status, moved) = api
+        .call(
+            "PUT",
+            &format!("/calendar/events/{id}"),
+            Some(json!({ "calendarId": sport, "title": "Run", "start": "2026-10-06", "end": "2026-10-07", "allDay": true })),
+        )
+        .await;
+    assert_eq!((status, moved["allDay"].as_bool()), (200, Some(true)));
+    let (_, calendars) = api.call("GET", "/calendars", None).await;
+    assert_eq!(calendars.as_array().unwrap().len(), 2);
+    let (status, _) = api
+        .call(
+            "PUT",
+            &format!("/calendars/{sport}"),
+            Some(json!({ "name": "Running", "assistantReads": false })),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(api.call("DELETE", &format!("/calendar/events/{id}"), None).await.0, 200);
+    assert_eq!(api.call("DELETE", &format!("/calendars/{sport}"), None).await.0, 200);
+    let (status, missing) = api.call("DELETE", &format!("/calendars/{sport}"), None).await;
+    assert_eq!((status, missing["code"].as_str()), (404, Some("not-found")));
+
+    let (_, addresses) = api.call("GET", "/calendars/ics", None).await;
+    assert_eq!(addresses, json!([{ "id": "work", "name": "Work" }]));
+    let added = json!({ "name": "Home", "address": "https://calendar.example/home.ics" });
+    assert_eq!(api.call("POST", "/calendars/ics", Some(added)).await.0, 200);
+    assert_eq!(api.call("DELETE", "/calendars/ics/work", None).await.0, 200);
+}
+
 #[tokio::test]
 async fn the_mail_routes_say_when_gmail_is_off_and_otherwise_list_labels_search_and_read() {
     let (status, off) = api().call("GET", "/mail", None).await;
-    assert_eq!(
-        (status, off),
-        (200, json!({ "configured": false, "messages": [], "next": null, "capped": false }))
-    );
+    assert_eq!((status, off), (200, json!({ "configured": false, "messages": [], "capped": false })));
     let (status, off) = api().call("GET", "/mail/labels", None).await;
     assert_eq!((status, off), (200, json!({ "configured": false, "labels": [] })));
     assert_eq!(api().call("GET", "/mail/m1", None).await.0, 404);
@@ -1797,7 +1885,7 @@ async fn the_related_pages_of_a_mail_name_its_sender_and_answer_each_failure_wit
             200,
             json!({
                 "pages": [],
-                "sender": { "address": "anna@example.com", "relationId": null, "name": null, "unconfirmed": false }
+                "sender": { "address": "anna@example.com", "unconfirmed": false }
             })
         )
     );
@@ -1811,16 +1899,7 @@ async fn the_related_pages_of_a_mail_name_its_sender_and_answer_each_failure_wit
 async fn the_mail_assist_routes_compute_store_and_read_back_the_summary_verdict_and_draft() {
     let api = api_on(Fakes::new().with_gmail());
     let (status, empty) = api.call("GET", "/mail/m1/assist", None).await;
-    assert_eq!(
-        (status, empty),
-        (
-            200,
-            json!({
-                "summary": null, "verdict": null, "draft": null, "proposal": null,
-                "summaryFailure": null, "verdictFailure": null
-            })
-        )
-    );
+    assert_eq!((status, empty), (200, json!({})));
 
     let (status, summary) = api.call("POST", "/mail/m1/summary", None).await;
     assert_eq!((status, summary), (200, json!({ "summary": "Mail summary." })));
@@ -1881,10 +1960,7 @@ async fn the_mails_with_a_saved_draft_are_listed_a_page_at_a_time() {
     assert_eq!((second["messages"][0]["id"].clone(), second["next"].clone()), (json!("m1"), Value::Null));
 
     let (status, off) = self::api().call("GET", "/mail/drafts", None).await;
-    assert_eq!(
-        (status, off),
-        (200, json!({ "configured": false, "messages": [], "next": null, "capped": false }))
-    );
+    assert_eq!((status, off), (200, json!({ "configured": false, "messages": [], "capped": false })));
 }
 
 #[tokio::test]
@@ -1919,8 +1995,8 @@ async fn the_mail_inbox_run_is_run_read_as_a_report_and_closed_row_by_row() {
         json!({
             "mailId": "m2", "runId": 1, "from": "Anna <anna@example.com>", "subject": "Viewing",
             "date": "Tue, 22 Sep 2026 09:00:00 +0200", "found": true, "state": "PROPOSED",
-            "proposals": [{ "act": "KEEP", "reason": "ok", "title": null, "due": null }], "applied": [],
-            "spam": false, "failure": null, "closed": null
+            "proposals": [{ "act": "KEEP", "reason": "ok" }], "applied": [],
+            "spam": false
         })
     );
     let (status, again) = api.call("GET", "/mail/runs/latest", None).await;
@@ -2016,6 +2092,75 @@ async fn apply_makes_the_tasks_of_a_row_and_undo_removes_them() {
 }
 
 #[tokio::test]
+async fn undo_of_a_row_with_a_linked_task_answers_409_and_the_row_stays_applied() {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    let fakes = Fakes::new().with_gmail_mails(1).with_task_extension();
+    let connected = ExtensionSettings {
+        connected_at: Some("2026-09-24T08:00:00Z".parse().unwrap()),
+        consent: Some(Consent { id: ApprovalId::mint(), version: CONSENT_VERSION }),
+        kept: Kept::All,
+        interval_minutes: 5,
+    };
+    fakes.store.save_extension_settings("acme", &connected).unwrap();
+    let api = api_with(fakes.clone(), settings);
+    let (_, mut report) = api.call("POST", "/mail/runs", None).await;
+    while report["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        report = api.call("GET", "/mail/runs/latest", None).await.1;
+    }
+    let apply = json!({ "tasks": [{ "act": "TASK", "title": "Pay", "due": null }] });
+    api.call("POST", "/mail/runs/mails/m1/apply", Some(apply)).await;
+    let (_, tasks) = api.call("GET", "/tasks", None).await;
+    let remote = RemoteTask {
+        id: "r1".into(),
+        project_id: "p1".into(),
+        parent: None,
+        title: "Pay".into(),
+        description: String::new(),
+        done: false,
+        due: None,
+        repeats: None,
+    };
+    fakes.store.link_created("acme", tasks[0]["taskId"].as_str().unwrap(), &remote).unwrap();
+
+    let (status, refused) = api.call("POST", "/mail/runs/mails/m1/undo", None).await;
+
+    assert_eq!((status, refused["code"].clone()), (409, json!("mail-run-undo-linked")));
+    let (_, latest) = api.call("GET", "/mail/runs/latest", None).await;
+    assert_eq!(latest["rows"][0]["applied"], json!(["TASK"]));
+}
+
+#[tokio::test]
+async fn a_reply_row_carries_its_draft_and_apply_at_the_draft_cap_answers_409_and_makes_nothing() {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    settings.mail_assist.draft.cap = 0;
+    let fakes = Fakes::new().with_gmail_mails(1);
+    fakes
+        .model
+        .proposal(Ok(pa_domain::mail::MailProposal::new(pa_domain::mail::ProposedAct::Reply, "Anna asks.")));
+    let api = api_with(fakes, settings);
+    let (_, mut report) = api.call("POST", "/mail/runs", None).await;
+    while report["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        report = api.call("GET", "/mail/runs/latest", None).await.1;
+    }
+    assert_eq!(report["rows"][0]["proposals"][0]["act"], json!("REPLY"));
+    assert_eq!(report["rows"][0]["proposals"][0]["draft"], json!("Reply draft."));
+
+    let reply = json!({ "tasks": [{ "act": "REPLY", "title": "", "due": null }] });
+    let (status, full) = api.call("POST", "/mail/runs/mails/m1/apply", Some(reply)).await;
+
+    assert_eq!((status, full["code"].clone()), (409, json!("mail-run-drafts-full")));
+    let (_, latest) = api.call("GET", "/mail/runs/latest", None).await;
+    assert_eq!(
+        (latest["rows"][0]["closed"].clone(), latest["rows"][0]["applied"].clone()),
+        (json!(null), json!([]))
+    );
+}
+
+#[tokio::test]
 async fn the_mail_assist_routes_answer_each_failure_with_its_own_problem() {
     let off = api();
     for (method, path) in [("POST", "/mail/m1/summary"), ("POST", "/mail/m1/verdict")] {
@@ -2091,7 +2236,6 @@ async fn archive_asks_then_always_is_kept_for_the_button_and_the_second_archive_
             "tool": "archive_message",
             "arguments": "{\"message_id\":\"m1\"}",
             "offered": ["ONCE", "ALWAYS", "DENY"],
-            "alwaysWithheld": null
         })
     );
     assert_eq!(api.call("GET", "/disclosures", None).await.1, json!([]));
@@ -2174,9 +2318,59 @@ async fn archive_offers_no_always_for_a_mail_without_a_verdict_refuses_it_and_an
         refusing.call("POST", "/mail/m1/unarchive", Some(json!({ "choice": "ONCE" }))).await;
     assert_eq!(
         (status, problem["code"].clone(), problem["description"].clone()),
-        (409, json!("mail-act-refused"), json!("Gmail refused the change. Nothing was changed"))
+        (409, json!("mail-act-refused"), json!("The change was refused. Nothing was changed"))
     );
     assert_eq!(refusing.call("GET", "/disclosures", None).await.1.as_array().unwrap().len(), 1);
+}
+
+/// ADR 0078: Report spam offers once and deny only, whatever the verdict says, and says why. ALWAYS answers 400. A sent
+/// Report spam moves the mail to Spam and the mail says so; Not spam moves it back.
+#[tokio::test]
+async fn report_spam_asks_with_once_and_deny_only_moves_the_mail_to_spam_and_not_spam_moves_it_back() {
+    let api = api_on(Fakes::new().with_gmail());
+    assert_eq!(api.call("POST", "/mail/m1/verdict", None).await.0, 200);
+
+    let (status, asked) = api.call("POST", "/mail/m1/spam", Some(json!({}))).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        asked,
+        json!({
+            "status": "APPROVAL_NEEDED",
+            "connector": "gmail",
+            "tool": "report_spam",
+            "arguments": "{\"message_id\":\"m1\"}",
+            "offered": ["ONCE", "DENY"],
+            "alwaysWithheld": "NEVER"
+        })
+    );
+    let (status, refused) = api.call("POST", "/mail/m1/spam", Some(json!({ "choice": "ALWAYS" }))).await;
+    assert_eq!((status, refused["code"].clone()), (400, json!("approval-choice-not-offered")));
+    assert_eq!(api.call("GET", "/disclosures", None).await.1, json!([]));
+
+    let (status, done) = api.call("POST", "/mail/m1/spam", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, done["status"].clone()), (200, json!("DONE")));
+    let (_, spam) = api.call("GET", "/mail/m1", None).await;
+    assert_eq!(
+        (spam["inInbox"].clone(), spam["archived"].clone(), spam["inSpam"].clone()),
+        (json!(false), json!(false), json!(true))
+    );
+    assert_eq!(api.call("GET", "/approvals/standing", None).await.1, json!([]));
+
+    let (status, undo) = api.call("POST", "/mail/m1/unspam", Some(json!({}))).await;
+    assert_eq!(
+        (status, undo["tool"].clone(), undo["offered"].clone()),
+        (200, json!("unreport_spam"), json!(["ONCE", "DENY"]))
+    );
+    let (status, undone) = api.call("POST", "/mail/m1/unspam", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, undone["status"].clone()), (200, json!("DONE")));
+    let (_, back) = api.call("GET", "/mail/m1", None).await;
+    assert_eq!((back["inInbox"].clone(), back["inSpam"].clone()), (json!(true), json!(false)));
+    assert_eq!(api.call("GET", "/disclosures", None).await.1.as_array().unwrap().len(), 2);
+
+    // The mail is back in the inbox: Not spam asks nothing and writes no Disclosure.
+    let (status, problem) = api.call("POST", "/mail/m1/unspam", Some(json!({}))).await;
+    assert_eq!((status, problem["code"].clone()), (409, json!("mail-not-in-spam")));
+    assert_eq!(api.call("GET", "/disclosures", None).await.1.as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -2185,10 +2379,7 @@ async fn the_proposal_route_asks_once_and_the_stored_proposal_comes_with_the_ass
 
     let (status, proposal) = api.call("POST", "/mail/m1/proposal", None).await;
 
-    assert_eq!(
-        (status, proposal.clone()),
-        (200, json!({ "act": "KEEP", "reason": "ok", "title": null, "due": null }))
-    );
+    assert_eq!((status, proposal.clone()), (200, json!({ "act": "KEEP", "reason": "ok" })));
     assert_eq!(api.call("GET", "/mail/m1/assist", None).await.1["proposal"], proposal);
     let (status, problem) = api_on(Fakes::new()).call("POST", "/mail/m1/proposal", None).await;
     assert_eq!((status, problem["code"].clone()), (404, json!("mail-not-found")));
@@ -2217,7 +2408,7 @@ async fn discuss_opens_a_session_with_the_mail_and_removing_the_mail_keeps_the_s
     assert_eq!(session["messages"][0]["role"], "ASSISTANT");
     let id = session["sessionId"].as_str().unwrap();
     let (status, removed) = api.call("DELETE", &format!("/sessions/{id}/mail"), None).await;
-    assert_eq!((status, removed["mail"].clone()), (200, json!({ "mailId": null })));
+    assert_eq!((status, removed["mail"].clone()), (200, json!({})));
     let (_, plain) = api.call("POST", "/sessions", Some(json!({ "onboarding": false }))).await;
     assert_eq!(plain["mail"], Value::Null);
     let plain_id = plain["sessionId"].as_str().unwrap();
@@ -2275,10 +2466,7 @@ mod approvals {
         assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
         let (status, decision) = api.call("POST", &path, Some(json!({ "choice": "ALWAYS" }))).await;
         assert_eq!(status, 200);
-        assert_eq!(
-            decision,
-            json!({ "approvalId": approval, "status": "ALLOWED", "choice": "ALWAYS", "reason": null })
-        );
+        assert_eq!(decision, json!({ "approvalId": approval, "status": "ALLOWED", "choice": "ALWAYS" }));
         api.services.replies.idle(&SessionId(id.clone())).await;
 
         let (status, again) =
@@ -2329,7 +2517,7 @@ mod approvals {
         );
     }
 
-    /// A stub whose `plan` the user may change in the Approval (ADR 0078), next to `search`, which they may not.
+    /// A stub whose `plan` the user may change in the Approval (ADR 0099), next to `search`, which they may not.
     fn editable() -> Api {
         let tool = |name: &str, kind, editable| pa_domain::connector::ConnectorTool {
             name: name.into(),
@@ -2410,7 +2598,7 @@ mod approvals {
         assert_eq!(frame["answers"].as_array().unwrap().len(), 1);
         assert_eq!(
             frame.as_object().unwrap().keys().map(String::as_str).collect::<Vec<_>>(),
-            ["answers", "approval", "failure", "kind", "sessionId", "shortfall", "stats", "text"]
+            ["answers", "approval", "kind", "sessionId", "stats", "text"]
         );
         assert_eq!((&frame["failure"], &frame["shortfall"]), (&Value::Null, &Value::Null));
         assert_eq!(
@@ -2419,7 +2607,6 @@ mod approvals {
                 "approvalId",
                 "arguments",
                 "connector",
-                "diff",
                 "editable",
                 "group",
                 "kind",
@@ -2525,6 +2712,7 @@ async fn a_voice_note_starts_in_the_mode_the_user_chose_for_voice_notes() {
     let api = api_on(Fakes::new().with_transcriber(ScriptedTranscriber::hearing("Pack the van.")));
     let (_, mut catalog) = api.call("GET", "/modes", None).await;
     catalog["voiceNoteDefault"] = json!("PLAN");
+    catalog["modes"][3]["retired"] = json!(false);
     assert_eq!(api.call("PUT", "/modes", Some(catalog)).await.0, 200);
 
     let (_, receipt) = api.voice_note(&MessageId::mint().to_string(), NOTE_AT, vec![1]).await;
@@ -2808,10 +2996,7 @@ async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
 
     let (status, none) = api.call("GET", "/vault", None).await;
     assert_eq!(status, 200);
-    assert_eq!(
-        none,
-        json!({ "path": null, "writableFolder": "Assistant", "source": "NONE", "available": false })
-    );
+    assert_eq!(none, json!({ "writableFolder": "Assistant", "source": "NONE", "available": false }));
 
     let (status, saved) = api
         .call("PUT", "/vault", Some(json!({ "path": "/home/me/vault", "writableFolder": "Claude/" })))
@@ -2832,10 +3017,7 @@ async fn the_vault_routes_show_save_refuse_and_forget_the_users_vault() {
 
     let (status, off) = api.call("PUT", "/vault", Some(json!({ "path": "" }))).await;
     assert_eq!(status, 200);
-    assert_eq!(
-        off,
-        json!({ "path": null, "writableFolder": "Assistant", "source": "SAVED", "available": false })
-    );
+    assert_eq!(off, json!({ "writableFolder": "Assistant", "source": "SAVED", "available": false }));
 
     let (status, forgotten) = api.call("DELETE", "/vault", None).await;
     assert_eq!(status, 200);
@@ -2853,10 +3035,7 @@ async fn a_round_run_from_the_client_writes_the_latest_developments_that_the_sta
     let api = api_on(fakes);
     api.call("PUT", "/vault", Some(json!({ "path": "/home/me/vault" }))).await;
     let (_, before) = api.call("GET", "/rounds", None).await;
-    assert_eq!(
-        before,
-        json!({ "enabled": false, "last": null, "nextDueAt": null, "quiet": false, "brief": null })
-    );
+    assert_eq!(before, json!({ "enabled": false, "quiet": false }));
 
     let (status, run) = api.call("POST", "/rounds/run", None).await;
 
@@ -3128,7 +3307,7 @@ mod sync {
         let mut bad = drop.clone();
         bad["unkept"] = json!("maybe");
         let (status, problem) = api.call("PUT", "/sync/acme/settings", Some(bad)).await;
-        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+        assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "unkept" })));
 
         let remove = json!({ "keepAll": false, "intervalMinutes": 5, "unkept": "remove" });
         let (status, view) = api.call("PUT", "/sync/acme/settings", Some(remove)).await;
@@ -3166,7 +3345,7 @@ mod sync {
         let (status, problem) = api.call("PUT", "/sync/acme/settings", Some(bad)).await;
         assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
         for interval in [json!(-1), json!(u64::from(u32::MAX) + 1)] {
-            let bad = json!({ "keepAll": true, "intervalMinutes": interval, "unkept": "maybe" });
+            let bad = json!({ "keepAll": true, "intervalMinutes": interval });
             let (status, problem) = api.call("PUT", "/sync/nope/settings", Some(bad)).await;
             assert_eq!(
                 (status, problem),
@@ -3308,12 +3487,11 @@ mod request_bodies {
     }
 
     #[tokio::test]
-    async fn an_id_that_is_not_a_uuid_is_404_whatever_the_body_and_an_unknown_uuid_has_its_body_read_first() {
+    async fn an_answer_to_an_approval_has_its_body_read_before_its_id_is_looked_up() {
         let api = api_on(Fakes::new().with_connector(StubConnector::new()));
         let unknown = format!("/approvals/{}/answer", MessageId::mint());
 
-        let (status, _) =
-            api.call("POST", "/approvals/nope/answer", Some(json!({ "choice": "NEVER" }))).await;
+        let (status, _) = api.call("POST", "/approvals/nope/answer", Some(json!({ "choice": "ONCE" }))).await;
         assert_eq!(status, 404);
         let (status, problem) = api.call("POST", &unknown, Some(json!({ "choice": "NEVER" }))).await;
         assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "choice" })));
@@ -3324,9 +3502,7 @@ mod request_bodies {
             api.call("POST", &unknown, Some(json!({ "choice": "ONCE", "extra": 1 }))).await;
         assert_eq!((status, problem["code"].as_str()), (404, Some("approval-not-found")));
         let (status, _) = api.call("POST", "/approvals/nope/answer", Some(json!({}))).await;
-        assert_eq!(status, 404);
-        let (status, _) = post_text(&api, "/approvals/nope/answer", "not json").await;
-        assert_eq!(status, 404);
+        assert_eq!(status, 400);
         let (status, problem) = post_text(&api, &unknown, "not json").await;
         assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
     }
@@ -3348,6 +3524,7 @@ mod request_bodies {
 /// What the types Wirespec 0.24.0 generates for Rust make of this backend's wire (PER-178).
 /// Each test pins today's answer; one that flips means the emitter changed.
 mod wirespec_wire {
+    use pa_contract::model::assistant_role::AssistantRole;
     use pa_contract::model::context_settings::ContextSettings;
     use pa_contract::model::harness_settings::HarnessSettings;
     use pa_contract::model::harness_view::HarnessView;
@@ -3356,12 +3533,12 @@ mod wirespec_wire {
     use pa_contract::model::message_id::MessageId as WireMessageId;
     use pa_contract::model::model_health::ModelHealth;
     use pa_contract::model::model_list::ModelList;
-    use pa_contract::model::role::Role;
     use pa_contract::model::send_messages::SendMessages;
     use pa_contract::model::send_messages_receipt::SendMessagesReceipt;
     use pa_contract::model::session::Session;
     use pa_contract::model::session_summary::SessionSummary;
     use pa_contract::model::user_message_input::UserMessageInput;
+    use pa_contract::model::user_role::UserRole;
 
     use super::*;
 
@@ -3390,9 +3567,9 @@ mod wirespec_wire {
 
         let read = serde_json::from_value::<Session>(session.clone()).unwrap();
 
-        assert!(matches!(&read.messages[0], Message::UserMessage(m) if m.role == Role::USER), "{read:?}");
+        assert!(matches!(&read.messages[0], Message::UserMessage(m) if m.role == UserRole::USER), "{read:?}");
         let Message::AssistantMessage(reply) = &read.messages[1] else { panic!("{read:?}") };
-        assert_eq!(reply.role, Role::ASSISTANT);
+        assert_eq!(reply.role, AssistantRole::ASSISTANT);
         assert_eq!(reply.answers[0].value, session["messages"][0]["messageId"].as_str().unwrap());
         let (_, list) = api.call("GET", "/sessions", None).await;
         assert_eq!(serde_json::from_value::<Vec<SessionSummary>>(list).unwrap()[0].session_id.value, id);
@@ -3456,4 +3633,68 @@ async fn a_reply_lists_the_task_its_call_created_as_a_link() {
         session["messages"][1]["links"],
         json!([{ "kind": "TASK", "id": tasks[0]["taskId"], "title": "Report" }])
     );
+}
+
+#[tokio::test]
+async fn the_undo_of_inform_answers_stays_when_the_text_cannot_be_removed_and_424_with_a_vault_word_when_the_vault_is_off()
+ {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    settings.mail_assist.enabled = true;
+    settings.vault = Some(pa_domain::vault::VaultChoice::new("/home/me/vault", None));
+    let fakes = Fakes::new().with_gmail_mails(1);
+    fakes.vault.folder("/home/me/vault");
+    fakes.vault.put("Projects/Plan.md", "# Plan\n\nPapers.\n", "2026-09-20T10:00:00Z");
+    fakes
+        .model
+        .proposal(Ok(pa_domain::mail::MailProposal::new(pa_domain::mail::ProposedAct::Inform, "News.")));
+    let api = api_with(fakes, settings);
+    api.call("POST", "/mail/runs", None).await;
+    while api.call("GET", "/mail/runs/latest", None).await.1["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let inform = json!({ "note": "Projects/Plan.md", "text": "Viewing at 14:00.", "choice": "ONCE" });
+    let (status, done) = api.call("POST", "/mail/runs/mails/m1/inform", Some(inform)).await;
+    assert_eq!((status, done["status"].clone()), (200, json!("DONE")));
+
+    api.fakes.vault.remove_folder("/home/me/vault");
+    let (status, off) =
+        api.call("POST", "/mail/runs/mails/m1/inform/undo", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, off["code"].clone()), (424, json!("mail-unavailable")));
+    assert!(!off["description"].as_str().unwrap().contains("mailbox"), "{off}");
+    api.fakes.vault.folder("/home/me/vault");
+
+    let edited = api.fakes.vault.get("Projects/Plan.md").unwrap().replace("Viewing at 14:00.", "My words.");
+    api.fakes.vault.put("Projects/Plan.md", &edited, "2026-09-26T10:00:00Z");
+    let (status, stays) =
+        api.call("POST", "/mail/runs/mails/m1/inform/undo", Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!((status, stays["status"].clone()), (200, json!("STAYS")));
+    let shown: Value = serde_json::from_str(stays["arguments"].as_str().unwrap()).unwrap();
+    assert_eq!(shown["note"], json!("Projects/Plan.md"));
+    assert_eq!(api.fakes.vault.get("Projects/Plan.md").unwrap(), edited);
+}
+
+#[tokio::test]
+async fn inform_on_a_row_whose_proposals_do_not_include_inform_is_refused_with_409_and_writes_nothing() {
+    let mut settings = Settings::default();
+    settings.mail_inbox_run.enabled = true;
+    settings.mail_assist.enabled = true;
+    settings.vault = Some(pa_domain::vault::VaultChoice::new("/home/me/vault", None));
+    let fakes = Fakes::new().with_gmail_mails(1);
+    fakes.vault.folder("/home/me/vault");
+    fakes.vault.put("Projects/Plan.md", "# Plan\n\nPapers.\n", "2026-09-20T10:00:00Z");
+    fakes
+        .model
+        .proposal(Ok(pa_domain::mail::MailProposal::new(pa_domain::mail::ProposedAct::Archive, "News.")));
+    let api = api_with(fakes, settings);
+    api.call("POST", "/mail/runs", None).await;
+    while api.call("GET", "/mail/runs/latest", None).await.1["running"] == json!(true) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    let inform = json!({ "note": "Projects/Plan.md", "text": "Viewing at 14:00.", "choice": "ONCE" });
+
+    let (status, refused) = api.call("POST", "/mail/runs/mails/m1/inform", Some(inform)).await;
+
+    assert_eq!((status, refused["code"].clone()), (409, json!("mail-inform-refused")));
+    assert_eq!(api.fakes.vault.get("Projects/Plan.md").as_deref(), Some("# Plan\n\nPapers.\n"));
 }

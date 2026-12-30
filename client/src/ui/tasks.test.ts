@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Project, Subtask, Task } from "../capture/port";
-import { close, failed, globalMove, origin, overdue, today, visible, replaced, unassigned, initialTasksState, linkTarget, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, shownProjects, moveTo, open, showTab, taskProblem, tasksOf, changeable, completedNotice, completedWith, answerIsStale, mayRefetch, notSent, deleteTaskQuestion, deleteSubtaskQuestion, subtasksBelow, withoutDeleted, noticeNote, replacedSubtask, subtasksOf, withSubtasksOf, replacedNote } from "./tasks";
+import { close, failed, globalMove, origin, overdue, today, visible, replaced, initialTasksState, linkTarget, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, shownProjects, moveTo, open, showTab, taskProblem, tasksOf, changeable, completedNotice, completedWith, answerIsStale, mayRefetch, notSent, deleteTaskQuestion, deleteSubtaskQuestion, subtasksBelow, withoutDeleted, noticeNote, replacedSubtask, subtasksOf, withSubtasksOf, replacedNote } from "./tasks";
 
 const names = { acme: "Acme" };
 
@@ -152,13 +152,6 @@ describe("putting a Task in a Project", () => {
   });
 });
 
-describe("deleting a Project", () => {
-  it("leaves its Tasks in no Project at their places in the rank, and the others as they are", () => {
-    const tasks = [task("a", "p1"), task("b", "p2"), task("c", "p1"), task("d")];
-    expect(unassigned(tasks, "p1")).toEqual([task("a"), task("b", "p2"), task("c"), task("d")]);
-  });
-});
-
 describe("Subtasks", () => {
   const sub = (subtaskId: string, taskId: string, done = false): Subtask => ({ subtaskId, taskId, title: subtaskId, description: "", done });
   const all = [sub("a", "t1"), sub("b", "t1", true), sub("c", "t2")];
@@ -200,6 +193,12 @@ describe("Subtasks", () => {
     expect(deleteTaskQuestion(linked, [own("Oat"), own("Soy")], names)).toBe("Delete t1? It is deleted at Acme too, with its 2 sub-tasks: Oat, Soy.");
     expect(deleteSubtaskQuestion(own("Oat"), [], names)).toBe("Delete Oat? It is deleted at Acme too.");
     expect(deleteSubtaskQuestion({ ...own("Oat"), linked: null })).toBe("Delete Oat?");
+  });
+
+  it("the question before a delete at a shared Connector says that it is not deleted there", () => {
+    const comesBack = "Delete t1? It is not deleted at Acme, so it comes back here after a few Syncs.";
+    expect(deleteTaskQuestion({ ...task("t1"), linked: "acme" }, [], names, ["acme"])).toBe(comesBack);
+    expect(deleteSubtaskQuestion({ subtaskId: "s1", taskId: "t1", title: "t1", description: "", done: false, linked: "acme" }, [], names, ["acme"])).toBe(comesBack);
   });
 
   it("the question before a linked Subtask is deleted names the Subtasks below it, which go with it at Acme", () => {

@@ -563,6 +563,7 @@ mod tests {
             truncated: false,
             in_inbox: true,
             archived: false,
+            in_spam: false,
         })));
         let read = text(&app, 100, 20);
         assert!(

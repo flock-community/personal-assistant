@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, mailDrafts, mailAct, proposeMailAct, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
+import { answerCalendars, createCalendarData } from "./fake-calendars";
+import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, mailDrafts, mailAct, runMailInbox, informMailRunRow, undoInformMailRunRow, vaultNotes, proposeMailAct, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -253,6 +254,53 @@ describe("calendar", () => {
   });
 });
 
+describe("calendars", () => {
+  const now = new Date("2026-11-06T12:00:00Z");
+  const call = (data: ReturnType<typeof createCalendarData>, method: string, url: string, body?: unknown) =>
+    answerCalendars(data, method, url, body === undefined ? "" : JSON.stringify(body), now)!;
+
+  it("starts with Personal and the read-only ICS calendar Work, and lists a range's events of both", () => {
+    const data = createCalendarData(now);
+    expect((call(data, "GET", "/calendars").body as { name: string }[]).map((calendar) => calendar.name)).toEqual(["Personal", "Work"]);
+    const { events } = call(data, "GET", "/calendar?from=2026-11-05&to=2026-11-08").body as { events: { title: string }[] };
+    expect(events.map((event) => event.title)).toEqual(["Sprint retro", "Standup", "Team lunch", "Dentist"]);
+  });
+
+  it("creates, moves and deletes an Event in a writable Calendar, and refuses one in Work", () => {
+    const data = createCalendarData(now);
+    const draft = { calendarId: "personal", title: "Call Mum", start: "2026-11-06T18:00", end: "2026-11-06T18:30", allDay: false };
+    const created = call(data, "POST", "/calendar/events", draft);
+    expect(created.body).toMatchObject({ title: "Call Mum", start: "2026-11-06T18:00:00+00:00", writable: true });
+    const id = (created.body as { id: string }).id;
+    expect(call(data, "PUT", `/calendar/events/${id}`, { ...draft, start: "2026-11-07", end: "2026-11-08", allDay: true }).body).toMatchObject({ start: "2026-11-07T00:00:00+00:00", allDay: true });
+    expect(call(data, "PUT", `/calendar/events/${id}`, { ...draft, end: "2026-11-06T17:00" }).status).toBe(400);
+    expect(call(data, "DELETE", `/calendar/events/${id}`).status).toBe(200);
+    expect(call(data, "POST", "/calendar/events", { ...draft, calendarId: "ics-work" }).body).toMatchObject({ code: "read-only-calendar" });
+    expect(call(data, "DELETE", "/calendar/events/e1").body).toMatchObject({ code: "read-only-calendar" });
+  });
+
+  it("keeps the last Local Calendar, and changes only the colour and switch of a Linked one", () => {
+    const data = createCalendarData(now);
+    expect(call(data, "DELETE", "/calendars/personal").body).toMatchObject({ code: "last-calendar" });
+    expect(call(data, "DELETE", "/calendars/ics-work").body).toMatchObject({ code: "linked-calendar" });
+    expect(call(data, "PUT", "/calendars/ics-work", { name: "Job" }).body).toMatchObject({ code: "linked-calendar" });
+    expect(call(data, "PUT", "/calendars/ics-work", { name: "Work", colour: "#123456", assistantReads: false }).body).toMatchObject({ colour: "#123456", assistantReads: false });
+    const added = call(data, "POST", "/calendars", { name: "Family", colour: "#8bd17c" }).body as { id: string };
+    expect(call(data, "DELETE", "/calendars/personal").status).toBe(200);
+    expect(call(data, "DELETE", `/calendars/${added.id}`).body).toMatchObject({ code: "last-calendar" });
+  });
+
+  it("adds an ICS calendar for an https address, never answering the address, and removes it with its Calendar", () => {
+    const data = createCalendarData(now);
+    expect(call(data, "POST", "/calendars/ics", { name: "Club", address: "http://x" }).body).toMatchObject({ code: "invalid-fields", description: "address" });
+    const added = call(data, "POST", "/calendars/ics", { name: "Club", address: "https://x/basic.ics" }).body as { id: string };
+    expect(added).toEqual({ id: added.id, name: "Club" });
+    expect(call(data, "GET", "/calendars").body).toContainEqual(expect.objectContaining({ id: added.id, extension: "ics", writable: false }));
+    expect(call(data, "DELETE", `/calendars/ics/${added.id}`).status).toBe(200);
+    expect(call(data, "GET", "/calendars/ics").body).toEqual([{ id: "ics-work", name: "Work" }]);
+  });
+});
+
 describe("erasing Facts", () => {
   it("finds the user messages that share a word with the request, and erases only those it holds", () => {
     const store = createStore();
@@ -315,8 +363,8 @@ describe("the People view's Relations", () => {
 
 describe("mail", () => {
   it("lists the inbox and folders by label, and searches by word", () => {
-    expect(mailList("in:inbox").messages.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"]);
-    expect(mailList('label:"Houses"').messages.map((m) => m.id)).toEqual(["m1"]);
+    expect(mailList("in:inbox").messages.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4", "m6"]);
+    expect(mailList('label:"Houses"').messages.map((m) => m.id)).toEqual(["m1", "m6"]);
     expect(mailList("is:starred").messages.map((m) => m.id)).toEqual(["m3"]);
     expect(mailList("passport").messages.map((m) => m.id)).toEqual(["m2"]);
   });
@@ -392,9 +440,9 @@ describe("mail", () => {
     checkMail(store, "m3");
 
     expect(mailAct(store, "m1", "archive", "DENY").body).toMatchObject({ status: "DENIED" });
-    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4"]);
+    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m2", "m3", "m4", "m6"]);
     expect(mailAct(store, "m2", "archive", "ALWAYS").body).toMatchObject({ status: "DONE" });
-    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m3", "m4"]);
+    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m3", "m4", "m6"]);
     expect(mailList("passport", undefined, store).messages.map((m) => m.id)).toEqual(["m2"]);
     expect(mailMessage("m2", store)).toMatchObject({ inInbox: false, archived: true });
     expect(mailMessage("m1", store)).toMatchObject({ inInbox: true, archived: false });
@@ -404,9 +452,39 @@ describe("mail", () => {
     expect(mailAct(store, "m1", "archive").body).toMatchObject({ status: "APPROVAL_NEEDED" });
     expect(mailAct(store, "m2", "unarchive").body).toMatchObject({ status: "APPROVAL_NEEDED", tool: "unarchive_message" });
     expect(mailAct(store, "m2", "unarchive", "ONCE").body).toMatchObject({ status: "DONE" });
-    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m2", "m4"]);
+    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).toEqual(["m1", "m2", "m4", "m6"]);
     expect(store.disclosures).toHaveLength(3);
     expect(mailAct(store, "nope", "archive").status).toBe(424);
+  });
+  it("reports a mail as spam on an answer of ONCE only, for every mail, writes a Disclosure, keeps no grant, and Not spam moves it back", () => {
+    const store = createStore();
+    checkMail(store, "m2");
+    runMailInbox(store);
+
+    for (const id of ["m1", "m2", "m4"]) {
+      expect(mailAct(store, id, "spam").body).toMatchObject({ status: "APPROVAL_NEEDED", tool: "report_spam", offered: ["ONCE", "DENY"], alwaysWithheld: "NEVER" });
+    }
+    expect(mailAct(store, "m2", "spam", "ALWAYS")).toMatchObject({ status: 400, body: { code: "approval-choice-not-offered" } });
+    expect(mailAct(store, "m2", "spam", "DENY").body).toMatchObject({ status: "DENIED" });
+    expect(store.disclosures).toEqual([]);
+    expect(mailAct(store, "m2", "spam", "ONCE").body).toMatchObject({ status: "DONE" });
+
+    expect(store.disclosures[0]).toMatchObject({ tool: "report_spam", choice: "ONCE", sessionId: undefined });
+    expect(store.standing).toEqual([]);
+    expect(mailMessage("m2", store)).toMatchObject({ inInbox: false, archived: false, inSpam: true });
+    expect(mailList("in:inbox", undefined, store).messages.map((m) => m.id)).not.toContain("m2");
+    expect(mailList("in:spam", undefined, store).messages.map((m) => m.id)).toEqual(["m2", "m5"]);
+    expect(store.mailRun?.rows.find((r) => r.mailId === "m2")).toMatchObject({ closed: "SPAM" });
+    expect(store.mailRun?.open).toBe(4);
+
+    expect(mailAct(store, "m2", "unspam").body).toMatchObject({ status: "APPROVAL_NEEDED", tool: "unreport_spam", offered: ["ONCE", "DENY"] });
+    expect(mailAct(store, "m2", "unspam", "ONCE").body).toMatchObject({ status: "DONE" });
+    expect(mailMessage("m2", store)).toMatchObject({ inInbox: true, inSpam: false });
+    expect(store.mailRun?.rows.find((r) => r.mailId === "m2")?.closed).toBeUndefined();
+    const written = store.disclosures.length;
+    expect(mailAct(store, "m1", "unspam")).toMatchObject({ status: 409, body: { code: "mail-not-in-spam" } });
+    expect(mailAct(store, "m1", "unspam", "ONCE")).toMatchObject({ status: 409, body: { code: "mail-not-in-spam" } });
+    expect(store.disclosures).toHaveLength(written);
   });
   it("proposes one act for a mail, checks an unchecked mail first, and proposes nothing for a flagged mail", () => {
     const store = createStore();
@@ -428,5 +506,25 @@ describe("mail", () => {
     expect(removeSessionMail(store, sessionId).body).toMatchObject({ mail: { mailId: undefined } });
     expect(discussMail(store, "nope").status).toBe(404);
     expect(removeSessionMail(store, openSession(store, false).sessionId).status).toBe(404);
+  });
+});
+
+describe("Inform in the fake backend", () => {
+  const request = { note: "Projects/Kerkstraat.md", text: "Viewing at 14:00.", choice: "ONCE" as const };
+
+  it("refuses a row whose proposals do not include Inform, and text the note already holds, as the real backend does", () => {
+    const store = createStore();
+    runMailInbox(store);
+    // m2 is a clean row whose proposals are Waiting-for, Task and Archive.
+    expect(informMailRunRow(store, "m2", request)).toMatchObject({ status: 409, body: { code: "mail-inform-refused" } });
+
+    expect(informMailRunRow(store, "m6", request).body).toMatchObject({ status: "DONE" });
+    const notes = vaultNotes(store);
+    const held = notes.get("Projects/Kerkstraat.md")!;
+    notes.set("Projects/Kerkstraat.md", `${held}${held}`); // the text twice: Undo cannot take it out
+    expect(undoInformMailRunRow(store, "m6", "ONCE").body).toMatchObject({ status: "STAYS" });
+
+    expect(informMailRunRow(store, "m6", request)).toMatchObject({ status: 409, body: { code: "mail-inform-refused" } });
+    expect(notes.get("Projects/Kerkstraat.md")).toBe(`${held}${held}`);
   });
 });

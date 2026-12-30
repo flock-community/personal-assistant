@@ -1,6 +1,7 @@
 # The tasks at a Connector are kept as a local copy that a Sync keeps in agreement
 
 Amends ADR 0020 and ADR 0041.
+Amended by ADR 0077: Linked Calendars are kept the same way.
 
 ## Context
 

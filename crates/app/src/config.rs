@@ -6,11 +6,13 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, bail};
 use pa_adapters::outbound::ableton::{AbletonSetup, Places};
 use pa_adapters::outbound::model::{Engine, ModelServer};
+use pa_adapters::outbound::model_download::HubToken;
 use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
+use pa_application::port::outbound::CatalogModel;
 use pa_application::settings::{
-    AttachmentSettings, ContextParts, KindLimit, MailAssistSettings, MailInboxRunSettings, RecallSettings,
-    RoundSettings, RoundSources, Settings,
+    ApprovalSettings, AttachmentSettings, CalendarWrites, ContextParts, MailAssistSettings,
+    MailInboxRunSettings, RecallSettings, RoundSettings, Settings, check_hours,
 };
 use pa_application::transcription::TranscriptionSettings;
 use pa_domain::context::{Budget, OnboardingLength, Place, assistant_name};
@@ -30,12 +32,13 @@ pub struct Config {
     pub context: ContextConfig,
     pub notebook: NotebookConfig,
     pub calendar: CalendarConfig,
-    pub mail_assist: MailAssistConfig,
-    pub mail_inbox_run: MailInboxRunConfig,
-    pub rounds: RoundsConfig,
+    pub mail_assist: MailAssistSettings,
+    pub mail_inbox_run: MailInboxRunSettings,
+    pub rounds: RoundSettings,
     pub connectors: ConnectorsConfig,
     pub vault: VaultConfig,
-    pub attachments: AttachmentsConfig,
+    pub attachments: AttachmentSettings,
+    pub approvals: ApprovalSettings,
     pub demo: DemoConfig,
     pub ableton: AbletonConfig,
 }
@@ -56,57 +59,13 @@ impl Default for DemoConfig {
     }
 }
 
-/// Ableton Live on this machine (ADR 0077). Both are trusted local configuration: the backend starts the program
+/// Ableton Live on this machine (ADR 0098). Both are trusted local configuration: the backend starts the program
 /// `program` names and writes its Remote Script into `user_library`. Blank, each is the place Live's installer uses.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct AbletonConfig {
     pub program: String,
     pub user_library: String,
-}
-
-/// Attachments (ADR 0059): whether the chat model takes images and videos, and the limits of what the user sends.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct AttachmentsConfig {
-    pub vision: bool,
-    pub video: bool,
-    pub max_per_message: u32,
-    pub max_file_mb: u32,
-    pub max_video_mb: u32,
-    pub document_tokens: usize,
-}
-
-impl From<AttachmentSettings> for AttachmentsConfig {
-    fn from(a: AttachmentSettings) -> Self {
-        Self {
-            vision: a.vision,
-            video: a.video,
-            max_per_message: a.max_per_message,
-            max_file_mb: a.max_file_mb,
-            max_video_mb: a.max_video_mb,
-            document_tokens: a.document_tokens,
-        }
-    }
-}
-
-impl From<&AttachmentsConfig> for AttachmentSettings {
-    fn from(a: &AttachmentsConfig) -> Self {
-        Self {
-            vision: a.vision,
-            video: a.video,
-            max_per_message: a.max_per_message,
-            max_file_mb: a.max_file_mb,
-            max_video_mb: a.max_video_mb,
-            document_tokens: a.document_tokens,
-        }
-    }
-}
-
-impl Default for AttachmentsConfig {
-    fn default() -> Self {
-        Settings::default().attachments.into()
-    }
 }
 
 /// The user's Vault (ADR 0037): their own folder of notes, off while `path` is blank. A Vault the user saves in the
@@ -144,166 +103,18 @@ impl Default for NotebookConfig {
     }
 }
 
-/// The limits of one kind of mail-assist row (ADR 0038). A table that is given names both values.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct MailAssistKindConfig {
-    pub cap: u32,
-    pub ttl_days: u32,
-}
-
-/// What the assistant stores about the user's mail, and when its background task runs (ADR 0038). `prefetch` switches
-/// the prefetch on; it is off by default.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct MailAssistConfig {
-    /// The switch of the Features page (ADR 0069).
-    pub enabled: bool,
-    pub summary: MailAssistKindConfig,
-    pub verdict: MailAssistKindConfig,
-    pub draft: MailAssistKindConfig,
-    pub wake_minutes: u32,
-    pub sweep_every_hours: u32,
-    pub prefetch: bool,
-    pub prefetch_every_hours: u32,
-    pub prefetch_max_mails: u32,
-    pub summarize_on_open: bool,
-}
-
-impl From<MailAssistSettings> for MailAssistConfig {
-    fn from(m: MailAssistSettings) -> Self {
-        let kind = |l: KindLimit| MailAssistKindConfig { cap: l.cap, ttl_days: l.ttl_days };
-        Self {
-            enabled: m.enabled,
-            summary: kind(m.summary),
-            verdict: kind(m.verdict),
-            draft: kind(m.draft),
-            wake_minutes: m.wake_minutes,
-            sweep_every_hours: m.sweep_every_hours,
-            prefetch: m.prefetch,
-            prefetch_every_hours: m.prefetch_every_hours,
-            prefetch_max_mails: m.prefetch_max_mails,
-            summarize_on_open: m.summarize_on_open,
-        }
-    }
-}
-
-impl Default for MailAssistConfig {
-    fn default() -> Self {
-        Settings::default().mail_assist.into()
-    }
-}
-
-/// The Mail Inbox Run (ADR 0074).
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct MailInboxRunConfig {
-    /// The switch of the Features page (ADR 0069).
-    pub enabled: bool,
-    pub max_mails: u32,
-    /// The hours of the day, in `place.zone`, at which a run starts: 1 to 24 different hours, 0 to 23.
-    pub hours: Vec<u32>,
-}
-
-impl From<MailInboxRunSettings> for MailInboxRunConfig {
-    fn from(m: MailInboxRunSettings) -> Self {
-        Self { enabled: m.enabled, max_mails: m.max_mails, hours: m.hours }
-    }
-}
-
-impl Default for MailInboxRunConfig {
-    fn default() -> Self {
-        Settings::default().mail_inbox_run.into()
-    }
-}
-
-/// The sources a Round reads (ADR 0040).
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct RoundSourcesConfig {
-    pub vault: bool,
-    pub note_tasks: bool,
-    pub calendar: bool,
-    pub mail: bool,
-}
-
-impl From<RoundSources> for RoundSourcesConfig {
-    fn from(s: RoundSources) -> Self {
-        Self { vault: s.vault, note_tasks: s.note_tasks, calendar: s.calendar, mail: s.mail }
-    }
-}
-
-impl From<&RoundSourcesConfig> for RoundSources {
-    fn from(s: &RoundSourcesConfig) -> Self {
-        Self { vault: s.vault, note_tasks: s.note_tasks, calendar: s.calendar, mail: s.mail }
-    }
-}
-
-impl Default for RoundSourcesConfig {
-    fn default() -> Self {
-        Settings::default().rounds.sources.into()
-    }
-}
-
-/// Rounds (ADR 0040): a background pass, while the user is idle, that keeps the Latest developments up to date. Off
-/// by default, and so is its mail source.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct RoundsConfig {
-    pub enabled: bool,
-    pub interval_minutes: u32,
-    pub idle_minutes: u32,
-    pub quiet_start: u32,
-    pub quiet_end: u32,
-    pub lookback_hours: u32,
-    pub max_round_seconds: u32,
-    pub sources: RoundSourcesConfig,
-}
-
-impl From<RoundSettings> for RoundsConfig {
-    fn from(r: RoundSettings) -> Self {
-        Self {
-            enabled: r.enabled,
-            interval_minutes: r.interval_minutes,
-            idle_minutes: r.idle_minutes,
-            quiet_start: r.quiet_start,
-            quiet_end: r.quiet_end,
-            lookback_hours: r.lookback_hours,
-            max_round_seconds: r.max_round_seconds,
-            sources: r.sources.into(),
-        }
-    }
-}
-
-impl From<&RoundsConfig> for RoundSettings {
-    fn from(r: &RoundsConfig) -> Self {
-        Self {
-            enabled: r.enabled,
-            interval_minutes: r.interval_minutes,
-            idle_minutes: r.idle_minutes,
-            quiet_start: r.quiet_start,
-            quiet_end: r.quiet_end,
-            lookback_hours: r.lookback_hours,
-            max_round_seconds: r.max_round_seconds,
-            sources: (&r.sources).into(),
-        }
-    }
-}
-
-impl Default for RoundsConfig {
-    fn default() -> Self {
-        Settings::default().rounds.into()
-    }
-}
-
-/// The user's calendar (ADR 0023). Its secret address is a credential, so it comes from `CALENDAR_ICS_URL` only and is
-/// never in a file or a log. `days` is how far ahead the calendar block reads.
+/// The user's Calendars (ADR 0077). `days` is how far ahead the calendar block reads. `ics_url` is the address from
+/// `CALENDAR_ICS_URL`, which the ICS Extension adopts once; it is a credential, so it is never in a file or a log.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct CalendarConfig {
     /// The switch of the Features page (ADR 0069): off, nothing reads the calendar.
     pub enabled: bool,
     pub days: u32,
+    /// What the assistant may do to the Events of the Local Calendars (ADR 0095).
+    pub create_events: bool,
+    pub change_events: bool,
+    pub delete_events: bool,
     #[serde(skip)]
     pub ics_url: String,
 }
@@ -315,6 +126,8 @@ pub struct ConnectorsConfig {
     pub web_search: WebSearchConfig,
     /// The section of the Todoist Extension; another task Extension adds its own next to it.
     pub todoist: pa_extension_todoist::TodoistConfig,
+    /// Read by an earlier version and ignored now (ADR 0093), so a file that still has it starts the backend.
+    pub jira: toml::Table,
 }
 
 /// The web search Connector (ADR 0054), off by default: a SearXNG instance at `url`.
@@ -352,14 +165,31 @@ impl GmailConfig {
 
 impl Default for CalendarConfig {
     fn default() -> Self {
-        Self { enabled: true, days: 7, ics_url: String::new() }
+        Self {
+            enabled: true,
+            days: 7,
+            create_events: true,
+            change_events: true,
+            delete_events: true,
+            ics_url: String::new(),
+        }
     }
 }
 
 /// The credentials of the Gmail Connector, passed to its process and nothing else.
 pub const GMAIL_CREDENTIALS: [&str; 3] = ["GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN"];
+/// The other way in (ADR 0089). They come from the storage of the Feature only, never from the environment.
+pub const GMAIL_APP_PASSWORD: [&str; 2] = ["GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"];
 /// For tests and the demo: unset, the Connector talks to Google.
-pub const GMAIL_URLS: [&str; 2] = ["GMAIL_API_BASE_URL", "GMAIL_OAUTH_BASE_URL"];
+pub const GMAIL_URLS: [&str; 3] = ["GMAIL_API_BASE_URL", "GMAIL_OAUTH_BASE_URL", "GMAIL_IMAP_URL"];
+
+/// The credentials Gmail lacks to run. None with an app password.
+pub fn missing_gmail_credentials(environment: &dyn Environment) -> Vec<&'static str> {
+    if GMAIL_APP_PASSWORD.iter().all(|name| environment.var(name).is_some()) {
+        return Vec::new();
+    }
+    GMAIL_CREDENTIALS.into_iter().filter(|name| environment.var(name).is_none()).collect()
+}
 
 /// The backend has no authentication, so it listens on loopback only by default. The phone reaches it through a
 /// proxy on this machine (threat model: a network attacker).
@@ -603,6 +433,22 @@ pub trait Environment {
     fn var(&self, name: &str) -> Option<String>;
 }
 
+/// `environment`, with the Gmail credentials Gmail runs with in the place of its own: the user can store them on the
+/// Features page (ADR 0088).
+pub struct WithGmail<'a> {
+    pub environment: &'a dyn Environment,
+    pub credentials: std::collections::HashMap<String, String>,
+}
+
+impl Environment for WithGmail<'_> {
+    fn var(&self, name: &str) -> Option<String> {
+        if GMAIL_CREDENTIALS.contains(&name) || GMAIL_APP_PASSWORD.contains(&name) {
+            return self.credentials.get(name).cloned();
+        }
+        self.environment.var(name)
+    }
+}
+
 pub struct ProcessEnvironment;
 
 impl Environment for ProcessEnvironment {
@@ -625,6 +471,13 @@ impl Config {
             Some(text) => Config::parse(&text)?,
             None => Config::default(),
         };
+        if !config.connectors.jira.is_empty()
+            || ["PA_JIRA_URL", "PA_JIRA_EMAIL"].iter().any(|name| environment.var(name).is_some())
+        {
+            tracing::warn!(
+                "[connectors.jira], PA_JIRA_URL and PA_JIRA_EMAIL are no longer read. Set up Jira on the Features page."
+            );
+        }
         config.apply(environment)?;
         Ok(config)
     }
@@ -696,8 +549,8 @@ impl Config {
     }
 
     /// In demo mode (ADR 0073), this configuration with every place that can hold the user's data moved into the demo
-    /// folder: the database (plain), the Notebook and the Vault. The calendar address and speech to text are switched
-    /// off. Set after the environment overrides, so no `PA_DB_PATH`, `NOTEBOOK_PATH` or `PA_VAULT_PATH` reaches past
+    /// folder: the database (plain), the Notebook and the Vault. The calendar address and speech to text are
+    /// switched off. Set after the environment overrides, so no `PA_DB_PATH`, `NOTEBOOK_PATH` or `PA_VAULT_PATH` reaches past
     /// it. Out of demo mode, the configuration as it is.
     pub fn with_demo(&self) -> Config {
         let mut config = self.clone();
@@ -765,18 +618,27 @@ impl Config {
                 program.display()
             );
         }
-        let blank: Vec<&str> =
-            GMAIL_CREDENTIALS.into_iter().filter(|name| environment.var(name).is_none()).collect();
+        let blank = missing_gmail_credentials(environment);
         if !blank.is_empty() {
             bail!("connectors.gmail.enabled is true, but {} is not set", blank.join(", "));
         }
+        Ok(Some(self.gmail_sign_in_environment(environment)))
+    }
+
+    /// What the sign-in to Gmail runs with (ADR 0088): the credentials and base URLs of the environment, and a minimal
+    /// PATH.
+    pub fn gmail_sign_in_environment(
+        &self,
+        environment: &dyn Environment,
+    ) -> std::collections::HashMap<String, String> {
         let mut variables: std::collections::HashMap<String, String> = GMAIL_CREDENTIALS
             .into_iter()
+            .chain(GMAIL_APP_PASSWORD)
             .chain(GMAIL_URLS)
             .filter_map(|name| environment.var(name).map(|value| (name.to_string(), value)))
             .collect();
         variables.insert("PATH".into(), "/usr/bin:/bin".into());
-        Ok(Some(variables))
+        variables
     }
 
     /// The SearXNG address of the web search Connector when it is enabled.
@@ -827,39 +689,24 @@ impl Config {
             },
             calendar_enabled: self.calendar.enabled,
             calendar_days: self.calendar.days,
-            mail_assist: {
-                let m = &self.mail_assist;
-                let kind = |k: &MailAssistKindConfig| KindLimit { cap: k.cap, ttl_days: k.ttl_days };
-                MailAssistSettings {
-                    enabled: m.enabled,
-                    summary: kind(&m.summary),
-                    verdict: kind(&m.verdict),
-                    draft: kind(&m.draft),
-                    wake_minutes: m.wake_minutes,
-                    sweep_every_hours: m.sweep_every_hours,
-                    prefetch: m.prefetch,
-                    prefetch_every_hours: m.prefetch_every_hours,
-                    prefetch_max_mails: m.prefetch_max_mails,
-                    summarize_on_open: m.summarize_on_open,
-                }
+            calendar_writes: CalendarWrites {
+                create: self.calendar.create_events,
+                change: self.calendar.change_events,
+                delete: self.calendar.delete_events,
             },
+            mail_assist: self.mail_assist,
             mail_inbox_run: {
-                let hours = &self.mail_inbox_run.hours;
-                if let Err(reason) = pa_application::settings::check_hours(hours) {
+                if let Err(reason) = check_hours(&self.mail_inbox_run.hours) {
                     anyhow::bail!("mail_inbox_run.hours {reason}");
                 }
-                MailInboxRunSettings {
-                    enabled: self.mail_inbox_run.enabled,
-                    max_mails: self.mail_inbox_run.max_mails,
-                    hours: hours.clone(),
-                }
+                self.mail_inbox_run.clone()
             },
-            rounds: (&self.rounds).into(),
+            rounds: self.rounds,
             assistant_name: assistant_name(&self.assistant.name)
                 .context("assistant.name must be 1 to 40 characters on one line")?,
             vault: self.vault_choice(),
             vault_enabled: self.vault.enabled,
-            attachments: (&self.attachments).into(),
+            attachments: self.attachments,
             transcription: {
                 let t = &self.transcription;
                 if pa_application::transcription::speech_model(&t.model).is_none() {
@@ -874,6 +721,7 @@ impl Config {
                     idle_minutes: t.idle_minutes,
                 }
             },
+            approvals: self.approvals,
         })
     }
 
@@ -892,6 +740,39 @@ impl Config {
             applications: cfg!(target_os = "macos").then(|| PathBuf::from("/Applications")),
         };
         AbletonSetup::find(&self.ableton.program, &self.ableton.user_library, &places)
+    }
+
+    /// The folder of the chat models and the ones the user can download into it (ADR 0092), as the Makefile hands them
+    /// over in `PA_MODEL_DIR` and `PA_MODEL_CATALOG`. None when the backend was not started by it.
+    pub fn model_catalog(
+        environment: &dyn Environment,
+    ) -> anyhow::Result<Option<(PathBuf, Vec<CatalogModel>)>> {
+        let (Some(dir), Some(catalog)) =
+            (environment.var("PA_MODEL_DIR"), environment.var("PA_MODEL_CATALOG"))
+        else {
+            return Ok(None);
+        };
+        let models = catalog
+            .split(';')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(|entry| match entry.split('|').map(str::trim).collect::<Vec<_>>()[..] {
+                [name, repo, size, files, note, fits] if !name.is_empty() && !repo.is_empty() => {
+                    Ok(CatalogModel {
+                        name: name.into(),
+                        repo: repo.into(),
+                        size: size.into(),
+                        files: files.split_whitespace().map(Into::into).collect(),
+                        note: note.into(),
+                        fits: fits.into(),
+                    })
+                }
+                _ => bail!(
+                    "PA_MODEL_CATALOG has an entry that is not name|repository|size|files|note|fits: {entry}"
+                ),
+            })
+            .collect::<anyhow::Result<_>>()?;
+        Ok(expand_home(&dir, environment).map(|dir| (dir, models)))
     }
 
     /// The configured Vault, or None when `vault.path` is blank.
@@ -941,14 +822,18 @@ impl Config {
         config.place = PlaceConfig { location: s.place.location.clone(), zone: s.place.zone.name().into() };
         config.calendar.enabled = s.calendar_enabled;
         config.calendar.days = s.calendar_days;
+        config.calendar.create_events = s.calendar_writes.create;
+        config.calendar.change_events = s.calendar_writes.change;
+        config.calendar.delete_events = s.calendar_writes.delete;
         config.vault.enabled = s.vault_enabled;
-        config.mail_assist = s.mail_assist.into();
-        config.mail_inbox_run = s.mail_inbox_run.clone().into();
-        config.rounds = s.rounds.into();
-        config.attachments = s.attachments.into();
+        config.mail_assist = s.mail_assist;
+        config.mail_inbox_run = s.mail_inbox_run.clone();
+        config.rounds = s.rounds;
+        config.attachments = s.attachments;
         config.transcription.enabled = s.transcription.enabled;
         config.transcription.model = s.transcription.model.clone();
         config.transcription.idle_minutes = s.transcription.idle_minutes;
+        config.approvals = s.approvals;
         config.inference.enable_thinking = harness.enable_thinking;
         config.connectors.gmail.enabled = harness.connectors.gmail;
         config.connectors.web_search.enabled = harness.connectors.web_search;
@@ -989,18 +874,11 @@ impl Config {
         let set = |name: &str| environment.var(name).is_some();
         let demo_source = |file: &str| format!("demo mode: {}", self.demo.fixtures.join(file).display());
         let model_key = if self.inference.engine == "omlx" { "OMLX_API_KEY" } else { "LLAMA_API_KEY" };
-        let mut secrets = vec![
-            SecretStatus {
-                name: "Model server API key".into(),
-                source: model_key.into(),
-                set: set(model_key),
-            },
-            SecretStatus {
-                name: "Calendar address".into(),
-                source: if demo { demo_source("calendar.json") } else { "CALENDAR_ICS_URL".into() },
-                set: demo || !self.calendar.ics_url.is_empty(),
-            },
-        ];
+        let mut secrets = vec![SecretStatus {
+            name: "Model server API key".into(),
+            source: model_key.into(),
+            set: set(model_key),
+        }];
         secrets.extend(GMAIL_CREDENTIALS.map(|name| {
             SecretStatus {
                 name: match name {
@@ -1013,6 +891,11 @@ impl Config {
                 set: demo || set(name),
             }
         }));
+        secrets.push(SecretStatus {
+            name: "Gmail app password".into(),
+            source: if demo { demo_source("mail.json") } else { "the Features page".into() },
+            set: demo || set(GMAIL_APP_PASSWORD[1]),
+        });
         let (source, encrypted) = match self.database.encryption {
             Encryption::Off => ("none: database.encryption is off", false),
             Encryption::KeyFile => ("the file PA_DB_KEY_FILE (database.key_file) names", true),
@@ -1021,6 +904,16 @@ impl Config {
         secrets.push(SecretStatus { name: "Database key".into(), source: source.into(), set: encrypted });
         secrets
     }
+}
+
+/// The user's login at Hugging Face (ADR 0092), from the places its `hf` program uses.
+pub fn hub_token(environment: &dyn Environment) -> HubToken {
+    let path = |name: &str| environment.var(name).and_then(|path| expand_home(&path, environment));
+    let file = path("HF_TOKEN_PATH")
+        .or_else(|| path("HF_HOME").map(|home| home.join("token")))
+        .or_else(|| path("XDG_CACHE_HOME").map(|cache| cache.join("huggingface/token")))
+        .or_else(|| expand_home("~/.cache/huggingface/token", environment));
+    HubToken { value: environment.var("HF_TOKEN"), file }
 }
 
 fn expand_home(path: &str, environment: &dyn Environment) -> Option<PathBuf> {

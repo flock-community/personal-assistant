@@ -192,18 +192,39 @@ pub fn occurrences(
     until: DateTime<Utc>,
     zone: Tz,
 ) -> Vec<CalendarEvent> {
+    let mut found: Vec<CalendarEvent> =
+        named_occurrences(events, from, until, zone).into_iter().map(|occurrence| occurrence.event).collect();
+    found.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.title.cmp(&b.title)));
+    found
+}
+
+/// One occurrence with what names it at the Connector: the UID of its VEVENT, and for one of a series, that UID as the
+/// series and the start the rule gave it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Occurrence {
+    pub uid: Option<String>,
+    pub series: Option<String>,
+    pub original_start: Option<DateTime<Utc>>,
+    pub event: CalendarEvent,
+}
+
+/// As `occurrences`, with the UID and series of each, in the order of the text.
+pub fn named_occurrences(
+    events: &[IcsEvent],
+    from: DateTime<Utc>,
+    until: DateTime<Utc>,
+    zone: Tz,
+) -> Vec<Occurrence> {
     let zone = Zone::Iana(zone);
     let overridden: HashSet<(Option<&str>, DateTime<Utc>)> = events
         .iter()
         .filter_map(|e| Some((e.uid.as_deref(), e.recurrence_id.as_ref()?.instant(&zone)?)))
         .collect();
-    let mut found: Vec<CalendarEvent> = events
+    events
         .iter()
         .filter(|e| !e.cancelled)
         .flat_map(|e| occurrences_of(e, &overridden, from, until, &zone).unwrap_or_default())
-        .collect();
-    found.sort_by(|a, b| a.start.cmp(&b.start).then_with(|| a.title.cmp(&b.title)));
-    found
+        .collect()
 }
 
 fn occurrences_of(
@@ -212,7 +233,7 @@ fn occurrences_of(
     from: DateTime<Utc>,
     until: DateTime<Utc>,
     zone: &Zone,
-) -> Option<Vec<CalendarEvent>> {
+) -> Option<Vec<Occurrence>> {
     let start = event.start.as_ref()?;
     let (wall, tz) = start.wall(zone)?;
     let first = tz.utc(wall)?;
@@ -231,12 +252,24 @@ fn occurrences_of(
             .into_iter()
             .filter(|at| !(master && overridden.contains(&(event.uid.as_deref(), *at))))
             .filter(|at| *at < until && (*at + length > from || (length.is_zero() && *at >= from)))
-            .map(|at| CalendarEvent {
-                title: event.summary.clone(),
-                start: at,
-                end: at + length,
-                all_day: matches!(start, When::Date(_)),
-                location: event.location.clone().filter(|l| !l.is_empty()),
+            .map(|at| {
+                let repeats = event.rrule.is_some() || event.recurrence_id.is_some();
+                let original = match &event.recurrence_id {
+                    Some(id) => id.instant(zone),
+                    None => Some(at),
+                };
+                Occurrence {
+                    uid: event.uid.clone(),
+                    series: event.uid.clone().filter(|_| repeats),
+                    original_start: original.filter(|_| repeats),
+                    event: CalendarEvent {
+                        title: event.summary.clone(),
+                        start: at,
+                        end: at + length,
+                        all_day: matches!(start, When::Date(_)),
+                        location: event.location.clone().filter(|l| !l.is_empty()),
+                    },
+                }
             })
             .collect(),
     )

@@ -1,4 +1,4 @@
-//! Ableton Live as a Feature (ADR 0077): the assistant prepares a set in the Live on this machine. Its install puts a
+//! Ableton Live as a Feature (ADR 0098): the assistant prepares a set in the Live on this machine. Its install puts a
 //! Remote Script into Live's User Library, its setup is the user choosing that script as a Control Surface in Live,
 //! and its switch is kept in the Feature's own storage and applies at once.
 

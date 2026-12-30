@@ -25,7 +25,7 @@ fn web_on(fakes: Fakes) -> Web {
     let streams = Arc::new(ReplyStreamHub::default());
     let ports = Ports { streams: streams.clone(), ..fakes.ports() };
     let services = Services::new(ports, Settings::default(), Arc::new(|text: &str| text.len() / 4)).unwrap();
-    let router = pa_web::pages(Router::builder()).app_context(Inbound::over(&services, streams)).build();
+    let router = pa_web::pages(Router::builder()).with(Inbound::over(&services, streams)).build();
     Web { router, services, fakes }
 }
 
@@ -239,7 +239,8 @@ mod connectors_and_settings {
         web.say(&url, "find my visa mail").await;
 
         let next = String::from_utf8_lossy(&events.next().await.unwrap().unwrap()).into_owned();
-        assert!(next.starts_with("event: approval_needed\ndata: {\"kind\":\"APPROVAL_NEEDED\""), "{next}");
+        assert!(next.starts_with("event: approval_needed\ndata: {"), "{next}");
+        assert!(next.contains("\"kind\":\"APPROVAL_NEEDED\""), "{next}");
     }
 
     #[tokio::test]

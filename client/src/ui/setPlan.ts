@@ -1,5 +1,5 @@
 /**
- * The plan of a set in Ableton Live as the Approval card lets the user change it (ADR 0077, ADR 0078). Pure, so it is
+ * The plan of a set in Ableton Live as the Approval card lets the user change it (ADR 0098, ADR 0099). Pure, so it is
  * testable without React. The backend checks the changed plan again; these checks only keep the Allow button honest.
  */
 

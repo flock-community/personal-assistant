@@ -16,15 +16,27 @@ const view = (over: Partial<MailActsView>): MailActsView => ({
   inInbox: true,
   archived: false,
   archivedHere: false,
+  inSpam: false,
+  spamHere: false,
   state: { kind: "idle" },
   archive: noop,
   unarchive: noop,
+  spam: noop,
+  unspam: noop,
   answer: noop,
   retry: noop,
   ...over,
 });
-const panel = (over: Partial<MailActsView>, next = true) =>
-  renderToStaticMarkup(<MailActsPanel acts={view(over)} onNext={next ? noop : undefined} />);
+const panel = (over: Partial<MailActsView>, next = true, reportSpam = false, hideArchive = false) =>
+  renderToStaticMarkup(
+    <MailActsPanel acts={view(over)} onNext={next ? noop : undefined} reportSpam={reportSpam} hideArchive={hideArchive} />,
+  );
+const reporting: MailActOutcome = {
+  ...asking,
+  tool: "report_spam",
+  offered: ["ONCE", "DENY"],
+  alwaysWithheld: "NEVER",
+};
 
 describe("MailActsPanel", () => {
   it("offers Archive on a mail in the inbox, and no Move to inbox", () => {
@@ -108,6 +120,44 @@ describe("MailActsPanel", () => {
     expect(unchecked).toContain("Always allow is not offered: this mail was not checked yet.");
   });
 
+  it("offers Report spam next to Archive where the caller asks for it, and not in the reading pane of an inbox mail", () => {
+    expect(panel({}, true, true)).toContain(">Report spam</button>");
+    expect(panel({})).not.toContain("Report spam");
+    expect(panel({ inInbox: false, archived: true }, true, true)).not.toContain("Report spam");
+  });
+
+  it("offers only Report spam on a kept or skipped row, where Archive is switched off", () => {
+    const html = panel({}, true, true, true);
+
+    expect(html).toContain(">Report spam</button>");
+    expect(html).not.toContain(">Archive</button>");
+  });
+
+  it("offers Not spam on a mail in Spam, Undo after Report spam, and no Archive or Move to inbox for either", () => {
+    const inSpam = panel({ inInbox: false, inSpam: true }, true, true);
+    const reported = panel({ inInbox: false, inSpam: true, spamHere: true }, true, true);
+
+    expect(inSpam).toContain(">Not spam</button>");
+    expect(reported).toContain(">Undo</button>");
+    expect(reported).toContain(">Next mail</button>");
+    for (const html of [inSpam, reported]) {
+      expect(html).not.toContain("Move to inbox");
+      expect(html).not.toContain(">Archive</button>");
+      expect(html).not.toContain("Report spam");
+    }
+  });
+
+  it("tells in the Approval of Report spam that Gmail deletes mail in Spam after 30 days, and offers no Always", () => {
+    const html = panel({ state: { kind: "asking", outcome: reporting } }, true, true);
+
+    expect(html).toContain("<strong>report_spam</strong>");
+    expect(html).toContain("Gmail deletes mail in Spam after 30 days.");
+    expect(html).toContain("Always allow is not offered for this act.");
+    expect(html).not.toContain("Always allow</button>");
+    expect(html).toContain(">Allow once</button>");
+    expect(panel({ state: { kind: "asking", outcome: { ...reporting, tool: "unreport_spam" } } })).not.toContain("30 days");
+  });
+
   it("shows a failure as an alert with Retry", () => {
     const html = panel({ state: { kind: "failed", text: "Gmail did not answer." } });
 
@@ -167,6 +217,25 @@ describe("mailActController", () => {
     await run.controller.start("archive");
     expect(run.state().kind).toBe("failed");
     expect(run.focused.at(-1)).toBe("panel");
+  });
+
+  it("answers the Approval of Report spam and of Not spam with their own act", async () => {
+    const run = controlled([reporting, { ...reporting, status: "DONE" }, { ...reporting, tool: "unreport_spam" }, { ...reporting, status: "DONE" }]);
+
+    await run.controller.start("spam");
+    await run.controller.answer("ONCE");
+    expect(run.state()).toEqual({ kind: "done", text: "Reported as spam. Gmail deletes mail in Spam after 30 days." });
+    await run.controller.start("unspam");
+    await run.controller.answer("ONCE");
+
+    expect(run.sent).toEqual([
+      { act: "spam", choice: undefined },
+      { act: "spam", choice: "ONCE" },
+      { act: "unspam", choice: undefined },
+      { act: "unspam", choice: "ONCE" },
+    ]);
+    expect(run.done).toEqual(["spam", "unspam"]);
+    expect(run.state()).toEqual({ kind: "done", text: "Back in the inbox." });
   });
 
   it("keeps the Approval while the answer is sent", async () => {
@@ -230,6 +299,15 @@ describe("actFailure", () => {
     expect(actFailure(new BackendRejected("mail-act-failed"))).toBe("The change may have been made. Check the mail in Gmail before you try again.");
     expect(actFailure(new BackendRejected("mail-unavailable"))).toBe("Gmail did not answer. Nothing was changed.");
     expect(actFailure(new BackendRejected("approval-choice-not-offered"))).toBe("That choice is not offered for this mail. Nothing was changed.");
+  });
+
+  it("says nothing was changed when the mail is not in Spam, and offers no Retry for it", async () => {
+    expect(actFailure(new BackendRejected("mail-not-in-spam"))).toBe("Nothing was changed: the mail is not in Spam.");
+    const run = controlled([new BackendRejected("mail-not-in-spam")]);
+
+    await run.controller.start("unspam");
+
+    expect(run.state()).toMatchObject({ kind: "failed", text: "Nothing was changed: the mail is not in Spam.", noRetry: true });
   });
 
   it("says nothing was changed when Gmail or the Connector refused the call, as for a mail in Trash", () => {

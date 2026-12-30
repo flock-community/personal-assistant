@@ -3,6 +3,7 @@
 Amends ADR 0024.
 Amended by ADR 0068: the transcription of voice notes has Harness Settings, and the client starts its install.
 Amended by ADR 0069: the Harness Settings of a Feature are changed on the Features page.
+Amended by ADR 0088: Gmail turned on in the configuration without its credentials stays off and does not stop the start.
 
 ## Context
 

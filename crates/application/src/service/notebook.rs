@@ -27,7 +27,8 @@ const RELATED_PAGES: usize = 5;
 const BODY_START: usize = 500;
 
 const OFF: &str = "# Notebook\n\nThe Notebook is off. Set `notebook.path` to a folder, such as an Obsidian vault, and the assistant keeps it there.\n";
-const EMPTY: &str = "# Notebook\n\nNo pages yet. The assistant writes them from what you tell it.\n";
+const EMPTY: &str =
+    "# Notebook\n\nNo pages yet. Ask the assistant to remember something about a person or place.\n";
 
 /// The Notebook (ADR 0025): pages the model writes from their Page sources, kept in the folder. An update reads the
 /// user's Page edits back as Messages, writes again each page whose sources changed, deletes each page with no

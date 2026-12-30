@@ -20,6 +20,7 @@ fn to_attachment(row: &Row<'_>) -> rusqlite::Result<Attachment> {
             rusqlite::Error::FromSqlConversionFailure(4, rusqlite::types::Type::Text, "unknown kind".into())
         })?,
         text: row.get(5)?,
+        page_images: 0,
     })
 }
 

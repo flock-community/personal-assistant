@@ -2,7 +2,15 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { BackendRejected, type ApprovalChoice, type MailActOutcome } from "../capture/port";
 import { CHOICE_LABEL, formatArguments, toolKindExplanation, toolKindLabel } from "./approvals";
 
-export type MailAct = "archive" | "unarchive";
+/** `spam` and `unspam` are Report spam and Not spam (ADR 0078). */
+export type MailAct = "archive" | "unarchive" | "spam" | "unspam";
+
+const TOOL_ACT: Record<string, MailAct> = {
+  archive_message: "archive",
+  unarchive_message: "unarchive",
+  report_spam: "spam",
+  unreport_spam: "unspam",
+};
 
 export type MailActState =
   | { kind: "idle" }
@@ -22,11 +30,16 @@ const CHOICE_CLASS: Partial<Record<ApprovalChoice, string>> = {
 const WITHHELD: Record<NonNullable<MailActOutcome["alwaysWithheld"]>, string> = {
   FLAGGED: "Always allow is not offered: the check flagged this mail or its sender.",
   UNCHECKED: "Always allow is not offered: this mail was not checked yet.",
+  NEVER: "Always allow is not offered for this act.",
 };
+
+const DENIED_TEXT = "Denied. Nothing was changed.";
 
 const DONE: Record<MailAct, string> = {
   archive: "Archived. The mail is still in All Mail.",
   unarchive: "Back in the inbox.",
+  spam: "Reported as spam. Gmail deletes mail in Spam after 30 days.",
+  unspam: "Back in the inbox.",
 };
 
 /** Why an act did not go through. A failed call after its Disclosure may still have changed the mail. */
@@ -37,6 +50,8 @@ export function actFailure(error: unknown): string {
       return "The change may have been made. Check the mail in Gmail before you try again.";
     case "mail-act-refused":
       return "Gmail refused the change, for example because the mail is in Trash, Spam or Drafts. Nothing was changed.";
+    case "mail-not-in-spam":
+      return "Nothing was changed: the mail is not in Spam.";
     case "approval-choice-not-offered":
       return "That choice is not offered for this mail. Nothing was changed.";
     default:
@@ -72,7 +87,7 @@ export function mailActController(io: MailActIo) {
         io.focus("approval");
         return;
       }
-      if (outcome.status === "DENIED") io.setState({ kind: "done", text: "Denied. Nothing was changed." });
+      if (outcome.status === "DENIED") io.setState({ kind: "done", text: DENIED_TEXT });
       else {
         io.onDone(act);
         io.setState({ kind: "done", text: DONE[act] });
@@ -80,7 +95,8 @@ export function mailActController(io: MailActIo) {
     } catch (error) {
       // The backend refused the choice: Retry asks again, and the backend offers what it offers now.
       if (error instanceof BackendRejected && error.code === "approval-choice-not-offered") last = { act };
-      const refused = error instanceof BackendRejected && error.code === "mail-act-refused";
+      const refused =
+        error instanceof BackendRejected && (error.code === "mail-act-refused" || error.code === "mail-not-in-spam");
       io.setState({ kind: "failed", text: actFailure(error), noRetry: refused || undefined });
     }
     io.focus("panel");
@@ -93,7 +109,7 @@ export function mailActController(io: MailActIo) {
     },
     answer: async (choice: ApprovalChoice) => {
       const state = io.state();
-      if (state.kind === "asking") await send(state.outcome.tool === "archive_message" ? "archive" : "unarchive", choice, state.outcome);
+      if (state.kind === "asking") await send(TOOL_ACT[state.outcome.tool] ?? "unarchive", choice, state.outcome);
     },
     retry: async () => {
       const state = io.state();
@@ -108,18 +124,26 @@ export interface MailActsView {
   /** Out of the inbox and in none of Trash, Spam and Drafts: Move to inbox applies. */
   archived: boolean;
   archivedHere: boolean;
+  /** The mail has the SPAM label: Not spam applies. */
+  inSpam: boolean;
+  /** The mail was reported as spam from here, or its row in the report is closed as spam: Undo applies. */
+  spamHere: boolean;
   state: MailActState;
   panelRef?: RefObject<HTMLDivElement | null>;
   approvalRef?: RefObject<HTMLElement | null>;
   archive: () => void;
   unarchive: () => void;
+  spam: () => void;
+  unspam: () => void;
   answer: (choice: ApprovalChoice) => void;
   retry: () => void;
 }
 
 /**
- * Archive, Undo and Move to inbox on the open mail (ADR 0066). Each is a button act: the first request has no choice,
- * and the backend answers DONE under an always the user gave the button, or asks. `onChanged` runs once Gmail changed.
+ * Archive, Undo and Move to inbox on the open mail (ADR 0066), and Report spam and Not spam (ADR 0078). Each is a button
+ * act: the first request has no choice, and the backend answers DONE under an always the user gave the button, or asks.
+ * Report spam and Not spam always ask. `onChanged` runs once Gmail changed. `inSpam` is true for a mail in Spam, and
+ * `reported` for one whose row in the report is closed as spam.
  */
 export function useMailActs(
   mailId: string,
@@ -127,8 +151,13 @@ export function useMailActs(
   archived: boolean,
   onAct: (id: string, act: MailAct, choice?: ApprovalChoice) => Promise<MailActOutcome>,
   onChanged: (act: MailAct) => void,
+  inSpam = false,
+  reported = false,
 ): MailActsView {
   const [inbox, setInbox] = useState(inInbox);
+  const [spamNow, setSpamNow] = useState(inSpam);
+  useEffect(() => setSpamNow(inSpam), [inSpam]);
+  const [spamHere, setSpamHere] = useState(reported);
   // The mail was archived or moved back somewhere else too, e.g. in the reading pane: follow what the caller knows.
   useEffect(() => setInbox(inInbox), [inInbox]);
   const [archivedHere, setArchivedHere] = useState(false);
@@ -151,8 +180,10 @@ export function useMailActs(
         focusTarget.current = target;
       },
       onDone: (act) => {
-        setInbox(act === "unarchive");
+        setInbox(act === "unarchive" || act === "unspam");
         setArchivedHere(act === "archive");
+        if (act === "spam" || act === "unspam") setSpamNow(act === "spam");
+        setSpamHere(act === "spam");
         latest.current.onChanged(act);
       },
     }),
@@ -168,53 +199,93 @@ export function useMailActs(
     inInbox: inbox,
     archived,
     archivedHere,
+    inSpam: spamNow,
+    spamHere,
     state,
     panelRef,
     approvalRef,
     archive: () => void controller.start("archive"),
     unarchive: () => void controller.start("unarchive"),
+    spam: () => void controller.start("spam"),
+    unspam: () => void controller.start("unspam"),
     answer: (choice) => void controller.answer(choice),
     retry: () => void controller.retry(),
   };
 }
 
-/** The buttons of the acts, the Approval in place, and the result, announced. `onNext` is absent when no mail follows. */
+/**
+ * The buttons of the acts, the Approval in place, and the result, announced. `onNext` is absent when no mail follows.
+ * `reportSpam` shows Report spam on a mail in the inbox: the report asks for it, the reading pane does not.
+ */
 export function MailActsPanel({
   acts,
   onNext,
   hideArchive,
+  reportSpam,
+  unsubscribe,
+  unsubscribeHost,
+  describedBy,
+  hideUndo,
+  quiet,
+  className = "",
 }: {
   acts: MailActsView;
   onNext?: () => void;
-  /** The row has an Archive checkbox of its own: the button would show Archive twice. */
+  /** Another control shows Archive already (a Run row's checkbox, the open mail's assist row) or the row is kept or skipped: the button would show Archive twice or not belong. */
   hideArchive?: boolean;
+  reportSpam?: boolean;
+  /** An https link from the mail's own header: opened as an ordinary link in a new window. The assistant never requests it. */
+  unsubscribe?: string;
+  /** The host the link opens, shown in its text: the user's check of where a link from a stranger goes. */
+  unsubscribeHost?: string;
+  /** Another control undoes the act (a Run row's Undo all): no Undo or Move to inbox here. */
+  hideUndo?: boolean;
+  /** The id of the text that says which mail the buttons act on, for a list of cards. */
+  describedBy?: string;
+  /** Another control announces the result of an act (the Run view's toast and status): it is not shown or announced here. */
+  quiet?: boolean;
+  className?: string;
 }) {
-  const { inInbox, archived, archivedHere, state } = acts;
+  const { inInbox, archived, archivedHere, inSpam, spamHere, state } = acts;
   const busy = state.kind === "busy" || state.kind === "asking";
-  const button = (label: string, onClick: () => void) => (
+  const hush = quiet && state.kind === "done" && state.text !== DENIED_TEXT; // a denial is said here, nothing else says it
+  const button = (label: string, onClick: () => void, extra = "") => (
     <button
       type="button"
       aria-disabled={busy || undefined}
+      aria-describedby={describedBy}
       onClick={busy ? undefined : onClick}
-      className="hud-button aria-disabled:cursor-default aria-disabled:opacity-40"
+      className={`hud-button aria-disabled:cursor-default aria-disabled:opacity-40 ${extra}`}
     >
       {label}
     </button>
   );
   const approval = state.kind === "asking" || state.kind === "busy" ? state.outcome : undefined;
   return (
-    <div ref={acts.panelRef} tabIndex={-1} role="group" aria-label="Mail actions" className="flex flex-col gap-3">
+    <div ref={acts.panelRef} tabIndex={-1} role="group" aria-label="Mail actions" className={`flex flex-col gap-3 ${className}`}>
       <div className="flex flex-wrap gap-2">
         {inInbox && !hideArchive && button("Archive", acts.archive)}
-        {!inInbox && archivedHere && button("Undo", acts.unarchive)}
-        {!inInbox && !archivedHere && archived && button("Move to inbox", acts.unarchive)}
-        {archivedHere && onNext && button("Next mail", onNext)}
+        {inInbox && reportSpam && button("Report spam", acts.spam)}
+        {unsubscribe && (
+          <a href={unsubscribe} target="_blank" rel="noopener noreferrer" aria-describedby={describedBy} className="hud-button">
+            Unsubscribe{unsubscribeHost && ` · ${unsubscribeHost}`}
+          </a>
+        )}
+        {inSpam && button(spamHere ? "Undo" : "Not spam", acts.unspam)}
+        {!hideUndo && !inInbox && !inSpam && archivedHere && button("Undo", acts.unarchive)}
+        {!hideUndo && !inInbox && !inSpam && !archivedHere && archived && button("Move to inbox", acts.unarchive)}
+        {(archivedHere || spamHere) && onNext && button("Next mail", onNext)}
       </div>
       {approval && (
         <ActApproval ref={acts.approvalRef} outcome={approval} sending={state.kind === "busy"} onAnswer={acts.answer} />
       )}
       {/* Out of the flow while empty, but kept in the tree, so the first announcement is read out. */}
-      <p role="status" className="m-0 text-sm text-muted empty:absolute">
+      {/* The Run view says the result itself (toast, status): this line is then neither announced nor shown. */}
+      <p
+        role={hush ? undefined : "status"}
+        hidden={hush}
+        className="m-0 text-sm text-muted empty:absolute"
+      >
         {state.kind === "busy" ? "Sending…" : state.kind === "done" ? state.text : ""}
       </p>
       {state.kind === "failed" && (
@@ -234,7 +305,7 @@ export function MailActsPanel({
 }
 
 /** The question before the mailbox changes, as the chat's Approval card asks it: what is sent, in full. */
-function ActApproval({
+export function ActApproval({
   ref,
   outcome,
   sending,
@@ -250,7 +321,7 @@ function ActApproval({
       <div aria-hidden="true" className="hazard" />
       <header className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
         <span aria-hidden="true" className="approval-glyph" />
-        <span className="font-display text-lg font-bold tracking-[0.12em] text-warn uppercase">Approval needed</span>
+        <span className="text-base font-semibold text-warn">Approval needed</span>
         <span className="hud-chip hud-chip-warn">{toolKindLabel("OUTWARD_ACT")}</span>
       </header>
       <p className="m-0 mb-1 break-words">
@@ -258,9 +329,14 @@ function ActApproval({
       </p>
       <p className="m-0 mb-3 text-sm text-muted">{toolKindExplanation({ connector: outcome.connector, kind: "OUTWARD_ACT" })}</p>
       <p className="hud-label m-0 mb-1 text-warn">Exactly what is sent</p>
-      <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn mb-3">
+      <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn code-wrap mb-3">
         {formatArguments(outcome.arguments)}
       </pre>
+      {outcome.tool === "report_spam" && (
+        <p className="m-0 mb-3 text-sm text-warn">
+          Gmail deletes mail in Spam after 30 days. Not spam moves the mail back before then.
+        </p>
+      )}
       {outcome.alwaysWithheld && <p className="m-0 mb-3 text-sm text-muted">{WITHHELD[outcome.alwaysWithheld]}</p>}
       <div className="flex flex-wrap gap-2">
         {outcome.offered.map((choice) => (

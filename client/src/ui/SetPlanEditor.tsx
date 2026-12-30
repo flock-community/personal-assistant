@@ -137,7 +137,7 @@ function DeviceSettings({
 }
 
 /**
- * The plan of `ableton_prepare` in the Approval card, for the user to change before allowing it (ADR 0078): the tempo,
+ * The plan of `ableton_prepare` in the Approval card, for the user to change before allowing it (ADR 0099): the tempo,
  * and per track its name, its instrument and its audio effects, chosen from what this Live's library holds, each with
  * the settings it gets. Tracks and effects can be moved, and an effect can be on a track twice. Every change is the user's; nothing here reaches the model until the user allows the plan.
  */

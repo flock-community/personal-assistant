@@ -1,6 +1,7 @@
 # The calendar is read from its secret ICS address into the current Message
 
 Amended by ADR 0069: the calendar has a switch on the Features page, `calendar.enabled`; off, nothing reads it.
+Amended by ADR 0077: the ICS address is the first calendar Extension, its events are stored, and the block in each turn is replaced by tools.
 
 ## Context
 

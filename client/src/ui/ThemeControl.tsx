@@ -1,35 +1,38 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { onListKeys, useDismiss } from "./dismiss";
 import { THEMES, THEME_LABELS, type Theme } from "./theme";
 
 /**
  * A disclosure button that shows the themes inline, never a modal.
  * The list opens below the button. It closes on Escape and when focus leaves
- * the control. On a phone the button is the swatch alone: the header has no
- * room for the name.
+ * the control. The button is the swatch alone, at every width: the name is
+ * its label, and shows in the list.
  */
 export function ThemeControl({ theme, onChange }: { theme: Theme; onChange: (theme: Theme) => void }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
+  const root = useRef<HTMLDivElement>(null);
+  useDismiss(open, [root], () => setOpen(false));
 
   return (
     <div
+      ref={root}
       className="relative"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") { setOpen(false); event.preventDefault(); }
-      }}
+      onKeyDown={(event) => onListKeys(event, open, () => setOpen(false))}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
     >
       <button
         type="button"
         aria-expanded={open}
         aria-controls={listId}
+        aria-label={`Theme: ${THEME_LABELS[theme]}`}
+        title={`Theme: ${THEME_LABELS[theme]}`}
         onClick={() => setOpen((value) => !value)}
-        className="hud-button hud-button-quiet"
+        className="hud-button hud-button-quiet min-w-11"
       >
-        <span aria-hidden="true" className="theme-swatch" />
-        <span className="sr-only sm:not-sr-only">Theme: {THEME_LABELS[theme]}</span>
+        <span aria-hidden="true" className="theme-swatch theme-swatch-button" />
       </button>
       {open && (
         <div

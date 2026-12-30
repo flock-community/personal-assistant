@@ -72,11 +72,13 @@ test("a Thread page and a Relation page with the same title each have their own 
   await expect(notebook.locator('section[data-kind="relation"]').getByRole("heading", { name: "Bob" })).toBeFocused();
 });
 
-test("an address of a page whose title no heading equals focuses the Notebook view's own heading", async ({ page }) => {
+test("an address of a page whose title no heading equals focuses the Notebook view itself", async ({ page }) => {
   await page.goto("/#/notebook/House");
   const notebook = page.getByRole("article", { name: "Notebook" });
 
-  await expect(notebook.getByRole("heading", { name: "Notebook", level: 1 })).toBeFocused();
+  await expect(notebook).toBeFocused();
+  // Only the view's own title says Notebook: the backend's "# Notebook" is not shown a second time.
+  await expect(notebook.getByRole("heading", { name: "Notebook" })).toHaveCount(1);
 });
 
 test("People gives a person a mail address and opens their mail; without an address there is no Mail link", async ({ page }) => {
@@ -86,7 +88,8 @@ test("People gives a person a mail address and opens their mail; without an addr
   const people = page.getByRole("article", { name: "People" });
   await expect(people.getByRole("link", { name: /^Mail with/ })).toHaveCount(0);
 
-  await people.getByRole("button", { name: "Add address for Alice" }).click();
+  await people.getByRole("button", { name: "Actions for Alice" }).click();
+  await people.getByRole("group", { name: "Actions for Alice" }).getByRole("button", { name: "Add address" }).click();
   await people.getByRole("form", { name: "Add a mail address for Alice" }).getByLabel("Mail address").fill("Anna@Example.com");
   await people.getByRole("button", { name: "Add", exact: true }).click();
   await expect(people.getByRole("status")).toHaveText("Added anna@example.com to Alice.");

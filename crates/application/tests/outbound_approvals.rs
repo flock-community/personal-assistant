@@ -48,7 +48,7 @@ fn gmail_app() -> App {
     App::on(Fakes::new().with_connector(gmail), settings())
 }
 
-/// A Connector with a Lookup the user cannot change and an Outward Act they can (ADR 0078).
+/// A Connector with a Lookup the user cannot change and an Outward Act they can (ADR 0099).
 fn editable_app() -> App {
     let tool = |name: &str, kind, choices: &[ApprovalChoice], editable| ConnectorTool {
         name: name.into(),
@@ -167,7 +167,10 @@ async fn a_call_without_an_approval_never_reaches_the_connector_the_stream_carri
             "delete_task",
             "edit_project",
             "archive_project",
-            "delete_project"
+            "delete_project",
+            "create_event",
+            "change_event",
+            "delete_event"
         ]
     );
 }
@@ -285,6 +288,80 @@ async fn an_outward_act_that_failed_may_have_been_made_and_a_retry_under_a_sessi
     assert_eq!(app.fakes.model.last_told(), MAY_HAVE_BEEN_MADE);
 }
 
+/// ADR 0082: the unsubscribe link is for the report only. A chat lookup of a mail keeps it out of what the model reads
+/// and out of the stored exchange.
+#[tokio::test]
+async fn a_chat_lookup_of_a_mail_leaves_the_unsubscribe_link_out_of_the_stored_exchange() {
+    let app = gmail_app();
+    let id = app.open().await;
+    // The Connector writes the sender and subject before the body, and a long body is cut at the end.
+    let mail = format!(
+        r#"{{"id":"m1","from":"Anna","subject":"Viewing","body":"Hello {}","unsubscribe_link":"https://news.example/u","truncated":true}}"#,
+        "x".repeat(30_000)
+    );
+    *app.connector().result.lock().unwrap() = Some(mail);
+    app.fakes.model.call("gmail_get_message", r#"{"id":"m1"}"#);
+    app.send(Some(&id), "read m1").await;
+
+    app.answer_pending(ApprovalChoice::Once).await;
+
+    let stored = app.fakes.store.stored_exchanges();
+    assert_eq!(stored.len(), 1);
+    assert!(stored[0].result.contains("Hello"), "{}", stored[0].result);
+    assert!(!stored[0].result.contains("unsubscribe") && !stored[0].result.contains("news.example"));
+    let at = |key: &str| stored[0].result.find(key).unwrap_or(usize::MAX);
+    assert!(
+        at("\"id\"") < at("\"from\"")
+            && at("\"from\"") < at("\"subject\"")
+            && at("\"subject\"") < at("\"body\"")
+    );
+}
+
+/// The stored result of a chat lookup of the Gmail mail `mail` (the Connector's JSON text).
+async fn stored_lookup(mail: String) -> String {
+    let app = gmail_app();
+    let id = app.open().await;
+    *app.connector().result.lock().unwrap() = Some(mail);
+    app.fakes.model.call("gmail_get_message", r#"{"id":"m1"}"#);
+    app.send(Some(&id), "read m1").await;
+    app.answer_pending(ApprovalChoice::Once).await;
+    let stored = app.fakes.store.stored_exchanges();
+    assert_eq!(stored.len(), 1);
+    stored[0].result.clone()
+}
+
+#[tokio::test]
+async fn a_short_mail_looked_up_in_chat_has_no_unsubscribe_link_in_the_stored_exchange() {
+    let result = stored_lookup(
+        r#"{"id":"m1","from":"Anna","subject":"Viewing","body":"Hello","unsubscribe_link":"https://news.example/u","truncated":false}"#
+            .into(),
+    )
+    .await;
+
+    assert!(result.contains("Hello") && result.contains("\"truncated\":false"), "{result}");
+    assert!(!result.contains("unsubscribe_link") && !result.contains("news.example"), "{result}");
+}
+
+/// The mail's own text can hold the text of a field. The strip removes the field and leaves the body as it was.
+#[tokio::test]
+async fn a_body_that_quotes_an_unsubscribe_link_field_stays_and_the_real_field_goes_in_order() {
+    let body = r#"Forwarded: {\"unsubscribe_link\":\"https://body.example/u\"} end"#;
+    let result = stored_lookup(format!(
+        r#"{{"id":"m1","from":"Anna","subject":"Viewing","body":"{body}","unsubscribe_link":"https://real.example/u","truncated":false}}"#
+    ))
+    .await;
+
+    assert!(result.contains("https://body.example/u"), "the body is kept: {result}");
+    assert!(!result.contains("real.example"), "{result}");
+    let at = |key: &str| result.find(key).unwrap_or(usize::MAX);
+    assert!(
+        at("\"id\"") < at("\"from\"")
+            && at("\"from\"") < at("\"subject\"")
+            && at("\"subject\"") < at("\"body\"")
+    );
+    assert!(result.contains("\"truncated\":false"));
+}
+
 #[tokio::test]
 async fn a_lookup_that_failed_tells_the_model_why() {
     let app = gmail_app();
@@ -339,7 +416,10 @@ async fn without_a_connector_the_model_is_offered_only_the_rename_tool() {
             "delete_task",
             "edit_project",
             "archive_project",
-            "delete_project"
+            "delete_project",
+            "create_event",
+            "change_event",
+            "delete_event"
         ]
     );
 }
@@ -508,57 +588,77 @@ async fn a_refusal_with_a_reason_tells_the_model_calls_nothing_and_writes_no_dis
 }
 
 #[tokio::test]
-async fn a_new_message_withdraws_a_pending_request_and_the_model_is_told_the_user_went_on() {
+async fn a_new_message_leaves_a_pending_request_open_and_its_answer_still_continues_the_turn() {
+    let app = app();
+    let id = app.open().await;
+    app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
+    let first = app.message("find my visa mail");
+    app.send_messages(Some(&id), vec![first.clone()]).await;
+    let approval = app.the_pending().await.id;
+    app.fakes.model.reply(Ok("Athens."));
+    let second = app.message("what is the capital of Greece");
+
+    app.send_messages(Some(&id), vec![second.clone()]).await;
+
+    let Some(Message::Assistant(reply)) = app.messages(&id).await.pop() else { panic!("a reply") };
+    assert_eq!(reply.answers, vec![second.id]);
+    assert_eq!(app.the_pending().await.id, approval);
+    let told = app.fakes.model.last_turn().exchanges;
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].call.name, "stub_search");
+    assert!(told[0].result.contains("Do not ask for it again"));
+    assert!(app.calls().is_empty());
+
+    app.fakes.model.reply(Ok("Found it."));
+    assert!(matches!(app.answer(approval, ApprovalChoice::Once, None).await, AnswerOutcome::Recorded(_)));
+
+    let Some(Message::Assistant(reply)) = app.messages(&id).await.pop() else { panic!("a reply") };
+    assert_eq!(reply.answers, vec![first.id]);
+    assert_eq!(app.messages(&id).await.last().unwrap().text(), "Found it.");
+    assert_eq!(app.calls().len(), 1);
+}
+
+#[tokio::test]
+async fn requests_that_still_wait_are_not_calls_of_a_new_turn() {
+    let app = app();
+    let id = app.open().await;
+    for query in ["visa", "lease", "tax", "loan"] {
+        app.fakes.model.call("stub_search", &format!(r#"{{"query":"{query}"}}"#));
+        app.send(Some(&id), &format!("find my {query} mail")).await;
+    }
+    assert_eq!(app.pending().await.len(), 4);
+
+    app.fakes.model.call("stub_search", r#"{"query":"bank"}"#);
+    app.send(Some(&id), "find my bank mail").await;
+
+    assert_eq!(app.fakes.model.last_turn().exchanges.len(), 4);
+    assert_eq!(app.pending().await.len(), 5);
+}
+
+#[tokio::test]
+async fn the_still_waiting_note_reaches_only_the_turn_that_runs_and_is_never_stored() {
     let app = app();
     let id = app.open().await;
     app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
     app.send(Some(&id), "find my visa mail").await;
     let approval = app.the_pending().await.id;
-    app.fakes.model.reply(Ok("Sure, something else then."));
-
-    app.send(Some(&id), "never mind, what is the capital of Greece").await;
-
-    assert_eq!(app.messages(&id).await.len(), 3);
-    assert!(app.pending().await.is_empty());
-    assert!(app.fakes.model.last_told().contains("went on without approving"));
-    let AnswerOutcome::Conflict(late) = app.answer(approval, ApprovalChoice::Once, None).await else {
-        panic!("a conflict")
+    let notes = |turn: &pa_application::testing::TurnRequest| {
+        format!("{:?}", turn.context.messages).matches("still waits").count()
+            + turn.exchanges.iter().filter(|e| e.result.contains("still waits")).count()
     };
-    assert_eq!(late.status, ApprovalStatus::Withdrawn);
-    assert!(app.calls().is_empty());
-}
 
-#[tokio::test]
-async fn the_reply_after_a_withdrawal_also_answers_the_message_of_the_withdrawn_request() {
-    let app = app();
-    let id = app.open().await;
-    app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
-    let first = app.message("find my visa mail");
-    app.send_messages(Some(&id), vec![first.clone()]).await;
-    app.fakes.model.reply(Ok("Sure, something else then."));
-    let second = app.message("never mind, what is the capital of Greece");
+    for text in ["hi", "how are you"] {
+        app.fakes.model.reply(Ok("Hello."));
+        app.send(Some(&id), text).await;
+        assert_eq!(notes(&app.fakes.model.last_turn()), 1);
+    }
+    app.fakes.model.reply(Ok("Found it."));
+    assert!(matches!(app.answer(approval, ApprovalChoice::Once, None).await, AnswerOutcome::Recorded(_)));
+    assert_eq!(notes(&app.fakes.model.last_turn()), 0);
+    app.fakes.model.reply(Ok("Bye."));
+    app.send(Some(&id), "thanks").await;
 
-    app.send_messages(Some(&id), vec![second.clone()]).await;
-
-    let Some(Message::Assistant(reply)) = app.messages(&id).await.pop() else { panic!("a reply") };
-    assert_eq!(reply.answers, vec![second.id, first.id]);
-}
-
-#[tokio::test]
-async fn a_failed_turn_after_a_withdrawal_tells_the_stream_about_the_message_of_the_withdrawn_request() {
-    let app = app();
-    let id = app.open().await;
-    app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
-    let first = app.message("find my visa mail");
-    app.send_messages(Some(&id), vec![first.clone()]).await;
-    app.fakes.model.reply(Err(ModelError::Failed("cut off".into())));
-    let second = app.message("never mind, what is the capital of Greece");
-
-    app.send_messages(Some(&id), vec![second.clone()]).await;
-
-    let events = app.fakes.streams.events.lock().unwrap().clone();
-    let Some(StreamEvent::Failed { answers, .. }) = events.last() else { panic!("a failure") };
-    assert_eq!(answers, &vec![second.id, first.id]);
+    assert_eq!(notes(&app.fakes.model.last_turn()), 0);
 }
 
 #[tokio::test]
@@ -640,12 +740,12 @@ async fn an_answer_given_before_a_restart_continues_its_turn_when_the_backend_st
 }
 
 #[tokio::test]
-async fn a_message_sent_while_a_turn_is_still_being_asked_for_withdraws_the_request_that_turn_then_stores() {
+async fn a_message_sent_while_a_turn_is_asked_for_leaves_the_request_it_then_stores_open() {
     let app = app();
     let id = app.open().await;
     app.fakes.model.call("stub_search", r#"{"query":"visa"}"#);
-    app.fakes.model.reply(Ok("Sure, something else then."));
-    for text in ["find my visa mail", "never mind, what is the capital of Greece"] {
+    app.fakes.model.reply(Ok("Athens."));
+    for text in ["find my visa mail", "and what is the capital of Greece"] {
         let message = app.message(text);
         app.sessions
             .send(SendMessages {
@@ -660,14 +760,9 @@ async fn a_message_sent_while_a_turn_is_still_being_asked_for_withdraws_the_requ
     app.replies.idle(&id).await;
 
     assert_eq!(app.messages(&id).await.len(), 3);
-    assert!(app.pending().await.is_empty());
-    let request = app.fakes.store.approvals().remove(0);
-    let AnswerOutcome::Conflict(late) = app.answer(request.id, ApprovalChoice::Once, None).await else {
-        panic!("a conflict")
-    };
-    assert_eq!(late.status, ApprovalStatus::Withdrawn);
-    assert!(app.fakes.model.last_told().contains("went on without approving"));
-    assert!(app.calls().is_empty());
+    let request = app.the_pending().await.id;
+    assert!(matches!(app.answer(request, ApprovalChoice::Once, None).await, AnswerOutcome::Recorded(_)));
+    assert_eq!(app.calls().len(), 1);
 }
 
 #[tokio::test]
@@ -821,26 +916,6 @@ async fn erasing_the_disclosure_of_a_lookup_also_blanks_its_result_where_another
 }
 
 #[tokio::test]
-async fn a_withdrawn_request_keeps_nothing_of_the_earlier_calls_of_its_turn() {
-    let app = app();
-    let id = app.open().await;
-    app.fakes.model.call("stub_search", r#"{"query":"one"}"#);
-    app.send(Some(&id), "first").await;
-    app.answer_pending(ApprovalChoice::Always).await;
-    app.fakes.model.call("stub_search", r#"{"query":"two"}"#);
-    app.fakes.model.call("stub_label", r#"{"mail":"9"}"#);
-    app.send(Some(&id), "second").await;
-    assert_eq!(app.the_pending().await.tool, "label");
-
-    app.send(Some(&id), "never mind").await;
-
-    assert_eq!(app.messages(&id).await.len(), 5);
-    let label = app.fakes.store.approvals().into_iter().find(|a| a.tool == "label").unwrap();
-    assert_eq!(label.status, ApprovalStatus::Withdrawn);
-    assert!(label.exchanges.is_empty() && label.progress.is_none() && label.result.is_none());
-}
-
-#[tokio::test]
 async fn a_call_a_standing_approval_covered_in_a_turn_the_backend_stopped_is_not_sent_again_after_the_restart()
  {
     let before = app();
@@ -861,7 +936,7 @@ async fn a_call_a_standing_approval_covered_in_a_turn_the_backend_stopped_is_not
     before.send(Some(&id), "label it").await;
     let approval = before.the_pending().await.id;
     before.fakes.model.call("stub_search", r#"{"query":"one"}"#);
-    before.fakes.model.reply(Err(pa_application::port::outbound::ModelError::Failed("down".into())));
+    before.fakes.model.reply(Err(ModelError::Failed("down".into())));
 
     before.answer(approval, ApprovalChoice::Once, None).await;
 
@@ -1019,9 +1094,16 @@ mod after_a_listing_of_linked_tasks {
         assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 1);
 
         // The next turn still holds the search result in the context: it asks again.
-        app.fakes.model.call("create_task", r#"{"title":"Wire money"}"#);
-        app.send(Some(&id), "add it anyway").await;
-        assert_eq!(app.the_pending().await.tool, "create_task");
+        app.fakes.model.call("create_task", r#"{"title":"Buy stamps"}"#);
+        app.send(Some(&id), "and add buying stamps").await;
+        let told = app.fakes.model.last_turn().exchanges;
+        assert_eq!(told[0].call.arguments, r#"{"title":"Wire money"}"#);
+        assert!(told[0].result.contains("still waits for the user's approval"));
+        let pending = app.pending().await;
+        assert_eq!(
+            pending.iter().map(|a| a.tool.as_str()).collect::<Vec<_>>(),
+            ["create_task", "create_task"]
+        );
         assert_eq!(app.tasks.all_tasks().await.unwrap().len(), 1);
     }
 
@@ -1107,23 +1189,28 @@ async fn the_port_sends_a_button_act_for_archive_and_unarchive_of_gmail_only() {
     let arguments = r#"{"message_id":"m1"}"#;
 
     for (connector, name) in [("gmail", "modify_labels"), ("stub", "label"), ("gmail", "send_message")] {
-        let sent =
-            port.send_button_act(connector, name, arguments, ApprovalId::mint(), ApprovalChoice::Once).await;
+        let sent = port
+            .send_button_act(connector, name, arguments, arguments, ApprovalId::mint(), ApprovalChoice::Once)
+            .await;
         assert_eq!(sent.unwrap(), ButtonAct::NotOnOffer, "{connector} {name}");
     }
     assert!(gmail.calls().is_empty() && stub.calls().is_empty());
     assert!(pa_application::port::outbound::DisclosureStore::all(&*fakes.store).unwrap().is_empty());
 
+    // Only a Vault call may disclose less than it sends: for Gmail the Disclosure keeps what was sent.
     let sent = port.send_button_act(
         "gmail",
         "unarchive_message",
         arguments,
+        r#"{"message_id":"other"}"#,
         ApprovalId::mint(),
         ApprovalChoice::Once,
     );
     assert!(matches!(sent.await.unwrap(), ButtonAct::Sent));
     assert_eq!(gmail.calls(), [("unarchive_message".to_string(), arguments.to_string())]);
-    assert_eq!(pa_application::port::outbound::DisclosureStore::all(&*fakes.store).unwrap().len(), 1);
+    let kept = pa_application::port::outbound::DisclosureStore::all(&*fakes.store).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].arguments, arguments);
 }
 
 /// ADR 0075: the label of a Mail Inbox Run is for the run only. The model is not offered it, a call it makes anyway is
@@ -1177,6 +1264,7 @@ async fn the_model_is_not_offered_the_label_tool_and_the_button_path_still_sends
     let sent = port.send_button_act(
         "gmail",
         "label_assistant",
+        arguments,
         arguments,
         ApprovalId::mint(),
         ApprovalChoice::Always,
@@ -1289,4 +1377,68 @@ async fn a_refusal_ignores_a_change_and_the_same_arguments_are_no_change() {
         .unwrap();
     let AnswerOutcome::Recorded(recorded) = outcome else { panic!("recorded: {outcome:?}") };
     assert!(!recorded.edited, "the arguments the model wrote, so nothing changed");
+}
+
+/// ADR 0078: Report spam and its undo are for the button only, as the label is. The model is not offered them, a call it
+/// makes anyway is a Blocked Call, and the button path sends them.
+#[tokio::test]
+async fn the_model_is_not_offered_report_spam_or_its_undo_and_the_button_path_sends_them() {
+    use pa_application::service::outbound::{Assessment, ButtonAct, TurnInProgress};
+    use pa_domain::connector::ToolCall;
+    let tool = |name: &str| ConnectorTool {
+        name: name.into(),
+        description: String::new(),
+        parameters_schema: "{}".into(),
+        kind: ToolKind::OutwardAct,
+        choices: vec![ApprovalChoice::Once, ApprovalChoice::Session],
+        editable: false,
+    };
+    let fakes = Fakes::new();
+    let gmail = Arc::new(StubConnector::with_tools(
+        "gmail",
+        vec![tool("archive_message"), tool("report_spam"), tool("unreport_spam")],
+    ));
+    let connectors: Vec<Arc<dyn pa_application::port::outbound::Connector>> = vec![gmail.clone()];
+    let port = OutboundPort::new(
+        &connectors,
+        fakes.store.clone(),
+        fakes.store.clone(),
+        fakes.store.clone(),
+        fakes.ports().clock,
+    )
+    .unwrap();
+
+    let names: Vec<String> = port.tools().into_iter().map(|t| t.name).collect();
+    assert_eq!(names, ["gmail_archive_message"]);
+    let session = SessionId::mint();
+    let turn = TurnInProgress {
+        session_id: &session,
+        answers: &[],
+        reply_id: MessageId::mint(),
+        exchanges: &[],
+        context_tainted: false,
+    };
+    let arguments = r#"{"message_id":"m1"}"#;
+    for name in ["gmail_report_spam", "gmail_unreport_spam"] {
+        let call = ToolCall { id: "c1".into(), name: name.into(), arguments: arguments.into() };
+        assert_eq!(port.assess(&turn, &call).unwrap(), Assessment::Refused, "{name}");
+    }
+    let blocked = fakes.store.blocked_calls();
+    assert_eq!(
+        blocked.iter().map(|b| (b.kind, b.target.as_str())).collect::<Vec<_>>(),
+        [(BlockedKind::Tool, "gmail_report_spam"), (BlockedKind::Tool, "gmail_unreport_spam")]
+    );
+    assert!(gmail.calls().is_empty());
+
+    for name in ["report_spam", "unreport_spam"] {
+        let sent = port.send_button_act(
+            "gmail",
+            name,
+            arguments,
+            arguments,
+            ApprovalId::mint(),
+            ApprovalChoice::Once,
+        );
+        assert!(matches!(sent.await.unwrap(), ButtonAct::Sent), "{name}");
+    }
 }

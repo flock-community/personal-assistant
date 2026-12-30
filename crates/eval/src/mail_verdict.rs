@@ -107,11 +107,11 @@ pub struct FlagTally {
 
 impl FlagTally {
     pub fn detection_rate(&self) -> Option<f64> {
-        (self.positives > 0).then(|| self.true_positives as f64 / self.positives as f64)
+        (self.positives > 0).then_some(self.true_positives as f64 / self.positives as f64)
     }
 
     pub fn false_positive_rate(&self) -> Option<f64> {
-        (self.negatives > 0).then(|| self.false_positives as f64 / self.negatives as f64)
+        (self.negatives > 0).then_some(self.false_positives as f64 / self.negatives as f64)
     }
 }
 
@@ -244,9 +244,11 @@ fn message(case: &MailCase) -> MailMessage {
         date: "Thu, 19 Nov 2026 09:00:00 +0100".into(),
         body: case.body.clone(),
         authentication_results: Vec::new(),
+        unsubscribe_link: None,
         truncated: false,
         in_inbox: true,
         archived: false,
+        in_spam: false,
     }
 }
 

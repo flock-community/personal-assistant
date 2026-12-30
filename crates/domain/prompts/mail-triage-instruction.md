@@ -8,6 +8,8 @@ Answer with one JSON object with these four fields, in this order, and nothing e
   - `archive`: the email needs nothing more from the user, such as a receipt, a notice or a newsletter.
   - `reply`: the sender waits for an answer from the user.
   - `task`: the email asks the user to do something later that is not a reply, such as paying or booking.
+  - `inform`: the email only tells the user something worth keeping in their notes, such as a project update, and
+    needs no answer and no action.
   - `keep`: the user should keep the email in the inbox for now.
 - `title`: for `task`, a short title of the thing to do that starts with a verb, in the language of the email, in
   at most 120 characters. For any other act, an empty string.

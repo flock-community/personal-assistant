@@ -4,25 +4,32 @@ mod attachments;
 mod backfill;
 mod background;
 mod calendar;
+mod calendar_edit;
+mod calendar_sync;
+mod calendar_tools;
 mod consolidation;
 mod erase;
 mod harness;
+mod local_writes;
 mod mail;
 mod mail_acts;
 mod mail_assist;
 mod mail_inbox_run;
 mod mail_run_acts;
+mod mail_run_inform;
 mod memory;
 mod models;
 mod modes;
 mod notebook;
 pub mod outbound;
+mod page_images;
 mod relations;
 mod reply;
 mod round;
 mod sessions;
 mod sync;
 mod tasks;
+mod tool_choice;
 mod transcription;
 mod vault;
 mod voice_notes;
@@ -32,6 +39,9 @@ pub use assistant::AssistantService;
 pub use attachments::{AttachmentService, MAX_STORED_TEXT};
 pub use backfill::EmbeddingBackfill;
 pub use calendar::{CalendarService, SwitchedCalendar};
+pub use calendar_edit::CalendarEditor;
+pub use calendar_sync::{CalendarSync, StoredCalendars};
+pub use calendar_tools::CalendarTools;
 pub use consolidation::ConsolidationService;
 pub use erase::EraseService;
 pub use harness::{HarnessService, HarnessStart};
@@ -40,6 +50,7 @@ pub use mail_acts::MailActService;
 pub use mail_assist::{ChatModelDetector, MailAssistService};
 pub use mail_inbox_run::{MailInboxRunService, RunHold};
 pub use mail_run_acts::MailRunActService;
+pub use mail_run_inform::MailInformService;
 pub use memory::{Backlog, MemoryWatch};
 pub use models::ModelService;
 pub use modes::ModeService;
@@ -52,7 +63,7 @@ pub use sessions::SessionService;
 pub use sync::{MAX_DELETES_PER_SYNC, SyncService, Syncs};
 pub use tasks::TaskService;
 pub use transcription::TranscriptionService;
-pub use vault::{VaultService, VaultTasks, VaultTools};
+pub use vault::{NoteState, VaultService, VaultTasks, VaultTools};
 pub use voice_notes::VoiceNoteService;
 
 use std::sync::Arc;
@@ -61,12 +72,12 @@ use pa_domain::context::TokenCounter;
 
 use crate::harness::Harness;
 use crate::port::outbound::{
-    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, Calendar, Clock,
-    Connector, DisclosureStore, DocumentReader, ExtensionStore, FactStore, HarnessStore, MailAssistStore,
-    MailInboxRunStore, ModeStore, ModelGateway, NotebookFolder, PageSources, PersonalDataStore,
-    RegisteredExtension, RelationStore, ReplyStreams, RoundStore, SessionRepository, SessionStateStore,
-    SpeechServer, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber,
-    VaultFolder, VaultSettingStore,
+    AddedConnectors, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
+    Calendar, CalendarStore, Clock, Connector, DisclosureStore, DocumentReader, ExtensionStore, FactStore,
+    HarnessStore, MailAssistStore, MailInboxRunStore, ModeStore, ModelDownloads, ModelGateway,
+    NotebookFolder, PageSources, PersonalDataStore, RegisteredExtension, RelationStore, ReplyStreams,
+    RoundStore, SessionRepository, SessionStateStore, SpeechServer, SyncStore, TaskStore, ThreadStore,
+    ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -103,12 +114,17 @@ pub struct Ports {
     pub streams: Arc<dyn ReplyStreams>,
     pub clock: Arc<dyn Clock>,
     pub calendar: Arc<dyn Calendar>,
+    /// The Calendars and their Events (ADR 0077).
+    pub calendars: Arc<dyn CalendarStore>,
     /// Turns a voice note into text (ADR 0056), once `speech` has a server ready.
     pub transcriber: Arc<dyn Transcriber>,
     /// Starts, stops and installs the Whisper server on this machine (ADR 0068).
     pub speech: Arc<dyn SpeechServer>,
+    pub model_downloads: Arc<dyn ModelDownloads>,
     /// The Connectors the user connected. Empty: the model is offered no tools.
     pub connectors: Vec<Arc<dyn Connector>>,
+    /// The Connectors the user adds while the backend runs (ADR 0094).
+    pub added_connectors: Arc<dyn AddedConnectors>,
     /// None turns the Notebook off.
     pub notebook: Option<Arc<dyn NotebookFolder>>,
     /// The user's Vault on this machine (ADR 0037).
@@ -152,6 +168,7 @@ pub struct Services {
     /// The background work a refusal for memory leaves waiting.
     pub backlog: Arc<Backlog>,
     pub calendar: Arc<CalendarService>,
+    pub calendar_editor: Arc<CalendarEditor>,
     pub voice_notes: Arc<VoiceNoteService>,
     pub transcription: Arc<TranscriptionService>,
     pub mail: Arc<MailService>,
@@ -159,6 +176,7 @@ pub struct Services {
     pub mail_assist: Arc<MailAssistService>,
     pub mail_inbox_runs: Arc<MailInboxRunService>,
     pub mail_run_acts: Arc<MailRunActService>,
+    pub mail_informs: Arc<MailInformService>,
     pub rounds: Arc<RoundService>,
     pub harness: Arc<HarnessService>,
     pub vault: Arc<VaultService>,
@@ -189,6 +207,8 @@ impl Services {
             ports.connectors.clone(),
         ));
         let memory = Arc::new(MemoryWatch::new(ports.model.clone(), ports.clock.clone()));
+        let calendar_editor =
+            Arc::new(CalendarEditor::new(ports.calendars.clone(), settings.clone(), ports.clock.clone()));
         // The Calendar tab says whether the address is set, also while the switch is off (ADR 0023, ADR 0069).
         let addressed_calendar = ports.calendar.clone();
         let calendar_port: Arc<dyn crate::port::outbound::Calendar> =
@@ -200,13 +220,16 @@ impl Services {
         );
         let mut connectors = ports.connectors.clone();
         connectors.push(Arc::new(VaultTools::new(vault.clone())));
-        let outbound = Arc::new(OutboundPort::new(
-            &connectors,
-            ports.approvals.clone(),
-            ports.disclosures.clone(),
-            ports.blocked.clone(),
-            ports.clock.clone(),
-        )?);
+        let outbound = Arc::new(
+            OutboundPort::new(
+                &connectors,
+                ports.approvals.clone(),
+                ports.disclosures.clone(),
+                ports.blocked.clone(),
+                ports.clock.clone(),
+            )?
+            .with_added(ports.added_connectors.clone()),
+        );
         let calendar =
             Arc::new(CalendarService::new(addressed_calendar, ports.clock.clone(), settings.clone()));
         let mail = Arc::new(MailService::new(&ports.connectors));
@@ -215,6 +238,7 @@ impl Services {
             ports.approvals.clone(),
             ports.mail_assist.clone(),
             ports.mail_inbox_runs.clone(),
+            mail.clone(),
             ports.clock.clone(),
             crate::port::inbound::Mail::configured(mail.as_ref()),
         ));
@@ -230,9 +254,11 @@ impl Services {
         ));
         let consolidation = ConsolidationService::new(ports.clone());
         let tasks = Arc::new(TaskService::new(ports.clone()));
-        let mail_run_acts = Arc::new(MailRunActService::new(
-            tasks.clone(),
+        let mail_informs = Arc::new(MailInformService::new(
+            outbound.clone(),
+            vault.clone(),
             ports.mail_inbox_runs.clone(),
+            ports.mail_assist.clone(),
             ports.clock.clone(),
         ));
         let replies = Arc::new(ReplyService::new(
@@ -244,6 +270,12 @@ impl Services {
             memory.clone(),
             assistant.clone(),
             tasks.clone(),
+            Arc::new(CalendarTools::new(
+                calendar_editor.clone(),
+                ports.approvals.clone(),
+                ports.clock.clone(),
+                settings.clone(),
+            )),
             vault.clone(),
             modes.clone(),
         ));
@@ -256,8 +288,17 @@ impl Services {
             memory.clone(),
             replies.turns(),
         ));
+        let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone(), settings.clone()));
+        let mail_run_acts = Arc::new(MailRunActService::new(
+            tasks.clone(),
+            mail_assist.clone(),
+            ports.mail_inbox_runs.clone(),
+            ports.clock.clone(),
+        ));
         let mail_inbox_runs = MailInboxRunService::new(
             mail.clone(),
+            notebook.clone(),
+            vault.clone(),
             mail_assist.clone(),
             &ports,
             tokens.clone(),
@@ -275,7 +316,6 @@ impl Services {
             settings.clone(),
             memory.clone(),
         ));
-        let notebook = Arc::new(NotebookService::new(ports.clone(), replies.clone(), settings.clone()));
         let on_facts_changed = Arc::downgrade(&notebook);
         replies.on_facts_changed(Arc::new(move || {
             if let Some(notebook) = on_facts_changed.upgrade() {
@@ -337,10 +377,12 @@ impl Services {
             approvals: Arc::new(ApprovalService::new(ports.clone(), replies.clone())),
             models: Arc::new(ModelService::new(memory.clone(), ports.clone())),
             calendar,
+            calendar_editor,
             mail,
             mail_acts,
             mail_assist,
             mail_run_acts,
+            mail_informs,
             mail_inbox_runs,
             rounds,
             harness,

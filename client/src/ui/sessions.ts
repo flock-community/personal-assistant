@@ -15,6 +15,8 @@ export interface SessionListItem {
   openedAt?: string;
   /** Quiet for a day, or settled by the user: listed below the active ones. */
   settled: boolean;
+  /** The current Session before the backend lists it (nothing said in it yet): there is nothing to settle. */
+  fresh?: true;
 }
 
 export const SETTLE_AFTER_MS = 24 * 60 * 60 * 1000;
@@ -65,7 +67,7 @@ export function sessionList(sessions: SessionSummary[], current: SessionId | und
   const listed = [...open.filter((item) => !item.settled), ...open.filter((item) => item.settled)];
   return open.some((item) => item.current)
     ? listed
-    : [{ sessionId: current, label: "New session", current: true, settled: false }, ...listed];
+    : [{ sessionId: current, label: "New session", current: true, settled: false, fresh: true }, ...listed];
 }
 
 const SETTLE_CHOICES_KEY = "settled-sessions";

@@ -28,6 +28,7 @@ fn document(text: &str) -> Attachment {
         size: text.len() as u64,
         kind: AttachmentKind::Document,
         text: Some(text.into()),
+        page_images: 0,
     }
 }
 
@@ -114,7 +115,7 @@ fn docx(paragraphs: &[&str]) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
-/// A one-page PDF that draws `text`, with the offsets of its cross-reference table worked out.
+/// A one-page PDF that draws `text`.
 fn pdf(text: &str) -> Vec<u8> {
     let stream = format!("BT /F1 12 Tf 72 720 Td ({text}) Tj ET");
     let objects = [
@@ -125,11 +126,42 @@ fn pdf(text: &str) -> Vec<u8> {
         format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
     ];
+    pdf_of(&objects.map(String::into_bytes))
+}
+
+/// A page for each of `images` that draws it over the whole page: the entries of its dictionary, and its bytes.
+fn pdf_with_images(images: &[(&str, &[u8])]) -> Vec<u8> {
+    let count = images.len();
+    let kids: String = (0..count).map(|n| format!("{} 0 R ", 3 * n + 3)).collect();
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {count} /MediaBox [0 0 612 792] >>").into_bytes(),
+    ];
+    let draw = "612 0 0 792 0 0 cm /Im Do";
+    for (n, (entries, bytes)) in images.iter().enumerate() {
+        let (image, content) = (3 * n + 4, 3 * n + 5);
+        let page = format!(
+            "<< /Type /Page /Parent 2 0 R /Contents {content} 0 R /Resources << /XObject << /Im {image} 0 R >> >> >>"
+        );
+        let head = format!("<< /Type /XObject {entries} /Length {} >>\nstream\n", bytes.len());
+        objects.push(page.into_bytes());
+        objects.push([head.as_bytes(), bytes, b"\nendstream"].concat());
+        objects.push(format!("<< /Length {} >>\nstream\n{draw}\nendstream", draw.len()).into_bytes());
+    }
+    // A colour space that names itself as its base, for an image that asks for it.
+    objects.push(format!("[/Indexed {} 0 R 1 <000000FFFFFF>]", 3 * count + 3).into_bytes());
+    pdf_of(&objects)
+}
+
+/// A PDF of `objects`, with the offsets of its cross-reference table worked out.
+fn pdf_of(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut out = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {
         offsets.push(out.len());
-        out.extend(format!("{} 0 obj\n{object}\nendobj\n", index + 1).as_bytes());
+        out.extend(format!("{} 0 obj\n", index + 1).as_bytes());
+        out.extend(object);
+        out.extend(b"\nendobj\n");
     }
     let xref = out.len();
     out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
@@ -163,6 +195,36 @@ fn a_broken_document_has_no_text_and_does_not_fail() {
     assert_eq!(DocumentText.text(DocumentFormat::Docx, b"PK\x03\x04 broken"), None);
 }
 
+const PICTURE: &str = "/Subtype /Image /Width 64 /Height 64 /ColorSpace /DeviceRGB /BitsPerComponent 8";
+
+#[test]
+fn the_pages_of_a_pdf_that_hold_a_picture_are_drawn_and_stop_at_the_limit() {
+    let red = [255, 0, 0].repeat(64 * 64);
+    let icon = "/Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceGray /BitsPerComponent 8";
+    let file = pdf_with_images(&[(icon, &[0; 256]), (PICTURE, &red), (PICTURE, &red)]);
+
+    let pages = DocumentText.page_images(&file, 9);
+
+    assert_eq!(pages.len(), 2);
+    let mut reader = png::Decoder::new(std::io::Cursor::new(&pages[0])).read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    assert_eq!((info.width, info.height), (989, 1280));
+    let middle = (1280 / 2 * 989 + 989 / 2) * info.color_type.samples();
+    assert_eq!(pixels[middle..middle + 3], [255, 0, 0]);
+    assert_eq!(DocumentText.page_images(&file, 1).len(), 1);
+}
+
+#[test]
+fn a_pdf_without_pictures_or_broken_or_crafted_has_no_pages_to_send() {
+    let circular = pdf_with_images(&[(&PICTURE.replace("/DeviceRGB", "6 0 R"), &[1; 64 * 64])]);
+
+    for file in [pdf("Invoice 42 is due"), b"%PDF-1.4 broken".to_vec()] {
+        assert!(DocumentText.page_images(&file, 9).is_empty());
+    }
+    DocumentText.page_images(&circular, 9);
+}
+
 struct Api {
     fakes: Fakes,
     router: Router,
@@ -173,7 +235,7 @@ fn api() -> Api {
     let streams = Arc::new(ReplyStreamHub::default());
     let ports = Ports { streams: streams.clone(), ..fakes.ports() };
     let services = Services::new(ports, Settings::default(), Arc::new(|text: &str| text.len() / 4)).unwrap();
-    let router = http::routes(Router::builder()).app_context(Inbound::over(&services, streams)).build();
+    let router = http::routes(Router::builder()).with(Inbound::over(&services, streams)).build();
     Api { fakes, router }
 }
 

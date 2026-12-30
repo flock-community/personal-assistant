@@ -3,29 +3,32 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Datelike, Days, FixedOffset, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Days, FixedOffset, NaiveDate, Utc};
 use chrono_tz::Tz;
 use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
-    InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin, MailAssistKind, MailProposal,
-    MailRunOutcome, ProposedAct, add_working_days, mail_run_summary_prompt, sender_name, task_title,
+    AppliedInform, AuthResult, ContextSource, InboxRowClosed, InboxRowState, InboxRun, InboxRunMail,
+    InboxRunOrigin, MailAssistEntry, MailAssistKind, MailProposal, MailRunOutcome, ProposedAct, RunContext,
+    add_working_days, mail_run_summary_prompt, sender_name, task_title,
 };
 use pa_domain::model::ApprovalId;
+use pa_domain::round::on_clock;
+use pa_domain::vault::note_name;
 use serde_json::json;
 use tokio::sync::watch;
 
-use super::mail_assist::{parse_proposal, parse_verdict, room};
+use super::mail_assist::{parse_proposal, parse_verdict, proposal_body, room};
 use crate::port::inbound::{
     InboxReport, InboxRow, Mail, MailAssist, MailAssistError, MailAssistUnavailable, MailInboxRuns,
-    RunRefusal,
+    MailMessage, Notebook, NotebookReading, RunRefusal,
 };
 use crate::port::outbound::{
     ApprovalStore, Clock, MailAssistStore, MailInboxRunStore, ModelGateway, StoreError,
 };
 use crate::service::background::until_turn;
 use crate::service::outbound::ButtonAct;
-use crate::service::{MailService, MemoryWatch, OutboundPort, Ports, kind};
+use crate::service::{MailService, MemoryWatch, OutboundPort, Ports, VaultService, kind};
 use crate::settings::LiveSettings;
 
 /// The runs whose summary is kept (ADR 0074). The rows stay: a mail id is how a mail stays taken.
@@ -45,8 +48,37 @@ const WAITING_DAYS: u32 = 3;
 /// inbox mail of each thread.
 type Inbox = (Vec<String>, bool, HashMap<String, DateTime<FixedOffset>>);
 
-/// Sender, subject and date of a mail, as a row shows them.
-type Texts = (String, String, String);
+/// Most pages, and most notes, the summary of one run reads (ADR 0079).
+const MAX_CONTEXT: usize = 5;
+
+/// The pages and notes the run has read for its summary, and the Notebook as the run read it, once.
+#[derive(Default)]
+struct RunReading {
+    blocks: Vec<RunContext>,
+    notebook: Option<Option<NotebookReading>>,
+    /// The note path read for a page title, so a later mail that matches the page marks the note too.
+    notes: Vec<(String, String)>,
+}
+
+impl RunReading {
+    fn count(&self, source: ContextSource) -> usize {
+        self.blocks.iter().filter(|b| b.source == source).count()
+    }
+
+    /// Adds the mail to the block of the page or note when it is there; false when it is not.
+    fn mark(&mut self, source: ContextSource, title: &str, mail: usize) -> bool {
+        let Some(block) = self.blocks.iter_mut().find(|b| b.source == source && b.title == title) else {
+            return false;
+        };
+        if !block.mails.contains(&mail) {
+            block.mails.push(mail);
+        }
+        true
+    }
+}
+
+/// Sender, subject, date and unsubscribe link of a mail, as a row shows them.
+type Texts = (String, String, String, Option<String>);
 
 /// What one mail of the batch came to.
 enum Step {
@@ -95,12 +127,7 @@ fn due_hour(now: DateTime<Utc>, hours: &[u32], zone: Tz) -> Option<DateTime<Utc>
     let local = now.with_timezone(&zone);
     (0..2)
         .filter_map(|back| local.date_naive().checked_sub_days(chrono::Days::new(back)))
-        .flat_map(|day| {
-            hours.iter().filter_map(move |h| {
-                zone.with_ymd_and_hms(day.year(), day.month(), day.day(), *h, 0, 0).earliest()
-            })
-        })
-        .map(|at| at.with_timezone(&Utc))
+        .flat_map(|day| hours.iter().filter_map(move |h| on_clock(day.and_hms_opt(*h, 0, 0)?, zone)))
         .filter(|at| *at <= now)
         .max()
 }
@@ -112,6 +139,8 @@ fn due_hour(now: DateTime<Utc>, hours: &[u32], zone: Tz) -> Option<DateTime<Utc>
 pub struct MailInboxRunService {
     me: Weak<Self>,
     mail: Arc<MailService>,
+    notebook: Arc<dyn Notebook>,
+    vault: Arc<VaultService>,
     assist: Arc<dyn MailAssist>,
     assist_store: Arc<dyn MailAssistStore>,
     store: Arc<dyn MailInboxRunStore>,
@@ -133,12 +162,17 @@ pub struct MailInboxRunService {
     /// The texts of the rows last shown or taken, so a report read while a run goes lists its rows without a Gmail
     /// read. Memory only: no mail text is stored in the database.
     texts: Mutex<HashMap<String, Texts>>,
+    /// The note each Inform proposal found for its mail, so a report does not search the Vault again and the proposed
+    /// note stays the same while the row is open (ADR 0081).
+    inform_notes: Mutex<HashMap<String, String>>,
 }
 
 impl MailInboxRunService {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         mail: Arc<MailService>,
+        notebook: Arc<dyn Notebook>,
+        vault: Arc<VaultService>,
         assist: Arc<dyn MailAssist>,
         ports: &Ports,
         tokens: Arc<dyn TokenCounter>,
@@ -150,6 +184,8 @@ impl MailInboxRunService {
         Arc::new_cyclic(|me| Self {
             me: me.clone(),
             mail,
+            notebook,
+            vault,
             assist,
             assist_store: ports.mail_assist.clone(),
             store: ports.mail_inbox_runs.clone(),
@@ -165,6 +201,7 @@ impl MailInboxRunService {
             stopping: Arc::new(AtomicBool::new(false)),
             scheduled: Mutex::new(None),
             texts: Mutex::new(HashMap::new()),
+            inform_notes: Mutex::new(HashMap::new()),
         })
     }
 
@@ -177,6 +214,7 @@ impl MailInboxRunService {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         self.texts.lock().unwrap().clear();
+        self.inform_notes.lock().unwrap().clear();
         RunHold { _running: Running(self.running.clone()), stopping: self.stopping.clone() }
     }
 
@@ -270,6 +308,11 @@ impl MailInboxRunService {
             return Step::Taken(InboxRowState::Proposed, None);
         }
         match self.assist.propose(id).await {
+            Ok(Some(proposal)) if proposal.act == ProposedAct::Reply && proposal.draft.is_none() => {
+                if let Err(step) = self.write_draft(id, proposal).await {
+                    return step;
+                }
+            }
             Ok(Some(_)) => {}
             Ok(None) => return Step::Gone,
             Err(error) => return self.failed(error, InboxRowState::NoProposal),
@@ -280,19 +323,105 @@ impl MailInboxRunService {
         }
     }
 
+    /// The draft of a Reply Proposal, written with the reply prompt and stored in the Proposal's row, not as a `draft`
+    /// row (ADR 0083). A draft that cannot be written leaves the row without one: it shows Keep. Err: the run goes on
+    /// with this step instead.
+    async fn write_draft(&self, id: &str, proposal: MailProposal) -> Result<(), Step> {
+        let text = match self.assist.draft_revision(id, None, None).await {
+            Ok(Some(text)) => text,
+            Ok(None) => return Err(Step::Gone),
+            Err(MailAssistError::Store(error)) => return Err(Step::Store(error)),
+            Err(error) => return self.stops(&error).map_or(Ok(()), |outcome| Err(Step::Stop(outcome))),
+        };
+        if let Some(row) = self.assist_store.find(id, MailAssistKind::Triage).map_err(Step::Store)? {
+            let body = proposal_body(&MailProposal { draft: Some(text), ..proposal });
+            self.assist_store.save(&MailAssistEntry { body, ..row }).map_err(Step::Store)?;
+        }
+        Ok(())
+    }
+
     /// The one summary of the batch. Err: the outcome the run ends with instead.
     async fn batch_summary(
         &self,
         summaries: &[String],
+        context: &[RunContext],
         turns: &mut watch::Receiver<usize>,
     ) -> Result<String, MailRunOutcome> {
-        let prompt = mail_run_summary_prompt(summaries, room(&self.settings), &*self.tokens)
+        let prompt = mail_run_summary_prompt(summaries, context, room(&self.settings), &*self.tokens)
             .ok_or(MailRunOutcome::Failed)?;
         match until_turn(turns, self.model.summarize_mail(&prompt)).await {
             None => Err(MailRunOutcome::Stopped),
             Some(Ok(summary)) => Ok(summary),
             Some(Err(_)) if self.memory.refused() => Err(MailRunOutcome::Refused),
             Some(Err(_)) => Err(MailRunOutcome::Failed),
+        }
+    }
+
+    /// Adds the Notebook pages `mail` is about, and for each the Vault note found by the page's title (ADR 0079). The
+    /// Vault is never searched with text from the mail. A read that fails is skipped.
+    async fn read_context(&self, mail: &MailMessage, number: usize, reading: &mut RunReading) {
+        // The five pages are held: `related` would cost an embedding call for nothing.
+        if reading.count(ContextSource::Page) == MAX_CONTEXT {
+            return;
+        }
+        let pages = match self.notebook.related(mail).await {
+            Ok(related) => related.pages,
+            Err(error) => {
+                tracing::warn!(error = kind(&error), "the pages a mail is about could not be read");
+                return;
+            }
+        };
+        for page in pages {
+            if reading.mark(ContextSource::Page, &page.title, number) {
+                let note = reading
+                    .notes
+                    .iter()
+                    .find(|(title, _)| *title == page.title)
+                    .map(|(_, path)| path.clone());
+                if let Some(path) = note {
+                    reading.mark(ContextSource::Note, &path, number);
+                }
+                continue;
+            }
+            if reading.count(ContextSource::Page) == MAX_CONTEXT {
+                break;
+            }
+            if reading.notebook.is_none() {
+                reading.notebook = Some(
+                    self.notebook
+                        .read()
+                        .await
+                        .inspect_err(|error| {
+                            tracing::warn!(error = kind(error), "the Notebook could not be read");
+                        })
+                        .ok(),
+                );
+            }
+            let Some(Some(notebook)) = &reading.notebook else { return };
+            let Some(read) = notebook.pages.iter().find(|p| p.title == page.title && p.kind == page.kind)
+            else {
+                continue;
+            };
+            let text = read.markdown.clone();
+            reading.blocks.push(RunContext {
+                mails: vec![number],
+                title: page.title.clone(),
+                source: ContextSource::Page,
+                text,
+            });
+            let Some(path) = self.vault.note_named(&page.title) else { continue };
+            reading.notes.push((page.title.clone(), path.clone()));
+            // Never more than five notes: a note comes with a page and there are at most five pages.
+            if !reading.mark(ContextSource::Note, &path, number)
+                && let Some(text) = self.vault.read(&path)
+            {
+                reading.blocks.push(RunContext {
+                    mails: vec![number],
+                    title: path,
+                    source: ContextSource::Note,
+                    text,
+                });
+            }
         }
     }
 
@@ -376,6 +505,9 @@ impl MailInboxRunService {
         let mut turns = self.turns.clone();
         let sent = self.sent_threads().await;
         let (mut outcome, mut summaries, mut position) = (MailRunOutcome::Done, Vec::new(), 0);
+        let mut reading = RunReading::default();
+        // Read once: switching the setting during a run applies from the next run (ADR 0079).
+        let use_notes = self.settings.get().mail_inbox_run.use_notes;
         for id in batch {
             if *turns.borrow() > 0 || self.stopping.load(Ordering::SeqCst) {
                 outcome = MailRunOutcome::Stopped;
@@ -385,14 +517,21 @@ impl MailInboxRunService {
                 // The mailbox read is outside until_turn: a turn drops only the work on the model.
                 // shortcut: the reads inside verdict, propose and summary stay inside it, because MailAssist reads
                 // the mail itself; split them with a call that takes the mail if a dropped read costs too much.
-                let (thread_id, texts) = match self.mail.message(&id).await {
-                    Ok(Some(mail)) => (mail.thread_id, (mail.from, mail.subject, mail.date)),
+                let message = match self.mail.message(&id).await {
+                    Ok(Some(mail)) => mail,
                     Ok(None) => continue,
                     Err(_) => {
                         outcome = MailRunOutcome::MailboxError;
                         break;
                     }
                 };
+                let thread_id = message.thread_id.clone();
+                let texts = (
+                    message.from.clone(),
+                    message.subject.clone(),
+                    message.date.clone(),
+                    message.unsubscribe_link.clone(),
+                );
                 match until_turn(&mut turns, self.take(&id)).await {
                     None => outcome = MailRunOutcome::Stopped,
                     Some(Step::Stop(stop)) => outcome = stop,
@@ -400,6 +539,10 @@ impl MailInboxRunService {
                     Some(Step::Gone) => continue,
                     Some(Step::Taken(state, summary)) => {
                         position += 1;
+                        // A mail with a summary is not instructing, spam or phishing: only such a mail adds context.
+                        if summary.is_some() && use_notes {
+                            self.read_context(&message, summaries.len() + 1, &mut reading).await;
+                        }
                         summaries.extend(summary);
                         // shortcut: only the user's newest mail of the thread is seen, not a later mail of the other side
                         // that is no longer in the inbox; the Proposal is only a hint the user can leave.
@@ -432,7 +575,7 @@ impl MailInboxRunService {
         }
         let mut summary = None;
         if outcome == MailRunOutcome::Done && !summaries.is_empty() {
-            match self.batch_summary(&summaries, &mut turns).await {
+            match self.batch_summary(&summaries, &reading.blocks, &mut turns).await {
                 Ok(text) => summary = Some(text),
                 Err(failed) => outcome = failed,
             }
@@ -457,7 +600,7 @@ impl MailInboxRunService {
         let arguments = json!({ "message_id": mail_id }).to_string();
         match self
             .outbound
-            .send_button_act("gmail", LABEL_TOOL, &arguments, standing.id, ApprovalChoice::Always)
+            .send_button_act("gmail", LABEL_TOOL, &arguments, &arguments, standing.id, ApprovalChoice::Always)
             .await
         {
             Ok(ButtonAct::Sent) => {}
@@ -466,16 +609,58 @@ impl MailInboxRunService {
         }
     }
 
+    /// Inform is still to be done for the row: it is open or applied. The caller has checked that no Inform is recorded.
+    fn inform_open(mail: &InboxRunMail) -> bool {
+        matches!(mail.closed_as, None | Some(InboxRowClosed::Applied))
+    }
+
+    /// The Inform of a mail (ADR 0081): its stored summary as text for a Vault note, the note the subject matches or
+    /// else a new one in the writable folder named by day and subject. None without a Vault in use or a stored summary.
+    fn inform_of(
+        &self,
+        mail: &InboxRunMail,
+        subject: &str,
+        today: NaiveDate,
+    ) -> Result<Option<MailProposal>, StoreError> {
+        let Some(folder) = self.vault.writable_folder() else { return Ok(None) };
+        let Some(summary) = self.assist_store.find(&mail.mail_id, MailAssistKind::Summary)? else {
+            return Ok(None);
+        };
+        // The day of the run that took the mail, so the note is the same on every report built later.
+        let day =
+            self.store.runs()?.iter().find(|run| run.id == mail.run_id).map_or(today, |run| {
+                run.started_at.with_timezone(&self.settings.get().place.zone).date_naive()
+            });
+        let day = day.to_string();
+        let cached = self.inform_notes.lock().unwrap().get(&mail.mail_id).cloned();
+        let note = cached.unwrap_or_else(|| {
+            let found = self
+                .vault
+                .matching_note(subject)
+                .unwrap_or_else(|| format!("{folder}/{}", note_name(&day, subject)));
+            self.inform_notes.lock().unwrap().insert(mail.mail_id.clone(), found.clone());
+            found
+        });
+        let title = task_title(subject).unwrap_or_default();
+        Ok(Some(MailProposal {
+            note: Some(note),
+            text: Some(format!("### {day} {title}\n\n{}", summary.body.trim())),
+            ..MailProposal::new(ProposedAct::Inform, "")
+        }))
+    }
+
     /// The Proposals the report shows for a mail that has them (ADR 0076). Spam or phishing: Archive, without a reason.
-    /// Else by the stored act: `archive` is Archive; `task` is a Task and Archive; any other act is Keep (PER-186
-    /// gives `reply` its own). A mail the user already answered also gets Waiting-for first, and it takes the place
-    /// of Keep with Archive.
+    /// Else by the stored act: `archive` is Archive; `task` is a Task and Archive; `reply` with a draft is a Reply and
+    /// Archive (ADR 0083); any other act is Keep. A mail the user already answered also gets Waiting-for first, and it
+    /// takes the place of Keep with Archive.
     fn proposals_of(
         &self,
         mail: &InboxRunMail,
         spam: bool,
         from: &str,
         subject: &str,
+        unsubscribe: Option<&str>,
+        informs: &[AppliedInform],
     ) -> Result<Vec<MailProposal>, StoreError> {
         let today = self.clock.now().with_timezone(&self.settings.get().place.zone).date_naive();
         // A day in the past, or more than a year ahead, is a misreading of the mail: the Task has none.
@@ -500,6 +685,31 @@ impl MailInboxRunService {
                         },
                         archive(String::new()),
                     ],
+                    // A Reply with a draft is offered; without one (the draft could not be written) it is Keep.
+                    // A report as spam closed the row: it offers no Reply any more.
+                    ProposedAct::Reply
+                        if p.draft.is_some() && mail.closed_as != Some(InboxRowClosed::Spam) =>
+                    {
+                        vec![p, archive(String::new())]
+                    }
+                    // The proposal of a row that has its Inform is built from the stored record, with no search, so
+                    // Undo all brings the form back. A row the user closed is not searched for a note again.
+                    ProposedAct::Inform => match match informs.iter().find(|i| i.mail_id == mail.mail_id) {
+                        Some(record) => Some(MailProposal {
+                            note: Some(record.note.clone()),
+                            text: Some(record.written.trim().to_string()),
+                            ..MailProposal::new(ProposedAct::Inform, "")
+                        }),
+                        None => Self::inform_open(mail)
+                            .then(|| self.inform_of(mail, subject, today))
+                            .transpose()?
+                            .flatten(),
+                    } {
+                        Some(inform) => {
+                            vec![MailProposal { reason: p.reason.clone(), ..inform }, archive(String::new())]
+                        }
+                        None => vec![archive(p.reason)],
+                    },
                     _ => vec![MailProposal::new(ProposedAct::Keep, p.reason)],
                 },
             }
@@ -516,6 +726,13 @@ impl MailInboxRunService {
                     ..MailProposal::new(ProposedAct::WaitingFor, "You wrote the last message of this thread.")
                 },
             );
+        }
+        // The link is the mail's own and nothing is sent to it: the user opens it in the browser (ADR 0082).
+        if let Some(link) = unsubscribe {
+            proposals.push(MailProposal {
+                link: Some(link.to_string()),
+                ..MailProposal::new(ProposedAct::Unsubscribe, "")
+            });
         }
         Ok(proposals)
     }
@@ -579,6 +796,8 @@ impl MailInboxRuns for MailInboxRunService {
         let mut rows = Vec::new();
         let mut shown = HashMap::new();
         let acts = self.store.acts()?;
+        let drafts = self.store.drafts()?;
+        let informs = self.store.informs()?;
         // shortcut: one Gmail read after another, the rows of the latest run and the open rows of earlier ones; read
         // them at the same time if the report is slow.
         for mail in self.store.mails()? {
@@ -587,9 +806,17 @@ impl MailInboxRuns for MailInboxRunService {
             }
             // The rows of the latest run stay, closed or not. Of an earlier run the open ones stay, and the ones
             // closed since the latest run started, so an Archive keeps its Undo.
+            // An applied row with an Inform and no Task stays until Undo all takes the text out.
+            let informed = informs.iter().any(|i| i.mail_id == mail.mail_id);
+            // shortcut: an applied row with only an Inform stays for as long as its record lasts; no age limit, add one if
+            // such rows pile up.
+            let text_only = mail.closed_as == Some(InboxRowClosed::Applied)
+                && informed
+                && !acts.iter().any(|a| a.mail_id == mail.mail_id);
             if mail.run_id != run.id
                 && mail.closed_as.is_some()
                 && mail.closed_at.is_none_or(|at| at < run.started_at)
+                && !text_only
             {
                 continue;
             }
@@ -598,28 +825,38 @@ impl MailInboxRuns for MailInboxRunService {
             let cached = if running { self.texts.lock().unwrap().get(&mail.mail_id).cloned() } else { None };
             let read = if cached.is_some() { Ok(None) } else { self.mail.message(&mail.mail_id).await };
             // A mail that left the inbox elsewhere drops out, and its open row is closed so that no run or report
-            // reads it again; one archived from the report stays, with Undo.
+            // reads it again; one archived or reported as spam from the report stays, with Undo.
             let left = match &read {
                 _ if running => false,
                 Ok(None) => true,
                 Ok(Some(m)) => !m.in_inbox,
                 Err(_) => false,
             };
-            if left && mail.closed_as != Some(InboxRowClosed::Archived) {
+            // A row with an Inform stays too: Undo all has the text to take out.
+            if left
+                && !informed
+                && !matches!(mail.closed_as, Some(InboxRowClosed::Archived | InboxRowClosed::Spam))
+            {
                 if mail.closed_as.is_none() {
                     self.store.close(&mail.mail_id, Some(InboxRowClosed::Gone), self.clock.now())?;
                 }
                 continue;
             }
             let texts = match read.ok().flatten() {
-                Some(m) => Some((m.from, m.subject, m.date)),
+                Some(m) => Some((m.from, m.subject, m.date, m.unsubscribe_link)),
                 None => cached,
             };
-            let spam = self
+            let verdict = self
                 .assist_store
                 .find(&mail.mail_id, MailAssistKind::Verdict)?
-                .and_then(|row| parse_verdict(&row.body))
-                .is_some_and(|v| v.spam_or_phishing);
+                .and_then(|row| parse_verdict(&row.body));
+            let spam = verdict.as_ref().is_some_and(|v| v.spam_or_phishing);
+            // Only a mail with a clean verdict and a sender that passed the check (a missing result does not pass),
+            // and not reported as spam (ADR 0082).
+            let unsubscribe = texts.as_ref().and_then(|t| t.3.as_deref()).filter(|_| {
+                mail.closed_as != Some(InboxRowClosed::Spam)
+                    && verdict.as_ref().is_some_and(|v| !v.flags() && v.auth == AuthResult::Pass)
+            });
             let failure = match mail.state {
                 InboxRowState::NoVerdict => {
                     self.assist_store.failure(&mail.mail_id, MailAssistKind::Verdict)?.map(|f| f.cause)
@@ -627,14 +864,21 @@ impl MailInboxRuns for MailInboxRunService {
                 _ => None,
             };
             let proposals = if mail.state == InboxRowState::Proposed {
-                let (from, subject, _) = texts.clone().unwrap_or_default();
-                self.proposals_of(&mail, spam, &from, &subject)?
+                let (from, subject, ..) = texts.clone().unwrap_or_default();
+                self.proposals_of(&mail, spam, &from, &subject, unsubscribe, &informs)?
             } else {
                 Vec::new()
             };
-            let done = acts.iter().filter(|a| a.mail_id == mail.mail_id).map(|a| a.act).collect();
+            let done = acts
+                .iter()
+                .filter(|a| a.mail_id == mail.mail_id)
+                .map(|a| a.act)
+                .chain(drafts.iter().any(|d| d.mail_id == mail.mail_id).then_some(ProposedAct::Reply))
+                .chain(informs.iter().filter(|i| i.mail_id == mail.mail_id).map(|_| ProposedAct::Inform))
+                .collect();
+            let inform_note = informs.iter().find(|i| i.mail_id == mail.mail_id).map(|i| i.note.clone());
             let found = texts.is_some();
-            let (from, subject, date) = texts.clone().unwrap_or_default();
+            let (from, subject, date, _) = texts.clone().unwrap_or_default();
             if let Some(texts) = texts {
                 shown.insert(mail.mail_id.clone(), texts);
             }
@@ -651,6 +895,7 @@ impl MailInboxRuns for MailInboxRunService {
                 spam,
                 failure,
                 closed_as: mail.closed_as,
+                inform_note,
             });
         }
         // A report that began with no run going must not wipe the texts a run took meanwhile, and after Erase
@@ -693,5 +938,17 @@ impl MailInboxRuns for MailInboxRunService {
             self.approvals.revoke_always(standing.id)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_set_hour_the_clocks_skip_is_due_an_hour_later() {
+        // In Athens the clocks go from 03:00 to 04:00 on 29 March 2026.
+        let due = due_hour("2026-03-29T02:00:00Z".parse().unwrap(), &[3], chrono_tz::Europe::Athens);
+        assert_eq!(due, Some("2026-03-29T01:00:00Z".parse().unwrap()));
     }
 }

@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use chrono::{DateTime, NaiveDate, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    AddressAdd, FactStore, RelationRename, RelationStore, SessionRepository, SessionStateStore, StoreError,
-    SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, in_transaction,
+    AddressAdd, CalendarStore, FactStore, ModeStore, RelationRename, RelationStore, SessionRepository,
+    SessionStateStore, StoreError, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions,
+    in_transaction,
 };
 use pa_domain::context::SessionState;
 use pa_domain::model::{
@@ -2004,8 +2005,8 @@ mod mail_assist {
 mod rounds {
     use chrono::Duration;
     use pa_application::port::outbound::{BriefStore, RoundStore, SessionRepository};
-    use pa_domain::model::RoundId;
-    use pa_domain::round::{Round, RoundBrief, RoundOutcome};
+    use pa_domain::model::{RoundId, ScheduledTaskId, SessionId};
+    use pa_domain::round::{Round, RoundBrief, RoundOutcome, ScheduledTask, TaskFailure, TaskRun, Trigger};
 
     use super::*;
 
@@ -2098,6 +2099,62 @@ mod rounds {
 
         assert_eq!(db.store.last_user_message_at().unwrap(), Some(at(5)));
     }
+
+    #[test]
+    fn a_scheduled_task_round_trips_its_state_changes_and_a_delete_takes_its_runs() {
+        let db = db();
+        let store: &dyn RoundStore = &db.store;
+        let mut task = ScheduledTask {
+            id: ScheduledTaskId::mint(),
+            name: None,
+            prompt: "Tell me what the school wrote".into(),
+            trigger: Trigger::Mail("from:school.nl".into()),
+            wait_for_idle: false,
+            scope: vec!["gmail".into()],
+            enabled: true,
+            next_at: Some(at(1)),
+            mark: None,
+            attempts: 0,
+            created_at: at(0),
+        };
+        store.save_task(&task).unwrap();
+        task.next_at = Some(at(16));
+        task.mark = Some("m9".into());
+        task.attempts = 2;
+        task.enabled = false;
+        task.name = Some("School".into());
+        task.trigger = Trigger::Weekly;
+        task.wait_for_idle = true;
+        task.scope = Vec::new();
+        store.save_task(&task).unwrap();
+        let run = TaskRun {
+            id: RoundId::mint(),
+            task_id: task.id,
+            started_at: at(1),
+            ended_at: at(2),
+            outcome: RoundOutcome::Unchanged,
+            failure: None,
+            session_id: Some(SessionId("s1".into())),
+            model: None,
+        };
+        store.record_task_run(&run, 10).unwrap();
+        let failed = TaskRun {
+            id: RoundId::mint(),
+            started_at: at(3),
+            ended_at: at(4),
+            outcome: RoundOutcome::Failed,
+            failure: Some(TaskFailure::Model),
+            session_id: None,
+            ..run.clone()
+        };
+        store.record_task_run(&failed, 10).unwrap();
+
+        assert_eq!(store.scheduled_tasks().unwrap(), [task.clone()]);
+        assert_eq!(store.task_runs().unwrap(), [failed, run]);
+        store.delete_task(task.id).unwrap();
+        assert!(store.scheduled_tasks().unwrap().is_empty());
+        assert!(store.task_runs().unwrap().is_empty());
+    }
 }
 
 mod modes {
@@ -2152,7 +2209,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 41);
+        assert_eq!(versions, 48);
     }
 
     #[test]
@@ -2170,7 +2227,8 @@ mod migrations {
         );
         assert!(store.addresses().unwrap().is_empty());
         let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(after, before + 4);
+        // V38 to V48.
+        assert_eq!(after, before + 11);
     }
 
     #[test]
@@ -2188,6 +2246,79 @@ mod migrations {
         assert_eq!(MailAssistStore::all(&store).unwrap().len(), 1);
         assert!(store.latest().unwrap().is_none());
         assert!(store.taken().unwrap().is_empty());
+    }
+
+    #[test]
+    fn v41_adds_the_local_calendar_personal_and_no_event_to_a_database_of_v40() {
+        let (_dir, path, raw) = database_at(40);
+        let anna = RelationId::mint();
+        raw.execute("INSERT INTO relations (id, name) VALUES (?1, 'Anna')", [anna.to_string()]).unwrap();
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let calendars = CalendarStore::calendars(&store).unwrap();
+        assert_eq!(calendars.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Personal"]);
+        let events: i64 = raw.query_row("SELECT count(*) FROM calendar_events", [], |r| r.get(0)).unwrap();
+        assert_eq!(events, 0);
+        assert_eq!(RelationStore::all(&store).unwrap().len(), 1);
+    }
+
+    /// ADR 0078: V42 lets a row of a Mail Inbox Run be closed as `spam`. The rebuild of `mail_inbox_run_mails` keeps
+    /// every column and row of V40, in the same order, the `waiting_for` flag, the 'applied' rows, and the Tasks an
+    /// Apply recorded in `mail_inbox_run_acts`, which has a foreign key to the table.
+    #[test]
+    fn v42_keeps_every_row_and_applied_task_of_the_mail_inbox_runs_and_lets_a_row_close_as_spam() {
+        use pa_application::port::outbound::MailInboxRunStore;
+        use pa_domain::mail::InboxRowClosed;
+        let (_dir, path, raw) = database_at(41);
+        raw.execute_batch(
+            "INSERT INTO mail_inbox_runs (id, origin, started_at) VALUES (1, 'user', 5);
+             INSERT INTO mail_inbox_run_mails (mail_id, run_id, thread_id, position, state, closed_as, closed_at, waiting_for) VALUES
+                 ('m1', 1, 't1', 1, 'proposed', 'archived', 7, 0),
+                 ('m2', 1, 't2', 2, 'no_verdict', NULL, NULL, 0),
+                 ('m3', 1, 't3', 3, 'proposed', 'gone', 9, 0),
+                 ('m4', 1, 't4', 4, 'proposed', 'applied', 11, 1);
+             INSERT INTO mail_inbox_run_acts (id, mail_id, act, task_id, applied_at) VALUES
+                 (3, 'm4', 'task', '00000000-0000-4000-8000-00000000000a', 11),
+                 (8, 'm4', 'waiting_for', '00000000-0000-4000-8000-00000000000b', 11);",
+        )
+        .unwrap();
+        let before_columns = columns(&raw, "mail_inbox_run_mails");
+        let before = rows(&raw, "mail_inbox_run_mails", &before_columns);
+        let acts_columns = columns(&raw, "mail_inbox_run_acts");
+        let acts_before = rows(&raw, "mail_inbox_run_acts", &acts_columns);
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+
+        let raw = Connection::open(&path).unwrap();
+        assert_eq!(columns(&raw, "mail_inbox_run_mails"), before_columns);
+        assert_eq!(rows(&raw, "mail_inbox_run_mails", &before_columns), before);
+        assert_eq!(columns(&raw, "mail_inbox_run_acts"), acts_columns);
+        assert_eq!(rows(&raw, "mail_inbox_run_acts", &acts_columns), acts_before);
+        assert_eq!(store.acts().unwrap().len(), 2);
+        let violations: i64 =
+            raw.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(violations, 0);
+        assert!(
+            store.close("m2", Some(InboxRowClosed::Spam), "2026-11-01T01:00:00Z".parse().unwrap()).unwrap()
+        );
+        let closed: Vec<_> = store.mails().unwrap().into_iter().map(|m| m.closed_as).collect();
+        assert_eq!(
+            closed,
+            [
+                Some(InboxRowClosed::Archived),
+                Some(InboxRowClosed::Spam),
+                Some(InboxRowClosed::Gone),
+                Some(InboxRowClosed::Applied)
+            ]
+        );
+        let max: i64 = raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
+        assert_eq!(max, 48);
+        let v42: i64 = raw
+            .query_row("SELECT count(*) FROM schema_history WHERE version = 42", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v42, 1);
     }
 
     /// A database as it was at `version`, with the migrations up to it applied and recorded.
@@ -2502,7 +2633,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 41);
+        assert_eq!(versions, 48);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);
@@ -2736,6 +2867,33 @@ mod migrations {
     }
 
     #[test]
+    fn v47_switches_off_the_built_in_modes_that_are_not_a_default_and_keeps_the_users_own() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("old.db");
+        drop(SqliteStore::open(&path).unwrap());
+        let raw = Connection::open(&path).unwrap();
+        raw.execute_batch(
+            "DELETE FROM schema_history WHERE version = 47;
+             INSERT INTO modes (id, position, name, symbol, description, command, prompt, retired) VALUES
+                 ('SPARRING', 0, 'Sparring', '>', '', 'spar', 'p', 0),
+                 ('BRAINDUMP', 1, 'Braindump', '=', '', 'dump', 'p', 0),
+                 ('ANSWER', 2, 'Answer', '?', '', 'answer', 'p', 0),
+                 ('PLAN', 3, 'Plan', '-', '', 'plan', 'p', 0),
+                 ('DECIDE', 4, 'Decide', '<', '', 'decide', 'p', 0),
+                 ('REFLECT', 5, 'Reflect', '~', '', 'reflect', 'p', 0),
+                 ('c0ffee', 6, 'Coach', '!', '', 'coach', 'p', 0);
+             INSERT INTO mode_defaults (id, session_mode, voice_note_mode) VALUES (1, 'PLAN', 'BRAINDUMP');",
+        )
+        .unwrap();
+        drop(raw);
+
+        let store = SqliteStore::open(&path).unwrap();
+        let catalog = store.mode_catalog().unwrap().unwrap();
+        let on: Vec<&str> = catalog.modes.iter().filter(|m| !m.retired).map(|m| m.id.0.as_str()).collect();
+        assert_eq!(on, ["SPARRING", "BRAINDUMP", "PLAN", "c0ffee"]);
+    }
+
+    #[test]
     fn v19_gives_a_message_stored_with_braindump_on_the_braindump_mode_and_every_other_message_sparring() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("old.db");
@@ -2873,6 +3031,21 @@ mod mail_inbox_runs {
     }
 
     #[test]
+    fn clearing_the_summaries_empties_every_run_summary_and_keeps_the_rows() {
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", run, 1)).unwrap();
+        store.end(run, MailRunOutcome::Done, Some("The batch."), at(2)).unwrap();
+
+        store.clear_summaries().unwrap();
+
+        let runs = store.runs().unwrap();
+        assert_eq!((runs.len(), runs[0].summary.clone()), (1, None));
+        assert_eq!(store.mails().unwrap().len(), 1);
+    }
+
+    #[test]
     fn closing_a_row_marks_it_and_undo_clears_only_an_archived_mark() {
         let db = db();
         let store = &db.store;
@@ -2889,6 +3062,48 @@ mod mail_inbox_runs {
         let closed: Vec<(Option<InboxRowClosed>, bool)> =
             store.mails().unwrap().into_iter().map(|m| (m.closed_as, m.closed_at.is_some())).collect();
         assert_eq!(closed, [(None, false), (Some(InboxRowClosed::Kept), true)]);
+    }
+
+    #[test]
+    fn a_draft_is_deleted_only_when_its_body_is_the_one_given() {
+        use pa_application::port::outbound::MailAssistStore;
+        use pa_domain::mail::{MailAssistEntry, MailAssistKind};
+        let db = db();
+        let entry = MailAssistEntry {
+            mail_id: "m1".into(),
+            thread_id: "t1".into(),
+            kind: MailAssistKind::Draft,
+            body: "Edited".into(),
+            model: None,
+            origin: None,
+            created_at: at(1),
+            updated_at: at(1),
+        };
+        MailAssistStore::save(&db.store, &entry).unwrap();
+
+        let none =
+            MailAssistStore::delete_if_body(&db.store, "m1", MailAssistKind::Draft, "Applied").unwrap();
+        let one = MailAssistStore::delete_if_body(&db.store, "m1", MailAssistKind::Draft, "Edited").unwrap();
+
+        assert_eq!((none, one), (0, 1));
+        assert!(MailAssistStore::find(&db.store, "m1", MailAssistKind::Draft).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_applied_draft_is_stored_and_removed() {
+        use pa_domain::mail::AppliedDraft;
+        let db = db();
+        let run = db.store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        db.store.add_mail(&mail("m1", run, 1)).unwrap();
+        let draft =
+            AppliedDraft { mail_id: "m1".into(), body: "Dear Anna".into(), created: true, applied_at: at(2) };
+        db.store.add_draft(&draft).unwrap();
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+
+        assert_eq!(reopened.drafts().unwrap(), [draft]);
+        reopened.remove_draft("m1").unwrap();
+        assert!(reopened.drafts().unwrap().is_empty());
     }
 
     #[test]
@@ -2914,6 +3129,30 @@ mod mail_inbox_runs {
         assert!(reopened.mails().unwrap()[0].waiting_for);
         reopened.remove_act("m1", a).unwrap();
         assert_eq!(reopened.acts().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_inform_is_stored_once_for_a_mail_and_forgotten_after_its_undo() {
+        use pa_domain::mail::AppliedInform;
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", run, 1)).unwrap();
+        let inform = AppliedInform {
+            mail_id: "m1".into(),
+            note: "Projects/House.md".into(),
+            written: "\n\nOffer accepted.\n".into(),
+            created: true,
+            applied_at: at(2),
+        };
+        store.add_inform(&inform).unwrap();
+        assert!(store.add_inform(&inform).is_err(), "one Inform for each mail");
+
+        let reopened = SqliteStore::open(&db.path).unwrap();
+
+        assert_eq!(reopened.informs().unwrap(), [inform]);
+        reopened.remove_inform("m1").unwrap();
+        assert!(reopened.informs().unwrap().is_empty());
     }
 
     #[test]
@@ -2994,6 +3233,44 @@ mod mail_inbox_runs {
         store.close("m1", Some(InboxRowClosed::Skipped), at(5)).unwrap();
         store.close("m1", Some(InboxRowClosed::Archived), at(6)).unwrap();
         assert_eq!(store.mails().unwrap()[0].closed_as, Some(InboxRowClosed::Archived));
+    }
+
+    #[test]
+    fn keep_and_skip_leave_a_row_closed_as_spam_alone_and_undo_clears_it() {
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("m1", run, 1)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Spam), at(2)).unwrap();
+
+        store.close("m1", Some(InboxRowClosed::Kept), at(3)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Skipped), at(4)).unwrap();
+        store.close("m1", Some(InboxRowClosed::Gone), at(4)).unwrap();
+        let row = store.mails().unwrap().remove(0);
+        assert_eq!((row.closed_as, row.closed_at), (Some(InboxRowClosed::Spam), Some(at(2))));
+
+        store.close("m1", None, at(5)).unwrap();
+        assert_eq!(store.mails().unwrap()[0].closed_as, None);
+    }
+
+    /// ADR 0078: an applied row keeps its Tasks and its Undo all; Report spam would turn it into a row whose Undo opens it.
+    #[test]
+    fn a_row_closed_as_applied_is_not_closed_as_spam_and_a_kept_one_is_and_opens_again_with_undo() {
+        let db = db();
+        let store = &db.store;
+        let run = store.start(InboxRunOrigin::User, at(1), false).unwrap();
+        store.add_mail(&mail("applied", run, 1)).unwrap();
+        store.add_mail(&mail("kept", run, 2)).unwrap();
+        store.close("applied", Some(InboxRowClosed::Applied), at(2)).unwrap();
+        store.close("kept", Some(InboxRowClosed::Kept), at(2)).unwrap();
+
+        store.close("applied", Some(InboxRowClosed::Spam), at(3)).unwrap();
+        store.close("kept", Some(InboxRowClosed::Spam), at(3)).unwrap();
+
+        let closed: Vec<_> = store.mails().unwrap().into_iter().map(|m| m.closed_as).collect();
+        assert_eq!(closed, [Some(InboxRowClosed::Applied), Some(InboxRowClosed::Spam)]);
+        store.close("kept", None, at(4)).unwrap();
+        assert_eq!(store.mails().unwrap()[1].closed_as, None);
     }
 
     #[test]

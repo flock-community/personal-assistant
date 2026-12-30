@@ -33,17 +33,23 @@ const ERASED: &[&str] = &[
     "DELETE FROM mail_assist_run_log",
     "DELETE FROM mail_assist_failures",
     "DELETE FROM mail_inbox_run_acts",
+    "DELETE FROM mail_inbox_run_drafts",
+    "DELETE FROM mail_inbox_run_informs",
     "DELETE FROM mail_inbox_run_mails",
     "DELETE FROM mail_inbox_runs",
     "DELETE FROM round_briefs",
     "DELETE FROM round_watermarks",
     "DELETE FROM rounds",
+    "DELETE FROM task_runs",
+    "DELETE FROM scheduled_tasks",
     "DELETE FROM pending_changes",
     "DELETE FROM sync_points",
     "DELETE FROM connector_projects",
     "DELETE FROM subtasks",
     "DELETE FROM tasks",
     "DELETE FROM projects",
+    "DELETE FROM calendar_events",
+    "UPDATE calendars SET point = NULL",
 ];
 
 fn count(c: &Connection, table: &str) -> rusqlite::Result<usize> {

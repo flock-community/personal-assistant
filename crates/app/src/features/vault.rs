@@ -37,7 +37,7 @@ impl VaultFeature {
             surfaces: vec![
                 "Searching and reading notes in a conversation".into(),
                 "The notes you changed last, in each conversation".into(),
-                "Changed notes and open checkboxes in a Round".into(),
+                "Changed notes and open checkboxes in Latest developments".into(),
             ],
             requires: Vec::new(),
             reach: vec![

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use chrono_tz::Tz;
 use pa_domain::attachment::Attachment;
 use pa_domain::audit::AuditPage;
@@ -16,17 +16,18 @@ use pa_domain::mail::{
 };
 use pa_domain::model::{
     ApprovalId, AttachmentId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation,
-    RelationId, Session, SessionId, SubtaskId, TaskId, UserMessage,
+    RelationId, ScheduledTaskId, Session, SessionId, SubtaskId, TaskId, UserMessage,
 };
 use pa_domain::notebook::{PageKind, ReadingPage};
-use pa_domain::round::{Round, RoundBrief, Skip};
+use pa_domain::round::{Round, RoundBrief, ScheduledTask, Skip, TaskRun, Trigger};
 use pa_domain::tasks::{ExtensionSettings, Fields, Kept, Project, RemoteProject, Subtask, Task, Unkept};
 
 use crate::harness::{Harness, InvalidSetting};
 use crate::port::outbound::{
-    ErasedData, ErasedVaultNotes, ExtensionDescription, InstallRefusal, MemoryShortfall, ModelError,
-    ModelSwitch, ServedModels, SpeechStatus, StoreError, TranscriptionError,
+    DownloadRefusal, DownloadableModels, ErasedData, ErasedVaultNotes, ExtensionDescription, InstallRefusal,
+    MemoryShortfall, ModelError, ModelSwitch, ServedModels, SpeechStatus, StoreError, TranscriptionError,
 };
+pub use crate::port::outbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
 use crate::transcription::TranscriptionSettings;
 
 /// A batch of Messages from the user. At most one of `session_id` and `client_group_ref`: neither mints a Session
@@ -342,13 +343,6 @@ pub enum Rename {
     Blank,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TaskAssignment {
-    Assigned(Task),
-    UnknownTask,
-    UnknownProject,
-}
-
 /// The people in the user's life as the user manages them in the client (ADR 0033).
 #[async_trait]
 pub trait Relations: Send + Sync {
@@ -591,7 +585,7 @@ pub enum AnswerOutcome {
 #[async_trait]
 pub trait Approvals: Send + Sync {
     /// Only the first answer counts. An answer continues the turn the request ended. `arguments` is what the user
-    /// changed the request to before allowing it, for a tool that allows that (ADR 0078).
+    /// changed the request to before allowing it, for a tool that allows that (ADR 0099).
     async fn answer(
         &self,
         id: ApprovalId,
@@ -639,6 +633,10 @@ pub trait Assistant: Send + Sync {
 pub trait Modes: Send + Sync {
     async fn catalog(&self) -> Result<pa_domain::modes::ModeCatalog, StoreError>;
 
+    /// The most characters a Mode's prompt may have now: fewer than the field allows when the System Framing's cap
+    /// leaves less room.
+    async fn prompt_limit(&self) -> Result<usize, StoreError>;
+
     /// Saves every Mode at once, or none: a refused catalog names the field and changes nothing.
     async fn save(
         &self,
@@ -655,6 +653,14 @@ pub trait Models: Send + Sync {
 
     /// Whether the model server has memory for the model, and how much background work waits for it (ADR 0052).
     async fn health(&self) -> Result<ModelHealth, StoreError>;
+
+    /// The chat models the user can download, and the download that runs (ADR 0092).
+    fn downloadable(&self) -> DownloadableModels;
+
+    fn download(&self, name: &str) -> Result<DownloadableModels, DownloadRefusal>;
+
+    /// Starts a login at Hugging Face.
+    async fn log_in_to_hub(&self) -> DownloadableModels;
 }
 
 /// The Harness Settings as the client shows them (ADR 0036). `saved` is what the user saved over `defaults`, the
@@ -791,6 +797,101 @@ pub trait CalendarEvents: Send + Sync {
     async fn between(&self, from: NaiveDate, until: NaiveDate) -> Upcoming;
 }
 
+/// Why a change to a Calendar or an Event was not made (ADR 0077).
+#[derive(Debug, thiserror::Error)]
+pub enum CalendarRefusal {
+    #[error("not found")]
+    NotFound,
+    /// The fields named in the text are blank or do not parse.
+    #[error("invalid fields: {0}")]
+    Invalid(String),
+    /// A Linked Calendar's name comes from its Connector, and it is removed in its Extension's settings.
+    #[error("linked calendar")]
+    LinkedCalendar,
+    /// The last Local Calendar stays.
+    #[error("last calendar")]
+    LastCalendar,
+    #[error("read-only calendar")]
+    ReadOnly,
+    #[error(transparent)]
+    Store(#[from] crate::port::outbound::StoreError),
+}
+
+/// An Event to write, as the client sends it: wall times in the place's zone, `YYYY-MM-DDTHH:MM`, or `YYYY-MM-DD` for
+/// an all-day Event, the end exclusive.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventInput {
+    pub calendar_id: String,
+    pub title: String,
+    pub start: String,
+    pub end: String,
+    pub all_day: bool,
+    pub location: Option<String>,
+    pub notes: String,
+}
+
+/// The Calendars and their Events, as the Calendar tab changes them (ADR 0077).
+#[async_trait]
+pub trait Calendars: Send + Sync {
+    /// The place's zone, in which the clients read the Events.
+    async fn zone(&self) -> Tz;
+
+    fn calendars(
+        &self,
+    ) -> Result<Vec<crate::port::outbound::StoredCalendar>, crate::port::outbound::StoreError>;
+
+    fn create_calendar(
+        &self,
+        name: &str,
+        colour: Option<&str>,
+    ) -> Result<crate::port::outbound::StoredCalendar, CalendarRefusal>;
+
+    /// For a Linked Calendar a new name is refused.
+    fn edit_calendar(
+        &self,
+        id: &str,
+        name: &str,
+        colour: Option<&str>,
+        assistant_reads: Option<bool>,
+    ) -> Result<crate::port::outbound::StoredCalendar, CalendarRefusal>;
+
+    fn delete_calendar(&self, id: &str) -> Result<crate::port::outbound::StoredCalendar, CalendarRefusal>;
+
+    /// The Events of the days `from` up to, not including, `until` in the place's zone; None for the next
+    /// `calendar.days` days.
+    async fn events(
+        &self,
+        days: Option<(NaiveDate, NaiveDate)>,
+    ) -> Result<Vec<crate::port::outbound::ListedEvent>, crate::port::outbound::StoreError>;
+
+    async fn create_event(
+        &self,
+        input: &EventInput,
+    ) -> Result<crate::port::outbound::ListedEvent, CalendarRefusal>;
+
+    async fn edit_event(
+        &self,
+        id: &str,
+        input: &EventInput,
+    ) -> Result<crate::port::outbound::ListedEvent, CalendarRefusal>;
+
+    fn delete_event(&self, id: &str) -> Result<crate::port::outbound::ListedEvent, CalendarRefusal>;
+}
+
+/// The calendars of an Extension that the user adds by address, as the ICS Extension's are (ADR 0077). The address is
+/// secret: nothing here returns it.
+#[async_trait]
+pub trait CalendarAddresses: Send + Sync {
+    /// Each calendar's id and name.
+    fn list(&self) -> Result<Vec<(String, String)>, crate::port::outbound::StoreError>;
+
+    /// Adds one and starts a Sync. Refused as `Invalid` for a blank name or an address that is not https.
+    async fn add(&self, name: &str, address: &str) -> Result<(String, String), CalendarRefusal>;
+
+    /// Removes one and starts a Sync.
+    async fn remove(&self, id: &str) -> Result<(String, String), CalendarRefusal>;
+}
+
 /// One hit of a mail search, as the Mail tab lists it (ADR 0034). `date` is the header text Gmail returned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailSummary {
@@ -815,40 +916,6 @@ pub struct MailSearch {
 /// The most mails one search of the Mail tab reads, newest first.
 pub const MAIL_CAP: u32 = 200;
 
-/// One mail, read in full for the user. `truncated` is true when the Connector cut the body. `in_inbox` is true when
-/// the mail has the INBOX label. `archived` is true when it is out of the inbox and in none of Trash, Spam, Sent and
-/// Drafts: Move to inbox applies to it only (ADR 0066).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MailMessage {
-    pub id: String,
-    pub thread_id: String,
-    pub from: String,
-    pub to: String,
-    pub subject: String,
-    pub date: String,
-    pub body: String,
-    /// Every `Authentication-Results` header of the mail, topmost first.
-    pub authentication_results: Vec<String>,
-    pub truncated: bool,
-    pub in_inbox: bool,
-    pub archived: bool,
-}
-
-/// A mail-assist task could not run (ADR 0038). The texts are fixed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum MailAssistUnavailable {
-    #[error("the mailbox did not answer")]
-    Mailbox,
-    #[error("the model did not answer with a usable result")]
-    Model,
-    /// The room in the model window cannot hold even the headers of the mail, so no call is made.
-    #[error("the mail is too long for the model")]
-    NoRoom,
-    /// The user switched Mail assist off on the Features page (ADR 0069).
-    #[error("mail assist is switched off")]
-    Off,
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum MailAssistError {
     #[error(transparent)]
@@ -858,6 +925,9 @@ pub enum MailAssistError {
     /// The drafts are at their cap; a new draft is refused, and none is deleted to make room.
     #[error("the drafts are at their cap")]
     DraftsFull,
+    /// The mail has a draft already, and `create_draft` does not replace it.
+    #[error("the mail has a draft already")]
+    DraftExists,
     /// The verdict flags the mail for spam or phishing or for assistant instructions, so no proposal is made (ADR 0066).
     #[error("the verdict flags the mail")]
     Flagged,
@@ -910,6 +980,12 @@ pub trait MailAssist: Send + Sync {
     /// Stores the user's draft for a mail. A new draft at the cap is refused; a draft that exists is replaced.
     async fn save_draft(&self, mail_id: &str, body: &str) -> Result<Option<MailDraft>, MailAssistError>;
 
+    /// Stores a draft only for a mail that has none (`DraftExists` otherwise); the cap refuses as for `save_draft`.
+    async fn create_draft(&self, mail_id: &str, body: &str) -> Result<Option<MailDraft>, MailAssistError>;
+
+    /// Deletes the draft of the mail only when its text is `body`, in one step: a draft saved a moment ago stays.
+    async fn delete_draft_if(&self, mail_id: &str, body: &str) -> Result<(), StoreError>;
+
     /// Deletes the draft of the mail, if there is one.
     async fn delete_draft(&self, mail_id: &str) -> Result<(), StoreError>;
 
@@ -959,6 +1035,10 @@ pub enum MailAct {
     Archive,
     /// Adds the INBOX label: Undo after Archive, and Move to inbox.
     Unarchive,
+    /// Moves the mail to Spam (ADR 0078). Offers once and deny only.
+    ReportSpam,
+    /// Moves a mail in Spam back to the inbox: Undo after Report spam, and Not spam.
+    UnreportSpam,
 }
 
 impl MailAct {
@@ -967,6 +1047,8 @@ impl MailAct {
         match self {
             MailAct::Archive => "archive_message",
             MailAct::Unarchive => "unarchive_message",
+            MailAct::ReportSpam => "report_spam",
+            MailAct::UnreportSpam => "unreport_spam",
         }
     }
 }
@@ -977,6 +1059,8 @@ impl MailAct {
 pub enum AlwaysWithheld {
     Flagged,
     Unchecked,
+    /// The act never offers always, whatever the verdict says (ADR 0078).
+    Never,
 }
 
 /// What the user is asked to approve for a button act: the exact request and the choices the backend offers for it.
@@ -1005,6 +1089,37 @@ pub enum MailActOutcome {
     Refused,
     /// Gmail is not connected, or the id is not a mail id. Nothing was stored or sent.
     Unavailable,
+    /// Not spam for a mail that is not in Spam. Nothing was asked, stored or sent (ADR 0078).
+    NotInSpam,
+    /// Only for Inform: the mail is in no run.
+    NotInRun,
+    /// Only for Inform: the row, the verdict or the note does not allow it, or the note changed. Nothing was sent.
+    NotAllowed,
+    /// Only for Inform: the note or the text is not usable. Nothing was sent.
+    Invalid,
+    /// Only for the undo of Inform: the text cannot be removed (changed, removed, or the note is over 24 kB). The
+    /// record is dropped and nothing was sent; the request shows the note the text stays in.
+    TextStays(MailActRequest),
+}
+
+/// Inform of the Mail Inbox Run Report and its undo (ADR 0081): text added to a Vault note, and taken out again. Each
+/// is a button act of the Vault with its own Approval, Once only. No pending Approval is stored: a request with a
+/// choice is the user's answer, and the backend decides again what it offers.
+#[async_trait]
+pub trait MailInforms: Send + Sync {
+    /// Adds `text` at the end of the note `note`, or makes the note when it does not exist, after the user chose Once.
+    async fn inform(
+        &self,
+        mail_id: &str,
+        note: &str,
+        text: &str,
+        choice: Option<ApprovalChoice>,
+    ) -> Result<MailActOutcome, StoreError>;
+
+    /// Takes the text Inform wrote out of the note again: moves a note Inform made to `.trash/` while its text is
+    /// unchanged, else removes the text from the note.
+    async fn undo(&self, mail_id: &str, choice: Option<ApprovalChoice>)
+    -> Result<MailActOutcome, StoreError>;
 }
 
 /// Archive and Move to inbox in the Mail tab (ADR 0066). No pending Approval is stored: each request decides again
@@ -1040,6 +1155,8 @@ pub struct InboxRow {
     /// Why a `NoVerdict` row has none, when a failure is stored.
     pub failure: Option<MailFailureCause>,
     pub closed_as: Option<InboxRowClosed>,
+    /// The note Inform added its text to, while Inform is applied (ADR 0081).
+    pub inform_note: Option<String>,
 }
 
 /// The Mail Inbox Run Report (ADR 0074): the latest run, and its rows with the open rows of earlier runs, oldest
@@ -1114,7 +1231,7 @@ pub trait MailInboxRuns: Send + Sync {
 /// A Task to make from a Proposal of the report: the user's title and due day, after any change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProposedTask {
-    /// `Task` or `WaitingFor`.
+    /// `Task` or `WaitingFor`; `Reply` for the draft the run wrote (the title and day are not read).
     pub act: ProposedAct,
     pub title: String,
     pub due: Option<chrono::NaiveDate>,
@@ -1132,6 +1249,9 @@ pub enum ApplyOutcome {
     Blank,
     /// A Task could not be made. Those made before it are removed again and the row stays open.
     Failed,
+    /// The set holds a Reply and the drafts are at their cap: the whole set is refused, nothing was made and no draft was
+    /// deleted, and the row stays open (ADR 0083).
+    DraftsFull,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1143,6 +1263,9 @@ pub enum UndoOutcome {
     ProjectArchived,
     /// A Task could not be removed. Those removed stay removed; the others stay recorded for another try.
     Failed,
+    /// A Task is a Linked Task or its create waits for a Connector: it was left as it is, so no delete reaches the
+    /// Connector. The others were removed and the row stays applied; the user deletes the Task in Tasks and tries again.
+    Linked,
 }
 
 /// Apply and Undo all of the Mail Inbox Run Report (ADR 0076): the Tasks of the Proposals the user ticked. Archive is
@@ -1230,6 +1353,72 @@ pub trait Rounds: Send + Sync {
     /// Runs a Round now. It ignores the switch, the interval, the idle time and the quiet hours, and still gives way
     /// to a turn.
     async fn run(&self) -> Result<RoundRun, StoreError>;
+
+    /// The Scheduled Tasks (ADR 0080): the built-in "One thing off the list", then those the user wrote, oldest first, each with its newest run and its line for the
+    /// Features page.
+    async fn tasks(&self) -> Result<Vec<TaskStatus>, StoreError>;
+
+    /// Stores a new task. `at` is a time on the user's clock: when a one-off runs, and when a repeating task runs
+    /// first, or next after now when it has passed; a repeating task without one runs first a full hour, day or week
+    /// from now. None, and nothing stored, for a one-off whose time has passed.
+    async fn add_task(&self, task: NewScheduledTask) -> Result<Option<ScheduledTask>, StoreError>;
+
+    /// False, and nothing changed, while a Round or a task runs.
+    async fn delete_task(&self, id: ScheduledTaskId) -> Result<bool, StoreError>;
+
+    /// Changes what `change` holds. A repeating task switched on moves to its next time after now, or to a full step
+    /// from now when it has none: switching a task on never runs it at once. A new schedule is taken as creating the task takes it: the task is due at its new time, and
+    /// a mail trigger with another query, or a task that becomes or stops being one, looks at the mail afresh.
+    async fn change_task(&self, id: ScheduledTaskId, change: TaskChange) -> Result<TaskChanged, StoreError>;
+
+    /// Runs the task now, as `run` does a Round. None when there is no such task.
+    async fn run_task(&self, id: ScheduledTaskId) -> Result<Option<Result<TaskRun, Skip>>, StoreError>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskStatus {
+    pub task: ScheduledTask,
+    pub line: String,
+    /// When it is due next, on the user's clock.
+    pub next_local: Option<NaiveDateTime>,
+    pub last: Option<TaskRun>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewScheduledTask {
+    pub name: Option<String>,
+    pub prompt: String,
+    pub trigger: Trigger,
+    pub at: Option<NaiveDateTime>,
+    pub wait_for_idle: bool,
+    pub scope: Vec<String>,
+}
+
+/// A change to a Scheduled Task: each part that is Some replaces what the task holds. `name` Some(None) clears it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskChange {
+    pub name: Option<Option<String>>,
+    pub prompt: Option<String>,
+    pub enabled: Option<bool>,
+    pub schedule: Option<TaskSchedule>,
+    pub wait_for_idle: Option<bool>,
+    pub scope: Option<Vec<String>>,
+}
+
+/// When a task runs: its trigger and, for a time trigger, the time on the user's clock it runs at or first runs at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskSchedule {
+    pub trigger: Trigger,
+    pub at: Option<NaiveDateTime>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskChanged {
+    Changed,
+    /// Nothing changed: a Round or a task runs.
+    Busy,
+    /// Nothing changed: the new schedule runs once, at a time that has passed.
+    Passed,
 }
 
 /// What the last Sync did, for the settings page. Kept in memory, not stored.
@@ -1244,13 +1433,24 @@ pub struct SyncStatus {
     pub running: bool,
 }
 
+/// A value the user enters beside the token (ADR 0093), and what is stored for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountValue {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub note: &'static str,
+    pub value: Option<String>,
+}
+
 /// A task Extension as the settings show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SyncView {
     pub extension: ExtensionDescription,
-    /// Whether a token is stored for the Extension (ADR 0051); the value is never in a view. False: the client then
-    /// offers no connect.
+    /// Whether a token is stored for the Extension (ADR 0051), and all of `account`; the token is never in a view.
+    /// False: the client then offers no connect.
     pub token_set: bool,
+    /// Empty for an Extension that needs no more than a token.
+    pub account: Vec<AccountValue>,
     pub settings: ExtensionSettings,
     pub status: SyncStatus,
     /// Every project at the Connector, kept or not, by name.
@@ -1267,6 +1467,13 @@ pub enum SyncChange {
     /// The Extension is connected: a stored token cannot be replaced or removed.
     Connected,
     Invalid,
+    /// The token or a value of the account is refused, or missing, in words.
+    InvalidAccount {
+        key: &'static str,
+        reason: String,
+    },
+    /// Linked Tasks of the account before are still here, and their ids mean something else at another one.
+    AccountInUse,
     /// A project that has a local Project is no longer kept, and the answer for its Tasks is missing. Nothing was
     /// saved.
     ChoiceNeeded,
@@ -1302,7 +1509,17 @@ pub trait TaskSync: Send + Sync {
     /// connected. The token is never read back out through this port.
     async fn set_token(&self, extension: &str, token: &str) -> Result<SyncChange, StoreError>;
 
-    /// Removes the Extension's token, also for one the build no longer registers. Connected while connected.
+    /// Stores values of the account and the token as one change, by key; one left out stays as it is. Another account
+    /// needs its token in the same call, so a stored token never goes to an account it was not given for. Waits for a
+    /// Sync under way. AccountInUse while Linked Tasks of the account before are here. Connected while connected.
+    async fn set_account(
+        &self,
+        extension: &str,
+        values: &[(String, String)],
+        token: Option<&str>,
+    ) -> Result<SyncChange, StoreError>;
+
+    /// Removes the Extension's token, and its account unless Linked Tasks still belong to it, also for one the build no longer registers. Connected while connected.
     async fn remove_token(&self, extension: &str) -> Result<SyncChange, StoreError>;
 
     /// Starts a Sync now, for the user's button and after a change to a Linked item of this Extension.

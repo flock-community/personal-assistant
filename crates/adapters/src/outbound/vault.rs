@@ -18,7 +18,8 @@ use pa_application::port::outbound::{
 };
 use pa_domain::vault::{
     ConflictedNote, SYNC_CONFLICTS_FOLDER, TRASH_FOLDER, Vault, VaultNote, VaultPathError, conflicted_notes,
-    is_note_name, is_sync_conflict, note_to_change, note_to_write, note_version, trash_name, vault_path,
+    erasable_path, is_note_name, is_sync_conflict, note_to_change, note_to_write, note_version, trash_name,
+    vault_path,
 };
 
 /// A read returns at most this much of a note; the stored result is cut further to its token cap (ADR 0021).
@@ -327,6 +328,20 @@ impl VaultFolder for VaultDirectory {
         Ok(VaultText { text, truncated, version })
     }
 
+    fn exists(&self, vault: &Vault, note: &str) -> Result<bool, VaultError> {
+        let parts = vault_path(note).map_err(refused)?;
+        if parts.is_empty() {
+            return Err(refused(VaultPathError::Empty));
+        }
+        let joined = parts.iter().fold(vault.root.clone(), |path, part| path.join(part));
+        match fs::canonicalize(&joined) {
+            Ok(_) => self.inside(vault, &parts).map(|file| file.is_file()),
+            // A file on the way means no note is there; `create` then refuses the folder it cannot make.
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(false),
+            Err(e) => Err(io("check the note")(e)),
+        }
+    }
+
     fn search(&self, vault: &Vault, query: &str, limit: usize) -> Result<Vec<VaultNote>, VaultError> {
         let words: Vec<String> = query.to_lowercase().split_whitespace().map(String::from).collect();
         if words.is_empty() {
@@ -463,7 +478,7 @@ impl VaultFolder for VaultDirectory {
     }
 
     fn erase_written(&self, vault: &Vault, note: &str, content: &str) -> Result<WrittenNote, VaultError> {
-        let parts = vault_path(note).map_err(refused)?;
+        let parts = erasable_path(note).map_err(refused)?;
         if parts.is_empty() {
             return Err(refused(VaultPathError::Empty));
         }

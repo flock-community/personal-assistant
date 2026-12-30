@@ -2,35 +2,33 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import type { SyncSettings, SyncView } from "../capture/port";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { dropped, modeOf, needsConfirm, settingsFor, settingsOf, stage, validInterval, type KeepMode } from "./sync";
-
-export type SyncOutcome = { ok: true; value: SyncView } | { ok: false; problem: string; code?: string };
-
-export type SyncListOutcome = { ok: true; value: SyncView[] } | { ok: false; problem: string };
+import type { Outcome } from "./outcome";
 
 /** What the settings page asks of the backend for the task Extensions: the list, and one call per Extension, by its id. */
 export interface SyncActions {
-  onList: () => Promise<SyncListOutcome>;
-  onConnect: (extension: string) => Promise<SyncOutcome>;
-  onDisconnect: (extension: string) => Promise<SyncOutcome>;
-  onSave: (extension: string, settings: SyncSettings) => Promise<SyncOutcome>;
-  onRunNow: (extension: string) => Promise<SyncOutcome>;
+  onList: () => Promise<Outcome<SyncView[]>>;
+  onConnect: (extension: string) => Promise<Outcome<SyncView>>;
+  onDisconnect: (extension: string) => Promise<Outcome<SyncView>>;
+  onSave: (extension: string, settings: SyncSettings) => Promise<Outcome<SyncView>>;
+  onRunNow: (extension: string) => Promise<Outcome<SyncView>>;
   /** Stores the token (ADR 0051). The backend never sends it back. */
-  onSetToken: (extension: string, token: string) => Promise<SyncOutcome>;
-  onRemoveToken: (extension: string) => Promise<SyncOutcome>;
+  onSetToken: (extension: string, token: string) => Promise<Outcome<SyncView>>;
+  onRemoveToken: (extension: string) => Promise<Outcome<SyncView>>;
 }
 
 /** What one section calls: the same, for the one Extension it shows. `onLoad` reads its view again. */
 interface SectionActions {
-  onLoad: () => Promise<SyncOutcome>;
-  onConnect: () => Promise<SyncOutcome>;
-  onDisconnect: () => Promise<SyncOutcome>;
-  onSave: (settings: SyncSettings) => Promise<SyncOutcome>;
-  onRunNow: () => Promise<SyncOutcome>;
-  onSetToken: (token: string) => Promise<SyncOutcome>;
-  onRemoveToken: () => Promise<SyncOutcome>;
+  onLoad: () => Promise<Outcome<SyncView>>;
+  onConnect: () => Promise<Outcome<SyncView>>;
+  onDisconnect: () => Promise<Outcome<SyncView>>;
+  onSave: (settings: SyncSettings) => Promise<Outcome<SyncView>>;
+  onRunNow: () => Promise<Outcome<SyncView>>;
+  onSetToken: (token: string) => Promise<Outcome<SyncView>>;
+  onRemoveToken: () => Promise<Outcome<SyncView>>;
 }
 
 export function noTokenText(view: SyncView): string {
+  if (view.needsAccount) return `${view.name} is not set up. Set it up on the Features page.`;
   return `${view.name} needs a token. The token is stored in the assistant's database and is not shown again.`;
 }
 
@@ -131,7 +129,7 @@ export function ExtensionSections({ onList, onConnect, onDisconnect, onSave, onR
     };
   }, [initial, onList]);
 
-  async function reload(extension: string): Promise<SyncOutcome> {
+  async function reload(extension: string): Promise<Outcome<SyncView>> {
     const outcome = await onList();
     if (!outcome.ok) return outcome;
     const found = outcome.value.find((view) => view.id === extension);
@@ -198,7 +196,7 @@ export function ExtensionSection({ onLoad, onConnect, onDisconnect, onSave, onRu
     return () => clearTimeout(timer);
   }, [view, onLoad]);
 
-  async function run(work: () => Promise<SyncOutcome>) {
+  async function run(work: () => Promise<Outcome<SyncView>>) {
     setBusy(true);
     const outcome = await work();
     setBusy(false);
@@ -248,7 +246,7 @@ export function ExtensionSection({ onLoad, onConnect, onDisconnect, onSave, onRu
         autoComplete="new-password"
         value={token}
         onChange={(event) => setToken(event.target.value)}
-        className="hud-input w-72 font-mono text-sm"
+        className="hud-input w-72 text-sm"
       />
       <button type="submit" disabled={busy || token.trim() === ""} className="hud-button hud-button-primary ml-2">
         Save token
@@ -258,9 +256,9 @@ export function ExtensionSection({ onLoad, onConnect, onDisconnect, onSave, onRu
 
   return (
     <section aria-label={name} className="settings-section">
-      <h2 className="page-heading">{name}</h2>
+      <h3 className="hud-label m-0 mb-2 text-accent">{name}</h3>
       {where === "no-token" && <p className="m-0 mb-2 text-sm text-muted">{noTokenText(view)}</p>}
-      {(where === "no-token" || (where === "connected" && !view.tokenSet)) && tokenForm}
+      {!view.needsAccount && (where === "no-token" || (where === "connected" && !view.tokenSet)) && tokenForm}
       {where === "offer" && (
         <>
           <p className="m-0 mb-2 text-sm text-muted">

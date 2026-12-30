@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 import { answerFeatures, createFeatureState } from "./fake-features.ts";
 import { answerTasks, applyTaskWrite, createTaskData } from "./fake-tasks.ts";
+import { answerCalendars, createCalendarData } from "./fake-calendars.ts";
 import type {
   ApprovalAnswer,
   ApprovalChoice,
@@ -28,7 +29,6 @@ import type {
   StandingApproval,
   AuditPage,
   MemoryShortfall,
-  Calendar,
   DraftRevisionRequest,
   MailActOutcome,
   MailRunReport,
@@ -45,6 +45,7 @@ import type {
   ModeCatalogInput,
   ModelChoice,
   ModelHealth,
+  DownloadableModels,
   ModelList,
   OpenSessionRequest,
   Problem,
@@ -89,11 +90,21 @@ export interface Store {
   taskCall?: (method: string, url: string, body?: unknown) => { status: number; body?: unknown } | undefined;
   /** The Task ids Apply made, by mail id. */
   mailRunTasks?: Map<string, string[]>;
+  /** The drafts Apply saved for a Reply: whether it made the draft, and the text. */
+  mailRunDrafts?: Map<string, { created: boolean; body: string }>;
+  /** The notes of the fake Vault (ADR 0081), by path, made on first use; a dev route resets them. */
+  vaultNotes?: Map<string, string>;
+  /** No Vault is in use: the undo of Inform answers 424. */
+  vaultOff?: boolean;
+  /** The Inform each mail got: the note and the exact text put into it, and whether Inform made the note. */
+  mailRunInforms?: Map<string, { note: string; written: string; created: boolean }>;
   approvals: Map<string, StoredApproval>;
   standing: StandingApproval[];
   disclosures: Disclosure[];
   nextApprovalSeq: number;
   models: ModelList;
+  /** The models to download (ADR 0092). Each read of a running download moves it on; the third finishes it. */
+  downloads: DownloadableModels;
   assistantName: string;
   /** The Modes (ADR 0043), as GET /modes reports them. */
   modes: ModeCatalog;
@@ -123,6 +134,8 @@ export interface Store {
   mailAssist: Map<string, MailAssist>;
   /** Mails whose INBOX label a button act changed: true when it was added, false when removed (ADR 0066). */
   inbox: Map<string, boolean>;
+  /** Mails moved to Spam by Report spam, and moved back by Not spam (false). */
+  spam: Map<string, boolean>;
   /** The report of the latest Mail Inbox Run (ADR 0074); undefined before the first. */
   mailRun?: MailRunReport;
   /** A run goes (POST /mail/runs answers 202 at once; the report comes after MAIL_RUN_DELAY_MS). */
@@ -174,6 +187,26 @@ export function createStore(): Store {
       current: "Qwen3.8-27B-4bit",
       available: ["Qwen3.8-27B-4bit", "gemma-4-26b-a4b-it-4bit"],
     },
+    downloads: {
+      models: [
+        {
+          name: "Qwen3.6-35B-A3B-4bit",
+          size: "20.4 GB",
+          note: "Default",
+          fits: "36 GB Mac (estimate)",
+          onDisk: "ABSENT",
+        },
+        {
+          name: "Qwen4-35B-A3B-MLX-4bit",
+          size: "35.5 GB",
+          note: "Newer, larger",
+          fits: "48 GB Mac, tight on 36 GB (estimate)",
+          onDisk: "READY",
+        },
+      ],
+      download: undefined,
+      login: loginState("LOGGED_OUT"),
+    },
     assistantName: "Milo",
     modes: builtInModes(),
     erasedFacts: new Set(),
@@ -210,6 +243,7 @@ export function createStore(): Store {
     },
     mailAssist: new Map(),
     inbox: new Map(),
+    spam: new Map(),
   };
 }
 
@@ -242,9 +276,9 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
       threadSummaries: true,
     },
   },
-  calendar: { enabled: true, days: 7 },
+  calendar: { enabled: true, days: 7, createEvents: true, changeEvents: true, deleteEvents: true },
   vault: { enabled: true },
-  mailInboxRun: { enabled: true, maxMails: 20, hours: "8" },
+  mailInboxRun: { enabled: true, maxMails: 20, hours: "8", useNotes: false },
   mailAssist: {
     enabled: true,
     summary: { cap: 500, ttlDays: 14 },
@@ -259,6 +293,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
   },
   rounds: {
     enabled: false,
+    developments: true,
     intervalMinutes: 60,
     idleMinutes: 5,
     quietStart: 22,
@@ -276,6 +311,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     documentTokens: 4000,
   },
   transcription: { enabled: true, model: "large-v3-turbo", idleMinutes: 0 },
+  approvals: { autoMode: false },
   connectors: { gmail: { enabled: false }, webSearch: { enabled: false } },
 };
 
@@ -366,7 +402,7 @@ export function harnessView(store: Store): HarnessView {
     ],
     secrets: [
       { name: "Model server API key", source: "OMLX_API_KEY", set: true },
-      { name: "Calendar address", source: "CALENDAR_ICS_URL", set: false },
+      { name: "Gmail client id", source: "GMAIL_CLIENT_ID", set: false },
     ],
     unreachable: [],
   };
@@ -532,7 +568,7 @@ function heldBy(store: Store, relationId: string): ErasableFact[] | undefined {
 
 type RelationResult<T> =
   | { status: 200; body: T }
-  | { status: 400 | 404 | 409; body: Problem };
+  | { status: 400 | 404 | 409 | 424; body: Problem };
 
 export function relationFacts(
   store: Store,
@@ -729,25 +765,25 @@ function beforeBatch(messages: SendMessages["messages"]): string {
 // The fake backend extracts no Facts and has no Threads, so its Audit Export is the index and one page per Session.
 export function auditPages(store: Store): AuditPage[] {
   const sessions = [...store.sessions.values()];
-  const title = (session: StoredSession) =>
+  const pageTitle = (session: StoredSession) =>
     `Session ${session.openedAt.slice(0, 10)} ${session.sessionId}`;
   const index = [
     "# Index",
-    `## Sessions (${sessions.length})`,
+    `## Sessions · ${sessions.length}`,
     sessions
       .map(
         (session) =>
-          `- [[${title(session)}]] · No thread · Messages: ${session.messages.length}`,
+          `- [[${pageTitle(session)}|${title(session) ?? "Session"}]] · ${new Date(session.openedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })} · ${session.messages.length} message${session.messages.length === 1 ? "" : "s"}${session.closedAt ? "" : " · *open*"}`,
       )
       .join("\n"),
   ];
   return [
     { path: "Index.md", title: "Index", markdown: index.join("\n\n") },
     ...sessions.map((session) => ({
-      path: `Sessions/${title(session)}.md`,
-      title: title(session),
+      path: `Sessions/${pageTitle(session)}.md`,
+      title: pageTitle(session),
       markdown: [
-        `# ${title(session)}`,
+        `# ${pageTitle(session)}`,
         ...session.messages.map(
           (message) =>
             `## ${message.role === "USER" ? "User" : "Assistant"} · ${message.messageId.slice(0, 8)}\n\n> ${message.text}`,
@@ -1057,7 +1093,7 @@ function requestApproval(
   log({ event: "approval-requested", sessionId });
 }
 
-const MAILBOX: (Omit<MailMessage, "inInbox" | "archived"> & { labels: string[] })[] = [
+const MAILBOX: (Omit<MailMessage, "inInbox" | "archived" | "inSpam"> & { labels: string[] })[] = [
   {
     id: "m1",
     from: "Anna de Vries <anna@example.com>",
@@ -1098,6 +1134,26 @@ const MAILBOX: (Omit<MailMessage, "inInbox" | "archived"> & { labels: string[] }
     truncated: true,
     labels: ["INBOX"],
   },
+  {
+    id: "m6",
+    from: "Harm Bos <harm@example.com>",
+    to: "me@example.com",
+    subject: "Inspection report for Kerkstraat 3",
+    date: "Fri, 06 Nov 2026 10:00:00 +0100",
+    body: "Hi,\n\nThe inspection of Kerkstraat 3 found no damp. The roof needs work in five years.\n\nHarm",
+    truncated: false,
+    labels: ["INBOX", "Houses"],
+  },
+  {
+    id: "m5",
+    from: "Prize Desk <win@example.net>",
+    to: "me@example.com",
+    subject: "You won a prize, claim it now",
+    date: "Sun, 08 Nov 2026 03:12:00 +0100",
+    body: "Click the link to claim your prize.",
+    truncated: false,
+    labels: ["SPAM"],
+  },
 ];
 
 const MAIL_LABELS: MailLabels = {
@@ -1111,18 +1167,20 @@ const MAIL_LABELS: MailLabels = {
   ],
 };
 
-/** The labels of the mail, with the INBOX change of a button act in `store`. */
+/** The labels of the mail, with the INBOX and SPAM changes of the button acts in `store`. */
 function labelsOf(mail: (typeof MAILBOX)[number], store?: Store): string[] {
   const inbox = store?.inbox.get(mail.id);
-  if (inbox === undefined) return mail.labels;
-  const others = mail.labels.filter((label) => label !== "INBOX");
-  return inbox ? ["INBOX", ...others] : others;
+  const spam = store?.spam.get(mail.id);
+  const others = mail.labels.filter((label) => label !== "INBOX" && label !== "SPAM");
+  const inInbox = spam === true ? false : (inbox ?? (spam === false || mail.labels.includes("INBOX")));
+  const inSpam = spam ?? (mail.labels.includes("SPAM") && inbox !== true);
+  return [...(inInbox ? ["INBOX"] : []), ...(inSpam ? ["SPAM"] : []), ...others];
 }
 
 /** The fake mailbox answers the folder queries the Mail tab sends and a plain-word search over subject and sender. */
 export function mailList(query: string, after?: string, store?: Store): MailList {
   if (query === "many") return manyMails(after);
-  const folder = /^in:inbox$|^is:starred$|^label:"([^"]*)"$|^in:sent$/.exec(
+  const folder = /^in:inbox$|^in:spam$|^is:starred$|^label:"([^"]*)"$|^in:sent$/.exec(
     query,
   );
   const wanted =
@@ -1132,7 +1190,9 @@ export function mailList(query: string, after?: string, store?: Store): MailList
         ? "STARRED"
         : query === "in:sent"
           ? "SENT"
-          : folder?.[1];
+          : query === "in:spam"
+            ? "SPAM"
+            : folder?.[1];
   // shortcut: a search is terms joined by OR; from:, to: and quotes are dropped from each term.
   const terms = query.split(" OR ").map((term) => term.replace(/^(from|to):/, "").replaceAll('"', "").toLowerCase());
   const found = MAILBOX.filter((mail) =>
@@ -1182,27 +1242,42 @@ export function mailMessage(id: string, store?: Store): MailMessage | undefined 
   const { labels: _labels, ...message } = found;
   const labels = labelsOf(found, store);
   const elsewhere = ["INBOX", "TRASH", "SPAM", "DRAFT"].some((label) => labels.includes(label));
-  return { ...message, inInbox: labels.includes("INBOX"), archived: !elsewhere };
+  return { ...message, inInbox: labels.includes("INBOX"), archived: !elsewhere, inSpam: labels.includes("SPAM") };
 }
 
-const ACT_TOOL = { archive: "archive_message", unarchive: "unarchive_message" } as const;
+const ACT_TOOL = {
+  archive: "archive_message",
+  unarchive: "unarchive_message",
+  spam: "report_spam",
+  unspam: "unreport_spam",
+} as const;
 
 /**
  * A button act on a mail (ADR 0066), decided again on every request: ONCE, ALWAYS and DENY for a mail whose stored
  * verdict flags nothing and whose sender check did not fail, ONCE and DENY otherwise. An always for the button covers the next first request of that tool
- * on such a mail. A sent act writes a Disclosure without a Session. Nothing is stored while the user decides.
+ * on such a mail. Report spam and Not spam offer ONCE and DENY for every mail, and never keep a grant (ADR 0078). A sent
+ * act writes a Disclosure without a Session. Nothing is stored while the user decides.
  */
 export function mailAct(
   store: Store,
   id: string,
   act: keyof typeof ACT_TOOL,
   choice?: ApprovalChoice,
-): { status: 200; body: MailActOutcome } | { status: 400 | 424; body: Problem } {
+): { status: 200; body: MailActOutcome } | { status: 400 | 409 | 424; body: Problem } {
   if (!mailMessage(id)) return { status: 424, body: problem("mail-unavailable") };
   const tool = ACT_TOOL[act];
+  const spamAct = act === "spam" || act === "unspam";
+  // As the backend: Not spam for a mail that is not in Spam asks nothing and writes no Disclosure.
+  if (act === "unspam" && !mailMessage(id, store)?.inSpam) return { status: 409, body: problem("mail-not-in-spam") };
   const verdict = mailAssist(store, id).verdict;
   const flagged = verdict && (verdict.spamOrPhishing || verdict.assistantInstructions || verdict.auth === "fail");
-  const alwaysWithheld: MailActOutcome["alwaysWithheld"] = !verdict ? "UNCHECKED" : flagged ? "FLAGGED" : undefined;
+  const alwaysWithheld: MailActOutcome["alwaysWithheld"] = spamAct
+    ? "NEVER"
+    : !verdict
+      ? "UNCHECKED"
+      : flagged
+        ? "FLAGGED"
+        : undefined;
   const offered: ApprovalChoice[] = alwaysWithheld ? ["ONCE", "DENY"] : ["ONCE", "ALWAYS", "DENY"];
   const request = { connector: "gmail", tool, arguments: JSON.stringify({ message_id: id }), offered, alwaysWithheld };
   const always = store.standing.find((s) => s.origin === "BUTTON" && s.connector === "gmail" && s.tool === tool);
@@ -1229,11 +1304,13 @@ export function mailAct(
     choice: choice ?? "ALWAYS",
     disclosedAt: new Date().toISOString(),
   });
-  store.inbox.set(id, act === "unarchive");
+  if (spamAct) store.spam.set(id, act === "spam");
+  else store.inbox.set(id, act === "unarchive");
   const row = store.mailRun?.rows.find((r) => r.mailId === id);
   if (row) {
     if (act === "archive") row.closed = "ARCHIVED";
-    else if (row.closed === "ARCHIVED") row.closed = undefined;
+    else if (act === "spam") row.closed = "SPAM";
+    else if (row.closed === "ARCHIVED" || row.closed === "SPAM") row.closed = undefined;
     store.mailRun!.open = store.mailRun!.rows.filter((r) => !r.closed).length;
   }
   return { status: 200, body: { ...request, status: "DONE" } };
@@ -1244,10 +1321,17 @@ export const MAIL_RUN_DELAY_MS = 800;
 
 /**
  * A Mail Inbox Run over the fake inbox, oldest first (m4 is the oldest): the spam mail gets Archive without a reason,
- * m3 instructs the assistant, m2 gets Archive and m1 Keep. Nothing is sent to Gmail.
+ * m3 instructs the assistant, m2 gets Archive and m1 a Reply with its draft, Archive and an Unsubscribe link. Nothing is sent to Gmail.
  */
 export function runMailInbox(store: Store): { status: 200; body: MailRunReport } {
-  const proposal = (act: MailProposal["act"], reason: string, title?: string, due?: string): MailProposal => ({ act, reason, title, due });
+  const proposal = (
+    act: MailProposal["act"],
+    reason: string,
+    title?: string,
+    due?: string,
+    link?: string,
+    draft?: string,
+  ): MailProposal => ({ act, reason, title, due, link, draft, note: undefined, text: undefined });
   const canned: { id: string; state: MailRunRow["state"]; proposals: MailProposal[] }[] = [
     { id: "m4", state: "PROPOSED", proposals: [proposal("ARCHIVE", "")] },
     { id: "m3", state: "INSTRUCTING", proposals: [] },
@@ -1260,9 +1344,31 @@ export function runMailInbox(store: Store): { status: 200; body: MailRunReport }
         proposal("ARCHIVE", ""),
       ],
     },
-    { id: "m1", state: "PROPOSED", proposals: [proposal("KEEP", "Anna asks for an answer.")] },
+    {
+      id: "m1",
+      state: "PROPOSED",
+      proposals: [
+        proposal("REPLY", "Anna asks for an answer.", undefined, undefined, undefined, "Hi Anna,\n\nYes, Thursday works for me.\n\nBest regards"),
+        proposal("ARCHIVE", ""),
+        proposal("UNSUBSCRIBE", "", undefined, undefined, "https://lists.example.org/unsubscribe?u=42"),
+      ],
+    },
+    {
+      id: "m6",
+      state: "PROPOSED",
+      proposals: [
+        {
+          ...proposal("INFORM", "The report is final; it belongs with the notes on the flat."),
+          note: "Projects/Kerkstraat.md",
+          text: "### 2026-11-06 Inspection report for Kerkstraat 3\n\nHarm confirms the inspection of Kerkstraat 3. No damp; the roof needs work in five years.",
+        },
+        proposal("ARCHIVE", ""),
+      ],
+    },
   ];
   store.mailRunTasks = new Map();
+  store.mailRunDrafts = new Map();
+  store.mailRunInforms = new Map();
   const rows: MailRunRow[] = canned.flatMap(({ id, state, proposals }) => {
     const mail = mailMessage(id, store);
     if (!mail?.inInbox) return [];
@@ -1280,6 +1386,7 @@ export function runMailInbox(store: Store): { status: 200; body: MailRunReport }
         spam: id === "m4",
         failure: undefined,
         closed: undefined,
+        informNote: undefined,
       },
     ];
   });
@@ -1301,7 +1408,13 @@ export function runMailInbox(store: Store): { status: 200; body: MailRunReport }
 /** The report as GET /mail/runs/latest shows it: the latest one, running while a run goes; none before the first. */
 export function mailRunView(store: Store): MailRunReport | undefined {
   const running = store.mailRunPending === true;
-  if (store.mailRun) return { ...store.mailRun, running };
+  if (store.mailRun) {
+    // As the backend: a row closed as spam offers no Unsubscribe.
+    const rows = store.mailRun.rows.map((row) =>
+      row.closed === "SPAM" ? { ...row, proposals: row.proposals.filter((p) => p.act !== "UNSUBSCRIBE") } : row,
+    );
+    return { ...store.mailRun, rows, running };
+  }
   if (!running) return undefined;
   return { id: 0, startedAt: new Date().toISOString(), endedAt: undefined, outcome: undefined, summary: undefined, olderNotRead: false, open: 0, running, rows: [] };
 }
@@ -1323,21 +1436,39 @@ export function closeMailRunRow(
 export function applyMailRunRow(
   store: Store,
   id: string,
-  tasks: { act: string; title: string; due?: string }[],
-): { status: 200; body: MailRunReport } | { status: 400 | 404 | 409; body: Problem } {
+  allTasks: { act: string; title: string; due?: string }[],
+): { status: 200; body: MailRunReport } | { status: 400 | 404 | 409 | 424; body: Problem } {
+  let tasks = allTasks;
   const row = store.mailRun?.rows.find((r) => r.mailId === id);
   if (!store.mailRun || !row) return { status: 404, body: problem("mail-run-not-found") };
-  if (row.state !== "PROPOSED" || row.applied.length > 0 || (row.closed && row.closed !== "ARCHIVED"))
+  if (row.state !== "PROPOSED" || row.applied.some((act) => act !== "INFORM") || (row.closed && row.closed !== "ARCHIVED" && row.closed !== "APPLIED"))
     return { status: 409, body: problem("mail-run-apply-refused") };
-  if (tasks.length === 0 || tasks.some((t) => !t.title.trim() || !["TASK", "WAITING_FOR"].includes(t.act)))
+  if (tasks.length === 0 || tasks.some((t) => (!t.title.trim() && t.act !== "REPLY") || !["TASK", "WAITING_FOR", "REPLY"].includes(t.act)))
     return { status: 400, body: problem("invalid-fields") };
+  // A Reply saves the draft the run wrote first; at the cap the whole set is refused and nothing is made.
+  const reply = tasks.some((t) => t.act === "REPLY");
+  const text = row.proposals.find((p) => p.act === "REPLY")?.draft;
+  if (reply) {
+    if (!text) return { status: 409, body: problem("mail-run-apply-refused") };
+    if (mailAssist(store, id).draft) store.mailRunDrafts?.set(id, { created: false, body: text });
+    else {
+      const saved = saveMailDraft(store, id, text);
+      if (saved.status !== 200) return { status: 409, body: problem("mail-run-drafts-full") };
+      store.mailRunDrafts?.set(id, { created: true, body: text });
+    }
+  }
+  tasks = tasks.filter((t) => t.act !== "REPLY");
   const made: string[] = [];
   for (const task of tasks) {
     const created = store.taskCall?.("POST", "/tasks", { title: task.title.trim(), description: `#/mail/${id}`, due: task.due });
     made.push((created?.body as { taskId: string }).taskId);
   }
   store.mailRunTasks?.set(id, made);
-  row.applied = tasks.map((t) => t.act as MailProposal["act"]);
+  row.applied = [
+    ...(reply ? (["REPLY"] as const) : []),
+    ...tasks.map((t) => t.act as MailProposal["act"]),
+    ...row.applied,
+  ];
   if (!row.closed) row.closed = "APPLIED";
   store.mailRun.open = store.mailRun.rows.filter((r) => !r.closed).length;
   return { status: 200, body: mailRunView(store)! };
@@ -1349,10 +1480,123 @@ export function undoMailRunRow(store: Store, id: string): { status: 200; body: M
   if (!store.mailRun || !row) return { status: 404, body: problem("mail-run-not-found") };
   for (const taskId of store.mailRunTasks?.get(id) ?? []) store.taskCall?.("DELETE", `/tasks/${taskId}`);
   store.mailRunTasks?.delete(id);
-  row.applied = [];
-  if (row.closed === "APPLIED") row.closed = undefined;
+  // The draft Apply saved goes unless the user changed it since.
+  const saved = store.mailRunDrafts?.get(id);
+  if (saved?.created && mailAssist(store, id).draft?.body === saved.body) {
+    const { draft: _, ...rest } = mailAssist(store, id);
+    store.mailAssist.set(id, rest as MailAssist);
+  }
+  store.mailRunDrafts?.delete(id);
+  row.applied = row.applied.filter((act) => act === "INFORM");
+  if (row.closed === "APPLIED" && row.applied.length === 0) row.closed = undefined;
   store.mailRun.open = store.mailRun.rows.filter((r) => !r.closed).length;
   return { status: 200, body: mailRunView(store)! };
+}
+
+/** The notes of the fake Vault: one the run's Inform matches. */
+export function vaultNotes(store: Store): Map<string, string> {
+  store.vaultNotes ??= new Map([["Projects/Kerkstraat.md", "# Kerkstraat\n\nThe flat we look at.\n"]]);
+  return store.vaultNotes;
+}
+
+/** The note name as the backend writes it: with `.md`. */
+const notePath = (note: string) => (/\.md$/i.test(note.trim()) ? note.trim() : `${note.trim()}.md`);
+
+function vaultDisclosure(store: Store, tool: string, args: unknown) {
+  store.disclosures.unshift({
+    disclosureId: `d-${store.nextApprovalSeq++}`,
+    sessionId: undefined,
+    replyId: undefined,
+    connector: "vault",
+    tool,
+    arguments: JSON.stringify(args),
+    destination: undefined,
+    approvalId: `bt-${store.nextApprovalSeq++}`,
+    choice: "ONCE",
+    disclosedAt: new Date().toISOString(),
+  });
+}
+
+type InformResult = { status: 200; body: MailActOutcome } | { status: 400 | 404 | 409 | 424; body: Problem };
+
+/**
+ * Inform (ADR 0081), decided again on every request as the backend does: Once and Deny only, nothing is written before
+ * Once, the text is added at the end of the note (tool edit) or makes the note (tool write).
+ */
+export function informMailRunRow(
+  store: Store,
+  id: string,
+  request: { note: string; text: string; choice?: ApprovalChoice },
+): InformResult {
+  const row = store.mailRun?.rows.find((r) => r.mailId === id);
+  if (!store.mailRun || !row) return { status: 404, body: problem("mail-run-not-found") };
+  if (!row.proposals.some((p) => p.act === "INFORM")) return { status: 409, body: problem("mail-inform-refused") };
+  if (row.state !== "PROPOSED" || row.spam || (row.closed && row.closed !== "APPLIED") || row.applied.includes("INFORM"))
+    return { status: 409, body: problem("mail-inform-refused") };
+  const text = request.text.trim();
+  const path = notePath(request.note);
+  if (!text || text.length > 4000 || !request.note.trim() || path.split("/").some((part) => part.startsWith(".")))
+    return { status: 400, body: problem("invalid-fields") };
+  const notes = vaultNotes(store);
+  const exists = notes.has(path);
+  // The text is in the note already, for example after Undo left it there: it is not added twice.
+  if (notes.get(path)?.includes(text)) return { status: 409, body: problem("mail-inform-refused") };
+  const does = exists ? "Adds the text to the end of the note" : "Makes the note with the text";
+  const shown = { connector: "vault", tool: exists ? "edit" : "write", arguments: JSON.stringify({ does, note: path, text }), offered: ["ONCE", "DENY"] as ApprovalChoice[], alwaysWithheld: undefined };
+  if (request.choice === undefined) return { status: 200, body: { ...shown, status: "APPROVAL_NEEDED" } };
+  if (!shown.offered.includes(request.choice)) return { status: 400, body: problem("approval-choice-not-offered") };
+  if (request.choice === "DENY") return { status: 200, body: { ...shown, status: "DENIED" } };
+  // The text goes after the note's last line and ends with a line break, as the backend's edit does.
+  const current = notes.get(path) ?? "";
+  const body = current.replace(/\s+$/, "");
+  const lineEnd = current.slice(body.length).startsWith("\n");
+  const written = !exists ? `${text}\n` : lineEnd ? `\n${text}\n` : `\n\n${text}\n`;
+  const at = body.length + (lineEnd ? 1 : 0);
+  notes.set(path, exists ? current.slice(0, at) + written + current.slice(at) : written);
+  store.mailRunInforms ??= new Map();
+  store.mailRunInforms.set(id, { note: path, written, created: !exists });
+  vaultDisclosure(store, shown.tool, { path, text });
+  row.applied = [...row.applied, "INFORM"];
+  row.informNote = path;
+  if (!row.closed) row.closed = "APPLIED";
+  store.mailRun.open = store.mailRun.rows.filter((r) => !r.closed).length;
+  return { status: 200, body: { ...shown, status: "DONE" } };
+}
+
+/** Takes the text Inform wrote out of the note: a note Inform made and nobody changed goes to the trash (tool trash). */
+export function undoInformMailRunRow(store: Store, id: string, choice?: ApprovalChoice): InformResult {
+  const row = store.mailRun?.rows.find((r) => r.mailId === id);
+  const inform = store.mailRunInforms?.get(id);
+  if (!store.mailRun || !row || !inform) return { status: 404, body: problem("mail-run-not-found") };
+  const notes = vaultNotes(store);
+  const current = notes.get(inform.note);
+  const trash = inform.created && current === inform.written;
+  const gone = current === undefined;
+  const stays = gone || (!trash && current.split(inform.written).length !== 2);
+  const does = trash
+    ? "Moves the note to .trash"
+    : gone
+      ? "The note is no longer there. If you moved it, the text is still in it"
+      : stays
+        ? "The text stays in the note"
+        : "Removes the text from the note";
+  const shown = { connector: "vault", tool: trash ? "trash" : "edit", arguments: JSON.stringify({ does, note: inform.note, text: inform.written.trim() }), offered: ["ONCE", "DENY"] as ApprovalChoice[], alwaysWithheld: undefined };
+  if (store.vaultOff) return { status: 424, body: problem("mail-unavailable") };
+  if (!stays) {
+    if (choice === undefined) return { status: 200, body: { ...shown, status: "APPROVAL_NEEDED" } };
+    if (!shown.offered.includes(choice)) return { status: 400, body: problem("approval-choice-not-offered") };
+    if (choice === "DENY") return { status: 200, body: { ...shown, status: "DENIED" } };
+    if (trash) notes.delete(inform.note);
+    else notes.set(inform.note, current.replace(inform.written, ""));
+    vaultDisclosure(store, shown.tool, { path: inform.note });
+  }
+  // A note that is gone, or text that cannot be taken out, drops the record without a call.
+  store.mailRunInforms!.delete(id);
+  row.applied = row.applied.filter((act) => act !== "INFORM");
+  row.informNote = undefined;
+  if (row.closed === "APPLIED" && row.applied.length === 0) row.closed = undefined;
+  store.mailRun.open = store.mailRun.rows.filter((r) => !r.closed).length;
+  return { status: 200, body: { ...shown, status: stays ? "STAYS" : "DONE" } };
 }
 
 /** How long the fake model takes for a summary, a verdict or a reply, so the client's waiting states show. */
@@ -1400,8 +1644,8 @@ export function proposeMailAct(
   return assisted(store, id, (mail, stored) => {
     const proposal: MailProposal = stored.proposal ??
       (mail.id === "m2"
-        ? { act: "ARCHIVE", reason: "An appointment confirmation that asks nothing of you.", title: undefined, due: undefined }
-        : { act: "REPLY", reason: "The sender asks you a question.", title: undefined, due: undefined });
+        ? { act: "ARCHIVE", reason: "An appointment confirmation that asks nothing of you.", title: undefined, due: undefined, link: undefined, draft: undefined, note: undefined, text: undefined }
+        : { act: "REPLY", reason: "The sender asks you a question.", title: undefined, due: undefined, link: undefined, draft: undefined, note: undefined, text: undefined });
     store.mailAssist.set(id, { ...stored, proposal });
     return proposal;
   });
@@ -1538,82 +1782,7 @@ export function deleteMailDraft(store: Store, id: string): void {
   if (stored) store.mailAssist.set(id, { ...stored, draft: undefined });
 }
 
-/** A few events from today on, with a UTC offset like a backend whose place is on UTC. */
-export function calendar(now: Date): Calendar {
-  const at = (days: number, hour: number, minute = 0) => {
-    const day = new Date(
-      Date.UTC(
-        now.getUTCFullYear(),
-        now.getUTCMonth(),
-        now.getUTCDate() + days,
-        hour,
-        minute,
-      ),
-    );
-    return day.toISOString().replace(/\.\d{3}Z$/, "+00:00");
-  };
-  return {
-    configured: true,
-    events: [
-      {
-        title: "Standup",
-        start: at(0, 9, 30),
-        end: at(0, 9, 45),
-        allDay: false,
-        location: "Zoom",
-      },
-      {
-        title: "Dentist",
-        start: at(1, 14),
-        end: at(1, 15),
-        allDay: false,
-        location: undefined,
-      },
-      {
-        title: "Quarterly planning review with the whole team",
-        start: at(2, 10),
-        end: at(2, 11, 30),
-        allDay: false,
-        location: "Room 3",
-      },
-      {
-        title: "Day off",
-        start: at(3, 0),
-        end: at(4, 0),
-        allDay: true,
-        location: undefined,
-      },
-      {
-        title: "Haircut",
-        start: at(4, 17, 30),
-        end: at(4, 18),
-        allDay: false,
-        location: undefined,
-      },
-      {
-        title: "Lunch with Sam",
-        start: at(5, 12),
-        end: at(5, 13),
-        allDay: false,
-        location: "Cafe",
-      },
-      {
-        title: "Gym",
-        start: at(6, 7),
-        end: at(6, 8),
-        allDay: false,
-        location: undefined,
-      },
-      {
-        title: "Book club",
-        start: at(7, 19),
-        end: at(7, 21),
-        allDay: false,
-        location: undefined,
-      },
-    ],
-  };
-}
+export { calendar } from "./fake-calendars.ts";
 
 const BUILT_IN_MODES: [string, string, string, string, string, string][] = [
   [
@@ -1666,6 +1835,9 @@ const BUILT_IN_MODES: [string, string, string, string, string, string][] = [
   ],
 ];
 
+/** About the room the backend's framing cap leaves for a prompt with the default budget. */
+const PROMPT_LIMIT = 800;
+
 export function builtInModes(): ModeCatalog {
   return {
     modes: BUILT_IN_MODES.map(
@@ -1676,12 +1848,13 @@ export function builtInModes(): ModeCatalog {
         description,
         command,
         prompt,
-        retired: false,
+        retired: id !== "SPARRING" && id !== "BRAINDUMP",
         builtIn: { name, symbol, description, command, prompt },
       }),
     ),
     sessionDefault: "SPARRING",
     voiceNoteDefault: "BRAINDUMP",
+    promptLimit: PROMPT_LIMIT,
   };
 }
 
@@ -1709,7 +1882,7 @@ export function saveModes(
       return refuse(`modes[${index}].command`);
     }
     if (!mode.retired) commands.add(mode.command);
-    if (!mode.prompt.trim() || mode.prompt.length > 2000)
+    if (!mode.prompt.trim() || mode.prompt.trim().length > PROMPT_LIMIT)
       return refuse(`modes[${index}].prompt`);
   }
   const gone = store.modes.modes.findIndex(
@@ -1725,6 +1898,7 @@ export function saveModes(
   );
   store.modes = {
     ...change,
+    promptLimit: PROMPT_LIMIT,
     modes: change.modes.map((mode) => ({
       ...mode,
       name: mode.name.trim(),
@@ -1753,6 +1927,57 @@ export function renameAssistant(
   return { status: 200, body: { name: wanted } };
 }
 
+const FAKE_MODEL_BYTES = 20_400_000_000;
+
+function loginState(state: DownloadableModels["login"]["state"]): DownloadableModels["login"] {
+  const waiting = state === "WAITING";
+  return {
+    state,
+    url: waiting ? "https://hf.co/oauth/device" : undefined,
+    code: waiting ? "ABCD-1234" : undefined,
+    problem: undefined,
+  };
+}
+
+/** The third read of a login that waits finds the user logged in. */
+let loginReads = 0;
+
+export function startLogin(store: Store): DownloadableModels {
+  loginReads = 0;
+  store.downloads = { ...store.downloads, login: loginState("WAITING") };
+  return store.downloads;
+}
+
+export function readDownloads(store: Store): DownloadableModels {
+  if (store.downloads.login.state === "WAITING" && ++loginReads === 3)
+    store.downloads = { ...store.downloads, login: loginState("LOGGED_IN") };
+  const { models, download } = store.downloads;
+  if (!download) return store.downloads;
+  const doneBytes = download.doneBytes + FAKE_MODEL_BYTES / 4;
+  store.downloads =
+    doneBytes < FAKE_MODEL_BYTES
+      ? { ...store.downloads, download: { ...download, doneBytes } }
+      : {
+          ...store.downloads,
+          models: models.map((model) => (model.name === download.model ? { ...model, onDisk: "READY" } : model)),
+          download: undefined,
+        };
+  return store.downloads;
+}
+
+export function startDownload(store: Store, name: string): { status: number; body: unknown } {
+  const { models, download } = store.downloads;
+  const model = models.find((known) => known.name === name);
+  if (!model) return { status: 400, body: problem("model-not-in-catalog") };
+  if (model.onDisk === "READY") return { status: 409, body: problem("model-on-disk") };
+  if (download) return { status: 409, body: problem("download-running") };
+  store.downloads = {
+    ...store.downloads,
+    download: { model: name, doneBytes: 0, totalBytes: FAKE_MODEL_BYTES, problem: undefined },
+  };
+  return { status: 202, body: store.downloads };
+}
+
 /** The fake serves a fixed pair of models, as oMLX serves every model on disk (ADR 0024). */
 export function switchModel(
   store: Store,
@@ -1773,7 +1998,7 @@ export function modelHealth(store: Store): ModelHealth {
 
 type RetryResult =
   | { status: 200; body: SendMessagesReceipt }
-  | { status: 400 | 404 | 409; body: Problem };
+  | { status: 400 | 404 | 409 | 424; body: Problem };
 
 /** The user asks for a failed reply again (ADR 0052): only the Messages still unanswered are answered. */
 export function retryReply(
@@ -1879,7 +2104,9 @@ function todoistView() {
   return {
     id: "todoist",
     name: "Todoist",
+    shared: false,
     tokenSet: todoistTokenSet,
+    needsAccount: false,
     connected: false,
     changesApproved: false,
     syncedAt: null,
@@ -1925,15 +2152,17 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+/** Leaves null members out, as the backend does: the wire has no null (`pa_contract::Wire`). */
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
   res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify(body));
+  res.end(JSON.stringify(body, (_, value: unknown) => value ?? undefined));
 }
 
 export function fakeBackend(): Plugin {
   const store = createStore();
   let tasks = createTaskData();
+  const calendars = createCalendarData(new Date());
   store.applyTaskWrite = (tool, args) => applyTaskWrite(tasks, tool, args);
   store.tasks = () => tasks.tasks;
   store.taskCall = (method, url, body) => answerTasks(tasks, method, url, body === undefined ? "" : JSON.stringify(body));
@@ -2150,6 +2379,41 @@ export function fakeBackend(): Plugin {
           sendJson(res, 200, {});
           return;
         }
+        if (method === "GET" && url === "/__dev/backend/vault-notes") {
+          sendJson(res, 200, Object.fromEntries(vaultNotes(store)));
+          return;
+        }
+        // The user typing in the note, as Obsidian would.
+        if (method === "POST" && url === "/__dev/backend/vault-notes-append") {
+          void readBody(req).then((body) => {
+            const notes = vaultNotes(store);
+            notes.set("Projects/Kerkstraat.md", (notes.get("Projects/Kerkstraat.md") ?? "") + body);
+            sendJson(res, 200, {});
+          });
+          return;
+        }
+        // The user rewriting the note, as Obsidian would.
+        if (method === "POST" && url === "/__dev/backend/vault-notes-set") {
+          void readBody(req).then((body) => {
+            vaultNotes(store).set("Projects/Kerkstraat.md", body);
+            sendJson(res, 200, {});
+          });
+          return;
+        }
+        // The note moved away in Obsidian.
+        if (method === "POST" && url === "/__dev/backend/vault-notes-remove") {
+          vaultNotes(store).delete("Projects/Kerkstraat.md");
+          sendJson(res, 200, {});
+          return;
+        }
+        // No Vault in use, or a Vault again: the body is "off" or "on".
+        if (method === "POST" && url === "/__dev/backend/vault-off") {
+          void readBody(req).then((body) => {
+            store.vaultOff = body === "off";
+            sendJson(res, 200, {});
+          });
+          return;
+        }
         if (method === "POST" && url === "/__dev/backend/mail-run-hold") {
           store.mailRunHold = true;
           sendJson(res, 200, {});
@@ -2166,7 +2430,11 @@ export function fakeBackend(): Plugin {
           store.mailRunFinish = undefined;
           store.nextApproval = undefined;
           store.inbox.clear();
+          store.spam.clear();
           store.mailRun = undefined;
+          store.mailRunInforms = undefined;
+          store.vaultNotes = undefined;
+          store.vaultOff = undefined;
           store.mailRunPending = false;
           store.mailAssist.clear();
           store.approvals.clear();
@@ -2422,16 +2690,18 @@ export function fakeBackend(): Plugin {
         const isModelsRoute =
           url === "/models" ||
           url === "/models/current" ||
+          url === "/models/downloads" ||
+          url === "/models/downloads/login" ||
           url === "/models/health";
-        const isCalendarRoute = /^\/calendar(\?.*)?$/.test(url);
+        const isCalendarRoute = /^\/calendars?(\/|\?|$)/.test(url);
         const isAssistantRoute =
           url === "/assistant" || url === "/assistant/name" || url === "/modes";
         const mailMatch = /^\/mail(?:\/([^/?]+))?(?:\?(.*))?$/.exec(url);
         const mailAssistMatch =
-          /^\/mail\/([^/?]+)\/(assist|summary|verdict|proposal|archive|unarchive|draft|draft\/revision|discuss|related-pages)$/.exec(
+          /^\/mail\/([^/?]+)\/(assist|summary|verdict|proposal|archive|unarchive|spam|unspam|draft|draft\/revision|discuss|related-pages)$/.exec(
             url,
           );
-        const mailRunMatch = /^\/mail\/runs(?:\/latest|\/mails\/([^/?]+)\/(close|apply|undo))?$/.exec(url);
+        const mailRunMatch = /^\/mail\/runs(?:\/latest|\/mails\/([^/?]+)\/(close|apply|undo|inform|inform\/undo))?$/.exec(url);
         const retryMatch = /^\/sessions\/([^/]+)\/retry$/.exec(url);
         const isFactsRoute = url === "/facts/find" || url === "/facts/erase";
         const isEraseEverythingRoute = url === "/personal-data/erase";
@@ -2624,9 +2894,16 @@ export function fakeBackend(): Plugin {
           });
           return;
         }
-        if (method === "GET" && isCalendarRoute) {
-          sendJson(res, 200, calendar(new Date()));
-          log({ method, path: url, status: 200 });
+        if (isCalendarRoute) {
+          void readBody(req).then((body) => {
+            const answer = answerCalendars(calendars, method, url, body);
+            if (!answer) {
+              next();
+              return;
+            }
+            sendJson(res, answer.status, answer.body);
+            log({ method, path: url, status: answer.status });
+          });
           return;
         }
         if (mailRunMatch) {
@@ -2652,6 +2929,14 @@ export function fakeBackend(): Plugin {
               answer({ ...view(), status: 202 });
             }
           } else if (method === "GET" && url === "/mail/runs/latest") answer(view());
+          else if (method === "POST" && mailRunMatch[1] !== undefined && mailRunMatch[2] === "inform")
+            void readBody(req).then((body) =>
+              answer(informMailRunRow(store, decodeURIComponent(mailRunMatch[1]!), JSON.parse(body) as { note: string; text: string; choice?: ApprovalChoice })),
+            );
+          else if (method === "POST" && mailRunMatch[1] !== undefined && mailRunMatch[2] === "inform/undo")
+            void readBody(req).then((body) =>
+              answer(undoInformMailRunRow(store, decodeURIComponent(mailRunMatch[1]!), (JSON.parse(body) as { choice?: ApprovalChoice }).choice)),
+            );
           else if (method === "POST" && mailRunMatch[1] !== undefined && mailRunMatch[2] === "undo")
             answer(undoMailRunRow(store, decodeURIComponent(mailRunMatch[1])));
           else if (method === "POST" && mailRunMatch[1] !== undefined && mailRunMatch[2] === "apply")
@@ -2687,7 +2972,7 @@ export function fakeBackend(): Plugin {
             later(() => checkMail(store, id));
           else if (method === "POST" && part === "proposal")
             later(() => proposeMailAct(store, id));
-          else if (method === "POST" && (part === "archive" || part === "unarchive"))
+          else if (method === "POST" && (part === "archive" || part === "unarchive" || part === "spam" || part === "unspam"))
             void readBody(req).then((body) =>
               answer(
                 mailAct(
@@ -2749,6 +3034,23 @@ export function fakeBackend(): Plugin {
         }
         if (method === "PUT" && url === "/models/current") {
           void handleSwitchModel(req, res);
+          return;
+        }
+        if (method === "GET" && url === "/models/downloads") {
+          sendJson(res, 200, readDownloads(store));
+          return;
+        }
+        if (method === "POST" && url === "/models/downloads/login") {
+          sendJson(res, 202, startLogin(store));
+          log({ method, path: url, status: 202 });
+          return;
+        }
+        if (method === "POST" && url === "/models/downloads") {
+          void readBody(req).then((body) => {
+            const result = startDownload(store, (JSON.parse(body) as ModelChoice).name);
+            sendJson(res, result.status, result.body);
+            log({ method, path: url, status: result.status });
+          });
           return;
         }
         if (method === "GET" && url === "/models/health") {

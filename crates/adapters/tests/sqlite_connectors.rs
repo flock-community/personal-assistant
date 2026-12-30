@@ -105,23 +105,6 @@ fn a_request_round_trips_and_only_the_first_answer_counts() {
 }
 
 #[test]
-fn a_withdrawn_request_keeps_nothing_of_its_turn_and_is_told_once() {
-    let db = db();
-    let id = session(&db);
-    let pending = request(&id, "search", "{}");
-    ApprovalStore::save(&db.store, &pending).unwrap();
-    db.store.record_progress(pending.id, &[exchange("stub_search", "{}", "x")]).unwrap();
-
-    assert_eq!(db.store.withdraw_pending(&id).unwrap().len(), 1);
-    let withdrawn = db.store.withdrawn_not_told(&id).unwrap();
-    assert_eq!(withdrawn.len(), 1);
-    assert_eq!(withdrawn[0].status, ApprovalStatus::Withdrawn);
-    assert!(withdrawn[0].exchanges.is_empty() && withdrawn[0].progress.is_none());
-    db.store.mark_told(&[pending.id]).unwrap();
-    assert!(db.store.withdrawn_not_told(&id).unwrap().is_empty());
-}
-
-#[test]
 fn erase_content_blanks_the_call_wherever_a_request_of_the_session_holds_it() {
     let db = db();
     let id = session(&db);
@@ -224,6 +207,11 @@ fn standing_approvals_are_unique_by_scope_and_a_session_approval_ends_with_its_s
     assert_eq!(db.store.standing("stub", "search", &id).unwrap(), Some(first));
     assert!(db.store.standing_always().unwrap().is_empty());
 
+    db.store.end_connector_approvals("another").unwrap();
+    assert!(db.store.standing("stub", "search", &id).unwrap().is_some());
+    db.store.end_connector_approvals("stub").unwrap();
+    assert!(db.store.standing("stub", "search", &id).unwrap().is_none());
+    db.store.grant(&grant(Some(id.clone()))).unwrap();
     db.store.end_session_approvals(&id).unwrap();
     assert_eq!(db.store.standing("stub", "search", &id).unwrap(), None);
 
@@ -385,6 +373,20 @@ fn only_the_exchanges_of_old_sessions_without_a_user_message_are_blanked() {
     assert_eq!(blanked.links, []);
     assert!(result(&old_used, &used_opening).connector_content);
     assert!(result(&fresh, &fresh_opening).connector_content);
+}
+
+#[test]
+fn the_exchange_of_a_session_a_scheduled_task_posted_in_stays_connector_content_when_blanked() {
+    let db = db();
+    let (id, opening) = discussed(&db, "2026-09-01T06:00:00Z");
+    db.store
+        .update(&id, &mut |session| session.title = Some("Tell me what the school wrote".into()))
+        .unwrap();
+
+    assert_eq!(db.store.blank_unused_exchanges(at("2026-09-20T00:00:00Z")).unwrap(), 1);
+
+    let blanked = db.store.exchanges(&id).unwrap()[&opening.id][0].exchange.clone();
+    assert_eq!((blanked.result.as_str(), blanked.connector_content), ("", true));
 }
 
 #[test]

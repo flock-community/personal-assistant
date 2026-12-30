@@ -10,7 +10,6 @@ import {
   unanswered,
   mergePending,
   offeredChoices,
-  withdrawSession,
   outcomeSentence,
   toolKindExplanation,
   waitingElsewhere,
@@ -120,14 +119,12 @@ describe("offeredChoices without DENY", () => {
   });
 });
 
-describe("withdrawSession and dropAfterReply", () => {
-  it("withdraws the waiting requests of the Session, and drops them once a later reply is stored", () => {
-    const cards = [addRequest([], request("a1", "s-1"), 1), addRequest([], request("a2", "s-2"), 1)].flat();
-    const withdrawn = withdrawSession(cards, "s-1", 2);
-    expect(withdrawn[0]?.outcome).toMatchObject({ kind: "decided", decision: { status: "WITHDRAWN" } });
-    expect(withdrawn[1]?.outcome).toBeUndefined();
-    expect(dropAfterReply(withdrawn, "s-1", 2)).toBe(withdrawn);
-    expect(dropAfterReply(withdrawn, "s-1", 3).map((card) => card.request.approvalId)).toEqual(["a2"]);
+describe("dropAfterReply", () => {
+  it("keeps a waiting request through later replies, and drops an answered one once a later reply is stored", () => {
+    const cards = [addRequest([], request("a1", "s-1"), 1), addRequest([], request("a2", "s-1"), 1)].flat();
+    const answered = withOutcome(cards, "a1", { kind: "settled-elsewhere" }, 2);
+    expect(dropAfterReply(answered, "s-1", 2)).toBe(answered);
+    expect(dropAfterReply(answered, "s-1", 3).map((card) => card.request.approvalId)).toEqual(["a2"]);
   });
 });
 

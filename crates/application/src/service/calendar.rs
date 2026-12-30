@@ -62,7 +62,7 @@ impl CalendarService {
 }
 
 /// Midnight of `day` in `zone`; the first instant after a gap when summer time skips midnight.
-fn midnight(zone: Tz, day: NaiveDate) -> DateTime<Utc> {
+pub(crate) fn midnight(zone: Tz, day: NaiveDate) -> DateTime<Utc> {
     let mut at = day.and_hms_opt(0, 0, 0).expect("midnight exists");
     loop {
         if let Some(found) = zone.from_local_datetime(&at).earliest() {

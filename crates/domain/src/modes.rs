@@ -84,8 +84,13 @@ impl Mode {
             description: description.into(),
             command: command.into(),
             prompt: self.default_prompt().into(),
-            retired: false,
+            retired: !self.in_menu_at_first(),
         }
+    }
+
+    /// Sparring and Braindump, where a new Session and a Voice note start; the user switches the others on.
+    pub fn in_menu_at_first(self) -> bool {
+        matches!(self, Mode::Sparring | Mode::Braindump)
     }
 
     /// The Stance the assistant comes with for this Mode.

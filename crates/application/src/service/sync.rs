@@ -13,9 +13,9 @@ use pa_domain::tasks::{
 };
 
 use super::{Ports, kind};
-use crate::port::inbound::{SyncChange, SyncStatus, SyncView, TaskSync};
+use crate::port::inbound::{AccountValue, SyncChange, SyncStatus, SyncView, TaskSync};
 use crate::port::outbound::{
-    Clock, DisclosureStore, ExtensionDescription, ExtensionError, ExtensionStorage, LinkedItem,
+    AccountField, Clock, DisclosureStore, ExtensionDescription, ExtensionError, ExtensionStorage, LinkedItem,
     RegisteredExtension, StoreError, SyncStore, TOKEN_KEY, TaskExtension, Transactions, in_transaction,
 };
 
@@ -66,6 +66,12 @@ pub struct SyncService {
     slowed: AtomicBool,
     /// A Sync is under way.
     in_progress: AtomicBool,
+}
+
+/// The answer for a value of the account that is not there: what its Extension says of a blank one.
+fn missing(field: &AccountField) -> SyncChange {
+    let reason = (field.check)("").err().unwrap_or_default();
+    SyncChange::InvalidAccount { key: field.key, reason }
 }
 
 /// Why a Sync changed nothing: the fixed text for the settings page, and the cause for the log.
@@ -144,13 +150,38 @@ impl SyncService {
         Ok(self.storage.get(TOKEN_KEY)?.is_some())
     }
 
-    /// Whether there is an Extension to call and a token to call it with. A failed read of the storage counts as no and
-    /// is logged by kind.
+    fn account(&self) -> &'static [AccountField] {
+        self.extension.as_ref().map_or(&[], |extension| extension.account())
+    }
+
+    fn missing_account(&self) -> Result<Option<&'static AccountField>, StoreError> {
+        for field in self.account() {
+            if self.storage.get(field.key)?.is_none() {
+                return Ok(Some(field));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether a token is stored, and the account it is for.
+    fn credentials_stored(&self) -> Result<bool, StoreError> {
+        Ok(self.token_stored()? && self.missing_account()?.is_none())
+    }
+
+    fn holds_linked(&self) -> Result<bool, StoreError> {
+        let connector = self.id();
+        Ok(!self.store.linked_projects(connector)?.is_empty() || !self.store.linked(connector)?.is_empty())
+    }
+
+    /// Whether there is an Extension to call and (for one that needs a credential) a token to call it with.
     fn ready(&self) -> bool {
         if self.extension.is_none() {
             return false;
         }
-        self.token_stored().unwrap_or_else(|error| {
+        if self.description.no_credential {
+            return true;
+        }
+        self.credentials_stored().unwrap_or_else(|error| {
             tracing::warn!(error = kind(&error), "the token could not be looked up");
             false
         })
@@ -323,6 +354,16 @@ impl SyncService {
             }
         }
 
+        if self.description.shared {
+            // The parent went to someone else and its sub-task can still be the user's: it stands on its own from now on,
+            // so that it does not go with the parent.
+            for task in &mut changes.tasks {
+                let gone = |parent: &String| {
+                    changes.removed.iter().any(|(id, why)| id == parent && *why == Removal::Deleted)
+                };
+                task.parent.take_if(|parent| gone(parent));
+            }
+        }
         let Some((index, skipped)) = self.with_ancestors(extension, &settings, &mut changes).await? else {
             return Ok(None);
         };
@@ -950,6 +991,7 @@ impl SyncService {
                 let gone = [(change.external_id.clone(), Removal::Deleted)];
                 let rows = self.store.pending_changes()?;
                 if change.change == Change::Edit
+                    && !self.description.shared
                     && !self.add_again_with_subtasks(connector, &rows, &gone)?.is_empty()
                 {
                     return Ok(());
@@ -1008,9 +1050,10 @@ impl SyncService {
 
     /// The Connector deleted the task of an item the user changed here (ADR 0049: a change on one side and a delete on the
     /// other keeps the Task, decision D5). The item has been unlinked; a create adds it at the Connector again, with the
-    /// values here, when its Project is still linked.
+    /// values here, when its Project is still linked. At a shared Connector the task can be someone else's now, so none is
+    /// added: the item stays here with no link.
     fn add_again(&self, connector: &str, item: &LinkedItem, author: Author) -> Result<(), StoreError> {
-        if item.project.is_none() {
+        if item.project.is_none() || self.description.shared {
             return Ok(());
         }
         self.store.add_change(&PendingChange {
@@ -1532,7 +1575,8 @@ impl Syncs {
     /// A Sync for an Extension that stored rows name and the build does not register: listed under its id, with no
     /// client, so it can be seen, disconnected and its Projects stopped being kept, and nothing is read or sent.
     fn unregistered(&self, id: &str) -> SyncService {
-        let description = ExtensionDescription { id: id.into(), name: id.into() };
+        let description =
+            ExtensionDescription { id: id.into(), name: id.into(), no_credential: false, shared: false };
         SyncService::new(&self.ports, &RegisteredExtension { description, client: None })
     }
 
@@ -1612,6 +1656,18 @@ impl TaskSync for Syncs {
         }
     }
 
+    async fn set_account(
+        &self,
+        extension: &str,
+        values: &[(String, String)],
+        token: Option<&str>,
+    ) -> Result<SyncChange, StoreError> {
+        match self.resolve(extension)? {
+            Some(service) => service.set_account(values, token).await,
+            None => Ok(SyncChange::UnknownExtension),
+        }
+    }
+
     async fn remove_token(&self, extension: &str) -> Result<SyncChange, StoreError> {
         match self.resolve(extension)? {
             Some(service) => service.remove_token().await,
@@ -1657,7 +1713,15 @@ impl SyncService {
         }
         Ok(SyncView {
             extension: self.description.clone(),
-            token_set: self.token_stored()?,
+            token_set: self.description.no_credential || self.credentials_stored()?,
+            account: self
+                .account()
+                .iter()
+                .map(|field| {
+                    let value = self.storage.get(field.key)?;
+                    Ok(AccountValue { key: field.key, label: field.label, note: field.note, value })
+                })
+                .collect::<Result<_, StoreError>>()?,
             settings: self.store.extension_settings(connector)?,
             status,
             projects: self.store.connector_projects(connector)?,
@@ -1671,7 +1735,7 @@ impl SyncService {
         // The token is looked up in the transaction that writes the answer, so a removal cannot come between.
         let connector = self.id();
         let connected = in_transaction(self.transactions.as_ref(), || {
-            if !self.token_stored()? {
+            if !self.description.no_credential && !self.credentials_stored()? {
                 return Ok(false);
             }
             let mut settings = self.store.extension_settings(connector)?;
@@ -1698,6 +1762,9 @@ impl SyncService {
         if token.is_empty() {
             return Ok(SyncChange::Invalid);
         }
+        if let Some(field) = self.missing_account()? {
+            return Ok(missing(field));
+        }
         let stored = in_transaction(self.transactions.as_ref(), || {
             if self.connector_settings()?.connected_at.is_some() && self.token_stored()? {
                 return Ok(false);
@@ -1712,6 +1779,84 @@ impl SyncService {
         Ok(SyncChange::Saved(Box::new(self.view().await?)))
     }
 
+    /// Stores the account and its token (ADR 0093). Everything that names something at the account before goes, and
+    /// Linked Tasks, which the user would miss, make it refuse.
+    pub async fn set_account(
+        &self,
+        values: &[(String, String)],
+        token: Option<&str>,
+    ) -> Result<SyncChange, StoreError> {
+        if self.extension.is_none() {
+            return Ok(SyncChange::UnknownExtension);
+        }
+        let invalid_token =
+            |reason: &str| SyncChange::InvalidAccount { key: TOKEN_KEY, reason: reason.into() };
+        let token = token.map(str::trim);
+        if token == Some("") {
+            return Ok(invalid_token("The token is blank."));
+        }
+        let mut entered = Vec::new();
+        for field in self.account() {
+            if let Some((_, value)) = values.iter().find(|(key, _)| key == field.key) {
+                match (field.check)(value) {
+                    Ok(value) => entered.push((field.key, value)),
+                    Err(reason) => return Ok(SyncChange::InvalidAccount { key: field.key, reason }),
+                }
+            }
+        }
+        // A Sync reads the account on each request, so one under way ends first, all of it at the account before.
+        let _running = self.hold().await;
+        let connector = self.id();
+        let mut another = false;
+        let refusal = in_transaction(self.transactions.as_ref(), || {
+            let mut settings = self.store.extension_settings(connector)?;
+            if settings.connected_at.is_some() {
+                return Ok(Some(SyncChange::Connected));
+            }
+            for (key, value) in &entered {
+                another |= self.storage.get(key)?.as_ref() != Some(value);
+            }
+            for field in self.account() {
+                if !entered.iter().any(|(key, _)| *key == field.key) && self.storage.get(field.key)?.is_none()
+                {
+                    return Ok(Some(missing(field)));
+                }
+            }
+            if another {
+                if token.is_none() {
+                    return Ok(Some(invalid_token("Enter the token of this account too.")));
+                }
+                if self.holds_linked()? {
+                    return Ok(Some(SyncChange::AccountInUse));
+                }
+                for project in self.store.connector_projects(connector)? {
+                    self.store.drop_connector_project(connector, &project.id)?;
+                }
+                for change in self.store.pending_changes()?.iter().filter(|c| c.connector == connector) {
+                    self.store.remove_change(&change.key)?;
+                }
+                settings.kept = ExtensionSettings::default().kept;
+                self.store.save_extension_settings(connector, &settings)?;
+                self.store.clear_sync_point(connector)?;
+            }
+            for (key, value) in &entered {
+                self.storage.set(key, value)?;
+            }
+            if let Some(token) = token {
+                self.storage.set(TOKEN_KEY, token)?;
+            }
+            Ok(None)
+        })?;
+        if let Some(refusal) = refusal {
+            return Ok(refusal);
+        }
+        if another {
+            *self.status.lock().expect("status lock") = SyncStatus::default();
+            self.slowed.store(false, Ordering::SeqCst);
+        }
+        Ok(SyncChange::Saved(Box::new(self.view().await?)))
+    }
+
     /// Removes the token, also for an Extension the build does not have. Refused while connected.
     pub async fn remove_token(&self) -> Result<SyncChange, StoreError> {
         let removed = in_transaction(self.transactions.as_ref(), || {
@@ -1719,6 +1864,11 @@ impl SyncService {
                 return Ok(false);
             }
             self.storage.remove(TOKEN_KEY)?;
+            if !self.holds_linked()? {
+                for field in self.account() {
+                    self.storage.remove(field.key)?;
+                }
+            }
             Ok(true)
         })?;
         if !removed {

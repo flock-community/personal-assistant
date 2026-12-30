@@ -93,7 +93,11 @@ fn request(act: MailAct, offered: &[ApprovalChoice], withheld: Option<AlwaysWith
 
 fn acts_sent(fakes: &Fakes) -> Vec<(String, String)> {
     let gmail = fakes.gmail.as_ref().unwrap();
-    gmail.calls().into_iter().filter(|(tool, _)| tool.ends_with("archive_message")).collect()
+    gmail
+        .calls()
+        .into_iter()
+        .filter(|(tool, _)| tool.ends_with("archive_message") || tool.ends_with("report_spam"))
+        .collect()
 }
 
 /// Nothing reached the mailbox, no Disclosure and no Approval was stored.
@@ -317,4 +321,100 @@ async fn without_gmail_or_with_an_id_that_is_not_a_mail_id_nothing_is_sent_or_st
         assert_eq!(outcome, MailActOutcome::Unavailable, "{id}");
     }
     nothing_happened(&fakes);
+}
+
+const SPAM_ACTS: [MailAct; 2] = [MailAct::ReportSpam, MailAct::UnreportSpam];
+
+/// ADR 0078: Report spam and its undo offer once and deny for every mail, whatever the verdict says, and say why.
+#[tokio::test]
+async fn report_spam_and_its_undo_offer_once_and_deny_only_for_a_flagged_an_unflagged_and_an_unchecked_mail()
+{
+    let conditions =
+        [("flagged", Some((true, false, "pass"))), ("clean", Some((false, false, "pass"))), ("none", None)];
+    for act in SPAM_ACTS {
+        for (name, flags) in conditions {
+            let fakes = Fakes::new().with_gmail();
+            fakes.gmail.as_ref().unwrap().put_in_spam("m1");
+            if let Some((spam, instructions, auth)) = flags {
+                verdict_with_auth(&fakes, "m1", spam, instructions, auth);
+            }
+            let services = services(&fakes);
+
+            let outcome = services.mail_acts.act("m1", act, None).await.unwrap();
+
+            assert_eq!(
+                outcome,
+                MailActOutcome::ApprovalNeeded(request(act, &ONCE_DENY, Some(AlwaysWithheld::Never))),
+                "{name}"
+            );
+            nothing_happened(&fakes);
+        }
+    }
+}
+
+/// Always is answered NotOffered and stores no grant, and a standing button grant, for the same tool or for archive,
+/// does not make the first request send.
+#[tokio::test]
+async fn always_is_not_offered_for_report_spam_and_no_standing_grant_covers_it() {
+    for act in SPAM_ACTS {
+        let fakes = Fakes::new().with_gmail();
+        fakes.gmail.as_ref().unwrap().put_in_spam("m1");
+        verdict(&fakes, "m1", false, false);
+        let services = services(&fakes);
+
+        let always = services.mail_acts.act("m1", act, Some(ApprovalChoice::Always)).await.unwrap();
+
+        assert_eq!(always, MailActOutcome::NotOffered);
+        nothing_happened(&fakes);
+        assert!(services.approvals.standing_always().await.unwrap().is_empty());
+        grant(&fakes, "archive_message", ApprovalOrigin::Button);
+        grant(&fakes, act.tool(), ApprovalOrigin::Button);
+        let again = services.mail_acts.act("m1", act, None).await.unwrap();
+        assert_eq!(
+            again,
+            MailActOutcome::ApprovalNeeded(request(act, &ONCE_DENY, Some(AlwaysWithheld::Never)))
+        );
+        nothing_happened(&fakes);
+    }
+}
+
+#[tokio::test]
+async fn not_spam_for_a_mail_that_is_not_in_spam_asks_nothing_and_writes_no_disclosure() {
+    let fakes = Fakes::new().with_gmail();
+    verdict(&fakes, "m1", false, false);
+    let services = services(&fakes);
+
+    for choice in [None, Some(ApprovalChoice::Once), Some(ApprovalChoice::Deny)] {
+        let outcome = services.mail_acts.act("m1", MailAct::UnreportSpam, choice).await.unwrap();
+        assert_eq!(outcome, MailActOutcome::NotInSpam, "{choice:?}");
+    }
+
+    nothing_happened(&fakes);
+}
+
+#[tokio::test]
+async fn deny_sends_nothing_for_report_spam_and_once_writes_the_disclosure_before_the_call() {
+    let fakes = Fakes::new().with_gmail();
+    verdict(&fakes, "m1", true, false);
+    let gmail = fakes.gmail.clone().unwrap();
+    gmail.watch(fakes.store.clone());
+    let services = services(&fakes);
+
+    let denied = services.mail_acts.act("m1", MailAct::ReportSpam, Some(ApprovalChoice::Deny)).await.unwrap();
+
+    assert_eq!(
+        denied,
+        MailActOutcome::Denied(request(MailAct::ReportSpam, &ONCE_DENY, Some(AlwaysWithheld::Never)))
+    );
+    nothing_happened(&fakes);
+    let once = services.mail_acts.act("m1", MailAct::ReportSpam, Some(ApprovalChoice::Once)).await.unwrap();
+
+    assert_eq!(
+        once,
+        MailActOutcome::Done(request(MailAct::ReportSpam, &ONCE_DENY, Some(AlwaysWithheld::Never)))
+    );
+    assert_eq!(acts_sent(&fakes), [("report_spam".to_string(), r#"{"message_id":"m1"}"#.to_string())]);
+    assert_eq!(gmail.disclosures_at_call(), [1]);
+    assert_eq!(disclosures(&fakes).len(), 1);
+    assert!(services.approvals.standing_always().await.unwrap().is_empty());
 }

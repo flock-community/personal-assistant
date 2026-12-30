@@ -9,12 +9,12 @@ function useNow(intervalMs: number): Date {
   return now;
 }
 
-/** The device's clock, as telemetry. Decoration for screen readers: the time is not news. */
+/** The device's clock, as telemetry, to the minute. Decoration for screen readers: the time is not news. */
 export function Clock({ className = "" }: { className?: string }) {
-  const now = useNow(1000);
+  const now = useNow(5000);
   return (
     <time aria-hidden="true" dateTime={now.toISOString()} className={`tabular-nums ${className}`}>
-      {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })}
+      {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}
     </time>
   );
 }

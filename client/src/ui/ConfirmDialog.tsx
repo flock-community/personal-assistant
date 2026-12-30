@@ -1,7 +1,18 @@
 import { useEffect, useRef, type ReactNode } from "react";
 
 /** A modal question: the browser holds focus inside it and Esc closes it. The buttons are the caller's. */
-export function ConfirmDialog({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
+export function ConfirmDialog({
+  label,
+  onClose,
+  children,
+  closing = false,
+}: {
+  label: string;
+  onClose: () => void;
+  children: ReactNode;
+  /** It fades out: the caller unmounts it once --dur-exit has passed. */
+  closing?: boolean;
+}) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closedByCleanup = useRef(0);
 
@@ -24,7 +35,13 @@ export function ConfirmDialog({ label, onClose, children }: { label: string; onC
   }
 
   return (
-    <dialog ref={dialogRef} aria-label={label} className="confirm-dialog hud-popover" onClose={closed}>
+    <dialog
+      ref={dialogRef}
+      aria-label={label}
+      className="confirm-dialog hud-popover"
+      data-closing={closing || undefined}
+      onClose={closed}
+    >
       <div className="flex flex-col gap-3 p-4">
         <h2 className="page-heading m-0">{label}</h2>
         {children}

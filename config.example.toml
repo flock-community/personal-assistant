@@ -2,10 +2,11 @@
 # Environment overrides: PA_HOST, PA_PORT, PA_DB_PATH, PA_DB_ENCRYPTION, PA_DB_KEY_FILE, PA_ENGINE, PA_MODEL_URL, PA_EMBEDDING_URL, PA_MODEL,
 # PA_EMBEDDING_MODEL, PA_TRANSCRIPTION_URL, NOTEBOOK_PATH, PA_GMAIL_ENABLED, PA_WEB_SEARCH_ENABLED, PA_SEARXNG_URL,
 # PA_VAULT_PATH, PA_DEMO.
-# Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (the
-# calendar's secret address), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail Connector.
+# Secrets come from the environment only: LLAMA_API_KEY (llama-cpp) or OMLX_API_KEY (omlx), CALENDAR_ICS_URL (a
+# first calendar address, see [calendar]), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail
+# Connector.
 # The client's settings page (the gear) stores values of [inference] enable_thinking, [place], [onboarding], [context],
-# [calendar], [mail_assist], [rounds] and the Connectors' enabled over this file, in the database (ADR 0036).
+# [calendar], [mail_assist], [rounds], [approvals] and the Connectors' enabled over this file, in the database (ADR 0036).
 
 [server]
 # No authentication, so loopback only. The phone reaches the server through a proxy on this machine.
@@ -82,7 +83,7 @@ min_turns = 8
 drop_block = 8
 part5_floor = 1500
 chunk = 2000
-# The calendar block (ADR 0023), at most 20 events. Part 5 keeps it when no calendar is configured.
+# The calendar block (ADR 0023), at most 20 events. Part 5 keeps it while the Calendar Feature is off.
 calendar = 400
 # The block of the notes you changed last in your Vault (ADR 0037). Part 5 keeps it while no Vault is in use.
 vault = 250
@@ -107,12 +108,17 @@ thread_summaries = true
 [notebook]
 path = "~/vaults/assistant"
 
-# The calendar (ADR 0023): its secret ICS address comes from CALENDAR_ICS_URL; unset switches it off. days is how far
-# ahead the block in the current Message reads. enabled is its switch on the client's Features page (ADR 0069): false
-# reads nothing and keeps the address.
+# The Calendars (ADR 0077): the assistant's own, and a read-only one for each secret ICS address the user adds on the
+# client's Features page, under Calendar. An address in CALENDAR_ICS_URL is adopted once, while none was added there.
+# days is how far ahead the block in the current Message reads. enabled is the switch on the Features page (ADR 0069).
+# create_events, change_events and delete_events say what the assistant may do to the events of your own calendars, with a
+# tool in a conversation (ADR 0095); an ICS calendar is read only.
 [calendar]
 enabled = true
 days = 7
+create_events = true
+change_events = true
+delete_events = true
 
 # What the assistant stores about your mail (ADR 0038): summaries, verdicts and drafts. A cap is the most rows of a kind;
 # the sweeper deletes the oldest summaries and verdicts over it, and a new draft over its cap is refused. ttl_days is the
@@ -144,6 +150,9 @@ summarize_on_open = false
 enabled = false
 max_mails = 20
 hours = [8]
+# Whether the summary of a run reads the Notebook pages and Vault notes about its mails (ADR 0079). Off until you
+# switch it on; the Features page switches it without a restart.
+use_notes = false
 
 # Rounds (ADR 0040): while you are idle, the assistant reads the Vault notes you changed in the last lookback_hours,
 # the open `- [ ]` note tasks in them, the calendar events of the next 24 hours and, with sources.mail, the newest inbox
@@ -152,8 +161,11 @@ hours = [8]
 # Rounds and idle_minutes after your last Message, skips the quiet hours from quiet_start up to quiet_end (in
 # place.zone; they may cross midnight), and stops when you start a turn or after max_round_seconds. Off until you switch
 # it on. The mail source sends a fixed inbox query to Gmail in the background, so it is off until you switch it on too.
+# enabled starts and stops every Scheduled Task (ADR 0080); developments switches the built-in Latest developments
+# alone, so your own tasks can run without it.
 [rounds]
 enabled = false
+developments = true
 interval_minutes = 60
 idle_minutes = 5
 quiet_start = 22
@@ -165,7 +177,8 @@ sources = { vault = true, note_tasks = true, calendar = true, mail = false }
 # Attachments (ADR 0059): images, videos, documents and other files you send with a Message. vision says the chat model
 # takes images, video that it takes videos; the model server does not tell, so set them for the model you serve. A
 # model without them is told the file's name, type and size instead. The text of a PDF, a Word document or a text file
-# reaches the model up to document_tokens per document. Sizes are in MiB, at most 512.
+# reaches the model up to document_tokens per document, and with vision the first 4 pages with pictures of a PDF. Sizes
+# are in MiB, at most 512.
 [attachments]
 vision = true
 video = false
@@ -173,6 +186,11 @@ max_per_message = 10
 max_file_mb = 25
 max_video_mb = 200
 document_tokens = 4000
+
+# Auto mode (ADR 0086): true lets the model create Projects and Tasks without an Approval, also in a turn that holds
+# Connector content. Every other change and every call that leaves the machine still asks.
+[approvals]
+auto_mode = false
 
 # The Gmail Connector (ADR 0021, ADR 0022), off by default. The backend runs the Connector program with the
 # credentials in its environment. Unset, command is the connector-gmail that cargo build puts next to the
@@ -195,12 +213,21 @@ url = "http://127.0.0.1:8888"
 [connectors.todoist]
 url = "https://api.todoist.com"
 
-# Ableton Live (ADR 0077): the assistant prepares a set in the Live on this machine, after an Approval that shows the
+# Ableton Live (ADR 0098): the assistant prepares a set in the Live on this machine, after an Approval that shows the
 # plan. You install its Remote Script and switch it on in the client's Features page. Blank, program is the newest Live
 # its installer put on this machine and user_library is Live's own User Library; set them when yours are elsewhere.
 [ableton]
 program = ""
 user_library = ""
+
+# The Things 3 Extension (ADR 0090), one of the task Extensions the backend ships. It reads and writes your Things 3
+# tasks through JXA/osascript. No token is needed: the assistant connects to Things 3 on this machine directly.
+# Connect it in the client's Features page, and choose there which projects are kept as Linked Tasks. macOS only.
+# [connectors.things]  (no settings)
+
+# The Jira Extension (ADR 0093), one of the task Extensions the backend ships. It keeps the open issues assigned to you
+# as Linked Tasks. Set it up on the client's Features page, with the address of your Jira Cloud site, the email of your
+# Atlassian account and an API token. The assistant keeps the three in its database. It has no settings here.
 
 # Your Vault (ADR 0037): your own folder of notes, such as an Obsidian vault, off while path is empty. The assistant
 # reads it (no Approval: the notes stay on this machine) and sees the notes you changed last on every turn. It writes

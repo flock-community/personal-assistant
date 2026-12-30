@@ -79,7 +79,7 @@ export function PhoneSettingsSection({
   const attention = phone.refused + phone.untranscribed;
   return (
     <section aria-label="This phone" className="settings-section">
-      <h2 className="page-heading">This phone</h2>
+      <h3 className="hud-label m-0 mb-2 text-accent">This phone</h3>
       <p className="m-0 mb-2 text-sm text-muted">Saved in the app on this phone, at once. The laptop does not hold them.</p>
       {outdated(state) && (
         <p role="status" className="m-0 mb-2 text-sm text-pending">

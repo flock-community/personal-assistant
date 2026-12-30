@@ -9,10 +9,10 @@ describe("Composer", () => {
   it("turns Send into a Stop button, a plain button with a label, while a reply is under way", () => {
     const replying = renderToStaticMarkup(<Composer {...props} replying onCancel={() => {}} />);
     expect(replying).toMatch(/<button type="button" aria-label="Stop the reply"[^>]*class="stop-button/);
-    expect(replying).not.toContain(">Send</button>");
+    expect(replying).not.toContain('aria-label="Send"');
 
     const idle = renderToStaticMarkup(<Composer {...props} replying={false} onCancel={() => {}} />);
-    expect(idle).toContain(">Send</button>");
+    expect(idle).toMatch(/<button type="submit"[^>]*aria-label="Send"/);
     expect(idle).not.toContain("Stop the reply");
   });
 });

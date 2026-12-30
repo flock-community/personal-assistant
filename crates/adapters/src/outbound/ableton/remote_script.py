@@ -1,4 +1,4 @@
-# The Remote Script of the Personal Assistant's Ableton Feature (ADR 0077).
+# The Remote Script of the Personal Assistant's Ableton Feature (ADR 0098).
 #
 # The Features page installs this file as Remote Scripts/PersonalAssistant/__init__.py in Live's User Library, and
 # Live loads it once the user picks PersonalAssistant as a Control Surface. It listens on loopback only and speaks

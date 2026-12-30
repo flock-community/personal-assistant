@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use chrono::{DateTime, Utc};
 use pa_application::port::outbound::{MailInboxRunStore, StoreError};
 use pa_domain::mail::{
-    AppliedAct, InboxRowClosed, InboxRowState, InboxRun, InboxRunMail, InboxRunOrigin, MailRunOutcome,
-    ProposedAct,
+    AppliedAct, AppliedDraft, AppliedInform, InboxRowClosed, InboxRowState, InboxRun, InboxRunMail,
+    InboxRunOrigin, MailRunOutcome, ProposedAct,
 };
 use pa_domain::model::TaskId;
 use rusqlite::types::Type;
@@ -167,42 +167,31 @@ impl MailInboxRunStore for SqliteStore {
         .map(drop)
     }
 
+    fn clear_summaries(&self) -> Result<(), StoreError> {
+        self.with(|c| c.execute("UPDATE mail_inbox_runs SET summary = NULL", [])).map(drop)
+    }
+
     fn close(
         &self,
         mail_id: &str,
         closed: Option<InboxRowClosed>,
         at: DateTime<Utc>,
     ) -> Result<bool, StoreError> {
-        self.with(|c| {
-            let changed = match closed {
-                Some(closed) => {
-                    // Keep and Skip never overwrite an archive or an apply; only Undo does.
-                    c.execute(
-                        "UPDATE mail_inbox_run_mails SET closed_as = ?2, closed_at = ?3 WHERE mail_id = ?1
-                         AND (?2 = 'archived' OR closed_as IS NULL OR closed_as NOT IN ('archived', 'applied'))
-                         AND (?2 != 'gone' OR closed_as IS NULL)",
-                        params![mail_id, closed.name(), encode_instant(at)],
-                    )?;
-                    c.query_row(
-                        "SELECT count(*) FROM mail_inbox_run_mails WHERE mail_id = ?1",
-                        [mail_id],
-                        |r| r.get::<_, i64>(0),
-                    )? as usize
-                }
-                None => {
-                    c.execute(
-                        "UPDATE mail_inbox_run_mails SET closed_as = NULL, closed_at = NULL
-                         WHERE mail_id = ?1 AND closed_as IN ('archived', 'applied')",
-                        [mail_id],
-                    )?;
-                    c.query_row(
-                        "SELECT count(*) FROM mail_inbox_run_mails WHERE mail_id = ?1",
-                        [mail_id],
-                        |r| r.get::<_, i64>(0),
-                    )? as usize
-                }
-            };
-            Ok(changed > 0)
+        self.atomic(|c| {
+            let current = c
+                .query_row("SELECT closed_as FROM mail_inbox_run_mails WHERE mail_id = ?1", [mail_id], |r| {
+                    r.get::<_, Option<String>>(0)
+                })
+                .optional()?;
+            let Some(current) = current else { return Ok(false) };
+            let current = current.as_deref().and_then(InboxRowClosed::from_name);
+            if closed.map_or(current.is_some_and(InboxRowClosed::undoable), |c| c.replaces(current)) {
+                c.execute(
+                    "UPDATE mail_inbox_run_mails SET closed_as = ?2, closed_at = ?3 WHERE mail_id = ?1",
+                    params![mail_id, closed.map(InboxRowClosed::name), closed.map(|_| encode_instant(at))],
+                )?;
+            }
+            Ok(true)
         })
     }
 
@@ -237,5 +226,70 @@ impl MailInboxRunStore for SqliteStore {
             )
         })
         .map(drop)
+    }
+
+    fn add_draft(&self, draft: &AppliedDraft) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "INSERT OR REPLACE INTO mail_inbox_run_drafts (mail_id, body, created, applied_at) VALUES (?1, ?2, ?3, ?4)",
+                params![draft.mail_id, draft.body, draft.created, encode_instant(draft.applied_at)],
+            )
+        })
+        .map(drop)
+    }
+
+    fn add_inform(&self, inform: &AppliedInform) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO mail_inbox_run_informs (mail_id, note, written, created, applied_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    inform.mail_id,
+                    inform.note,
+                    inform.written,
+                    inform.created,
+                    encode_instant(inform.applied_at)
+                ],
+            )
+        })
+        .map(drop)
+    }
+
+    fn drafts(&self) -> Result<Vec<AppliedDraft>, StoreError> {
+        self.with(|c| {
+            c.prepare("SELECT mail_id, body, created, applied_at FROM mail_inbox_run_drafts")?
+                .query_map([], |r| {
+                    Ok(AppliedDraft {
+                        mail_id: r.get(0)?,
+                        body: r.get(1)?,
+                        created: r.get(2)?,
+                        applied_at: decode_instant(r.get(3)?),
+                    })
+                })?
+                .collect()
+        })
+    }
+
+    fn informs(&self) -> Result<Vec<AppliedInform>, StoreError> {
+        self.with(|c| {
+            c.prepare("SELECT mail_id, note, written, created, applied_at FROM mail_inbox_run_informs")?
+                .query_map([], |row| {
+                    Ok(AppliedInform {
+                        mail_id: row.get(0)?,
+                        note: row.get(1)?,
+                        written: row.get(2)?,
+                        created: row.get(3)?,
+                        applied_at: decode_instant(row.get(4)?),
+                    })
+                })?
+                .collect()
+        })
+    }
+
+    fn remove_draft(&self, mail_id: &str) -> Result<(), StoreError> {
+        self.with(|c| c.execute("DELETE FROM mail_inbox_run_drafts WHERE mail_id = ?1", [mail_id])).map(drop)
+    }
+
+    fn remove_inform(&self, mail_id: &str) -> Result<(), StoreError> {
+        self.with(|c| c.execute("DELETE FROM mail_inbox_run_informs WHERE mail_id = ?1", [mail_id])).map(drop)
     }
 }

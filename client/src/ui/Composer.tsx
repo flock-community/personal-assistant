@@ -1,10 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { BackendRejected, type AttachmentInfo, type Mode, type ModeCatalog, type PendingAttachment } from "../capture/port";
 import { MAX_ATTACHMENTS, filesOf, localInfo, pendingAttachment, readableSize, refusalText } from "./attachments";
 import { useAssistantName } from "./assistantName";
 import { DictationButton, insertSpoken } from "./DictationButton";
+import { useDismiss } from "./dismiss";
+import { Icon } from "./Icon";
 import { menuModes, modeInfo } from "./modes";
-import { ariaKeys, isMac, keysLabel } from "./shortcuts";
+import { useMediaQuery } from "./motion";
+import { ariaKeys, isMac, keysLabel, useDesktop } from "./shortcuts";
 
 /** Mod+. opens the Mode menu from the field. */
 const MODE_KEY = ".";
@@ -58,6 +61,8 @@ export function Composer({
   onCancel?: () => void;
 }) {
   const name = useAssistantName();
+  /** On a phone the field is narrow: a one-word placeholder stays on one line. */
+  const phone = useMediaQuery("(max-width: 639px)");
   const [text, setText] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [attached, setAttached] = useState<Attached[]>([]);
@@ -65,10 +70,20 @@ export function Composer({
   const [notice, setNotice] = useState<string>();
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const draggedInside = useRef(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const switchRef = useRef<HTMLButtonElement>(null);
+  useDismiss(menuOpen, [menuRef, switchRef], () => setMenuOpen(false));
+  const openedFrom = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (menuOpen) openedFrom.current = document.activeElement;
+  }, [menuOpen]);
   const menuId = useId();
+  const sendHintId = useId();
+  const empty = text.trim() === "" && attached.length === 0;
   const current = modeInfo(catalog, mode);
+  const desktop = useDesktop();
 
   /*
    * A one-row field scrolls the moment an utterance wraps, and what
@@ -81,7 +96,8 @@ export function Composer({
     if (!field) return;
     field.style.height = "auto";
     field.style.height = `${field.scrollHeight}px`;
-  }, [text]);
+    // The placeholder counts in the height too: measure again when it changes with the width.
+  }, [text, phone]);
 
   // The menu opens with the current Mode focused, so arrow keys and Enter pick from there.
   useLayoutEffect(() => {
@@ -169,27 +185,47 @@ export function Composer({
     fieldRef.current?.focus();
   }
 
-  function onDragOver(event: DragEvent) {
-    if (!event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    setDragging(true);
-  }
-
-  function onDrop(event: DragEvent) {
-    if (!event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    setDragging(false);
-    addFiles(filesOf(event.dataTransfer));
-  }
+  // The whole window takes a dropped file: a miss of the composer would make the browser open the file over the app.
+  useEffect(() => {
+    const onDrag = (event: DragEvent) => {
+      if (draggedInside.current || !event.dataTransfer?.types.includes("Files")) return;
+      if (event.target instanceof HTMLInputElement && event.target.type === "file") return;
+      event.preventDefault();
+      // Under an open view the composer is hidden, and a file added to it would go unseen.
+      const shown = (formRef.current?.getClientRects().length ?? 0) > 0;
+      setDragging(shown && event.type === "dragover");
+      if (shown && event.type === "drop") addFiles(filesOf(event.dataTransfer));
+      else if (!shown) event.dataTransfer.dropEffect = "none";
+    };
+    // Chromium names an image of the page dragged within it "Files" too.
+    const onDragStart = () => void (draggedInside.current = true);
+    const onDragEnd = () => void (draggedInside.current = false);
+    const onDragLeave = (event: DragEvent) => {
+      if (!event.relatedTarget) setDragging(false);
+    };
+    window.addEventListener("dragover", onDrag);
+    window.addEventListener("drop", onDrag);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("dragstart", onDragStart);
+    window.addEventListener("dragend", onDragEnd);
+    return () => {
+      window.removeEventListener("dragover", onDrag);
+      window.removeEventListener("drop", onDrag);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("dragstart", onDragStart);
+      window.removeEventListener("dragend", onDragEnd);
+    };
+  });
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
     void capture();
   }
 
-  function closeMenu() {
+  function closeMenu(back = false) {
     setMenuOpen(false);
-    fieldRef.current?.focus();
+    // Escape goes back where the menu was opened from (the field after ⌘., else the switch); a choice goes to the field.
+    (back && openedFrom.current !== fieldRef.current ? switchRef : fieldRef).current?.focus();
   }
 
   function choose(choice: Mode) {
@@ -209,7 +245,7 @@ export function Composer({
       options[event.key === "Home" ? 0 : options.length - 1]?.focus();
     } else if (event.key === "Escape" || event.key === "Tab") {
       event.preventDefault();
-      closeMenu();
+      closeMenu(true);
     }
   }
 
@@ -220,15 +256,13 @@ export function Composer({
 
   // The honesty condition on Send: PENDING appears on the utterance as soon
   // as the capture is written (App.tsx sets it before the drain that
-  // follows), and is never suppressed. Send is never dimmed for an empty
-  // field; capture() itself is the no-op guard.
+  // follows), and is never suppressed. Send waits only for something to send;
+  // files still uploading or refused are explained in the notice by capture().
   return (
     <form
       aria-label="Composer"
       onSubmit={onSubmit}
-      onDragOver={onDragOver}
-      onDragLeave={() => setDragging(false)}
-      onDrop={onDrop}
+      ref={formRef}
       data-dragging={dragging || undefined}
       className="composer relative z-20 flex-none px-4 pt-2"
     >
@@ -314,7 +348,7 @@ export function Composer({
             )}
           </div>
         )}
-        <div className="command-bar hud-frame flex items-end gap-2 py-1.5 pr-1.5 pl-1.5" data-mode={mode}>
+        <div className="command-bar hud-frame flex items-end gap-0 py-1.5 pr-1.5 pl-1.5 sm:gap-2" data-mode={mode}>
           <button
             ref={switchRef}
             type="button"
@@ -323,15 +357,14 @@ export function Composer({
             aria-controls={menuId}
             aria-keyshortcuts={ariaKeys(MODE_KEY)}
             aria-label={`Mode: ${current.name}. Change mode`}
-            title={`${current.name}${current.description ? `: ${current.description}` : ""} (${keysLabel(MODE_KEY)})`}
+            title={`${current.name}${current.description ? `: ${current.description}` : ""}${desktop ? ` (${keysLabel(MODE_KEY)})` : ""}`}
             // As on the menu: in WebKit, pressing the switch would close the open menu on blur and the click reopen it.
             onMouseDown={(event) => menuOpen && event.preventDefault()}
             onClick={() => (menuOpen ? closeMenu() : setMenuOpen(true))}
-            className="mode-switch flex-none self-stretch"
+            className="hud-button hud-button-quiet mode-switch flex-none self-stretch max-sm:gap-1 max-sm:px-1.5"
           >
-            <span aria-hidden="true" className="mode-symbol">
-              {current.symbol}
-            </span>
+            {current.name}
+            <span aria-hidden="true">▾</span>
           </button>
           <input
             ref={fileRef}
@@ -350,7 +383,7 @@ export function Composer({
             aria-label="Attach files"
             title="Attach images, videos or files (or drop or paste them)"
             onClick={() => fileRef.current?.click()}
-            className="attach-button flex-none self-stretch"
+            className="attach-button flex-none self-stretch max-sm:min-w-9 max-sm:px-1"
           >
             <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <path d="M21 11.5 12.5 20a5.5 5.5 0 0 1-7.8-7.8l8.9-8.9a3.7 3.7 0 0 1 5.2 5.2l-8.9 8.9a1.8 1.8 0 0 1-2.6-2.6l8.2-8.2" />
@@ -361,8 +394,8 @@ export function Composer({
             <textarea
               ref={fieldRef}
               aria-label="Message"
-              className="max-h-32 min-h-11 w-full resize-none bg-transparent py-2.5 text-base text-ink outline-none placeholder:text-muted"
-              placeholder="Say the thing"
+              className="block max-h-32 min-h-11 w-full min-w-0 resize-none bg-transparent py-2.5 max-sm:px-1 text-base text-ink outline-none placeholder:text-muted"
+              placeholder={phone ? "Message" : `Message ${name}`}
               rows={1}
               autoFocus={autoFocus}
               value={text}
@@ -401,19 +434,29 @@ export function Composer({
               </svg>
             </button>
           ) : (
-            <button type="submit" className="hud-button hud-button-primary send-button flex-none">
-              Send
-            </button>
+            <>
+              <button
+                type="submit"
+                disabled={empty}
+                aria-describedby={empty ? sendHintId : undefined}
+                aria-label="Send"
+                className="hud-button hud-button-primary send-button flex-none"
+              >
+                <span className="max-sm:hidden">Send</span>
+                <Icon name="send" className="h-5 w-5 sm:hidden" />
+              </button>
+              <span id={sendHintId} hidden>
+                Type a message or attach a file to send.
+              </span>
+            </>
           )}
         </div>
         <p
           aria-hidden="true"
-          className="composer-hint hidden justify-between gap-4 pt-1 font-mono text-[0.625rem] tracking-[0.14em] text-muted uppercase md:flex"
+          className="composer-hint hidden justify-between gap-4 pt-1 text-xs text-muted md:flex"
         >
-          <span>⏎ send · ⇧⏎ newline · drop or paste files · /erase what to forget</span>
-          <span className="whitespace-nowrap">
-            {keysLabel(MODE_KEY)} Mode: <span className="mode-hint-name">{current.name}</span>
-          </span>
+          <span>⏎ to send · ⇧⏎ for a new line · drop or paste files</span>
+          {desktop && <span className="whitespace-nowrap">{keysLabel(MODE_KEY)} to change the Mode</span>}
         </p>
       </div>
     </form>

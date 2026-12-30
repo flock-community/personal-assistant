@@ -25,7 +25,7 @@ import {
 const CHOICE_CLASS: Record<ApprovalChoice, string> = {
   ONCE: "hud-button hud-button-warn-solid",
   SESSION: "hud-button hud-button-warn",
-  ALWAYS: "hud-button hud-button-warn",
+  ALWAYS: "hud-button hud-button-quiet", // The widest allow, so the least prominent one.
   DENY: "hud-button hud-button-danger",
 };
 
@@ -60,7 +60,7 @@ interface Editing {
 }
 
 /**
- * The editor of an editable request (ADR 0078), once its data arrived and the arguments are a shape it shows in full.
+ * The editor of an editable request (ADR 0099), once its data arrived and the arguments are a shape it shows in full.
  * Until then, or for an editor this client does not know, the card is the read-only one.
  */
 function useEditing(card: ApprovalCardState, loadEditor?: () => Promise<string | undefined>) {
@@ -88,13 +88,25 @@ function useEditing(card: ApprovalCardState, loadEditor?: () => Promise<string |
   return [editing, setEditing] as const;
 }
 
+/** With a diff to read, the exact arguments are one click away rather than a second block of code. */
+function ArgumentsDetails({ args, className = "" }: { args: Parameters<typeof formatArguments>[0]; className?: string }) {
+  return (
+    <details className={`approval-arguments ${className}`}>
+      <summary className="hud-label text-warn">Exactly what is sent</summary>
+      <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn mt-1 mb-0">
+        {formatArguments(args)}
+      </pre>
+    </details>
+  );
+}
+
 /**
  * The question the app asks before a Connector call leaves the machine (ADR 0020). A control the model cannot trigger,
  * so it is not a speech card: an amber alert that spans the column and dims the transcript behind it while it waits,
  * and nothing the model wrote appears in it except the arguments, which are shown in full. It does not block the
- * composer: a new Message is how the user goes on without answering, and "Talk it over" starts one.
+ * composer: a new Message leaves the request open, and "Talk it over" starts one.
  *
- * For a tool that allows it (ADR 0078), the arguments are a plan the user can change here before allowing it. What the
+ * For a tool that allows it (ADR 0099), the arguments are a plan the user can change here before allowing it. What the
  * card then sends is the plan as the user left it, shown in full under "Exactly what is sent".
  */
 export function ApprovalCard({
@@ -108,7 +120,7 @@ export function ApprovalCard({
   onAnswer: (choice: ApprovalChoice, reason?: string, changed?: string) => Promise<void>;
   /** The editor data of an editable request, from the backend. */
   loadEditor?: () => Promise<string | undefined>;
-  /** Puts the user in the composer to talk about the request; the Message they send withdraws it. */
+  /** Puts the user in the composer to talk about the request; it waits for its answer meanwhile (ADR 0085). */
   onTalk?: () => void;
 }) {
   const { request, outcome, error } = card;
@@ -141,7 +153,7 @@ export function ApprovalCard({
       <div aria-hidden="true" className="hazard" />
       <header className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
         <span aria-hidden="true" className="approval-glyph" />
-        <span className="font-display text-lg font-bold tracking-[0.12em] text-warn uppercase">{title}</span>
+        <span className="text-base font-semibold text-warn">{title}</span>
         <span className="hud-chip hud-chip-warn">{toolKindLabel(request.kind)}</span>
         {changed && <span className="hud-chip hud-chip-warn">Changed by you</span>}
       </header>
@@ -164,13 +176,8 @@ export function ApprovalCard({
       ) : (
         request.diff && <ChangeDiff diff={request.diff} />
       )}
-      {editing ? (
-        <details className="mb-3">
-          <summary className="hud-label cursor-pointer text-warn">Exactly what is sent</summary>
-          <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn mt-1">
-            {formatArguments(sent)}
-          </pre>
-        </details>
+      {editing || request.diff ? (
+        <ArgumentsDetails args={sent} className="mb-3" />
       ) : (
         <>
           <p className="hud-label m-0 mb-1 text-warn">Exactly what is sent</p>
@@ -238,7 +245,7 @@ export function ApprovalCard({
           </div>
           {editing && onTalk && (
             <p className="m-0 mt-2 text-sm text-muted">
-              Talk it over puts this plan aside: ask for ideas or other devices, and the assistant proposes a new plan.
+              Talk it over keeps this plan open: ask for ideas or other devices, then change the plan here or deny it for a new one.
             </p>
           )}
         </>
@@ -290,7 +297,7 @@ export function ApprovalGroupCard({
       <div aria-hidden="true" className="hazard" />
       <header className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
         <span aria-hidden="true" className="approval-glyph" />
-        <span className="font-display text-lg font-bold tracking-[0.12em] text-warn uppercase">
+        <span className="text-base font-semibold text-warn">
           {waiting.length > 0 ? "Approval needed" : "Approval answered"}
         </span>
         <span className="hud-chip hud-chip-warn">{cards.length} changes</span>
@@ -303,13 +310,17 @@ export function ApprovalGroupCard({
               Tool <strong>{card.request.tool}</strong>
             </p>
             {card.request.diff && (
-              <pre aria-label="What changes" className="code-block code-block-warn m-0">
+              <pre tabIndex={0} aria-label="What changes" className="code-block code-block-warn m-0">
                 <DiffLines diff={card.request.diff} />
               </pre>
             )}
-            <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn m-0">
-              {formatArguments(card.request.arguments)}
-            </pre>
+            {card.request.diff ? (
+              <ArgumentsDetails args={card.request.arguments} />
+            ) : (
+              <pre tabIndex={0} aria-label="Arguments sent" className="code-block code-block-warn m-0">
+                {formatArguments(card.request.arguments)}
+              </pre>
+            )}
             {card.outcome ? (
               <p role="status" className="approval-outcome m-0 font-mono text-sm break-words text-ink">
                 {outcomeSentence(card.outcome)}

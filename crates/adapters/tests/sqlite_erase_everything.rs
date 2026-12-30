@@ -4,10 +4,11 @@
 use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
-    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, DisclosureStore,
-    ErasedData, ExtensionStore, FactStore, HarnessStore, MailAssistStore, MailInboxRunStore, PageSources,
-    PersonalDataStore, RelationStore, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore,
-    ThreadStore, ThreadSummaryStore, VaultSettingStore, WrittenPage,
+    ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, CalendarStore,
+    DisclosureStore, ErasedData, EventChanges, EventWindow, ExtensionStore, FactStore, HarnessStore,
+    MailAssistStore, MailInboxRunStore, PageSources, PersonalDataStore, RelationStore, RemoteCalendar,
+    RemoteEvent, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore, ThreadStore,
+    ThreadSummaryStore, VaultSettingStore, WrittenPage,
 };
 use pa_domain::attachment::{Attachment, AttachmentKind};
 use pa_domain::connector::{
@@ -25,7 +26,7 @@ use pa_domain::model::{
     Provenance, RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
     UserMessage,
 };
-use pa_domain::round::{Round, RoundBrief, RoundOutcome};
+use pa_domain::round::{Round, RoundBrief, RoundOutcome, ScheduledTask, TaskRun};
 use pa_domain::tasks::{
     Author, Change, Consent, ExtensionSettings, Fields, Kept, PendingChange, Project, RemoteProject,
     RemoteTask, Replaced, Subtask, Task,
@@ -44,6 +45,8 @@ const KEPT: &[&str] = &[
     "mode_defaults",
     "extension_settings",
     "extension_storage",
+    // The Calendars are setup (ADR 0077); their Events and points are erased.
+    "calendars",
     "schema_history",
 ];
 
@@ -95,6 +98,7 @@ fn fill(store: &SqliteStore) -> SessionId {
         size: 12,
         kind: AttachmentKind::Document,
         text: Some(TOKEN.into()),
+        page_images: 0,
     };
     AttachmentStore::save(store, &attachment, format!("bytes {TOKEN}").as_bytes()).unwrap();
     store.attach(question.id, &[attachment.id]).unwrap();
@@ -288,6 +292,27 @@ fn fill(store: &SqliteStore) -> SessionId {
         },
     )
     .unwrap();
+    MailInboxRunStore::add_draft(
+        store,
+        &pa_domain::mail::AppliedDraft {
+            mail_id: "m1".into(),
+            body: format!("Dear Anouk, {TOKEN}"),
+            created: true,
+            applied_at: at("2026-09-25T06:03:40Z"),
+        },
+    )
+    .unwrap();
+    MailInboxRunStore::add_inform(
+        store,
+        &pa_domain::mail::AppliedInform {
+            mail_id: "m1".into(),
+            note: "Projects/Viewing plan.md".into(),
+            written: "\n\nSummary of a mail.\n".into(),
+            created: false,
+            applied_at: at("2026-09-25T06:03:40Z"),
+        },
+    )
+    .unwrap();
     MailInboxRunStore::end(
         store,
         inbox_run,
@@ -317,6 +342,28 @@ fn fill(store: &SqliteStore) -> SessionId {
                 text: format!("The move to {TOKEN} is Friday."),
                 fingerprint: "f".into(),
                 from_mail: true,
+                model: None,
+            },
+            10,
+        )
+        .unwrap();
+    let task = ScheduledTask {
+        name: Some(format!("Move {TOKEN}")),
+        prompt: format!("Remind me of the move to {TOKEN}"),
+        enabled: true,
+        ..ScheduledTask::off_the_list(at("2026-09-25T06:00:00Z"))
+    };
+    store.save_task(&task).unwrap();
+    store
+        .record_task_run(
+            &TaskRun {
+                id: RoundId::mint(),
+                task_id: task.id,
+                started_at: at("2026-09-25T06:07:00Z"),
+                ended_at: at("2026-09-25T06:08:00Z"),
+                outcome: RoundOutcome::Briefed,
+                failure: None,
+                session_id: Some(SessionId(TOKEN.into())),
                 model: None,
             },
             10,
@@ -367,6 +414,38 @@ fn fill(store: &SqliteStore) -> SessionId {
         .unwrap();
     // Linked rows: the link and the rule text are Personal Data too.
     store.save_sync_point("acme", TOKEN).unwrap();
+    // A Linked Calendar is setup; its Events and its point are Personal Data (ADR 0077).
+    let calendar = &store
+        .put_linked_calendars(
+            "ics",
+            &[RemoteCalendar { id: "work".into(), name: "Work".into(), colour: None, writable: false }],
+        )
+        .unwrap()[0];
+    let start = at("2026-11-19T09:00:00Z");
+    store
+        .apply_event_changes(
+            &calendar.id,
+            EventWindow { from: at("2026-01-01T00:00:00Z"), until: at("2027-01-01T00:00:00Z") },
+            &EventChanges {
+                events: vec![RemoteEvent {
+                    id: format!("uid-{TOKEN}"),
+                    title: format!("Meeting {TOKEN}"),
+                    start,
+                    end: start,
+                    all_day: false,
+                    location: None,
+                    notes: String::new(),
+                    series: None,
+                    original_start: None,
+                    version: None,
+                    attendees: vec![TOKEN.into()],
+                }],
+                removed: Vec::new(),
+                point: Some(TOKEN.into()),
+                everything: true,
+            },
+        )
+        .unwrap();
     store
         .put_connector_project(
             "acme",
@@ -532,6 +611,9 @@ fn every_table_of_personal_data_is_emptied_and_leaves_no_trace_in_the_file_while
         }
     );
     assert_eq!(store.get("acme", "token").unwrap().as_deref(), Some("stored-secret-value"));
+    let calendars: Vec<String> = store.calendars().unwrap().into_iter().map(|c| c.name).collect();
+    assert_eq!(calendars, ["Personal", "Work"]);
+    assert!(store.event_point(&store.calendars().unwrap()[1].id).unwrap().is_none());
     assert!(ThreadStore::all(&store).unwrap().is_empty());
     assert!(BlockedCallLog::all(&store).unwrap().is_empty());
 

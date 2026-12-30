@@ -6,6 +6,7 @@ mod approvals;
 mod assistant;
 mod attachments;
 mod blocked;
+mod calendars;
 mod codec;
 mod encryption;
 mod extension_storage;

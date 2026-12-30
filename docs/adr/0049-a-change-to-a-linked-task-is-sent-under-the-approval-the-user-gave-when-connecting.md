@@ -1,6 +1,10 @@
 # A change to a Linked Task is sent under the Approval the user gave when connecting
 
 Amends ADR 0020, ADR 0039 and ADR 0040.
+Amended by ADR 0077: changes to a Linked Calendar are sent the same way.
+Amended by ADR 0080: a Scheduled Task never acts; its scope is a standing Approval for reads only.
+Amended by ADR 0093: at a Connector shared with a team, a delete is not carried out and a task that is gone is not
+created again.
 
 ## Context
 

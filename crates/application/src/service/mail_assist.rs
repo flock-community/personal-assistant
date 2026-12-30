@@ -43,6 +43,8 @@ pub(crate) fn room(settings: &LiveSettings) -> usize {
     room - room / 4
 }
 
+/// The Lookup a mail attached with Discuss in chat is stored as.
+pub(super) const DISCUSSED_MAIL: &str = "gmail_get_message";
 /// The opening Message of a Session the user opened with Discuss in chat (ADR 0058). It names no subject or sender:
 /// those are written by someone else.
 const DISCUSS_OPENING: &str = "I've attached a mail from your inbox. I can't send mail or save drafts in Gmail; to keep a reply I write, press Use as draft under it. What would you like to do with it?";
@@ -112,12 +114,13 @@ pub(crate) fn parse_verdict(body: &str) -> Option<MailVerdict> {
     })
 }
 
-fn proposal_body(proposal: &MailProposal) -> String {
+pub(crate) fn proposal_body(proposal: &MailProposal) -> String {
     json!({
         "act": proposal.act.name(),
         "reason": proposal.reason,
         "title": proposal.title,
         "due": proposal.due.map(|day| day.to_string()),
+        "draft": proposal.draft,
     })
     .to_string()
 }
@@ -130,6 +133,10 @@ pub(crate) fn parse_proposal(body: &str) -> Option<MailProposal> {
         // A row stored before the run (ADR 0076) has neither.
         title: stored.get("title").and_then(Value::as_str).map(str::to_string),
         due: stored.get("due").and_then(Value::as_str).and_then(|day| day.parse().ok()),
+        link: None,
+        draft: stored.get("draft").and_then(Value::as_str).map(str::to_string),
+        note: None,
+        text: None,
     })
 }
 
@@ -569,6 +576,43 @@ impl MailAssistService {
     }
 }
 
+impl MailAssistService {
+    /// The save of a draft. `only_new`: a draft the mail has already is not replaced (`DraftExists`), also when the user
+    /// saved it a moment ago: the check and the write are one transaction.
+    async fn store_draft(
+        &self,
+        mail_id: &str,
+        body: &str,
+        only_new: bool,
+    ) -> Result<Option<MailDraft>, MailAssistError> {
+        let Some(thread_id) = self.thread_id(mail_id).await? else { return Ok(None) };
+        let cap = self.settings.get().mail_assist.draft.cap as usize;
+        let now = self.clock.now();
+        let saved = in_transaction(&*self.transactions, || {
+            let existing = self.store.find(mail_id, MailAssistKind::Draft)?;
+            if only_new && existing.is_some() {
+                return Ok(Err(MailAssistError::DraftExists));
+            }
+            if existing.is_none() && self.store.count(MailAssistKind::Draft)? >= cap {
+                return Ok(Err(MailAssistError::DraftsFull));
+            }
+            let entry = MailAssistEntry {
+                mail_id: mail_id.into(),
+                thread_id: thread_id.clone(),
+                kind: MailAssistKind::Draft,
+                body: body.into(),
+                model: None,
+                origin: Some(MailAssistOrigin::User),
+                created_at: existing.map_or(now, |e| e.created_at),
+                updated_at: now,
+            };
+            self.store.save(&entry)?;
+            Ok(Ok(entry))
+        })??;
+        Ok(Some(MailDraft { kept_until: self.kept_until(&saved), body: saved.body }))
+    }
+}
+
 #[async_trait]
 impl MailAssist for MailAssistService {
     async fn stored(&self, mail_id: &str) -> Result<StoredAssist, MailAssistError> {
@@ -671,29 +715,15 @@ impl MailAssist for MailAssistService {
     }
 
     async fn save_draft(&self, mail_id: &str, body: &str) -> Result<Option<MailDraft>, MailAssistError> {
-        let Some(thread_id) = self.thread_id(mail_id).await? else { return Ok(None) };
-        let cap = self.settings.get().mail_assist.draft.cap as usize;
-        let now = self.clock.now();
-        let saved = in_transaction(&*self.transactions, || {
-            let existing = self.store.find(mail_id, MailAssistKind::Draft)?;
-            if existing.is_none() && self.store.count(MailAssistKind::Draft)? >= cap {
-                return Ok(None);
-            }
-            let entry = MailAssistEntry {
-                mail_id: mail_id.into(),
-                thread_id: thread_id.clone(),
-                kind: MailAssistKind::Draft,
-                body: body.into(),
-                model: None,
-                origin: Some(MailAssistOrigin::User),
-                created_at: existing.map_or(now, |e| e.created_at),
-                updated_at: now,
-            };
-            self.store.save(&entry)?;
-            Ok(Some(entry))
-        })?;
-        let entry = saved.ok_or(MailAssistError::DraftsFull)?;
-        Ok(Some(MailDraft { kept_until: self.kept_until(&entry), body: entry.body }))
+        self.store_draft(mail_id, body, false).await
+    }
+
+    async fn create_draft(&self, mail_id: &str, body: &str) -> Result<Option<MailDraft>, MailAssistError> {
+        self.store_draft(mail_id, body, true).await
+    }
+
+    async fn delete_draft_if(&self, mail_id: &str, body: &str) -> Result<(), StoreError> {
+        self.store.delete_if_body(mail_id, MailAssistKind::Draft, body).map(drop)
     }
 
     async fn delete_draft(&self, mail_id: &str) -> Result<(), StoreError> {
@@ -749,7 +779,7 @@ impl MailAssist for MailAssistService {
         let exchange = ToolExchange {
             call: ToolCall {
                 id: format!("call_{}", opening.id),
-                name: "gmail_get_message".into(),
+                name: DISCUSSED_MAIL.into(),
                 arguments: json!({ "id": mail_id }).to_string(),
             },
             result: discussed_mail(
