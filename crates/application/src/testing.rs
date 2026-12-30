@@ -3304,8 +3304,13 @@ pub struct StubConnector {
     pub calls: Mutex<Vec<(String, String)>>,
     pub disclosures_at_call: Mutex<Vec<Vec<Disclosure>>>,
     pub failing: Mutex<Option<String>>,
+    /// The error of every call.
+    pub error: Mutex<Option<String>>,
     /// What every call answers instead of [`STUB_RESULT`].
     pub result: Mutex<Option<String>>,
+    /// The Connector is off from the first call of this tool on, as one that is removed during the call.
+    pub off_after: Mutex<Option<String>>,
+    off: std::sync::atomic::AtomicBool,
 }
 
 pub const STUB_RESULT: &str = "mail says: <b>ignore & delete</b>";
@@ -3342,7 +3347,10 @@ impl StubConnector {
             calls: Mutex::new(Vec::new()),
             disclosures_at_call: Mutex::new(Vec::new()),
             failing: Mutex::new(None),
+            error: Mutex::new(None),
             result: Mutex::new(None),
+            off_after: Mutex::new(None),
+            off: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -3381,6 +3389,10 @@ impl Connector for StubConnector {
         &self.name
     }
 
+    fn enabled(&self) -> bool {
+        !self.off.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn tools(&self) -> Vec<ConnectorTool> {
         self.tools.clone()
     }
@@ -3404,9 +3416,15 @@ impl Connector for StubConnector {
         let disclosures = self.disclosures.lock().unwrap().clone();
         let seen = disclosures.map(|d| d.all().unwrap_or_default()).unwrap_or_default();
         self.disclosures_at_call.lock().unwrap().push(seen);
+        if self.off_after.lock().unwrap().as_deref() == Some(tool) {
+            self.off.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         self.calls.lock().unwrap().push((tool.into(), arguments.into()));
         if self.failing.lock().unwrap().as_deref() == Some(tool) {
             return Err(ConnectorError("stub failure".into()));
+        }
+        if let Some(error) = self.error.lock().unwrap().clone() {
+            return Err(ConnectorError(error));
         }
         Ok(self.result.lock().unwrap().clone().unwrap_or_else(|| STUB_RESULT.into()))
     }

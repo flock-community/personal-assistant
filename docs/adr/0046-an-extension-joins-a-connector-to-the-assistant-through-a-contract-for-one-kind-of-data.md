@@ -7,6 +7,7 @@ Amended by ADR 0069: a task Extension is a Feature, set up on the Features page.
 Amended by ADR 0077: a second contract, for calendars, and one Extension serves several calendars.
 Amended by ADR 0094: a user-added MCP server whose tools the model calls is allowed, over HTTP.
 Amended by ADR 0093: an Extension says whether its Connector is shared with a team, and one can refuse every delete.
+Amended by ADR 0096: mail has no Extension; each mail account is a Connector that serves the same mail tools.
 
 ## Context
 

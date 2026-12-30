@@ -2,25 +2,27 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
-use pa_domain::mail::{InboxRowClosed, MailAssistKind};
+use pa_domain::mail::{InboxRowClosed, MailAssistKind, account_of};
 use pa_domain::model::ApprovalId;
 use serde_json::json;
 
+use super::mail::may_store;
 use super::mail_assist::parse_verdict;
 use super::mail_run_acts::still_applied;
 use super::outbound::ButtonAct;
-use crate::port::inbound::{AlwaysWithheld, Mail, MailAct, MailActOutcome, MailActRequest, MailActs};
+use crate::port::inbound::{
+    AlwaysWithheld, Mail, MailAccount, MailAct, MailActOutcome, MailActRequest, MailActs,
+};
 use crate::port::outbound::{ApprovalStore, Clock, MailAssistStore, MailInboxRunStore, StoreError};
 use crate::service::{OutboundPort, kind};
 
-const CONNECTOR: &str = "gmail";
-
-/// A Gmail message id, as the Connector checks it. Checked here too, so a bad id writes no Disclosure.
+/// A mail id, as the Connector of its account checks it. Checked here too, so a bad id writes no Disclosure.
 fn is_mail_id(id: &str) -> bool {
     (1..=64).contains(&id.len()) && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// Archive, Move to inbox, Report spam and Not spam (ADR 0066, ADR 0078). The service decides what each request offers, and sends
+/// Archive, Move to inbox, Report spam and Not spam (ADR 0066, ADR 0078), each sent to the Connector of the account the
+/// mail is in. The service decides what each request offers, and sends
 /// through the OutboundPort, which writes the Disclosure first. It never calls a Connector itself.
 pub struct MailActService {
     outbound: Arc<OutboundPort>,
@@ -29,7 +31,6 @@ pub struct MailActService {
     runs: Arc<dyn MailInboxRunStore>,
     mail: Arc<dyn Mail>,
     clock: Arc<dyn Clock>,
-    configured: bool,
 }
 
 impl MailActService {
@@ -40,13 +41,13 @@ impl MailActService {
         runs: Arc<dyn MailInboxRunStore>,
         mail: Arc<dyn Mail>,
         clock: Arc<dyn Clock>,
-        configured: bool,
     ) -> Self {
-        Self { outbound, approvals, assist, runs, mail, clock, configured }
+        Self { outbound, approvals, assist, runs, mail, clock }
     }
 
     /// Always only for a mail with a stored verdict that flags nothing and whose sender check did not fail. The model's
-    /// flags are hints (ADR 0038), so a flag can only take a choice away, never add one.
+    /// flags are hints (ADR 0038), so a flag can only take a choice away, never add one. A mail account other than Gmail
+    /// has no sender check, so there only the verdict takes the choice away.
     fn withheld(&self, mail_id: &str) -> Result<Option<AlwaysWithheld>, StoreError> {
         let verdict =
             self.assist.find(mail_id, MailAssistKind::Verdict)?.and_then(|row| parse_verdict(&row.body));
@@ -66,7 +67,13 @@ impl MailActs for MailActService {
         act: MailAct,
         choice: Option<ApprovalChoice>,
     ) -> Result<MailActOutcome, StoreError> {
-        if !self.configured || !is_mail_id(mail_id) {
+        let connector = account_of(mail_id);
+        let offers = |account: &MailAccount| match act {
+            MailAct::Archive | MailAct::Unarchive => account.archive,
+            MailAct::ReportSpam | MailAct::UnreportSpam => account.spam,
+        };
+        let on_offer = self.mail.accounts().iter().any(|own| own.id == connector && offers(own));
+        if !is_mail_id(mail_id) || !on_offer {
             return Ok(MailActOutcome::Unavailable);
         }
         // Not spam asks only for a mail that is in Spam. A mail that cannot be read goes on: the Connector refuses it.
@@ -86,7 +93,7 @@ impl MailActs for MailActService {
             Some(_) => vec![ApprovalChoice::Once, ApprovalChoice::Deny],
         };
         let request = MailActRequest {
-            connector: CONNECTOR.into(),
+            connector: connector.into(),
             tool: tool.into(),
             arguments: json!({ "message_id": mail_id }).to_string(),
             offered,
@@ -98,7 +105,7 @@ impl MailActs for MailActService {
             None if !request.offered.contains(&ApprovalChoice::Always) => {
                 return Ok(MailActOutcome::ApprovalNeeded(request));
             }
-            None => match self.approvals.button_always(CONNECTOR, tool)? {
+            None => match self.approvals.button_always(connector, tool)? {
                 Some(standing) => (standing.id, ApprovalChoice::Always),
                 None => return Ok(MailActOutcome::ApprovalNeeded(request)),
             },
@@ -109,7 +116,7 @@ impl MailActs for MailActService {
         };
         let sent = self
             .outbound
-            .send_button_act(CONNECTOR, tool, &request.arguments, &request.arguments, approval, choice)
+            .send_button_act(connector, tool, &request.arguments, &request.arguments, approval, choice)
             .await?;
         tracing::debug!(tool, choice = choice.name(), "mail act");
         let outcome = match sent {
@@ -140,13 +147,15 @@ impl MailActs for MailActService {
             }
             ButtonAct::Failed => MailActOutcome::Failed,
             ButtonAct::Refused => return Ok(MailActOutcome::Refused),
+            ButtonAct::SignInRefused => return Ok(MailActOutcome::SignInRefused),
             ButtonAct::NotOnOffer => return Ok(MailActOutcome::Unavailable),
         };
-        // Stored after the send, so a send that was not on offer or refused leaves no grant. A failed call may have been made, so it keeps it.
-        if new_always {
+        // Stored after the send, so a send that was not on offer or refused leaves no grant. A failed call may have been made, so it keeps it,
+        // unless the account was removed during the call.
+        if new_always && may_store(self.mail.as_ref(), mail_id) {
             self.approvals.grant(&StandingApproval {
                 id: approval,
-                connector: CONNECTOR.into(),
+                connector: connector.into(),
                 tool: tool.into(),
                 session_id: None,
                 origin: ApprovalOrigin::Button,

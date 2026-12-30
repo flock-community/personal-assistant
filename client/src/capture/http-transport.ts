@@ -27,6 +27,7 @@ import {
   type FeatureFieldInput,
   type FeatureView,
   type MailAssist,
+  type MailAccount,
   type MailActOutcome,
   type MailProposal,
   type MailDraft,
@@ -535,8 +536,12 @@ export function httpTransport(): Transport {
       await ok(() => api.removeIcsCalendar({ id }));
     },
 
-    async listMail(query: string, after?: string): Promise<MailListing> {
-      return ok(() => api.listMail({ q: query.trim() === "" ? undefined : query, after }));
+    async listMailAccounts(): Promise<MailAccount[]> {
+      return (await answered(() => api.listMailAccounts())).body;
+    },
+
+    async listMail(query: string, after?: string, account?: string): Promise<MailListing> {
+      return ok(() => api.listMail({ q: query.trim() === "" ? undefined : query, after, account }));
     },
 
     async listMailDrafts(after?: string): Promise<MailListing> {

@@ -1,4 +1,6 @@
-//! The mail addresses the user gave a Relation (ADR 0072), and the Gmail searches built from them. An address is not a
+//! The mail addresses the user gave a Relation (ADR 0072), and the mail searches built from them. A
+//! mail account other than Gmail takes a part of Gmail's search words (`imap_query.rs` of the Connector): a search here uses
+//! only those. An address is not a
 //! Fact: it never reaches the model, Recall or the Notebook.
 
 use std::sync::LazyLock;
@@ -40,12 +42,12 @@ pub fn verified_sender(from: &str, authentication_results: &[String]) -> Option<
     (auth.result == AuthResult::Pass && aligned).then_some(address)
 }
 
-/// A Gmail search for the mail from or to any of the addresses. Each address passed [`mail_address`].
+/// A search for the mail from or to any of the addresses. Each address passed [`mail_address`].
 pub fn mail_query(addresses: &[String]) -> String {
     addresses.iter().map(|a| format!("from:{a} OR to:{a}")).collect::<Vec<_>>().join(" OR ")
 }
 
-/// A Gmail search for the text as one phrase: its own quotes go, so an operator in it stays text.
+/// A search for the text as one phrase: its own quotes go, so an operator in it stays text.
 pub fn phrase_query(text: &str) -> String {
     format!("\"{}\"", text.replace('"', ""))
 }

@@ -80,7 +80,7 @@ export function DisclosureEntry({ disclosure }: { disclosure: Disclosure }) {
       <span className="text-ink">
         Sent to {disclosure.connector} · {disclosure.tool}
         {/* A button act in the Mail tab has no Session (ADR 0066); a Sync's send has none either, from a task Extension. */}
-        {disclosure.sessionId === undefined && disclosure.connector === "gmail" && (disclosure.tool === LABEL_TOOL ? " · Mail inbox run" : " · Mail tab")}
+        {disclosure.sessionId === undefined && (disclosure.connector === "gmail" || disclosure.connector.startsWith("mail-")) && (disclosure.tool === LABEL_TOOL ? " · Mail inbox run" : " · Mail tab")}
       </span>{" "}
       · <span className="tabular-nums">{formatClock(disclosure.disclosedAt)}</span> · {DISCLOSED_LABEL[disclosure.choice]}
       {plan && (

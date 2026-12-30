@@ -111,6 +111,11 @@ impl ConnectorProcess {
         }
     }
 
+    #[cfg(test)]
+    pub(super) async fn runs(&self) -> bool {
+        self.running.lock().await.is_some()
+    }
+
     /// Stops the process.
     pub async fn stop(&self) {
         if let Some(mut current) = self.running.lock().await.take() {

@@ -342,6 +342,23 @@ describe("httpTransport", () => {
     expect(fetchMock.mock.calls[5]![0]).toBe("/mail/drafts?after=25");
   });
 
+  it("reads the mail accounts, and names the account of a list, whose refused search says why", async () => {
+    const work = { id: "mail-work", name: "work", address: "me@example.org", labels: false, archive: false, spam: false };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify([work]), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "mail-search-refused", description: "Only the inbox." }), { status: 400 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(await httpTransport().listMailAccounts()).toEqual([work]);
+    expect(fetchMock.mock.calls[0]![0]).toBe("/mail/accounts");
+    await expect(httpTransport().listMail("from:x", undefined, "mail-work")).rejects.toMatchObject({
+      code: "mail-search-refused",
+      message: "Only the inbox.",
+    });
+    expect(fetchMock.mock.calls[1]![0]).toBe("/mail?q=from%3Ax&account=mail-work");
+  });
+
   it("archives and moves a mail back with POST /mail/{id}/archive and /unarchive, sends the choice, and rejects a Problem", async () => {
     const outcome = { status: "APPROVAL_NEEDED", connector: "gmail", tool: "archive_message", arguments: '{"message_id":"m1"}', offered: ["ONCE", "DENY"], alwaysWithheld: "UNCHECKED" };
     const fetchMock = vi

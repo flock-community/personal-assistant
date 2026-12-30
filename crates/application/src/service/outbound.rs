@@ -6,13 +6,14 @@ use pa_domain::connector::{
     ToolCall, ToolExchange, ToolKind, wrap_connector_content,
 };
 use pa_domain::egress::BlockedCall;
+use pa_domain::mail::{GMAIL, is_mail_account};
 use pa_domain::model::{ApprovalId, DisclosureId, MessageId, SessionId};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::port::outbound::{
     Acted, AddedConnectors, ApprovalStore, BlockedCallLog, CONNECTOR_REFUSED, Clock, Connector,
-    DisclosureStore, NoAddedConnectors, StoreError,
+    DisclosureStore, MAIL_SIGN_IN_REFUSED, NoAddedConnectors, StoreError,
 };
 
 pub const MAY_HAVE_BEEN_MADE: &str = "The call may have been made; check before asking again.";
@@ -48,7 +49,8 @@ pub enum Assessment {
 
 /// The acts a button in the client may send through the port (ADR 0066), by Connector and tool, and the label a Mail
 /// Inbox Run puts on the mails it took, under the standing Approval the user gave a button (ADR 0075), Report spam and
-/// its undo (ADR 0078), and the Vault's own acts for Inform and its undo (ADR 0081), asked Once.
+/// its undo (ADR 0078), and the Vault's own acts for Inform and its undo (ADR 0081), asked Once. "gmail" stands for
+/// every mail account: ask [`lists`].
 const BUTTON_ACTS: [(&str, &str); 8] = [
     ("gmail", "archive_message"),
     ("gmail", "unarchive_message"),
@@ -61,9 +63,22 @@ const BUTTON_ACTS: [(&str, &str); 8] = [
 ];
 
 /// Tools only a button path sends, never the model: it is not offered them, and a call it makes anyway is a Blocked
-/// Call (ADR 0075, ADR 0078).
+/// Call (ADR 0075, ADR 0078). "gmail" stands for every mail account: ask [`lists`].
 const BUTTON_ONLY: [(&str, &str); 3] =
     [("gmail", "label_assistant"), ("gmail", "report_spam"), ("gmail", "unreport_spam")];
+
+/// Whether the model is kept from the tool. Of a mail account other than Gmail it gets the Lookups only: a server this
+/// program does not know is changed by the user's own button, never by the model.
+fn button_only(connector: &str, tool: &ConnectorTool) -> bool {
+    let other_mail = is_mail_account(connector) && connector != GMAIL;
+    lists(&BUTTON_ONLY, connector, &tool.name) || (other_mail && tool.kind == ToolKind::OutwardAct)
+}
+
+/// Whether a list above names the tool of this Connector. The rules of Gmail are those of every mail account.
+fn lists(rule: &[(&str, &str)], connector: &str, tool: &str) -> bool {
+    let connector = if is_mail_account(connector) { GMAIL } else { connector };
+    rule.contains(&(connector, tool))
+}
 
 /// What came of a button act.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +89,8 @@ pub enum ButtonAct {
     Failed,
     /// The Connector refused the call after its Disclosure was written. Nothing was changed.
     Refused,
+    /// The server of the mail account refused its password after the Disclosure was written. Nothing was changed.
+    SignInRefused,
     /// Not a button act, or its Connector is not on offer. Nothing was written or sent.
     NotOnOffer,
 }
@@ -122,7 +139,7 @@ pub struct OutboundPort {
 impl Offered {
     /// Whether the model is offered the tool: its Connector is usable and no button path keeps it for itself.
     fn for_model(&self) -> bool {
-        self.connector.enabled() && !BUTTON_ONLY.contains(&(self.connector.name(), self.tool.name.as_str()))
+        self.connector.enabled() && !button_only(self.connector.name(), &self.tool)
     }
 
     fn as_model_tool(&self) -> ModelTool {
@@ -308,7 +325,7 @@ impl OutboundPort {
                 && t.tool.name == tool
                 && t.tool.kind == ToolKind::OutwardAct
         });
-        let (Some(target), true) = (target, BUTTON_ACTS.contains(&(connector, tool))) else {
+        let (Some(target), true) = (target, lists(&BUTTON_ACTS, connector, tool)) else {
             return Ok(ButtonAct::NotOnOffer);
         };
         let disclosure = DisclosureId::mint();
@@ -342,6 +359,7 @@ impl OutboundPort {
                 ButtonAct::Sent
             }
             Err(e) if e.0 == CONNECTOR_REFUSED => ButtonAct::Refused,
+            Err(e) if e.0 == MAIL_SIGN_IN_REFUSED => ButtonAct::SignInRefused,
             // A refused Vault call wrote nothing: its failures are fixed texts about files on this machine.
             Err(_) if target.connector.within_custody() => ButtonAct::Refused,
             Err(e) => {
@@ -392,6 +410,7 @@ impl OutboundPort {
         }
         let target = self
             .find(&call.name)
+            .filter(|t| t.connector.enabled())
             .filter(|t| t.connector.name() == pending.connector && t.tool.name == pending.tool);
         let choice = pending.choice.filter(|c| *c != ApprovalChoice::Deny);
         let refusal = if target.is_none() || choice.is_none() {
@@ -553,7 +572,8 @@ fn write_sorted(value: &Value) -> String {
 /// What a Connector result shows the model and the Session. The unsubscribe link of a mail is for the Mail Inbox Run
 /// Report only (ADR 0082): it is a stranger's text, and a chat lookup leaves it out.
 fn for_the_model(connector: &str, tool: &str, content: &str) -> String {
-    if (connector, tool) == ("gmail", "get_message")
+    if is_mail_account(connector)
+        && tool == "get_message"
         && let Ok(Value::Object(mut mail)) = serde_json::from_str(content)
     {
         let Some(link) = mail.remove("unsubscribe_link") else { return content.to_string() };
@@ -569,13 +589,14 @@ fn for_the_model(connector: &str, tool: &str, content: &str) -> String {
     content.to_string()
 }
 
-/// The mails a Gmail read returned, for the client to link under the reply: every hit of a search, or the mail read.
-/// Nothing for another tool, another Connector, or content that is not the JSON the Gmail Connector writes.
+/// The mails a read of a mail account returned, for the client to link under the reply: every hit of a search, or the
+/// mail read. Nothing for another tool, another Connector, or content that is not the JSON such a Connector writes.
 fn mail_links(connector: &str, tool: &str, content: &str) -> Vec<Link> {
     let Ok(content) = serde_json::from_str::<Value>(content) else { return Vec::new() };
-    let mails = match (connector, tool) {
-        ("gmail", "search_messages") => content.as_array().cloned().unwrap_or_default(),
-        ("gmail", "get_message") => vec![content],
+    let mails = match tool {
+        _ if !is_mail_account(connector) => Vec::new(),
+        "search_messages" => content.as_array().cloned().unwrap_or_default(),
+        "get_message" => vec![content],
         _ => Vec::new(),
     };
     let text = |mail: &Value, key: &str| mail.get(key).and_then(Value::as_str).map(str::to_string);
@@ -623,6 +644,17 @@ mod tests {
                        {"id":"m2","from":"b@x","subject":"","date":"d","snippet":"s"}]"#;
 
         assert_eq!(mail_links("gmail", "search_messages", hits), [mail("m1", "Invoice"), mail("m2", "")]);
+    }
+
+    #[test]
+    fn a_mail_of_another_account_is_linked_and_loses_its_unsubscribe_link_as_one_of_gmail() {
+        let hits = r#"[{"id":"mail-work_1-a","subject":"Invoice"}]"#;
+        let read = r#"{"id":"mail-work_1-a","unsubscribe_link":"https://x","subject":"Invoice"}"#;
+
+        assert_eq!(mail_links("mail-work", "search_messages", hits), [mail("mail-work_1-a", "Invoice")]);
+        assert_eq!(mail_links("mail-work", "get_message", read), [mail("mail-work_1-a", "Invoice")]);
+        assert_eq!(mail_links("mailer", "get_message", read), []);
+        assert!(!for_the_model("mail-work", "get_message", read).contains("unsubscribe"));
     }
 
     #[test]

@@ -1873,6 +1873,55 @@ async fn the_mail_routes_say_when_gmail_is_off_and_otherwise_list_labels_search_
 }
 
 #[tokio::test]
+async fn the_mail_accounts_are_listed_and_a_list_reads_the_account_it_names() {
+    let (status, none) = api().call("GET", "/mail/accounts", None).await;
+    assert_eq!((status, none), (200, json!([])));
+
+    let tools = vec![pa_domain::connector::ConnectorTool {
+        name: "search_messages".into(),
+        description: String::new(),
+        parameters_schema: "{}".into(),
+        kind: pa_domain::connector::ToolKind::Lookup,
+        choices: Vec::new(),
+        editable: false,
+    }];
+    let work = pa_application::testing::StubConnector::with_tools("mail-work", tools);
+    let on = api_on(Fakes::new().with_gmail().with_connector(work));
+    let work = on.fakes.connectors[0].clone();
+    let (_, accounts) = on.call("GET", "/mail/accounts", None).await;
+    assert_eq!(accounts[0]["id"], "gmail");
+    assert_eq!(
+        accounts[1],
+        json!({ "id": "mail-work", "name": "work", "labels": false, "archive": false, "spam": false })
+    );
+
+    *work.result.lock().unwrap() = Some(r#"{"messages":[{"id":"mail-work_1-a"}]}"#.into());
+    let (status, list) = on.call("GET", "/mail?account=mail-work", None).await;
+    assert_eq!((status, &list["configured"]), (200, &json!(true)));
+    assert_eq!(list["messages"][0]["id"], "mail-work_1-a");
+    *work.result.lock().unwrap() = Some(r#"{"id":"mail-work_1-a","body":"Hi"}"#.into());
+    let (_, mail) = on.call("GET", "/mail/mail-work_1-a", None).await;
+    assert_eq!((&mail["account"], &mail["body"]), (&json!("mail-work"), &json!("Hi")));
+    assert_eq!(on.call("GET", "/mail/m1", None).await.1["account"], "gmail");
+
+    for refusal in pa_application::port::outbound::MAIL_SEARCH_REFUSALS {
+        *work.error.lock().unwrap() = Some(refusal.into());
+        let (status, refused) = on.call("GET", "/mail?q=x&account=mail-work", None).await;
+        assert_eq!((status, &refused["code"]), (400, &json!("mail-search-refused")));
+        assert_eq!(refused["description"], refusal);
+    }
+    let refusal = pa_application::port::outbound::MAIL_SIGN_IN_REFUSED;
+    *work.error.lock().unwrap() = Some(refusal.into());
+    let (status, refused) = on.call("GET", "/mail?account=mail-work", None).await;
+    assert_eq!((status, &refused["code"]), (424, &json!("mail-sign-in-refused")));
+    assert_eq!(refused["description"], refusal);
+    for uri in ["/mail?account=mail-home", "/mail/mail-home_1-a"] {
+        let (status, unknown) = on.call("GET", uri, None).await;
+        assert_eq!((status, &unknown["code"]), (424, &json!("mail-unavailable")), "{uri}");
+    }
+}
+
+#[tokio::test]
 async fn the_related_pages_of_a_mail_name_its_sender_and_answer_each_failure_with_its_problem() {
     let (status, problem) = api().call("GET", "/mail/m1/related-pages", None).await;
     assert_eq!((status, problem["code"].as_str()), (404, Some("mail-not-found")));

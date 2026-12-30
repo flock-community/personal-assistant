@@ -14,7 +14,8 @@ use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
 use pa_adapters::outbound::ableton::{AbletonConnector, AbletonLive};
 use pa_adapters::outbound::calendar::{self as ics, GuardedGet, IcsExtension};
 use pa_adapters::outbound::connector::{
-    ConnectorProcess, GmailConnector, GmailCredentials, GmailSignIn, WebSearchConnector,
+    ConnectorProcess, GmailConnector, GmailCredentials, GmailSignIn, MAIL_ACCOUNTS, MailAccounts,
+    WebSearchConnector,
 };
 use pa_adapters::outbound::demo::{self, Demo};
 use pa_adapters::outbound::documents::DocumentText;
@@ -28,11 +29,11 @@ use pa_adapters::outbound::transcription::{WhisperProcess, WhisperProcessConfig,
 use pa_adapters::outbound::vault::VaultDirectory;
 use pa_application::harness::Harness;
 use pa_application::port::inbound::HarnessSettings;
-use pa_application::port::inbound::{Consolidation, Mail, Notebook};
+use pa_application::port::inbound::{Consolidation, Notebook};
 use pa_application::port::outbound::{
-    BlockedCallLog, CalendarExtension, Connector, ConnectorSignIn, ExtensionStorage, ModelDownloads,
-    NoModelDownloads, NoSpeechServer, NoTranscriber, NotebookFolder, RegisteredCalendarExtension,
-    SpeechServer, SystemClock, Transcriber,
+    BlockedCallLog, CalendarExtension, Connector, ConnectorSignIn, ExtensionStorage, MailAccountSetup,
+    ModelDownloads, NoModelDownloads, NoSpeechServer, NoTranscriber, NotebookFolder,
+    RegisteredCalendarExtension, SpeechServer, SystemClock, Transcriber,
 };
 use pa_application::port::outbound::{ExtensionStore, HarnessStore};
 use pa_application::service::{CalendarSync, HarnessStart, Ports, Services, StoredCalendars};
@@ -138,9 +139,17 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         gmail = Some(running);
     }
     let program = config.connectors.gmail.program();
+    let program = program.canonicalize().unwrap_or(program).to_string_lossy().to_string();
+    let mail_accounts = (!config.demo.enabled).then(|| {
+        let storage = ExtensionStorage::new(Arc::new(store.clone()), MAIL_ACCOUNTS);
+        let test_server = environment.var("MAIL_IMAP_URL");
+        let store = Arc::new(store.clone());
+        Arc::new(MailAccounts::start(program.clone(), test_server, storage, store.clone(), store))
+    });
+    connectors.extend(mail_accounts.iter().flat_map(|accounts| accounts.connectors()));
     let gmail_sign_in = (!config.demo.enabled).then(|| {
         Arc::new(GmailSignIn::new(
-            program.canonicalize().unwrap_or(program).to_string_lossy().to_string(),
+            program,
             config.gmail_sign_in_environment(environment),
             gmail_storage.clone(),
             gmail,
@@ -228,8 +237,16 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     let services = Arc::new(Services::with_harness(ports, start, Arc::new(EstimatedTokenCounter))?);
     services.harness.on_thinking_changed(Arc::new(move |on| model.set_thinking(on)));
     let trusted = TrustedOrigins::new(&config.server.trusted_origins)?;
-    let features =
-        Arc::new(features::registry(config, &services, gmail_sign_in, mcp_servers, live, extension_storage));
+    let mail_accounts = mail_accounts.map(|accounts| accounts as Arc<dyn MailAccountSetup>);
+    let features = Arc::new(features::registry(
+        config,
+        &services,
+        gmail_sign_in,
+        mail_accounts,
+        mcp_servers,
+        live,
+        extension_storage,
+    ));
     let addresses = Arc::new(calendars::IcsAddresses::new(ics_storage, calendar_sync.clone()));
     let builder = trusted
         .guard(Router::builder())
@@ -312,9 +329,7 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
         tracing::info!(embedded, "start-up work done");
     });
     watch_memory(services_for_watch);
-    if services_for_mail.mail.configured() {
-        watch_mail(services_for_mail);
-    }
+    watch_mail(services_for_mail);
     watch_rounds(services_for_rounds);
     watch_sync(services_for_sync);
     watch_transcription(services_for_transcription);
@@ -326,7 +341,8 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
 const MEMORY_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The mail-assist task (ADR 0038): the sweeper and the prefetch, each when due. The first wake is one interval after
-/// the start, so it does not compete with the start-up work. The interval is read again on each round.
+/// the start, so it does not compete with the start-up work. The interval is read again on each round. Each does nothing
+/// without a mail account, so accounts that are switched on later need no restart.
 fn watch_mail(services: Arc<Services>) {
     tokio::spawn(async move {
         loop {

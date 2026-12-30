@@ -348,7 +348,7 @@ export interface RelationLink {
 
 /**
  * A person in the user's life (ADR 0033). `facts` counts the Facts about them that are not links. `addresses` are the
- * mail addresses the user gave them (ADR 0072); `mailQuery` is the Gmail search for their mail, absent without Gmail
+ * mail addresses the user gave them (ADR 0072); `mailQuery` is the search for their mail, absent without a mail account
  * or without an address.
  */
 export interface RelationSummary {
@@ -362,7 +362,7 @@ export interface RelationSummary {
 
 export type NotebookPageKind = "about" | "thread" | "lexicon" | "relation";
 
-/** One page of the Notebook view (ADR 0072). `mailQuery` is the Gmail search for a Thread page, absent without Gmail. */
+/** One page of the Notebook view (ADR 0072). `mailQuery` is the mail search for a Thread page, absent without a mail account. */
 export interface NotebookPage {
   title: string;
   /** A Thread and a Relation can share a title. */
@@ -523,6 +523,20 @@ export interface CalendarListing {
   events?: CalendarEvent[];
 }
 
+/**
+ * A mail account the Mail tab can show: Gmail, or one at another mail server. `id` is what a list and a mail name it by.
+ * `labels`, `archive` and `spam` say what it can do besides listing and reading.
+ */
+export interface MailAccount {
+  id: string;
+  /** "Gmail", or the short name the user gave the account. */
+  name: string;
+  address?: string;
+  labels: boolean;
+  archive: boolean;
+  spam: boolean;
+}
+
 /** A Gmail label (ADR 0034); `kind` is "system" or "user". */
 export interface MailLabel {
   id: string;
@@ -539,7 +553,7 @@ export interface MailSummary {
   snippet: string;
 }
 
-/** `configured` is false when the Gmail Connector is off; the lists are then empty. */
+/** `configured` is false when Gmail is asked for and its Connector is off; the lists are then empty. */
 export interface MailListing {
   configured: boolean;
   messages: MailSummary[];
@@ -556,6 +570,8 @@ export interface MailLabelListing {
 
 export interface MailMessage {
   id: string;
+  /** The id of the mail account the mail is in. */
+  account: string;
   from: string;
   to: string;
   subject: string;
@@ -1135,8 +1151,14 @@ export interface Transport {
   /** Rejects with "invalid-fields" for a blank name or an address that is not https. */
   addIcsCalendar(name: string, address: string): Promise<IcsCalendar>;
   removeIcsCalendar(id: string): Promise<void>;
-  /** The Mail tab (ADR 0034): the user's mailbox, read for the user. Empty `query` lists the inbox. */
-  listMail(query: string, after?: string): Promise<MailListing>;
+  /** The mail accounts, Gmail first. */
+  listMailAccounts(): Promise<MailAccount[]>;
+  /**
+   * The Mail tab (ADR 0034): the user's mailbox, read for the user. Empty `query` lists the inbox. No `account` reads
+   * Gmail. Rejects with "mail-search-refused" when the account does not take the search, and with "mail-sign-in-refused"
+   * when its server no longer takes the password; both messages are for the user.
+   */
+  listMail(query: string, after?: string, account?: string): Promise<MailListing>;
   /** The mails with a saved draft, newest draft first, each with the draft as its snippet (ADR 0038). */
   listMailDrafts(after?: string): Promise<MailListing>;
   listMailLabels(): Promise<MailLabelListing>;

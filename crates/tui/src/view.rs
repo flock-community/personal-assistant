@@ -555,6 +555,7 @@ mod tests {
         app.mail.as_mut().unwrap().waiting = true;
         app.handle(Event::MailRead(Ok(MailMessage {
             id: "m1".into(),
+            account: "gmail".into(),
             from: "Anna <anna@example.com>".into(),
             to: "me@example.com".into(),
             subject: "Viewing on Thursday".into(),

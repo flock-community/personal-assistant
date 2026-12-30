@@ -355,11 +355,18 @@ pub struct FeatureView {
 }
 
 /// One value the user saves: `value` for every kind but a multi-choice, which sends `values`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct FieldInput {
     pub key: String,
     pub value: Option<String>,
     pub values: Option<Vec<String>>,
+}
+
+// A derived Debug would print a password.
+impl std::fmt::Debug for FieldInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FieldInput").field("key", &self.key).finish_non_exhaustive()
+    }
 }
 
 /// What the user must decide before a save can go on, such as what happens to the tasks of a project no longer kept.

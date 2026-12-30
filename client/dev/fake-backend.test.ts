@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { answerCalendars, createCalendarData } from "./fake-calendars";
-import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, mailDrafts, mailAct, runMailInbox, informMailRunRow, undoInformMailRunRow, vaultNotes, proposeMailAct, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, mailDrafts, mailAct, runMailInbox, informMailRunRow, undoInformMailRunRow, workMailList, vaultNotes, proposeMailAct, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -374,6 +374,19 @@ describe("mail", () => {
     const last = mailList("many", "175");
     expect([last.messages[24]!.id, last.next, last.capped]).toEqual(["big-200", undefined, true]);
   });
+  it("has a second account only when asked, which lists its inbox in pages, is searched, and refuses a term it does not take", () => {
+    const store = createStore();
+    const first = workMailList("in:inbox");
+    const id = "mail-work_1-fake";
+
+    expect(first.body).toMatchObject({ messages: expect.arrayContaining([expect.objectContaining({ id })]), next: "25" });
+    expect(workMailList("in:inbox", "25").body).toMatchObject({ next: undefined });
+    expect(workMailList("planning").body).toMatchObject({ messages: [{ id }], next: undefined });
+    expect(workMailList("in:sent").body).toMatchObject({ messages: [] });
+    expect(workMailList("has:attachment")).toMatchObject({ status: 400, body: { code: "mail-search-refused" } });
+    expect(mailMessage(id, store)).toBeUndefined();
+    expect(mailMessage(id, { ...store, secondMailAccount: true })?.account).toBe("mail-work");
+  });
   it("reads one mail and nothing for an unknown id", () => {
     expect(mailMessage("m2")?.subject).toBe("Your appointment for a new passport");
     expect(mailMessage("m2")).not.toHaveProperty("labels");
@@ -505,6 +518,8 @@ describe("mail", () => {
     expect(listSessions(store)).toEqual([]);
     expect(removeSessionMail(store, sessionId).body).toMatchObject({ mail: { mailId: undefined } });
     expect(discussMail(store, "nope").status).toBe(404);
+    const atWork = discussMail({ ...store, secondMailAccount: true }, "mail-work_1-fake");
+    expect(atWork.status === 200 && atWork.body.messages[0]).toMatchObject({ text: expect.stringContaining("your mail account work") });
     expect(removeSessionMail(store, openSession(store, false).sessionId).status).toBe(404);
   });
 });
