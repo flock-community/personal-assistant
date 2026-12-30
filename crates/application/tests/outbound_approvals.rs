@@ -1322,6 +1322,8 @@ async fn a_tool_only_a_button_sends_is_kept_from_the_model_for_every_mail_accoun
     let tools = || {
         vec![
             tool("search_messages", ToolKind::Lookup),
+            tool("archive_message", ToolKind::OutwardAct),
+            tool("unarchive_message", ToolKind::OutwardAct),
             tool("report_spam", ToolKind::OutwardAct),
             tool("unreport_spam", ToolKind::OutwardAct),
             tool("label_assistant", ToolKind::OutwardAct),
@@ -1330,8 +1332,9 @@ async fn a_tool_only_a_button_sends_is_kept_from_the_model_for_every_mail_accoun
     let fakes = Fakes::new();
     let work = Arc::new(StubConnector::with_tools("mail-x", tools()));
     let other = Arc::new(StubConnector::with_tools("mailer", tools()));
+    let gmail = Arc::new(StubConnector::with_tools("gmail", tools()));
     let connectors: Vec<Arc<dyn pa_application::port::outbound::Connector>> =
-        vec![work.clone(), other.clone()];
+        vec![work.clone(), other.clone(), gmail];
     let port = OutboundPort::new(
         &connectors,
         fakes.store.clone(),
@@ -1343,7 +1346,9 @@ async fn a_tool_only_a_button_sends_is_kept_from_the_model_for_every_mail_accoun
 
     let names: Vec<String> = port.tools().into_iter().map(|t| t.name).collect();
     let of_work: Vec<&String> = names.iter().filter(|name| name.starts_with("mail-x_")).collect();
-    assert_eq!(of_work, ["mail-x_search_messages"]);
+    assert_eq!(of_work, ["mail-x_search_messages"], "an account other than Gmail is only read for the model");
+    let of_gmail: Vec<&String> = names.iter().filter(|name| name.starts_with("gmail_")).collect();
+    assert_eq!(of_gmail, ["gmail_search_messages", "gmail_archive_message", "gmail_unarchive_message"]);
     let session = SessionId::mint();
     let turn = TurnInProgress {
         session_id: &session,
@@ -1353,9 +1358,13 @@ async fn a_tool_only_a_button_sends_is_kept_from_the_model_for_every_mail_accoun
         context_tainted: false,
     };
     let arguments = r#"{"message_id":"mail-x_1-a"}"#;
-    let call = ToolCall { id: "c1".into(), name: "mail-x_report_spam".into(), arguments: arguments.into() };
-    assert_eq!(port.assess(&turn, &call).unwrap(), Assessment::Refused);
-    assert_eq!(fakes.store.blocked_calls()[0].target, "mail-x_report_spam");
+    for name in ["mail-x_report_spam", "mail-x_archive_message"] {
+        let call = ToolCall { id: "c1".into(), name: name.into(), arguments: arguments.into() };
+        assert_eq!(port.assess(&turn, &call).unwrap(), Assessment::Refused);
+    }
+    let blocked: Vec<String> = fakes.store.blocked_calls().into_iter().map(|call| call.target).collect();
+    assert_eq!(blocked.len(), 2);
+    assert!(blocked.contains(&"mail-x_archive_message".to_string()), "{blocked:?}");
     assert!(work.calls().is_empty());
 
     for (connector, sent) in [("mail-x", ButtonAct::Sent), ("mailer", ButtonAct::NotOnOffer)] {

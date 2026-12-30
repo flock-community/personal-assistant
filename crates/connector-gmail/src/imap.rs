@@ -144,7 +144,7 @@ impl Session {
         if answer.refused.is_some() { Err(Failure::Unusable) } else { Ok(answer.lines) }
     }
 
-    async fn list(&mut self) -> Result<(), Failure> {
+    pub(crate) async fn list(&mut self) -> Result<(), Failure> {
         let lines = self.run(Command::List).await?;
         self.folders = lines
             .iter()

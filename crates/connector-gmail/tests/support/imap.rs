@@ -33,6 +33,8 @@ pub struct Mail {
 pub struct State {
     /// Not Gmail: no X-GM extensions, and folders with these marks and names.
     pub plain: Option<Vec<(&'static str, String)>>,
+    /// A plain server that cannot move a mail.
+    pub no_move: bool,
     pub login: String,
     /// What a refused login is answered with.
     pub refusal: String,
@@ -128,6 +130,7 @@ impl FakeImap {
             login: LOGIN.into(),
             refusal: "[AUTHENTICATIONFAILED] Invalid credentials (Failure)".into(),
             plain,
+            no_move: false,
             mails,
             user_labels: vec!["Paid".into(), "Tom &- Co/Caf&AOk-".into(), "\\Trash".into()],
             refuse: None,
@@ -159,7 +162,7 @@ impl FakeImap {
 
     /// The commands that can change something.
     pub fn writes(&self) -> Vec<String> {
-        let reads = ["NOOP", "LIST", "EXAMINE", "SELECT", "UID SEARCH", "UID FETCH"];
+        let reads = ["NOOP", "CAPABILITY", "LIST", "EXAMINE", "SELECT", "UID SEARCH", "UID FETCH"];
         let state = self.state();
         state.commands.iter().filter(|c| !reads.iter().any(|read| c.starts_with(read))).cloned().collect()
     }
@@ -168,6 +171,7 @@ impl FakeImap {
 async fn serve(stream: TcpStream, state: Arc<Mutex<State>>) -> Option<()> {
     let mut stream = BufReader::new(stream);
     let mut open = String::new();
+    let mut writable = false;
     let mut logged_in = false;
     stream.write_all(b"* OK Gimap ready\r\n").await.ok()?;
     loop {
@@ -204,7 +208,7 @@ async fn serve(stream: TcpStream, state: Arc<Mutex<State>>) -> Option<()> {
                     state.refuse = None;
                     "TAG NO [CANNOT] refused\r\n".into()
                 } else if state.plain.is_some() {
-                    answer_plain(&state, &mut open, &command)
+                    answer_plain(&mut state, &mut open, &mut writable, &command)
                 } else {
                     answer(&mut state, &mut open, &command)
                 }
@@ -313,27 +317,46 @@ fn day(date: &str) -> (u32, usize, u32) {
 }
 
 /// The commands a server with nothing but RFC 3501 and folder marks knows, as far as this Connector reads.
-fn answer_plain(state: &State, open: &mut String, command: &str) -> String {
-    let folders = state.plain.as_ref().unwrap();
+fn answer_plain(state: &mut State, open: &mut String, writable: &mut bool, command: &str) -> String {
+    let folders = state.plain.clone().unwrap();
     let words: Vec<&str> = command.split(' ').collect();
+    let known = |name: &str| -> Option<&'static str> {
+        let own = std::iter::once("INBOX".to_string()).chain(folders.iter().map(|(_, own)| own.clone()));
+        own.into_iter().find(|own| own == name).map(|name| &*name.leak())
+    };
     let here = || state.mails.iter().filter(|mail| mail.folder == open.as_str());
     let mut data = String::new();
     match (words[0], words.get(1).copied().unwrap_or_default()) {
         ("NOOP", _) => {}
+        // Only here: as at Dovecot, the answer to the login does not name MOVE.
+        ("CAPABILITY", _) => {
+            data = format!("* CAPABILITY IMAP4rev1 UIDPLUS{}\r\n", if state.no_move { "" } else { " MOVE" });
+        }
+        ("UID", "MOVE") => {
+            assert!(*writable, "a move from a folder that is open read-only");
+            let target = unquoted(command.splitn(4, ' ').nth(3).unwrap());
+            let Some(folder) = known(&target) else { return "TAG NO [TRYCREATE] no such folder\r\n".into() };
+            let next = state.mails.iter().map(|m| m.uid).max().unwrap() + 1;
+            let uid: u32 = words[2].parse().unwrap();
+            let mail = state.mails.iter_mut().find(|m| m.folder == open.as_str() && m.uid == uid).unwrap();
+            (mail.folder, mail.uid) = (folder, next);
+            data = "* OK [COPYUID 1 1 1] moved\r\n* 1 EXPUNGE\r\n".into();
+        }
         ("LIST", _) => {
             data.push_str(
                 "* LIST (\\HasNoChildren) \".\" INBOX\r\n* LIST (\\Noselect \\Trash) \".\" \"Weg\"\r\n",
             );
-            for (mark, name) in folders {
+            for (mark, name) in &folders {
                 data.push_str(&format!("* LIST (\\HasNoChildren {mark}) \".\" \"{name}\"\r\n"));
             }
         }
-        ("EXAMINE", _) => {
+        ("EXAMINE" | "SELECT", _) => {
             let name = unquoted(command.split_once(' ').unwrap().1);
-            if name != "INBOX" && !folders.iter().any(|(_, folder)| *folder == name) {
+            if known(&name).is_none() {
                 return "TAG NO [NONEXISTENT] no such folder\r\n".into();
             }
             *open = name;
+            *writable = words[0] == "SELECT";
         }
         ("UID", "SEARCH") => {
             let hits = here().filter(|mail| match words[2..] {

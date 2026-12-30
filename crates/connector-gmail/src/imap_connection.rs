@@ -1,7 +1,7 @@
 //! The one connection an IMAP way opens: to `imap.gmail.com` with an app password (ADR 0089) or to the server of a mail
 //! account, over TLS with the certificate checked, or to a fake server on this machine in tests. [`Command`] is every
 //! command it can send. No command deletes, purges, stores a mail or sends one. A move goes to the folder it is given,
-//! and `imap.rs` gives only Spam and the inbox.
+//! and `imap.rs` gives only Spam and the inbox, `imap_plain.rs` only those and the archive.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -43,6 +43,8 @@ pub enum Flag {
 /// Every command the Connector can send after its login. Folder and label names are the wire names of the server.
 pub enum Command<'a> {
     Noop,
+    /// What the server can do. Many servers name `MOVE` only after the login.
+    Capability,
     List,
     Open {
         folder: &'a str,
@@ -96,6 +98,7 @@ impl Command<'_> {
         Ok((
             match self {
                 Self::Noop => "NOOP".into(),
+                Self::Capability => "CAPABILITY".into(),
                 Self::List => r#"LIST "" "*""#.into(),
                 Self::Open { folder, write: true } => format!("SELECT {}", quoted(folder)?),
                 Self::Open { folder, write: false } => format!("EXAMINE {}", quoted(folder)?),
@@ -383,13 +386,13 @@ fn announced_literal(line: &[u8]) -> Option<usize> {
     std::str::from_utf8(line[open + 1..].strip_suffix(b"}")?).ok()?.parse().ok()
 }
 
-/// The values of a FETCH, LIST or SEARCH line, without its `*`. None for every other line, which nothing reads.
+/// The values of a FETCH, LIST, SEARCH or CAPABILITY line, without its `*`. None for every other line, which nothing reads.
 fn data(line: Line) -> Result<Option<Vec<Value>>, Failure> {
     let Some(Piece::Plain(first)) = line.first() else { return Ok(None) };
     let start = String::from_utf8_lossy(&first[..first.len().min(40)]).to_string();
     let mut words = start.split(' ').skip(1);
     let (first, second) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
-    if first != "LIST" && first != "SEARCH" && second != "FETCH" {
+    if !["LIST", "SEARCH", "CAPABILITY"].contains(&first) && second != "FETCH" {
         return Ok(None);
     }
     let mut open: Vec<Vec<Value>> = vec![Vec::new()];

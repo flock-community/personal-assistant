@@ -3,7 +3,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use pa_application::port::outbound::{
-    Connector, ConnectorError, ExtensionStorage, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSED, StoreError,
+    CONNECTOR_REFUSED, Connector, ConnectorError, ExtensionStorage, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSED,
+    StoreError,
 };
 use pa_domain::connector::{ConnectorTool, ToolKind};
 use pa_domain::mail::is_mail_account;
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::ConnectorProcess;
-use super::gmail::{LOOKUP, tool};
+use super::gmail::{LOOKUP, OUTWARD_ACT, SIGN_IN_REFUSED, tool};
 
 /// Whose storage holds the mail accounts that are not Gmail.
 pub const MAIL_ACCOUNTS: &str = "mail-accounts";
@@ -44,7 +45,9 @@ pub fn save_mail_accounts(
 }
 
 /// A mail account at an IMAP server: the same program as Gmail's, in a process of its own that gets only this account
-/// (ADR 0022, ADR 0089). It searches and reads. The program starts every mail id with the name of the account.
+/// (ADR 0022, ADR 0089). It searches and reads, and moves a mail between the inbox, the archive and Spam; the model is
+/// offered the two Lookups only (`button_only` of the OutboundPort). The program starts every mail id with the name of
+/// the account.
 pub struct ImapMailConnector {
     name: String,
     address: String,
@@ -86,6 +89,15 @@ impl Connector for ImapMailConnector {
 
     fn tools(&self) -> Vec<ConnectorTool> {
         let address = &self.address;
+        let act = |name: &str, what: &str| {
+            tool(
+                name,
+                &format!("{what} Of the user's mail account {address}. Changes nothing else."),
+                r#"{"type":"object","properties":{"message_id":{"type":"string","description":"Mail id from search_messages of this account"}},"required":["message_id"]}"#,
+                ToolKind::OutwardAct,
+                &OUTWARD_ACT,
+            )
+        };
         vec![
             tool(
                 "search_messages",
@@ -105,6 +117,10 @@ impl Connector for ImapMailConnector {
                 ToolKind::Lookup,
                 &LOOKUP,
             ),
+            act("archive_message", "Move one mail from the inbox to the archive folder."),
+            act("unarchive_message", "Move one mail from the archive folder to the inbox."),
+            act("report_spam", "Move one mail to the spam folder."),
+            act("unreport_spam", "Move one mail from the spam folder to the inbox."),
         ]
     }
 
@@ -119,8 +135,28 @@ impl Connector for ImapMailConnector {
         if !result.is_error {
             return Ok(result.text);
         }
+        let reads = ["search_messages", "get_message"].contains(&tool);
+        if !reads && refused(&result.text) {
+            return Err(ConnectorError(CONNECTOR_REFUSED.into()));
+        }
         // The program's own two sentences; any other text could hold what the server said.
         let known = [MAIL_SEARCH_REFUSED, MAIL_NOT_FOUND].into_iter().find(|text| *text == result.text);
         Err(ConnectorError(known.unwrap_or("The Connector reported an error").into()))
     }
+}
+
+/// The program's error texts for an act that changed nothing. Every other text, including one this list does not know,
+/// may follow a change. `tests/mail_imap_connector.rs` pins them.
+fn refused(text: &str) -> bool {
+    const TEXTS: [&str; 8] = [
+        MAIL_NOT_FOUND,
+        SIGN_IN_REFUSED,
+        "This mail account does not offer that",
+        "id is not a mail of this account",
+        "the mail account cannot move a mail",
+        "the mail account has no folder for that",
+        "the mail is in a folder it is not moved from",
+        "the mail is not in Spam",
+    ];
+    TEXTS.contains(&text) || (text.starts_with("Tool ") && text.ends_with(" not found"))
 }

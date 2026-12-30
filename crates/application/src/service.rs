@@ -231,7 +231,6 @@ impl Services {
             ports.mail_inbox_runs.clone(),
             mail.clone(),
             ports.clock.clone(),
-            crate::port::inbound::Mail::configured(mail.as_ref()),
         ));
         let assistant = Arc::new(AssistantService::new(
             ports.assistant_name.clone(),

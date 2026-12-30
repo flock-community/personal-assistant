@@ -1,7 +1,8 @@
-//! A mail account at any IMAP server, behind the tools `search_messages` and `get_message`. The server has none of
+//! A mail account at any IMAP server, behind the tools that search and read, archive and report spam. The server has none of
 //! Gmail's extensions, so the ids are made here: `mail-<name>_<seconds>-<hash>`, from the time the server received the
 //! mail and from headers that hold something only that server wrote. An id is found again by reading the mails of those
-//! days, so it needs no table, and it stays the same after a move or a restart. Every folder is opened read-only.
+//! days, so it needs no table, and it stays the same after a move or a restart. Reading opens a folder read-only.
+//! Writing moves one mail between the inbox, the archive and Spam. It creates no folder, and it copies or deletes no mail.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -10,17 +11,22 @@ use regex::Regex;
 use sha2::{Digest, Sha256};
 
 use crate::config::MailAccountConfig;
-use crate::gmail::{MAX_BODY_CHARS, MessageDetail, MessageSummary, SearchPage};
+use crate::gmail::{InboxChange, MAX_BODY_CHARS, MessageDetail, MessageSummary, SearchPage, SpamChange};
 use crate::imap::{Fetched, Folder, INBOX_FOLDER, ImapMailbox, Session, fetched, page_before, page_of};
-use crate::imap_connection::{Command, IDENTITY_HEADERS, seconds};
+use crate::imap_connection::{Command, IDENTITY_HEADERS, Value, seconds};
 use crate::message_text::take;
 use crate::raw_message::RawMessage;
 use crate::server::Mailbox;
 use crate::{Failure, invalid};
 
-/// The backend's adapter (`crates/adapters/src/outbound/connector/mail_imap.rs`) matches on these two texts.
+/// The backend's adapter (`crates/adapters/src/outbound/connector/mail_imap.rs`) matches on these texts. Each reason for
+/// not moving a mail is given before a command that changes something is sent.
 const SEARCH_REFUSED: &str = "This mail account can only show its inbox. Searching it is not possible yet.";
 const NOT_FOUND: &str = "That mail is not in this mail account any more.";
+const NO_FOLDER: &str = "the mail account has no folder for that";
+const NO_MOVE: &str = "the mail account cannot move a mail";
+const ELSEWHERE: &str = "the mail is in a folder it is not moved from";
+const NOT_IN_SPAM: &str = "the mail is not in Spam";
 
 const DAY: i64 = 24 * 60 * 60;
 /// How many mails one command names, so its line stays short enough for every server.
@@ -109,6 +115,35 @@ impl PlainMailbox {
             .ok_or_else(|| invalid("id is not a mail of this account"))
     }
 
+    /// Moves the mail to `to` from one of the folders of `from`; `elsewhere` is why not, for a mail in another folder. A
+    /// mail that is there already is left as it is. The folders are listed again, as the user may have made one since.
+    async fn move_to(
+        &self,
+        id: &str,
+        from: &[Place],
+        to: Place,
+        elsewhere: &'static str,
+    ) -> Result<(), Failure> {
+        let wanted = self.identity(id)?;
+        self.server
+            .with_session(async |session| {
+                session.list().await?;
+                let folder = to.folder(&session.folders).ok_or_else(|| invalid(NO_FOLDER))?;
+                if !can_move(&session.run(Command::Capability).await?) {
+                    return Err(invalid(NO_MOVE));
+                }
+                let (place, uid) = find(session, &wanted, true).await?;
+                if place == to {
+                    return Ok(());
+                }
+                if !from.contains(&place) {
+                    return Err(invalid(elsewhere));
+                }
+                session.run(Command::MoveTo { uid, folder: &folder }).await.map(drop)
+            })
+            .await
+    }
+
     /// The first mail of the thread names it: the start of References, else In-Reply-To, else the mail itself.
     fn thread_id(&self, mail: &RawMessage, id: &str) -> String {
         let first = |name| mail.raw_values(name).first().and_then(|value| message_id(value));
@@ -117,6 +152,15 @@ impl PlainMailbox {
             None => id.to_string(),
         }
     }
+}
+
+fn can_move(capabilities: &[Vec<Value>]) -> bool {
+    capabilities
+        .iter()
+        .filter(|line| line.first().and_then(Value::text) == Some("CAPABILITY"))
+        .flatten()
+        .filter_map(Value::text)
+        .any(|name| name.eq_ignore_ascii_case("MOVE"))
 }
 
 /// The first `<...>` of a header, or its first word.
@@ -151,14 +195,14 @@ fn whole(mail: &Fetched<'_>) -> Option<RawMessage> {
     Some(RawMessage::read(mail.get("BODY[]")?.bytes()?))
 }
 
-/// Opens the folder that holds the mail and gives its UID there. Of mails that are the same in all of the identity, the
+/// Opens the folder that holds the mail, for writing when `write` is set, and gives its UID there. Of mails that are the same in all of the identity, the
 /// first one counts.
-async fn find(session: &mut Session, wanted: &Identity) -> Result<(Place, u32), Failure> {
+async fn find(session: &mut Session, wanted: &Identity, write: bool) -> Result<(Place, u32), Failure> {
     let places =
         [Place::Inbox, Place::Archive, Place::Junk, Place::Sent, Place::Drafts, Place::Bin, Place::All];
     for place in places {
         let Some(folder) = place.folder(&session.folders) else { continue };
-        session.open_folder(&folder, false).await?;
+        session.open_folder(&folder, write).await?;
         // The server takes a day in its own time zone, so the days next to it count too.
         let days = Command::ReceivedOn { from: wanted.seconds - DAY, before: wanted.seconds + 2 * DAY };
         let mut uids = session.uids(days).await?;
@@ -234,7 +278,7 @@ impl Mailbox for PlainMailbox {
         let wanted = self.identity(id)?;
         self.server
             .with_session(async |session| {
-                let (place, uid) = find(session, &wanted).await?;
+                let (place, uid) = find(session, &wanted, false).await?;
                 let lines = session.run(Command::PlainMessage(uid)).await?;
                 let mail =
                     fetched(&lines).filter(|mail| mail.uid() == Some(uid)).find_map(|mail| whole(&mail));
@@ -253,11 +297,32 @@ impl Mailbox for PlainMailbox {
                     truncated: kept.len() < body.len() || mail.misses_text(),
                     body: kept.to_string(),
                     in_inbox: place == Place::Inbox,
-                    archived: matches!(place, Place::Archive | Place::Sent | Place::All),
+                    // Move to inbox applies to it: a mail in Sent or in another folder is not moved.
+                    archived: place == Place::Archive,
                     in_spam: place == Place::Junk,
                 })
             })
             .await
+    }
+
+    async fn archive(&self, message_id: &str) -> Result<InboxChange, Failure> {
+        self.move_to(message_id, &[Place::Inbox], Place::Archive, ELSEWHERE).await?;
+        Ok(InboxChange { id: message_id.to_string(), in_inbox: false })
+    }
+
+    async fn unarchive(&self, message_id: &str) -> Result<InboxChange, Failure> {
+        self.move_to(message_id, &[Place::Archive], Place::Inbox, ELSEWHERE).await?;
+        Ok(InboxChange { id: message_id.to_string(), in_inbox: true })
+    }
+
+    async fn report_spam(&self, message_id: &str) -> Result<SpamChange, Failure> {
+        self.move_to(message_id, &[Place::Inbox, Place::Archive], Place::Junk, ELSEWHERE).await?;
+        Ok(SpamChange { id: message_id.to_string(), in_spam: true })
+    }
+
+    async fn unreport_spam(&self, message_id: &str) -> Result<SpamChange, Failure> {
+        self.move_to(message_id, &[Place::Junk], Place::Inbox, NOT_IN_SPAM).await?;
+        Ok(SpamChange { id: message_id.to_string(), in_spam: false })
     }
 }
 

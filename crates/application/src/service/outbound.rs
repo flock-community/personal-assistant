@@ -64,6 +64,13 @@ const BUTTON_ACTS: [(&str, &str); 8] = [
 const BUTTON_ONLY: [(&str, &str); 3] =
     [("gmail", "label_assistant"), ("gmail", "report_spam"), ("gmail", "unreport_spam")];
 
+/// Whether the model is kept from the tool. Of a mail account other than Gmail it gets the Lookups only: a server this
+/// program does not know is changed by the user's own button, never by the model.
+fn button_only(connector: &str, tool: &ConnectorTool) -> bool {
+    let other_mail = is_mail_account(connector) && connector != GMAIL;
+    lists(&BUTTON_ONLY, connector, &tool.name) || (other_mail && tool.kind == ToolKind::OutwardAct)
+}
+
 /// Whether a list above names the tool of this Connector. The rules of Gmail are those of every mail account.
 fn lists(rule: &[(&str, &str)], connector: &str, tool: &str) -> bool {
     let connector = if is_mail_account(connector) { GMAIL } else { connector };
@@ -115,7 +122,7 @@ pub struct OutboundPort {
 impl Offered {
     /// Whether the model is offered the tool: its Connector is usable and no button path keeps it for itself.
     fn for_model(&self) -> bool {
-        self.connector.enabled() && !lists(&BUTTON_ONLY, self.connector.name(), &self.tool.name)
+        self.connector.enabled() && !button_only(self.connector.name(), &self.tool)
     }
 }
 

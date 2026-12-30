@@ -1,5 +1,5 @@
 //! A mail account at any IMAP server: the Connector binary over MCP against a fake server without Gmail's extensions.
-//! It lists the inbox and reads a mail, and it changes nothing.
+//! It lists the inbox, reads a mail and moves one between the inbox, the archive and Spam.
 
 mod support;
 
@@ -139,7 +139,7 @@ async fn an_empty_inbox_is_an_empty_list_and_a_mail_that_is_gone_is_told_apart_f
 }
 
 #[tokio::test]
-async fn any_other_search_and_every_change_is_refused_and_sends_nothing() {
+async fn any_other_search_and_every_change_of_labels_is_refused_and_sends_nothing() {
     let (imap, mut connector) = started().await;
     let id = inbox(&mut connector).await[0]["id"].clone();
     let before = imap.state().commands.len();
@@ -152,15 +152,7 @@ async fn any_other_search_and_every_change_is_refused_and_sends_nothing() {
             "This mail account can only show its inbox. Searching it is not possible yet."
         );
     }
-    for tool in [
-        "list_labels",
-        "modify_labels",
-        "label_assistant",
-        "archive_message",
-        "unarchive_message",
-        "report_spam",
-        "unreport_spam",
-    ] {
+    for tool in ["list_labels", "modify_labels", "label_assistant"] {
         let refused = connector.call(tool, json!({ "message_id": id })).await;
         assert_eq!(
             (refused.is_error, refused.text.as_str()),
@@ -183,5 +175,116 @@ async fn a_mail_is_found_in_a_folder_called_archive_that_has_no_mark() {
     let mut connector = ConnectorProcess::start_mail_account(&imap).await;
     let mail = connector.call("get_message", json!({ "id": id })).await.json();
     assert_eq!((&mail["subject"], &mail["archived"]), (&json!("second"), &json!(true)));
+    connector.close().await;
+}
+
+/// Where the mail is, by what the Connector says and by the folder at the server.
+async fn place(imap: &FakeImap, connector: &mut ConnectorProcess, id: &Value) -> (String, [bool; 3]) {
+    let mail = connector.call("get_message", json!({ "id": id })).await.json();
+    let subject = format!("Subject: {}\r\n", mail["subject"].as_str().unwrap());
+    let folder = imap.state().mails.iter().find(|m| m.raw.contains(&subject)).unwrap().folder.to_string();
+    (folder, ["in_inbox", "archived", "in_spam"].map(|flag| mail[flag].as_bool().unwrap()))
+}
+
+/// `test.archive-roundtrip`: each act moves the one mail, and the id of before the move still finds it.
+#[tokio::test]
+async fn a_mail_is_archived_and_reported_as_spam_and_each_is_undone_by_the_same_id() {
+    let (imap, mut connector) = started().await;
+    let id = inbox(&mut connector).await[1]["id"].clone();
+    let (inbox, archive, junk) = ([true, false, false], [false, true, false], [false, false, true]);
+    let steps = [
+        ("archive_message", "Archief", archive, json!({ "id": id, "in_inbox": false })),
+        ("unarchive_message", "INBOX", inbox, json!({ "id": id, "in_inbox": true })),
+        ("report_spam", "Ongewenst", junk, json!({ "id": id, "in_spam": true })),
+        ("unreport_spam", "INBOX", inbox, json!({ "id": id, "in_spam": false })),
+        ("archive_message", "Archief", archive, json!({ "id": id, "in_inbox": false })),
+        ("report_spam", "Ongewenst", junk, json!({ "id": id, "in_spam": true })),
+    ];
+    for (tool, folder, flags, answer) in steps {
+        // The second time there is nothing left to do, and nothing is sent.
+        for _ in 0..2 {
+            assert_eq!(connector.call(tool, json!({ "message_id": id })).await.json(), answer, "{tool}");
+        }
+        assert_eq!(place(&imap, &mut connector, &id).await, (folder.to_string(), flags), "{tool}");
+    }
+    let writes = imap.writes();
+    assert_eq!(writes.len(), 6, "{writes:?}");
+    assert!(writes.iter().all(|command| command.starts_with("UID MOVE ")), "{writes:?}");
+    assert_eq!(writes[0], "UID MOVE 7 \"Archief\"");
+    assert_eq!(imap.state().mails.iter().filter(|m| m.folder == "INBOX").count(), 2, "the others stay");
+    connector.close().await;
+}
+
+/// `test.no-archive-folder`: without the folder, or without MOVE, nothing that changes a mailbox is sent.
+#[tokio::test]
+async fn an_act_the_server_has_no_folder_or_no_move_for_is_refused_and_changes_nothing() {
+    let (imap, mut connector) = started().await;
+    let id = inbox(&mut connector).await[0]["id"].clone();
+    let folders = imap.state().plain.clone();
+    for (plain, no_move, why) in [
+        (Some(vec![("", "Vrienden".to_string())]), false, "the mail account has no folder for that"),
+        (folders, true, "the mail account cannot move a mail"),
+    ] {
+        {
+            let mut state = imap.state();
+            (state.plain, state.no_move) = (plain, no_move);
+        }
+        for tool in ["archive_message", "report_spam"] {
+            let refused = connector.call(tool, json!({ "message_id": id })).await;
+            assert_eq!((refused.is_error, refused.text.as_str()), (true, why), "{tool}");
+        }
+    }
+    assert!(imap.writes().is_empty());
+    assert_eq!(place(&imap, &mut connector, &id).await.0, "INBOX");
+    connector.close().await;
+}
+
+/// Only a mail in the inbox, the archive or Spam is moved.
+#[tokio::test]
+async fn a_mail_in_another_folder_is_refused_and_is_not_called_archived() {
+    let (imap, mut connector) = started().await;
+    let id = inbox(&mut connector).await[2]["id"].clone();
+    let act = |tool: &'static str| (tool, json!({ "message_id": id }));
+    for folder in ["Verzonden", "Concepten", "Prullenbak"] {
+        let marks = [("\\Drafts", "Concepten"), ("\\Trash", "Prullenbak"), ("\\Sent", "Verzonden")];
+        let marks = marks.into_iter().chain([("\\Archive", "Archief"), ("\\Junk", "Ongewenst")]);
+        imap.state().plain = Some(marks.map(|(mark, name)| (mark, name.to_string())).collect());
+        move_to(&imap, "first", folder);
+        for tool in ["archive_message", "unarchive_message", "report_spam", "unreport_spam"] {
+            let (tool, arguments) = act(tool);
+            let refused = connector.call(tool, arguments).await;
+            let why = match tool {
+                "unreport_spam" => "the mail is not in Spam",
+                _ => "the mail is in a folder it is not moved from",
+            };
+            assert_eq!((refused.is_error, refused.text.as_str()), (true, why), "{tool} {folder}");
+        }
+        assert_eq!(place(&imap, &mut connector, &id).await, (folder.into(), [false; 3]));
+    }
+    move_to(&imap, "first", "Ongewenst");
+    let (tool, arguments) = act("unarchive_message");
+    assert!(connector.call(tool, arguments).await.is_error, "Move to inbox is not Not spam");
+    move_to(&imap, "first", "Archief");
+    let (tool, arguments) = act("unreport_spam");
+    assert_eq!(connector.call(tool, arguments).await.text, "the mail is not in Spam");
+    assert!(imap.writes().is_empty());
+    connector.close().await;
+}
+
+/// The server said no to the move itself, or did not answer: the Connector does not say that nothing changed.
+#[tokio::test]
+async fn a_move_the_server_refuses_is_a_failure_and_not_a_refusal() {
+    let (imap, mut connector) = started().await;
+    let id = inbox(&mut connector).await[0]["id"].clone();
+    imap.state().refuse = Some("UID MOVE".into());
+    let failed = connector.call("archive_message", json!({ "message_id": id })).await;
+    assert!(failed.is_error && failed.text.contains("could not use"), "{}", failed.text);
+
+    let foreign = id.as_str().unwrap().replace("mail-work_", "mail-home_");
+    let refused = connector.call("archive_message", json!({ "message_id": foreign })).await;
+    assert_eq!(refused.text, "id is not a mail of this account");
+    imap.state().mails.clear();
+    let gone = connector.call("archive_message", json!({ "message_id": id })).await;
+    assert_eq!(gone.text, NOT_FOUND);
     connector.close().await;
 }

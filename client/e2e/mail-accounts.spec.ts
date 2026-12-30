@@ -23,7 +23,7 @@ test("with Gmail alone there is no switch", async ({ page }) => {
 });
 
 for (const [screen, viewport] of Object.entries({ wide: { width: 1600, height: 1000 }, phone: { width: 390, height: 844 } })) {
-  test(`the chosen account keeps its list after a mail was read, and has no labels or acts (${screen})`, async ({ page }, info) => {
+  test(`the chosen account keeps its list after a mail was read, and has no labels (${screen})`, async ({ page }, info) => {
     await page.setViewportSize(viewport);
     await page.request.post("/__dev/backend/mail-accounts", { data: "two" });
     const mail = await openMailTab(page);
@@ -42,7 +42,6 @@ for (const [screen, viewport] of Object.entries({ wide: { width: 1600, height: 1
     await list.getByRole("button", { name: /Planning for next week/ }).click();
     const message = mail.getByRole("article", { name: "Message" });
     await expect(message).toContainText("Can you send me your planning before Friday?");
-    await expect(message.getByRole("button", { name: "Archive", exact: true })).toHaveCount(0);
     if (screen === "phone") {
       await expect(accounts).toBeHidden();
       await mail.getByRole("button", { name: /^Back to/ }).click();
@@ -63,5 +62,47 @@ for (const [screen, viewport] of Object.entries({ wide: { width: 1600, height: 1
 
     await accounts.getByRole("tab", { name: "Gmail" }).click();
     await expect(list).toContainText("Your appointment for a new passport");
+  });
+}
+
+// test.walk-archive: the acts of the account "work", each with an Approval that names it.
+for (const [screen, viewport] of Object.entries({ wide: { width: 1600, height: 1000 }, phone: { width: 390, height: 844 } })) {
+  test(`a mail of the account "work" is archived and reported as spam, and each is undone (${screen})`, async ({ page }, info) => {
+    await page.setViewportSize(viewport);
+    await page.request.post("/__dev/backend/mail-accounts", { data: "two" });
+    const mail = await openMailTab(page);
+    const list = mail.getByRole("list", { name: "Messages" });
+    await mail.getByRole("tab", { name: /^work/ }).click();
+    await list.getByRole("button", { name: /Planning for next week/ }).click();
+    const message = mail.getByRole("article", { name: "Message" });
+    const approval = message.getByRole("region", { name: "Approval request" });
+    const said = (text: string) => expect(message.getByRole("status").filter({ hasText: text })).toBeVisible();
+    // On a phone the open mail hides the list.
+    const inInbox = async (count: number) => {
+      if (screen === "wide") await expect(list.getByRole("button", { name: /Planning for next week/ })).toHaveCount(count);
+    };
+
+    await message.getByRole("button", { name: "Archive", exact: true }).click();
+    await expect(approval).toContainText("Connector mail-work, tool archive_message.");
+    await page.screenshot({ path: info.outputPath("approval.png") });
+    await approval.getByRole("button", { name: "Allow once" }).click();
+    await said("Archived. The mail is in the archive folder.");
+    await inInbox(0);
+    await message.getByRole("button", { name: "Undo" }).click();
+    await approval.getByRole("button", { name: "Allow once" }).click();
+    await said("Back in the inbox.");
+    await inInbox(1);
+
+    await message.getByRole("button", { name: "Report spam" }).click();
+    await expect(approval).toContainText("Your mail server may delete mail there after a while.");
+    await expect(approval).not.toContainText("Gmail");
+    await approval.getByRole("button", { name: "Allow once" }).click();
+    await said("Moved to the spam folder.");
+    await inInbox(0);
+    await page.screenshot({ path: info.outputPath("spam.png") });
+    await message.getByRole("button", { name: "Undo" }).click();
+    await approval.getByRole("button", { name: "Allow once" }).click();
+    await said("Back in the inbox.");
+    await inInbox(1);
   });
 }
