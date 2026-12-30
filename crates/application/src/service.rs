@@ -6,9 +6,11 @@ mod background;
 mod calendar;
 mod calendar_edit;
 mod calendar_sync;
+mod calendar_tools;
 mod consolidation;
 mod erase;
 mod harness;
+mod local_writes;
 mod mail;
 mod mail_acts;
 mod mail_assist;
@@ -39,6 +41,7 @@ pub use backfill::EmbeddingBackfill;
 pub use calendar::{CalendarService, SwitchedCalendar};
 pub use calendar_edit::CalendarEditor;
 pub use calendar_sync::{CalendarSync, StoredCalendars};
+pub use calendar_tools::CalendarTools;
 pub use consolidation::ConsolidationService;
 pub use erase::EraseService;
 pub use harness::{HarnessService, HarnessStart};
@@ -205,7 +208,7 @@ impl Services {
         ));
         let memory = Arc::new(MemoryWatch::new(ports.model.clone(), ports.clock.clone()));
         let calendar_editor =
-            Arc::new(CalendarEditor::new(ports.calendars.clone(), harness.clone(), ports.clock.clone()));
+            Arc::new(CalendarEditor::new(ports.calendars.clone(), settings.clone(), ports.clock.clone()));
         // The Calendar tab says whether the address is set, also while the switch is off (ADR 0023, ADR 0069).
         let addressed_calendar = ports.calendar.clone();
         let calendar_port: Arc<dyn crate::port::outbound::Calendar> =
@@ -267,6 +270,12 @@ impl Services {
             memory.clone(),
             assistant.clone(),
             tasks.clone(),
+            Arc::new(CalendarTools::new(
+                calendar_editor.clone(),
+                ports.approvals.clone(),
+                ports.clock.clone(),
+                settings.clone(),
+            )),
             vault.clone(),
             modes.clone(),
         ));

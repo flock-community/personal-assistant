@@ -10,7 +10,7 @@ use crate::vault::text;
 pub const OPEN: &str = "<calendar>";
 pub const CLOSE: &str = "</calendar>";
 pub const MAX_EVENTS: usize = 20;
-const MAX_TITLE: usize = 120;
+pub const MAX_TITLE: usize = 120;
 const MAX_LOCATION: usize = 80;
 
 /// One event from the user's calendar. An all-day event starts at midnight in the configured zone. `end` is

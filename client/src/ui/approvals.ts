@@ -101,10 +101,13 @@ export function toolKindLabel(kind: ApprovalRequest["kind"]): string {
   return kind === "LOOKUP" ? "Lookup" : "Outward Act";
 }
 
-/** A task write asks only while the turn holds outside content, and changes nothing outside this machine (ADR 0065). */
+/** A Task or Event write asks only while the turn holds outside content, and changes nothing outside this machine (ADR 0065, ADR 0095). */
 export function toolKindExplanation({ connector, kind }: Pick<ApprovalRequest, "connector" | "kind">): string {
   if (connector === "tasks") {
     return "A change to your Tasks. The assistant read outside content in this turn, so it asks first.";
+  }
+  if (connector === "calendar") {
+    return "A change to your own calendar. The assistant read outside content in this turn, so it asks first.";
   }
   return kind === "LOOKUP"
     ? "A Lookup sends the arguments below to the Connector and reads an answer back."

@@ -560,10 +560,14 @@ type ContextSettings {
   parts: ContextPartSwitches?
 }
 
-/* enabled: the switch of the Calendar on the Features page (ADR 0069); off, nothing reads the calendar. */
+/* enabled: the switch of the Calendar on the Features page (ADR 0069); off, nothing reads the calendar.
+   createEvents, changeEvents and deleteEvents: what the assistant may do to the Events of the Local Calendars (ADR 0095). */
 type CalendarSettings {
   enabled: Boolean?,
-  days: Integer?
+  days: Integer?,
+  createEvents: Boolean?,
+  changeEvents: Boolean?,
+  deleteEvents: Boolean?
 }
 
 /* enabled: the switch of the Vault on the Features page (ADR 0069); off, no Vault is in use and the choice stays. */

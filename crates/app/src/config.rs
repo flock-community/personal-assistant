@@ -10,8 +10,8 @@ use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
 use pa_application::port::outbound::CatalogModel;
 use pa_application::settings::{
-    ApprovalSettings, AttachmentSettings, ContextParts, MailAssistSettings, MailInboxRunSettings,
-    RecallSettings, RoundSettings, Settings, check_hours,
+    ApprovalSettings, AttachmentSettings, CalendarWrites, ContextParts, MailAssistSettings,
+    MailInboxRunSettings, RecallSettings, RoundSettings, Settings, check_hours,
 };
 use pa_application::transcription::TranscriptionSettings;
 use pa_domain::context::{Budget, OnboardingLength, Place, assistant_name};
@@ -100,6 +100,10 @@ pub struct CalendarConfig {
     /// The switch of the Features page (ADR 0069): off, nothing reads the calendar.
     pub enabled: bool,
     pub days: u32,
+    /// What the assistant may do to the Events of the Local Calendars (ADR 0095).
+    pub create_events: bool,
+    pub change_events: bool,
+    pub delete_events: bool,
     #[serde(skip)]
     pub ics_url: String,
 }
@@ -150,7 +154,14 @@ impl GmailConfig {
 
 impl Default for CalendarConfig {
     fn default() -> Self {
-        Self { enabled: true, days: 7, ics_url: String::new() }
+        Self {
+            enabled: true,
+            days: 7,
+            create_events: true,
+            change_events: true,
+            delete_events: true,
+            ics_url: String::new(),
+        }
     }
 }
 
@@ -667,6 +678,11 @@ impl Config {
             },
             calendar_enabled: self.calendar.enabled,
             calendar_days: self.calendar.days,
+            calendar_writes: CalendarWrites {
+                create: self.calendar.create_events,
+                change: self.calendar.change_events,
+                delete: self.calendar.delete_events,
+            },
             mail_assist: self.mail_assist,
             mail_inbox_run: {
                 if let Err(reason) = check_hours(&self.mail_inbox_run.hours) {
@@ -784,6 +800,9 @@ impl Config {
         config.place = PlaceConfig { location: s.place.location.clone(), zone: s.place.zone.name().into() };
         config.calendar.enabled = s.calendar_enabled;
         config.calendar.days = s.calendar_days;
+        config.calendar.create_events = s.calendar_writes.create;
+        config.calendar.change_events = s.calendar_writes.change;
+        config.calendar.delete_events = s.calendar_writes.delete;
         config.vault.enabled = s.vault_enabled;
         config.mail_assist = s.mail_assist;
         config.mail_inbox_run = s.mail_inbox_run.clone();

@@ -276,7 +276,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
       threadSummaries: true,
     },
   },
-  calendar: { enabled: true, days: 7 },
+  calendar: { enabled: true, days: 7, createEvents: true, changeEvents: true, deleteEvents: true },
   vault: { enabled: true },
   mailInboxRun: { enabled: true, maxMails: 20, hours: "8", useNotes: false },
   mailAssist: {

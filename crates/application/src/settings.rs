@@ -187,6 +187,14 @@ pub struct ApprovalSettings {
     pub auto_mode: bool,
 }
 
+/// Which changes the assistant may make to the Events of the user's Local Calendars (ADR 0095).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CalendarWrites {
+    pub create: bool,
+    pub change: bool,
+    pub delete: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub budget: Budget,
@@ -198,6 +206,7 @@ pub struct Settings {
     pub calendar_enabled: bool,
     /// How many days ahead the calendar block reads (ADR 0023).
     pub calendar_days: u32,
+    pub calendar_writes: CalendarWrites,
     pub mail_assist: MailAssistSettings,
     pub mail_inbox_run: MailInboxRunSettings,
     pub rounds: RoundSettings,
@@ -240,6 +249,7 @@ impl Default for Settings {
             parts: ContextParts::ALL,
             calendar_enabled: true,
             calendar_days: 7,
+            calendar_writes: CalendarWrites { create: true, change: true, delete: true },
             mail_assist: MailAssistSettings {
                 enabled: true,
                 summary: KindLimit { cap: 500, ttl_days: 14 },
