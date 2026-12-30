@@ -24,7 +24,7 @@ use pa_domain::model::{
     Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
-use pa_domain::recall::cosine_distance;
+use pa_domain::recall::ChoicePrompt;
 use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt, ScheduledTask, TaskRun};
 use pa_domain::tasks::{
     Completion, ExtensionSettings, Fields, Link, NewTask, Notice, PendingChange, Project, RemoteProject,
@@ -250,6 +250,12 @@ fn words(text: &str) -> HashSet<String> {
         .filter(|w| w.chars().count() > 2)
         .map(str::to_lowercase)
         .collect()
+}
+
+fn cosine_distance(a: &[f32], b: &[f32]) -> f64 {
+    let dot: f64 = a.iter().zip(b).map(|(x, y)| f64::from(*x) * f64::from(*y)).sum();
+    let norm = |v: &[f32]| v.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
+    1.0 - dot / (norm(a) * norm(b))
 }
 
 fn newest_first(mut facts: Vec<Fact>) -> Vec<Fact> {
@@ -3744,6 +3750,8 @@ pub struct ScriptedModel {
     embedder: Mutex<Option<Embedder>>,
     pub contexts: Mutex<Vec<Context>>,
     pub extraction_prompts: Mutex<Vec<ExtractionPrompt>>,
+    choices: Mutex<VecDeque<String>>,
+    pub choice_prompts: Mutex<Vec<ChoicePrompt>>,
     pub summary_prompts: Mutex<Vec<ThreadSummaryPrompt>>,
     summary_time: Mutex<std::time::Duration>,
     page_hold: Mutex<Option<PageHold>>,
@@ -3879,6 +3887,12 @@ impl ScriptedModel {
 
     pub fn extraction(&self, extraction: Result<ExtractionReply, ModelError>) {
         self.extractions.lock().unwrap().push_back(extraction);
+    }
+
+    /// The next answer on which Facts the reply needs. Without one the model gives no answer, and the reply gets every
+    /// match.
+    pub fn choice(&self, answer: &str) {
+        self.choices.lock().unwrap().push_back(answer.into());
     }
 
     pub fn summary(&self, summary: Result<&str, ModelError>) {
@@ -4062,6 +4076,15 @@ impl ModelGateway for ScriptedModel {
     async fn extract(&self, prompt: &ExtractionPrompt) -> Result<ExtractionReply, ModelError> {
         self.extraction_prompts.lock().unwrap().push(prompt.clone());
         self.extractions.lock().unwrap().pop_front().unwrap_or_else(|| Ok(ExtractionReply::default()))
+    }
+
+    async fn choose_facts(&self, prompt: &ChoicePrompt) -> Result<String, ModelError> {
+        self.choice_prompts.lock().unwrap().push(prompt.clone());
+        self.choices
+            .lock()
+            .unwrap()
+            .pop_front()
+            .ok_or_else(|| ModelError::Failed("no choice scripted".into()))
     }
 
     async fn summarize(&self, prompt: &ThreadSummaryPrompt) -> Result<String, ModelError> {

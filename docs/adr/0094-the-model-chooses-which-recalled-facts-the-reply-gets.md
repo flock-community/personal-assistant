@@ -1,0 +1,53 @@
+# The model chooses which recalled Facts the reply gets
+
+Amends ADR 0015 and ADR 0017.
+
+## Context
+
+- Rank fusion orders the matched Facts by rank (ADR 0017). A rank does not tell whether a Fact helps the reply, so part 4
+  was filled up to its limit and its token cap with whatever a search returned.
+- The maximum cosine distance of 0.55 was a guess (ADR 0017). Measured with Qwen3-Embedding-0.6B, it leaves out Facts
+  that answer the Message, above all across Dutch and English. At 0.75 every expected Fact passes, and so many others
+  that almost no question without an answer gets an empty part 4.
+- A rule on distances alone was built and measured first. It won on the cases it was chosen on, 62 of 64 against 56, and
+  lost on cases it had not seen, 60 of 72 against 64.
+- The chat model is local. A short call to it takes about half a second on the Mac.
+
+## Decision
+
+Before each reply the chat model gets a numbered list of candidate Facts, the user's earlier turns and the newest batch,
+and answers with the numbers of the Facts the reply needs, or with none. The candidates are the
+`context.recall.candidates` (default 20) best Facts of the rank fusion at any distance, then every Fact Recall matched
+without the choice, with the linked Facts of ADR 0007. The reply gets the chosen Facts, in the order of the ranking.
+
+When the call fails, takes more than 5 seconds, or gives any other text, the reply gets every match, as before this ADR.
+Extraction reads the conversation the reply had, and its list of known Facts still holds every match. `context.recall.choose` switches the choice off. Both are Harness Settings
+(ADR 0036).
+
+## Why
+
+- "Does this help to answer that" is a question about meaning. The distance of the Facts that help and of those that do
+  not overlap, so no limit on it separates them.
+- The model that writes the reply is already loaded. There is no second model to download, to keep in memory or to tune.
+- The answer can only name Facts from the list, so the worst result is a wrong selection, never an invented Fact.
+- Extraction can supersede only a Fact it sees (ADR 0015), so its list must not shrink.
+
+## Considered options
+
+- **A rule on distances.** Rejected. See Context.
+- **A larger maximum distance alone.** Rejected. At 0.65 it brings two to three times as many unrelated Facts.
+- **A lower limit.** Rejected. It cuts the Facts a question with several answers needs, and still fills part 4 when
+  nothing fits.
+- **A reranking model.** Not chosen. It needs a download and memory next to the chat model, and its score needs a limit
+  again. It is the option to measure when half a second is too long.
+- **The model writes the search query.** Still rejected (ADR 0015). Here it chooses among results that the backend found.
+- **Leave the linked Facts out of the choice.** Rejected. A person with many Facts fills part 4 with all of them.
+
+## Consequences
+
+- Each reply starts about half a second later on the Mac. The cost on llama-server is not measured.
+- A Fact the model wrongly leaves out does not reach the reply, although the search found it.
+- After a restart, a pending Extraction is built from the Facts the reply got, so it can miss a match that the model
+  left out.
+- The find step of Erase and the related pages of a mail use the search without the choice, so they do not change.
+- The prompt belongs to the chat model. Measure again with `make eval-recall` before a change of model.

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use pa_domain::attachment::{AttachmentKind, Media, PDF, noted, shown};
@@ -17,7 +17,7 @@ use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, Fact, FactId, Message, MessageId, ModelPart, Provenance,
     RelationId, Session, SessionId, Subject, Thread, ThreadId, UserMessage, linked_relations,
 };
-use pa_domain::recall::{fuse, recall_queries, select};
+use pa_domain::recall::{choice_prompt, chosen, fuse, recall_queries};
 use pa_domain::round::RoundBrief;
 use pa_domain::vault::{RECENT_IN_CONTEXT, vault_block};
 use tokio::sync::{mpsc, oneshot};
@@ -61,6 +61,21 @@ const STILL_WAITS: &str = "Not made yet: you asked for this earlier, and it stil
 /// nothing happened.
 const INTERRUPTED_NOTE: &str = "[The user stopped your reply to this message before it finished.]";
 const CALL_LIMIT: &str = "That is more calls than one turn allows. Nothing was run. Reply now with what you have, without calling a tool.";
+
+/// How long the reply waits for the model to choose Facts, before it takes every match (ADR 0094).
+const CHOICE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Cosine distance runs from 0 to 2, so this leaves no Fact out.
+const ANY_DISTANCE: f64 = 2.0;
+
+/// What Recall found for one turn.
+#[derive(Default)]
+struct Recalled {
+    /// Every match within the Recall settings, with the linked Facts. Extraction lists these as known Facts, because it
+    /// can supersede only a Fact it sees.
+    matched: Vec<Fact>,
+    /// The Facts the reply sees: those the model chose, or `matched` when it did not choose (ADR 0094).
+    chosen: Vec<Fact>,
+}
 
 enum Job {
     /// The batch, and the Session's count of cancels when it was queued.
@@ -571,7 +586,7 @@ impl Core {
         let recalled = if self.settings().parts.recalled {
             self.recall(&verbatim_turns, &noted_batch, &known.shown).await?
         } else {
-            Vec::new()
+            Recalled::default()
         };
         let now = ports.clock.now();
         let calendar = self.calendar_block(now).await;
@@ -584,7 +599,7 @@ impl Core {
             &read_back,
             &shown_batch,
             &known,
-            &recalled,
+            &recalled.chosen,
             now,
             calendar.as_deref(),
             vault.as_deref(),
@@ -594,7 +609,8 @@ impl Core {
         tracing::debug!(
             session = %session_id,
             turns = context.messages.len(),
-            recalled = recalled.len(),
+            matched = recalled.matched.len(),
+            recalled = recalled.chosen.len(),
             system_tokens = self.tokens.count(&context.system),
             dropped_turns,
             media = context.media.len(),
@@ -671,7 +687,7 @@ impl Core {
                         authored_at: ports.clock.now(),
                         text: streamed.text.clone(),
                         answers: answers.clone(),
-                        recalled: recalled.iter().map(|f| f.id).collect(),
+                        recalled: recalled.chosen.iter().map(|f| f.id).collect(),
                     };
                     let stored: Vec<ToolExchange> = exchanges
                         .into_iter()
@@ -743,12 +759,13 @@ impl Core {
             &read_back,
             &noted_batch,
             &known,
-            &recalled,
+            &recalled.chosen,
             now,
             calendar.as_deref(),
             vault.as_deref(),
         )?;
-        self.extract(&session, &reply, &context, &verbatim_turns, &known.shown, &recalled, &noted_batch, 0)
+        let matched = &recalled.matched;
+        self.extract(&session, &reply, &context, &verbatim_turns, &known.shown, matched, &noted_batch, 0)
             .await
     }
 
@@ -1370,14 +1387,14 @@ impl Core {
     /// Current Facts of any Thread that match the user's words, best match first: the batch and the window each
     /// searched by keyword and by vector, the four ranked lists merged by rank, batch first (ADR 0015, ADR 0017).
     /// Without the embedding model, the keyword searches alone. Facts from the batch and from part 5 are left out,
-    /// because the model reads their Messages verbatim, and so are the Facts parts 2 and 3 already show. The merged list
-    /// keeps the Facts that are about what the user says now (ADR 0094).
+    /// because the model reads their Messages verbatim, and so are the Facts parts 2 and 3 already show. The model then
+    /// chooses the Facts the reply needs (ADR 0094).
     async fn recall(
         &self,
         verbatim_turns: &[Message],
         batch: &[UserMessage],
         shown: &[Fact],
-    ) -> Result<Vec<Fact>, StoreError> {
+    ) -> Result<Recalled, StoreError> {
         let settings = self.settings().recall;
         let (batch_query, window_query) = recall_queries(verbatim_turns, batch, settings.window_turns);
         let read_verbatim: HashSet<MessageId> = verbatim_turns
@@ -1393,37 +1410,66 @@ impl Core {
                 .filter(|f| !read_verbatim.contains(&f.message_id) && !shown_ids.contains(&f.id))
                 .collect()
         };
-        let mut rankings = Vec::new();
-        let mut embeddings = Vec::new();
-        for query in [&batch_query, &window_query] {
-            rankings.push(earlier(self.ports.facts.search_by_keyword(
-                query,
-                settings.limit,
-                settings.min_score,
-            )?));
-            let embedding = self.embed_query(query).await;
-            let vector = match &embedding {
-                Some(embedding) => {
-                    self.ports.facts.search_by_embedding(embedding, settings.limit, settings.max_distance)?
-                }
-                None => Vec::new(),
-            };
-            rankings.push(earlier(vector));
-            embeddings.push(embedding);
-        }
-        let ranked_ids: Vec<Vec<FactId>> =
-            rankings.iter().map(|r| r.iter().map(|f| f.id).collect()).collect();
-        let by_id: HashMap<FactId, Fact> = rankings.into_iter().flatten().map(|f| (f.id, f)).collect();
-        let matched: Vec<Fact> =
-            fuse(&ranked_ids, settings.limit).into_iter().filter_map(|id| by_id.get(&id).cloned()).collect();
-        let matched = if settings.select {
-            let shares_a_word: HashSet<FactId> = ranked_ids[0].iter().copied().collect();
-            let (batch, window) = (embeddings[0].as_deref(), embeddings[1].as_deref());
-            select(matched, &shares_a_word, batch, window, settings.max_distance, settings.spread)
-        } else {
-            matched
+        let queries = [
+            (&batch_query, self.embed_query(&batch_query).await),
+            (&window_query, self.embed_query(&window_query).await),
+        ];
+        let best = |limit: usize, max_distance: f64| -> Result<Vec<Fact>, StoreError> {
+            let mut rankings = Vec::new();
+            for (query, embedding) in &queries {
+                rankings.push(earlier(self.ports.facts.search_by_keyword(
+                    query,
+                    limit,
+                    settings.min_score,
+                )?));
+                rankings.push(earlier(match embedding {
+                    Some(embedding) => {
+                        self.ports.facts.search_by_embedding(embedding, limit, max_distance)?
+                    }
+                    None => Vec::new(),
+                }));
+            }
+            let ranked_ids: Vec<Vec<FactId>> =
+                rankings.iter().map(|r| r.iter().map(|f| f.id).collect()).collect();
+            let by_id: HashMap<FactId, Fact> = rankings.into_iter().flatten().map(|f| (f.id, f)).collect();
+            Ok(fuse(&ranked_ids, limit).into_iter().filter_map(|id| by_id.get(&id).cloned()).collect())
         };
-        self.gather_linked(matched, earlier)
+        let matched = self.gather_linked(best(settings.limit, settings.max_distance)?, earlier)?;
+        if !settings.choose {
+            return Ok(Recalled { chosen: matched.clone(), matched });
+        }
+        // The nearest Facts at any distance, then the matches that are not among them, so that the model sees every
+        // Fact the reply would get without it.
+        let mut candidates = best(settings.candidates, ANY_DISTANCE)?;
+        let nearest: HashSet<FactId> = candidates.iter().map(|f| f.id).collect();
+        candidates.extend(matched.iter().filter(|f| !nearest.contains(&f.id)).cloned());
+        let chosen = self.choose(&candidates, &window_query, &batch_query).await;
+        Ok(Recalled { chosen: chosen.unwrap_or_else(|| matched.clone()), matched })
+    }
+
+    /// The candidates the model says the reply needs, or None when it gives no usable answer in time.
+    async fn choose(&self, candidates: &[Fact], window: &str, batch: &str) -> Option<Vec<Fact>> {
+        if candidates.is_empty() {
+            return Some(Vec::new());
+        }
+        let prompt = choice_prompt(candidates, window, batch);
+        match tokio::time::timeout(CHOICE_TIMEOUT, self.ports.model.choose_facts(&prompt)).await {
+            Ok(Ok(reply)) => {
+                let facts = chosen(&reply, candidates);
+                if facts.is_none() {
+                    tracing::warn!("the model's choice of Facts does not parse; the reply gets every match");
+                }
+                facts
+            }
+            Ok(Err(e)) => {
+                tracing::warn!(error = kind(&e), "the model chose no Facts; the reply gets every match");
+                None
+            }
+            Err(_) => {
+                tracing::warn!("the model took too long to choose Facts; the reply gets every match");
+                None
+            }
+        }
     }
 
     /// ADR 0007: a matched Fact about a Relation brings the current Facts of that Relation and of every Relation the

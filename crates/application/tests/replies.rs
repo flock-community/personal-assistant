@@ -522,10 +522,9 @@ mod recall {
     #[tokio::test]
     async fn recall_merges_a_fact_that_matches_by_keyword_only_with_one_that_matches_by_embedding_only() {
         let app = App::new();
-        // Two dimensions: anything about water points one way, everything else is at a distance of 0.6 from it, which
-        // only a shared word lets through (ADR 0094).
+        // Two dimensions: anything about water points one way, everything else the other.
         app.fakes.model.embed_with(|text| {
-            if text.contains("swim") || text.contains("pool") { vec![1.0, 0.0] } else { vec![0.4, 0.9165] }
+            if text.contains("swim") || text.contains("pool") { vec![1.0, 0.0] } else { vec![0.0, 1.0] }
         });
         app.fakes.model.extraction(Ok(extraction(
             "Sport",
@@ -537,6 +536,39 @@ mod recall {
         let input = app.last_input();
         assert!(input.contains("I swim on Mondays."), "by embedding: {input}");
         assert!(input.contains("Tennis is my weekend thing."), "by keyword: {input}");
+    }
+
+    #[tokio::test]
+    async fn the_reply_gets_the_facts_the_model_chose_and_extraction_every_match() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction(
+            "Sport",
+            vec![says(0, "I play tennis on Mondays."), says(0, "My tennis racket is red.")],
+        )));
+        app.send(None, "sport").await;
+        app.fakes.model.choice("1");
+        app.send(None, "When do I play tennis?").await;
+
+        let offered = app.fakes.model.choice_prompts.lock().unwrap().last().unwrap().input.clone();
+        assert!(offered.contains("1. I play tennis on Mondays.\n2. My tennis racket is red."), "{offered}");
+        let context = app.last_input();
+        assert!(context.contains("on Mondays") && !context.contains("racket"), "{context}");
+        let extraction = app.fakes.model.extraction_prompts.lock().unwrap().last().unwrap().clone();
+        assert!(format!("{extraction:?}").contains("My tennis racket is red."), "{extraction:?}");
+    }
+
+    #[tokio::test]
+    async fn an_unusable_choice_gives_the_reply_every_match_and_none_gives_it_no_fact() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I own a canoe.")])));
+        app.send(None, "boats").await;
+        app.fakes.model.choice("The first one.");
+        app.send(None, "Where is my canoe?").await;
+        assert!(app.last_input().contains("I own a canoe."));
+
+        app.fakes.model.choice("none");
+        app.send(None, "Where is my canoe?").await;
+        assert!(!app.last_input().contains("I own a canoe."));
     }
 
     #[tokio::test]

@@ -137,6 +137,8 @@ pub(super) struct ChatCompletionRequest<'a> {
     stream_options: Option<StreamOptions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f64>,
 }
 
 impl<'a> ChatCompletionRequest<'a> {
@@ -149,7 +151,13 @@ impl<'a> ChatCompletionRequest<'a> {
             stream: None,
             stream_options: None,
             tools: None,
+            temperature: None,
         }
+    }
+
+    /// The most probable answer each time, for a choice rather than a text.
+    pub fn greedy(self) -> Self {
+        Self { temperature: Some(0.0), ..self }
     }
 
     pub fn with_tools(self, tools: &[ModelTool]) -> Self {

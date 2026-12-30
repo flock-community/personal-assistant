@@ -2860,7 +2860,7 @@ async fn the_harness_settings_are_nested_as_in_the_configuration_and_a_save_appl
     assert_eq!(status, 200);
     assert_eq!(view["settings"]["context"]["window"], 16000);
     assert_eq!(view["settings"]["context"]["vault"], 250);
-    assert_eq!(view["settings"]["context"]["recall"]["maxDistance"], 0.65);
+    assert_eq!(view["settings"]["context"]["recall"]["maxDistance"], 0.55);
     assert_eq!(view["settings"]["context"]["parts"]["threadSummaries"], true);
     assert_eq!(view["settings"]["connectors"]["webSearch"]["enabled"], false);
     assert_eq!(view["settings"]["mailAssist"]["summary"]["ttlDays"], 14);

@@ -220,8 +220,7 @@ pub struct Options {
     pub limits: Vec<usize>,
     pub min_scores: Vec<f64>,
     pub max_distances: Vec<f64>,
-    pub spreads: Vec<f64>,
-    pub selects: Vec<bool>,
+    pub chooses: Vec<bool>,
     pub holdout: bool,
     pub case: Option<String>,
 }
@@ -231,17 +230,16 @@ pub struct Run {
     pub limit: usize,
     pub min_score: f64,
     pub max_distance: Option<f64>,
-    /// The spread, or None with the selection off.
-    pub spread: Option<f64>,
+    pub choose: bool,
     pub outcomes: Vec<Outcome>,
 }
 
 impl Run {
     fn label(&self) -> String {
         let distance = self.max_distance.map(|d| format!(", max-distance {d}")).unwrap_or_default();
-        let select = self.spread.map_or(", select off".to_string(), |s| format!(", spread {s}"));
+        let choose = if self.choose { ", the model chooses" } else { "" };
         format!(
-            "{}, limit {}, min-score {}{distance}{select}",
+            "{}, limit {}, min-score {}{distance}{choose}",
             self.search.label(),
             self.limit,
             self.min_score
@@ -267,14 +265,6 @@ pub async fn run(
     let or_configured =
         |values: &[f64], configured: f64| if values.is_empty() { vec![configured] } else { values.to_vec() };
     let limits = if options.limits.is_empty() { vec![settings.recall.limit] } else { options.limits.clone() };
-    let spreads: Vec<Option<f64>> = options
-        .selects
-        .iter()
-        .flat_map(|on| match on {
-            true => or_configured(&options.spreads, settings.recall.spread).into_iter().map(Some).collect(),
-            false => vec![None],
-        })
-        .collect();
     let mut runs = Vec::new();
     for search in &options.searches {
         if *search == Search::Hybrid && model.embed_query("probe").await.is_err() {
@@ -292,15 +282,14 @@ pub async fn run(
         for limit in &limits {
             for min_score in or_configured(&options.min_scores, settings.recall.min_score) {
                 for max_distance in &distances {
-                    for spread in &spreads {
+                    for choose in &options.chooses {
                         let mut settings = settings.clone();
                         settings.recall.limit = *limit;
                         settings.recall.min_score = min_score;
                         if let Some(distance) = max_distance {
                             settings.recall.max_distance = *distance;
                         }
-                        settings.recall.select = spread.is_some();
-                        settings.recall.spread = spread.unwrap_or(settings.recall.spread);
+                        settings.recall.choose = *choose;
                         let mut outcomes = Vec::new();
                         for case in &cases {
                             let model = model.clone();
@@ -314,7 +303,7 @@ pub async fn run(
                             limit: *limit,
                             min_score,
                             max_distance: *max_distance,
-                            spread: *spread,
+                            choose: *choose,
                             outcomes,
                         });
                     }
@@ -331,10 +320,10 @@ pub async fn run(
         let mut rows = String::new();
         for run in &runs {
             let distance = run.max_distance.map_or("-".to_string(), |d| d.to_string());
-            let spread = run.spread.map_or("off".to_string(), |s| s.to_string());
+            let selection = if run.choose { "model" } else { "off" };
             let _ = writeln!(
                 rows,
-                "| {} | {commit} | {} | {} | {} | {} | {distance} | {spread} | {} | {} |",
+                "| {} | {commit} | {} | {} | {} | {} | {distance} | {selection} | {} | {} |",
                 history::today(),
                 if options.holdout { "holdout" } else { "tuning" },
                 run.search.label(),
@@ -492,7 +481,7 @@ Abstention, that is everything in part 4. The max is over the same cases as the 
 case, a max cannot.\n\
 Compare rows with the same cases: when recall-cases.json changes, the totals change with it.\n\
 Choose settings on the tuning cases; the holdout cases only check the choice.\n\n\
-| Date | Commit | Cases | Search | Limit | Min score | Max distance | Spread | {} | Total | Unexpected in part 4 | Empty Abstention |\n|---|---|---|---|---|---|---|---|{}---|---|---|\n",
+| Date | Commit | Cases | Search | Limit | Min score | Max distance | Selection | {} | Total | Unexpected in part 4 | Empty Abstention |\n|---|---|---|---|---|---|---|---|{}---|---|---|\n",
         labels(),
         "---|".repeat(RecallKind::ALL.len())
     )

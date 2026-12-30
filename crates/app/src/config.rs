@@ -307,8 +307,8 @@ pub struct RecallConfig {
     pub min_score: f64,
     pub max_distance: f64,
     pub window_turns: usize,
-    pub select: bool,
-    pub spread: f64,
+    pub choose: bool,
+    pub candidates: usize,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -398,8 +398,8 @@ impl Default for RecallConfig {
             min_score: r.min_score,
             max_distance: r.max_distance,
             window_turns: r.window_turns,
-            select: r.select,
-            spread: r.spread,
+            choose: r.choose,
+            candidates: r.candidates,
         }
     }
 }
@@ -662,8 +662,8 @@ impl Config {
                 min_score: c.recall.min_score,
                 max_distance: c.recall.max_distance,
                 window_turns: c.recall.window_turns,
-                select: c.recall.select,
-                spread: c.recall.spread,
+                choose: c.recall.choose,
+                candidates: c.recall.candidates,
             },
             parts: ContextParts {
                 backstory: c.parts.backstory,
@@ -778,8 +778,8 @@ impl Config {
             min_score: s.recall.min_score,
             max_distance: s.recall.max_distance,
             window_turns: s.recall.window_turns,
-            select: s.recall.select,
-            spread: s.recall.spread,
+            choose: s.recall.choose,
+            candidates: s.recall.candidates,
         };
         c.parts = PartsConfig {
             backstory: s.parts.backstory,

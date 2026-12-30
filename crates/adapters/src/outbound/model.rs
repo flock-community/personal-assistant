@@ -21,6 +21,7 @@ use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{MailPrompt, MailProposal, VerdictReply};
 use pa_domain::model::Message;
 use pa_domain::notebook::PagePrompt;
+use pa_domain::recall::ChoicePrompt;
 use pa_domain::round::{BriefReply, RoundPrompt};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, WARNING};
 use reqwest::{Response, StatusCode};
@@ -479,6 +480,12 @@ impl ModelGateway for ModelServerGateway {
         let messages =
             vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.facts)];
         self.complete(&self.request(messages, false), "summary").await
+    }
+
+    async fn choose_facts(&self, prompt: &ChoicePrompt) -> Result<String, ModelError> {
+        let messages =
+            vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.input)];
+        self.complete(&self.request(messages, false).greedy(), "fact choice").await
     }
 
     async fn write_page(&self, prompt: &PagePrompt) -> Result<String, ModelError> {

@@ -1,9 +1,10 @@
-//! Recall ranking: the queries Recall searches with and the fusion of its ranked lists (ADR 0015, ADR 0017).
+//! Recall ranking: the queries Recall searches with, the fusion of its ranked lists (ADR 0015, ADR 0017), and the
+//! prompt with which the chat model chooses among them (ADR 0094).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::Hash;
 
-use crate::model::{Fact, FactId, Message, UserMessage};
+use crate::model::{Fact, Message, UserMessage};
 
 // The constant of the RRF paper (Cormack et al., 2009). It limits how far the first rank of one list outweighs the rest.
 const K: f64 = 60.0;
@@ -52,38 +53,47 @@ pub fn fuse<T: Clone + Eq + Hash>(rankings: &[Vec<T>], limit: usize) -> Vec<T> {
     order
 }
 
-/// The Facts of `ranked` that are about what the user says now, in the same order; none when none are. Rank fusion
-/// tells which Fact is best, not whether any is good, so this step reads the distances. A Fact stays when it is within
-/// `max_distance` of the batch and at most `spread` further than the nearest one; a Fact in `shares_a_word`, the keyword
-/// matches of the batch, needs only the first, because an exact name can lie far away (ADR 0017). The earlier turns bring only their
-/// nearest Fact, for a batch that names nothing itself ("and the budget?"). Without an embedding of the batch, or of a
-/// Fact, there is no distance to judge by, and the Facts stay.
-pub fn select(
-    ranked: Vec<Fact>,
-    shares_a_word: &HashSet<FactId>,
-    batch: Option<&[f32]>,
-    window: Option<&[f32]>,
-    max_distance: f64,
-    spread: f64,
-) -> Vec<Fact> {
-    let Some(batch) = batch else { return ranked };
-    let to = |query: &[f32], fact: &Fact| fact.embedding.as_deref().map(|e| cosine_distance(query, e));
-    let nearest = |query: &[f32]| ranked.iter().filter_map(|f| to(query, f)).min_by(f64::total_cmp);
-    let batch_reach = nearest(batch).map_or(max_distance, |d| max_distance.min(d + spread));
-    let window_reach = window.and_then(nearest).filter(|d| *d <= max_distance);
-    let stays = |fact: &Fact| {
-        to(batch, fact)
-            .is_none_or(|d| d <= if shares_a_word.contains(&fact.id) { max_distance } else { batch_reach })
-            || window.and_then(|query| to(query, fact)).zip(window_reach).is_some_and(|(d, reach)| d <= reach)
-    };
-    let kept: Vec<bool> = ranked.iter().map(stays).collect();
-    ranked.into_iter().zip(kept).filter_map(|(fact, keep)| keep.then_some(fact)).collect()
+const CHOICE_INSTRUCTION: &str = "\
+You choose which stored facts about the user help to answer their newest message.
+A fact helps when a good reply would use it: it answers the question, or it is something the assistant must take into account (an allergy, a plan, a limit, a date).
+A fact that only shares a word or a topic does not help. For thanks, greetings and small talk, no fact helps. When the message asks for something none of the facts say, no fact helps.
+Reply with the numbers of the facts that help, separated by commas, or with none.";
+
+/// One model call that chooses Facts: `instruction` as the system message, `input` as the user message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChoicePrompt {
+    pub instruction: String,
+    pub input: String,
 }
 
-/// 1 minus the cosine similarity, as sqlite-vec's `vec_distance_cosine` computes it.
-pub fn cosine_distance(a: &[f32], b: &[f32]) -> f64 {
-    let dot = |x: &[f32], y: &[f32]| x.iter().zip(y).map(|(x, y)| f64::from(*x) * f64::from(*y)).sum::<f64>();
-    1.0 - dot(a, b) / (dot(a, a) * dot(b, b)).sqrt()
+/// Asks which of `candidates` help with `batch`; `window` is the user's turns before it (see [`recall_queries`]).
+pub fn choice_prompt(candidates: &[Fact], window: &str, batch: &str) -> ChoicePrompt {
+    let facts: Vec<String> =
+        candidates.iter().enumerate().map(|(i, fact)| format!("{}. {}", i + 1, fact.statement)).collect();
+    let earlier = if window.is_empty() {
+        String::new()
+    } else {
+        format!("Earlier messages of the user:\n{window}\n\n")
+    };
+    ChoicePrompt {
+        instruction: CHOICE_INSTRUCTION.into(),
+        input: format!("Facts:\n{}\n\n{earlier}Newest message:\n{batch}", facts.join("\n")),
+    }
+}
+
+/// The candidates the reply names, in their own order. None when the reply is anything else than "none" or numbers of
+/// candidates separated by commas.
+pub fn chosen(reply: &str, candidates: &[Fact]) -> Option<Vec<Fact>> {
+    let reply = reply.trim().trim_end_matches('.');
+    if reply.eq_ignore_ascii_case("none") {
+        return Some(Vec::new());
+    }
+    let numbers: Vec<usize> = reply.split(',').map(|n| n.trim().parse().ok()).collect::<Option<_>>()?;
+    if numbers.iter().any(|n| !(1..=candidates.len()).contains(n)) {
+        return None;
+    }
+    let named = |(i, fact): (usize, &Fact)| numbers.contains(&(i + 1)).then(|| fact.clone());
+    Some(candidates.iter().enumerate().filter_map(named).collect())
 }
 
 #[cfg(test)]
@@ -91,7 +101,7 @@ mod tests {
     use chrono::{TimeZone, Utc};
 
     use super::*;
-    use crate::model::{AssistantMessage, MessageId, Mode, Provenance, Subject};
+    use crate::model::{AssistantMessage, FactId, MessageId, Mode, Provenance, Subject};
 
     fn user(text: &str) -> UserMessage {
         UserMessage {
@@ -172,72 +182,44 @@ mod tests {
         assert_eq!(fuse(&[vec!["a", "b", "c"], vec!["d", "e"]], 2), ["a", "d"]);
     }
 
-    /// A Fact at this angle in degrees, so its distance to a query at another angle is 1 - cos(difference).
-    fn at(statement: &str, degrees: Option<f32>) -> Fact {
-        Fact {
+    fn facts(statements: &[&str]) -> Vec<Fact> {
+        let fact = |statement: &&str| Fact {
             id: FactId::mint(),
-            statement: statement.into(),
+            statement: statement.to_string(),
             subject: Subject::User,
             provenance: Provenance::Asserted,
             valid_from: Utc.timestamp_opt(0, 0).unwrap(),
             valid_to: None,
             thread_id: None,
             message_id: MessageId::mint(),
-            embedding: degrees.map(angle),
+            embedding: None,
             part: None,
             linked_to: None,
+        };
+        statements.iter().map(fact).collect()
+    }
+
+    #[test]
+    fn the_choice_prompt_numbers_the_facts_and_names_the_earlier_turns_only_when_there_are_some() {
+        let candidates = facts(&["I cycle.", "Mom is Ria."]);
+        assert_eq!(
+            choice_prompt(&candidates, "t1\nt2", "and Ria?").input,
+            "Facts:\n1. I cycle.\n2. Mom is Ria.\n\nEarlier messages of the user:\nt1\nt2\n\nNewest message:\nand Ria?"
+        );
+        assert!(!choice_prompt(&candidates, "", "and Ria?").input.contains("Earlier"));
+    }
+
+    #[test]
+    fn the_chosen_facts_keep_their_ranking() {
+        let candidates = facts(&["a", "b", "c"]);
+        let names = |reply| {
+            chosen(reply, &candidates).map(|facts| facts.into_iter().map(|f| f.statement).collect::<Vec<_>>())
+        };
+        assert_eq!(names("3, 1"), Some(vec!["a".to_string(), "c".to_string()]));
+        assert_eq!(names(" None.\n"), Some(vec![]));
+        for unreadable in ["", "Facts 1 and 2", "4", "0", "1, none", "geen"] {
+            assert_eq!(names(unreadable), None, "{unreadable}");
         }
-    }
-
-    fn angle(degrees: f32) -> Vec<f32> {
-        vec![degrees.to_radians().cos(), degrees.to_radians().sin()]
-    }
-
-    fn selected(facts: &[(&str, Option<f32>)], batch: Option<f32>, window: Option<f32>) -> Vec<String> {
-        let ranked = facts.iter().map(|(statement, degrees)| at(statement, *degrees)).collect();
-        let (batch, window) = (batch.map(angle), window.map(angle));
-        select(ranked, &HashSet::new(), batch.as_deref(), window.as_deref(), 0.65, 0.3)
-            .into_iter()
-            .map(|f| f.statement)
-            .collect()
-    }
-
-    // cos: 60 degrees is a distance of 0.5, 75 of 0.74, 90 of 1.
-    #[test]
-    fn a_question_no_fact_is_near_selects_nothing() {
-        assert!(selected(&[("a", Some(75.0)), ("b", Some(90.0))], Some(0.0), None).is_empty());
-    }
-
-    #[test]
-    fn a_near_fact_leaves_out_the_ones_much_further_and_keeps_the_ranking() {
-        let facts = [("close", Some(20.0)), ("far", Some(60.0)), ("nearest", Some(5.0))];
-        assert_eq!(selected(&facts, Some(0.0), None), ["close", "nearest"]);
-    }
-
-    #[test]
-    fn a_fact_that_shares_a_word_with_the_batch_needs_only_the_maximum_distance() {
-        let ranked = vec![at("nearest", Some(0.0)), at("named", Some(60.0)), at("named, far", Some(75.0))];
-        let named = ranked[1..].iter().map(|f| f.id).collect();
-        let kept = select(ranked, &named, Some(&angle(0.0)), None, 0.65, 0.3);
-        assert_eq!(kept.iter().map(|f| f.statement.as_str()).collect::<Vec<_>>(), ["nearest", "named"]);
-    }
-
-    #[test]
-    fn without_a_nearer_fact_the_same_distance_is_kept() {
-        assert_eq!(selected(&[("far", Some(60.0))], Some(0.0), None), ["far"]);
-    }
-
-    #[test]
-    fn the_earlier_turns_bring_their_nearest_fact_only() {
-        let facts = [("second", Some(185.0)), ("first", Some(181.0))];
-        assert_eq!(selected(&facts, Some(0.0), Some(180.0)), ["first"]);
-        assert!(selected(&facts, Some(0.0), Some(90.0)).is_empty(), "their nearest Fact is not near");
-    }
-
-    #[test]
-    fn without_a_distance_nothing_is_left_out() {
-        assert_eq!(selected(&[("a", Some(90.0))], None, Some(0.0)), ["a"], "the batch has no embedding");
-        assert_eq!(selected(&[("a", None), ("b", Some(90.0))], Some(0.0), None), ["a"], "the Fact has none");
     }
 
     #[test]

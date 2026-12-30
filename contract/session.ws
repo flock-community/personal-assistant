@@ -524,8 +524,8 @@ type RecallTuning {
   minScore: Number?,
   maxDistance: Number?,
   windowTurns: Integer?,
-  select: Boolean?,
-  spread: Number?
+  choose: Boolean?,
+  candidates: Integer?
 }
 
 type ContextPartSwitches {

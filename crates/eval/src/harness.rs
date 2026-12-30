@@ -22,6 +22,7 @@ use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{MailPrompt, VerdictReply};
 use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, Mode, Session, SessionId, UserMessage};
 use pa_domain::notebook::PagePrompt;
+use pa_domain::recall::ChoicePrompt;
 use pa_domain::round::{BriefReply, RoundPrompt};
 
 /// A run of the backend with the context parts it starts with. Comparing variants shows what a part contributes.
@@ -164,6 +165,10 @@ impl ModelGateway for RecordingModel {
 
     async fn summarize(&self, prompt: &ThreadSummaryPrompt) -> Result<String, ModelError> {
         self.inner.summarize(prompt).await
+    }
+
+    async fn choose_facts(&self, prompt: &ChoicePrompt) -> Result<String, ModelError> {
+        self.inner.choose_facts(prompt).await
     }
 
     async fn write_page(&self, prompt: &PagePrompt) -> Result<String, ModelError> {
