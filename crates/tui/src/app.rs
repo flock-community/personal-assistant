@@ -17,7 +17,7 @@ use crate::markdown::render_markdown;
 use crate::palette::{CARNELIAN, FAIENCE, FAINT, GOLD, GOLD_DIM, LAPIS, MUTED, RULE};
 use crate::reply::{self, Draft};
 use pa_contract::model::{
-    client_group_ref::ClientGroupRef, instant::Instant as WireInstant,
+    client_group_ref::ClientGroupRef, instant::Instant as WireInstant, mail_auth::MailAuth,
     message_id::MessageId as WireMessageId, session_id::SessionId as WireSessionId,
 };
 
@@ -1223,7 +1223,7 @@ pub fn verdict_lines(verdict: &MailVerdict) -> Vec<Line<'static>> {
     let headings: Vec<&str> = [
         (verdict.spam_or_phishing, "Possible phishing"),
         (verdict.assistant_instructions, "Contains instructions for the assistant"),
-        (verdict.auth == "fail", "Sender check failed"),
+        (verdict.auth == MailAuth::Fail, "Sender check failed"),
     ]
     .into_iter()
     .filter_map(|(on, heading)| on.then_some(heading))
@@ -1973,11 +1973,11 @@ mod tests {
         app.mail.as_ref().unwrap().open.as_ref().unwrap().lines.iter().map(ToString::to_string).collect()
     }
 
-    fn verdict(spam: bool, instructions: bool, auth: &str) -> MailVerdict {
+    fn verdict(spam: bool, instructions: bool, auth: MailAuth) -> MailVerdict {
         MailVerdict {
             spam_or_phishing: spam,
             assistant_instructions: instructions,
-            auth: auth.into(),
+            auth,
             auth_domain: Some("example.com".into()),
             reason: "Asks for your bank login".into(),
         }
@@ -1985,8 +1985,10 @@ mod tests {
 
     #[test]
     fn a_warning_raised_only_by_the_failed_sender_check_does_not_show_the_models_all_clear_reason() {
-        let all_clear =
-            MailVerdict { reason: "A personal mail, safe to read.".into(), ..verdict(false, false, "fail") };
+        let all_clear = MailVerdict {
+            reason: "A personal mail, safe to read.".into(),
+            ..verdict(false, false, MailAuth::Fail)
+        };
 
         let text: Vec<String> = verdict_lines(&all_clear).iter().map(ToString::to_string).collect();
 
@@ -2001,7 +2003,7 @@ mod tests {
             id: "m2".into(),
             result: Ok(MailAssist {
                 summary: None,
-                verdict: Some(verdict(false, false, "pass")),
+                verdict: Some(verdict(false, false, MailAuth::Pass)),
                 draft: Some(crate::api::MailDraft {
                     body: "Thursday works.".into(),
                     kept_until: Stamp { value: "2026-11-25T12:00:00Z".into() },
@@ -2029,17 +2031,23 @@ mod tests {
     #[test]
     fn the_verdict_line_names_each_warning_with_the_reason_and_never_says_safe() {
         let text = |v: &MailVerdict| verdict_lines(v).iter().map(ToString::to_string).collect::<Vec<_>>();
-        assert_eq!(text(&verdict(false, false, "missing")), ["Sender check: DMARC missing (example.com)"]);
         assert_eq!(
-            text(&verdict(true, true, "fail")),
+            text(&verdict(false, false, MailAuth::Missing)),
+            ["Sender check: DMARC missing (example.com)"]
+        );
+        assert_eq!(
+            text(&verdict(true, true, MailAuth::Fail)),
             [
                 "Possible phishing · Contains instructions for the assistant · Sender check failed",
                 "Asks for your bank login",
                 "Sender check: DMARC fail (example.com)"
             ]
         );
-        for v in [verdict(false, false, "pass"), verdict(true, false, "pass"), verdict(false, false, "fail")]
-        {
+        for v in [
+            verdict(false, false, MailAuth::Pass),
+            verdict(true, false, MailAuth::Pass),
+            verdict(false, false, MailAuth::Fail),
+        ] {
             assert!(!text(&v).join(" ").to_lowercase().contains("safe"));
         }
     }

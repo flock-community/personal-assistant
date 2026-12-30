@@ -29,13 +29,14 @@ use pa_domain::connector::{
 };
 use pa_domain::egress::{BlockedCall, BlockedKind};
 use pa_domain::mail::{
-    InboxRowClosed, InboxRowState, MailAssistFailure, MailFailureCause, MailProposal, MailRunOutcome,
-    MailVerdict, ProposedAct,
+    AuthResult, InboxRowClosed, InboxRowState, MailAssistFailure, MailFailureCause, MailProposal,
+    MailRunOutcome, MailVerdict, ProposedAct,
 };
 use pa_domain::model::{
     AttachmentId, ClientGroupRef, Fact, FactId, Message, MessageId, ModeId, Provenance, Relation, SessionId,
     UserMessage,
 };
+use pa_domain::notebook::PageKind;
 use pa_domain::round::{Round, RoundOutcome};
 use pa_domain::tasks::{Kept, Project, Subtask, Task, Unkept};
 use serde_json::{Map, Value};
@@ -163,12 +164,13 @@ pub(super) fn subtask(subtask: &Subtask) -> wire::subtask::Subtask {
     }
 }
 
-fn wire_notice(link: Option<&pa_domain::tasks::Link>) -> Option<String> {
-    match link.and_then(|l| l.notice) {
-        Some(pa_domain::tasks::Notice::DeleteFailed) => Some("delete-failed".into()),
-        Some(pa_domain::tasks::Notice::ChangedAtConnector) => Some("changed-at-connector".into()),
-        None => None,
-    }
+fn wire_notice(link: Option<&pa_domain::tasks::Link>) -> Option<wire::delete_notice::DeleteNotice> {
+    use pa_domain::tasks::Notice;
+    use wire::delete_notice::DeleteNotice as WireNotice;
+    link?.notice.map(|notice| match notice {
+        Notice::DeleteFailed => WireNotice::DeleteFailed,
+        Notice::ChangedAtConnector => WireNotice::ChangedAtConnector,
+    })
 }
 
 fn wire_replaced(link: Option<&pa_domain::tasks::Link>) -> Option<wire::replaced_fields::ReplacedFields> {
@@ -201,6 +203,16 @@ pub(super) fn relation_listing(listing: &RelationListing) -> wire::relation_summ
     }
 }
 
+fn page_kind(kind: PageKind) -> wire::notebook_page_kind::NotebookPageKind {
+    use wire::notebook_page_kind::NotebookPageKind;
+    match kind {
+        PageKind::About => NotebookPageKind::About,
+        PageKind::Thread => NotebookPageKind::Thread,
+        PageKind::Lexicon => NotebookPageKind::Lexicon,
+        PageKind::Relation => NotebookPageKind::Relation,
+    }
+}
+
 pub(super) fn notebook(reading: &NotebookReading) -> wire::notebook::Notebook {
     wire::notebook::Notebook {
         markdown: reading.markdown.clone(),
@@ -209,7 +221,7 @@ pub(super) fn notebook(reading: &NotebookReading) -> wire::notebook::Notebook {
             .iter()
             .map(|page| wire::notebook_page::NotebookPage {
                 title: page.title.clone(),
-                kind: page.kind.label().to_string(),
+                kind: page_kind(page.kind),
                 markdown: page.markdown.clone(),
                 mail_query: page.mail_query.clone(),
             })
@@ -225,7 +237,7 @@ pub(super) fn related_pages(related: &RelatedPages) -> wire::related_pages::Rela
             .iter()
             .map(|page| wire::related_page::RelatedPage {
                 title: page.title.clone(),
-                kind: page.kind.label().to_string(),
+                kind: page_kind(page.kind),
                 reason: match page.reason {
                     RelatedReason::Sender => WireReason::SENDER,
                     RelatedReason::Topic => WireReason::TOPIC,
@@ -694,11 +706,20 @@ pub(super) fn mail_message(m: &MailMessage) -> wire::mail_message::MailMessage {
     }
 }
 
+fn mail_auth(auth: AuthResult) -> wire::mail_auth::MailAuth {
+    use wire::mail_auth::MailAuth;
+    match auth {
+        AuthResult::Pass => MailAuth::Pass,
+        AuthResult::Fail => MailAuth::Fail,
+        AuthResult::Missing => MailAuth::Missing,
+    }
+}
+
 pub(super) fn mail_verdict(v: &MailVerdict) -> wire::mail_verdict_view::MailVerdictView {
     wire::mail_verdict_view::MailVerdictView {
         spam_or_phishing: v.spam_or_phishing,
         assistant_instructions: v.assistant_instructions,
-        auth: v.auth.name().to_string(),
+        auth: mail_auth(v.auth),
         auth_domain: v.auth_domain.clone(),
         reason: v.reason.clone(),
     }
@@ -707,21 +728,11 @@ pub(super) fn mail_verdict(v: &MailVerdict) -> wire::mail_verdict_view::MailVerd
 pub(super) fn mail_assist(s: &StoredAssist) -> wire::mail_assist::MailAssist {
     wire::mail_assist::MailAssist {
         summary: s.summary.clone(),
-        verdict: s.verdict.as_ref().map(wire_mail_verdict),
+        verdict: s.verdict.as_ref().map(mail_verdict),
         draft: s.draft.as_ref().map(mail_draft),
         proposal: s.proposal.as_ref().map(mail_proposal),
         summary_failure: s.summary_failure.as_ref().map(wire_mail_assist_failure),
         verdict_failure: s.verdict_failure.as_ref().map(wire_mail_assist_failure),
-    }
-}
-
-fn wire_mail_verdict(v: &MailVerdict) -> wire::mail_verdict_view::MailVerdictView {
-    wire::mail_verdict_view::MailVerdictView {
-        spam_or_phishing: v.spam_or_phishing,
-        assistant_instructions: v.assistant_instructions,
-        auth: v.auth.name().to_string(),
-        auth_domain: v.auth_domain.clone(),
-        reason: v.reason.clone(),
     }
 }
 
@@ -970,16 +981,18 @@ pub(super) fn harness_values(body: &HarnessSettings) -> Vec<(String, String)> {
 
 /// The contract's TranscriptionView (ADR 0068).
 pub(super) fn transcription(view: &TranscriptionView) -> wire::transcription_view::TranscriptionView {
+    use wire::speech_install_state::SpeechInstallState;
+    use wire::speech_server_status::SpeechServerStatus;
     let status = &view.status;
     let (server, server_model) = match &status.server {
-        _ if !status.configured => ("unconfigured", None),
-        SpeechServerState::Stopped => ("stopped", None),
-        SpeechServerState::Loading { model } => ("loading", Some(model.clone())),
-        SpeechServerState::Running { model } => ("running", Some(model.clone())),
-        SpeechServerState::Elsewhere => ("elsewhere", None),
+        _ if !status.configured => (SpeechServerStatus::Unconfigured, None),
+        SpeechServerState::Stopped => (SpeechServerStatus::Stopped, None),
+        SpeechServerState::Loading { model } => (SpeechServerStatus::Loading, Some(model.clone())),
+        SpeechServerState::Running { model } => (SpeechServerStatus::Running, Some(model.clone())),
+        SpeechServerState::Elsewhere => (SpeechServerStatus::Elsewhere, None),
     };
-    let install = |state: &str| wire::speech_install::SpeechInstall {
-        state: state.to_string(),
+    let install = |state| wire::speech_install::SpeechInstall {
+        state,
         model: None,
         done_bytes: None,
         total_bytes: None,
@@ -1001,32 +1014,32 @@ pub(super) fn transcription(view: &TranscriptionView) -> wire::transcription_vie
                 installed: status.installed.iter().any(|name| name == model.name),
             })
             .collect(),
-        server: server.to_string(),
+        server,
         server_model,
         install: match &status.install {
-            InstallState::Idle => install("idle"),
-            InstallState::Program => install("program"),
+            InstallState::Idle => install(SpeechInstallState::Idle),
+            InstallState::Program => install(SpeechInstallState::Program),
             InstallState::Model { model, done, total } => wire::speech_install::SpeechInstall {
                 model: Some(model.clone()),
                 done_bytes: Some(*done as i64),
                 total_bytes: Some(*total as i64),
-                ..install("model")
+                ..install(SpeechInstallState::Model)
             },
-            InstallState::Failed(problem) => {
-                wire::speech_install::SpeechInstall { problem: Some(problem.clone()), ..install("failed") }
-            }
+            InstallState::Failed(problem) => wire::speech_install::SpeechInstall {
+                problem: Some(problem.clone()),
+                ..install(SpeechInstallState::Failed)
+            },
         },
     }
 }
 
-/// The answer for the Tasks of a project no longer kept: Ok(None) when absent, Err for a word that is neither.
-pub(super) fn unkept(settings: &SyncSettings) -> Result<Option<Unkept>, ()> {
-    match settings.unkept.as_deref() {
-        None => Ok(None),
-        Some("keep") => Ok(Some(Unkept::Keep)),
-        Some("remove") => Ok(Some(Unkept::Remove)),
-        Some(_) => Err(()),
-    }
+/// The answer for the Tasks of a project no longer kept.
+pub(super) fn unkept(settings: &SyncSettings) -> Option<Unkept> {
+    use wire::unkept_tasks::UnkeptTasks;
+    settings.unkept.as_ref().map(|answer| match answer {
+        UnkeptTasks::Keep => Unkept::Keep,
+        UnkeptTasks::Remove => Unkept::Remove,
+    })
 }
 
 pub(super) fn kept(settings: SyncSettings) -> Kept {
@@ -1181,5 +1194,20 @@ pub(super) fn mode_catalog(
         session_default: catalog.session_default.0.clone(),
         voice_note_default: catalog.voice_note_default.0.clone(),
         prompt_limit: prompt_limit as i64,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wire_names_a_page_kind_and_a_sender_check_as_the_domain_does() {
+        for kind in [PageKind::About, PageKind::Thread, PageKind::Lexicon, PageKind::Relation] {
+            assert_eq!(page_kind(kind).to_string(), kind.label());
+        }
+        for auth in [AuthResult::Pass, AuthResult::Fail, AuthResult::Missing] {
+            assert_eq!(mail_auth(auth).to_string(), auth.name());
+        }
     }
 }

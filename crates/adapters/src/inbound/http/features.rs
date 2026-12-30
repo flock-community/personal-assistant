@@ -11,6 +11,7 @@ use pa_contract::model::feature_field_kind::FeatureFieldKind;
 use pa_contract::model::feature_group::FeatureGroup as WireGroup;
 use pa_contract::model::feature_problem::FeatureProblem;
 use pa_contract::model::feature_secret::FeatureSecret;
+use pa_contract::model::feature_secret_source::FeatureSecretSource;
 use pa_contract::model::feature_stage::FeatureStage;
 use topcoat::Result;
 use topcoat::context::Cx;
@@ -196,8 +197,8 @@ fn field(field: &Field) -> wire::feature_field::FeatureField {
             None,
             None,
             source.map(|source| match source {
-                SecretSource::Stored => "STORED".to_string(),
-                SecretSource::Environment => "ENVIRONMENT".to_string(),
+                SecretSource::Stored => FeatureSecretSource::STORED,
+                SecretSource::Environment => FeatureSecretSource::ENVIRONMENT,
             }),
         ),
         FieldKind::Password => (FeatureFieldKind::PASSWORD, None, None, None, None),
