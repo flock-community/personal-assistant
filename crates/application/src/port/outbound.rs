@@ -627,6 +627,9 @@ pub trait ApprovalStore: Send + Sync {
     /// The Session closed: its Session Approvals end.
     fn end_session_approvals(&self, session_id: &SessionId) -> Result<(), StoreError>;
 
+    /// The Connector changed, such as an MCP server the user added (ADR 0094): every standing Approval for it ends.
+    fn end_connector_approvals(&self, connector: &str) -> Result<(), StoreError>;
+
     /// The turn that followed the answer is over: what it held of the Connector's content is dropped.
     fn mark_resumed(&self, id: ApprovalId) -> Result<(), StoreError>;
 
@@ -1022,6 +1025,21 @@ pub trait Connector: Send + Sync {
     /// (ADR 0064). None for a Connector that puts nothing on this machine: the OutboundPort then uses `call`.
     async fn act(&self, _tool: &str, _arguments: &str) -> Option<Result<Acted, ConnectorError>> {
         None
+    }
+}
+
+/// The Connectors the user adds while the backend runs, such as MCP servers (ADR 0094). We did not write their tools, so
+/// the OutboundPort asks again for each of their calls while the model reads Connector content, Lookups included.
+pub trait AddedConnectors: Send + Sync {
+    /// The ones in use now, each with only the tools the user left on.
+    fn current(&self) -> Vec<Arc<dyn Connector>>;
+}
+
+pub struct NoAddedConnectors;
+
+impl AddedConnectors for NoAddedConnectors {
+    fn current(&self) -> Vec<Arc<dyn Connector>> {
+        Vec::new()
     }
 }
 
