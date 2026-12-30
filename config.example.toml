@@ -119,7 +119,7 @@ days = 7
 # the sweeper deletes the oldest summaries and verdicts over it, and a new draft over its cap is refused. ttl_days is the
 # days after the last update that a row stays. The background task wakes every wake_minutes; the sweeper runs every
 # sweep_every_hours and, only when prefetch is true, the prefetch every prefetch_every_hours, for at most
-# prefetch_max_mails mails. The task runs only when a mail account is on, and the prefetch reads Gmail only (ADR 0094).
+# prefetch_max_mails mails. The task runs only when a mail account is on, and the prefetch reads Gmail only (ADR 0096).
 # enabled is its switch on the client's Features page (ADR 0069): false summarises, checks and drafts nothing new; the
 # sweeper still runs.
 [mail_assist]

@@ -20,7 +20,7 @@ const REMOVED_NAMES: &str = "removed-names";
 /// The key that is there while the user switched the accounts off.
 const OFF: &str = "off";
 
-/// The mail accounts the user added (ADR 0094): stored in the Feature's own storage, each with a Connector from the
+/// The mail accounts the user added (ADR 0096): stored in the Feature's own storage, each with a Connector from the
 /// start of the backend after it was added.
 pub struct MailAccounts {
     program: String,

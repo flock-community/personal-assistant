@@ -48,7 +48,7 @@ pub fn save_mail_accounts(
 }
 
 /// A mail account at an IMAP server: the same program as Gmail's, in a process of its own that gets only this account
-/// (ADR 0022, ADR 0094). It searches and reads, and moves a mail between the inbox, the archive and Spam; the model is
+/// (ADR 0022, ADR 0096). It searches and reads, and moves a mail between the inbox, the archive and Spam; the model is
 /// offered the two Lookups only (`button_only` of the OutboundPort). The program starts every mail id with the name of
 /// the account.
 pub struct ImapMailConnector {
