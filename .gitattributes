@@ -3,3 +3,6 @@
 * text=auto eol=lf
 # Calendar fixtures keep the line ends they were captured with.
 *.ics -text
+# GitHub takes .ws for Witcher Script. Linguist does not know Wirespec, so this leaves the contract out of the language
+# statistics.
+*.ws linguist-language=Wirespec
