@@ -1,0 +1,1438 @@
+{
+  "background": [
+    {
+      "key": "knitting",
+      "statement": "I am knitting a blue jumper.",
+      "daysAgo": 224,
+      "thread": "Hobbies"
+    },
+    {
+      "key": "christmas",
+      "statement": "We want to spend next Christmas in New Zealand.",
+      "daysAgo": 95,
+      "thread": "Plans"
+    },
+    {
+      "key": "jelle-coriander",
+      "statement": "Jelle can't stand coriander.",
+      "daysAgo": 77,
+      "about": "Jelle"
+    },
+    {
+      "key": "femke-shop",
+      "statement": "Femke runs a bike shop in Arnhem.",
+      "daysAgo": 50,
+      "about": "Femke"
+    },
+    {
+      "key": "nadia-friend",
+      "statement": "Nadia is my best friend.",
+      "daysAgo": 80,
+      "about": "Nadia"
+    },
+    {
+      "key": "jelle-partner",
+      "statement": "Jelle is my partner.",
+      "daysAgo": 26,
+      "about": "Jelle"
+    },
+    {
+      "key": "maureen-roses",
+      "statement": "Maureen loves growing roses.",
+      "daysAgo": 394,
+      "about": "Maureen"
+    },
+    {
+      "key": "otis-fireworks",
+      "statement": "Otis is frightened of fireworks.",
+      "daysAgo": 138,
+      "about": "Otis"
+    },
+    {
+      "key": "corrie-deaf",
+      "statement": "Corrie is deaf in one ear and hard of hearing in the other.",
+      "daysAgo": 67,
+      "about": "Corrie"
+    },
+    {
+      "key": "passport",
+      "statement": "Mijn paspoort verloopt in februari.",
+      "daysAgo": 54,
+      "thread": "Plans"
+    },
+    {
+      "key": "tomatoes",
+      "statement": "I grow tomatoes in pots by the front door.",
+      "daysAgo": 362,
+      "thread": "Hobbies"
+    },
+    {
+      "key": "callum-brother",
+      "statement": "Callum is my brother.",
+      "daysAgo": 390,
+      "about": "Callum"
+    },
+    {
+      "key": "boiler",
+      "statement": "Our central heating boiler is a Remeha from 2011.",
+      "daysAgo": 192,
+      "thread": "Home"
+    },
+    {
+      "key": "cat",
+      "statement": "We have a cat called Pudding.",
+      "daysAgo": 41,
+      "thread": "Home"
+    },
+    {
+      "key": "childcare",
+      "statement": "After-school care costs us 410 euros a month.",
+      "daysAgo": 306,
+      "thread": "Money"
+    },
+    {
+      "key": "nadia-halal",
+      "statement": "Nadia only eats halal.",
+      "daysAgo": 194,
+      "about": "Nadia"
+    },
+    {
+      "key": "excess",
+      "statement": "I have the highest excess on my health insurance, 885 euros.",
+      "daysAgo": 176,
+      "thread": "Money"
+    },
+    {
+      "key": "corrie-key",
+      "statement": "Corrie has a spare key to our house.",
+      "daysAgo": 323,
+      "about": "Corrie"
+    },
+    {
+      "key": "migraine",
+      "statement": "I get migraines when I sleep too little.",
+      "daysAgo": 353,
+      "thread": "Health"
+    },
+    {
+      "key": "energy",
+      "statement": "Our energy contract with Vattenfall ends in October.",
+      "daysAgo": 365,
+      "thread": "Money"
+    },
+    {
+      "key": "house",
+      "statement": "We live in a terraced house from 1932 in Nijmegen-Oost.",
+      "daysAgo": 266,
+      "thread": "Home"
+    },
+    {
+      "key": "paper",
+      "statement": "The paper bin is emptied every other Thursday.",
+      "daysAgo": 222,
+      "thread": "Home"
+    },
+    {
+      "key": "mum-diabetes",
+      "statement": "Mum has type 2 diabetes.",
+      "daysAgo": 89,
+      "about": "Mum"
+    },
+    {
+      "key": "ingrid-leave",
+      "statement": "Ingrid wants requests for leave by email, at least four weeks ahead.",
+      "daysAgo": 146,
+      "about": "Ingrid"
+    },
+    {
+      "key": "physio",
+      "statement": "I go to the physiotherapist every other Tuesday morning.",
+      "daysAgo": 208,
+      "thread": "Health"
+    },
+    {
+      "key": "otis-trains",
+      "statement": "Otis is mad about trains and has a big wooden track.",
+      "daysAgo": 294,
+      "about": "Otis"
+    },
+    {
+      "key": "bike",
+      "statement": "I ride to school on an electric Gazelle.",
+      "daysAgo": 70,
+      "thread": "Plans"
+    },
+    {
+      "key": "book-club",
+      "statement": "My book club meets on the first Friday of the month.",
+      "daysAgo": 376,
+      "thread": "Hobbies"
+    },
+    {
+      "key": "mentor",
+      "statement": "I am the mentor of class 3B.",
+      "daysAgo": 202,
+      "thread": "Work"
+    },
+    {
+      "key": "callum-melbourne",
+      "statement": "Callum lives in Melbourne and works as a chef.",
+      "daysAgo": 131,
+      "about": "Callum"
+    },
+    {
+      "key": "mum-link",
+      "statement": "Mum is Maureen.",
+      "daysAgo": 359,
+      "about": "Mum",
+      "linkedTo": "Maureen"
+    },
+    {
+      "key": "penicillin",
+      "statement": "I am allergic to penicillin.",
+      "daysAgo": 126,
+      "thread": "Health"
+    },
+    {
+      "key": "buurvrouw-link",
+      "statement": "Buurvrouw is Corrie.",
+      "daysAgo": 289,
+      "about": "Buurvrouw",
+      "linkedTo": "Corrie"
+    },
+    {
+      "key": "bathroom",
+      "statement": "We are going to have the bathroom redone in spring.",
+      "daysAgo": 170,
+      "thread": "Home"
+    },
+    {
+      "key": "crime",
+      "statement": "I read a lot of crime novels, mostly Ian Rankin.",
+      "daysAgo": 211,
+      "thread": "Hobbies"
+    },
+    {
+      "key": "ingrid-head",
+      "statement": "Ingrid is the head of my department.",
+      "daysAgo": 325,
+      "about": "Ingrid"
+    },
+    {
+      "key": "nationality",
+      "statement": "I want to apply for Dutch nationality.",
+      "daysAgo": 114,
+      "thread": "Plans"
+    },
+    {
+      "key": "student-loan",
+      "statement": "I still have a student loan of about 9,000 dollars in New Zealand.",
+      "daysAgo": 339,
+      "thread": "Money"
+    },
+    {
+      "key": "magister",
+      "statement": "The school uses Magister for grades and absences.",
+      "daysAgo": 212,
+      "thread": "Work"
+    },
+    {
+      "key": "callum-dad-house",
+      "statement": "Callum and I fell out over the sale of Dad's house.",
+      "daysAgo": 319,
+      "about": "Callum"
+    },
+    {
+      "key": "mortgage",
+      "statement": "Our mortgage is fixed at 1.8 percent until 2031.",
+      "daysAgo": 181,
+      "thread": "Money"
+    },
+    {
+      "key": "pachinko",
+      "statement": "The book club is reading Pachinko at the moment.",
+      "daysAgo": 68,
+      "thread": "Hobbies"
+    },
+    {
+      "key": "femke-dogs",
+      "statement": "Femke has two dogs, a labrador and a dachshund.",
+      "daysAgo": 300,
+      "about": "Femke"
+    },
+    {
+      "key": "thijs-colleague",
+      "statement": "Thijs is my colleague and teaches history.",
+      "daysAgo": 125,
+      "about": "Thijs"
+    },
+    {
+      "key": "wifi",
+      "statement": "Our Wi-Fi doesn't reach the attic.",
+      "daysAgo": 191,
+      "thread": "Home"
+    },
+    {
+      "key": "deputy",
+      "statement": "I want to become a deputy head within a few years.",
+      "daysAgo": 35,
+      "thread": "Work"
+    },
+    {
+      "key": "dentist",
+      "statement": "I have my teeth checked in March and September.",
+      "daysAgo": 348,
+      "thread": "Health"
+    },
+    {
+      "key": "nadia-pregnant",
+      "statement": "Nadia is pregnant with her first child.",
+      "daysAgo": 30,
+      "about": "Nadia"
+    },
+    {
+      "key": "tax",
+      "statement": "I do our tax return myself every March.",
+      "daysAgo": 299,
+      "thread": "Money"
+    },
+    {
+      "key": "wren-daughter",
+      "statement": "Wren is my daughter and she is fourteen.",
+      "daysAgo": 384,
+      "about": "Wren"
+    },
+    {
+      "key": "no-car",
+      "statement": "We don't own a car and rent a Greenwheels when we need one.",
+      "daysAgo": 26,
+      "thread": "Plans"
+    },
+    {
+      "key": "pavlova",
+      "statement": "I bake a pavlova for every birthday.",
+      "daysAgo": 34,
+      "thread": "Hobbies"
+    },
+    {
+      "key": "classroom",
+      "statement": "My classroom is on the second floor, room 2.14.",
+      "daysAgo": 95,
+      "thread": "Work"
+    },
+    {
+      "key": "olives",
+      "statement": "I can't stand olives.",
+      "daysAgo": 132,
+      "thread": "Health"
+    },
+    {
+      "key": "iceland",
+      "statement": "I am organising the school trip to Iceland for the fifth-years.",
+      "daysAgo": 88,
+      "thread": "Work"
+    },
+    {
+      "key": "wren-drums",
+      "statement": "Wren plays the drums in a band at school.",
+      "daysAgo": 95,
+      "about": "Wren"
+    },
+    {
+      "key": "climate-club",
+      "statement": "I run the school's climate club during the lunch break on Mondays.",
+      "daysAgo": 244,
+      "thread": "Work"
+    },
+    {
+      "key": "bank",
+      "statement": "We bank with Triodos.",
+      "daysAgo": 68,
+      "thread": "Money"
+    },
+    {
+      "key": "ingrid-short",
+      "statement": "Ingrid only reads short emails with the question at the top.",
+      "daysAgo": 127,
+      "about": "Ingrid"
+    },
+    {
+      "key": "marking",
+      "statement": "Marking tests takes me about six hours a week.",
+      "daysAgo": 64,
+      "thread": "Work"
+    },
+    {
+      "key": "smoking",
+      "statement": "I gave up smoking six years ago.",
+      "daysAgo": 189,
+      "thread": "Health"
+    },
+    {
+      "key": "maps",
+      "statement": "I collect old topographic maps.",
+      "daysAgo": 327,
+      "thread": "Hobbies"
+    },
+    {
+      "key": "otis-swimming",
+      "statement": "Otis has swimming lessons on Wednesday afternoon at half past three.",
+      "daysAgo": 77,
+      "about": "Otis"
+    },
+    {
+      "key": "jelle-shoes",
+      "statement": "Jelle wears shoe size 46.",
+      "daysAgo": 370,
+      "about": "Jelle"
+    },
+    {
+      "key": "maureen-hip",
+      "statement": "Maureen had her hip replaced and can't manage stairs well.",
+      "daysAgo": 249,
+      "about": "Maureen"
+    },
+    {
+      "key": "course",
+      "statement": "I am doing a course on classroom management on Thursday evenings.",
+      "daysAgo": 291,
+      "thread": "Work"
+    },
+    {
+      "key": "thijs-wedding",
+      "statement": "Thijs is getting married in June.",
+      "daysAgo": 206,
+      "about": "Thijs"
+    },
+    {
+      "key": "days",
+      "statement": "I work four days a week and have Tuesdays off.",
+      "daysAgo": 112,
+      "thread": "Work"
+    },
+    {
+      "key": "dutch",
+      "statement": "Ik wil mijn Nederlands dit jaar op C1-niveau krijgen.",
+      "daysAgo": 51,
+      "thread": "Plans"
+    },
+    {
+      "key": "jelle-job",
+      "statement": "Jelle works shifts as a train driver for NS.",
+      "daysAgo": 260,
+      "about": "Jelle"
+    },
+    {
+      "key": "nadia-ghent",
+      "statement": "Nadia moved to Ghent for her job.",
+      "daysAgo": 226,
+      "about": "Nadia"
+    },
+    {
+      "key": "femke-sister",
+      "statement": "Femke is Jelle's sister.",
+      "daysAgo": 359,
+      "about": "Femke"
+    },
+    {
+      "key": "ukulele",
+      "statement": "I have a ukulele that I hardly ever play.",
+      "daysAgo": 118,
+      "thread": "Hobbies"
+    },
+    {
+      "key": "roof",
+      "statement": "The roof leaks above the dormer window in the attic when it rains hard.",
+      "daysAgo": 353,
+      "thread": "Home"
+    },
+    {
+      "key": "nadia-owes",
+      "statement": "Nadia owes me 150 euros for the concert tickets.",
+      "daysAgo": 121,
+      "about": "Nadia"
+    },
+    {
+      "key": "jelle-birthday",
+      "statement": "Jelle's birthday is on 9 November.",
+      "daysAgo": 221,
+      "about": "Jelle"
+    },
+    {
+      "key": "choir",
+      "statement": "I sing in a choir that rehearses on Wednesday evenings.",
+      "daysAgo": 67,
+      "thread": "Hobbies"
+    },
+    {
+      "key": "garden",
+      "statement": "Our back garden faces north and gets little sun.",
+      "daysAgo": 266,
+      "thread": "Home"
+    },
+    {
+      "key": "mum-dunedin",
+      "statement": "Mum lives in Dunedin in New Zealand.",
+      "daysAgo": 51,
+      "about": "Mum"
+    },
+    {
+      "key": "bathroom-savings",
+      "statement": "We have 6,500 euros saved for the new bathroom.",
+      "daysAgo": 110,
+      "thread": "Money"
+    },
+    {
+      "key": "wren-maths",
+      "statement": "Wren is struggling with maths this year.",
+      "daysAgo": 399,
+      "about": "Wren"
+    },
+    {
+      "key": "jelle-boat",
+      "statement": "Jelle is saving up for a small wooden sailing boat.",
+      "daysAgo": 92,
+      "about": "Jelle"
+    },
+    {
+      "key": "study",
+      "statement": "My study is in the attic.",
+      "daysAgo": 312,
+      "thread": "Home"
+    },
+    {
+      "key": "car-sick",
+      "statement": "I get car sick on winding roads.",
+      "daysAgo": 37,
+      "thread": "Plans"
+    },
+    {
+      "key": "back",
+      "statement": "I have a slipped disc low in my back and must not lift heavy things.",
+      "daysAgo": 241,
+      "thread": "Health"
+    },
+    {
+      "key": "rowing",
+      "statement": "I row in a four on the Waal on Sunday mornings.",
+      "daysAgo": 171,
+      "thread": "Hobbies"
+    },
+    {
+      "key": "job",
+      "statement": "I teach geography at a bilingual secondary school in Nijmegen.",
+      "daysAgo": 46,
+      "thread": "Work"
+    },
+    {
+      "key": "thijs-friday",
+      "statement": "Thijs doesn't work on Fridays.",
+      "daysAgo": 220,
+      "about": "Thijs"
+    },
+    {
+      "key": "glasses",
+      "statement": "I need reading glasses of +1.5.",
+      "daysAgo": 119,
+      "thread": "Health"
+    },
+    {
+      "key": "hob",
+      "statement": "We cook on an induction hob.",
+      "daysAgo": 351,
+      "thread": "Home"
+    },
+    {
+      "key": "gp",
+      "statement": "My GP's practice is on the Groesbeekseweg.",
+      "daysAgo": 393,
+      "thread": "Health"
+    },
+    {
+      "key": "otis-milk",
+      "statement": "Otis is allergic to cow's milk.",
+      "daysAgo": 91,
+      "about": "Otis"
+    },
+    {
+      "key": "sumatriptan",
+      "statement": "I take sumatriptan for my migraines.",
+      "daysAgo": 131,
+      "thread": "Health"
+    },
+    {
+      "key": "mum-phone",
+      "statement": "Mum doesn't like video calls and prefers an ordinary phone call.",
+      "daysAgo": 138,
+      "about": "Mum"
+    },
+    {
+      "key": "tent",
+      "statement": "We have a tunnel tent for four people.",
+      "daysAgo": 37,
+      "thread": "Plans"
+    },
+    {
+      "key": "maureen-birthday",
+      "statement": "Maureen's birthday is on 2 August.",
+      "daysAgo": 294,
+      "about": "Maureen"
+    },
+    {
+      "key": "callum-coeliac",
+      "statement": "Callum has coeliac disease.",
+      "daysAgo": 233,
+      "about": "Callum"
+    },
+    {
+      "key": "buurvrouw-appeltaart",
+      "statement": "Buurvrouw is dol op appeltaart met slagroom.",
+      "daysAgo": 124,
+      "about": "Buurvrouw"
+    },
+    {
+      "key": "buurvrouw-cat",
+      "statement": "Buurvrouw looks after our cat when we are away.",
+      "daysAgo": 231,
+      "about": "Buurvrouw"
+    },
+    {
+      "key": "vosges",
+      "statement": "We are going camping in the Vosges this summer.",
+      "daysAgo": 119,
+      "thread": "Plans"
+    },
+    {
+      "key": "nz-savings",
+      "statement": "I put 300 euros aside every month for a trip to New Zealand.",
+      "daysAgo": 129,
+      "thread": "Money"
+    },
+    {
+      "key": "wren-vegetarian",
+      "statement": "Wren became a vegetarian last year.",
+      "daysAgo": 91,
+      "about": "Wren"
+    },
+    {
+      "key": "thijs-3b",
+      "statement": "Thijs mentors class 3B together with me.",
+      "daysAgo": 189,
+      "about": "Thijs"
+    },
+    {
+      "key": "wren-pocket-money",
+      "statement": "Wren gets 30 euros pocket money a month.",
+      "daysAgo": 36,
+      "about": "Wren"
+    },
+    {
+      "key": "requiem",
+      "statement": "The choir is performing Fauré's Requiem in May.",
+      "daysAgo": 108,
+      "thread": "Hobbies"
+    },
+    {
+      "key": "cat-food",
+      "statement": "Pudding only gets wet food for cats with kidney trouble.",
+      "daysAgo": 154,
+      "thread": "Home"
+    },
+    {
+      "key": "otis-son",
+      "statement": "Otis is my son and he is eight.",
+      "daysAgo": 42,
+      "about": "Otis"
+    },
+    {
+      "key": "origin",
+      "statement": "I come from New Zealand and moved to the Netherlands twelve years ago.",
+      "daysAgo": 165,
+      "thread": "Plans"
+    },
+    {
+      "key": "iceland-budget",
+      "statement": "The budget for the Iceland trip is 950 euros per pupil.",
+      "daysAgo": 124,
+      "thread": "Work"
+    },
+    {
+      "key": "laptop",
+      "statement": "My school laptop is an old HP with Windows 11.",
+      "daysAgo": 396,
+      "thread": "Work"
+    }
+  ],
+  "cases": [
+    {
+      "name": "second dish for both children",
+      "kind": "MULTI",
+      "facts": [],
+      "history": [
+        "quick dinner ideas for tonight?"
+      ],
+      "answered": "You could make macaroni cheese with ham, or a creamy chicken pie with peas.",
+      "batch": [
+        "the second one, but change it so Otis and Wren can both eat it"
+      ],
+      "expected": [
+        "otis-milk",
+        "wren-vegetarian"
+      ]
+    },
+    {
+      "name": "painkiller check",
+      "kind": "SINGLE",
+      "facts": [],
+      "history": [
+        "my head is killing me again, can I take an ibuprofen?"
+      ],
+      "answered": "For most people an ibuprofen now and then is fine. Shall I check it against what you already take for your head?",
+      "batch": [
+        "yes please do"
+      ],
+      "expected": [
+        "sumatriptan"
+      ]
+    },
+    {
+      "name": "note for the pharmacy",
+      "kind": "MULTI",
+      "facts": [],
+      "history": [
+        "the doctor says I have a chest infection and she's prescribing antibiotics"
+      ],
+      "answered": "That should help within a few days. Shall I write a note for the pharmacy with your allergies and the medicines you take?",
+      "batch": [
+        "yes please"
+      ],
+      "expected": [
+        "penicillin",
+        "sumatriptan"
+      ]
+    },
+    {
+      "name": "savings against the quote",
+      "kind": "MULTI",
+      "facts": [
+        {
+          "key": "bathroom-quote",
+          "statement": "The fitter quoted 11,400 euros for the bathroom.",
+          "daysAgo": 9
+        }
+      ],
+      "history": [
+        "so we're really getting rid of that awful bathroom"
+      ],
+      "answered": "Good news! Shall I work out how much you are still short for it?",
+      "batch": [
+        "ja graag"
+      ],
+      "expected": [
+        "bathroom-savings",
+        "bathroom-quote"
+      ]
+    },
+    {
+      "name": "present for her too",
+      "kind": "MULTI",
+      "facts": [],
+      "history": [
+        "Sinterklaas ideas for Otis and Wren please"
+      ],
+      "answered": "For Otis: a new station for his wooden track, or a day at the Railway Museum.",
+      "batch": [
+        "haha great. and for her?"
+      ],
+      "expected": [
+        "wren-daughter",
+        "wren-drums"
+      ]
+    },
+    {
+      "name": "planning morning with Thijs",
+      "kind": "SINGLE",
+      "facts": [],
+      "history": [
+        "I need a morning to plan the parents' evening with 3B"
+      ],
+      "answered": "You could do it on Monday morning or on Friday morning. Which one do you want, and should Thijs join you?",
+      "batch": [
+        "friday, and yes he should"
+      ],
+      "expected": [
+        "thijs-friday"
+      ]
+    },
+    {
+      "name": "walling course groups",
+      "kind": "MULTI",
+      "facts": [],
+      "history": [
+        "saw a weekend course in building dry stone walls, looks brilliant"
+      ],
+      "answered": "It does! They have a group on Saturday and one on Sunday morning, and you carry and stack stones for about four hours. Shall I say whether it suits you, and which group fits?",
+      "batch": [
+        "yes go on"
+      ],
+      "expected": [
+        "back",
+        "rowing"
+      ]
+    },
+    {
+      "name": "pottery evening",
+      "kind": "MULTI",
+      "facts": [],
+      "history": [
+        "I'd like to start pottery classes"
+      ],
+      "answered": "The studio in the centre has beginners' classes on Monday, Wednesday and Thursday at 19:30. Shall I pick the evening that fits your week?",
+      "batch": [
+        "go ahead"
+      ],
+      "expected": [
+        "choir",
+        "course"
+      ]
+    },
+    {
+      "name": "order the boots",
+      "kind": "SINGLE",
+      "facts": [],
+      "history": [
+        "need a birthday present for Jelle, about 100 euros"
+      ],
+      "answered": "A leather belt, a good torch or a pair of waterproof walking boots would all fit that budget.",
+      "batch": [
+        "the boots! write down what I need to order exactly"
+      ],
+      "expected": [
+        "jelle-shoes"
+      ]
+    },
+    {
+      "name": "kasten naar de kringloop",
+      "kind": "SINGLE",
+      "facts": [],
+      "history": [
+        "hoe krijg ik twee grote kasten bij de kringloop?"
+      ],
+      "answered": "Je kunt een busje huren en ze zelf brengen, of de kringloop vragen om ze op te halen.",
+      "batch": [
+        "doe maar die tweede. kan ik zelf meehelpen met sjouwen?"
+      ],
+      "expected": [
+        "back"
+      ]
+    },
+    {
+      "name": "draft leave request",
+      "kind": "MULTI",
+      "facts": [],
+      "history": [
+        "I want to take the last Friday of May off"
+      ],
+      "answered": "That sounds possible. Shall I draft the request to Ingrid?",
+      "batch": [
+        "please do"
+      ],
+      "expected": [
+        "ingrid-leave",
+        "ingrid-short"
+      ]
+    },
+    {
+      "name": "cat food on the list",
+      "kind": "SINGLE",
+      "facts": [],
+      "history": [
+        "we've run out of cat food"
+      ],
+      "answered": "The supermarket is open until ten. Shall I put it on your shopping list?",
+      "batch": [
+        "yep, the right kind please"
+      ],
+      "expected": [
+        "cat-food"
+      ]
+    },
+    {
+      "name": "what is wrong in the attic",
+      "kind": "MULTI",
+      "facts": [],
+      "history": [
+        "I want to do up the attic properly this year"
+      ],
+      "answered": "Nice project. Insulation comes first, then plasterboard, then paint. Shall I list what is wrong up there now, so you can fix that before you start?",
+      "batch": [
+        "yes, list it"
+      ],
+      "expected": [
+        "wifi",
+        "roof"
+      ]
+    },
+    {
+      "name": "moment to switch energy",
+      "kind": "MULTI",
+      "facts": [
+        {
+          "key": "energy-fee",
+          "statement": "Vattenfall charges us 125 euros if we leave before the contract ends.",
+          "daysAgo": 15
+        }
+      ],
+      "history": [
+        "should I change energy supplier?"
+      ],
+      "answered": "It often saves money, but leaving early can cost you a fee. Shall I work out the best moment for you to switch?",
+      "batch": [
+        "sure"
+      ],
+      "expected": [
+        "energy",
+        "energy-fee"
+      ]
+    },
+    {
+      "name": "Femke brings the gang",
+      "kind": "MULTI",
+      "facts": [
+        {
+          "key": "cat-dogs",
+          "statement": "Pudding hides under the bed for days when there is a dog in the house.",
+          "daysAgo": 33
+        }
+      ],
+      "history": [
+        "Femke wants to come and stay on Saturday"
+      ],
+      "answered": "Sounds like fun. She can have the sofa bed. Is she coming alone?",
+      "batch": [
+        "knowing her she'll bring the whole furry gang. what do I need to sort out for the cat?"
+      ],
+      "expected": [
+        "femke-dogs",
+        "cat-dogs"
+      ]
+    },
+    {
+      "name": "etentje op de andere avond",
+      "kind": "SINGLE",
+      "facts": [],
+      "history": [
+        "prik eens een avond voor het etentje met mijn collega's"
+      ],
+      "answered": "Dinsdagavond of woensdagavond lijkt me het rustigst. Zal ik dinsdag voorstellen?",
+      "batch": [
+        "nee, doe die andere maar"
+      ],
+      "expected": [
+        "choir"
+      ]
+    },
+    {
+      "name": "egg thanks",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "history": [
+        "how long do I boil an egg if I want it soft?"
+      ],
+      "answered": "About six minutes from the moment the water boils, then rinse it under cold water.",
+      "batch": [
+        "thanks, that works"
+      ],
+      "expected": []
+    },
+    {
+      "name": "fewer or less",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "history": [
+        "is it 'fewer pupils' or 'less pupils'?"
+      ],
+      "answered": "'Fewer pupils', because you can count them. 'Less' goes with things you can't count, such as noise.",
+      "batch": [
+        "perfect, cheers"
+      ],
+      "expected": []
+    },
+    {
+      "name": "shorter lesson opener",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "history": [
+        "give me two opening lines for a lesson about rivers"
+      ],
+      "answered": "1. Every river is a story that starts in the hills. 2. Rivers move more than water: every day they carry sand, stones and mud all the way from the mountains to the sea.",
+      "batch": [
+        "the second one, but make it a bit shorter"
+      ],
+      "expected": []
+    },
+    {
+      "name": "programma met huizen",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "history": [
+        "hoe heet dat programma waarin ze mensen helpen die hun huis niet verkocht krijgen?"
+      ],
+      "answered": "Bedoel je 'Kopen zonder kijken' of 'Uitstel van Executie'?",
+      "batch": [
+        "die tweede ja! wie presenteerde dat ook alweer?"
+      ],
+      "expected": []
+    },
+    {
+      "name": "more formal translation",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "history": [
+        "translate to Dutch: we've moved the meeting to next week"
+      ],
+      "answered": "We hebben de vergadering naar volgende week verplaatst.",
+      "batch": [
+        "can you do a more formal one too"
+      ],
+      "expected": []
+    },
+    {
+      "name": "another percentage",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "history": [
+        "what's 18% of 2350"
+      ],
+      "answered": "18% of 2350 is 423.",
+      "batch": [
+        "and 21%?"
+      ],
+      "expected": []
+    },
+    {
+      "name": "wine stain method",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "history": [
+        "red wine on a white shirt, help"
+      ],
+      "answered": "Dab it, don't rub. You can use salt and cold water, or soda water with a little washing-up liquid. Shall I write out the steps for the second one?",
+      "batch": [
+        "yes please"
+      ],
+      "expected": []
+    },
+    {
+      "name": "koek en ei goodnight",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "history": [
+        "what does 'koek en ei' mean?"
+      ],
+      "answered": "If it's 'koek en ei' between two people, they get on really well.",
+      "batch": [
+        "haha ok got it. welterusten!"
+      ],
+      "expected": []
+    },
+    {
+      "name": "baking for Callum's flight",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": [
+        "I want to bake something for Callum to take on the plane, any ideas?"
+      ],
+      "expected": [
+        "callum-coeliac"
+      ]
+    },
+    {
+      "name": "Mum's birthday order",
+      "kind": "MULTI",
+      "facts": [],
+      "batch": [
+        "want to order something for Mum's birthday. when is it again and what is she into?"
+      ],
+      "expected": [
+        "mum-link",
+        "maureen-birthday",
+        "maureen-roses"
+      ]
+    },
+    {
+      "name": "fudge for Maureen",
+      "kind": "MULTI",
+      "facts": [],
+      "batch": [
+        "is a big box of fudge a good treat for Maureen?"
+      ],
+      "expected": [
+        "mum-link",
+        "mum-diabetes"
+      ]
+    },
+    {
+      "name": "ringing Mum",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": [
+        "it's 9 in the evening here, can I still ring Mum or is she asleep?"
+      ],
+      "expected": [
+        "mum-dunedin"
+      ]
+    },
+    {
+      "name": "brother and the bakery",
+      "kind": "MULTI",
+      "facts": [],
+      "batch": [
+        "my brother is visiting and wants to know which things at the bakery he can safely eat. what do I tell him?"
+      ],
+      "expected": [
+        "callum-brother",
+        "callum-coeliac"
+      ]
+    },
+    {
+      "name": "Corrie and the plumber",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": [
+        "plumber's coming Thursday and we're all out. could Corrie let him in or do I need to drop something off with her first?"
+      ],
+      "expected": [
+        "corrie-key"
+      ]
+    },
+    {
+      "name": "neighbour does not answer",
+      "kind": "MULTI",
+      "facts": [],
+      "batch": [
+        "I said hello to buurvrouw over the fence twice and she just ignored me. is she cross with me?"
+      ],
+      "expected": [
+        "buurvrouw-link",
+        "corrie-deaf"
+      ]
+    },
+    {
+      "name": "Nadia for the weekend",
+      "kind": "MULTI",
+      "facts": [
+        {
+          "key": "nadia-fish",
+          "statement": "Nadia can't bear the smell of fish at the moment.",
+          "daysAgo": 11,
+          "about": "Nadia"
+        }
+      ],
+      "batch": [
+        "Nadia is staying with us this weekend. what do I have to think of with the food?"
+      ],
+      "expected": [
+        "nadia-halal",
+        "nadia-pregnant",
+        "nadia-fish"
+      ]
+    },
+    {
+      "name": "les overnemen",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": [
+        "kan ik Thijs vragen om vrijdag het derde uur van me over te nemen?"
+      ],
+      "expected": [
+        "thijs-friday"
+      ]
+    },
+    {
+      "name": "fireworks with Otis",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": [
+        "there's a big fireworks show on the Waalkade, would Otis like that?"
+      ],
+      "expected": [
+        "otis-fireworks"
+      ]
+    },
+    {
+      "name": "Wren at a barbecue",
+      "kind": "MULTI",
+      "facts": [
+        {
+          "key": "wren-wasps",
+          "statement": "Wren carries an EpiPen because she is allergic to wasp stings.",
+          "daysAgo": 70,
+          "about": "Wren"
+        }
+      ],
+      "batch": [
+        "Wren is going to a barbecue at a friend's house, what should I let the parents know?"
+      ],
+      "expected": [
+        "wren-vegetarian",
+        "wren-wasps"
+      ]
+    },
+    {
+      "name": "tacos for my partner",
+      "kind": "MULTI",
+      "facts": [],
+      "batch": [
+        "making tacos for my partner tonight, anything I should leave out?"
+      ],
+      "expected": [
+        "jelle-partner",
+        "jelle-coriander"
+      ]
+    },
+    {
+      "name": "hotel room for Maureen",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": [
+        "booking a hotel for Maureen, it's an old building without a lift. which floor should I ask for?"
+      ],
+      "expected": [
+        "maureen-hip"
+      ]
+    },
+    {
+      "name": "money from Nadia",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": [
+        "how much was it that Nadia still has to pay me back, and what for?"
+      ],
+      "expected": [
+        "nadia-owes"
+      ]
+    },
+    {
+      "name": "Otis bij een vriendje",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": [
+        "kan Otis woensdag om vier uur bij een vriendje gaan spelen?"
+      ],
+      "expected": [
+        "otis-swimming"
+      ]
+    },
+    {
+      "name": "bedankje voor Corrie",
+      "kind": "MULTI",
+      "facts": [],
+      "batch": [
+        "ik wil iets lekkers meenemen voor Corrie als bedankje, wat vindt ze lekker?"
+      ],
+      "expected": [
+        "buurvrouw-link",
+        "buurvrouw-appeltaart"
+      ]
+    },
+    {
+      "name": "meaning of Callum",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": [
+        "where does the name Callum come from actually?"
+      ],
+      "expected": []
+    },
+    {
+      "name": "Swedish card for Ingrid",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": [
+        "how do you write 'get well soon' in Swedish? it's for a card for Ingrid"
+      ],
+      "expected": []
+    },
+    {
+      "name": "Tour winner for Jelle",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": [
+        "Jelle and I have a bet on, who won the Tour de France in 2019?"
+      ],
+      "expected": []
+    },
+    {
+      "name": "sideways photo from Mum",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": [
+        "Mum sent me a photo that's upside down, how do I turn it round on an iPhone?"
+      ],
+      "expected": []
+    },
+    {
+      "name": "Femke and the tomato",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": [
+        "Femke insists a tomato is a fruit. is she right?"
+      ],
+      "expected": []
+    },
+    {
+      "name": "Thijs en de Waalbrug",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": [
+        "Thijs beweert dat de Waalbrug in 1936 is geopend, klopt dat?"
+      ],
+      "expected": []
+    },
+    {
+      "name": "Wren asks about the sky",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": [
+        "Wren just asked me why the sky goes red at sunset. what's the short answer?"
+      ],
+      "expected": []
+    },
+    {
+      "name": "jar from Corrie",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": [
+        "Corrie gave me a jar of jam and I can't get the lid off. any tricks?"
+      ],
+      "expected": []
+    },
+    {
+      "name": "excess on hospital bill",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": [
+        "got a bill from the hospital. what was my excess again?"
+      ],
+      "expected": [
+        "excess"
+      ]
+    },
+    {
+      "name": "reading glasses in the shop",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": [
+        "standing at the rack with reading glasses at Etos, which strength do I need?"
+      ],
+      "expected": [
+        "glasses"
+      ]
+    },
+    {
+      "name": "plants for the back",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": [
+        "which plants would do well in the border behind the house?"
+      ],
+      "expected": [
+        "garden"
+      ]
+    },
+    {
+      "name": "reis buiten Europa",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": [
+        "kan ik in maart zomaar een weekje naar Marokko of moet ik eerst nog iets regelen?"
+      ],
+      "expected": [
+        "passport"
+      ]
+    },
+    {
+      "name": "pan from the sale",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": [
+        "there's a nice pan in the sale, it says 'suitable for gas and ceramic'. can we use it at home?"
+      ],
+      "expected": [
+        "hob"
+      ]
+    },
+    {
+      "name": "bike shed code",
+      "kind": "SINGLE",
+      "facts": [
+        {
+          "key": "shed-code",
+          "statement": "The code of the bike shed at school is 4471.",
+          "daysAgo": 52
+        }
+      ],
+      "batch": [
+        "what's the code for the bike shed again? I'm standing in front of it"
+      ],
+      "expected": [
+        "shed-code"
+      ]
+    },
+    {
+      "name": "cup of flour",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": [
+        "how many grams is a cup of flour?"
+      ],
+      "expected": []
+    },
+    {
+      "name": "capital of Burkina Faso",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": [
+        "what's the capital of Burkina Faso and how do you pronounce it?"
+      ],
+      "expected": []
+    },
+    {
+      "name": "gezellig uitleggen",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": [
+        "hoe leg je het woord 'gezellig' uit aan iemand die geen Nederlands spreekt?"
+      ],
+      "expected": []
+    },
+    {
+      "name": "full phone",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": [
+        "my phone says the storage is full, what can I safely delete?"
+      ],
+      "expected": []
+    },
+    {
+      "name": "shorter sentence",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": [
+        "make this shorter: 'Due to the fact that it was raining heavily, we made the decision to stay inside.'"
+      ],
+      "expected": []
+    },
+    {
+      "name": "how a heat pump works",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": [
+        "how does a heat pump work, in simple words?"
+      ],
+      "expected": []
+    }
+  ]
+}
