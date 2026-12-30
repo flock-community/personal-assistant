@@ -33,7 +33,7 @@ fn not_offered<T>() -> Result<T, Failure> {
 
 /// The user's mailbox behind the nine tools: the Gmail API with a refresh token, IMAP with an app password (ADR 0089),
 /// or a mail account at another IMAP server. There is one method for each tool, so no way can do more than another.
-/// Every mail account searches and reads; it refuses each tool it has no method for.
+/// Every mail account searches and reads; it refuses each tool it has no method for, so another account changes no label.
 #[allow(async_fn_in_trait)]
 pub trait Mailbox {
     async fn search(&self, query: &str, max_results: u32) -> Result<Vec<MessageSummary>, Failure> {

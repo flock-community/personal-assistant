@@ -39,8 +39,9 @@ describe("dates", () => {
 });
 
 describe("folders", () => {
-  it("are the inbox and the draft replies for an account without labels", () => {
-    expect(PLAIN_FOLDERS.map((folder) => folder.name)).toEqual(["Inbox", DRAFT_REPLIES.name]);
+  it("are the folders every mail server has for an account without labels", () => {
+    expect(PLAIN_FOLDERS.map((folder) => folder.name)).toEqual(["Inbox", "Sent", "Unread", "Archive", "Spam", DRAFT_REPLIES.name]);
+    expect(PLAIN_FOLDERS.map((folder) => folder.query).slice(0, -1)).toEqual(["in:inbox", "in:sent", "is:unread in:inbox", "in:archive", "in:spam"]);
   });
   it("orders the system labels, drops the rest, lists Draft replies and sorts the user's labels", () => {
     const labels = [

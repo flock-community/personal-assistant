@@ -64,6 +64,13 @@ const BUTTON_ACTS: [(&str, &str); 8] = [
 const BUTTON_ONLY: [(&str, &str); 3] =
     [("gmail", "label_assistant"), ("gmail", "report_spam"), ("gmail", "unreport_spam")];
 
+/// Whether the model is kept from the tool. Of a mail account other than Gmail it gets the Lookups only: a server this
+/// program does not know is changed by the user's own button, never by the model.
+fn button_only(connector: &str, tool: &ConnectorTool) -> bool {
+    let other_mail = is_mail_account(connector) && connector != GMAIL;
+    lists(&BUTTON_ONLY, connector, &tool.name) || (other_mail && tool.kind == ToolKind::OutwardAct)
+}
+
 /// Whether a list above names the tool of this Connector. The rules of Gmail are those of every mail account.
 fn lists(rule: &[(&str, &str)], connector: &str, tool: &str) -> bool {
     let connector = if is_mail_account(connector) { GMAIL } else { connector };
@@ -115,7 +122,7 @@ pub struct OutboundPort {
 impl Offered {
     /// Whether the model is offered the tool: its Connector is usable and no button path keeps it for itself.
     fn for_model(&self) -> bool {
-        self.connector.enabled() && !lists(&BUTTON_ONLY, self.connector.name(), &self.tool.name)
+        self.connector.enabled() && !button_only(self.connector.name(), &self.tool)
     }
 }
 
@@ -479,7 +486,8 @@ fn write_sorted(value: &Value) -> String {
 /// What a Connector result shows the model and the Session. The unsubscribe link of a mail is for the Mail Inbox Run
 /// Report only (ADR 0082): it is a stranger's text, and a chat lookup leaves it out.
 fn for_the_model(connector: &str, tool: &str, content: &str) -> String {
-    if (connector, tool) == ("gmail", "get_message")
+    if is_mail_account(connector)
+        && tool == "get_message"
         && let Ok(Value::Object(mut mail)) = serde_json::from_str(content)
     {
         let Some(link) = mail.remove("unsubscribe_link") else { return content.to_string() };
@@ -495,13 +503,14 @@ fn for_the_model(connector: &str, tool: &str, content: &str) -> String {
     content.to_string()
 }
 
-/// The mails a Gmail read returned, for the client to link under the reply: every hit of a search, or the mail read.
-/// Nothing for another tool, another Connector, or content that is not the JSON the Gmail Connector writes.
+/// The mails a read of a mail account returned, for the client to link under the reply: every hit of a search, or the
+/// mail read. Nothing for another tool, another Connector, or content that is not the JSON such a Connector writes.
 fn mail_links(connector: &str, tool: &str, content: &str) -> Vec<Link> {
     let Ok(content) = serde_json::from_str::<Value>(content) else { return Vec::new() };
-    let mails = match (connector, tool) {
-        ("gmail", "search_messages") => content.as_array().cloned().unwrap_or_default(),
-        ("gmail", "get_message") => vec![content],
+    let mails = match tool {
+        _ if !is_mail_account(connector) => Vec::new(),
+        "search_messages" => content.as_array().cloned().unwrap_or_default(),
+        "get_message" => vec![content],
         _ => Vec::new(),
     };
     let text = |mail: &Value, key: &str| mail.get(key).and_then(Value::as_str).map(str::to_string);
@@ -549,6 +558,17 @@ mod tests {
                        {"id":"m2","from":"b@x","subject":"","date":"d","snippet":"s"}]"#;
 
         assert_eq!(mail_links("gmail", "search_messages", hits), [mail("m1", "Invoice"), mail("m2", "")]);
+    }
+
+    #[test]
+    fn a_mail_of_another_account_is_linked_and_loses_its_unsubscribe_link_as_one_of_gmail() {
+        let hits = r#"[{"id":"mail-work_1-a","subject":"Invoice"}]"#;
+        let read = r#"{"id":"mail-work_1-a","unsubscribe_link":"https://x","subject":"Invoice"}"#;
+
+        assert_eq!(mail_links("mail-work", "search_messages", hits), [mail("mail-work_1-a", "Invoice")]);
+        assert_eq!(mail_links("mail-work", "get_message", read), [mail("mail-work_1-a", "Invoice")]);
+        assert_eq!(mail_links("mailer", "get_message", read), []);
+        assert!(!for_the_model("mail-work", "get_message", read).contains("unsubscribe"));
     }
 
     #[test]

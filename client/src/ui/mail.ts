@@ -125,7 +125,12 @@ export function labelQuery(name: string): string {
 }
 
 /** The folders of a mail account without labels. Draft replies holds the drafts of every account. */
-export const PLAIN_FOLDERS: Folder[] = [{ query: systemQuery("INBOX"), name: FOLDER_NAMES.INBOX! }, DRAFT_REPLIES];
+export const PLAIN_FOLDERS: Folder[] = [
+  ...["INBOX", "SENT", "UNREAD"].map((id) => ({ query: systemQuery(id), name: FOLDER_NAMES[id]! })),
+  { query: "in:archive", name: "Archive" },
+  { query: "in:spam", name: "Spam" },
+  DRAFT_REPLIES,
+];
 
 /** The index j and k move to, kept inside the list. -1 means nothing is selected yet. */
 export function stepSelection(current: number, length: number, delta: 1 | -1): number {

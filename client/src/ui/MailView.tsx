@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BackendRejected, type ApprovalChoice, type HarnessValues, type MailAccount, type MailActOutcome, type MailLabel, type MailLabelListing, type MailListing, type MailMessage, type MailSummary } from "../capture/port";
 import { BusyButton, MailAssistPane, type MailAssistActions } from "./MailAssist";
-import { MailActsPanel, useMailActs, type MailAct, type MailActsView } from "./MailActs";
+import { GMAIL, MailActsPanel, useMailActs, type MailAct, type MailActsView } from "./MailActs";
 import { RelatedPagesPanel, type RelatedPagesActions } from "./RelatedPages";
 import { MailRun, type MailRunActions, type RunMailProps } from "./MailRun";
 import { LoadingRows } from "./LoadingRows";
@@ -35,8 +35,6 @@ export interface MailViewProps {
 }
 
 const INBOX = "in:inbox";
-/** The account a list is of while the backend names none. */
-const GMAIL = "gmail";
 
 interface Shown {
   messages: MailSummary[];
@@ -246,10 +244,9 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
   }, [onAccounts, accounts, chosen]);
 
   // The search of the address replaces the list; the address stays, so a reload runs it again. The search field takes
-  // the focus: the link that opened it left with its view. It is a search of Gmail, the first account.
+  // the focus: the link that opened it left with its view. It searches the account on screen.
   useEffect(() => {
     if (openQuery === undefined) return;
-    setChosen(undefined);
     setDraft(openQuery);
     setQuery(openQuery);
     setReading(false);
@@ -472,13 +469,13 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
     return () => window.removeEventListener("keydown", forward);
   }, []);
 
-  /** The mail leaves the shown and the cached inbox on archive, and comes back to both. Other lists keep it: it is in All Mail. */
+  /** The mail leaves the shown and the cached inbox on archive and report spam, and comes back to both. Other lists keep it until they are read again. */
   function acted(act: MailAct, message: MailMessage) {
     const lists = listsOf(onList);
     const inbox = listKey(message.account, INBOX);
     const cached = lists.get(inbox);
     const shownInbox = query === INBOX && accountId === message.account ? messages : undefined;
-    if (act === "archive") {
+    if (act === "archive" || act === "spam") {
       const at = withoutMail(shownInbox ?? cached?.messages ?? [], message.id).at;
       archived.current.set(message.id, { mail: summaryOf(message), at });
       if (cached) lists.set(inbox, { ...cached, messages: withoutMail(cached.messages, message.id).messages });
@@ -539,9 +536,11 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
 
   function chooseAccount(id: string) {
     if (id === accountId) return;
+    setChosen(id);
+    // The search a person or a page linked to is asked of the other account too.
+    if (query === openQuery) return;
     setDraft("");
     setQuery(INBOX);
-    setChosen(id);
     onOpenId?.(undefined);
   }
 
@@ -605,7 +604,7 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
               aria-label="Search mail"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder={wide ? "Search, e.g. from:anna" : "Search mail"}
+              placeholder={!wide ? "Search mail" : accountId === GMAIL ? "Search, e.g. from:anna" : "Search inbox, archive and sent, e.g. from:anna"}
               className="hud-input min-w-0 flex-1 text-sm"
               enterKeyHint="search"
             />
@@ -676,7 +675,7 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
                 ? "No draft replies. A reply you save under a mail is listed here."
                 : folderName
                   ? `Nothing in ${folderName}.`
-                  : "No mail matches this search. Try fewer words, or pick a folder."}
+                  : `No mail matches this search. ${accountId === GMAIL || /(^|\s)in:/i.test(query) ? "" : "It looked in the inbox, the archive and the sent mail. "}Try fewer words, or pick a folder.`}
             </p>
           )}
           {/* Out of the flow while empty, but kept in the tree, so the first announcement is read out. */}
@@ -893,9 +892,11 @@ function DiscardUnread({ onDiscard }: { onDiscard: () => Promise<void> }) {
 
 /** One open mail, keyed by it: the acts and what the model wrote about it start again for each mail. */
 function OpenMail({ message, accounts, onBack, backLabel, assist, settings, onAct, related, onActed, nextIndex, onOpenIndex }: { message: MailMessage } & OpenMailProps) {
-  const acts = useMailActs(message.id, message.inInbox, message.archived, onAct, (act) => onActed(act, message), message.inSpam);
+  const acts = useMailActs(message.id, message.inInbox, message.archived, onAct, (act) => onActed(act, message), message.inSpam, false, message.account);
   const own = accounts.find((account) => account.id === message.account);
   const canAct = own === undefined || own.archive || own.spam;
+  // The report offers it for Gmail; it does not cover another account.
+  const reportSpam = message.account !== GMAIL && own?.spam === true;
   const next = nextIndex(message.id);
   const openNext = next >= 0 ? () => onOpenIndex(next) : undefined;
   return (
@@ -903,7 +904,7 @@ function OpenMail({ message, accounts, onBack, backLabel, assist, settings, onAc
       <button type="button" onClick={onBack} className="hud-button back-button self-start @3xl:hidden">
         {backLabel}
       </button>
-      <MailContent message={message} assist={assist} settings={settings} related={related} acts={canAct ? acts : undefined} onNext={openNext} />
+      <MailContent message={message} assist={assist} settings={settings} related={related} acts={canAct ? acts : undefined} reportSpam={reportSpam} onNext={openNext} />
     </div>
   );
 }
@@ -918,6 +919,7 @@ function MailContent({
   settings,
   related,
   acts,
+  reportSpam = false,
   onNext,
 }: {
   message: MailMessage;
@@ -925,6 +927,7 @@ function MailContent({
   settings: Promise<HarnessValues>;
   related?: RelatedPagesActions;
   acts?: MailActsView;
+  reportSpam?: boolean;
   onNext?: () => void;
 }) {
   const sender = parseSender(message.from);
@@ -949,7 +952,7 @@ function MailContent({
         </p>
       </header>
       {/* The Archive is in the assist row: with nothing else to show, the group takes no gap either. */}
-      {acts && <MailActsPanel acts={acts} onNext={onNext} hideArchive className={acts.inInbox && acts.state.kind === "idle" ? "-mb-4" : ""} />}
+      {acts && <MailActsPanel acts={acts} onNext={onNext} hideArchive reportSpam={reportSpam} className={acts.inInbox && !reportSpam && acts.state.kind === "idle" ? "-mb-4" : ""} />}
       {/* The related pages follow the mail, so its first lines show without a scroll. */}
       {related && (
         <RelatedPagesPanel

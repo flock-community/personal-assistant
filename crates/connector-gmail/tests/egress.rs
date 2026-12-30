@@ -169,6 +169,7 @@ fn the_imap_commands_cannot_delete_purge_store_or_send_a_mail() {
         .collect();
     let expected = [
         "AUTHENTICATE",
+        "CAPABILITY",
         "CREATE",
         "EXAMINE",
         "LIST",
@@ -178,11 +179,14 @@ fn the_imap_commands_cannot_delete_purge_store_or_send_a_mail() {
         "UID MOVE",
         "UID SEARCH",
         "UID STORE",
-        // Not commands: the words of a line and of a refused login.
+        // Not commands: the words of a search, of a line and of a refused login.
         "FETCH",
+        "FROM",
         "INUSE",
         "LIMIT",
         "SEARCH",
+        "SUBJECT",
+        "TEXT",
         "UNAVAILABLE",
     ];
     assert_eq!(verbs, expected.into_iter().map(str::to_string).collect());
@@ -210,10 +214,10 @@ fn the_imap_commands_cannot_delete_purge_store_or_send_a_mail() {
     assert_eq!(imap.matches("CreateLabel").count(), 1);
 }
 
-/// A mail account that is not Gmail is only read: its module opens each folder read-only and sends no command that
-/// changes something.
+/// The one command that changes a mail account that is not Gmail is a move, and it goes to the inbox, the archive or Spam.
+/// Every folder is opened read-only but the one a mail is moved from.
 #[test]
-fn a_mail_account_at_another_server_is_only_read() {
+fn a_mail_account_at_another_server_is_read_and_a_mail_is_moved_to_three_folders_only() {
     let plain = strip_comments(&source("imap_plain.rs"));
     let plain = plain.split("#[cfg(test)]").next().unwrap();
     let mut commands: Vec<&str> = Regex::new(r"Command::(\w+)")
@@ -222,8 +226,32 @@ fn a_mail_account_at_another_server_is_only_read() {
         .map(|c| c.get(1).unwrap().as_str())
         .collect();
     commands.sort_unstable();
-    assert_eq!(commands, ["All", "Identities", "PlainMessage", "PlainSummaries", "Received", "ReceivedOn"]);
-    assert_eq!(plain.matches("open_folder(").count(), plain.matches(", false).await?").count());
+    assert_eq!(
+        commands,
+        [
+            "Capability",
+            "Identities",
+            "MoveTo",
+            "PlainMessage",
+            "PlainSearch",
+            "PlainSummaries",
+            "Received",
+            "ReceivedOn"
+        ]
+    );
+    let targets: BTreeSet<&str> = Regex::new(r"self\.move_to\(message_id, &\[[^\]]*\], Place::(\w+),")
+        .unwrap()
+        .captures_iter(plain)
+        .map(|c| c.get(1).unwrap().as_str())
+        .collect();
+    assert_eq!(targets, ["Archive", "Inbox", "Junk"].into());
+    assert_eq!(plain.matches("self.move_to(").count(), 4, "each move names its folder as above");
+    assert_eq!(
+        plain.matches("find(session, &wanted, true)").count(),
+        1,
+        "a folder is written to for the move only"
+    );
+    assert_eq!(plain.matches(", true).await").count(), 1);
 }
 
 /// ADR 0066 and ADR 0078: INBOX is reachable only through `archive_message` and `unarchive_message`, and SPAM only

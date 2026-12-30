@@ -33,6 +33,8 @@ pub struct Mail {
 pub struct State {
     /// Not Gmail: no X-GM extensions, and folders with these marks and names.
     pub plain: Option<Vec<(&'static str, String)>>,
+    /// A plain server that cannot move a mail.
+    pub no_move: bool,
     pub login: String,
     /// What a refused login is answered with.
     pub refusal: String,
@@ -128,6 +130,7 @@ impl FakeImap {
             login: LOGIN.into(),
             refusal: "[AUTHENTICATIONFAILED] Invalid credentials (Failure)".into(),
             plain,
+            no_move: false,
             mails,
             user_labels: vec!["Paid".into(), "Tom &- Co/Caf&AOk-".into(), "\\Trash".into()],
             refuse: None,
@@ -159,7 +162,7 @@ impl FakeImap {
 
     /// The commands that can change something.
     pub fn writes(&self) -> Vec<String> {
-        let reads = ["NOOP", "LIST", "EXAMINE", "SELECT", "UID SEARCH", "UID FETCH"];
+        let reads = ["NOOP", "CAPABILITY", "LIST", "EXAMINE", "SELECT", "UID SEARCH", "UID FETCH"];
         let state = self.state();
         state.commands.iter().filter(|c| !reads.iter().any(|read| c.starts_with(read))).cloned().collect()
     }
@@ -168,6 +171,7 @@ impl FakeImap {
 async fn serve(stream: TcpStream, state: Arc<Mutex<State>>) -> Option<()> {
     let mut stream = BufReader::new(stream);
     let mut open = String::new();
+    let mut writable = false;
     let mut logged_in = false;
     stream.write_all(b"* OK Gimap ready\r\n").await.ok()?;
     loop {
@@ -177,13 +181,15 @@ async fn serve(stream: TcpStream, state: Arc<Mutex<State>>) -> Option<()> {
         }
         let line = line.trim_end_matches("\r\n").to_string();
         let (tag, mut command) = line.split_once(' ').map(|(t, c)| (t.to_string(), c.to_string()))?;
-        if let Some((start, length)) = command.strip_suffix('}').and_then(|c| c.rsplit_once('{')) {
+        while let Some((start, length)) = command.strip_suffix('}').and_then(|c| c.rsplit_once('{')) {
             let mut literal = vec![0; length.parse().unwrap()];
             let start = start.to_string();
             stream.write_all(b"+ go ahead\r\n").await.ok()?;
             stream.read_exact(&mut literal).await.ok()?;
-            stream.read_line(&mut String::new()).await.ok()?;
-            command = format!("{start}<{}>", String::from_utf8(literal).unwrap());
+            let mut rest = String::new();
+            stream.read_line(&mut rest).await.ok()?;
+            let rest = rest.trim_end_matches("\r\n");
+            command = format!("{start}<{}>{rest}", String::from_utf8(literal).unwrap());
         }
         let answer = {
             let mut state = state.lock().unwrap();
@@ -204,7 +210,7 @@ async fn serve(stream: TcpStream, state: Arc<Mutex<State>>) -> Option<()> {
                     state.refuse = None;
                     "TAG NO [CANNOT] refused\r\n".into()
                 } else if state.plain.is_some() {
-                    answer_plain(&state, &mut open, &command)
+                    answer_plain(&mut state, &mut open, &mut writable, &command)
                 } else {
                     answer(&mut state, &mut open, &command)
                 }
@@ -312,36 +318,119 @@ fn day(date: &str) -> (u32, usize, u32) {
     (parts[2].parse().unwrap(), month, parts[0].parse().unwrap())
 }
 
+/// The words of a search: atoms, strings in quotes and, between `<` and `>`, literals.
+fn search_words(mut text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    while let Some(first) = text.chars().next() {
+        let mut word = String::new();
+        let mut rest = text[1.min(text.len())..].chars();
+        match first {
+            ' ' => {}
+            '"' => {
+                loop {
+                    match rest.next().expect("the string ends") {
+                        '"' => break,
+                        '\\' => word.push(rest.next().unwrap()),
+                        other => word.push(other),
+                    }
+                }
+                words.push(word);
+            }
+            '<' => {
+                word.extend(rest.by_ref().take_while(|c| *c != '>'));
+                words.push(word);
+            }
+            _ => {
+                let end = text.find(' ').unwrap_or(text.len());
+                words.push(text[..end].to_string());
+                text = &text[end..];
+                continue;
+            }
+        }
+        text = rest.as_str();
+    }
+    words
+}
+
+/// Reads one key from the words and says whether the mail matches it.
+fn matches_key(words: &mut std::slice::Iter<'_, String>, mail: &Mail) -> bool {
+    let key = words.next().expect("a key").clone();
+    let mut value = || words.next().expect("the key has a value").clone();
+    let (headers, _) = mail.raw.split_once("\r\n\r\n").unwrap();
+    let header = |name: &str, value: &str| {
+        let line = headers.split("\r\n").find_map(|line| line.strip_prefix(name)).unwrap_or_default();
+        line.to_lowercase().contains(&value.to_lowercase())
+    };
+    match key.as_str() {
+        "CHARSET" => value() == "UTF-8",
+        "ALL" => true,
+        "SEEN" => mail.flags.iter().any(|flag| flag == "\\Seen"),
+        "UNSEEN" => !mail.flags.iter().any(|flag| flag == "\\Seen"),
+        "SINCE" => day(&mail.received) >= day(&value()),
+        "BEFORE" => day(&mail.received) < day(&value()),
+        "FROM" => header("From:", &value()),
+        "TO" => header("To:", &value()),
+        "SUBJECT" => header("Subject:", &value()),
+        "TEXT" => mail.raw.to_lowercase().contains(&value().to_lowercase()),
+        "OR" => {
+            let (first, second) = (matches_key(words, mail), matches_key(words, mail));
+            first || second
+        }
+        _ => panic!("a search key this server does not know: {key}"),
+    }
+}
+
 /// The commands a server with nothing but RFC 3501 and folder marks knows, as far as this Connector reads.
-fn answer_plain(state: &State, open: &mut String, command: &str) -> String {
-    let folders = state.plain.as_ref().unwrap();
+fn answer_plain(state: &mut State, open: &mut String, writable: &mut bool, command: &str) -> String {
+    let folders = state.plain.clone().unwrap();
     let words: Vec<&str> = command.split(' ').collect();
+    let known = |name: &str| -> Option<&'static str> {
+        let own = std::iter::once("INBOX".to_string()).chain(folders.iter().map(|(_, own)| own.clone()));
+        own.into_iter().find(|own| own == name).map(|name| &*name.leak())
+    };
     let here = || state.mails.iter().filter(|mail| mail.folder == open.as_str());
     let mut data = String::new();
     match (words[0], words.get(1).copied().unwrap_or_default()) {
         ("NOOP", _) => {}
+        // Only here: as at Dovecot, the answer to the login does not name MOVE.
+        ("CAPABILITY", _) => {
+            data = format!("* CAPABILITY IMAP4rev1 UIDPLUS{}\r\n", if state.no_move { "" } else { " MOVE" });
+        }
+        ("UID", "MOVE") => {
+            assert!(*writable, "a move from a folder that is open read-only");
+            let target = unquoted(command.splitn(4, ' ').nth(3).unwrap());
+            let Some(folder) = known(&target) else { return "TAG NO [TRYCREATE] no such folder\r\n".into() };
+            let next = state.mails.iter().map(|m| m.uid).max().unwrap() + 1;
+            let uid: u32 = words[2].parse().unwrap();
+            let mail = state.mails.iter_mut().find(|m| m.folder == open.as_str() && m.uid == uid).unwrap();
+            (mail.folder, mail.uid) = (folder, next);
+            data = "* OK [COPYUID 1 1 1] moved\r\n* 1 EXPUNGE\r\n".into();
+        }
         ("LIST", _) => {
             data.push_str(
                 "* LIST (\\HasNoChildren) \".\" INBOX\r\n* LIST (\\Noselect \\Trash) \".\" \"Weg\"\r\n",
             );
-            for (mark, name) in folders {
+            for (mark, name) in &folders {
                 data.push_str(&format!("* LIST (\\HasNoChildren {mark}) \".\" \"{name}\"\r\n"));
             }
         }
-        ("EXAMINE", _) => {
+        ("EXAMINE" | "SELECT", _) => {
             let name = unquoted(command.split_once(' ').unwrap().1);
-            if name != "INBOX" && !folders.iter().any(|(_, folder)| *folder == name) {
+            if known(&name).is_none() {
                 return "TAG NO [NONEXISTENT] no such folder\r\n".into();
             }
             *open = name;
+            *writable = words[0] == "SELECT";
         }
         ("UID", "SEARCH") => {
-            let hits = here().filter(|mail| match words[2..] {
-                ["ALL"] => true,
-                ["SINCE", since, "BEFORE", before] => {
-                    (day(since)..day(before)).contains(&day(&mail.received))
+            let keys = search_words(command.strip_prefix("UID SEARCH ").unwrap());
+            let hits = here().filter(|mail| {
+                let mut words = keys.iter();
+                let mut all = true;
+                while !words.as_slice().is_empty() {
+                    all &= matches_key(&mut words, mail);
                 }
-                _ => panic!("a search this server does not know: {command}"),
+                all
             });
             data = hits.fold("* SEARCH".into(), |line, mail| format!("{line} {}", mail.uid)) + "\r\n";
         }

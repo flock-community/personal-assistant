@@ -3327,7 +3327,7 @@
    "endpoint": "ListMail",
    "json": {
     "code": "mail-search-refused",
-    "description": "This mail account can only show its inbox. Searching it is not possible yet."
+    "description": "This mail account can be searched with words, \"a phrase\", from:, to:, subject:, is:unread, is:read, newer_than:7d, older_than:7d, OR, and in: with inbox, sent, archive, spam or trash. Without in:, it looks in the inbox, the archive and the sent mail."
    },
    "status": 400,
    "type": "Problem"

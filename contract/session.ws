@@ -142,7 +142,7 @@ type SessionSummary {
 }
 
 /* One page of the Notebook view (ADR 0072). kind is about, thread, lexicon or relation: a Thread and a Relation can share
-   a title. markdown is the page the model wrote, links shown as page names, each heading one level down. mailQuery: on a Thread page while Gmail is connected, the Gmail search for the title; the client
+   a title. markdown is the page the model wrote, links shown as page names, each heading one level down. mailQuery: on a Thread page while a mail account is connected, the search of its mail for the title; the client
    shows it as a link under the page heading. No text the model wrote opens an address of the client. */
 type NotebookPage {
   title: String,
@@ -961,7 +961,8 @@ type MailList {
 /* truncated is true when the Connector cut the body. inInbox is true when the mail has the INBOX label: Archive
    applies to it. archived is true when the mail is out of the inbox and in none of Trash, Spam and Drafts: Move
    to inbox applies to it only (ADR 0066). inSpam is true when the mail has the SPAM label: Not spam applies to it
-   (ADR 0078). account is the id of the mail account the mail is in. */
+   (ADR 0078). account is the id of the mail account the mail is in. In an account other than Gmail the flags say the
+   folder of the mail: the inbox, the archive or Spam. A mail in another folder, such as Sent, has none of them. */
 type MailMessage {
   id: String,
   account: String,
@@ -981,7 +982,7 @@ endpoint ListMailLabels GET /mail/labels -> {
   424 -> Problem
 }
 
-/* q is a Gmail search query; absent lists the inbox. after is the next of the page before. account is the id of a mail
+/* q is a Gmail search query, of which an account other than Gmail takes a part; absent lists the inbox. after is the next of the page before. account is the id of a mail
    account; absent reads Gmail. A failed read, or an account that is not there, answers 424. An account that does not
    take the search answers 400 mail-search-refused, with a sentence for the user. */
 endpoint ListMail GET /mail ?{q: String?, after: String?, account: String?} -> {
@@ -1239,10 +1240,11 @@ type MailActOutcome {
   alwaysWithheld: AlwaysWithheld?
 }
 
-/* Removes the INBOX label of the mail. 400 approval-choice-not-offered. 409 mail-act-refused: the Connector or Gmail
-   refused the call after its Disclosure; nothing was changed. 424 mail-unavailable: Gmail is not connected, or the id
-   is not a mail id; nothing was sent. 424 mail-act-failed: the call failed after its Disclosure, so the change may have
-   been made. */
+/* Removes the INBOX label of the mail. In an account other than Gmail, this and the three acts below move the mail to the
+   archive, the inbox or Spam. 400 approval-choice-not-offered. 409 mail-act-refused: the Connector or the mail server
+   refused the call after its Disclosure, for example because the server has no folder for it; nothing was changed. 424
+   mail-unavailable: the mail account is not there or does not offer the act, or the id is not a mail id; nothing was
+   sent. 424 mail-act-failed: the call failed after its Disclosure, so the change may have been made. */
 endpoint ArchiveMail POST MailActAnswer /mail/{id: String}/archive -> {
   200 -> MailActOutcome
   400 -> Problem
@@ -2220,9 +2222,9 @@ type RelationLink {
 
 /* A person in the user's life. facts counts the Facts about the Relation that are not links, superseded ones
    included. links are the current links only: a superseded link joins nothing. addresses are the mail addresses the
-   user gave the Relation, in lower case (ADR 0072). mailQuery is the Gmail search for the mail from or to the
-   addresses of the Relation and of the Relations linked to it; absent when Gmail is not connected or none has an
-   address. */
+   user gave the Relation, in lower case (ADR 0072). mailQuery is the search for the mail from or to the
+   addresses of the Relation and of the Relations linked to it; absent when no mail account is connected or none has
+   an address. */
 type RelationSummary {
   relationId: String,
   name: String,

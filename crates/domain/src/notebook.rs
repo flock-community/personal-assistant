@@ -425,12 +425,12 @@ pub struct ReadingPage {
     pub kind: PageKind,
     /// The readable body with each heading one level down, under the view's own `# Notebook`.
     pub markdown: String,
-    /// On a Thread page, when Gmail is connected: the Gmail search for the page's title. It travels next to the text,
+    /// On a Thread page, when a mail account is connected: the search for the page's title. It travels next to the text,
     /// so no text the model wrote decides what opens in the app.
     pub mail_query: Option<String>,
 }
 
-/// One page of the Notebook view; `mail` says Gmail is connected. The page file is not changed.
+/// One page of the Notebook view; `mail` says a mail account is connected. The page file is not changed.
 pub fn reading_page(path: &str, title: &str, content: &str, mail: bool) -> ReadingPage {
     let markdown = readable(content)
         .split('\n')

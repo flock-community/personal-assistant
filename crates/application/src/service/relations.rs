@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use pa_domain::address::{mail_address, mail_query};
 use pa_domain::model::{Fact, RelationId, Subject, linked_relations};
 
-use super::{NotebookService, Ports, gmail_connected};
+use super::{NotebookService, Ports, mail_connected};
 use crate::port::inbound::{AddressChange, Notebook, RelationLink, RelationListing, Relations, Rename};
 use crate::port::outbound::{AddressAdd, RelationRename, StoreError};
 
@@ -30,7 +30,7 @@ impl Relations for RelationService {
         let named = |id: RelationId| relations.iter().find(|r| r.id == id).cloned();
         let addresses = self.ports.relations.addresses()?;
         let current_links = self.ports.facts.find_current_links()?;
-        let gmail = gmail_connected(&self.ports);
+        let mail = mail_connected(&self.ports);
         let held_by = |ids: &[RelationId]| -> Vec<String> {
             addresses.iter().filter(|(_, holder)| ids.contains(holder)).map(|(a, _)| a.clone()).collect()
         };
@@ -57,7 +57,7 @@ impl Relations for RelationService {
                     facts,
                     links,
                     addresses: held_by(&[relation.id]),
-                    mail_query: (gmail && !searched.is_empty()).then(|| mail_query(&searched)),
+                    mail_query: (mail && !searched.is_empty()).then(|| mail_query(&searched)),
                 }
             })
             .collect())

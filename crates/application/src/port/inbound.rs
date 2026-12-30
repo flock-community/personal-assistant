@@ -1147,7 +1147,7 @@ pub trait MailInforms: Send + Sync {
     -> Result<MailActOutcome, StoreError>;
 }
 
-/// Archive and Move to inbox in the Mail tab (ADR 0066). No pending Approval is stored: each request decides again
+/// The acts on a mail in the Mail tab, in the mail account the id names (ADR 0066, ADR 0078). No pending Approval is stored: each request decides again
 /// what is offered, and a request with a choice is the user's answer.
 #[async_trait]
 pub trait MailActs: Send + Sync {

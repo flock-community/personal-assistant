@@ -174,7 +174,7 @@ describe("MailActsPanel", () => {
 });
 
 /** The controller of the hook, with the state, the calls and the focus requests recorded. */
-function controlled(answers: (MailActOutcome | Error)[]) {
+function controlled(answers: (MailActOutcome | Error)[], account?: string) {
   let state: MailActState = { kind: "idle" };
   const sent: { act: MailAct; choice?: ApprovalChoice }[] = [];
   const focused: string[] = [];
@@ -192,6 +192,7 @@ function controlled(answers: (MailActOutcome | Error)[]) {
     },
     focus: (target) => void focused.push(target),
     onDone: (act) => void done.push(act),
+    account,
   });
   return { controller, sent, focused, done, state: () => state };
 }
@@ -291,6 +292,41 @@ describe("mailActController", () => {
     await run.controller.retry();
 
     expect(run.sent.at(-1)).toEqual({ act: "archive", choice: "ONCE" });
+  });
+});
+
+describe("a mail of another account than Gmail", () => {
+  const work = { ...asking, connector: "mail-work" };
+
+  it("is not told about All Mail, Gmail or 30 days", async () => {
+    const done = { ...work, status: "DONE" as const };
+    const run = controlled([done, done, done, done], "mail-work");
+    const texts: string[] = [];
+    for (const act of ["archive", "unarchive", "spam", "unspam"] as const) {
+      await run.controller.start(act);
+      const state = run.state();
+      texts.push(state.kind === "done" ? state.text : state.kind);
+    }
+    expect(texts).toEqual(["Archived. The mail is in the archive folder.", "Back in the inbox.", "Moved to the spam folder.", "Back in the inbox."]);
+
+    const html = panel({ state: { kind: "asking", outcome: { ...work, tool: "report_spam", offered: ["ONCE", "DENY"], alwaysWithheld: "NEVER" } } });
+    expect(html).toContain("<strong>mail-work</strong>");
+    expect(html).toContain("Your mail server may delete mail there after a while.");
+    expect(html).not.toMatch(/Gmail|30 days/);
+  });
+
+  it("names the mail account in a failure, and says why the server can refuse", async () => {
+    const codes = ["mail-act-failed", "mail-act-refused", "mail-unavailable", "mail-not-in-spam"];
+    for (const error of [new Error("offline"), ...codes.map((code) => new BackendRejected(code))]) {
+      expect(actFailure(error, "mail-work")).not.toContain("Gmail");
+    }
+    const run = controlled([new BackendRejected("mail-act-refused")], "mail-work");
+    await run.controller.start("archive");
+    expect(run.state()).toEqual({
+      kind: "failed",
+      text: "The mail server refused the change, for example because it has no folder for it or cannot move mail. Nothing was changed.",
+      noRetry: true,
+    });
   });
 });
 

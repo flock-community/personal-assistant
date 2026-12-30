@@ -918,8 +918,8 @@ async fn a_stored_mail_account_is_listed_and_read_next_to_gmail_each_at_its_own_
     assert_eq!(gmail.state().commands.len(), 0, "Gmail is not asked");
     let read = call(&app.router, "GET", &format!("/mail/{id}"), None).await;
     assert_eq!((&read["account"], &read["subject"]), (&json!("mail-work"), &json!("third")));
-    let commands = other.state().commands.len();
 
+    let commands = other.state().commands.len();
     let list = call(&app.router, "GET", "/mail", None).await;
     assert_eq!(list["messages"][0]["id"], "1c", "{list}");
     let read = call(&app.router, "GET", "/mail/1c", None).await;
@@ -927,15 +927,28 @@ async fn a_stored_mail_account_is_listed_and_read_next_to_gmail_each_at_its_own_
     let gmail_commands = gmail.state().commands.len();
     assert_eq!(other.state().commands.len(), commands, "the other server is not asked for Gmail");
 
-    let refused = call(&app.router, "GET", "/mail?account=mail-work&q=from%3Aanna", None).await;
+    let search = async |query: &str| {
+        let query: String = query.bytes().map(|byte| format!("%{byte:02x}")).collect();
+        call(&app.router, "GET", &format!("/mail?account=mail-work&q={query}"), None).await
+    };
+    // The searches the backend itself writes, for a person and for a Thread page (`pa_domain::address`).
+    let person =
+        pa_domain::address::mail_query(&["nobody@example.org".into(), "fake.sender@example.invalid".into()]);
+    assert_eq!(search(&person).await["messages"].as_array().unwrap().len(), 4, "the archive too");
+    let phrase = pa_domain::address::phrase_query("text of second");
+    assert_eq!(search(&phrase).await["messages"][0]["subject"], "second");
+    let refused = search("has:attachment").await;
     assert_eq!(refused["code"], "mail-search-refused");
+    assert!(refused["description"].as_str().unwrap().contains("Without in:"), "{refused}");
     let wrong = call(&app.router, "GET", "/mail?account=mail-home", None).await;
     assert_eq!(wrong["code"], "mail-unavailable", "a refused login is not a list");
     let foreign = id.replace("mail-work_", "mail-gone_");
     let unknown = call(&app.router, "GET", &format!("/mail/{foreign}"), None).await;
     assert_eq!(unknown["code"], "mail-unavailable");
-    let act = call(&app.router, "POST", &format!("/mail/{id}/archive"), Some(json!({}))).await;
+    let act = call(&app.router, "POST", &format!("/mail/{foreign}/archive"), Some(json!({}))).await;
     assert_eq!(act["code"], "mail-unavailable", "{act}");
+    let asked = call(&app.router, "POST", &format!("/mail/{id}/archive"), Some(json!({}))).await;
+    assert_eq!((&asked["status"], &asked["connector"]), (&json!("APPROVAL_NEEDED"), &json!("mail-work")));
     assert_eq!(gmail.state().commands.len(), gmail_commands, "nothing of another account reaches Gmail");
 
     other.state().mails.clear();
@@ -964,6 +977,26 @@ async fn a_mail_account_works_without_gmail_and_an_unreadable_list_does_not_stop
     assert_eq!(call(&app.router, "GET", "/mail", None).await["configured"], false);
     let list = call(&app.router, "GET", "/mail?account=mail-work", None).await;
     assert_eq!((&list["configured"], list["messages"].as_array().unwrap().len()), (&json!(true), 3));
+    // The acts work without Gmail too, each with its Approval, and the id of the mail stays the same.
+    let id = list["messages"][0]["id"].as_str().unwrap();
+    for (act, place) in
+        [("archive", "archived"), ("unarchive", "inInbox"), ("spam", "inSpam"), ("unspam", "inInbox")]
+    {
+        let asked = call(&app.router, "POST", &format!("/mail/{id}/{act}"), Some(json!({}))).await;
+        assert_eq!(asked["status"], "APPROVAL_NEEDED", "{asked}");
+        let once = Some(json!({ "choice": "ONCE" }));
+        let done = call(&app.router, "POST", &format!("/mail/{id}/{act}"), once).await;
+        assert_eq!((&done["status"], &done["connector"]), (&json!("DONE"), &json!("mail-work")));
+        let mail = call(&app.router, "GET", &format!("/mail/{id}"), None).await;
+        for flag in ["inInbox", "archived", "inSpam"] {
+            assert_eq!(mail[flag], flag == place, "{act} {flag}");
+        }
+    }
+    assert_eq!(other.writes().len(), 4);
+    other.state().no_move = true;
+    let refused =
+        call(&app.router, "POST", &format!("/mail/{id}/archive"), Some(json!({ "choice": "ONCE" }))).await;
+    assert_eq!(refused["code"], "mail-act-refused");
     let harness = call(&app.router, "GET", "/harness", None).await.to_string();
     let features = call(&app.router, "GET", "/features", None).await.to_string();
     let sync = call(&app.router, "GET", "/sync", None).await.to_string();

@@ -979,8 +979,9 @@ pub trait ModeStore: Send + Sync {
 pub const CONNECTOR_REFUSED: &str = "The Connector refused the call. Nothing was changed";
 
 /// The text of a [`ConnectorError`] for a search a mail account does not take. The user reads it in the Mail tab.
-pub const MAIL_SEARCH_REFUSED: &str =
-    "This mail account can only show its inbox. Searching it is not possible yet.";
+pub const MAIL_SEARCH_REFUSED: &str = "This mail account can be searched with words, \"a phrase\", from:, to:, subject:, \
+is:unread, is:read, newer_than:7d, older_than:7d, OR, and in: with inbox, sent, archive, spam or trash. Without in:, it \
+looks in the inbox, the archive and the sent mail.";
 
 /// The text of a [`ConnectorError`] for a mail that is no longer in its account.
 pub const MAIL_NOT_FOUND: &str = "That mail is not in this mail account any more.";

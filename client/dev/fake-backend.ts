@@ -1164,11 +1164,11 @@ const WORK_ACCOUNT: MailAccount = {
   name: "work",
   address: "me@work.example.org",
   labels: false,
-  archive: false,
-  spam: false,
+  archive: true,
+  spam: true,
 };
 
-/** The inbox of the mail account "work": more than one page. */
+/** The mails of the mail account "work", more than one page, in the inbox until an act moves them. */
 const WORK_MAILBOX: MailMessage[] = Array.from({ length: 30 }, (_, i) => ({
   id: `mail-work_${i + 1}-fake`,
   account: WORK_ACCOUNT.id,
@@ -1183,15 +1183,23 @@ const WORK_MAILBOX: MailMessage[] = Array.from({ length: 30 }, (_, i) => ({
   inSpam: false,
 }));
 
-/** What GET /mail answers for the account "work": it lists its inbox and refuses a search. */
-export function workMailList(query: string, after?: string): { status: 200; body: MailList } | { status: 400; body: Problem } {
-  if (query !== "in:inbox")
+/** What GET /mail answers for the account "work": a folder, or a plain-word search, and it refuses a term it does not take. */
+export function workMailList(query: string, after?: string, store?: Store): { status: 200; body: MailList } | { status: 400; body: Problem } {
+  if (/(^|\s)(has|label|category):/.test(query))
     return {
       status: 400,
-      body: { code: "mail-search-refused", description: "This mail account can only show its inbox. Searching it is not possible yet." },
+      body: { code: "mail-search-refused", description: 'This mail account can be searched with words, "a phrase", from:, to:, subject:, is:unread, is:read, newer_than:7d, older_than:7d, OR, and in: with inbox, sent, archive, spam or trash. Without in:, it looks in the inbox, the archive and the sent mail.' },
     };
+  const place = /(^|\s)in:(\w+)/.exec(query)?.[2];
+  const words = query.replace(/(^|\s)(in|is):\w+/g, "").trim();
+  const terms = words.split(" OR ").map((term) => term.replace(/^(from|to):/, "").replaceAll('"', "").toLowerCase());
   const start = Number(after ?? 0) || 0;
-  const messages = WORK_MAILBOX.slice(start, start + 25).map(({ id, from, subject, date, body }) => ({
+  const found = WORK_MAILBOX.map((mail) => workMail(mail, store)).filter(
+    ({ inInbox, archived, inSpam, subject, from, body }) =>
+      (place === undefined ? !inSpam : { inbox: inInbox, archive: archived, spam: inSpam }[place]) &&
+      terms.some((term) => `${subject} ${from} ${body}`.toLowerCase().includes(term)),
+  );
+  const messages = found.slice(start, start + 25).map(({ id, from, subject, date, body }) => ({
     id,
     from,
     subject,
@@ -1199,7 +1207,7 @@ export function workMailList(query: string, after?: string): { status: 200; body
     snippet: body.replace(/\s+/g, " "),
   }));
   const end = start + 25;
-  return { status: 200, body: { configured: true, messages, next: end < WORK_MAILBOX.length ? String(end) : undefined, capped: false } };
+  return { status: 200, body: { configured: true, messages, next: end < found.length ? String(end) : undefined, capped: false } };
 }
 
 const MAIL_LABELS: MailLabels = {
@@ -1282,9 +1290,19 @@ function manyMails(after?: string): MailList {
   };
 }
 
+/** The mail with the acts in `store` done: in the inbox, archived or in Spam. */
+function workMail(mail: MailMessage, store?: Store): MailMessage {
+  const inSpam = store?.spam.get(mail.id) ?? false;
+  const inInbox = !inSpam && (store?.inbox.get(mail.id) ?? true);
+  return { ...mail, inInbox, archived: !inInbox && !inSpam, inSpam };
+}
+
 export function mailMessage(id: string, store?: Store): MailMessage | undefined {
   const found = MAILBOX.find((mail) => mail.id === id);
-  if (!found) return store?.secondMailAccount ? WORK_MAILBOX.find((mail) => mail.id === id) : undefined;
+  if (!found) {
+    const work = store?.secondMailAccount ? WORK_MAILBOX.find((mail) => mail.id === id) : undefined;
+    return work && workMail(work, store);
+  }
   const { labels: _labels, ...message } = found;
   const labels = labelsOf(found, store);
   const elsewhere = ["INBOX", "TRASH", "SPAM", "DRAFT"].some((label) => labels.includes(label));
@@ -1310,7 +1328,8 @@ export function mailAct(
   act: keyof typeof ACT_TOOL,
   choice?: ApprovalChoice,
 ): { status: 200; body: MailActOutcome } | { status: 400 | 409 | 424; body: Problem } {
-  if (!mailMessage(id)) return { status: 424, body: problem("mail-unavailable") };
+  const connector = mailMessage(id, store)?.account;
+  if (!connector) return { status: 424, body: problem("mail-unavailable") };
   const tool = ACT_TOOL[act];
   const spamAct = act === "spam" || act === "unspam";
   // As the backend: Not spam for a mail that is not in Spam asks nothing and writes no Disclosure.
@@ -1325,8 +1344,8 @@ export function mailAct(
         ? "FLAGGED"
         : undefined;
   const offered: ApprovalChoice[] = alwaysWithheld ? ["ONCE", "DENY"] : ["ONCE", "ALWAYS", "DENY"];
-  const request = { connector: "gmail", tool, arguments: JSON.stringify({ message_id: id }), offered, alwaysWithheld };
-  const always = store.standing.find((s) => s.origin === "BUTTON" && s.connector === "gmail" && s.tool === tool);
+  const request = { connector, tool, arguments: JSON.stringify({ message_id: id }), offered, alwaysWithheld };
+  const always = store.standing.find((s) => s.origin === "BUTTON" && s.connector === connector && s.tool === tool);
   if (choice === undefined && !(always && offered.includes("ALWAYS")))
     return { status: 200, body: { ...request, status: "APPROVAL_NEEDED" } };
   if (choice !== undefined && !offered.includes(choice))
@@ -1336,13 +1355,13 @@ export function mailAct(
   if (choice === "ALWAYS") {
     approvalId = always?.standingId ?? `st-${store.nextApprovalSeq++}`;
     if (!always)
-      store.standing.push({ standingId: approvalId, connector: "gmail", tool, origin: "BUTTON", grantedAt: new Date().toISOString() });
+      store.standing.push({ standingId: approvalId, connector, tool, origin: "BUTTON", grantedAt: new Date().toISOString() });
   } else if (choice === undefined) approvalId = always!.standingId;
   store.disclosures.unshift({
     disclosureId: `d-${store.nextApprovalSeq++}`,
     sessionId: undefined,
     replyId: undefined,
-    connector: "gmail",
+    connector,
     tool,
     arguments: request.arguments,
     destination: undefined,
@@ -1352,6 +1371,7 @@ export function mailAct(
   });
   if (spamAct) store.spam.set(id, act === "spam");
   else store.inbox.set(id, act === "unarchive");
+  if (act === "unspam" && connector !== GMAIL_ACCOUNT.id) store.inbox.set(id, true);
   const row = store.mailRun?.rows.find((r) => r.mailId === id);
   if (row) {
     if (act === "archive") row.closed = "ARCHIVED";
@@ -3084,7 +3104,7 @@ export function fakeBackend(): Plugin {
           if (id === "accounts") sendJson(res, 200, accounts);
           else if (!id && !accounts.some((known) => known.id === account)) sendJson(res, 424, problem("mail-unavailable"));
           else if (!id && account === WORK_ACCOUNT.id) {
-            const result = workMailList(asked.get("q") ?? "in:inbox", asked.get("after") ?? undefined);
+            const result = workMailList(asked.get("q") ?? "in:inbox", asked.get("after") ?? undefined, store);
             sendJson(res, result.status, result.body);
           } else if (id === "labels") sendJson(res, 200, MAIL_LABELS);
           else if (id === "drafts") sendJson(res, 200, mailDrafts(store));
