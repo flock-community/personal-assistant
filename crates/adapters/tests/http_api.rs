@@ -3246,7 +3246,7 @@ mod sync {
         let mut bad = drop.clone();
         bad["unkept"] = json!("maybe");
         let (status, problem) = api.call("PUT", "/sync/acme/settings", Some(bad)).await;
-        assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+        assert_eq!((status, problem), (400, json!({ "code": "invalid-fields", "description": "unkept" })));
 
         let remove = json!({ "keepAll": false, "intervalMinutes": 5, "unkept": "remove" });
         let (status, view) = api.call("PUT", "/sync/acme/settings", Some(remove)).await;
@@ -3284,7 +3284,7 @@ mod sync {
         let (status, problem) = api.call("PUT", "/sync/acme/settings", Some(bad)).await;
         assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
         for interval in [json!(-1), json!(u64::from(u32::MAX) + 1)] {
-            let bad = json!({ "keepAll": true, "intervalMinutes": interval, "unkept": "maybe" });
+            let bad = json!({ "keepAll": true, "intervalMinutes": interval });
             let (status, problem) = api.call("PUT", "/sync/nope/settings", Some(bad)).await;
             assert_eq!(
                 (status, problem),

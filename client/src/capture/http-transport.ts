@@ -17,7 +17,6 @@ import type {
   Message as WireMessage,
   Problem,
   Session as WireSession,
-  FeatureView as WireFeatureView,
   FeatureProblem as WireFeatureProblem,
   TranscriptionView as WireTranscriptionView,
   UserMessageInput,
@@ -82,7 +81,6 @@ import {
   type Transport,
   type VaultView,
   type SpeechInstall,
-  type SpeechServer,
   type TranscriptionView,
   type TaskBase,
 } from "./port";
@@ -161,12 +159,7 @@ function toTranscriptionView(view: WireTranscriptionView): TranscriptionView {
         : install.state === "failed"
           ? { state: "failed", problem: install.problem ?? "The install stopped." }
           : { state: "idle" };
-  return { ...view, server: view.server as SpeechServer, install: installState };
-}
-
-/** The contract types a secret's source as text; the port names the two there are. */
-function toFeatureView(view: WireFeatureView): FeatureView {
-  return view as FeatureView;
+  return { ...view, install: installState };
 }
 
 /** A refusal of a Feature: a question to answer, or a Problem. */
@@ -698,37 +691,37 @@ export function httpTransport(): Transport {
     },
 
     async listFeatures(): Promise<FeatureView[]> {
-      return (await answered(() => api.getFeatures())).body.map(toFeatureView);
+      return (await answered(() => api.getFeatures())).body;
     },
 
     async switchFeature(id: string, on: boolean, confirmed: boolean): Promise<FeatureView> {
       const response = await answered(() => api.switchFeature({ id, body: { on, confirmed } }));
-      if (response.status === 200) return toFeatureView(response.body);
+      if (response.status === 200) return response.body;
       return featureRefused(response.body);
     },
 
     async saveFeatureSettings(id: string, values: FeatureFieldInput[]): Promise<FeatureView> {
       const body = { values: values.map((input) => ({ key: input.key, value: input.value, values: input.values ?? [] })) };
       const response = await answered(() => api.saveFeatureSettings({ id, body }));
-      if (response.status === 200) return toFeatureView(response.body);
+      if (response.status === 200) return response.body;
       return featureRefused(response.body);
     },
 
     async setFeatureSecret(id: string, key: string, value: string): Promise<FeatureView> {
       const response = await answered(() => api.setFeatureSecret({ id, key, body: { value } }));
-      if (response.status === 200) return toFeatureView(response.body);
+      if (response.status === 200) return response.body;
       return featureRefused(response.body);
     },
 
     async removeFeatureSecret(id: string, key: string): Promise<FeatureView> {
       const response = await answered(() => api.removeFeatureSecret({ id, key }));
-      if (response.status === 200) return toFeatureView(response.body);
+      if (response.status === 200) return response.body;
       return featureRefused(response.body);
     },
 
     async runFeatureAction(id: string, action: string, argument?: string): Promise<FeatureView> {
       const response = await answered(() => api.runFeatureAction({ id, action, body: { argument } }));
-      if (response.status === 200) return toFeatureView(response.body);
+      if (response.status === 200) return response.body;
       return featureRefused(response.body);
     },
 
