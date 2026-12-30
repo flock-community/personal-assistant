@@ -26,7 +26,7 @@ usage: pa-eval <suite> [--flag value]...
   session-state     --runs N (5) --case NAME
   extraction        --runs N (5) --case NAME
   sparring          --runs N (1) --case NAME --variants full,no-state,no-recall,no-consolidation,no-backstory
-  recall            --case NAME --search keyword,hybrid --limit 5,10 --min-score A,B --max-distance A,B --choose on,off --cases tuning,holdout
+  recall            --case NAME --search keyword,hybrid --limit 5,10 --min-score A,B --max-distance A,B --choose on,off --cases tuning|holdout|holdout-2
   backstory-cost    --runs N (4) --useful-runs N (10) --variants on,off
   prefix-reuse      --variants full,no-recall   (no model server needed)
   replay            --snapshot PATH --recorded PATH (the configured database) --session ID --variants ...
@@ -125,7 +125,7 @@ async fn main() -> anyhow::Result<()> {
                     None => vec![settings.recall.choose],
                     Some(text) => text.split(',').map(|v| v.trim() == "on").collect(),
                 },
-                holdout: flags.text("cases").as_deref() == Some("holdout"),
+                case_set: flags.text("cases").unwrap_or_else(|| "tuning".into()),
                 case,
             };
             recall::run(gateway()?, settings, &options).await?;

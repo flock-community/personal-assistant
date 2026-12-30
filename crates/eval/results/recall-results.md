@@ -169,7 +169,8 @@ Below (ADR 0094): a selection follows the rank fusion. New columns: Cases (tunin
 recall-holdout-cases.json, another fictional user), Selection ("off" is Recall before ADR 0094), and at the end every
 unexpected Fact in part 4 over all cases, wherever it ranks, and the Abstention cases with an empty part 4. "spread 0.3"
 is a rule on distances that was chosen on the tuning cases and lost on the holdout cases, 60 against 64, so it is not in
-the code. "model" is the choice by the chat model. The holdout cases were unseen for the spread rule only.
+the code. "model" is the choice by the chat model. The holdout cases were unseen for the spread rule only;
+the prompt of the choice was written before holdout-2 (recall-holdout-2-cases.json, a third user) existed.
 
 | Date | Commit | Cases | Search | Limit | Min score | Max distance | Selection | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Backstory | Inflection | Total | Unexpected in part 4 | Empty Abstention |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|

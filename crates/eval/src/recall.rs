@@ -104,7 +104,7 @@ pub struct RecallCase {
     pub cut_by_cap: bool,
 }
 
-/// The `background` Facts are in the store for every case; none of them answers a case.
+/// The `background` Facts are in the store for every case. In `tuning` none of them answers a case.
 #[derive(Clone, Debug, Deserialize)]
 pub struct RecallCases {
     pub background: Vec<SeededFact>,
@@ -115,10 +115,15 @@ pub fn cases() -> RecallCases {
     serde_json::from_str(include_str!("../cases/recall-cases.json")).expect("recall-cases.json")
 }
 
-/// Cases of another user that no setting was tuned on. Choose settings on `cases`; run these to check the choice.
-pub fn holdout_cases() -> RecallCases {
-    serde_json::from_str(include_str!("../cases/recall-holdout-cases.json"))
-        .expect("recall-holdout-cases.json")
+/// The case sets by name: settings are chosen on `tuning`, and the holdout sets only check a choice.
+pub fn case_set(name: &str) -> anyhow::Result<RecallCases> {
+    let json = match name {
+        "tuning" => return Ok(cases()),
+        "holdout" => include_str!("../cases/recall-holdout-cases.json"),
+        "holdout-2" => include_str!("../cases/recall-holdout-2-cases.json"),
+        _ => anyhow::bail!("--cases is tuning, holdout or holdout-2, not {name}"),
+    };
+    Ok(serde_json::from_str(json)?)
 }
 
 /// `shown` is the part 2 Backstory list, `recalled` is part 4, both best first, as keys. `ranks` holds the rank of
@@ -221,7 +226,7 @@ pub struct Options {
     pub min_scores: Vec<f64>,
     pub max_distances: Vec<f64>,
     pub chooses: Vec<bool>,
-    pub holdout: bool,
+    pub case_set: String,
     pub case: Option<String>,
 }
 
@@ -254,7 +259,7 @@ pub async fn run(
     settings: Settings,
     options: &Options,
 ) -> anyhow::Result<String> {
-    let all = if options.holdout { holdout_cases() } else { cases() };
+    let all = case_set(&options.case_set)?;
     let cases: Vec<&RecallCase> = all
         .cases
         .iter()
@@ -325,7 +330,7 @@ pub async fn run(
                 rows,
                 "| {} | {commit} | {} | {} | {} | {} | {distance} | {selection} | {} | {} |",
                 history::today(),
-                if options.holdout { "holdout" } else { "tuning" },
+                options.case_set,
                 run.search.label(),
                 run.limit,
                 run.min_score,
