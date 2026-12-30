@@ -64,6 +64,8 @@ const CALL_LIMIT: &str = "That is more calls than one turn allows. Nothing was r
 
 /// How long the reply waits for the model to choose Facts, before it takes every match (ADR 0094).
 const CHOICE_TIMEOUT: Duration = Duration::from_secs(5);
+/// The most Facts the model chooses from, best first. It reads 60 in about 1.4 seconds on the Mac, and 120 in 2.7.
+const MOST_OFFERED: usize = 60;
 /// Cosine distance runs from 0 to 2, so this leaves no Fact out.
 const ANY_DISTANCE: f64 = 2.0;
 
@@ -584,7 +586,8 @@ impl Core {
         let dropped_turns = history.len().saturating_sub(verbatim_turns.len());
         let known = self.durable_parts(session.thread_id)?;
         let recalled = if self.settings().parts.recalled {
-            self.recall(&verbatim_turns, &noted_batch, &known.shown, Some(cancels.clone())).await?
+            self.recall(&verbatim_turns, &noted_batch, &known.shown, Some((&stored_history, cancels.clone())))
+                .await?
         } else {
             Recalled::default()
         };
@@ -973,10 +976,12 @@ impl Core {
             None,
             None,
         )?;
-        // The reply keeps the ids of the Facts it got, and the known Facts are every match.
+        // The reply keeps the ids of the Facts it got, and the known Facts are every match. A Fact stated after the reply
+        // stays out: this Extraction would supersede it with older words.
         let mut listed = recalled.matched;
         if self.settings().parts.recalled {
-            listed.extend(self.recall(&verbatim_turns, &batch, &known.shown, None).await?.matched);
+            let found = self.recall(&verbatim_turns, &batch, &known.shown, None).await?.matched;
+            listed.extend(found.into_iter().filter(|fact| fact.valid_from <= reply.authored_at));
         }
         self.extract(
             &as_of_reply,
@@ -1395,13 +1400,14 @@ impl Core {
     /// searched by keyword and by vector, the four ranked lists merged by rank, batch first (ADR 0015, ADR 0017).
     /// Without the embedding model, the keyword searches alone. Facts from the batch and from part 5 are left out,
     /// because the model reads their Messages verbatim, and so are the Facts parts 2 and 3 already show. The model then
-    /// chooses the Facts the reply needs (ADR 0094), unless there is no reply to stop: `cancels` is None.
+    /// chooses the Facts the reply needs (ADR 0094), unless `choice` is None. It holds the
+    /// Messages as stored, because `verbatim_turns` can hold the text of a Document, and the signal that stops the reply.
     async fn recall(
         &self,
         verbatim_turns: &[Message],
         batch: &[UserMessage],
         shown: &[Fact],
-        cancels: Option<tokio::sync::watch::Receiver<u64>>,
+        choice: Option<(&[Message], tokio::sync::watch::Receiver<u64>)>,
     ) -> Result<Recalled, StoreError> {
         let settings = self.settings().recall;
         let (batch_query, window_query) = recall_queries(verbatim_turns, batch, settings.window_turns);
@@ -1443,14 +1449,15 @@ impl Core {
             Ok(fuse(&ranked_ids, limit).into_iter().filter_map(|id| by_id.get(&id).cloned()).collect())
         };
         let matched = self.gather_linked(best(settings.limit, settings.max_distance)?, earlier)?;
-        let Some(cancels) = cancels.filter(|_| settings.choose) else {
+        let Some((stored, cancels)) = choice.filter(|_| settings.choose) else {
             return Ok(Recalled { chosen: matched.clone(), matched });
         };
-        // The nearest Facts at any distance, then the matches that are not among them, so that the model sees every
-        // Fact the reply would get without it.
+        // The nearest Facts at any distance, then the matches that are not among them, so that the model sees what the
+        // reply would get without it.
         let mut candidates = best(settings.candidates, ANY_DISTANCE)?;
         let nearest: HashSet<FactId> = candidates.iter().map(|f| f.id).collect();
         candidates.extend(matched.iter().filter(|f| !nearest.contains(&f.id)).cloned());
+        candidates.truncate(MOST_OFFERED);
         if candidates.is_empty() {
             return Ok(Recalled { chosen: Vec::new(), matched });
         }
@@ -1458,9 +1465,16 @@ impl Core {
             Message::Assistant(reply) => Some(reply.text.as_str()),
             _ => None,
         });
+        let in_window: HashSet<MessageId> = verbatim_turns.iter().map(Message::id).collect();
+        let without_documents: Vec<Message> = stored
+            .iter()
+            .filter(|turn| in_window.contains(&turn.id()))
+            .filter_map(Message::as_user)
+            .map(|user| Message::User(noted(user)))
+            .collect();
+        let (_, window) = recall_queries(&without_documents, batch, settings.window_turns);
         let today = self.ports.clock.now().with_timezone(&self.settings().place.zone).date_naive();
-        let prompt =
-            choice_prompt(&candidates, &window_query, answered.unwrap_or_default(), &batch_query, today);
+        let prompt = choice_prompt(&candidates, &window, answered.unwrap_or_default(), &batch_query, today);
         let chosen = match self.choose(&candidates, &prompt, cancels).await {
             // The model names one Fact about a guest and can leave out the allergy, so the person's others come along.
             Some(chosen) => self.gather_linked(chosen, earlier)?,

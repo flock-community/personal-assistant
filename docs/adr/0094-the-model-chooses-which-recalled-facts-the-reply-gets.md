@@ -34,7 +34,8 @@ Threads of part 3 also come from every match. `context.recall.choose` switches t
 - The model that writes the reply is already loaded. There is no second model to download, to keep in memory or to tune.
 - The answer can only name Facts from the list, so the worst result is a wrong selection, never an invented Fact.
 - For a guest, the model names one Fact and can leave out the allergy. A missing Fact does more harm than one too many,
-  so the person's other Facts follow. With them 52 of 58 needed Facts reached the reply, and 47 without the choice.
+  so the person's other Facts follow. On the cases that led to this rule, 52 of 58 needed Facts reach the reply with it,
+  47 with the choice alone, and 47 without the choice.
 - Extraction can supersede only a Fact it sees (ADR 0015), so its list must not shrink.
 
 ## Considered options
@@ -52,9 +53,14 @@ Threads of part 3 also come from every match. `context.recall.choose` switches t
 
 ## Consequences
 
-- Each reply starts about half a second later on the Mac. The cost on llama-server is not measured.
+- Each reply starts about half a second later on the Mac. The time grows with the list, so the model is offered at most
+  60 Facts, which take about 1.4 seconds. The cost on llama-server is not measured.
 - A Fact the model wrongly leaves out does not reach the reply, although the search found it.
-- An Extraction that is run again searches again for its matches, because the reply keeps only the Facts it got.
+- Measured on two case sets the choice had not seen, 113 of 132 cases pass against 80 before it, and 46 unexpected Facts
+  reach the reply instead of 1,581. Almost all of the gain in cases is in those where no Fact helps: 40 of 40 against
+  11. The cases that need Facts pass 73 of 92 against 69, so the choice removes noise and does not find much more.
+- An Extraction that is run again searches again for its matches up to the time of the reply, because the reply keeps
+  only the Facts it got. Its part 3 names the Threads of those Facts only.
 - Of each part of the conversation the choice reads the last 2,000 characters, so a question at the start of a longer
   Message can be missed.
 - A question that needs Facts whose words are far from it, such as the diet of a guest who is not named, still misses

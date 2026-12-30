@@ -178,7 +178,8 @@ impl ModelGateway for MemoryWatch {
     }
 
     async fn choose_facts(&self, prompt: &ChoicePrompt) -> Result<String, ModelError> {
-        self.observe(self.inner.choose_facts(prompt).await, true)
+        // The user still waits for the reply after this call, so its success starts no waiting work: the reply's does.
+        self.observe(self.inner.choose_facts(prompt).await, false)
     }
 
     async fn write_page(&self, prompt: &PagePrompt) -> Result<String, ModelError> {

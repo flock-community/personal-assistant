@@ -1,12 +1,12 @@
 mod support;
 
 use pa_application::port::inbound::{SendMessages, SendOutcome, Sessions};
-use pa_application::port::outbound::{ModelError, ReplyFailure, SessionRepository};
+use pa_application::port::outbound::{FactStore, ModelError, ReplyFailure, SessionRepository};
 use pa_application::settings::Settings;
 use pa_application::testing::StreamEvent;
 use pa_domain::context::check_in_message;
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
-use pa_domain::model::{ClientGroupRef, Message, ModelPart, SessionId};
+use pa_domain::model::{ClientGroupRef, Fact, FactId, Message, MessageId, ModelPart, SessionId};
 use support::{App, extraction, replies, says};
 
 #[tokio::test]
@@ -646,11 +646,22 @@ mod recall {
         app.fakes.model.extraction(Err(ModelError::Failed("down".into())));
         let id = app.send(None, "I sold my canoe").await;
 
+        // Stated after the reply, so the older words must not supersede it.
+        let owned = app.fakes.store.facts()[0].clone();
+        let later = Fact {
+            id: FactId::mint(),
+            statement: "I bought another canoe.".into(),
+            valid_from: owned.valid_from + chrono::Duration::days(30),
+            message_id: MessageId::mint(),
+            ..owned
+        };
+        FactStore::save(app.fakes.store.as_ref(), &later).unwrap();
+
         let restarted = app.restarted();
         restarted.replies.resume_pending_extractions().unwrap();
         restarted.replies.idle(&id).await;
-        let prompt = restarted.fakes.model.last_extraction_prompt();
-        assert!(prompt.instruction.contains("I own a canoe."), "{}", prompt.instruction);
+        let known = restarted.fakes.model.last_extraction_prompt().instruction;
+        assert!(known.contains("I own a canoe.") && !known.contains("another canoe"), "{known}");
     }
 
     #[tokio::test]

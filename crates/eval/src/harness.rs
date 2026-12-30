@@ -168,17 +168,7 @@ impl ModelGateway for RecordingModel {
     }
 
     async fn choose_facts(&self, prompt: &ChoicePrompt) -> Result<String, ModelError> {
-        let started = std::time::Instant::now();
-        let answer = self.inner.choose_facts(prompt).await;
-        let readable = answer.as_ref().is_ok_and(|text| {
-            let text = text.trim().to_lowercase();
-            text == "none" || text.split(',').all(|n| n.trim().parse::<usize>().is_ok())
-        });
-        // The reply then gets every match, which the scores alone do not show.
-        if !readable || started.elapsed().as_secs() >= 5 {
-            println!("No usable choice after {:?}: {answer:?}", started.elapsed());
-        }
-        answer
+        self.inner.choose_facts(prompt).await
     }
 
     async fn write_page(&self, prompt: &PagePrompt) -> Result<String, ModelError> {
