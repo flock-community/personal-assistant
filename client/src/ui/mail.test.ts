@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BackendRejected } from "../capture/port";
+import { BackendRejected, type MailVerdict } from "../capture/port";
 import { DRAFT_REPLIES, INBOX_RUN, assistFailure, draftsFullText, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection, storedFailures, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 describe("parseSender", () => {
@@ -90,7 +90,7 @@ describe("paragraphs", () => {
 });
 
 describe("onOpen", () => {
-  const verdict = { spamOrPhishing: false, assistantInstructions: false, auth: "pass", reason: "" };
+  const verdict: MailVerdict = { spamOrPhishing: false, assistantInstructions: false, auth: "pass", reason: "" };
   it("asks for what is missing, verdict first, when summarise on open is on", () => {
     expect(onOpen({}, true)).toEqual({ run: ["verdict", "summary"], button: false });
     expect(onOpen({ verdict }, true)).toEqual({ run: ["summary"], button: false });

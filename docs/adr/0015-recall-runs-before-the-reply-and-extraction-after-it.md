@@ -1,6 +1,6 @@
 # Recall runs before the reply, and Extraction is a second turn after it
 
-Amended by ADR 0094: the model chooses which recalled Facts the reply gets.
+Amended by ADR 0097: the model chooses which recalled Facts the reply gets.
 
 ## Context
 

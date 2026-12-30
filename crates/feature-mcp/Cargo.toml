@@ -1,0 +1,27 @@
+[package]
+name = "pa-feature-mcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pa-domain.workspace = true
+pa-application.workspace = true
+# The Egress type: every client of the backend is built over an allowlist (ADR 0031).
+pa-adapters.workspace = true
+async-trait.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+pa-application = { workspace = true, features = ["testing"] }
+wiremock.workspace = true
+
+[lints]
+workspace = true

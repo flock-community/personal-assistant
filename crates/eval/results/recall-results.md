@@ -165,8 +165,8 @@ search adds three cases over keyword alone, one of them cross-language.
 | 2026-12-29 | 004d80bf | keyword+vector | 50 | 0 | 0.75 | 16/16 (2.1, max 22) | 6/6 (1.2, max 3) | 6/6 (0.5, max 1) | 6/6 (0.7, max 4) | 1/8 (14.1, max 27) | 6/6 (2.2, max 4) | 6/6 (1.8, max 7) | 2/2 (10.5, max 21) | 8/8 (0.0, max 0) | 57/64 (3.2, max 27) |
 | 2026-12-29 | 004d80bf | keyword+vector | 50 | 0 | 1 | 16/16 (2.2, max 23) | 6/6 (1.2, max 3) | 6/6 (0.5, max 1) | 6/6 (0.7, max 4) | 0/8 (28.0, max 28) | 6/6 (2.3, max 4) | 6/6 (1.8, max 7) | 2/2 (14.0, max 28) | 8/8 (0.0, max 0) | 56/64 (5.1, max 28) |
 
-Below (ADR 0094): a selection follows the rank fusion. New columns: Cases (tuning is recall-cases.json; holdout is
-recall-holdout-cases.json, another fictional user), Selection ("off" is Recall before ADR 0094), and at the end every
+Below (ADR 0097): a selection follows the rank fusion. New columns: Cases (tuning is recall-cases.json; holdout is
+recall-holdout-cases.json, another fictional user), Selection ("off" is Recall before ADR 0097), and at the end every
 unexpected Fact in part 4 over all cases, wherever it ranks, and the Abstention cases with an empty part 4. "spread 0.3"
 is a rule on distances that was chosen on the tuning cases and lost on the holdout cases, 60 against 64, so it is not in
 the code. "model" is the choice by the chat model. The holdout cases were unseen for the spread rule only;

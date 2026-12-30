@@ -4,7 +4,7 @@
  * also works on reload. Mail and the Notebook also have one by name alone, for the view with no mail or page open.
  */
 
-import type { Link } from "../capture/port";
+import type { Link, NotebookPageKind } from "../capture/port";
 
 /** The views whose address is their name alone (#/tasks, #/calendar, ...): the address says which one is open. */
 export const ROUTED_VIEWS = [
@@ -26,11 +26,10 @@ export type Route =
   | { mail: string }
   | { task: string }
   | { search: string }
-  | { page: string; kind?: PageKind }
+  | { page: string; kind?: NotebookPageKind }
   | { view: RoutedView };
 
-const PAGE_KINDS = ["about", "thread", "lexicon", "relation"] as const;
-export type PageKind = (typeof PAGE_KINDS)[number];
+const PAGE_KINDS: NotebookPageKind[] = ["about", "thread", "lexicon", "relation"];
 
 const SEARCH = "#/mail?q=";
 
@@ -74,8 +73,8 @@ export function mailSearchHref(query: string): string {
   return SEARCH + encodeURIComponent(query);
 }
 
-/** The Notebook view at the page with this title, of this kind when given (a kind the backend sends, see PAGE_KINDS). */
-export function pageHref(title: string, kind?: string): string {
+/** The Notebook view at the page with this title, of this kind when given. */
+export function pageHref(title: string, kind?: NotebookPageKind): string {
   return `#/notebook/${kind ? `${kind}/` : ""}${encodeURIComponent(title)}`;
 }
 

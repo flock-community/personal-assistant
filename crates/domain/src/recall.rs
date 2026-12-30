@@ -1,5 +1,5 @@
 //! Recall ranking: the queries Recall searches with, the fusion of its ranked lists (ADR 0015, ADR 0017), and the
-//! prompt with which the chat model chooses among them (ADR 0094).
+//! prompt with which the chat model chooses among them (ADR 0097).
 
 use std::collections::HashMap;
 use std::hash::Hash;

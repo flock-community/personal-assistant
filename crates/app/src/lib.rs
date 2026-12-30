@@ -35,6 +35,7 @@ use pa_application::port::outbound::{
 };
 use pa_application::port::outbound::{ExtensionStore, HarnessStore};
 use pa_application::service::{CalendarSync, HarnessStart, Ports, Services, StoredCalendars};
+use pa_feature_mcp::McpServers;
 use topcoat::router::Router;
 
 use config::{Config, Encryption, Environment, WithGmail, missing_gmail_credentials};
@@ -161,6 +162,12 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     let blocked: Arc<dyn BlockedCallLog> = Arc::new(store.clone());
     let extension_storage: Arc<dyn ExtensionStore> = Arc::new(store.clone());
     let task_extensions = extensions::registered(config, &extension_storage, &blocked, demo_tasks)?;
+    let mcp_servers = Arc::new(McpServers::new(
+        ExtensionStorage::new(extension_storage.clone(), pa_feature_mcp::ID),
+        Arc::new(store.clone()),
+        blocked.clone(),
+        config.database.encryption != Encryption::Off,
+    )?);
     let ports = Ports {
         sessions: Arc::new(store.clone()),
         session_states: Arc::new(store.clone()),
@@ -193,6 +200,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         speech,
         model_downloads,
         connectors,
+        added_connectors: mcp_servers.clone(),
         notebook,
         vault: Arc::new(vault),
         vault_settings: Arc::new(store.clone()),
@@ -213,7 +221,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     let services = Arc::new(Services::with_harness(ports, start, Arc::new(EstimatedTokenCounter))?);
     services.harness.on_thinking_changed(Arc::new(move |on| model.set_thinking(on)));
     let trusted = TrustedOrigins::new(&config.server.trusted_origins)?;
-    let features = Arc::new(features::registry(config, &services, gmail_sign_in));
+    let features = Arc::new(features::registry(config, &services, gmail_sign_in, mcp_servers));
     let addresses = Arc::new(calendars::IcsAddresses::new(ics_storage, calendar_sync.clone()));
     let builder = trusted
         .guard(Router::builder())

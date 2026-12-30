@@ -1,6 +1,6 @@
 # Recall merges a vector search and a keyword search
 
-Amended by ADR 0094: the maximum distance is measured, and the model chooses from the merged list.
+Amended by ADR 0097: the maximum distance is measured, and the model chooses from the merged list.
 
 ## Context
 

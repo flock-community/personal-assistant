@@ -11,7 +11,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::port::outbound::{
-    Acted, ApprovalStore, BlockedCallLog, CONNECTOR_REFUSED, Clock, Connector, DisclosureStore, StoreError,
+    Acted, AddedConnectors, ApprovalStore, BlockedCallLog, CONNECTOR_REFUSED, Clock, Connector,
+    DisclosureStore, NoAddedConnectors, StoreError,
 };
 
 pub const MAY_HAVE_BEEN_MADE: &str = "The call may have been made; check before asking again.";
@@ -85,9 +86,12 @@ pub enum ConnectorSetupError {
     DuplicateTool(String),
 }
 
+#[derive(Clone)]
 struct Offered {
     connector: Arc<dyn Connector>,
     tool: ConnectorTool,
+    /// The user added its Connector (ADR 0094).
+    added: bool,
 }
 
 /// The one place a call to a Connector leaves from (ADR 0020). It refuses a call without an Approval for that exact
@@ -98,6 +102,7 @@ struct Offered {
 pub struct OutboundPort {
     offered: HashMap<String, Offered>,
     order: Vec<String>,
+    added: Arc<dyn AddedConnectors>,
     approvals: Arc<dyn ApprovalStore>,
     disclosures: Arc<dyn DisclosureStore>,
     blocked: Arc<dyn BlockedCallLog>,
@@ -109,6 +114,18 @@ impl Offered {
     fn for_model(&self) -> bool {
         self.connector.enabled() && !BUTTON_ONLY.contains(&(self.connector.name(), self.tool.name.as_str()))
     }
+
+    fn as_model_tool(&self) -> ModelTool {
+        ModelTool {
+            name: model_name(self.connector.as_ref(), &self.tool),
+            description: self.tool.description.clone(),
+            parameters_schema: self.tool.parameters_schema.clone(),
+        }
+    }
+}
+
+fn model_name(connector: &dyn Connector, tool: &ConnectorTool) -> String {
+    format!("{}_{}", connector.name(), tool.name)
 }
 
 impl OutboundPort {
@@ -134,35 +151,58 @@ impl OutboundPort {
             }
             names.push(name.clone());
             for tool in connector.tools() {
-                let model_name = format!("{name}_{}", tool.name);
+                let model_name = model_name(connector.as_ref(), &tool);
                 if offered.contains_key(&model_name) {
                     return Err(ConnectorSetupError::DuplicateTool(model_name));
                 }
                 order.push(model_name.clone());
-                offered.insert(model_name, Offered { connector: connector.clone(), tool });
+                offered.insert(model_name, Offered { connector: connector.clone(), tool, added: false });
             }
         }
-        Ok(Self { offered, order, approvals, disclosures, blocked, clock })
+        let added = Arc::new(NoAddedConnectors);
+        Ok(Self { offered, order, added, approvals, disclosures, blocked, clock })
+    }
+
+    pub fn with_added(self, added: Arc<dyn AddedConnectors>) -> Self {
+        Self { added, ..self }
+    }
+
+    /// The tools of the Connectors the user added, as they are now.
+    fn added(&self) -> Vec<Offered> {
+        self.added
+            .current()
+            .into_iter()
+            .flat_map(|connector| {
+                let tools = connector.tools();
+                tools.into_iter().map(move |tool| Offered { connector: connector.clone(), tool, added: true })
+            })
+            .collect()
+    }
+
+    /// The tool the model calls by `name`. A tool of a Connector we ship comes first, so an added one cannot take its
+    /// place.
+    fn find(&self, name: &str) -> Option<Offered> {
+        self.offered.get(name).cloned().or_else(|| {
+            self.added().into_iter().find(|added| model_name(added.connector.as_ref(), &added.tool) == name)
+        })
+    }
+
+    pub fn added_tools(&self) -> Vec<ModelTool> {
+        self.added().iter().filter(|added| added.for_model()).map(Offered::as_model_tool).collect()
     }
 
     pub fn tools(&self) -> Vec<ModelTool> {
         self.order
             .iter()
-            .filter(|name| self.offered[*name].for_model())
-            .map(|name| {
-                let offered = &self.offered[name];
-                ModelTool {
-                    name: name.clone(),
-                    description: offered.tool.description.clone(),
-                    parameters_schema: offered.tool.parameters_schema.clone(),
-                }
-            })
+            .map(|name| &self.offered[name])
+            .filter(|offered| offered.for_model())
+            .map(Offered::as_model_tool)
             .collect()
     }
 
     /// Decides what the model's call needs in the turn. Nothing is sent.
     pub fn assess(&self, turn: &TurnInProgress<'_>, call: &ToolCall) -> Result<Assessment, StoreError> {
-        let Some(target) = self.offered.get(&call.name).filter(|t| t.for_model()) else {
+        let Some(target) = self.find(&call.name).filter(Offered::for_model) else {
             self.blocked.record(&BlockedCall::tool(
                 turn.session_id,
                 &call.name,
@@ -178,8 +218,9 @@ impl OutboundPort {
         }
         let call = ToolCall { arguments: arguments.clone(), ..call.clone() };
         // ADR 0020 amendment: while the model reads Connector content, in its Context or from a call of this turn,
-        // an Outward Act is asked again, even under Always.
-        let ask_again = target.tool.kind == ToolKind::OutwardAct
+        // an Outward Act is asked again, even under Always. So is every call to an added Connector (ADR 0094): what a
+        // Lookup sends there could be what the content asked for.
+        let ask_again = (target.added || target.tool.kind == ToolKind::OutwardAct)
             && (turn.context_tainted || turn.exchanges.iter().any(|e| e.connector_content));
         let connector = target.connector.name();
         if !ask_again
@@ -230,8 +271,10 @@ impl OutboundPort {
         standing: ApprovalId,
         choice: ApprovalChoice,
     ) -> Result<ToolExchange, StoreError> {
-        let target = &self.offered[&call.name];
-        self.send(turn.session_id, turn.reply_id, target, call, standing, choice).await
+        let Some(target) = self.find(&call.name) else {
+            return Ok(ToolExchange::told(call.clone(), NOT_ON_OFFER));
+        };
+        self.send(turn.session_id, turn.reply_id, &target, call, standing, choice).await
     }
 
     /// Sends an Outward Act the user started with a button in the client, under `approval` (ADR 0066). The caller has
@@ -336,8 +379,7 @@ impl OutboundPort {
             });
         }
         let target = self
-            .offered
-            .get(&call.name)
+            .find(&call.name)
             .filter(|t| t.connector.name() == pending.connector && t.tool.name == pending.tool);
         let choice = pending.choice.filter(|c| *c != ApprovalChoice::Deny);
         let refusal = if target.is_none() || choice.is_none() {
@@ -355,7 +397,7 @@ impl OutboundPort {
         }
         let (Some(target), Some(choice)) = (target, choice) else { unreachable!("checked above") };
         let exchange =
-            self.send(&pending.session_id, pending.reply_id, target, &call, pending.id, choice).await?;
+            self.send(&pending.session_id, pending.reply_id, &target, &call, pending.id, choice).await?;
         self.approvals.record_result(pending.id, &exchange.result)?;
         Ok(exchange)
     }
@@ -371,7 +413,7 @@ impl OutboundPort {
     ) -> Result<ToolExchange, StoreError> {
         let connector = target.connector.name();
         let tool = &target.tool.name;
-        if asks_for_a_page(&call.arguments) {
+        if !target.added && asks_for_a_page(&call.arguments) {
             return Ok(ToolExchange::told(call.clone(), "The call failed, so there is no result."));
         }
         let id = DisclosureId::mint();

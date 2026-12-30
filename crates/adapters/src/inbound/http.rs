@@ -1835,9 +1835,7 @@ async fn save_sync_settings(
         return problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("intervalMinutes".into()));
     }
     let interval_minutes = body.interval_minutes.value as u32;
-    let Ok(unkept) = dto::unkept(&body) else {
-        return problem(StatusCode::BAD_REQUEST, "invalid-fields", Some("unkept".into()));
-    };
+    let unkept = dto::unkept(&body);
     let saved =
         inbound(cx).sync.save(&request.path.extension, dto::kept(body), interval_minutes, unkept).await?;
     sync_change(saved, |view| api::save_sync_settings::Response200::new(view).into())

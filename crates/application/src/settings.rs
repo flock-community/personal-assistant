@@ -10,7 +10,7 @@ use crate::transcription::TranscriptionSettings;
 /// How many Facts Recall hands to Context Assembly, the full-text score a keyword match needs (ADR 0015), the cosine
 /// distance a vector match may not exceed (ADR 0017), and how many of the user's last turns before the batch form
 /// the window query. With `choose`, the chat model picks from the `candidates` best matches the Facts the
-/// reply needs (ADR 0094).
+/// reply needs (ADR 0097).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RecallSettings {
     pub limit: usize,
@@ -190,6 +190,14 @@ pub struct ApprovalSettings {
     pub auto_mode: bool,
 }
 
+/// Which changes the assistant may make to the Events of the user's Local Calendars (ADR 0095).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CalendarWrites {
+    pub create: bool,
+    pub change: bool,
+    pub delete: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub budget: Budget,
@@ -201,6 +209,7 @@ pub struct Settings {
     pub calendar_enabled: bool,
     /// How many days ahead the calendar block reads (ADR 0023).
     pub calendar_days: u32,
+    pub calendar_writes: CalendarWrites,
     pub mail_assist: MailAssistSettings,
     pub mail_inbox_run: MailInboxRunSettings,
     pub rounds: RoundSettings,
@@ -250,6 +259,7 @@ impl Default for Settings {
             parts: ContextParts::ALL,
             calendar_enabled: true,
             calendar_days: 7,
+            calendar_writes: CalendarWrites { create: true, change: true, delete: true },
             mail_assist: MailAssistSettings {
                 enabled: true,
                 summary: KindLimit { cap: 500, ttl_days: 14 },

@@ -16,6 +16,7 @@ use std::sync::Arc;
 use pa_application::feature::{Feature, FeatureRegistry, TaskSyncFeature};
 use pa_application::port::outbound::ConnectorSignIn;
 use pa_application::service::Services;
+use pa_feature_mcp::McpServers;
 
 use crate::config::{Config, Encryption};
 use crate::extensions;
@@ -42,12 +43,14 @@ pub fn registry(
     config: &Config,
     services: &Services,
     gmail_sign_in: Option<Arc<dyn ConnectorSignIn>>,
+    mcp_servers: Arc<McpServers>,
 ) -> FeatureRegistry {
     let harness = services.harness.clone();
     let mut features: Vec<Arc<dyn Feature>> = vec![
         gmail::feature(harness.clone(), gmail_sign_in, config.database.encryption != Encryption::Off),
         Arc::new(web_search::feature(harness.clone())),
         Arc::new(calendar::feature(harness.clone())),
+        mcp_servers,
     ];
     for shipped in extensions::shipped(config) {
         features.push(Arc::new(TaskSyncFeature::new(

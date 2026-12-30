@@ -141,12 +141,19 @@ type SessionSummary {
   lastActivityAt: Instant
 }
 
-/* One page of the Notebook view (ADR 0072). kind is about, thread, lexicon or relation: a Thread and a Relation can share
-   a title. markdown is the page the model wrote, links shown as page names, each heading one level down. mailQuery: on a Thread page while Gmail is connected, the Gmail search for the title; the client
-   shows it as a link under the page heading. No text the model wrote opens an address of the client. */
+enum NotebookPageKind {
+  about,
+  thread,
+  lexicon,
+  relation
+}
+
+/* One page of the Notebook view (ADR 0072). A Thread and a Relation can share a title, so kind tells them apart.
+   markdown is the page the model wrote, links shown as page names, each heading one level down. mailQuery: on a Thread
+   page while Gmail is connected, the Gmail search for the title; the client shows it as a link under the page heading. No text the model wrote opens an address of the client. */
 type NotebookPage {
   title: String,
-  kind: String,
+  kind: NotebookPageKind,
   markdown: String,
   mailQuery: String?
 }
@@ -555,10 +562,14 @@ type ContextSettings {
   parts: ContextPartSwitches?
 }
 
-/* enabled: the switch of the Calendar on the Features page (ADR 0069); off, nothing reads the calendar. */
+/* enabled: the switch of the Calendar on the Features page (ADR 0069); off, nothing reads the calendar.
+   createEvents, changeEvents and deleteEvents: what the assistant may do to the Events of the Local Calendars (ADR 0095). */
 type CalendarSettings {
   enabled: Boolean?,
-  days: Integer?
+  days: Integer?,
+  createEvents: Boolean?,
+  changeEvents: Boolean?,
+  deleteEvents: Boolean?
 }
 
 /* enabled: the switch of the Vault on the Features page (ADR 0069); off, no Vault is in use and the choice stays. */
@@ -728,14 +739,29 @@ type SpeechModelView {
   installed: Boolean
 }
 
+enum SpeechInstallState {
+  idle,
+  program,
+  model,
+  failed
+}
+
 /* state: idle, program (installing whisper-server), model (downloading model: doneBytes of totalBytes) or failed
    (problem says where, for the user). */
 type SpeechInstall {
-  state: String,
+  state: SpeechInstallState,
   model: String?,
   doneBytes: Integer?,
   totalBytes: Integer?,
   problem: String?
+}
+
+enum SpeechServerStatus {
+  unconfigured,
+  stopped,
+  loading,
+  running,
+  elsewhere
 }
 
 /* enabled, model and idleMinutes are the Harness Settings of transcription; change them with PUT /harness.
@@ -750,7 +776,7 @@ type TranscriptionView {
   program: String?,
   installer: String?,
   models: SpeechModelView[],
-  server: String,
+  server: SpeechServerStatus,
   serverModel: String?,
   install: SpeechInstall
 }
@@ -988,7 +1014,7 @@ endpoint GetMail GET /mail/{id: String} -> {
    first (reason SENDER), then the Thread pages whose Facts match the subject and the start of the body (reason TOPIC).
    A display name never matches. No chat-model call; the mail's text goes to the local embedding model only and nothing
    of it is stored. sender.address is absent when the From header holds none; relationId and name are absent when no
-   Relation holds the address. kind is a page kind: about, thread, lexicon or relation. */
+   Relation holds the address. */
 enum RelatedReason {
   SENDER,
   TOPIC
@@ -996,7 +1022,7 @@ enum RelatedReason {
 
 type RelatedPage {
   title: String,
-  kind: String,
+  kind: NotebookPageKind,
   reason: RelatedReason
 }
 
@@ -1020,14 +1046,19 @@ endpoint RelatedMailPages GET /mail/{id: String}/related-pages -> {
   424 -> Problem
 }
 
+enum MailAuth {
+  pass,
+  fail,
+  missing
+}
+
 /* Mail assist (ADR 0038): what the local model writes about one mail, stored with a cap and a TTL. The model's flags
    and reason are hints written about text an attacker may write; a client never shows false and false as safe. auth is
-   pass, fail or missing: what Gmail found when it checked the sender. authDomain is the domain DMARC checked, absent
-   without a DMARC result. */
+   what Gmail found when it checked the sender. authDomain is the domain DMARC checked, absent without a DMARC result. */
 type MailVerdictView {
   spamOrPhishing: Boolean,
   assistantInstructions: Boolean,
-  auth: String,
+  auth: MailAuth,
   authDomain: String?,
   reason: String
 }
@@ -1522,6 +1553,11 @@ type SyncView {
 /* 1 to 1440 minutes between Syncs; the backend enforces both bounds. */
 type SyncInterval = Integer(1, 1440)
 
+enum UnkeptTasks {
+  keep,
+  remove
+}
+
 /* keepAll true keeps every project and ignores projectIds. keepAll false with no projectIds, or with them left out,
    keeps none. intervalMinutes is 1 to 1440. unkept answers what happens to the Tasks of a project that has a local
    Project and is no longer kept: keep leaves them as Tasks that are not linked, remove deletes them with the local
@@ -1530,7 +1566,7 @@ type SyncSettings {
   keepAll: Boolean,
   projectIds: String[]?,
   intervalMinutes: SyncInterval,
-  unkept: String?
+  unkept: UnkeptTasks?
 }
 
 /* Every task Extension the backend has, also one with no token, each with its own Sync. An Extension the backend no
@@ -1659,9 +1695,13 @@ type FeatureFieldCondition {
   values: String[]
 }
 
+enum FeatureSecretSource {
+  STORED,
+  ENVIRONMENT
+}
+
 /* One setting. value: of every kind but MULTI, which has values ("true" or "false" for a SWITCH). min, max and unit:
-   of a NUMBER. secretSource: of a SECRET that is set, STORED or ENVIRONMENT; absent when none is set. A secret's value
-   is never sent. PASSWORD: a secret that SaveFeatureSettings takes with the other fields; its value is never sent either.
+   of a NUMBER. secretSource: of a SECRET that is set; absent when none is set. A secret's value is never sent. PASSWORD: a secret that SaveFeatureSettings takes with the other fields; its value is never sent either.
    locked: why it cannot be changed now. FIXED, PROSE and LINK are shown, not changed; the value of a LINK is
    the https address it opens. section: the heading of
    the part of the settings it is in, saved on its own; absent for the one part without a heading. */
@@ -1675,7 +1715,7 @@ type FeatureField {
   min: Integer?,
   max: Integer?,
   unit: String?,
-  secretSource: String?,
+  secretSource: FeatureSecretSource?,
   note: String?,
   locked: String?,
   section: String?,
@@ -2276,6 +2316,11 @@ endpoint RemoveRelationAddress DELETE /relations/{id: String}/addresses/{address
   404 -> Problem
 }
 
+enum DeleteNotice {
+  delete-failed,
+  changed-at-connector
+}
+
 /* Projects in the order of priority the user gives them, and every Task in one global rank across Projects, first
    priority first. A Task is in at most one Project: projectId absent is none. linked names the Connector a Project,
    Task or Subtask is the local copy of, such as the id of a task Extension; absent for one that stays on this machine. repeats is that
@@ -2307,7 +2352,7 @@ type Task {
   linked: String?,
   pending: Boolean,
   deleting: Boolean,
-  notice: String?,
+  notice: DeleteNotice?,
   repeats: String?,
   replaced: ReplacedFields?
 }
@@ -2334,7 +2379,7 @@ type Subtask {
   linked: String?,
   pending: Boolean,
   deleting: Boolean,
-  notice: String?,
+  notice: DeleteNotice?,
   repeats: String?,
   replaced: ReplacedFields?,
   below: String[]

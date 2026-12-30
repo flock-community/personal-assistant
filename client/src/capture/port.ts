@@ -358,11 +358,13 @@ export interface RelationSummary {
   mailQuery?: string;
 }
 
+export type NotebookPageKind = "about" | "thread" | "lexicon" | "relation";
+
 /** One page of the Notebook view (ADR 0072). `mailQuery` is the Gmail search for a Thread page, absent without Gmail. */
 export interface NotebookPage {
   title: string;
-  /** about, thread, lexicon or relation: a Thread and a Relation can share a title. */
-  kind: string;
+  /** A Thread and a Relation can share a title. */
+  kind: NotebookPageKind;
   markdown: string;
   mailQuery?: string;
 }
@@ -376,7 +378,7 @@ export interface NotebookReading {
 /** A Notebook page a mail is about (ADR 0072): the page of its sender, or a Thread page about its topic. */
 export interface RelatedPage {
   title: string;
-  kind: string;
+  kind: NotebookPageKind;
   reason: "SENDER" | "TOPIC";
 }
 
@@ -418,7 +420,7 @@ export interface Task {
   deleting?: boolean;
   /** What a Sync tells about a delete the user made, until dismissed: it was not carried out, or the Connector's copy had
    * changed. The item is here again. */
-  notice?: "delete-failed" | "changed-at-connector" | string | null;
+  notice?: "delete-failed" | "changed-at-connector" | null;
   /** The Connector's rule as text, for a Linked Task that repeats. */
   repeats?: string | null;
   /** The user's values a Sync replaced with the Connector's because both sides changed the field, until dismissed. */
@@ -454,7 +456,7 @@ export interface Subtask {
   /** As for a Task: the change waits to be sent. */
   pending?: boolean;
   deleting?: boolean;
-  notice?: "delete-failed" | "changed-at-connector" | string | null;
+  notice?: "delete-failed" | "changed-at-connector" | null;
   repeats?: string | null;
   replaced?: ReplacedFields | null;
   /** The ids of the Subtasks that are deleted with it: those below it at the Connector. */
@@ -654,12 +656,12 @@ export interface MailRunReport {
 
 /**
  * What the local model found about a mail (ADR 0038). The flags and the reason are hints about text an attacker may
- * write: false and false is never shown as safe. `auth` is pass, fail or missing; `authDomain` the domain DMARC checked.
+ * write: false and false is never shown as safe. `auth` is the sender check; `authDomain` the domain DMARC checked.
  */
 export interface MailVerdict {
   spamOrPhishing: boolean;
   assistantInstructions: boolean;
-  auth: string;
+  auth: "pass" | "fail" | "missing";
   authDomain?: string;
   reason: string;
 }

@@ -1,7 +1,8 @@
 //! ADR 0002 and ADR 0020: every model call goes through the model gateway adapter, every other call that leaves the
 //! machine goes through the OutboundPort to a Connector adapter, which speaks to its own process over stdio, and the
 //! calendar adapter reaches its configured host (ADR 0023), and so does the web search adapter its search origin
-//! (ADR 0054), and each task Extension its own origin (ADR 0046). The Todoist and Jira Extensions are crates of their own. The Gmail Connector is a program
+//! (ADR 0054), and each task Extension its own origin (ADR 0046). The Todoist and Jira Extensions are crates of their own,
+//! and so is the client of the MCP servers the user adds, which reaches the origin of each server (ADR 0094). The Gmail Connector is a program
 //! of its own that the backend starts; its HTTP module and its IMAP connection are the only places it reaches Google from (ADR 0022,
 //! ADR 0089). The
 //! backend's HTTP clients are built by the egress module only, over the Egress Allowlist (ADR 0031). Not covered:
@@ -79,6 +80,7 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_
             "crates/adapters/src/outbound/connector/web_search.rs",
             "crates/extension-todoist/src/lib.rs",
             "crates/extension-jira/src/lib.rs",
+            "crates/feature-mcp/src",
             "crates/connector-gmail/src/http.rs",
             // ADR 0089: Gmail over IMAP; the Connector's own egress test pins where it goes and what it sends.
             "crates/connector-gmail/src/imap_connection.rs",
@@ -132,6 +134,7 @@ fn the_model_gateway_the_calendar_adapter_and_the_task_extensions_get_their_clie
         "crates/adapters/src/outbound/transcription/server.rs",
         "crates/extension-todoist/src/lib.rs",
         "crates/extension-jira/src/lib.rs",
+        "crates/feature-mcp/src/client.rs",
     ] {
         let source = std::fs::read_to_string(workspace().join(file)).unwrap();
         assert!(source.contains("Egress::allowing("), "{file}");
