@@ -24,10 +24,23 @@ export interface FakeVault {
 
 export interface FakeFeatureState {
   tasks: { tokenSet: boolean; on: boolean; kept: string[]; interval: number };
+  /** The mail accounts that are not Gmail; one is `used` from the next start of the backend. No password is kept. */
+  mailAccounts: { on: boolean; added: FakeMailAccount[] };
+}
+
+export interface FakeMailAccount {
+  name: string;
+  address: string;
+  server: string;
+  used: boolean;
+  passwordRefused?: boolean;
 }
 
 export function createFeatureState(): FakeFeatureState {
-  return { tasks: { tokenSet: false, on: false, kept: [], interval: 5 } };
+  return {
+    tasks: { tokenSet: false, on: false, kept: [], interval: 5 },
+    mailAccounts: { on: true, added: [] },
+  };
 }
 
 const SPEECH_MODELS = [
@@ -258,6 +271,102 @@ function tasks(state: FakeFeatureState): FeatureView {
       },
     ],
   };
+}
+
+const ADD_ACCOUNT = "Add an account";
+
+/** The other mail accounts, as the backend's own Feature describes them. */
+function mailAccounts({ on, added }: FakeFeatureState["mailAccounts"]): FeatureView {
+  const waiting = added.filter((account) => !account.used).map((account) => account.name);
+  const refused = added.filter((account) => account.passwordRefused).map((account) => account.name);
+  const waits = on && waiting.length > 0;
+  const entry = (key: string, label: string, kind: "TEXT" | "PASSWORD", note: string) => ({
+    key,
+    label,
+    kind,
+    values: [],
+    options: [],
+    note,
+    section: ADD_ACCOUNT,
+  });
+  return {
+    id: "mail-accounts",
+    name: "Other mail accounts",
+    summary: "Mail accounts at other services than Gmail, over IMAP: Fastmail, iCloud, GMX and others.",
+    group: "CONNECTORS",
+    overview: "Read the mail of accounts at other services than Gmail in the Mail tab.",
+    icon: undefined,
+    screenshots: [],
+    surfaces: ["The Mail tab, with a switch between the accounts", "Archive and Report spam in the Mail tab, each after an Approval for that account"],
+    requires: [],
+    waitingFor: [],
+    reach: [
+      { kind: "Reads", text: "Each account you add, at its own server." },
+      { kind: "Changes", text: "Archive and spam of a mail, each with your Approval. It cannot send or delete a mail." },
+      { kind: "Does not do", text: "No background reading, no labels and no sender check." },
+    ],
+    crosses: true,
+    appliesAtRestart: false,
+    stage: added.length > 0 ? "READY" : "NOT_SET_UP",
+    on,
+    confirmed: true,
+    waitsForRestart: waits,
+    busy: false,
+    status:
+      added.length === 0
+        ? "Add an account under Settings. The Overview says how for the common services."
+        : waits
+          ? `Restart the backend to use ${waiting.join(", ")}.`
+          : undefined,
+    problem: refused.length > 0 ? `The mail server no longer takes the password of ${refused.join(", ")}. Enter the new one under Settings.` : undefined,
+    fields: [
+      ...added.map(({ name, address, server, used, passwordRefused }) => ({
+        key: `account-${name}`,
+        label: "Address",
+        kind: "FIXED" as const,
+        value: address,
+        values: [],
+        options: [],
+        note: passwordRefused ? `At ${server}. The server no longer takes its password. Enter the new one below, with this name, address and server.` : used ? `At ${server}.` : `At ${server}. Used from the next start of the backend.`,
+        section: name,
+      })),
+      entry("name", "Short name", "TEXT", "1 to 12 lowercase letters or digits, such as work. It is what the Mail tab shows. To replace the password of an account you have, enter its name, address and server again with the new password."),
+      entry("address", "Mail address", "TEXT", "The address you sign in with at the service."),
+      entry("server", "IMAP server", "TEXT", "Such as imap.fastmail.com. The Overview lists the servers of the common services."),
+      entry(
+        "password",
+        "Password",
+        "PASSWORD",
+        "An app password if the service has them. Save tries it at the server, which can take half a minute, and keeps nothing when it is refused. A mail password often gives full access: whoever has it can read, send and delete all your mail. The database is not encrypted, so it is kept there as plain text.",
+      ),
+    ],
+    actions: added.map(({ name, address }) => ({
+      id: "remove",
+      argument: name,
+      label: `Remove ${name}`,
+      place: "SETTINGS" as const,
+      primary: false,
+      enabled: true,
+      confirm: `Remove the mail account ${name} (${address})? It stops at once. Its password is deleted here and your Approvals for it are taken back.`,
+      section: name,
+    })),
+  };
+}
+
+/** Adds the account, or replaces its password, or says which entry is refused. The fake's servers take every password but "wrong". */
+function addMailAccount(accounts: FakeFeatureState["mailAccounts"], entered: Map<string, string>): string | undefined {
+  const [name = "", address = "", server = "", password = ""] = ["name", "address", "server", "password"].map((key) => entered.get(key));
+  if (!/^[a-z0-9]{1,12}$/.test(name)) return "name: Use 1 to 12 lowercase letters or digits, such as work.";
+  const known = accounts.added.find((account) => account.name === name);
+  if (known && (known.address !== address || known.server !== server))
+    return "name: You already have a mail account with this name, at another address or server. Choose another name. To change its password, enter the address and the server it has now.";
+  if (!address.includes("@")) return "address: Enter the whole address, such as name@example.org.";
+  if (server === "imap.gmail.com") return "server: This is Gmail's server. Connect a Gmail account under the Feature Gmail.";
+  if (!server.includes(".")) return "server: Enter the name of the server, such as imap.example.org, without a port.";
+  if (password === "" || password === "wrong") return "password: The server refused the address or the password. Many services want an app password here, not the password you sign in with.";
+  if (known) known.passwordRefused = undefined;
+  else accounts.added.push({ name, address, server, used: false });
+  return undefined;
 }
 
 /** The value under a config.toml key in the fake's nested, camelCase Harness Settings. */
@@ -701,6 +810,7 @@ export function answerFeatures(
       ...HARNESS_BACKED.filter((spec) => spec.group === "CONNECTORS").map(
         (spec) => harnessBacked(spec, harness),
       ),
+      mailAccounts(state.mailAccounts),
       tasks(state),
       voiceNotes(speech, transcription),
       vaultFeature(vault, harness),
@@ -833,6 +943,19 @@ export function answerFeatures(
       return { status: 200, body: view() };
     }
     return { status: 404, body: { code: "not-found" } };
+  }
+  if (id === "mail-accounts" && method !== "GET") {
+    const accounts = state.mailAccounts;
+    if (part === "switch") accounts.on = (body as { on: boolean }).on;
+    else if (part === "settings") {
+      const { values } = body as { values: { key: string; value?: string }[] };
+      const description = addMailAccount(accounts, new Map(values.map(({ key, value }) => [key, value ?? ""])));
+      if (description) return { status: 400, body: { code: "invalid-fields", description } };
+    } else if (part === "actions" && name === "remove") {
+      const { argument } = body as { argument?: string };
+      accounts.added = accounts.added.filter((account) => account.name !== argument);
+    } else return { status: 404, body: { code: "not-found" } };
+    return { status: 200, body: view() };
   }
   if (part === "switch" && method === "POST") {
     const { on, confirmed } = body as { on: boolean; confirmed: boolean };

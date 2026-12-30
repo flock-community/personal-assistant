@@ -27,8 +27,13 @@ const LABEL_ASSISTANT: &str = "label_assistant";
 const REPORT_SPAM: &str = "report_spam";
 const UNREPORT_SPAM: &str = "unreport_spam";
 
-/// The user's mailbox behind the nine tools: the Gmail API with a refresh token, or IMAP with an app password (ADR
-/// 0089). There is one method for each tool, so neither way can do more than the other.
+fn not_offered<T>() -> Result<T, Failure> {
+    Err(invalid("This mail account does not offer that"))
+}
+
+/// The user's mailbox behind the nine tools: the Gmail API with a refresh token, IMAP with an app password (ADR 0089),
+/// or a mail account at another IMAP server. There is one method for each tool, so no way can do more than another.
+/// Every mail account searches, reads, archives and reports spam. The methods for labels refuse unless Gmail has them.
 #[allow(async_fn_in_trait)]
 pub trait Mailbox {
     async fn search(&self, query: &str, max_results: u32) -> Result<Vec<MessageSummary>, Failure> {
@@ -44,16 +49,22 @@ pub trait Mailbox {
 
     async fn get(&self, id: &str) -> Result<MessageDetail, Failure>;
 
-    async fn list_labels(&self) -> Result<Vec<Label>, Failure>;
+    async fn list_labels(&self) -> Result<Vec<Label>, Failure> {
+        not_offered()
+    }
 
     async fn modify_labels(
         &self,
-        message_id: &str,
-        add: &[String],
-        remove: &[String],
-    ) -> Result<LabelChange, Failure>;
+        _message_id: &str,
+        _add: &[String],
+        _remove: &[String],
+    ) -> Result<LabelChange, Failure> {
+        not_offered()
+    }
 
-    async fn label_assistant(&self, message_id: &str) -> Result<LabelChange, Failure>;
+    async fn label_assistant(&self, _message_id: &str) -> Result<LabelChange, Failure> {
+        not_offered()
+    }
 
     async fn archive(&self, message_id: &str) -> Result<InboxChange, Failure>;
 

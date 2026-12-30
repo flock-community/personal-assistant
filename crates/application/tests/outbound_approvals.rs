@@ -1311,3 +1311,95 @@ async fn the_model_is_not_offered_report_spam_or_its_undo_and_the_button_path_se
         assert!(matches!(sent.await.unwrap(), ButtonAct::Sent), "{name}");
     }
 }
+
+/// A mail account may not get around the rules of Gmail by the tools it declares: what only a button sends is not
+/// offered to the model, and the button path of one account sends nothing for another Connector.
+#[tokio::test]
+async fn a_tool_only_a_button_sends_is_kept_from_the_model_for_every_mail_account() {
+    use pa_application::service::outbound::{Assessment, ButtonAct, TurnInProgress};
+    use pa_domain::connector::ToolCall;
+    let tool = |name: &str, kind| ConnectorTool {
+        name: name.into(),
+        description: String::new(),
+        parameters_schema: "{}".into(),
+        kind,
+        choices: vec![ApprovalChoice::Once, ApprovalChoice::Session],
+    };
+    let tools = || {
+        vec![
+            tool("search_messages", ToolKind::Lookup),
+            tool("archive_message", ToolKind::OutwardAct),
+            tool("unarchive_message", ToolKind::OutwardAct),
+            tool("report_spam", ToolKind::OutwardAct),
+            tool("unreport_spam", ToolKind::OutwardAct),
+            tool("label_assistant", ToolKind::OutwardAct),
+        ]
+    };
+    let fakes = Fakes::new();
+    let work = Arc::new(StubConnector::with_tools("mail-x", tools()));
+    let other = Arc::new(StubConnector::with_tools("mailer", tools()));
+    let gmail = Arc::new(StubConnector::with_tools("gmail", tools()));
+    let connectors: Vec<Arc<dyn pa_application::port::outbound::Connector>> =
+        vec![work.clone(), other.clone(), gmail];
+    let port = OutboundPort::new(
+        &connectors,
+        fakes.store.clone(),
+        fakes.store.clone(),
+        fakes.store.clone(),
+        fakes.ports().clock,
+    )
+    .unwrap();
+
+    let names: Vec<String> = port.tools().into_iter().map(|t| t.name).collect();
+    let of_work: Vec<&String> = names.iter().filter(|name| name.starts_with("mail-x_")).collect();
+    assert_eq!(of_work, ["mail-x_search_messages"], "an account other than Gmail is only read for the model");
+    let of_gmail: Vec<&String> = names.iter().filter(|name| name.starts_with("gmail_")).collect();
+    assert_eq!(of_gmail, ["gmail_search_messages", "gmail_archive_message", "gmail_unarchive_message"]);
+    let session = SessionId::mint();
+    let turn = TurnInProgress {
+        session_id: &session,
+        answers: &[],
+        reply_id: MessageId::mint(),
+        exchanges: &[],
+        context_tainted: false,
+    };
+    let arguments = r#"{"message_id":"mail-x_1-a"}"#;
+    for name in ["mail-x_report_spam", "mail-x_archive_message"] {
+        let call = ToolCall { id: "c1".into(), name: name.into(), arguments: arguments.into() };
+        assert_eq!(port.assess(&turn, &call).unwrap(), Assessment::Refused);
+    }
+    let blocked: Vec<String> = fakes.store.blocked_calls().into_iter().map(|call| call.target).collect();
+    assert_eq!(blocked.len(), 2);
+    assert!(blocked.contains(&"mail-x_archive_message".to_string()), "{blocked:?}");
+    assert!(work.calls().is_empty());
+
+    for (connector, sent) in [("mail-x", ButtonAct::Sent), ("mailer", ButtonAct::NotOnOffer)] {
+        let act = port.send_button_act(
+            connector,
+            "report_spam",
+            arguments,
+            arguments,
+            ApprovalId::mint(),
+            ApprovalChoice::Once,
+        );
+        assert_eq!(act.await.unwrap(), sent, "{connector}");
+    }
+    assert!(other.calls().is_empty());
+}
+
+#[tokio::test]
+async fn an_approved_call_of_a_connector_that_went_away_while_the_request_waited_is_not_sent_or_disclosed() {
+    let fakes = Fakes::new().with_gmail();
+    let gmail = fakes.gmail.clone();
+    let app = App::on(fakes, settings());
+    let id = app.open().await;
+    app.fakes.model.call("gmail_archive_message", r#"{"message_id":"m1"}"#);
+    app.send(Some(&id), "find my visa mail").await;
+
+    gmail.unwrap().switch_off();
+    app.answer_pending(ApprovalChoice::Once).await;
+
+    assert!(app.disclosures().await.is_empty());
+    let told = app.fakes.model.last_turn().exchanges.last().unwrap().result.clone();
+    assert_eq!(told, "That call is no longer on offer, so nothing was sent.");
+}

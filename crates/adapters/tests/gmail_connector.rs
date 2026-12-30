@@ -251,12 +251,14 @@ async fn a_refusal_of_the_connector_or_of_gmail_says_nothing_was_changed_and_a_s
 
     let not_in_spam = gmail.connector.call("unreport_spam", r#"{"message_id":"m-inbox"}"#).await.unwrap_err();
     let bad_id = gmail.connector.call("archive_message", r#"{"message_id":"../m-1"}"#).await.unwrap_err();
+    let other_account =
+        gmail.connector.call("archive_message", r#"{"message_id":"mail-work_1-ab"}"#).await.unwrap_err();
     let no_tool = gmail.connector.call("delete_message", r#"{"message_id":"m-1"}"#).await.unwrap_err();
     let no_id = gmail.connector.call("archive_message", "{}").await.unwrap_err();
 
     assert_eq!(
-        [&in_trash, &unknown, &bad_id, &no_tool, &not_in_spam].map(|e| e.0.as_str()),
-        [CONNECTOR_REFUSED; 5]
+        [&in_trash, &unknown, &bad_id, &other_account, &no_tool, &not_in_spam].map(|e| e.0.as_str()),
+        [CONNECTOR_REFUSED; 6]
     );
     // Not listed as a refusal, so the adapter does not claim that nothing was changed.
     assert_ne!(down.0, CONNECTOR_REFUSED);

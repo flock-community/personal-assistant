@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { BackendRejected, type ApprovalChoice, type MailActOutcome } from "../capture/port";
 import { CHOICE_LABEL, formatArguments, toolKindExplanation, toolKindLabel } from "./approvals";
+import { inGmail } from "./mail";
 
 /** `spam` and `unspam` are Report spam and Not spam (ADR 0078). */
 export type MailAct = "archive" | "unarchive" | "spam" | "unspam";
@@ -35,6 +36,9 @@ const WITHHELD: Record<NonNullable<MailActOutcome["alwaysWithheld"]>, string> = 
 
 const DENIED_TEXT = "Denied. Nothing was changed.";
 
+/** The one mail account with All Mail, and with a rule for mail in Spam that is known. */
+export const GMAIL = "gmail";
+
 const DONE: Record<MailAct, string> = {
   archive: "Archived. The mail is still in All Mail.",
   unarchive: "Back in the inbox.",
@@ -42,20 +46,31 @@ const DONE: Record<MailAct, string> = {
   unspam: "Back in the inbox.",
 };
 
+const DONE_ELSEWHERE: Record<MailAct, string> = {
+  ...DONE,
+  archive: "Archived. The mail is in the archive folder.",
+  spam: "Moved to the spam folder.",
+};
+
 /** Why an act did not go through. A failed call after its Disclosure may still have changed the mail. */
-export function actFailure(error: unknown): string {
-  if (!(error instanceof BackendRejected)) return "Backend unreachable. Check the mail in Gmail before you try again.";
+export function actFailure(error: unknown, mailId?: string): string {
+  const where = inGmail(mailId) ? "in Gmail" : "in your mail program";
+  if (!(error instanceof BackendRejected)) return `Backend unreachable. Check the mail ${where} before you try again.`;
   switch (error.code) {
     case "mail-act-failed":
-      return "The change may have been made. Check the mail in Gmail before you try again.";
+      return `The change may have been made. Check the mail ${where} before you try again.`;
     case "mail-act-refused":
-      return "Gmail refused the change, for example because the mail is in Trash, Spam or Drafts. Nothing was changed.";
+      return inGmail(mailId)
+        ? "Gmail refused the change, for example because the mail is in Trash, Spam or Drafts. Nothing was changed."
+        : "The mail server refused the change, for example because it has no folder for it or cannot move mail. Nothing was changed.";
+    case "mail-sign-in-refused":
+      return "The mail server refused the password of this account. Nothing was changed. Enter the new one on the Features page, under Other mail accounts.";
     case "mail-not-in-spam":
       return "Nothing was changed: the mail is not in Spam.";
     case "approval-choice-not-offered":
       return "That choice is not offered for this mail. Nothing was changed.";
     default:
-      return "Gmail did not answer. Nothing was changed.";
+      return `${inGmail(mailId) ? "Gmail" : "The mail account"} did not answer. Nothing was changed.`;
   }
 }
 
@@ -66,8 +81,10 @@ export interface MailActIo {
   setState: (state: MailActState) => void;
   /** Where the focus goes once the new state is on screen. */
   focus: (target: "approval" | "panel") => void;
-  /** Gmail changed. */
+  /** The mailbox changed. */
   onDone: (act: MailAct) => void;
+  /** Tells the mail account of the mail; Gmail when absent. */
+  mailId?: string;
 }
 
 /**
@@ -90,14 +107,14 @@ export function mailActController(io: MailActIo) {
       if (outcome.status === "DENIED") io.setState({ kind: "done", text: DENIED_TEXT });
       else {
         io.onDone(act);
-        io.setState({ kind: "done", text: DONE[act] });
+        io.setState({ kind: "done", text: inGmail(io.mailId) ? DONE[act] : DONE_ELSEWHERE[act] });
       }
     } catch (error) {
       // The backend refused the choice: Retry asks again, and the backend offers what it offers now.
       if (error instanceof BackendRejected && error.code === "approval-choice-not-offered") last = { act };
       const refused =
         error instanceof BackendRejected && (error.code === "mail-act-refused" || error.code === "mail-not-in-spam");
-      io.setState({ kind: "failed", text: actFailure(error), noRetry: refused || undefined });
+      io.setState({ kind: "failed", text: actFailure(error, io.mailId), noRetry: refused || undefined });
     }
     io.focus("panel");
   }
@@ -142,7 +159,7 @@ export interface MailActsView {
 /**
  * Archive, Undo and Move to inbox on the open mail (ADR 0066), and Report spam and Not spam (ADR 0078). Each is a button
  * act: the first request has no choice, and the backend answers DONE under an always the user gave the button, or asks.
- * Report spam and Not spam always ask. `onChanged` runs once Gmail changed. `inSpam` is true for a mail in Spam, and
+ * Report spam and Not spam always ask. `onChanged` runs once the mailbox changed. `inSpam` is true for a mail in Spam, and
  * `reported` for one whose row in the report is closed as spam.
  */
 export function useMailActs(
@@ -186,6 +203,7 @@ export function useMailActs(
         setSpamHere(act === "spam");
         latest.current.onChanged(act);
       },
+      mailId,
     }),
   );
 
@@ -215,7 +233,8 @@ export function useMailActs(
 
 /**
  * The buttons of the acts, the Approval in place, and the result, announced. `onNext` is absent when no mail follows.
- * `reportSpam` shows Report spam on a mail in the inbox: the report asks for it, the reading pane does not.
+ * `reportSpam` shows Report spam on a mail in the inbox: the report asks for it, the reading pane only for an account the
+ * report does not cover.
  */
 export function MailActsPanel({
   acts,
@@ -334,7 +353,9 @@ export function ActApproval({
       </pre>
       {outcome.tool === "report_spam" && (
         <p className="m-0 mb-3 text-sm text-warn">
-          Gmail deletes mail in Spam after 30 days. Not spam moves the mail back before then.
+          {outcome.connector === GMAIL
+            ? "Gmail deletes mail in Spam after 30 days. Not spam moves the mail back before then."
+            : "Your mail server may delete mail there after a while. Not spam moves the mail back before then."}
         </p>
       )}
       {outcome.alwaysWithheld && <p className="m-0 mb-3 text-sm text-muted">{WITHHELD[outcome.alwaysWithheld]}</p>}

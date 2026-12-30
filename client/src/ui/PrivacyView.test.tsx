@@ -60,6 +60,7 @@ describe("the label of a Mail Inbox Run", () => {
 describe("DisclosureEntry", () => {
   it("names the Mail tab for a button act, which has no Session", () => {
     expect(renderToStaticMarkup(<DisclosureEntry disclosure={sent} />)).toContain("Sent to gmail · archive_message · Mail tab");
+    expect(renderToStaticMarkup(<DisclosureEntry disclosure={{ ...sent, connector: "mail-work" }} />)).toContain("Sent to mail-work · archive_message · Mail tab");
   });
 
   it("keeps the label of a Sync's send, which also has no Session, and of a call in a Session", () => {

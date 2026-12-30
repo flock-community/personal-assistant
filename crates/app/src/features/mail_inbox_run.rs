@@ -30,7 +30,7 @@ impl MailInboxRunFeature {
             group: FeatureGroup::Local,
             overview: include_str!("mail_inbox_run/overview.md").into(),
             surfaces: vec!["The Inbox run folder in the Mail tab".into()],
-            requires: vec![super::mail_assist::ID.into()],
+            requires: vec![super::mail_assist::ID.into(), super::gmail::ID.into()],
             reach: vec![
                 Reach::new(
                     "The model is local",
@@ -198,7 +198,7 @@ mod tests {
         let (feature, services) = feature();
         let registry = FeatureRegistry::new(vec![
             crate::features::gmail::feature(services.harness.clone(), None, true),
-            Arc::new(crate::features::mail_assist::feature(services.harness.clone())),
+            Arc::new(crate::features::mail_assist::feature(services.harness.clone(), false)),
             Arc::new(feature),
         ]);
         let ids = |change: FeatureChange| match change {

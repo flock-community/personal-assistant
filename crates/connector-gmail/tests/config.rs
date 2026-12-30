@@ -57,3 +57,66 @@ fn missing_credentials_are_named_and_never_echoed() {
         ["GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN"]
     );
 }
+
+/// Runs the program with `environment` until it refuses to start, and gives its exit code and stderr.
+fn started_with(environment: &[(&str, &str)]) -> (Option<i32>, String) {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_connector-gmail"))
+        .env_clear()
+        .envs(environment.iter().copied())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    (output.status.code(), String::from_utf8_lossy(&output.stderr).to_string())
+}
+
+/// A process serves Gmail or one other mail account. The server of a mail account is a name on the internet, and never
+/// Gmail's, whose mail has labels and no archive folder.
+#[test]
+fn a_mail_account_does_not_start_next_to_gmail_credentials_or_with_a_server_it_must_not_reach() {
+    let account = |host: &'static str| {
+        vec![
+            ("MAIL_ACCOUNT", "mail-work"),
+            ("MAIL_ADDRESS", "me@example.org"),
+            ("MAIL_PASSWORD", "hidden-word"),
+            ("MAIL_IMAP_HOST", host),
+        ]
+    };
+    assert_eq!(started_with(&account("imap.example.org")).0, Some(0), "it ends with its input");
+    for gmail in [
+        "GMAIL_CLIENT_ID",
+        "GMAIL_CLIENT_SECRET",
+        "GMAIL_REFRESH_TOKEN",
+        "GMAIL_ADDRESS",
+        "GMAIL_APP_PASSWORD",
+    ] {
+        let (code, stderr) =
+            started_with(&[account("imap.example.org"), vec![(gmail, "hidden-word")]].concat());
+        assert_eq!(code, Some(2), "{gmail}");
+        assert!(stderr.contains("Gmail") && !stderr.contains("hidden-word"));
+        assert_eq!(started_with(&[("MAIL_IMAP_HOST", "imap.example.org"), (gmail, "x")]).0, Some(2));
+    }
+    for host in [
+        "imap.gmail.com",
+        "IMAP.gmail.com",
+        "imap.googlemail.com",
+        "10.0.0.1",
+        "0x7f.1",
+        "[::1]",
+        "localhost",
+        "mail",
+        "imap.example.org:143",
+        "a b.example.org",
+        "imap.example.org.",
+    ] {
+        let (code, stderr) = started_with(&account(host));
+        assert_eq!(code, Some(2), "{host}");
+        assert!(stderr.contains("MAIL_IMAP_HOST") && !stderr.contains("hidden-word"), "{stderr}");
+    }
+    for name in ["gmail", "mail-", "mail-Work", "mail-a_b", "mail-abcdefghijklm"] {
+        let mut other = account("imap.example.org");
+        other[0].1 = name;
+        assert_eq!(started_with(&other).0, Some(2), "{name}");
+    }
+    let (_, stderr) = started_with(&account("imap.example.org")[..2]);
+    assert!(stderr.contains("MAIL_PASSWORD, MAIL_IMAP_HOST"), "{stderr}");
+}
