@@ -127,7 +127,7 @@ impl MailInformService {
                 match sent {
                     ButtonAct::Sent => Ok(()),
                     ButtonAct::Failed => Err(MailActOutcome::Failed),
-                    ButtonAct::Refused => Err(MailActOutcome::Refused),
+                    ButtonAct::Refused | ButtonAct::SignInRefused => Err(MailActOutcome::Refused),
                     ButtonAct::NotOnOffer => Err(MailActOutcome::Unavailable),
                 }
             }

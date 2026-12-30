@@ -97,7 +97,7 @@ export function MailAssistPane({
         // What failed before the mail opened, also in the prefetch; a part that runs now drops its line.
         setFailures(
           Object.fromEntries(
-            Object.entries(storedFailures(stored, values)).map(([part, failure]) => [
+            Object.entries(storedFailures(stored, values, mailId)).map(([part, failure]) => [
               part,
               { text: failure.text, retry: failure.retry ? () => retry(part as AssistPart) : undefined, stored: true },
             ]),
@@ -140,7 +140,7 @@ export function MailAssistPane({
           if (live.current) setAssist((current) => ({ ...current, summary }));
         }
       } catch (error) {
-        const failure = assistFailure(error);
+        const failure = assistFailure(error, mailId);
         if (live.current) setFailures((current) => ({ ...current, [part]: { text: failure.text, retry: failure.retry ? () => retry(part) : undefined } }));
       }
       if (!live.current) return;
@@ -174,7 +174,7 @@ export function MailAssistPane({
       if (!live.current) return;
       if (error instanceof BackendRejected && error.code === "drafts-full") setDraftFailure({ text: draftsFullText(cap) });
       else {
-        const failure = assistFailure(error);
+        const failure = assistFailure(error, mailId);
         setDraftFailure({ text: failure.text, retry: failure.retry ? again : undefined });
       }
     } finally {
@@ -227,7 +227,7 @@ export function MailAssistPane({
     try {
       await actions.onDiscuss(mailId);
     } catch (error) {
-      if (live.current) setDiscussFailure({ text: assistFailure(error).text, retry: () => void discuss() });
+      if (live.current) setDiscussFailure({ text: assistFailure(error, mailId).text, retry: () => void discuss() });
     } finally {
       if (live.current) setDiscussing(false);
     }
@@ -252,7 +252,7 @@ export function MailAssistPane({
       if (live.current) setAssist((current) => ({ ...current, proposal }));
     } catch (error) {
       focusProposal.current = false;
-      const failure = assistFailure(error);
+      const failure = assistFailure(error, mailId);
       if (live.current) setProposalNote({ text: failure.text, failed: true, retry: failure.retry ? () => void propose() : undefined });
     } finally {
       if (live.current) setProposing(false);
@@ -332,7 +332,7 @@ export function MailAssistPane({
     <>
       <div className="flex flex-col gap-3">
         {readFailed && <FailureLine failure={{ text: "The summary and the check could not be read.", retry: read }} />}
-        <VerdictNotice ref={verdictRef} verdict={assist.verdict}>
+        <VerdictNotice ref={verdictRef} mailId={mailId} verdict={assist.verdict}>
           {pending.includes("verdict") && (
             <p role="status" className="m-0 text-sm text-muted">
               Checking…
@@ -521,7 +521,7 @@ export function ProposalPanel({
  * as an alert for the first and the last; without one, only the sender check, never a word that calls the mail safe.
  * The live region stays in place, out of the flow while empty, so a verdict that arrives later is read out.
  */
-export function VerdictNotice({ ref, verdict, children }: { ref?: RefObject<HTMLDivElement | null>; verdict?: MailVerdict; children?: ReactNode }) {
+export function VerdictNotice({ ref, mailId, verdict, children }: { ref?: RefObject<HTMLDivElement | null>; mailId?: string; verdict?: MailVerdict; children?: ReactNode }) {
   const headings = verdict ? warningHeadings(verdict) : [];
   const alert = verdict !== undefined && (verdict.spamOrPhishing || verdict.auth === "fail");
   return (
@@ -539,11 +539,11 @@ export function VerdictNotice({ ref, verdict, children }: { ref?: RefObject<HTML
             {(verdict.spamOrPhishing || verdict.assistantInstructions) && (
               <p className="m-0 mt-1 text-sm break-words text-ink">{verdict.reason}</p>
             )}
-            <p className="m-0 mt-2 font-mono text-xs text-muted">{senderCheck(verdict)}</p>
+            <p className="m-0 mt-2 font-mono text-xs text-muted">{senderCheck(verdict, mailId)}</p>
           </div>
         </section>
       )}
-      {verdict && headings.length === 0 && <p className="m-0 font-mono text-xs text-muted">{senderCheck(verdict)}</p>}
+      {verdict && headings.length === 0 && <p className="m-0 font-mono text-xs text-muted">{senderCheck(verdict, mailId)}</p>}
       {children}
     </div>
   );

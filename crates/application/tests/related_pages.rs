@@ -492,3 +492,21 @@ impl App {
             .collect()
     }
 }
+
+/// A mail account that is not Gmail is searched for the same terms, so the links are there without Gmail too.
+#[tokio::test]
+async fn with_another_mail_account_and_no_gmail_a_thread_page_and_a_person_have_their_mail_search() {
+    let work = pa_application::testing::StubConnector::with_tools("mail-work", Vec::new());
+    let app = App::on(Fakes::new().with_folder().with_connector(work), settings());
+    let session = app.source_session();
+    let moving = app.thread("Moving");
+    app.fact("I move to Utrecht in May.", Subject::User, Some(&moving), &session);
+    let anna = app.person("Anna");
+    app.notebook.update().await;
+    app.relations.add_address(anna.id, "anna@example.com").await.unwrap();
+
+    let pages = app.notebook.read().await.unwrap().pages;
+    assert_eq!(pages.iter().find_map(|page| page.mail_query.as_deref()), Some("\"Moving\""));
+    let listed = app.relations.list().await.unwrap();
+    assert_eq!(listed[0].mail_query.as_deref(), Some("from:anna@example.com OR to:anna@example.com"));
+}

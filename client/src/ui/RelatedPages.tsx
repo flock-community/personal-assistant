@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { BackendRejected, type RelatedPages, type RelationSummary } from "../capture/port";
 import { InfoNote } from "./InfoDot";
+import { inGmail } from "./mail";
 import { BusyButton } from "./MailAssist";
 import { pageHref } from "./route";
 
@@ -80,6 +81,7 @@ export function RelatedPagesPanel({
       )}
       {state.kind === "shown" && (
         <RelatedPagesBody
+          mailId={mailId}
           related={state.related}
           senderName={senderName}
           actions={actions}
@@ -97,11 +99,13 @@ export function RelatedPagesPanel({
 
 /** What the mail is about, once read: its sender, linked or not, and the pages. */
 export function RelatedPagesBody({
+  mailId,
   related,
   senderName,
   actions,
   onLinked,
 }: {
+  mailId: string;
   related: RelatedPages;
   senderName: string;
   actions: RelatedPagesActions;
@@ -124,7 +128,11 @@ export function RelatedPagesBody({
           <span className="text-muted">Sender not confirmed</span>
           <InfoNote
             label="Why no person is shown"
-            text="A sender is matched to a person only when Gmail confirms the sender’s domain (DMARC). Gmail did not confirm the sender of this mail."
+            text={
+              inGmail(mailId)
+                ? "A sender is matched to a person only when Gmail confirms the sender’s domain (DMARC). Gmail did not confirm the sender of this mail."
+                : "The sender check is done for Gmail only, so a sender in this account is matched to no person."
+            }
           />
         </div>
       )}

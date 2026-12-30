@@ -552,6 +552,18 @@ async fn a_set_hour_still_to_come_today_is_covered_by_yesterdays_and_the_feature
     assert!(off.store.runs().unwrap().is_empty());
 }
 
+/// The task that wakes the run starts with the backend, also when there is no mail account.
+#[tokio::test]
+async fn a_wake_without_gmail_starts_nothing_and_asks_no_other_account() {
+    let work = pa_application::testing::StubConnector::with_tools("mail-work", Vec::new());
+    for fakes in [Fakes::new(), Fakes::new().with_connector(work)] {
+        let services = scheduled_services(&fakes, vec![9], 2);
+        services.mail_inbox_runs.wake().await;
+        assert!(fakes.store.runs().unwrap().is_empty());
+        assert!(fakes.connectors.iter().all(|connector| connector.calls().is_empty()));
+    }
+}
+
 #[tokio::test]
 async fn a_scheduled_run_that_finds_nothing_to_take_leaves_no_row_and_is_not_tried_again_the_same_hour() {
     let fakes = Fakes::new().with_gmail_mails(2);

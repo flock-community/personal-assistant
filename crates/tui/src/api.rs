@@ -301,8 +301,9 @@ impl Backend {
     /// A page of the mail matching a Gmail `query`; the inbox when it is blank. `after` is the `next` of the page before.
     pub async fn mail(&self, query: &str, after: Option<&str>) -> Result<MailListing, String> {
         let query = Some(query.trim()).filter(|query| !query.is_empty()).map(str::to_string);
-        match self.api.list_mail(query, after.map(str::to_string)).await.map_err(failure)? {
+        match self.api.list_mail(query, after.map(str::to_string), None).await.map_err(failure)? {
             list_mail::Response::Response200(ok) => Ok(ok.body),
+            list_mail::Response::Response400(refused) => Err(refusal(refused.body)),
             list_mail::Response::Response424(refused) => Err(refusal(refused.body)),
         }
     }
@@ -636,7 +637,7 @@ mod tests {
         .unwrap();
         assert_eq!((page.messages[0].id.as_str(), page.next, page.capped), ("m1", None, true));
         let mail: MailMessage = serde_json::from_str(
-            r#"{"id":"m1","from":"A","to":"B","subject":"Hi","date":"d","body":"Hello","truncated":false,"inInbox":true,"archived":false,"inSpam":false}"#,
+            r#"{"id":"m1","account":"gmail","from":"A","to":"B","subject":"Hi","date":"d","body":"Hello","truncated":false,"inInbox":true,"archived":false,"inSpam":false}"#,
         )
         .unwrap();
         assert_eq!(mail.body, "Hello");

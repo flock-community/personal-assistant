@@ -38,6 +38,13 @@ describe("VerdictNotice", () => {
     expect(html).toMatch(/^<div[^>]* aria-live="polite"[^>]*><p class="m-0 font-mono text-xs text-muted">Sender check: DMARC pass \(example.com\)<\/p><\/div>$/);
     expect(html.toLowerCase()).not.toContain("safe");
   });
+
+  it("says that no sender check was done for a mail of another account than Gmail", () => {
+    const html = renderToStaticMarkup(<VerdictNotice mailId="mail-work_1-a" verdict={{ ...quiet, auth: "missing", authDomain: undefined }} />);
+
+    expect(html).toContain("Sender check: not done for this account");
+    expect(html).not.toContain("DMARC");
+  });
 });
 
 describe("DraftPanel", () => {

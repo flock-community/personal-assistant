@@ -27,7 +27,7 @@ export function AttachedMail({
     try {
       await onRemove();
     } catch (error) {
-      setFailure(assistFailure(error).text);
+      setFailure(assistFailure(error, mailId).text);
     } finally {
       setBusy(false);
       setConfirming(false);
@@ -119,10 +119,12 @@ export type DraftUse = "idle" | "busy" | "confirm" | "saved" | { failed: string 
  * draft, after a question when a draft is saved. `initial` is where it starts; the tests set it.
  */
 export function UseAsDraft({
+  mailId,
   hasDraft,
   onSave,
   initial = "idle",
 }: {
+  mailId?: string;
   hasDraft: () => Promise<boolean>;
   onSave: () => Promise<void>;
   initial?: DraftUse;
@@ -134,7 +136,7 @@ export function UseAsDraft({
     try {
       setUse(await work());
     } catch (error) {
-      setUse({ failed: assistFailure(error).text });
+      setUse({ failed: assistFailure(error, mailId).text });
     }
   }
   const save = () =>
