@@ -171,7 +171,14 @@ export function warningHeadings(verdict: MailVerdict): string[] {
   ];
 }
 
-export function senderCheck(verdict: MailVerdict): string {
+/** Whether the mail is in Gmail: an account at another service starts its mail ids with its own name, `mail-<name>_`. */
+export function inGmail(mailId?: string): boolean {
+  return !mailId?.startsWith("mail-");
+}
+
+/** Only Gmail says in a way that is trusted whether a sender is who they say. */
+export function senderCheck(verdict: MailVerdict, mailId?: string): string {
+  if (!inGmail(mailId)) return "Sender check: not done for this account";
   return `Sender check: DMARC ${verdict.auth}${verdict.authDomain ? ` (${verdict.authDomain})` : ""}`;
 }
 
@@ -182,14 +189,14 @@ export function flagsMail(verdict: MailVerdict): boolean {
   return verdict.spamOrPhishing || verdict.assistantInstructions;
 }
 
-/** A failed mail-assist call in words. `retry` is false where asking again gives the same answer. */
-export function assistFailure(error: unknown): { text: string; retry: boolean } {
+/** A failed mail-assist call on the mail in words. `retry` is false where asking again gives the same answer. */
+export function assistFailure(error: unknown, mailId?: string): { text: string; retry: boolean } {
   if (!(error instanceof BackendRejected)) return { text: "Backend unreachable.", retry: true };
   switch (error.code) {
     case "model-unavailable":
       return { text: "The model did not answer.", retry: true };
     case "mail-unavailable":
-      return { text: "Gmail did not answer.", retry: true };
+      return { text: `${inGmail(mailId) ? "Gmail" : "The mail account"} did not answer.`, retry: true };
     case "mail-too-long":
       return { text: "This mail is too long for the model.", retry: false };
     case "mail-assist-off":
@@ -211,7 +218,7 @@ const TTL_DAYS: Record<AssistPart, number> = { summary: 14, verdict: 30 };
  * The stored failure of each part that is not stored, in words, with a retry unless asking again gives the same
  * answer. `values` gives the days a failure is kept, to say when the assistant tries again on its own.
  */
-export function storedFailures(assist: MailAssist, values: HarnessValues = {}): Partial<Record<AssistPart, { text: string; retry: boolean }>> {
+export function storedFailures(assist: MailAssist, values: HarnessValues = {}, mailId?: string): Partial<Record<AssistPart, { text: string; retry: boolean }>> {
   const failures: Partial<Record<AssistPart, { text: string; retry: boolean }>> = {};
   for (const [part, failure, name] of [
     ["verdict", assist.verdictFailure, "The check"],
@@ -219,7 +226,7 @@ export function storedFailures(assist: MailAssist, values: HarnessValues = {}): 
   ] as const) {
     if (!failure) continue;
     const reason =
-      failure.cause === "MAILBOX" ? "Gmail did not answer." : failure.cause === "MODEL" ? "the model did not answer." : "this mail is too long for the model.";
+      failure.cause === "MAILBOX" ? `${inGmail(mailId) ? "Gmail" : "the mail account"} did not answer.` : failure.cause === "MODEL" ? "the model did not answer." : "this mail is too long for the model.";
     const ttl = values[`mail_assist.${part}.ttl_days`];
     const days = typeof ttl === "number" ? ttl : TTL_DAYS[part];
     const again = new Date(failure.failedAt);

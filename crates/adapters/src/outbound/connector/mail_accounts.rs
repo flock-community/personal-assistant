@@ -72,21 +72,44 @@ impl MailAccounts {
         self.running.iter().find(|connector| connector.name() == connector_name(account))
     }
 
+    fn use_of(&self, account: &str) -> Result<MailAccountUse, StoreError> {
+        let on = self.on()?;
+        Ok(match self.connector(account) {
+            None => MailAccountUse::AtNextStart,
+            Some(connector) if on && !connector.enabled() => MailAccountUse::HalfRemoved,
+            Some(connector) if connector.password_refused() => MailAccountUse::PasswordRefused,
+            Some(_) => MailAccountUse::InUse,
+        })
+    }
+
     fn removed_names(&self) -> Result<Vec<String>, StoreError> {
         let Some(text) = self.storage.get(REMOVED_NAMES)? else { return Ok(Vec::new()) };
         serde_json::from_str(&text)
             .map_err(|_| StoreError("the names of the removed mail accounts could not be read".into()))
     }
 
+    /// None for a new name, and for the name of an account in use at the same address and server: that one gets a new
+    /// password.
     fn name_refused(
         &self,
-        name: &str,
+        entry: &MailAccountEntry,
         stored: &[MailAccountEntry],
     ) -> Result<Option<&'static str>, StoreError> {
+        let name = &entry.name;
+        let same_name = stored.iter().find(|account| account.name == *name);
         Ok(if !is_mail_account(&connector_name(name)) {
             Some("Use 1 to 12 lowercase letters or digits, such as work.")
-        } else if stored.iter().any(|account| account.name == name) {
-            Some("You already have a mail account with this name. Choose another one.")
+        } else if let Some(account) = same_name {
+            if account.address != entry.address || !account.server.eq_ignore_ascii_case(&entry.server) {
+                Some(
+                    "You already have a mail account with this name, at another address or server. Choose another name. \
+                     To change its password, enter the address and the server it has now.",
+                )
+            } else if self.use_of(name)? == MailAccountUse::HalfRemoved {
+                Some("The removal of this account did not finish. Remove it again.")
+            } else {
+                None
+            }
         } else if self.removed_names()?.iter().any(|removed| removed == name) {
             Some("An account you removed had this name, and it is not used again. Choose another one.")
         } else {
@@ -130,21 +153,12 @@ impl MailAccountSetup for MailAccounts {
     }
 
     fn accounts(&self) -> Result<Vec<AddedMailAccount>, StoreError> {
-        let on = self.on()?;
-        let now = |name: &str| match self.connector(name) {
-            None => MailAccountUse::AtNextStart,
-            Some(connector) if on && !connector.enabled() => MailAccountUse::HalfRemoved,
-            Some(_) => MailAccountUse::InUse,
-        };
-        Ok(mail_accounts(&self.storage)?
+        mail_accounts(&self.storage)?
             .into_iter()
-            .map(|MailAccountEntry { name, address, server, .. }| AddedMailAccount {
-                now: now(&name),
-                name,
-                address,
-                server,
+            .map(|MailAccountEntry { name, address, server, .. }| {
+                Ok(AddedMailAccount { now: self.use_of(&name)?, name, address, server })
             })
-            .collect())
+            .collect()
     }
 
     async fn switch(&self, on: bool) -> Result<(), StoreError> {
@@ -183,7 +197,7 @@ impl MailAccountSetup for MailAccounts {
             server: server.trim().into(),
             password: password.into(),
         };
-        if let Some(why) = self.name_refused(&entry.name, &mail_accounts(&self.storage)?)? {
+        if let Some(why) = self.name_refused(&entry, &mail_accounts(&self.storage)?)? {
             return Ok(refused("name", why));
         }
         if !is_address(&entry.address) {
@@ -199,10 +213,20 @@ impl MailAccountSetup for MailAccounts {
             return Ok(Err(refusal));
         }
         let _change = self.change();
-        // Read again: another account can have been added during the login.
+        // Read again: another account can have been added, or this one removed, during the login.
         let mut stored = mail_accounts(&self.storage)?;
-        if let Some(why) = self.name_refused(&entry.name, &stored)? {
+        if let Some(why) = self.name_refused(&entry, &stored)? {
             return Ok(refused("name", why));
+        }
+        if let Some(account) = stored.iter_mut().find(|account| account.name == entry.name) {
+            account.password = entry.password;
+            let account = account.clone();
+            save_mail_accounts(&self.storage, &stored)?;
+            // Still under the lock, so a removal comes after it and takes the password away again.
+            if let Some(connector) = self.connector(&account.name) {
+                connector.renew(&account, self.test_server.as_deref());
+            }
+            return Ok(Ok(()));
         }
         stored.push(entry);
         save_mail_accounts(&self.storage, &stored)?;
@@ -331,6 +355,48 @@ mod tests {
         assert_eq!(under_way.unwrap_err().0, "The mail account is off");
         assert_eq!(later.unwrap_err().0, "The mail account is off");
         assert!(!accounts.running[0].runs().await);
+    }
+
+    /// The login of a new password takes a while. An account that is removed in that time stays removed, and one whose
+    /// removal failed halfway is not brought back by it.
+    #[tokio::test]
+    async fn a_new_password_does_not_bring_back_an_account_that_is_removed() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let (stored, approvals, _) = started();
+        let dir = tempfile::TempDir::new().unwrap();
+        let program = dir.path().join("logs-in-slowly");
+        std::fs::write(&program, "#!/bin/sh\nsleep 0.5\necho '{\"ok\":true}'\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let storage = ExtensionStorage::new(stored.clone(), super::super::MAIL_ACCOUNTS);
+        let program = program.to_string_lossy().to_string();
+        let accounts = Arc::new(MailAccounts::start(program, None, storage, approvals.clone(), approvals));
+        let replace = |accounts: Arc<MailAccounts>| async move {
+            accounts.add("work", "me@example.org", "IMAP.example.org", "new-word").await.unwrap()
+        };
+        let password = || {
+            let text =
+                ExtensionStore::get(&*stored, super::super::MAIL_ACCOUNTS, "accounts").unwrap().unwrap();
+            ["hidden-word", "new-word"].into_iter().find(|word| text.contains(word))
+        };
+
+        assert!(replace(accounts.clone()).await.is_ok());
+        assert_eq!(password(), Some("new-word"));
+
+        stored.broken.store(true, Ordering::SeqCst);
+        assert!(accounts.remove("work").await.is_err());
+        stored.broken.store(false, Ordering::SeqCst);
+        let Err(Refusal::Invalid { reason, .. }) = replace(accounts.clone()).await else { panic!("refused") };
+        assert!(reason.contains("Remove it again"), "{reason}");
+
+        accounts.switch(true).await.unwrap();
+        let replacing = tokio::spawn(replace(accounts.clone()));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        accounts.remove("work").await.unwrap();
+        let Err(Refusal::Invalid { key, .. }) = replacing.await.unwrap() else { panic!("refused") };
+        assert_eq!(key, "name");
+        assert_eq!(password(), None);
+        assert!(accounts.accounts().unwrap().is_empty());
+        assert!(accounts.connectors().all(|connector| !connector.enabled()));
     }
 
     #[tokio::test]

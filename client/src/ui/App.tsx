@@ -3019,6 +3019,7 @@ export function App() {
                           )}
                           {attachedMailId !== undefined && index > 0 && (
                             <UseAsDraft
+                              mailId={attachedMailId}
                               hasDraft={() => hasMailDraft(attachedMailId)}
                               onSave={() =>
                                 saveReplyAsDraft(attachedMailId, message.text)

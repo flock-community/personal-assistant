@@ -42,6 +42,11 @@ pub(crate) static PAGE_TOKEN: LazyLock<Regex> =
 
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new("^[A-Za-z0-9_-]{1,64}$").expect("a valid pattern"));
 
+/// An id that starts with `mail-` is one of another mail account, so Google never sees it.
+fn is_message_id(id: &str) -> bool {
+    ID.is_match(id) && !id.starts_with("mail-")
+}
+
 #[derive(Debug, Serialize)]
 pub struct MessageSummary {
     pub id: String,
@@ -153,7 +158,7 @@ impl Mailbox for GmailApi {
         let mut hits = Vec::new();
         for entry in listing.get("messages").and_then(Value::as_array).into_iter().flatten() {
             let id = entry.get("id").and_then(Value::as_str).ok_or(Failure::Unusable)?;
-            if !ID.is_match(id) {
+            if !is_message_id(id) {
                 continue;
             }
             let message = self
@@ -176,7 +181,7 @@ impl Mailbox for GmailApi {
 
     /// The body is cut at [`MAX_BODY_CHARS`] characters, and `truncated` says so.
     async fn get(&self, id: &str) -> Result<MessageDetail, Failure> {
-        if !ID.is_match(id) {
+        if !is_message_id(id) {
             return Err(invalid("id is not a Gmail message id"));
         }
         let message = self.get_json(&format!("/gmail/v1/users/me/messages/{id}?format=full")).await?;
@@ -227,7 +232,7 @@ impl Mailbox for GmailApi {
         add: &[String],
         remove: &[String],
     ) -> Result<LabelChange, Failure> {
-        if !ID.is_match(message_id) {
+        if !is_message_id(message_id) {
             return Err(invalid("message_id is not a Gmail message id"));
         }
         label_names_accepted(add, remove)?;
@@ -242,7 +247,7 @@ impl Mailbox for GmailApi {
     /// (Gmail compares label names without regard to case). Nothing else is added or removed. The labels are listed on
     /// every call and no id is kept, so a label the user renamed or deleted is never written.
     async fn label_assistant(&self, message_id: &str) -> Result<LabelChange, Failure> {
-        if !ID.is_match(message_id) {
+        if !is_message_id(message_id) {
             return Err(invalid("message_id is not a Gmail message id"));
         }
         let done = LabelChange {
@@ -283,7 +288,7 @@ impl Mailbox for GmailApi {
     /// Adds INBOX to an archived message, and nothing else. Reads its labels first, and refuses a mail in Trash, Spam
     /// or Drafts before the POST.
     async fn unarchive(&self, message_id: &str) -> Result<InboxChange, Failure> {
-        if !ID.is_match(message_id) {
+        if !is_message_id(message_id) {
             return Err(invalid("message_id is not a Gmail message id"));
         }
         let message =
@@ -296,7 +301,7 @@ impl Mailbox for GmailApi {
 
     /// Adds SPAM and removes INBOX, and nothing else. Reads nothing first.
     async fn report_spam(&self, message_id: &str) -> Result<SpamChange, Failure> {
-        if !ID.is_match(message_id) {
+        if !is_message_id(message_id) {
             return Err(invalid("message_id is not a Gmail message id"));
         }
         self.modify(message_id, &[SPAM.to_string()], &[INBOX.to_string()]).await?;
@@ -306,7 +311,7 @@ impl Mailbox for GmailApi {
     /// Adds INBOX and removes SPAM, and nothing else. Reads the labels first and refuses a mail without SPAM before
     /// the POST.
     async fn unreport_spam(&self, message_id: &str) -> Result<SpamChange, Failure> {
-        if !ID.is_match(message_id) {
+        if !is_message_id(message_id) {
             return Err(invalid("message_id is not a Gmail message id"));
         }
         let message =
@@ -321,7 +326,7 @@ impl Mailbox for GmailApi {
 
 impl GmailApi {
     async fn inbox(&self, message_id: &str, in_inbox: bool) -> Result<InboxChange, Failure> {
-        if !ID.is_match(message_id) {
+        if !is_message_id(message_id) {
             return Err(invalid("message_id is not a Gmail message id"));
         }
         let inbox = [INBOX.to_string()];

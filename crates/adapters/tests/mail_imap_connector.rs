@@ -4,7 +4,9 @@
 use std::path::PathBuf;
 
 use pa_adapters::outbound::connector::{ImapMailConnector, MailAccountEntry};
-use pa_application::port::outbound::{CONNECTOR_REFUSED, Connector, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSED};
+use pa_application::port::outbound::{
+    CONNECTOR_REFUSED, Connector, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSED, MAIL_SIGN_IN_REFUSED,
+};
 use pa_domain::connector::{ApprovalChoice, ToolKind};
 use serde_json::{Value, json};
 
@@ -116,4 +118,6 @@ async fn an_act_with_a_password_the_server_does_not_take_changed_nothing() {
         .await
         .unwrap_err();
     assert_eq!(refused.0, CONNECTOR_REFUSED);
+    let read = account(&imap, "wrong").call("search_messages", r#"{"query":"in:inbox"}"#).await.unwrap_err();
+    assert_eq!(read.0, MAIL_SIGN_IN_REFUSED);
 }

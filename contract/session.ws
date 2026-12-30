@@ -983,17 +983,18 @@ endpoint ListMailLabels GET /mail/labels -> {
 }
 
 /* q is a Gmail search query, of which an account other than Gmail takes a part; absent lists the inbox. after is the next of the page before. account is the id of a mail
-   account; absent reads Gmail. A failed read, or an account that is not there, answers 424. An account that does not
-   take the search answers 400 mail-search-refused, with a sentence for the user. */
+   account; absent reads Gmail. A failed read, or an account that is not there, answers 424; 424 mail-sign-in-refused,
+   with a sentence for the user, when the server of the account refused its password. An account that does not take the
+   search answers 400 mail-search-refused, with a sentence for the user. */
 endpoint ListMail GET /mail ?{q: String?, after: String?, account: String?} -> {
   200 -> MailList
   400 -> Problem
   424 -> Problem
 }
 
-/* The mails with a saved draft (ADR 0038), newest draft first, 25 a page. snippet is the draft. A mail Gmail does not
-   return is listed with an empty from and date and the subject "Gmail did not return this mail", so its draft can
-   still be discarded. capped is always false. */
+/* The mails with a saved draft (ADR 0038), newest draft first, 25 a page. snippet is the draft. A mail that is
+   not returned is listed with an empty from and date and a subject that says so, "Gmail did not return this mail" for
+   Gmail, so its draft can still be discarded. capped is always false. */
 endpoint ListMailDrafts GET /mail/drafts ?{after: String?} -> {
   200 -> MailList
 }

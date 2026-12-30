@@ -1148,7 +1148,8 @@ export interface Transport {
   listMailAccounts(): Promise<MailAccount[]>;
   /**
    * The Mail tab (ADR 0034): the user's mailbox, read for the user. Empty `query` lists the inbox. No `account` reads
-   * Gmail. Rejects with "mail-search-refused", whose message is for the user, when the account does not take the search.
+   * Gmail. Rejects with "mail-search-refused" when the account does not take the search, and with "mail-sign-in-refused"
+   * when its server no longer takes the password; both messages are for the user.
    */
   listMail(query: string, after?: string, account?: string): Promise<MailListing>;
   /** The mails with a saved draft, newest draft first, each with the draft as its snippet (ADR 0038). */

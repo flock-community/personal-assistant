@@ -7,7 +7,7 @@ import { MailRun, type MailRunActions, type RunMailProps } from "./MailRun";
 import { LoadingRows } from "./LoadingRows";
 import { SegmentedTabs } from "./SegmentedTabs";
 import { useMediaQuery } from "./motion";
-import { DRAFT_REPLIES, INBOX_RUN, PLAIN_FOLDERS, fullDate, folders, initials, listDate, paragraphs, parseSender, stepSelection, summaryOf, unchanged, withMail, withoutMail } from "./mail";
+import { DRAFT_REPLIES, INBOX_RUN, PLAIN_FOLDERS, fullDate, folders, inGmail, initials, listDate, paragraphs, parseSender, stepSelection, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 export interface MailViewProps {
   /** The mail accounts, Gmail first. */
@@ -52,6 +52,9 @@ function listsOf(onList: MailViewProps["onList"]): Map<string, Shown> {
   if (!lists) shownLists.set(onList, (lists = new Map()));
   return lists;
 }
+
+/** The server of the account no longer takes its password. The backend's message says where to fix it. */
+const SIGN_IN_REFUSED = "mail-sign-in-refused";
 
 /** Where a list is kept. Draft replies are the same list in every account. */
 function listKey(account: string, query: string): string {
@@ -183,8 +186,8 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
   );
   const failure = useCallback(
     (error: unknown) =>
-      error instanceof BackendRejected && error.code === "mail-search-refused"
-        ? { text: error.message, retry: false }
+      error instanceof BackendRejected && ["mail-search-refused", SIGN_IN_REFUSED].includes(error.code)
+        ? { text: error.message, retry: error.code === SIGN_IN_REFUSED }
         : {
             text: accountId === GMAIL ? "Gmail did not answer. Check the Connector and try again." : `The mail account ${account?.name} did not answer. Try again.`,
             retry: true,
@@ -315,7 +318,9 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
         setSelected(openId === undefined ? -1 : listing.messages.findIndex((hit) => hit.id === openId));
       },
       (error: unknown) => {
-        if (request !== requests.current || cached) return;
+        if (request !== requests.current) return;
+        // The last list stays over a passing failure, not over one the user must repair.
+        if (cached && !(error instanceof BackendRejected && error.code === SIGN_IN_REFUSED)) return;
         setMessages([]);
         setNext(undefined);
         setCapped(false);
@@ -734,6 +739,7 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
             message={open}
             accounts={accounts ?? []}
             failed={openFailed}
+            failedId={readId.current}
             loading={openId !== undefined}
             onBack={close}
             backLabel={`Back to ${folderName ?? "search results"}`}
@@ -774,10 +780,11 @@ interface OpenMailProps {
 function ReadingPane({
   message,
   failed,
+  failedId,
   loading,
   onDiscardUnread,
   ...rest
-}: { message?: MailMessage; failed: boolean; loading: boolean; onDiscardUnread?: () => Promise<void> } & OpenMailProps) {
+}: { message?: MailMessage; failed: boolean; failedId?: string; loading: boolean; onDiscardUnread?: () => Promise<void> } & OpenMailProps) {
   if (failed) {
     return (
       <div className="flex flex-col gap-4 p-4">
@@ -787,7 +794,7 @@ function ReadingPane({
         <p role="alert" tabIndex={-1} className="m-0 text-sm text-danger">
           That mail could not be read.
         </p>
-        {onDiscardUnread && <DiscardUnread onDiscard={onDiscardUnread} />}
+        {onDiscardUnread && <DiscardUnread mailId={failedId} onDiscard={onDiscardUnread} />}
       </div>
     );
   }
@@ -864,12 +871,12 @@ function MailRowSkeleton() {
   );
 }
 
-/** Discards the draft reply of a mail Gmail did not return, which has no reading pane to discard it from. */
-function DiscardUnread({ onDiscard }: { onDiscard: () => Promise<void> }) {
+/** Discards the draft reply of a mail its account did not return, which has no reading pane to discard it from. */
+function DiscardUnread({ mailId, onDiscard }: { mailId?: string; onDiscard: () => Promise<void> }) {
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
   return (
     <>
-      <p className="m-0 text-sm text-muted">It may be deleted, or Gmail may be down. Its draft reply is kept until you discard it.</p>
+      <p className="m-0 text-sm text-muted">It may be deleted, or {inGmail(mailId) ? "Gmail" : "the mail server"} may be down. Its draft reply is kept until you discard it.</p>
       <BusyButton
         busy={state === "busy"}
         running={state === "busy"}

@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use pa_application::feature::{Outcome, Refusal};
 use pa_application::port::outbound::{
     CONNECTOR_REFUSED, Connector, ConnectorError, ExtensionStorage, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSED,
-    StoreError,
+    MAIL_SIGN_IN_REFUSED, StoreError,
 };
 use pa_domain::connector::{ConnectorTool, ToolKind};
 use pa_domain::mail::is_mail_account;
@@ -14,7 +14,7 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use super::ConnectorProcess;
-use super::gmail::{LOOKUP, OUTWARD_ACT, SIGN_IN_REFUSED, tool};
+use super::gmail::{LOOKUP, OUTWARD_ACT, SIGN_IN_REFUSED, SignIn, tool};
 use super::gmail_sign_in::login_answer;
 
 /// Whose storage holds the mail accounts that are not Gmail.
@@ -55,6 +55,7 @@ pub struct ImapMailConnector {
     name: String,
     address: String,
     process: ConnectorProcess,
+    sign_in: SignIn,
     /// While it is off the account is on offer nowhere and its process does not run.
     on: watch::Sender<bool>,
 }
@@ -103,7 +104,8 @@ impl ImapMailConnector {
         }
         let environment = environment(&entry, test_server);
         let process = ConnectorProcess::new(vec![program], environment, Duration::from_secs(30));
-        Some(Self { name, address: entry.address, process, on: watch::Sender::new(true) })
+        let sign_in = SignIn::default();
+        Some(Self { name, address: entry.address, process, sign_in, on: watch::Sender::new(true) })
     }
 
     /// Off ends the call under way, and no call starts the process until it is on again.
@@ -114,6 +116,15 @@ impl ImapMailConnector {
     /// Stops the process of an account that is off.
     pub(super) async fn stop(&self) {
         self.process.stop().await;
+    }
+
+    /// Goes on with the password of `entry`, from the next call on.
+    pub(super) fn renew(&self, entry: &MailAccountEntry, test_server: Option<&str>) {
+        self.sign_in.renew(|| self.process.use_environment(environment(entry, test_server)));
+    }
+
+    pub(super) fn password_refused(&self) -> bool {
+        self.sign_in.refused()
     }
 
     #[cfg(test)]
@@ -184,6 +195,7 @@ impl Connector for ImapMailConnector {
             .ok()
             .filter(Value::is_object)
             .ok_or_else(|| ConnectorError("The arguments are not a JSON object".into()))?;
+        let number = self.sign_in.number();
         let mut on = self.on.subscribe();
         let result = tokio::select! {
             biased;
@@ -192,6 +204,7 @@ impl Connector for ImapMailConnector {
             }
             result = self.process.call_tool(tool, arguments) => result?,
         };
+        self.sign_in.answered(number, &result);
         tracing::debug!(connector = self.name, tool, ok = !result.is_error, "connector call");
         if !result.is_error {
             return Ok(result.text);
@@ -199,6 +212,9 @@ impl Connector for ImapMailConnector {
         let reads = ["search_messages", "get_message"].contains(&tool);
         if !reads && refused(&result.text) {
             return Err(ConnectorError(CONNECTOR_REFUSED.into()));
+        }
+        if result.text == SIGN_IN_REFUSED {
+            return Err(ConnectorError(MAIL_SIGN_IN_REFUSED.into()));
         }
         // The program's own two sentences; any other text could hold what the server said.
         let known = [MAIL_SEARCH_REFUSED, MAIL_NOT_FOUND].into_iter().find(|text| *text == result.text);

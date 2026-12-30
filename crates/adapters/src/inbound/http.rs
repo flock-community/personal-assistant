@@ -1456,6 +1456,9 @@ async fn list_mail(cx: &Cx, request: api::list_mail::Request) -> Result<api::lis
         Err(refused @ MailListRefused::Query) => {
             problem(StatusCode::BAD_REQUEST, "mail-search-refused", Some(refused.to_string()))?
         }
+        Err(refused @ MailListRefused::SignIn) => {
+            problem(StatusCode::FAILED_DEPENDENCY, "mail-sign-in-refused", Some(refused.to_string()))?
+        }
         Err(MailListRefused::Unavailable(_)) => mail_unavailable()?,
     })
 }

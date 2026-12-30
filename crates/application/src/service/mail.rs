@@ -8,7 +8,7 @@ use crate::port::inbound::{
     MAIL_CAP, Mail, MailAccount, MailAct, MailLabel, MailListRefused, MailMessage, MailSearch, MailSummary,
     MailUnavailable,
 };
-use crate::port::outbound::{Connector, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSED};
+use crate::port::outbound::{Connector, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSED, MAIL_SIGN_IN_REFUSED};
 
 const INBOX: &str = "in:inbox";
 /// The Connector's most hits for one call.
@@ -37,6 +37,7 @@ impl MailService {
         let text = connector.call(tool, &arguments.to_string()).await.map_err(|e| match e.0.as_str() {
             MAIL_SEARCH_REFUSED => LookupFailed::SearchRefused,
             MAIL_NOT_FOUND => LookupFailed::NotFound,
+            MAIL_SIGN_IN_REFUSED => LookupFailed::SignInRefused,
             _ => LookupFailed::Unavailable,
         })?;
         serde_json::from_str(&text).map_err(|_| LookupFailed::Unavailable)
@@ -46,6 +47,7 @@ impl MailService {
 enum LookupFailed {
     Unavailable,
     SearchRefused,
+    SignInRefused,
     NotFound,
 }
 
@@ -133,6 +135,7 @@ impl Mail for MailService {
         let arguments = json!({ "query": query, "max_results": take, "page_token": token });
         let page = self.lookup("search_messages", account, arguments).await.map_err(|e| match e {
             LookupFailed::SearchRefused => MailListRefused::Query,
+            LookupFailed::SignInRefused => MailListRefused::SignIn,
             LookupFailed::Unavailable | LookupFailed::NotFound => MailUnavailable.into(),
         })?;
         let found = items(page.get("messages").cloned().unwrap_or(Value::Null))?;

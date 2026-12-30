@@ -941,7 +941,7 @@ async fn a_stored_mail_account_is_listed_and_read_next_to_gmail_each_at_its_own_
     assert_eq!(refused["code"], "mail-search-refused");
     assert!(refused["description"].as_str().unwrap().contains("Without in:"), "{refused}");
     let wrong = call(&app.router, "GET", "/mail?account=mail-home", None).await;
-    assert_eq!(wrong["code"], "mail-unavailable", "a refused login is not a list");
+    assert_eq!(wrong["code"], "mail-sign-in-refused", "a refused login is not a list");
     let foreign = id.replace("mail-work_", "mail-gone_");
     let unknown = call(&app.router, "GET", &format!("/mail/{foreign}"), None).await;
     assert_eq!(unknown["code"], "mail-unavailable");
@@ -1093,7 +1093,7 @@ async fn a_mail_account_is_added_only_after_its_server_took_the_login_and_its_pa
     assert_eq!(added["status"], "Restart the backend to use work.");
     assert_eq!(removable(&added), ["work"]);
     assert_eq!(call(&app.router, "GET", "/mail/accounts", None).await, json!([]), "used from the next start");
-    assert_eq!(refusal("work", SERVER, fake_imap::APP_PASSWORD).await, "name", "a name in use");
+    assert_eq!(refusal("work", "imap.example.com", fake_imap::APP_PASSWORD).await, "name", "a name in use");
     for uri in ["/features", "/harness", "/sync", "/mail/accounts", "/features/mail-accounts"] {
         let view = call(&app.router, "GET", uri, None).await.to_string();
         assert!(!view.contains(fake_imap::APP_PASSWORD), "{uri}");
@@ -1185,4 +1185,65 @@ async fn a_removed_mail_account_is_gone_at_once_and_its_name_is_not_given_again(
     let again = add_account(&app, "work", SERVER, fake_imap::APP_PASSWORD).await;
     assert!(again["description"].as_str().unwrap().starts_with("name: "), "{again}");
     assert_eq!(removable(&remove_account(&app, "work").await), ["home"], "removing it again changes nothing");
+}
+
+/// The user changed the password at the service: the Mail tab and the Features page say so, and a new one for the same
+/// account works at once, without a restart, and keeps what is stored for the account.
+#[tokio::test]
+async fn a_password_the_server_no_longer_takes_is_said_and_replaced_without_a_restart() {
+    const NEW: &str = "ponmlkjihgfedcba";
+    /// Base64 of NUL, the address, NUL, [`NEW`].
+    const NEW_LOGIN: &str = "AHRlc3QucGVyc29uQGdtYWlsLmNvbQBwb25tbGtqaWhnZmVkY2Jh";
+    let imap = fake_imap::FakeImap::start_plain().await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let (config, environment) = with_mail_accounts(&imap, &dir);
+    let store = std::sync::Arc::new(SqliteStore::open(&config.database.path).unwrap());
+    let storage = ExtensionStorage::new(store.clone(), MAIL_ACCOUNTS);
+    save_mail_accounts(&storage, &[entry("work", fake_imap::APP_PASSWORD)]).unwrap();
+    let app = pa_app::compose(&config, &environment).unwrap();
+    let grant = StandingApproval {
+        id: ApprovalId::mint(),
+        connector: "mail-work".into(),
+        tool: "search_messages".into(),
+        session_id: None,
+        origin: ApprovalOrigin::Model,
+        granted_at: "2026-12-30T08:00:00Z".parse().unwrap(),
+    };
+    store.grant(&grant).unwrap();
+    let list = async || call(&app.router, "GET", "/mail?account=mail-work", None).await;
+    let page = async || call(&app.router, "GET", "/features/mail-accounts", None).await;
+    let id = list().await["messages"][0]["id"].as_str().unwrap().to_string();
+    let draft = Some(json!({ "body": "Dear Anna" }));
+    call(&app.router, "PUT", &format!("/mail/{id}/draft"), draft).await;
+    assert_eq!(page().await["problem"], Value::Null);
+
+    imap.state().login = NEW_LOGIN.into();
+    imap.state().hang_up = true;
+    let refused = list().await;
+    assert_eq!(refused["code"], "mail-sign-in-refused", "{refused}");
+    let why = refused["description"].as_str().unwrap();
+    assert!(why.contains("no longer takes") && why.contains("Other mail accounts"), "{why}");
+    let problem = page().await["problem"].as_str().unwrap().to_string();
+    assert!(problem.contains("password of work"), "{problem}");
+
+    let elsewhere = add_account(&app, "work", "imap.example.com", NEW).await;
+    let why = elsewhere["description"].as_str().unwrap();
+    assert!(why.starts_with("name: ") && why.contains("change its password"), "{why}");
+    let wrong = add_account(&app, "work", SERVER, "a-wrong-password").await;
+    assert!(wrong["description"].as_str().unwrap().starts_with("password: "), "{wrong}");
+    assert!(
+        storage.get("accounts").unwrap().unwrap().contains(fake_imap::APP_PASSWORD),
+        "the old one is kept"
+    );
+
+    let replaced = add_account(&app, "work", SERVER, NEW).await;
+    assert_eq!(removable(&replaced), ["work"], "{replaced}");
+    assert_eq!((&replaced["problem"], &replaced["waitsForRestart"]), (&Value::Null, &json!(false)));
+    assert!(!replaced.to_string().contains(NEW));
+    assert_eq!(list().await["messages"].as_array().unwrap().len(), 3, "it works at once");
+    let assist = call(&app.router, "GET", &format!("/mail/{id}/assist"), None).await;
+    assert_eq!(assist["draft"]["body"], "Dear Anna");
+    assert_eq!(store.standing_always().unwrap().len(), 1);
+    let stored = storage.get("accounts").unwrap().unwrap();
+    assert!(stored.contains(NEW) && !stored.contains(fake_imap::APP_PASSWORD));
 }

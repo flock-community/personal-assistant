@@ -42,14 +42,20 @@ fn description() -> FeatureDescription {
         surfaces: vec![
             "The Mail tab, with a switch between the accounts".into(),
             "Mail lookups in a conversation, each after an Approval for that account".into(),
+            "Archive and Report spam in the Mail tab, each after an Approval for that account".into(),
         ],
         requires: Vec::new(),
         reach: vec![
             Reach::new(
                 "Reads",
-                "Each account you add, at its own server: the inbox list, and a mail you open or the assistant looks up.",
+                "Each account you add, at its own server: its folders, what you search for, and a mail you open or the \
+                 assistant looks up.",
             ),
-            Reach::new("Changes", "Nothing. It cannot change, send or delete a mail."),
+            Reach::new(
+                "Changes",
+                "Archive and spam of a mail, only by a button in the Mail tab and each with your Approval, where the \
+                 server has the folder for it. It cannot send or delete a mail.",
+            ),
             Reach::new(
                 "Access",
                 "A mail password often gives full access: whoever has it can read, send and delete all mail of the \
@@ -91,8 +97,13 @@ fn state(on: bool, accounts: &[AddedMailAccount]) -> FeatureState {
         state.waits_for_restart = true;
         state.status = Some(format!("Restart the backend to use {names}."));
     }
-    state.problem = names(MailAccountUse::HalfRemoved)
+    let half_removed = names(MailAccountUse::HalfRemoved)
         .map(|names| format!("The removal of {names} did not finish. It no longer works; remove it again."));
+    let refused = names(MailAccountUse::PasswordRefused).map(|names| {
+        format!("The mail server no longer takes the password of {names}. Enter the new one under Settings.")
+    });
+    let problems: Vec<String> = half_removed.into_iter().chain(refused).collect();
+    state.problem = (!problems.is_empty()).then(|| problems.join(" "));
     state
 }
 
@@ -105,6 +116,11 @@ fn fields(accounts: &[AddedMailAccount], encrypted: bool) -> Vec<Field> {
                 MailAccountUse::AtNextStart => {
                     format!("At {}. Used from the next start of the backend.", account.server)
                 }
+                MailAccountUse::PasswordRefused => format!(
+                    "At {}. The server no longer takes its password. Enter the new one below, with this name, address \
+                     and server.",
+                    account.server
+                ),
                 MailAccountUse::HalfRemoved => "Its removal did not finish. Remove it again.".into(),
             };
             Field::new(&format!("account-{}", account.name), "Address", FieldKind::Fixed)
@@ -123,7 +139,8 @@ fn fields(accounts: &[AddedMailAccount], encrypted: bool) -> Vec<Field> {
             NAME,
             "Short name",
             FieldKind::Text,
-            "1 to 12 lowercase letters or digits, such as work. It is what the Mail tab shows.",
+            "1 to 12 lowercase letters or digits, such as work. It is what the Mail tab shows. To replace the password of \
+             an account you have, enter its name, address and server again with the new password.",
         ),
         entry(ADDRESS, "Mail address", FieldKind::Text, "The address you sign in with at the service."),
         entry(
@@ -188,7 +205,7 @@ impl Feature for MailAccountsFeature {
         self.setup.switch(on).await.map(Ok)
     }
 
-    /// Adds one account.
+    /// Adds one account, or replaces the password of one.
     async fn save(&self, inputs: &[FieldInput]) -> Result<Outcome, StoreError> {
         if let Some(other) =
             inputs.iter().find(|i| ![NAME, ADDRESS, SERVER, PASSWORD].contains(&i.key.as_str()))
@@ -251,6 +268,14 @@ mod tests {
             }
         }
         assert!(reach.contains("full access"));
+        for text in [&reach, &description.overview] {
+            for act in ["rchive", "spam", "earch", "Approval", "cannot send or delete"] {
+                assert!(text.contains(act), "{act}");
+            }
+        }
+        assert!(description.surfaces.iter().any(|surface| surface.contains("Archive")));
+        assert!(description.overview.contains("second Gmail account"));
+        assert!(description.overview.contains("before the @"));
     }
 
     #[test]
@@ -267,6 +292,16 @@ mod tests {
             (Some("home"), Some("home"))
         );
         assert!(actions[1].confirm.as_deref().unwrap().contains("draft replies"));
+    }
+
+    #[test]
+    fn a_password_the_server_refused_is_a_problem_that_says_how_to_replace_it() {
+        let accounts =
+            [account("work", MailAccountUse::PasswordRefused), account("home", MailAccountUse::HalfRemoved)];
+        let problem = state(true, &accounts).problem.unwrap();
+        assert!(problem.contains("password of work") && problem.contains("removal of home"), "{problem}");
+        let note = fields(&accounts, true)[0].note.clone().unwrap();
+        assert!(note.contains("imap.example.org") && note.contains("no longer takes"), "{note}");
     }
 
     #[test]

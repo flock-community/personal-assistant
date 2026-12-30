@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -8,6 +8,7 @@ use pa_domain::connector::{ApprovalChoice, ConnectorTool, ToolKind};
 use serde_json::Value;
 
 use super::ConnectorProcess;
+use super::process::ToolResult;
 
 pub(super) const LOOKUP: [ApprovalChoice; 3] =
     [ApprovalChoice::Once, ApprovalChoice::Session, ApprovalChoice::Always];
@@ -22,30 +23,56 @@ pub(super) const SIGN_IN_REFUSED: &str = "Google refused the sign-in";
 /// ADR 0075).
 pub struct GmailConnector {
     process: ConnectorProcess,
-    sign_in: Mutex<SignIn>,
+    sign_in: SignIn,
 }
 
-/// The credentials in use, numbered, and whether Google refused them (ADR 0088).
-#[derive(Clone, Copy, Default)]
-struct SignIn {
-    number: u64,
-    refused: bool,
+/// The number of the credentials in use, and whether the service refused them (ADR 0088).
+#[derive(Default)]
+pub(super) struct SignIn(Mutex<(u64, bool)>);
+
+impl SignIn {
+    fn now(&self) -> MutexGuard<'_, (u64, bool)> {
+        self.0.lock().expect("the lock is not poisoned")
+    }
+
+    /// To give to [`SignIn::answered`] after the call that starts now.
+    pub(super) fn number(&self) -> u64 {
+        self.now().0
+    }
+
+    pub(super) fn refused(&self) -> bool {
+        self.now().1
+    }
+
+    /// `change` gives the process other credentials.
+    pub(super) fn renew(&self, change: impl FnOnce()) {
+        let mut now = self.now();
+        change();
+        *now = (now.0 + 1, false);
+    }
+
+    /// Another error says nothing about the credentials, and a call from before a new sign-in nothing about the new ones.
+    pub(super) fn answered(&self, number: u64, result: &ToolResult) {
+        let refused = result.is_error && result.text == SIGN_IN_REFUSED;
+        let mut now = self.now();
+        if now.0 == number && (refused || !result.is_error) {
+            now.1 = refused;
+        }
+    }
 }
 
 impl GmailConnector {
     pub fn new(process: ConnectorProcess) -> Self {
-        Self { process, sign_in: Mutex::default() }
+        Self { process, sign_in: SignIn::default() }
     }
 
     /// Goes on with other credentials, from the next call on.
     pub(super) fn use_environment(&self, environment: HashMap<String, String>) {
-        let mut sign_in = self.sign_in.lock().expect("the lock is not poisoned");
-        self.process.use_environment(environment);
-        *sign_in = SignIn { number: sign_in.number + 1, refused: false };
+        self.sign_in.renew(|| self.process.use_environment(environment));
     }
 
     pub(super) fn sign_in_refused(&self) -> bool {
-        self.sign_in.lock().expect("the lock is not poisoned").refused
+        self.sign_in.refused()
     }
 
     pub async fn stop(&self) {
@@ -155,7 +182,7 @@ impl Connector for GmailConnector {
             .ok()
             .filter(Value::is_object)
             .ok_or_else(|| ConnectorError("The arguments are not a JSON object".into()))?;
-        let number = self.sign_in.lock().expect("the lock is not poisoned").number;
+        let number = self.sign_in.number();
         let result = self.process.call_tool(tool, parsed).await;
         let ok = matches!(&result, Ok(r) if !r.is_error);
         tracing::debug!(
@@ -166,14 +193,7 @@ impl Connector for GmailConnector {
             "connector call"
         );
         let result = result?;
-        let sign_in_refused = result.is_error && result.text == SIGN_IN_REFUSED;
-        // Another error says nothing about the token, and a call from before a new sign-in nothing about the new one.
-        if sign_in_refused || !result.is_error {
-            let mut sign_in = self.sign_in.lock().expect("the lock is not poisoned");
-            if sign_in.number == number {
-                sign_in.refused = sign_in_refused;
-            }
-        }
+        self.sign_in.answered(number, &result);
         if result.is_error {
             let text =
                 if refused(&result.text) { CONNECTOR_REFUSED } else { "The Connector reported an error" };

@@ -986,6 +986,11 @@ looks in the inbox, the archive and the sent mail.";
 /// The text of a [`ConnectorError`] for a mail that is no longer in its account.
 pub const MAIL_NOT_FOUND: &str = "That mail is not in this mail account any more.";
 
+/// The text of a [`ConnectorError`] for a read of a mail account whose password its server refused. The user reads it in
+/// the Mail tab.
+pub const MAIL_SIGN_IN_REFUSED: &str = "The mail server no longer takes the password of this account. Enter the new one \
+on the Features page, under Other mail accounts.";
+
 /// A Connector call failed. The text is fixed: what the Connector or the service said can be Personal Data.
 #[derive(Debug, thiserror::Error)]
 #[error("connector: {0}")]
@@ -1046,6 +1051,8 @@ pub enum MailAccountUse {
     AtNextStart,
     /// Its removal failed halfway: it does nothing, and it is still stored.
     HalfRemoved,
+    /// Its server refused the password at the last call.
+    PasswordRefused,
 }
 
 /// A mail account the user added. It holds no password.
@@ -1069,8 +1076,9 @@ pub trait MailAccountSetup: Send + Sync {
     /// Applies at once to the accounts in use.
     async fn switch(&self, on: bool) -> Result<(), StoreError>;
 
-    /// Tries the login at the server, and keeps the account only when the server took it. A refusal names "name",
-    /// "address", "server" or "password", and never what was entered.
+    /// Tries the login at the server, and keeps the account only when the server took it. For the name of an account that
+    /// is there, at the same address and server, it replaces the password, at once and with nothing else changed. A
+    /// refusal names "name", "address", "server" or "password", and never what was entered.
     async fn add(
         &self,
         name: &str,

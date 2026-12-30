@@ -33,6 +33,7 @@ export interface FakeMailAccount {
   address: string;
   server: string;
   used: boolean;
+  passwordRefused?: boolean;
 }
 
 export function createFeatureState(): FakeFeatureState {
@@ -277,6 +278,7 @@ const ADD_ACCOUNT = "Add an account";
 /** The other mail accounts, as the backend's own Feature describes them. */
 function mailAccounts({ on, added }: FakeFeatureState["mailAccounts"]): FeatureView {
   const waiting = added.filter((account) => !account.used).map((account) => account.name);
+  const refused = added.filter((account) => account.passwordRefused).map((account) => account.name);
   const waits = on && waiting.length > 0;
   const entry = (key: string, label: string, kind: "TEXT" | "PASSWORD", note: string) => ({
     key,
@@ -295,11 +297,12 @@ function mailAccounts({ on, added }: FakeFeatureState["mailAccounts"]): FeatureV
     overview: "Read the mail of accounts at other services than Gmail in the Mail tab.",
     icon: undefined,
     screenshots: [],
-    surfaces: ["The Mail tab, with a switch between the accounts"],
+    surfaces: ["The Mail tab, with a switch between the accounts", "Archive and Report spam in the Mail tab, each after an Approval for that account"],
     requires: [],
     waitingFor: [],
     reach: [
       { kind: "Reads", text: "Each account you add, at its own server." },
+      { kind: "Changes", text: "Archive and spam of a mail, each with your Approval. It cannot send or delete a mail." },
       { kind: "Does not do", text: "No background reading, no labels and no sender check." },
     ],
     crosses: true,
@@ -315,18 +318,19 @@ function mailAccounts({ on, added }: FakeFeatureState["mailAccounts"]): FeatureV
         : waits
           ? `Restart the backend to use ${waiting.join(", ")}.`
           : undefined,
+    problem: refused.length > 0 ? `The mail server no longer takes the password of ${refused.join(", ")}. Enter the new one under Settings.` : undefined,
     fields: [
-      ...added.map(({ name, address, server, used }) => ({
+      ...added.map(({ name, address, server, used, passwordRefused }) => ({
         key: `account-${name}`,
         label: "Address",
         kind: "FIXED" as const,
         value: address,
         values: [],
         options: [],
-        note: used ? `At ${server}.` : `At ${server}. Used from the next start of the backend.`,
+        note: passwordRefused ? `At ${server}. The server no longer takes its password. Enter the new one below, with this name, address and server.` : used ? `At ${server}.` : `At ${server}. Used from the next start of the backend.`,
         section: name,
       })),
-      entry("name", "Short name", "TEXT", "1 to 12 lowercase letters or digits, such as work. It is what the Mail tab shows."),
+      entry("name", "Short name", "TEXT", "1 to 12 lowercase letters or digits, such as work. It is what the Mail tab shows. To replace the password of an account you have, enter its name, address and server again with the new password."),
       entry("address", "Mail address", "TEXT", "The address you sign in with at the service."),
       entry("server", "IMAP server", "TEXT", "Such as imap.fastmail.com. The Overview lists the servers of the common services."),
       entry(
@@ -349,16 +353,19 @@ function mailAccounts({ on, added }: FakeFeatureState["mailAccounts"]): FeatureV
   };
 }
 
-/** Adds the account, or says which entry is refused. The fake's servers take every password but "wrong". */
+/** Adds the account, or replaces its password, or says which entry is refused. The fake's servers take every password but "wrong". */
 function addMailAccount(accounts: FakeFeatureState["mailAccounts"], entered: Map<string, string>): string | undefined {
   const [name = "", address = "", server = "", password = ""] = ["name", "address", "server", "password"].map((key) => entered.get(key));
   if (!/^[a-z0-9]{1,12}$/.test(name)) return "name: Use 1 to 12 lowercase letters or digits, such as work.";
-  if (accounts.added.some((account) => account.name === name)) return "name: You already have a mail account with this name. Choose another one.";
+  const known = accounts.added.find((account) => account.name === name);
+  if (known && (known.address !== address || known.server !== server))
+    return "name: You already have a mail account with this name, at another address or server. Choose another name. To change its password, enter the address and the server it has now.";
   if (!address.includes("@")) return "address: Enter the whole address, such as name@example.org.";
   if (server === "imap.gmail.com") return "server: This is Gmail's server. Connect a Gmail account under the Feature Gmail.";
   if (!server.includes(".")) return "server: Enter the name of the server, such as imap.example.org, without a port.";
   if (password === "" || password === "wrong") return "password: The server refused the address or the password. Many services want an app password here, not the password you sign in with.";
-  accounts.added.push({ name, address, server, used: false });
+  if (known) known.passwordRefused = undefined;
+  else accounts.added.push({ name, address, server, used: false });
   return undefined;
 }
 

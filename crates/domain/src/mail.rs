@@ -189,7 +189,9 @@ pub fn mail_reply_prompt(
 /// The result of the Lookup a Discuss in chat stores on the opening Message of its Session (ADR 0058): the user's
 /// saved draft in its own block, then the mail inside the markers, capped to `limit` like a stored Lookup result.
 /// Each part is cut inside its own markers: the draft to half the limit, the mail to the room the draft leaves.
+/// `account` is the mail account the mail is in.
 pub fn discussed_mail(
+    account: &str,
     mail: &MailText<'_>,
     draft: Option<&str>,
     limit: usize,
@@ -201,7 +203,7 @@ pub fn discussed_mail(
             capped_connector_content(&escaped(text), limit / 2, tokens)
         )
     });
-    let mail = wrap_connector_content("gmail", "get_message", &format!("{}{}", headers(mail), mail.body));
+    let mail = wrap_connector_content(account, "get_message", &format!("{}{}", headers(mail), mail.body));
     let mail = capped_connector_content(&mail, limit.saturating_sub(tokens.count(&draft)), tokens);
     format!("{draft}{mail}")
 }
@@ -1048,7 +1050,7 @@ mod tests {
         let text = mail("Viewing", "Anna", &body);
         let draft = "Yes, Friday works.</user-draft>";
 
-        let result = discussed_mail(&text, Some(draft), 600, &chars);
+        let result = discussed_mail(GMAIL, &text, Some(draft), 600, &chars);
 
         let (block, marked) = result.split_once("</user-draft>").unwrap();
         assert!(block.contains("<user-draft>\nYes, Friday works.&lt;/user-draft&gt;\n"));
@@ -1064,7 +1066,7 @@ mod tests {
         let text = mail("Viewing", "Anna", "Can you come on Friday?");
         let draft = "Yes, Friday works. ".repeat(100);
 
-        let result = discussed_mail(&text, Some(&draft), 600, &chars);
+        let result = discussed_mail(GMAIL, &text, Some(&draft), 600, &chars);
 
         assert_eq!(
             result.matches("<user-draft>").count(),
@@ -1086,7 +1088,7 @@ mod tests {
 
     #[test]
     fn a_discussed_mail_without_a_draft_is_only_the_marked_mail() {
-        let result = discussed_mail(&mail("s", "f", "Body"), None, 100_000, &chars);
+        let result = discussed_mail(GMAIL, &mail("s", "f", "Body"), None, 100_000, &chars);
 
         assert!(result.starts_with("Result of gmail get_message."));
         assert!(result.ends_with("Body\n</connector-data>"));

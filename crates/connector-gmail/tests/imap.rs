@@ -92,7 +92,7 @@ async fn get_message_reads_the_headers_the_body_and_where_the_mail_is_without_ma
     let missing = connector.call("get_message", json!({ "id": "ffff" })).await;
     assert_eq!((missing.is_error, missing.text.as_str()), (true, "Gmail answered HTTP 404"));
     let before = imap.state().commands.len();
-    for bad in ["m-1", "+1a", "1A", "", "11111111111111111", "1 (BODY[])"] {
+    for bad in ["m-1", "mail-work_1-ab", "mail-1a", "+1a", "1A", "", "11111111111111111", "1 (BODY[])"] {
         assert_eq!(
             connector.call("get_message", json!({ "id": bad })).await.text,
             "id is not a Gmail message id"

@@ -13,6 +13,8 @@ Amended by ADR 0089: the user can also connect with an app password over IMAP. T
 
 Amended by ADR 0088: the user connects Gmail on the Features page, and the credentials can be in the database.
 
+Amended by ADR 0094: the same program also serves mail accounts at other IMAP servers, each as a Connector of its own.
+
 ## Context
 
 - The first Connector is the user's Gmail account.

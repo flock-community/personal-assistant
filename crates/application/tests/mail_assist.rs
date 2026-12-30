@@ -711,7 +711,7 @@ fn attached(fakes: &Fakes, session: &SessionId) -> ToolExchange {
         .into_values()
         .flatten()
         .map(|e| e.exchange)
-        .filter(|e| e.call.name == "gmail_get_message")
+        .filter(|e| e.call.name.ends_with("_get_message"))
         .collect();
     assert_eq!(exchanges.len(), 1);
     exchanges.remove(0)
@@ -1604,4 +1604,50 @@ async fn an_after_that_is_not_a_number_lists_the_first_page_and_no_drafts_is_an_
         services.mail_assist.drafts(Some("nope")).await.unwrap(),
         MailSearch { messages: Vec::new(), next: None, capped: false }
     );
+}
+
+/// Gmail next to the mail account `mail-work`, which answers every call with one mail.
+fn with_work() -> (Fakes, Arc<StubConnector>) {
+    let mut fakes = Fakes::new().with_gmail();
+    let work = Arc::new(StubConnector::with_tools("mail-work", Vec::new()));
+    *work.result.lock().unwrap() =
+        Some(r#"{"id":"mail-work_1-a","thread_id":"t","subject":"Planning","body":"Before Friday?"}"#.into());
+    fakes.connectors.push(work.clone());
+    (fakes, work)
+}
+
+/// The Lookup is stored under the Connector of the account, and all that looks for the attached mail still finds it.
+#[tokio::test]
+async fn discuss_on_a_mail_of_another_account_names_that_account_and_the_mail_can_be_removed() {
+    let (fakes, _) = with_work();
+    let services = services(&fakes);
+
+    let id = services.mail_assist.discuss("mail-work_1-a").await.unwrap().unwrap();
+
+    let view = services.sessions.get(&id).await.unwrap().unwrap();
+    assert_eq!(view.mail, Some(SessionMail { mail_id: Some("mail-work_1-a".into()) }));
+    let opening = view.session.messages[0].text();
+    assert!(opening.contains("your mail account work") && !opening.contains("Gmail"), "{opening}");
+    let exchange = attached(&fakes, &id);
+    assert_eq!(exchange.call.name, "mail-work_get_message");
+    assert!(exchange.result.starts_with("Result of mail-work get_message."), "{}", exchange.result);
+    assert!(exchange.connector_content);
+    assert!(fakes.gmail.as_ref().unwrap().calls().is_empty());
+
+    let removed = services.sessions.remove_mail(&id).await.unwrap().unwrap();
+
+    assert_eq!(removed.mail, Some(SessionMail { mail_id: None }));
+    assert_eq!(attached(&fakes, &id).result, "");
+}
+
+#[tokio::test]
+async fn a_draft_whose_mail_another_account_does_not_return_names_that_account() {
+    let (fakes, work) = with_work();
+    let services = services(&fakes);
+    services.mail_assist.save_draft("mail-work_1-a", "First").await.unwrap();
+    work.fail("get_message");
+
+    let page = services.mail_assist.drafts(None).await.unwrap();
+
+    assert_eq!(page.messages[0].subject, "The mail account work did not return this mail");
 }

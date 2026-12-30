@@ -841,7 +841,7 @@ impl App {
     fn mail_opened(&mut self, listing: MailListing) {
         if !listing.configured {
             self.info(muted(
-                "Gmail is not connected. Turn on connectors.gmail.enabled in config.toml, run make gmail-consent, then restart the backend.",
+                "Gmail is not connected, and only Gmail shows here: your other mail accounts are in the Mail tab of the app. To use Gmail, turn on connectors.gmail.enabled in config.toml, run make gmail-consent, then restart the backend.",
             ));
             return;
         }
@@ -1891,6 +1891,7 @@ mod tests {
         })));
         assert!(app.mail.is_none());
         assert!(last_text(&app).contains("Gmail is not connected"));
+        assert!(last_text(&app).contains("other mail accounts are in the Mail tab"));
     }
 
     #[test]

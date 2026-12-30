@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BackendRejected } from "../capture/port";
-import { DRAFT_REPLIES, INBOX_RUN, PLAIN_FOLDERS, assistFailure, draftsFullText, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection, storedFailures, summaryOf, unchanged, withMail, withoutMail } from "./mail";
+import { DRAFT_REPLIES, INBOX_RUN, PLAIN_FOLDERS, assistFailure, draftsFullText, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, senderCheck, stepSelection, storedFailures, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 describe("parseSender", () => {
   it("splits a name and an address, and drops the quotes around a name", () => {
@@ -115,6 +115,19 @@ describe("assistFailure", () => {
     expect(assistFailure(new BackendRejected("mail-unavailable"))).toEqual({ text: "Gmail did not answer.", retry: true });
     expect(assistFailure(new BackendRejected("mail-too-long"))).toEqual({ text: "This mail is too long for the model.", retry: false });
     expect(assistFailure(new BackendRejected("mail-flagged"))).toEqual({ text: "No act is proposed: the check flagged this mail.", retry: false });
+  });
+});
+
+describe("a mail of another account than Gmail", () => {
+  const work = "mail-work_1-a";
+  const missing = { spamOrPhishing: false, assistantInstructions: false, auth: "missing", reason: "" };
+  it("names no check that was not made, and does not say that Gmail failed", () => {
+    expect(senderCheck(missing, work)).toBe("Sender check: not done for this account");
+    expect(senderCheck(missing, "m1")).toBe("Sender check: DMARC missing");
+    expect(assistFailure(new BackendRejected("mail-unavailable"), work).text).toBe("The mail account did not answer.");
+    expect(storedFailures({ summaryFailure: { cause: "MAILBOX", tries: 0, failedAt: "2026-11-29T08:00:00Z" } }, {}, work).summary?.text).toBe(
+      "The summary failed: the mail account did not answer.",
+    );
   });
 });
 

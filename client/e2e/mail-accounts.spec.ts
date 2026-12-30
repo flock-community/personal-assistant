@@ -137,6 +137,59 @@ test("a mail account is added on the Features page, read after a restart and rem
   await expect(accounts).toHaveCount(0);
 });
 
+test("a password that was changed at the service is said in the Mail tab and replaced on the Features page", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.addInitScript(() => localStorage.setItem("theme", "catppuccin-mocha"));
+  await page.request.post("/__dev/backend/mail-accounts", { data: "two" });
+  const mail = await openMailTab(page);
+  const work = mail.getByRole("tab", { name: /^work/ });
+  const list = mail.getByRole("list", { name: "Messages" });
+  await work.click();
+  await expect(list).toContainText("Planning for next week");
+
+  // The list on screen goes too: it is not the mailbox of now.
+  await page.request.post("/__dev/backend/mail-accounts", { data: "password-changed" });
+  await mail.getByRole("tab", { name: "Gmail" }).click();
+  await expect(list).toContainText("passport");
+  await work.click();
+  await expect(mail.getByRole("alert")).toHaveText(
+    "The mail server no longer takes the password of this account. Enter the new one on the Features page, under Other mail accounts.",
+  );
+  await expect(list).not.toContainText("Planning for next week");
+  await page.screenshot({ path: info.outputPath("refused-password.png") });
+
+  await page.goto("/#/features");
+  const features = page.getByRole("article", { name: "Features" });
+  await features.getByRole("button", { name: /^Other mail accounts/ }).click();
+  const detail = features.getByRole("region", { name: "Other mail accounts" });
+  await expect(detail).toContainText("The mail server no longer takes the password of work.");
+  await detail.getByRole("tab", { name: "Settings" }).click();
+  await expect(detail.getByRole("region", { name: "work" })).toContainText("Enter the new one below");
+  await page.screenshot({ path: info.outputPath("problem.png"), fullPage: true });
+  const form = detail.getByRole("region", { name: "Add an account" });
+  await form.getByLabel("Short name").fill("work");
+  await form.getByLabel("Mail address").fill("me@work.example.org");
+  await form.getByLabel("IMAP server").fill("imap.elsewhere.example.org");
+  await form.getByLabel("Password").fill("new");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(form.getByRole("alert")).toContainText("To change its password, enter the address and the server it has now.");
+  await form.getByLabel("IMAP server").fill("imap.work.example.org");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(form.getByRole("status")).toHaveText("Saved.");
+  await expect(detail).not.toContainText("no longer takes");
+  await expect(detail.getByRole("region", { name: "work" })).toHaveCount(1);
+
+  await page.goto("/#/mail");
+  await work.click();
+  await expect(list).toContainText("Planning for next week");
+  await list.getByRole("button", { name: /Planning for next week/ }).click();
+  const message = mail.getByRole("article", { name: "Message" });
+  await message.getByRole("button", { name: "Summarise and check" }).click();
+  await expect(message).toContainText("Sender check: not done for this account");
+  await message.getByRole("button", { name: "Why no person is shown" }).click();
+  await expect(message).toContainText("The sender check is done for Gmail only");
+});
+
 // test.walk-archive: the acts of the account "work", each with an Approval that names it.
 for (const [screen, viewport] of Object.entries({ wide: { width: 1600, height: 1000 }, phone: { width: 390, height: 844 } })) {
   test(`a mail of the account "work" is archived and reported as spam, and each is undone (${screen})`, async ({ page }, info) => {

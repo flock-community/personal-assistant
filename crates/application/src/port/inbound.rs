@@ -1024,6 +1024,9 @@ pub enum MailListRefused {
     /// The account does not take this search. The text is for the user.
     #[error("{}", super::outbound::MAIL_SEARCH_REFUSED)]
     Query,
+    /// The server of the account refused its password. The text is for the user.
+    #[error("{}", super::outbound::MAIL_SIGN_IN_REFUSED)]
+    SignIn,
 }
 
 /// The user's mailboxes as the Mail tab reads them (ADR 0034). Read-only; the model is not involved.

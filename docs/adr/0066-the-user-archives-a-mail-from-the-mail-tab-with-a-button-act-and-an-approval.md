@@ -1,6 +1,7 @@
 # The user archives a mail from the Mail tab with a button act and an Approval
 
 Amends ADR 0022, ADR 0034, ADR 0038 and ADR 0039.
+Amended by ADR 0094: the acts work for each mail account; one that is not Gmail has no sender check to withhold "always".
 
 ## Context
 

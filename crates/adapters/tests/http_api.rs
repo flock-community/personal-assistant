@@ -1908,6 +1908,11 @@ async fn the_mail_accounts_are_listed_and_a_list_reads_the_account_it_names() {
     let (status, refused) = on.call("GET", "/mail?q=x&account=mail-work", None).await;
     assert_eq!((status, &refused["code"]), (400, &json!("mail-search-refused")));
     assert_eq!(refused["description"], refusal);
+    let refusal = pa_application::port::outbound::MAIL_SIGN_IN_REFUSED;
+    *work.error.lock().unwrap() = Some(refusal.into());
+    let (status, refused) = on.call("GET", "/mail?account=mail-work", None).await;
+    assert_eq!((status, &refused["code"]), (424, &json!("mail-sign-in-refused")));
+    assert_eq!(refused["description"], refusal);
     for uri in ["/mail?account=mail-home", "/mail/mail-home_1-a"] {
         let (status, unknown) = on.call("GET", uri, None).await;
         assert_eq!((status, &unknown["code"]), (424, &json!("mail-unavailable")), "{uri}");

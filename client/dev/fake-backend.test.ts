@@ -518,6 +518,8 @@ describe("mail", () => {
     expect(listSessions(store)).toEqual([]);
     expect(removeSessionMail(store, sessionId).body).toMatchObject({ mail: { mailId: undefined } });
     expect(discussMail(store, "nope").status).toBe(404);
+    const atWork = discussMail({ ...store, secondMailAccount: true }, "mail-work_1-fake");
+    expect(atWork.status === 200 && atWork.body.messages[0]).toMatchObject({ text: expect.stringContaining("your mail account work") });
     expect(removeSessionMail(store, openSession(store, false).sessionId).status).toBe(404);
   });
 });

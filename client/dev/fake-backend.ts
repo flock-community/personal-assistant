@@ -534,14 +534,16 @@ export function changeRelationAddress(
 export function relatedPages(store: Store, id: string): { status: number; body: RelatedPages | Problem } {
   const mail = mailMessage(id, store);
   if (!mail) return { status: 404, body: problem("mail-not-found") };
-  const address = (/<([^<>]+)>$/.exec(mail.from)?.[1] ?? mail.from).trim().toLowerCase();
+  // Only a sender Gmail confirms is matched to a person.
+  const confirmed = mail.account === GMAIL_ACCOUNT.id;
+  const address = confirmed ? (/<([^<>]+)>$/.exec(mail.from)?.[1] ?? mail.from).trim().toLowerCase() : "";
   const person = store.people.find((p) => p.addresses.includes(address));
   const pages: RelatedPages["pages"] = [];
   if (person) pages.push({ title: linkedGroup(store, person).map((p) => p.name).join(" · "), kind: "relation", reason: "SENDER" });
   if (/viewing/i.test(mail.subject)) pages.push({ title: "House hunting", kind: "thread", reason: "TOPIC" });
   return {
     status: 200,
-    body: { pages, sender: { address: address.includes("@") ? address : undefined, relationId: person?.relationId, name: person?.name, unconfirmed: false } },
+    body: { pages, sender: { address: address.includes("@") ? address : undefined, relationId: person?.relationId, name: person?.name, unconfirmed: !confirmed } },
   };
 }
 
@@ -1691,7 +1693,7 @@ function assisted<T>(
   id: string,
   write: (mail: MailMessage, stored: MailAssist) => T,
 ): MailAssistResult<T> {
-  const mail = mailMessage(id);
+  const mail = mailMessage(id, store);
   if (!mail) return { status: 404, body: problem("mail-not-found") };
   return { status: 200, body: write(mail, mailAssist(store, id)) };
 }
@@ -1741,8 +1743,8 @@ export function checkMail(
     const verdict = stored.verdict ?? {
       spamOrPhishing: flagged,
       assistantInstructions: false,
-      auth: flagged ? "fail" : "pass",
-      authDomain: mail.from.match(/@([^>]+)>/)?.[1],
+      auth: flagged ? "fail" : mail.account === GMAIL_ACCOUNT.id ? "pass" : "missing",
+      authDomain: mail.account === GMAIL_ACCOUNT.id ? mail.from.match(/@([^>]+)>/)?.[1] : undefined,
       reason: flagged
         ? "A bulk newsletter from a sender that failed the check."
         : "A personal mail from a known sender.",
@@ -1804,7 +1806,7 @@ export function discussMail(
       role: "ASSISTANT",
       messageId: crypto.randomUUID(),
       authoredAt: session.openedAt,
-      text: "I've attached a mail from your inbox. I can't send mail or save drafts in Gmail; to keep a reply I write, press Use as draft under it. What would you like to do with it?",
+      text: `I've attached a mail from ${id.startsWith("mail-work_") ? "your mail account work. I can't send mail or save drafts there" : "your inbox. I can't send mail or save drafts in Gmail"}; to keep a reply I write, press Use as draft under it. What would you like to do with it?`,
       answers: [],
       recalled: [],
       links: [],
@@ -1838,7 +1840,7 @@ export function mailDrafts(store: Store): MailList {
       const mail = mailMessage(id, store);
       return mail
         ? { id, from: mail.from, subject: mail.subject, date: mail.date, snippet }
-        : { id, from: "", subject: "Gmail did not return this mail", date: "", snippet };
+        : { id, from: "", subject: id.startsWith("mail-work_") ? "The mail account work did not return this mail" : "Gmail did not return this mail", date: "", snippet };
     });
   return { configured: true, messages, next: undefined, capped: false };
 }
@@ -2491,6 +2493,8 @@ export function fakeBackend(): Plugin {
             if (body === "two" && !added.some((account) => account.name === "work"))
               added.push({ name: "work", address: WORK_ACCOUNT.address!, server: "imap.work.example.org", used: true });
             for (const account of added) account.used = true;
+            // "password-changed": as after the user changed the password of "work" at the service.
+            if (body === "password-changed") for (const account of added) account.passwordRefused = true;
             store.secondMailAccount = workAccountUsed(featureState);
             sendJson(res, 200, {});
           });
@@ -3103,6 +3107,12 @@ export function fakeBackend(): Plugin {
           const accounts = store.secondMailAccount ? [GMAIL_ACCOUNT, WORK_ACCOUNT] : [GMAIL_ACCOUNT];
           if (id === "accounts") sendJson(res, 200, accounts);
           else if (!id && !accounts.some((known) => known.id === account)) sendJson(res, 424, problem("mail-unavailable"));
+          else if (!id && account === WORK_ACCOUNT.id && featureState.mailAccounts.added.some((known) => known.passwordRefused))
+            sendJson(res, 424, {
+              code: "mail-sign-in-refused",
+              description:
+                "The mail server no longer takes the password of this account. Enter the new one on the Features page, under Other mail accounts.",
+            });
           else if (!id && account === WORK_ACCOUNT.id) {
             const result = workMailList(asked.get("q") ?? "in:inbox", asked.get("after") ?? undefined, store);
             sendJson(res, result.status, result.body);
