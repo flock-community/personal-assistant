@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
-import { answerFeatures, createFeatureState } from "./fake-features.ts";
+import { answerFeatures, createFeatureState, type FakeFeatureState } from "./fake-features.ts";
 import { answerTasks, applyTaskWrite, createTaskData } from "./fake-tasks.ts";
 import { answerCalendars, createCalendarData } from "./fake-calendars.ts";
 import type {
@@ -137,7 +137,7 @@ export interface Store {
   inbox: Map<string, boolean>;
   /** Mails moved to Spam by Report spam, and moved back by Not spam (false). */
   spam: Map<string, boolean>;
-  /** Set over POST /__dev/backend/mail-accounts: the mail account "work" is there next to Gmail. */
+  /** The mail account "work" is in use next to Gmail: it was on the Features page at the last start. */
   secondMailAccount?: boolean;
   /** The report of the latest Mail Inbox Run (ADR 0074); undefined before the first. */
   mailRun?: MailRunReport;
@@ -2146,6 +2146,9 @@ let todoistTokenSet = false;
 /** The Features page (ADR 0069); POST /__dev/backend/features-reset starts it again. */
 let featureState = createFeatureState();
 
+const workAccountUsed = ({ mailAccounts: { on, added } }: FakeFeatureState): boolean =>
+  on && added.some((account) => account.name === "work" && account.used);
+
 function todoistView() {
   return {
     id: "todoist",
@@ -2402,6 +2405,7 @@ export function fakeBackend(): Plugin {
         }
         if (method === "POST" && url === "/__dev/backend/features-reset") {
           featureState = createFeatureState();
+          store.secondMailAccount = undefined;
           store.speech = createStore().speech;
           store.harness = structuredClone(HARNESS_DEFAULTS);
           store.vault = createStore().vault;
@@ -2462,7 +2466,12 @@ export function fakeBackend(): Plugin {
         }
         if (method === "POST" && url === "/__dev/backend/mail-accounts") {
           void readBody(req).then((body) => {
-            store.secondMailAccount = body === "two";
+            // As a start of the backend, with the accounts of the Features page; "two" adds "work" when it is not there.
+            const { added } = featureState.mailAccounts;
+            if (body === "two" && !added.some((account) => account.name === "work"))
+              added.push({ name: "work", address: WORK_ACCOUNT.address!, server: "imap.work.example.org", used: true });
+            for (const account of added) account.used = true;
+            store.secondMailAccount = workAccountUsed(featureState);
             sendJson(res, 200, {});
           });
           return;
@@ -2480,6 +2489,7 @@ export function fakeBackend(): Plugin {
         }
         if (method === "POST" && url === "/__dev/backend/approvals-reset") {
           store.secondMailAccount = undefined;
+          featureState.mailAccounts = createFeatureState().mailAccounts;
           store.mailRunHold = false;
           store.mailRunFinish = undefined;
           store.nextApproval = undefined;
@@ -2722,6 +2732,7 @@ export function fakeBackend(): Plugin {
               next();
               return;
             }
+            store.secondMailAccount = workAccountUsed(featureState);
             sendJson(res, answer.status, answer.body);
             log({ method, path: url, status: answer.status });
           });

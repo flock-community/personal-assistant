@@ -4,8 +4,9 @@ use std::path::Path;
 use pa_adapters::outbound::connector::{MAIL_ACCOUNTS, MailAccountEntry, save_mail_accounts};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_app::config::{Config, Encryption, Environment};
-use pa_application::port::outbound::{ExtensionStorage, SyncStore};
-use pa_domain::model::{MessageId, SessionId};
+use pa_application::port::outbound::{ApprovalStore, ExtensionStorage, MailAssistStore, SyncStore};
+use pa_domain::connector::{ApprovalOrigin, StandingApproval};
+use pa_domain::model::{ApprovalId, MessageId, SessionId};
 use pa_domain::tasks::{ExtensionSettings, Kept};
 use serde_json::{Value, json};
 use topcoat::router::request::Request;
@@ -966,12 +967,189 @@ async fn a_mail_account_works_without_gmail_and_an_unreadable_list_does_not_stop
     let harness = call(&app.router, "GET", "/harness", None).await.to_string();
     let features = call(&app.router, "GET", "/features", None).await.to_string();
     let sync = call(&app.router, "GET", "/sync", None).await.to_string();
-    for view in [harness, features, sync] {
-        assert!(!view.contains(fake_imap::APP_PASSWORD) && !view.contains("mail-accounts"));
+    for view in [&harness, &features, &sync] {
+        assert!(!view.contains(fake_imap::APP_PASSWORD));
     }
+    assert!(!sync.contains("mail-accounts"), "the stored accounts do not make it a task Extension: {sync}");
     drop(app);
 
     storage.set("accounts", "[{\"name\":").unwrap();
     let app = pa_app::compose(&config, &environment).unwrap();
     assert_eq!(call(&app.router, "GET", "/mail/accounts", None).await, json!([]));
+    let page = call(&app.router, "GET", "/features/mail-accounts", None).await;
+    assert!(page["problem"].as_str().unwrap().contains("could not be read"), "{page}");
+    assert_eq!(page["fields"], json!([]));
+}
+
+/// A backend with the IMAP program, and every mail account that is not Gmail at one fake server.
+fn with_mail_accounts(server: &fake_imap::FakeImap, dir: &tempfile::TempDir) -> (Config, TwoServers) {
+    let mut config = Config::default();
+    config.database.path = dir.path().join("dev.db");
+    config.notebook.path = String::new();
+    config.connectors.gmail.command = Some(connector_gmail());
+    (config, TwoServers { gmail: String::new(), other: server.url() })
+}
+
+async fn add_account(app: &pa_app::App, name: &str, server: &str, password: &str) -> Value {
+    let values: Vec<Value> =
+        [("name", name), ("address", fake_imap::ADDRESS), ("server", server), ("password", password)]
+            .iter()
+            .map(|(key, value)| json!({ "key": key, "value": value }))
+            .collect();
+    call(&app.router, "PUT", "/features/mail-accounts/settings", Some(json!({ "values": values }))).await
+}
+
+async fn remove_account(app: &pa_app::App, name: &str) -> Value {
+    let uri = "/features/mail-accounts/actions/remove";
+    call(&app.router, "POST", uri, Some(json!({ "argument": name }))).await
+}
+
+/// The names the page lists, by the actions that remove them.
+fn removable(page: &Value) -> Vec<&str> {
+    page["actions"].as_array().unwrap().iter().map(|action| action["argument"].as_str().unwrap()).collect()
+}
+
+const SERVER: &str = "imap.example.org";
+
+#[tokio::test]
+async fn a_mail_account_is_added_only_after_its_server_took_the_login_and_its_password_is_never_shown() {
+    let imap = fake_imap::FakeImap::start_plain().await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let (config, environment) = with_mail_accounts(&imap, &dir);
+    let app = pa_app::compose(&config, &environment).unwrap();
+    let page = call(&app.router, "GET", "/features/mail-accounts", None).await;
+    assert_eq!(page["stage"], "NOT_SET_UP");
+    let password = page["fields"].as_array().unwrap().iter().find(|f| f["key"] == "password").unwrap();
+    assert_eq!(password["kind"], "PASSWORD");
+    assert!(password["note"].as_str().unwrap().contains("not encrypted"));
+
+    let refusal = async |name: &str, server: &str, password: &str| {
+        let refused = add_account(&app, name, server, password).await;
+        assert_eq!(refused["code"], "invalid-fields", "{refused}");
+        let why = refused["description"].as_str().unwrap().to_string();
+        assert!(
+            !why.contains(fake_imap::ADDRESS) && (password.trim().is_empty() || !why.contains(password)),
+            "{why}"
+        );
+        why.split_once(": ").unwrap().0.to_string()
+    };
+    for name in ["", "Work", "a_b", "mail-x", "abcdefghijklm", "caf\u{e9}"] {
+        assert_eq!(refusal(name, SERVER, fake_imap::APP_PASSWORD).await, "name", "{name}");
+    }
+    for server in ["", "imap.gmail.com", "10.0.0.1", "mail", "imap.example.org:993"] {
+        assert_eq!(refusal("work", server, fake_imap::APP_PASSWORD).await, "server", "{server}");
+    }
+    assert_eq!(refusal("work", SERVER, " ").await, "password");
+    assert_eq!(imap.state().logins, 0);
+    assert_eq!(refusal("work", SERVER, "a-wrong-password").await, "password");
+    for uri in ["/features", "/harness", "/sync", "/mail/accounts", "/features/mail-accounts"] {
+        let view = call(&app.router, "GET", uri, None).await.to_string();
+        assert!(!view.contains("a-wrong-password") && !view.contains(fake_imap::ADDRESS), "{uri}");
+    }
+    let file = std::fs::read(&config.database.path).unwrap();
+    let wal = std::fs::read(config.database.path.with_extension("db-wal")).unwrap_or_default();
+    for bytes in [file, wal] {
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains("a-wrong-password"),
+            "a refused password is not kept"
+        );
+    }
+
+    let added = add_account(&app, "work", SERVER, fake_imap::APP_PASSWORD).await;
+    assert_eq!((&added["stage"], &added["waitsForRestart"]), (&json!("READY"), &json!(true)), "{added}");
+    assert_eq!(added["status"], "Restart the backend to use work.");
+    assert_eq!(removable(&added), ["work"]);
+    assert_eq!(call(&app.router, "GET", "/mail/accounts", None).await, json!([]), "used from the next start");
+    assert_eq!(refusal("work", SERVER, fake_imap::APP_PASSWORD).await, "name", "a name in use");
+    for uri in ["/features", "/harness", "/sync", "/mail/accounts", "/features/mail-accounts"] {
+        let view = call(&app.router, "GET", uri, None).await.to_string();
+        assert!(!view.contains(fake_imap::APP_PASSWORD), "{uri}");
+    }
+    drop(app);
+
+    let app = pa_app::compose(&config, &environment).unwrap();
+    let page = call(&app.router, "GET", "/features/mail-accounts", None).await;
+    assert_eq!((&page["on"], &page["waitsForRestart"]), (&json!(true), &json!(false)));
+    let list = call(&app.router, "GET", "/mail?account=mail-work", None).await;
+    assert_eq!(list["messages"].as_array().unwrap().len(), 3, "{list}");
+    // With Gmail off, Mail assist can be switched for the account.
+    let assist = call(&app.router, "GET", "/features/mail-assist", None).await;
+    assert_eq!(assist["waitingFor"], json!([]));
+
+    // The switch applies at once in both directions, and a new account can still be added and removed before a start.
+    let switch = async |on: bool| {
+        let body = json!({ "on": on, "confirmed": true });
+        call(&app.router, "POST", "/features/mail-accounts/switch", Some(body)).await["on"].clone()
+    };
+    assert_eq!(switch(false).await, false);
+    assert_eq!(call(&app.router, "GET", "/mail/accounts", None).await, json!([]));
+    assert_eq!(switch(true).await, true);
+    let list = call(&app.router, "GET", "/mail?account=mail-work", None).await;
+    assert_eq!(list["messages"].as_array().unwrap().len(), 3, "{list}");
+    let two = tokio::join!(
+        add_account(&app, "home", SERVER, fake_imap::APP_PASSWORD),
+        add_account(&app, "club", SERVER, fake_imap::APP_PASSWORD)
+    );
+    assert!(two.0["code"].is_null() && two.1["code"].is_null(), "{two:?}");
+    let page = call(&app.router, "GET", "/features/mail-accounts", None).await;
+    let mut names = removable(&page);
+    names.sort_unstable();
+    assert_eq!(names, ["club", "home", "work"], "two adds at the same time keep both");
+    assert_eq!(removable(&remove_account(&app, "home").await).len(), 2);
+}
+
+/// Without a restart: the account is off the Mail tab, its mails cannot be read, its Always Approvals are revoked, its
+/// password and its drafts are out of the storage and its name stays taken.
+#[tokio::test]
+async fn a_removed_mail_account_is_gone_at_once_and_its_name_is_not_given_again() {
+    let imap = fake_imap::FakeImap::start_plain().await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let (config, environment) = with_mail_accounts(&imap, &dir);
+    let store = std::sync::Arc::new(SqliteStore::open(&config.database.path).unwrap());
+    let storage = ExtensionStorage::new(store.clone(), MAIL_ACCOUNTS);
+    let entries = [entry("work", fake_imap::APP_PASSWORD), entry("home", fake_imap::APP_PASSWORD)];
+    save_mail_accounts(&storage, &entries).unwrap();
+    let app = pa_app::compose(&config, &environment).unwrap();
+    for connector in ["gmail", "mail-work", "mail-home"] {
+        let grant = StandingApproval {
+            id: ApprovalId::mint(),
+            connector: connector.into(),
+            tool: "search_messages".into(),
+            session_id: None,
+            origin: ApprovalOrigin::Model,
+            granted_at: "2026-12-30T08:00:00Z".parse().unwrap(),
+        };
+        store.grant(&grant).unwrap();
+    }
+    let list = call(&app.router, "GET", "/mail?account=mail-work", None).await;
+    let id = list["messages"][0]["id"].as_str().unwrap().to_string();
+    let at_home = id.replace("mail-work_", "mail-home_");
+    for mail in [&at_home, &id] {
+        let draft = Some(json!({ "body": "Dear Anna" }));
+        let saved = call(&app.router, "PUT", &format!("/mail/{mail}/draft"), draft).await;
+        assert_eq!(saved["body"], "Dear Anna", "{saved}");
+    }
+
+    let page = remove_account(&app, "work").await;
+
+    assert_eq!(removable(&page), ["home"], "{page}");
+    let accounts = call(&app.router, "GET", "/mail/accounts", None).await;
+    assert_eq!(accounts.as_array().unwrap().len(), 1);
+    assert_eq!(accounts[0]["id"], "mail-home");
+    let commands = imap.state().commands.len();
+    for uri in ["/mail?account=mail-work".to_string(), format!("/mail/{id}")] {
+        assert_eq!(call(&app.router, "GET", &uri, None).await["code"], "mail-unavailable", "{uri}");
+    }
+    let act = call(&app.router, "POST", &format!("/mail/{id}/archive"), Some(json!({}))).await;
+    assert_eq!(act["code"], "mail-unavailable");
+    assert_eq!(imap.state().commands.len(), commands, "its server is not asked");
+    let kept: Vec<String> = store.standing_always().unwrap().into_iter().map(|s| s.connector).collect();
+    assert_eq!(kept, ["gmail", "mail-home"]);
+    assert!(!storage.get("accounts").unwrap().unwrap().contains("work"));
+    let drafts: Vec<String> =
+        MailAssistStore::all(store.as_ref()).unwrap().into_iter().map(|draft| draft.mail_id).collect();
+    assert_eq!(drafts, [at_home], "a draft nobody can open again is not kept");
+    let again = add_account(&app, "work", SERVER, fake_imap::APP_PASSWORD).await;
+    assert!(again["description"].as_str().unwrap().starts_with("name: "), "{again}");
+    assert_eq!(removable(&remove_account(&app, "work").await), ["home"], "removing it again changes nothing");
 }

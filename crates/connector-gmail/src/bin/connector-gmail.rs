@@ -2,14 +2,16 @@
 //! argument `consent` it runs the consent flow instead and writes two JSON lines: `url`, then `refresh_token` or
 //! `error` (ADR 0088). With an app password in place of the OAuth credentials it uses IMAP (ADR 0089), and with the
 //! argument `login` it only tries that password and writes one JSON line: `ok` or `error`. With the variables of another
-//! mail account it serves that account over IMAP and nothing of Gmail.
+//! mail account it serves that account over IMAP and nothing of Gmail, or with `login` only tries it: an `error` then says
+//! in `about` whether it is about the `server` or the `password`.
 
 use std::collections::HashMap;
 use std::process::ExitCode;
 
+use pa_connector_gmail::Failure;
 use pa_connector_gmail::config::{
     self, ConnectorConfig, ImapConfig, MailAccountConfig, REQUIRED_FOR_CONSENT, REQUIRED_FOR_IMAP,
-    REQUIRED_FOR_MAIL_ACCOUNT, REQUIRED_FOR_SERVER,
+    REQUIRED_FOR_MAIL_ACCOUNT, REQUIRED_FOR_SERVER, SERVER_REFUSED,
 };
 use pa_connector_gmail::consent::Consent;
 use pa_connector_gmail::gmail::GmailApi;
@@ -26,7 +28,7 @@ async fn main() -> ExitCode {
     let env: HashMap<String, String> = std::env::vars().collect();
     let mode = std::env::args().nth(1);
     if REQUIRED_FOR_MAIL_ACCOUNT.iter().any(|name| env.contains_key(*name)) {
-        return for_mail_account(&env).await;
+        return for_mail_account(&env, mode.as_deref() == Some("login")).await;
     }
     if mode.as_deref() == Some("login") || env.contains_key("GMAIL_APP_PASSWORD") {
         return with_app_password(&env, mode.as_deref() == Some("login")).await;
@@ -96,7 +98,7 @@ async fn with_app_password(env: &HashMap<String, String>, login: bool) -> ExitCo
     }
 }
 
-async fn for_mail_account(env: &HashMap<String, String>) -> ExitCode {
+async fn for_mail_account(env: &HashMap<String, String>, login: bool) -> ExitCode {
     if REQUIRED_FOR_SERVER.iter().chain(&REQUIRED_FOR_IMAP).any(|name| env.contains_key(*name)) {
         eprintln!("the environment holds a mail account and Gmail credentials; give one of the two");
         return ExitCode::from(2);
@@ -106,13 +108,36 @@ async fn for_mail_account(env: &HashMap<String, String>) -> ExitCode {
         eprintln!("missing environment variables: {}", missing.join(", "));
         return ExitCode::from(2);
     }
-    match MailAccountConfig::from_env(env) {
-        Ok(config) => serve(&PlainMailbox::new(config)).await,
+    let config = match MailAccountConfig::from_env(env) {
+        Ok(config) => config,
         Err(refusal) => {
+            if let Some(why) = refusal.strip_prefix(SERVER_REFUSED).filter(|_| login) {
+                println!("{}", json!({ "error": why, "about": "server" }));
+            }
             eprintln!("{refusal}");
-            ExitCode::from(2)
+            return ExitCode::from(2);
         }
+    };
+    if !login {
+        return serve(&PlainMailbox::new(config)).await;
     }
+    let (about, error) = match ImapMailbox::new(config.imap).log_in().await {
+        Ok(()) => {
+            println!("{}", json!({ "ok": true }));
+            return ExitCode::SUCCESS;
+        }
+        Err(Failure::SignInRefused) => (
+            "password",
+            "The server refused the address or the password. Many services want an app password here, not the password \
+             you sign in with.",
+        ),
+        Err(Failure::Unreachable) => {
+            ("server", "The server could not be reached. Check its name, or try again later.")
+        }
+        Err(_) => ("server", "The server answered, but not in a way the assistant can use to log in."),
+    };
+    println!("{}", json!({ "error": error, "about": about }));
+    ExitCode::FAILURE
 }
 
 async fn serve(gmail: &impl Mailbox) -> ExitCode {

@@ -1371,3 +1371,20 @@ async fn a_tool_only_a_button_sends_is_kept_from_the_model_for_every_mail_accoun
     }
     assert!(other.calls().is_empty());
 }
+
+#[tokio::test]
+async fn an_approved_call_of_a_connector_that_went_away_while_the_request_waited_is_not_sent_or_disclosed() {
+    let fakes = Fakes::new().with_gmail();
+    let gmail = fakes.gmail.clone();
+    let app = App::on(fakes, settings());
+    let id = app.open().await;
+    app.fakes.model.call("gmail_archive_message", r#"{"message_id":"m1"}"#);
+    app.send(Some(&id), "find my visa mail").await;
+
+    gmail.unwrap().switch_off();
+    app.answer_pending(ApprovalChoice::Once).await;
+
+    assert!(app.disclosures().await.is_empty());
+    let told = app.fakes.model.last_turn().exchanges.last().unwrap().result.clone();
+    assert_eq!(told, "That call is no longer on offer, so nothing was sent.");
+}

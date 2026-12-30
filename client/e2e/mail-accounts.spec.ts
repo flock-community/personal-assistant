@@ -65,3 +65,66 @@ for (const [screen, viewport] of Object.entries({ wide: { width: 1600, height: 1
     await expect(list).toContainText("Your appointment for a new passport");
   });
 }
+
+test("a mail account is added on the Features page, read after a restart and removed without one", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 1000 });
+  await page.addInitScript(() => localStorage.setItem("theme", "catppuccin-mocha"));
+  await page.goto("/#/features");
+  const features = page.getByRole("article", { name: "Features" });
+  await features.getByRole("tab", { name: /^Available/ }).click();
+  await features.getByRole("button", { name: "Set up Other mail accounts" }).click();
+  const detail = features.getByRole("region", { name: "Other mail accounts" });
+  const form = detail.getByRole("region", { name: "Add an account" });
+  const save = form.getByRole("button", { name: "Save", exact: true });
+
+  // A refusal is said at the entry it is about, and what was entered stays.
+  await form.getByLabel("Short name").fill("Work");
+  await form.getByLabel("Mail address").fill("me@work.example.org");
+  await form.getByLabel("IMAP server").fill("imap.work.example.org");
+  await form.getByLabel("Password").fill("wrong");
+  await expect(form.getByLabel("Password")).toHaveAttribute("type", "password");
+  await save.click();
+  await expect(form.getByLabel("Short name")).toHaveAccessibleDescription(/1 to 12 lowercase letters or digits/);
+  await expect(form.getByRole("alert")).toHaveCount(1);
+  await form.getByLabel("Short name").fill("work");
+  await save.click();
+  await expect(form.getByRole("alert")).toHaveText(/^The server refused the address or the password/);
+  await expect(form.getByLabel("Password")).toHaveAttribute("aria-invalid", "true");
+  await form.getByLabel("Password").fill("right");
+  await save.click();
+
+  const work = detail.getByRole("region", { name: "work" });
+  await expect(work).toContainText("me@work.example.org");
+  await expect(work).toContainText("Used from the next start of the backend.");
+  await expect(form.getByRole("status")).toHaveText("Saved.");
+  await expect(form.getByLabel("Password")).toHaveValue("");
+  await expect(detail.getByText("On at next start")).toBeVisible();
+  await expect(detail.getByText("Restart the backend to use work.")).toBeVisible();
+  await expect(features.getByRole("navigation", { name: "Installed Features" }).getByRole("switch", { name: "Other mail accounts" })).toBeChecked();
+  await page.screenshot({ path: info.outputPath("added.png"), fullPage: true });
+
+  await page.goto("/#/mail");
+  const mail = page.getByRole("region", { name: "Mail" });
+  const accounts = mail.getByRole("tablist", { name: "Mail accounts" });
+  await expect(mail.getByRole("list", { name: "Messages" })).toContainText("passport");
+  await expect(accounts).toHaveCount(0);
+
+  await page.request.post("/__dev/backend/mail-accounts", { data: "restart" });
+  await page.reload();
+  await accounts.getByRole("tab", { name: /^work/ }).click();
+  await mail.getByRole("list", { name: "Messages" }).getByRole("button", { name: /Planning for next week/ }).click();
+  await expect(mail.getByRole("article", { name: "Message" })).toContainText("before Friday?");
+
+  await page.goto("/#/features");
+  await features.getByRole("button", { name: /^Other mail accounts/ }).click();
+  await detail.getByRole("tab", { name: "Settings" }).click();
+  await work.getByRole("button", { name: "Remove work" }).click();
+  await page.getByRole("dialog", { name: "Remove work" }).getByRole("button", { name: "Remove work" }).click();
+  await expect(work).toHaveCount(0);
+  await expect(features.getByRole("navigation", { name: "Installed Features" }).getByText("Other mail accounts")).toHaveCount(0);
+
+  // The Mail tab chose this account: without a reload it shows Gmail again.
+  await page.goto("/#/mail");
+  await expect(mail.getByRole("list", { name: "Messages" })).toContainText("passport");
+  await expect(accounts).toHaveCount(0);
+});

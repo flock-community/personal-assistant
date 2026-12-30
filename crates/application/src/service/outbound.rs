@@ -346,6 +346,7 @@ impl OutboundPort {
         let target = self
             .offered
             .get(&call.name)
+            .filter(|t| t.connector.enabled())
             .filter(|t| t.connector.name() == pending.connector && t.tool.name == pending.tool);
         let choice = pending.choice.filter(|c| *c != ApprovalChoice::Deny);
         let refusal = if target.is_none() || choice.is_none() {

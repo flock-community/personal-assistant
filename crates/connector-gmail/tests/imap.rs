@@ -236,6 +236,51 @@ async fn login_only_tries_the_password_and_needs_all_mail() {
     assert_eq!(run(&["login"], &environment).await.1, r#"{"error":"Google refused the sign-in"}"#);
 }
 
+/// The backend shows the error next to the field `about` names. None of the texts says Google or repeats what was entered.
+#[tokio::test]
+async fn the_login_of_a_mail_account_says_which_entry_was_refused_and_why() {
+    let imap = FakeImap::start_plain().await;
+    let url = imap.url();
+    let login = async |host: &str, password: &str, url: &str| {
+        let environment = [
+            ("MAIL_ACCOUNT", "mail-work"),
+            ("MAIL_ADDRESS", ADDRESS),
+            ("MAIL_PASSWORD", password),
+            ("MAIL_IMAP_HOST", host),
+            ("MAIL_IMAP_URL", url),
+        ];
+        let (_, answer, stderr) = run(&["login"], &environment).await;
+        for said in [&answer, &stderr] {
+            assert!(
+                !said.contains(password) && !said.contains(ADDRESS) && !said.contains("Google"),
+                "{said}"
+            );
+        }
+        let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        (answer["about"].as_str().unwrap_or("ok").to_string(), answer["error"].as_str().map(str::to_string))
+    };
+    let host = "imap.example.org";
+
+    assert_eq!(login(host, APP_PASSWORD, &url).await, ("ok".into(), None));
+    assert_eq!(imap.state().commands, [r#"LIST "" "*""#], "a login reads no mail");
+    let (about, refused) = login(host, "a-wrong-password", &url).await;
+    assert_eq!(about, "password");
+    assert!(refused.unwrap().starts_with("The server refused the address or the password."));
+    let (about, unreachable) = login(host, APP_PASSWORD, "imap://127.0.0.1:1").await;
+    assert_eq!(about, "server");
+    assert!(unreachable.unwrap().starts_with("The server could not be reached."));
+    let logins = imap.state().logins;
+    for (host, why) in [
+        ("imap.gmail.com", "This is Gmail's server. Connect a Gmail account under the Feature Gmail."),
+        ("10.0.0.1", "Enter the name of the server, such as imap.example.org, without a port."),
+        ("mail", "Enter the name of the server, such as imap.example.org, without a port."),
+        ("imap.example.org:993", "Enter the name of the server, such as imap.example.org, without a port."),
+    ] {
+        assert_eq!(login(host, APP_PASSWORD, &url).await, ("server".into(), Some(why.into())), "{host}");
+    }
+    assert_eq!(imap.state().logins, logins, "a name that cannot be used is not asked");
+}
+
 #[tokio::test]
 async fn the_process_refuses_two_kinds_of_credentials_and_any_other_server_without_repeating_them() {
     let password = [("GMAIL_ADDRESS", ADDRESS), ("GMAIL_APP_PASSWORD", APP_PASSWORD)];

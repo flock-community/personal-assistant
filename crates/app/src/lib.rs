@@ -13,8 +13,8 @@ use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
 use pa_adapters::outbound::calendar::{self as ics, GuardedGet, IcsExtension};
 use pa_adapters::outbound::connector::{
-    ConnectorProcess, GmailConnector, GmailCredentials, GmailSignIn, ImapMailConnector, MAIL_ACCOUNTS,
-    WebSearchConnector, mail_accounts,
+    ConnectorProcess, GmailConnector, GmailCredentials, GmailSignIn, MAIL_ACCOUNTS, MailAccounts,
+    WebSearchConnector,
 };
 use pa_adapters::outbound::demo::{self, Demo};
 use pa_adapters::outbound::documents::DocumentText;
@@ -30,9 +30,9 @@ use pa_application::harness::Harness;
 use pa_application::port::inbound::HarnessSettings;
 use pa_application::port::inbound::{Consolidation, Mail, Notebook};
 use pa_application::port::outbound::{
-    BlockedCallLog, CalendarExtension, Connector, ConnectorSignIn, ExtensionStorage, ModelDownloads,
-    NoModelDownloads, NoSpeechServer, NoTranscriber, NotebookFolder, RegisteredCalendarExtension,
-    SpeechServer, SystemClock, Transcriber,
+    BlockedCallLog, CalendarExtension, Connector, ConnectorSignIn, ExtensionStorage, MailAccountSetup,
+    ModelDownloads, NoModelDownloads, NoSpeechServer, NoTranscriber, NotebookFolder,
+    RegisteredCalendarExtension, SpeechServer, SystemClock, Transcriber,
 };
 use pa_application::port::outbound::{ExtensionStore, HarnessStore};
 use pa_application::service::{CalendarSync, HarnessStart, Ports, Services, StoredCalendars};
@@ -138,10 +138,13 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     }
     let program = config.connectors.gmail.program();
     let program = program.canonicalize().unwrap_or(program).to_string_lossy().to_string();
-    if !config.demo.enabled {
+    let mail_accounts = (!config.demo.enabled).then(|| {
         let storage = ExtensionStorage::new(Arc::new(store.clone()), MAIL_ACCOUNTS);
-        connectors.extend(stored_mail_accounts(&storage, &program, environment));
-    }
+        let test_server = environment.var("MAIL_IMAP_URL");
+        let store = Arc::new(store.clone());
+        Arc::new(MailAccounts::start(program.clone(), test_server, storage, store.clone(), store))
+    });
+    connectors.extend(mail_accounts.iter().flat_map(|accounts| accounts.connectors()));
     let gmail_sign_in = (!config.demo.enabled).then(|| {
         Arc::new(GmailSignIn::new(
             program,
@@ -219,36 +222,14 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     let services = Arc::new(Services::with_harness(ports, start, Arc::new(EstimatedTokenCounter))?);
     services.harness.on_thinking_changed(Arc::new(move |on| model.set_thinking(on)));
     let trusted = TrustedOrigins::new(&config.server.trusted_origins)?;
-    let features = Arc::new(features::registry(config, &services, gmail_sign_in));
+    let mail_accounts = mail_accounts.map(|accounts| accounts as Arc<dyn MailAccountSetup>);
+    let features = Arc::new(features::registry(config, &services, gmail_sign_in, mail_accounts));
     let addresses = Arc::new(calendars::IcsAddresses::new(ics_storage, calendar_sync.clone()));
     let builder = trusted
         .guard(Router::builder())
         .with(Inbound::over(&services, streams).with_features(features).with_calendar_addresses(addresses));
     let router = pa_web::pages(http::routes(builder)).build();
     Ok(App { router, services, calendar_sync })
-}
-
-/// The mail accounts the user added, each with a process of its own. One that cannot be used is left out, so it does not
-/// stop the start.
-fn stored_mail_accounts(
-    storage: &ExtensionStorage,
-    program: &str,
-    environment: &dyn Environment,
-) -> Vec<Arc<dyn Connector>> {
-    let stored = mail_accounts(storage).unwrap_or_else(|e| {
-        tracing::warn!(error = %e, "the backend starts without the mail accounts");
-        Vec::new()
-    });
-    let mut accounts: Vec<Arc<dyn Connector>> = Vec::new();
-    for entry in stored {
-        match ImapMailConnector::new(program.to_string(), entry, environment.var("MAIL_IMAP_URL")) {
-            Some(account) if accounts.iter().all(|other| other.name() != account.name()) => {
-                accounts.push(Arc::new(account));
-            }
-            _ => tracing::warn!("a stored mail account has no usable name of its own and is left out"),
-        }
-    }
-    accounts
 }
 
 /// Where the backend looks for `whisper-server`, the programs of its install (ADR 0068) and `curl` (ADR 0092): its `PATH`, then the

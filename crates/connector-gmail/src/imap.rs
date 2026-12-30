@@ -98,6 +98,11 @@ impl ImapMailbox {
         self.with_session(async |session| session.folder(Place::AllMail).map(drop)).await
     }
 
+    /// Whether the server of a mail account takes the address and the password. It reads no mail.
+    pub async fn log_in(&self) -> Result<(), Failure> {
+        self.with_session(async |_| Ok(())).await
+    }
+
     /// A session that failed is dropped: what the server still had to say would be read as the next answer.
     pub(crate) async fn with_session<T>(
         &self,

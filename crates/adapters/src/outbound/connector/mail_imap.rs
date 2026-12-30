@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use pa_application::feature::{Outcome, Refusal};
 use pa_application::port::outbound::{
     Connector, ConnectorError, ExtensionStorage, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSED, StoreError,
 };
@@ -9,9 +10,11 @@ use pa_domain::connector::{ConnectorTool, ToolKind};
 use pa_domain::mail::is_mail_account;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tokio::sync::watch;
 
 use super::ConnectorProcess;
 use super::gmail::{LOOKUP, tool};
+use super::gmail_sign_in::login_answer;
 
 /// Whose storage holds the mail accounts that are not Gmail.
 pub const MAIL_ACCOUNTS: &str = "mail-accounts";
@@ -49,28 +52,75 @@ pub struct ImapMailConnector {
     name: String,
     address: String,
     process: ConnectorProcess,
+    /// While it is off the account is on offer nowhere and its process does not run.
+    on: watch::Sender<bool>,
+}
+
+/// What the program gets: this account, and nothing of Gmail or of another account.
+fn environment(entry: &MailAccountEntry, test_server: Option<&str>) -> HashMap<String, String> {
+    let name = connector_name(&entry.name);
+    let variables = [
+        ("PATH", "/usr/bin:/bin"),
+        ("MAIL_ACCOUNT", &name),
+        ("MAIL_ADDRESS", &entry.address),
+        ("MAIL_IMAP_HOST", &entry.server),
+        ("MAIL_PASSWORD", &entry.password),
+    ];
+    let test_server = test_server.map(|url| ("MAIL_IMAP_URL", url));
+    variables
+        .into_iter()
+        .chain(test_server)
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+/// The Connector of the account the user gave this name.
+pub(super) fn connector_name(account: &str) -> String {
+    format!("mail-{account}")
+}
+
+/// Has the program log in once at the server of the account. The refusal is one of the program's fixed texts.
+pub(super) async fn try_login(program: &str, entry: &MailAccountEntry, test_server: Option<&str>) -> Outcome {
+    let answer = login_answer(program, &environment(entry, test_server)).await;
+    if answer["ok"] == true {
+        return Ok(());
+    }
+    let key = if answer["about"] == "password" { "password" } else { "server" };
+    let reason = answer["error"].as_str().unwrap_or("The login could not be tried. Try again.");
+    Err(Refusal::Invalid { key: key.into(), reason: reason.into() })
 }
 
 impl ImapMailConnector {
     /// None for an entry whose name is not one of a mail account. `test_server` is a fake server on this machine, in
     /// the place of the server of the entry.
-    pub fn new(program: String, entry: MailAccountEntry, test_server: Option<String>) -> Option<Self> {
-        let name = format!("mail-{}", entry.name);
+    pub fn new(program: String, entry: MailAccountEntry, test_server: Option<&str>) -> Option<Self> {
+        let name = connector_name(&entry.name);
         if !is_mail_account(&name) {
             return None;
         }
-        let variables = [
-            ("PATH", "/usr/bin:/bin".to_string()),
-            ("MAIL_ACCOUNT", name.clone()),
-            ("MAIL_ADDRESS", entry.address.clone()),
-            ("MAIL_IMAP_HOST", entry.server),
-            ("MAIL_PASSWORD", entry.password),
-        ];
-        let test_server = test_server.map(|url| ("MAIL_IMAP_URL", url));
-        let environment: HashMap<String, String> =
-            variables.into_iter().chain(test_server).map(|(name, value)| (name.to_string(), value)).collect();
+        let environment = environment(&entry, test_server);
         let process = ConnectorProcess::new(vec![program], environment, Duration::from_secs(30));
-        Some(Self { name, address: entry.address, process })
+        Some(Self { name, address: entry.address, process, on: watch::Sender::new(true) })
+    }
+
+    /// Off ends the call under way, and no call starts the process until it is on again.
+    pub(super) fn turn(&self, on: bool) {
+        self.on.send_replace(on);
+    }
+
+    /// Stops the process of an account that is off.
+    pub(super) async fn stop(&self) {
+        self.process.stop().await;
+    }
+
+    #[cfg(test)]
+    pub(super) async fn runs(&self) -> bool {
+        self.process.runs().await
+    }
+
+    /// Forgets the password, for an account that was removed.
+    pub(super) fn forget(&self) {
+        self.process.use_environment(HashMap::new());
     }
 }
 
@@ -82,6 +132,10 @@ impl Connector for ImapMailConnector {
 
     fn address(&self) -> Option<&str> {
         Some(&self.address)
+    }
+
+    fn enabled(&self) -> bool {
+        *self.on.borrow()
     }
 
     fn tools(&self) -> Vec<ConnectorTool> {
@@ -114,7 +168,14 @@ impl Connector for ImapMailConnector {
             .ok()
             .filter(Value::is_object)
             .ok_or_else(|| ConnectorError("The arguments are not a JSON object".into()))?;
-        let result = self.process.call_tool(tool, arguments).await?;
+        let mut on = self.on.subscribe();
+        let result = tokio::select! {
+            biased;
+            () = async { on.wait_for(|on| !on).await.map(drop).unwrap_or_default() } => {
+                return Err(ConnectorError("The mail account is off".into()));
+            }
+            result = self.process.call_tool(tool, arguments) => result?,
+        };
         tracing::debug!(connector = self.name, tool, ok = !result.is_error, "connector call");
         if !result.is_error {
             return Ok(result.text);

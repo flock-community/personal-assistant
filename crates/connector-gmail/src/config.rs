@@ -20,6 +20,9 @@ pub const REQUIRED_FOR_IMAP: [&str; 2] = ["GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"]
 pub const REQUIRED_FOR_MAIL_ACCOUNT: [&str; 4] =
     ["MAIL_ACCOUNT", "MAIL_ADDRESS", "MAIL_PASSWORD", "MAIL_IMAP_HOST"];
 
+/// Starts the refusal of a server name.
+pub const SERVER_REFUSED: &str = "MAIL_IMAP_HOST: ";
+
 /// The name the backend knows the account by. It starts every id the Connector gives.
 static ACCOUNT_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^mail-[a-z0-9]{1,12}$").expect("a valid pattern"));
@@ -65,7 +68,7 @@ pub struct MailAccountConfig {
 }
 
 impl MailAccountConfig {
-    /// Fails, naming the variable and never repeating its value.
+    /// Fails, naming the variable and never repeating its value. What follows [`SERVER_REFUSED`] is for the user.
     pub fn from_env(env: &HashMap<String, String>) -> Result<Self, String> {
         let value = |name: &str| env.get(name).cloned().unwrap_or_default();
         let account = value("MAIL_ACCOUNT");
@@ -75,7 +78,8 @@ impl MailAccountConfig {
         Ok(Self {
             account,
             imap: ImapConfig {
-                host: server_name(value("MAIL_IMAP_HOST").trim())?,
+                host: server_name(value("MAIL_IMAP_HOST").trim())
+                    .map_err(|why| format!("{SERVER_REFUSED}{why}"))?,
                 address: value("MAIL_ADDRESS").trim().into(),
                 password: value("MAIL_PASSWORD"),
                 loopback_port: loopback_port(env, "MAIL_IMAP_URL")?,
@@ -85,13 +89,13 @@ impl MailAccountConfig {
 }
 
 /// A DNS name with a dot. Gmail is refused: its mail has labels and no archive folder, which this way does not know.
-fn server_name(host: &str) -> Result<String, String> {
+fn server_name(host: &str) -> Result<String, &'static str> {
     let name = match Host::parse(host) {
         Ok(Host::Domain(name)) if name.contains('.') && !name.ends_with('.') => name,
-        _ => return Err("MAIL_IMAP_HOST must be the name of a server, such as imap.example.org".into()),
+        _ => return Err("Enter the name of the server, such as imap.example.org, without a port."),
     };
     if name == IMAP_HOST || name.ends_with(".googlemail.com") {
-        return Err("MAIL_IMAP_HOST is Gmail's server; connect Gmail on its own page".into());
+        return Err("This is Gmail's server. Connect a Gmail account under the Feature Gmail.");
     }
     Ok(name)
 }

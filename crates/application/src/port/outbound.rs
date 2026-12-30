@@ -34,7 +34,7 @@ use pa_domain::tasks::{
 };
 use pa_domain::vault::{ConflictedNote, Vault, VaultChoice, VaultNote};
 
-use crate::feature::SecretSource;
+use crate::feature::{Outcome, SecretSource};
 use crate::transcription::SpeechModel;
 
 /// A store failed. The text names the operation and the cause, never stored Personal Data.
@@ -1035,6 +1035,51 @@ pub trait Connector: Send + Sync {
     async fn act(&self, _tool: &str, _arguments: &str) -> Option<Result<Acted, ConnectorError>> {
         None
     }
+}
+
+/// What a mail account the user added does now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MailAccountUse {
+    InUse,
+    /// Added while the backend ran: it is used from the next start.
+    AtNextStart,
+    /// Its removal failed halfway: it does nothing, and it is still stored.
+    HalfRemoved,
+}
+
+/// A mail account the user added. It holds no password.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddedMailAccount {
+    pub name: String,
+    pub address: String,
+    pub server: String,
+    pub now: MailAccountUse,
+}
+
+/// The mail accounts at other servers than Gmail's, which the user adds and removes on the Features page.
+#[async_trait]
+pub trait MailAccountSetup: Send + Sync {
+    /// The user's switch over all of them.
+    fn on(&self) -> Result<bool, StoreError>;
+
+    /// In the order they were added.
+    fn accounts(&self) -> Result<Vec<AddedMailAccount>, StoreError>;
+
+    /// Applies at once to the accounts in use.
+    async fn switch(&self, on: bool) -> Result<(), StoreError>;
+
+    /// Tries the login at the server, and keeps the account only when the server took it. A refusal names "name",
+    /// "address", "server" or "password", and never what was entered.
+    async fn add(
+        &self,
+        name: &str,
+        address: &str,
+        server: &str,
+        password: &str,
+    ) -> Result<Outcome, StoreError>;
+
+    /// Stops the account at once, before anything of it is deleted. A name that is not there changes nothing.
+    async fn remove(&self, name: &str) -> Result<(), StoreError>;
 }
 
 /// How far the user's sign-in to a Connector is (ADR 0088, ADR 0089). It holds no credential. There are two ways in: an

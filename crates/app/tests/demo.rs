@@ -201,4 +201,6 @@ async fn the_demo_starts_no_other_mail_account() {
     let accounts = call(&app.router, "GET", "/mail/accounts", None).await;
     let ids: Vec<&str> = accounts.as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["gmail"]);
+    let page = call(&app.router, "GET", "/features/mail-accounts", None).await;
+    assert_eq!(page["code"], "feature-not-found", "the demo adds no account");
 }

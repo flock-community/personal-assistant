@@ -30,7 +30,7 @@ export interface MailViewProps {
   openQuery?: string;
   /** The Notebook pages of the open mail (ADR 0072). */
   related?: RelatedPagesActions;
-  /** Opens the Features page on one Feature: Gmail, while Mail is off. */
+  /** Opens the Features page on one Feature: Gmail or the other mail accounts, while Mail is off. */
   onOpenFeature?: (id: string) => void;
 }
 
@@ -553,11 +553,16 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
             Mail
           </h2>
         </div>
-        <p className="m-0 mb-4">Mail is off. Turn on the Gmail Connector in Features.</p>
+        <p className="m-0 mb-4">Mail is off. Connect Gmail, or add a mail account at another service, in Features.</p>
         {onOpenFeature && (
-          <button type="button" onClick={() => onOpenFeature("gmail")} className="hud-button hud-button-primary">
-            Open Gmail in Features
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => onOpenFeature("gmail")} className="hud-button hud-button-primary">
+              Open Gmail in Features
+            </button>
+            <button type="button" onClick={() => onOpenFeature("mail-accounts")} className="hud-button hud-button-primary">
+              Open other mail accounts in Features
+            </button>
+          </div>
         )}
       </article>
     );
