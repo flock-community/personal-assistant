@@ -102,9 +102,9 @@ impl Connector for ImapMailConnector {
             tool(
                 "search_messages",
                 &format!(
-                    "List the inbox of the user's mail account {address}, newest first. Returns id, thread_id, from, subject, date and snippet per mail."
+                    "Search the user's mail account {address}, newest first. Returns id, thread_id, from, subject, date and snippet per mail."
                 ),
-                r#"{"type":"object","properties":{"query":{"type":"string","enum":["in:inbox"],"description":"Always in:inbox. This account takes no other search."},"max_results":{"type":"integer","description":"Number of mails, 1 to 25. Default 10."}},"required":["query"]}"#,
+                r#"{"type":"object","properties":{"query":{"type":"string","description":"One or more of: words, \"a phrase\", from:, to:, subject:, is:unread, is:read, newer_than:7d, older_than:7d, OR between two terms, and in: with inbox, sent, archive, spam or trash. No other term works. Without in:, it looks in the inbox, the archive and the sent mail. Example: from:anna newer_than:7d"},"max_results":{"type":"integer","description":"Number of mails, 1 to 25. Default 10."}},"required":["query"]}"#,
                 ToolKind::Lookup,
                 &LOOKUP,
             ),

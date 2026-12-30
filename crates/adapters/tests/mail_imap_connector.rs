@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use pa_adapters::outbound::connector::{ImapMailConnector, MailAccountEntry};
-use pa_application::port::outbound::{CONNECTOR_REFUSED, Connector, MAIL_NOT_FOUND};
+use pa_application::port::outbound::{CONNECTOR_REFUSED, Connector, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSED};
 use pa_domain::connector::{ApprovalChoice, ToolKind};
 use serde_json::{Value, json};
 
@@ -45,6 +45,32 @@ async fn the_account_offers_two_lookups_and_the_four_acts_and_never_always_to_th
     assert_eq!(of(ToolKind::OutwardAct), ACTS);
     let mut acts = tools.iter().filter(|tool| tool.kind == ToolKind::OutwardAct);
     assert!(acts.all(|tool| !tool.offered().contains(&ApprovalChoice::Always)));
+}
+
+/// The model reads the terms that work in the tool, and the same ones when it writes another.
+#[tokio::test]
+async fn the_search_tool_names_every_term_and_a_refused_search_does_too() {
+    let account = account(&FakeImap::start_plain().await, fake_imap::APP_PASSWORD);
+    let tools = account.tools();
+    let refused = account.call("search_messages", r#"{"query":"has:attachment"}"#).await.unwrap_err().0;
+    assert_eq!(refused, MAIL_SEARCH_REFUSED);
+    let terms = [
+        "from:",
+        "to:",
+        "subject:",
+        "is:unread",
+        "is:read",
+        "newer_than:7d",
+        "older_than:7d",
+        "OR",
+        "\"a phrase\"",
+    ];
+    for term in terms.into_iter().chain(["inbox", "sent", "archive", "spam", "trash", "Without in:"]) {
+        let schema: Value = serde_json::from_str(&tools[0].parameters_schema).unwrap();
+        assert!(schema["properties"]["query"]["description"].as_str().unwrap().contains(term), "{term}");
+        assert!(refused.contains(term), "{term}");
+    }
+    assert!(account.call("search_messages", r#"{"query":"from:fake.sender is:unread"}"#).await.is_ok());
 }
 
 #[tokio::test]

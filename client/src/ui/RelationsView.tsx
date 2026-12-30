@@ -283,7 +283,7 @@ export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRen
   );
 }
 
-/** A person's mail in the Mail tab: Gmail's search by their addresses, with an (i) on what it lists (ADR 0072). */
+/** A person's mail in the Mail tab: the search by their addresses, with an (i) on what it lists (ADR 0072). */
 export function MailSearchLink({ name, query }: { name: string; query: string }) {
   return (
     <span className="flex flex-wrap items-center gap-1">
@@ -292,7 +292,7 @@ export function MailSearchLink({ name, query }: { name: string; query: string })
       </a>
       <InfoNote
         label={`About the mail with ${name}`}
-        text="The search finds every mail from or to this address in Gmail, also mails whose sender Gmail did not confirm. Opening a mail shows whether its sender was confirmed."
+        text="The search finds mail from or to this address in the mail account the Mail tab shows, also mail whose sender was not confirmed. Opening a mail shows whether its sender was confirmed."
       />
     </span>
   );

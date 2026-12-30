@@ -102,7 +102,7 @@ test("People gives a person a mail address and opens their mail; without an addr
   await expect(about).toHaveAttribute("aria-expanded", "true");
   const note = page.locator(`[id="${await about.getAttribute("aria-controls")}"]`);
   await expect(note).toBeVisible();
-  await expect(note).toContainText("also mails whose sender Gmail did not confirm");
+  await expect(note).toContainText("also mail whose sender was not confirmed");
 
   await people.getByRole("link", { name: "Mail with Alice" }).click();
 

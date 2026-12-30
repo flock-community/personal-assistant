@@ -1183,15 +1183,22 @@ const WORK_MAILBOX: MailMessage[] = Array.from({ length: 30 }, (_, i) => ({
   inSpam: false,
 }));
 
-/** What GET /mail answers for the account "work": it lists its inbox and refuses a search. */
+/** What GET /mail answers for the account "work": a folder, or a plain-word search, and it refuses a term it does not take. */
 export function workMailList(query: string, after?: string, store?: Store): { status: 200; body: MailList } | { status: 400; body: Problem } {
-  if (query !== "in:inbox")
+  if (/(^|\s)(has|label|category):/.test(query))
     return {
       status: 400,
-      body: { code: "mail-search-refused", description: "This mail account can only show its inbox. Searching it is not possible yet." },
+      body: { code: "mail-search-refused", description: 'This mail account can be searched with words, "a phrase", from:, to:, subject:, is:unread, is:read, newer_than:7d, older_than:7d, OR, and in: with inbox, sent, archive, spam or trash. Without in:, it looks in the inbox, the archive and the sent mail.' },
     };
+  const place = /(^|\s)in:(\w+)/.exec(query)?.[2];
+  const words = query.replace(/(^|\s)(in|is):\w+/g, "").trim();
+  const terms = words.split(" OR ").map((term) => term.replace(/^(from|to):/, "").replaceAll('"', "").toLowerCase());
   const start = Number(after ?? 0) || 0;
-  const found = WORK_MAILBOX.filter((mail) => workMail(mail, store).inInbox);
+  const found = WORK_MAILBOX.map((mail) => workMail(mail, store)).filter(
+    ({ inInbox, archived, inSpam, subject, from, body }) =>
+      (place === undefined ? !inSpam : { inbox: inInbox, archive: archived, spam: inSpam }[place]) &&
+      terms.some((term) => `${subject} ${from} ${body}`.toLowerCase().includes(term)),
+  );
   const messages = found.slice(start, start + 25).map(({ id, from, subject, date, body }) => ({
     id,
     from,

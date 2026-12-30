@@ -56,8 +56,8 @@ pub enum Command<'a> {
     Find(u64),
     Summaries(&'a [u32]),
     Message(u32),
-    /// Every UID in the open folder.
-    All,
+    /// The UIDs in the open folder of the mails that match one key of each group; every UID without a group.
+    PlainSearch(&'a [Vec<Key>]),
     /// The UIDs the server received on the days from one time to before another, in seconds since 1970. The server
     /// takes a day in a time zone of its own.
     ReceivedOn {
@@ -90,10 +90,72 @@ pub enum Command<'a> {
     CreateLabel(&'a str),
 }
 
+/// What a search asks of a mail. A time is in seconds since 1970 and counts as its day.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Key {
+    From(String),
+    To(String),
+    Subject(String),
+    /// Anywhere in the mail, its headers included.
+    Text(String),
+    Unread,
+    Read,
+    Since(i64),
+    Before(i64),
+}
+
+impl Key {
+    fn text(&self) -> Option<(&str, &str)> {
+        Some(match self {
+            Self::From(text) => ("FROM", text),
+            Self::To(text) => ("TO", text),
+            Self::Subject(text) => ("SUBJECT", text),
+            Self::Text(text) => ("TEXT", text),
+            Self::Unread | Self::Read | Self::Since(_) | Self::Before(_) => return None,
+        })
+    }
+}
+
+/// A command line without its tag, and the literals in it, each with the text that follows it.
+type Written = (String, Vec<(Vec<u8>, String)>);
+
+/// The texts go in quotes, and one that is not ASCII as a literal, whose length is announced.
+fn plain_search(groups: &[Vec<Key>]) -> Result<Written, Failure> {
+    let mut texts = groups.iter().flatten().filter_map(Key::text);
+    let charset = if texts.all(|(_, text)| text.is_ascii()) { "" } else { " CHARSET UTF-8" };
+    let mut line = format!("UID SEARCH{charset}");
+    let mut literals: Vec<(Vec<u8>, String)> = Vec::new();
+    if groups.is_empty() {
+        line.push_str(" ALL");
+    }
+    for group in groups {
+        for (at, key) in group.iter().enumerate() {
+            let end = literals.last_mut().map_or(&mut line, |(_, after)| after);
+            if at + 1 < group.len() {
+                end.push_str(" OR");
+            }
+            match (key.text(), key) {
+                (Some((name, text)), _) if text.is_ascii() => {
+                    end.push_str(&format!(" {name} {}", quoted(text)?));
+                }
+                (Some((name, text)), _) => {
+                    end.push_str(&format!(" {name}"));
+                    literals.push((text.as_bytes().to_vec(), String::new()));
+                }
+                (None, Key::Since(at)) => end.push_str(&format!(" SINCE {}", day(*at))),
+                (None, Key::Before(at)) => end.push_str(&format!(" BEFORE {}", day(*at))),
+                (None, Key::Read) => end.push_str(" SEEN"),
+                (None, _) => end.push_str(" UNSEEN"),
+            }
+        }
+    }
+    Ok((line, literals))
+}
+
 impl Command<'_> {
-    /// The command line without its tag, and the literal that ends it. The search is the one free text: it goes as a
-    /// literal, whose length is announced, so nothing in it is read as a command.
-    fn line(&self) -> Result<(String, Option<&[u8]>), Failure> {
+    /// The command line without its tag. The free text of a search goes as a string or as a literal, whose length is
+    /// announced, so nothing in it is read as a command.
+    fn line(&self) -> Result<Written, Failure> {
         let sign = |add: &bool| if *add { '+' } else { '-' };
         Ok((
             match self {
@@ -103,7 +165,8 @@ impl Command<'_> {
                 Self::Open { folder, write: true } => format!("SELECT {}", quoted(folder)?),
                 Self::Open { folder, write: false } => format!("EXAMINE {}", quoted(folder)?),
                 Self::Search(query) => {
-                    return Ok(("UID SEARCH CHARSET UTF-8 X-GM-RAW".into(), Some(query.as_bytes())));
+                    let literal = (query.as_bytes().to_vec(), String::new());
+                    return Ok(("UID SEARCH CHARSET UTF-8 X-GM-RAW".into(), vec![literal]));
                 }
                 Self::Find(id) => format!("UID SEARCH X-GM-MSGID {id}"),
                 Self::Summaries(uids) => {
@@ -115,7 +178,7 @@ impl Command<'_> {
                 Self::Message(uid) => {
                     format!("UID FETCH {uid} (UID X-GM-THRID X-GM-LABELS BODY.PEEK[]<0.{MESSAGE_BYTES}>)")
                 }
-                Self::All => "UID SEARCH ALL".into(),
+                Self::PlainSearch(groups) => return plain_search(groups),
                 Self::ReceivedOn { from, before } => {
                     format!("UID SEARCH SINCE {} BEFORE {}", day(*from), day(*before))
                 }
@@ -140,7 +203,7 @@ impl Command<'_> {
                 Self::MoveTo { uid, folder } => format!("UID MOVE {uid} {}", quoted(folder)?),
                 Self::CreateLabel(name) => format!("CREATE {}", quoted(name)?),
             },
-            None,
+            Vec::new(),
         ))
     }
 }
@@ -273,7 +336,7 @@ impl Connection {
     /// The address and the password go base64 encoded, so nothing in them is read as a command.
     async fn login(&mut self, address: &str, password: &str) -> Result<(), Failure> {
         let identity = STANDARD.encode(format!("\0{address}\0{password}"));
-        let answer = self.exchange(&format!("AUTHENTICATE PLAIN {identity}"), None).await?;
+        let answer = self.exchange(&format!("AUTHENTICATE PLAIN {identity}"), Vec::new()).await?;
         match answer.refused {
             None => Ok(()),
             // Servers have no fixed list. These say "later"; every other refusal is about the account or the password.
@@ -287,27 +350,29 @@ impl Connection {
     }
 
     pub async fn send(&mut self, command: &Command<'_>) -> Result<Answer, Failure> {
-        let (line, literal) = command.line()?;
-        self.exchange(&line, literal).await
+        let (line, literals) = command.line()?;
+        self.exchange(&line, literals).await
     }
 
-    async fn exchange(&mut self, line: &str, literal: Option<&[u8]>) -> Result<Answer, Failure> {
+    async fn exchange(&mut self, line: &str, literals: Vec<(Vec<u8>, String)>) -> Result<Answer, Failure> {
         self.commands += 1;
         let tag = format!("a{}", self.commands);
-        let first = match literal {
-            Some(literal) => format!("{tag} {line} {{{}}}\r\n", literal.len()),
-            None => format!("{tag} {line}\r\n"),
+        let mut literals = literals.into_iter().peekable();
+        // The server asks for a literal once it read the line up to its length.
+        let ending = |next: Option<&(Vec<u8>, String)>| match next {
+            Some((literal, _)) => format!(" {{{}}}\r\n", literal.len()),
+            None => "\r\n".to_string(),
         };
-        self.write(first.as_bytes()).await?;
-        let mut literal = literal;
+        self.write(format!("{tag} {line}{}", ending(literals.peek())).as_bytes()).await?;
         let mut size = 0;
         let mut lines = Vec::new();
         loop {
             let line = self.line(&mut size).await?;
             if starts_with(&line, b"+") {
                 // The server waits for the literal, or, after a refused login, for an empty line.
-                self.write(literal.take().unwrap_or_default()).await?;
-                self.write(b"\r\n").await?;
+                let (mut next, after) = literals.next().unwrap_or_default();
+                next.extend(format!("{after}{}", ending(literals.peek())).bytes());
+                self.write(&next).await?;
             } else if starts_with(&line, b"* BYE") {
                 return Err(Failure::Unreachable);
             } else if starts_with(&line, b"*") {
@@ -470,8 +535,9 @@ mod tests {
             assert!(Command::StoreLabels { uid: 1, add: true, labels: &labels }.line().is_err());
         }
         let search = Command::Search("x\r\na2 LOGOUT");
-        assert_eq!(search.line().unwrap().1, Some(&b"x\r\na2 LOGOUT"[..]));
+        assert_eq!(search.line().unwrap().1, [(b"x\r\na2 LOGOUT".to_vec(), String::new())]);
         assert!(!line(&search).contains("LOGOUT"));
+        assert!(Command::PlainSearch(&[vec![Key::Text("x\r\na2 LOGOUT".into())]]).line().is_err());
     }
 
     #[test]

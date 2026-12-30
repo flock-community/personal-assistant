@@ -56,9 +56,18 @@ for (const [screen, viewport] of Object.entries({ wide: { width: 1600, height: 1
     await expect(work).toHaveAttribute("aria-selected", "true");
     await expect(list).toContainText("Planning for next week");
 
-    await mail.getByRole("searchbox").fill("planning");
+    await mail.getByRole("searchbox").fill("from:noor");
     await mail.getByRole("searchbox").press("Enter");
-    await expect(mail.getByRole("alert")).toHaveText("This mail account can only show its inbox. Searching it is not possible yet.");
+    await expect(list.getByRole("button")).toHaveCount(1);
+    await expect(list).toContainText("Planning for next week");
+    await mail.getByRole("searchbox").fill("nothing-like-this");
+    await mail.getByRole("searchbox").press("Enter");
+    await expect(mail.getByText("No mail matches this search. It looked in the inbox, the archive and the sent mail.")).toBeVisible();
+    await mail.getByRole("searchbox").fill("has:attachment");
+    await mail.getByRole("searchbox").press("Enter");
+    await expect(mail.getByRole("alert")).toContainText("Without in:, it looks in the inbox, the archive and the sent mail.");
+    await expect(mail.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("refused.png") });
 
     await accounts.getByRole("tab", { name: "Gmail" }).click();
     await expect(list).toContainText("Your appointment for a new passport");
@@ -106,3 +115,42 @@ for (const [screen, viewport] of Object.entries({ wide: { width: 1600, height: 1
     await inInbox(1);
   });
 }
+
+test("a mail that was archived is in the Archive folder, where Move to inbox puts it back", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.request.post("/__dev/backend/mail-accounts", { data: "two" });
+  await page.request.post("/mail/mail-work_1-fake/archive", { data: { choice: "ONCE" } });
+  const mail = await openMailTab(page);
+  const list = mail.getByRole("list", { name: "Messages" });
+  await mail.getByRole("tab", { name: /^work/ }).click();
+  await mail.getByRole("tab", { name: "Archive" }).click();
+  await list.getByRole("button", { name: /Planning for next week/ }).click();
+  const message = mail.getByRole("article", { name: "Message" });
+  await message.getByRole("button", { name: "Move to inbox" }).click();
+  await message.getByRole("button", { name: "Allow once" }).click();
+  await expect(message.getByRole("status").filter({ hasText: "Back in the inbox." })).toBeVisible();
+  await mail.getByRole("tab", { name: "Inbox" }).click();
+  await expect(list).toContainText("Planning for next week");
+});
+
+test("a search from a Notebook page runs in the account on screen, and again in the account the user switches to", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.request.post("/__dev/backend/mail-accounts", { data: "two" });
+  const mail = await openMailTab(page);
+  const accounts = mail.getByRole("tablist", { name: "Mail accounts" });
+  await accounts.getByRole("tab", { name: /^work/ }).click();
+  await expect(mail.getByRole("list", { name: "Messages" })).toContainText("Planning for next week");
+
+  await page.goto("/#/notebook/House%20hunting");
+  await page.getByRole("article", { name: "Notebook" }).getByRole("link", { name: "Search mail for House hunting" }).click();
+  const search = mail.getByRole("searchbox", { name: "Search mail" });
+  await expect(search).toHaveValue('"House hunting"');
+  await expect(accounts.getByRole("tab", { name: /^work/ })).toHaveAttribute("aria-selected", "true");
+  await expect(mail.getByText("No mail matches this search.")).toBeVisible();
+
+  const asked = page.waitForRequest((request) => /\/mail\?.*House/.test(request.url()) && request.url().includes("gmail"));
+  await accounts.getByRole("tab", { name: "Gmail" }).click();
+  await asked;
+  await expect(search).toHaveValue('"House hunting"');
+  await expect(page).toHaveURL(/#\/mail\?q=%22House%20hunting%22$/);
+});

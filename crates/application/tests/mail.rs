@@ -150,7 +150,7 @@ async fn the_reads_write_no_approval_and_no_disclosure() {
     assert!(store.all().unwrap().is_empty());
 }
 
-/// Gmail next to the mail account `mail-work`, which only searches and reads.
+/// Gmail next to the mail account `mail-work`, here with the two Lookups only.
 fn two_accounts() -> (Fakes, Arc<StubConnector>) {
     let tool = |name: &str| ConnectorTool {
         name: name.into(),

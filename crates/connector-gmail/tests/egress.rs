@@ -179,11 +179,14 @@ fn the_imap_commands_cannot_delete_purge_store_or_send_a_mail() {
         "UID MOVE",
         "UID SEARCH",
         "UID STORE",
-        // Not commands: the words of a line and of a refused login.
+        // Not commands: the words of a search, of a line and of a refused login.
         "FETCH",
+        "FROM",
         "INUSE",
         "LIMIT",
         "SEARCH",
+        "SUBJECT",
+        "TEXT",
         "UNAVAILABLE",
     ];
     assert_eq!(verbs, expected.into_iter().map(str::to_string).collect());
@@ -226,11 +229,11 @@ fn a_mail_account_at_another_server_is_read_and_a_mail_is_moved_to_three_folders
     assert_eq!(
         commands,
         [
-            "All",
             "Capability",
             "Identities",
             "MoveTo",
             "PlainMessage",
+            "PlainSearch",
             "PlainSummaries",
             "Received",
             "ReceivedOn"

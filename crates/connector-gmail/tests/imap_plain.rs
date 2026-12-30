@@ -138,19 +138,19 @@ async fn an_empty_inbox_is_an_empty_list_and_a_mail_that_is_gone_is_told_apart_f
     connector.close().await;
 }
 
+const SEARCH_REFUSED: &str = "This mail account can be searched with words, \"a phrase\", from:, to:, subject:, \
+is:unread, is:read, newer_than:7d, older_than:7d, OR, and in: with inbox, sent, archive, spam or trash. Without in:, it \
+looks in the inbox, the archive and the sent mail.";
+
 #[tokio::test]
-async fn any_other_search_and_every_change_of_labels_is_refused_and_sends_nothing() {
+async fn a_search_the_account_does_not_take_and_every_change_of_labels_is_refused_and_sends_nothing() {
     let (imap, mut connector) = started().await;
     let id = inbox(&mut connector).await[0]["id"].clone();
     let before = imap.state().commands.len();
 
-    for query in ["from:anna", "in:sent", "in:inbox from:anna", "x\r\na9 LOGOUT"] {
+    for query in ["has:attachment", "in:inbox label:x", "from:anna OR", "newer_than:2m", "\"open", "-anna"] {
         let refused = connector.call("search_messages", json!({ "query": query })).await;
-        assert!(refused.is_error);
-        assert_eq!(
-            refused.text,
-            "This mail account can only show its inbox. Searching it is not possible yet."
-        );
+        assert_eq!((refused.is_error, refused.text.as_str()), (true, SEARCH_REFUSED), "{query}");
     }
     for tool in ["list_labels", "modify_labels", "label_assistant"] {
         let refused = connector.call(tool, json!({ "message_id": id })).await;
@@ -286,5 +286,128 @@ async fn a_move_the_server_refuses_is_a_failure_and_not_a_refusal() {
     imap.state().mails.clear();
     let gone = connector.call("archive_message", json!({ "message_id": id })).await;
     assert_eq!(gone.text, NOT_FOUND);
+    connector.close().await;
+}
+
+async fn subjects(connector: &mut ConnectorProcess, query: &str) -> Vec<String> {
+    let hits = connector.call("search_messages", json!({ "query": query })).await.json();
+    let subject = |hit: &Value| hit["subject"].as_str().unwrap().to_string();
+    hits.as_array().unwrap().iter().map(subject).collect()
+}
+
+/// The mails of `start_plain`, a sent mail with an accent, and one mail that was read.
+async fn searched() -> (FakeImap, ConnectorProcess) {
+    let (imap, connector) = started().await;
+    let mut sent = plain_mail(5, "Verzonden", "caf\u{e9} plans", " 5-Oct-2026 12:00:00 +0000", "q6");
+    sent.raw = sent.raw.replacen("From: Fake Sender <fake.sender@", "From: Me <me@", 1);
+    sent.raw = sent.raw.replacen("To: test.person@gmail.com", "To: Anna Bakker <anna@example.invalid>", 1);
+    let mut state = imap.state();
+    state.mails.push(sent);
+    state.mails[1].flags.push("\\Seen".into());
+    drop(state);
+    (imap, connector)
+}
+
+/// `test.search-terms`, over the wire: each term finds what it says, in the folder it names or in the three folders.
+#[tokio::test]
+async fn each_search_term_finds_its_mails_newest_first_over_the_inbox_the_archive_and_sent() {
+    let (imap, mut connector) = searched().await;
+    for (query, found) in [
+        ("example.invalid", &["third", "caf\u{e9} plans", "second", "first", "older"][..]),
+        ("in:inbox", &["third", "second", "first"]),
+        ("in:sent", &["caf\u{e9} plans"]),
+        ("in:archive", &["older"]),
+        ("in:spam", &["prize"]),
+        ("in:trash", &[]),
+        ("in:inbox is:unread", &["third", "first"]),
+        ("is:read", &["second"]),
+        ("subject:second", &["second"]),
+        ("from:fake.sender in:inbox subject:third", &["third"]),
+        ("from:anna@example.invalid OR to:anna@example.invalid", &["caf\u{e9} plans"]),
+        ("\"text of older\"", &["older"]),
+        ("text of older", &["older"]),
+        ("caf\u{e9} to:\"Anna Bakker\"", &["caf\u{e9} plans"]),
+        ("older_than:0d is:read", &["second"]),
+        ("newer_than:30000d is:read", &["second"]),
+        ("newer_than:0d is:read older_than:9999d", &[]),
+        ("nowhere", &[]),
+    ] {
+        assert_eq!(subjects(&mut connector, query).await, found, "{query}");
+    }
+    assert!(imap.writes().is_empty());
+    let selected = imap.state().commands.iter().any(|command| command.starts_with("SELECT"));
+    assert!(!selected, "a search opens folders read-only");
+    connector.close().await;
+}
+
+/// The text of a search is a string of the command, never a part of it.
+#[tokio::test]
+async fn no_text_of_a_search_is_read_as_a_command() {
+    let (imap, mut connector) = searched().await;
+    let sent = |imap: &FakeImap| {
+        let state = imap.state();
+        state.commands.iter().rfind(|command| command.starts_with("UID SEARCH")).unwrap().clone()
+    };
+    for (query, command) in [
+        ("in:inbox \"x\r\na9 LOGOUT\"", "UID SEARCH TEXT \"x  a9 LOGOUT\""),
+        ("in:inbox a\\", "UID SEARCH TEXT \"a\\\\\""),
+        ("in:inbox subject:\"x {9}\"", "UID SEARCH SUBJECT \"x {9}\""),
+        ("in:inbox from:a OR to:b OR c d", "UID SEARCH OR FROM \"a\" OR TO \"b\" TEXT \"c\" TEXT \"d\""),
+        (
+            "in:inbox \u{e9}\\ a from:\u{fc}",
+            "UID SEARCH CHARSET UTF-8 TEXT <\u{e9}\\> TEXT \"a\" FROM <\u{fc}>",
+        ),
+    ] {
+        subjects(&mut connector, query).await;
+        assert_eq!(sent(&imap), command, "{query}");
+    }
+    assert!(imap.writes().is_empty());
+    connector.close().await;
+}
+
+/// A server need not take UTF-8 in a search: that is a failure, and the next search works.
+#[tokio::test]
+async fn a_server_that_refuses_the_charset_gives_a_failure_and_not_an_empty_list() {
+    let (imap, mut connector) = searched().await;
+    imap.state().refuse = Some("UID SEARCH CHARSET".into());
+    let failed = connector.call("search_messages", json!({ "query": "caf\u{e9}" })).await;
+    assert!(failed.is_error, "{}", failed.text);
+    assert_eq!(subjects(&mut connector, "in:sent").await, ["caf\u{e9} plans"]);
+    connector.close().await;
+}
+
+/// Every mail of the three folders comes once, whatever the page size, also when an old mail was put back in the inbox
+/// and so has the highest number there.
+#[tokio::test]
+async fn a_search_over_three_folders_is_read_in_pages_without_a_gap_or_a_repeat() {
+    let (imap, mut connector) = searched().await;
+    let mut old = plain_mail(90, "INBOX", "back", "01-Jan-2020 10:00:00 +0000", "q9");
+    old.raw = old.raw.replacen("text of", "words of", 1);
+    imap.state().mails.push(old);
+    for size in 1..=7 {
+        let (mut pages, mut token) = (Vec::new(), String::new());
+        loop {
+            let query = json!({ "query": "example.invalid", "max_results": size, "page_token": token });
+            let page = connector.call("search_messages", query).await.json();
+            let hits = page["messages"].as_array().unwrap();
+            pages.push(
+                hits.iter().map(|hit| hit["subject"].as_str().unwrap().to_string()).collect::<Vec<_>>(),
+            );
+            match page["next_page_token"].as_str() {
+                Some(next) => token = next.to_string(),
+                None => break,
+            }
+        }
+        assert!(pages.iter().rev().skip(1).all(|page| page.len() == size), "{size} {pages:?}");
+        assert!(
+            size < 2 || pages[0].contains(&"third".to_string()),
+            "the newest is on the first page: {pages:?}"
+        );
+        let mut all = pages.concat();
+        all.sort_unstable();
+        assert_eq!(all, ["back", "caf\u{e9} plans", "first", "older", "second", "third"], "{size}");
+    }
+    let bad = json!({ "query": "x", "max_results": 2, "page_token": "7" });
+    assert!(connector.call("search_messages", bad).await.is_error, "a token of another search");
     connector.close().await;
 }

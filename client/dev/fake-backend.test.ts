@@ -374,14 +374,16 @@ describe("mail", () => {
     const last = mailList("many", "175");
     expect([last.messages[24]!.id, last.next, last.capped]).toEqual(["big-200", undefined, true]);
   });
-  it("has a second account only when asked, which lists its inbox in pages and refuses a search", () => {
+  it("has a second account only when asked, which lists its inbox in pages, is searched, and refuses a term it does not take", () => {
     const store = createStore();
     const first = workMailList("in:inbox");
     const id = "mail-work_1-fake";
 
     expect(first.body).toMatchObject({ messages: expect.arrayContaining([expect.objectContaining({ id })]), next: "25" });
     expect(workMailList("in:inbox", "25").body).toMatchObject({ next: undefined });
-    expect(workMailList("planning")).toMatchObject({ status: 400, body: { code: "mail-search-refused" } });
+    expect(workMailList("planning").body).toMatchObject({ messages: [{ id }], next: undefined });
+    expect(workMailList("in:sent").body).toMatchObject({ messages: [] });
+    expect(workMailList("has:attachment")).toMatchObject({ status: 400, body: { code: "mail-search-refused" } });
     expect(mailMessage(id, store)).toBeUndefined();
     expect(mailMessage(id, { ...store, secondMailAccount: true })?.account).toBe("mail-work");
   });

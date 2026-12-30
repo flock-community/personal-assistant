@@ -346,7 +346,7 @@ export interface RelationLink {
 
 /**
  * A person in the user's life (ADR 0033). `facts` counts the Facts about them that are not links. `addresses` are the
- * mail addresses the user gave them (ADR 0072); `mailQuery` is the Gmail search for their mail, absent without Gmail
+ * mail addresses the user gave them (ADR 0072); `mailQuery` is the search for their mail, absent without a mail account
  * or without an address.
  */
 export interface RelationSummary {
@@ -358,7 +358,7 @@ export interface RelationSummary {
   mailQuery?: string;
 }
 
-/** One page of the Notebook view (ADR 0072). `mailQuery` is the Gmail search for a Thread page, absent without Gmail. */
+/** One page of the Notebook view (ADR 0072). `mailQuery` is the mail search for a Thread page, absent without a mail account. */
 export interface NotebookPage {
   title: string;
   /** about, thread, lexicon or relation: a Thread and a Relation can share a title. */

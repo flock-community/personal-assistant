@@ -244,10 +244,9 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
   }, [onAccounts, accounts, chosen]);
 
   // The search of the address replaces the list; the address stays, so a reload runs it again. The search field takes
-  // the focus: the link that opened it left with its view. It is a search of Gmail, the first account.
+  // the focus: the link that opened it left with its view. It searches the account on screen.
   useEffect(() => {
     if (openQuery === undefined) return;
-    setChosen(undefined);
     setDraft(openQuery);
     setQuery(openQuery);
     setReading(false);
@@ -537,9 +536,11 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
 
   function chooseAccount(id: string) {
     if (id === accountId) return;
+    setChosen(id);
+    // The search a person or a page linked to is asked of the other account too.
+    if (query === openQuery) return;
     setDraft("");
     setQuery(INBOX);
-    setChosen(id);
     onOpenId?.(undefined);
   }
 
@@ -598,7 +599,7 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
               aria-label="Search mail"
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder={wide ? "Search, e.g. from:anna" : "Search mail"}
+              placeholder={!wide ? "Search mail" : accountId === GMAIL ? "Search, e.g. from:anna" : "Search inbox, archive and sent, e.g. from:anna"}
               className="hud-input min-w-0 flex-1 text-sm"
               enterKeyHint="search"
             />
@@ -669,7 +670,7 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
                 ? "No draft replies. A reply you save under a mail is listed here."
                 : folderName
                   ? `Nothing in ${folderName}.`
-                  : "No mail matches this search. Try fewer words, or pick a folder."}
+                  : `No mail matches this search. ${accountId === GMAIL || /(^|\s)in:/i.test(query) ? "" : "It looked in the inbox, the archive and the sent mail. "}Try fewer words, or pick a folder.`}
             </p>
           )}
           {/* Out of the flow while empty, but kept in the tree, so the first announcement is read out. */}

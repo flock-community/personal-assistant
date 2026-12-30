@@ -9,6 +9,7 @@ pub mod http;
 pub mod imap;
 mod imap_connection;
 pub mod imap_plain;
+mod imap_query;
 pub mod message_text;
 mod raw_message;
 pub mod server;
