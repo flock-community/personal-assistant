@@ -164,3 +164,16 @@ search adds three cases over keyword alone, one of them cross-language.
 | 2026-12-29 | 004d80bf | keyword+vector | 50 | 0 | 0.65 | 15/16 (1.1, max 13) | 6/6 (1.0, max 2) | 6/6 (0.5, max 1) | 6/6 (0.7, max 4) | 6/8 (4.2, max 16) | 6/6 (0.0, max 0) | 5/6 (1.7, max 6) | 2/2 (4.0, max 8) | 8/8 (0.0, max 0) | 60/64 (1.3, max 16) |
 | 2026-12-29 | 004d80bf | keyword+vector | 50 | 0 | 0.75 | 16/16 (2.1, max 22) | 6/6 (1.2, max 3) | 6/6 (0.5, max 1) | 6/6 (0.7, max 4) | 1/8 (14.1, max 27) | 6/6 (2.2, max 4) | 6/6 (1.8, max 7) | 2/2 (10.5, max 21) | 8/8 (0.0, max 0) | 57/64 (3.2, max 27) |
 | 2026-12-29 | 004d80bf | keyword+vector | 50 | 0 | 1 | 16/16 (2.2, max 23) | 6/6 (1.2, max 3) | 6/6 (0.5, max 1) | 6/6 (0.7, max 4) | 0/8 (28.0, max 28) | 6/6 (2.3, max 4) | 6/6 (1.8, max 7) | 2/2 (14.0, max 28) | 8/8 (0.0, max 0) | 56/64 (5.1, max 28) |
+
+Below (ADR 0094): a selection follows the rank fusion. Three columns are new: Cases (tuning is recall-cases.json, on
+which the settings were chosen; holdout is recall-holdout-cases.json, another fictional user, written without knowledge
+of the rule and run for the first time after the rule was committed), Spread ("off" is Recall before ADR 0094), and at
+the end every unexpected Fact in part 4 over all cases, wherever it ranks, and the Abstention cases with an empty part 4.
+
+| Date | Commit | Cases | Search | Limit | Min score | Max distance | Spread | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Backstory | Inflection | Total | Unexpected in part 4 | Empty Abstention |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-30 | 1c1ee7a8 | tuning | keyword+vector | 50 | 0 | 0.55 | off | 15/16 (0.8, max 6) | 4/6 (1.2, max 3) | 6/6 (0.5, max 1) | 6/6 (0.3, max 2) | 6/8 (3.1, max 12) | 6/6 (0.0, max 0) | 3/6 (1.2, max 5) | 2/2 (1.5, max 3) | 8/8 (0.0, max 0) | 56/64 (0.9, max 12) | 197 | 4/8 |
+| 2026-12-30 | 1c1ee7a8 | tuning | keyword+vector | 50 | 0 | 0.65 | 0.3 | 15/16 (0.3, max 1) | 6/6 (1.0, max 2) | 6/6 (0.5, max 1) | 6/6 (0.7, max 4) | 8/8 (1.0, max 3) | 6/6 (0.0, max 0) | 5/6 (1.5, max 5) | 2/2 (3.5, max 7) | 8/8 (0.0, max 0) | 62/64 (0.7, max 7) | 197 | 4/8 |
+| 2026-12-30 | 1c1ee7a8 | holdout | keyword+vector | 50 | 0 | 0.65 | 0.3 | 11/14 (1.8, max 9) | 7/10 (4.4, max 20) | 6/6 (0.2, max 1) | 6/6 (0.8, max 2) | 12/18 (3.2, max 9) | 6/6 (0.7, max 2) | 8/8 (0.6, max 4) | - | 4/4 (0.0, max 0) | 60/72 (2.0, max 20) | 513 | 1/18 |
+| 2026-12-30 | 1c1ee7a8 | holdout | keyword+vector | 50 | 0 | 0.55 | off | 12/14 (1.6, max 13) | 9/10 (2.4, max 10) | 6/6 (0.2, max 1) | 6/6 (1.0, max 3) | 13/18 (3.0, max 9) | 6/6 (0.3, max 1) | 8/8 (0.5, max 2) | - | 4/4 (0.0, max 0) | 64/72 (1.6, max 13) | 350 | 2/18 |
+| 2026-12-30 | 1c1ee7a8 | holdout | keyword+vector | 50 | 0 | 0.65 | off | 12/14 (1.8, max 15) | 10/10 (2.6, max 9) | 6/6 (0.2, max 1) | 6/6 (1.0, max 3) | 7/18 (6.8, max 21) | 6/6 (0.7, max 2) | 8/8 (0.6, max 4) | - | 4/4 (0.0, max 0) | 59/72 (2.6, max 21) | 894 | 0/18 |
