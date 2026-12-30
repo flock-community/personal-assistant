@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BackendRejected } from "../capture/port";
+import { BackendRejected, type MailVerdict } from "../capture/port";
 import { DRAFT_REPLIES, INBOX_RUN, PLAIN_FOLDERS, assistFailure, draftsFullText, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, senderCheck, stepSelection, storedFailures, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 describe("parseSender", () => {
@@ -94,7 +94,7 @@ describe("paragraphs", () => {
 });
 
 describe("onOpen", () => {
-  const verdict = { spamOrPhishing: false, assistantInstructions: false, auth: "pass", reason: "" };
+  const verdict: MailVerdict = { spamOrPhishing: false, assistantInstructions: false, auth: "pass", reason: "" };
   it("asks for what is missing, verdict first, when summarise on open is on", () => {
     expect(onOpen({}, true)).toEqual({ run: ["verdict", "summary"], button: false });
     expect(onOpen({ verdict }, true)).toEqual({ run: ["summary"], button: false });
@@ -120,7 +120,7 @@ describe("assistFailure", () => {
 
 describe("a mail of another account than Gmail", () => {
   const work = "mail-work_1-a";
-  const missing = { spamOrPhishing: false, assistantInstructions: false, auth: "missing", reason: "" };
+  const missing: MailVerdict = { spamOrPhishing: false, assistantInstructions: false, auth: "missing", reason: "" };
   it("names no check that was not made, and does not say that Gmail failed", () => {
     expect(senderCheck(missing, work)).toBe("Sender check: not done for this account");
     expect(senderCheck(missing, "m1")).toBe("Sender check: DMARC missing");

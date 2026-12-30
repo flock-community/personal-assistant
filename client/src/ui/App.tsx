@@ -42,6 +42,7 @@ import {
   type ModeCatalog,
   type ModelHealth,
   type ModelList,
+  type NotebookPageKind,
   type PendingAttachment,
   type ReplyStats,
   type SessionId,
@@ -116,7 +117,7 @@ import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
 import { deriveReactorState } from "./reactorState";
 import type { RelatedPagesActions } from "./RelatedPages";
-import { mailHref, parseRoute, ROUTED_VIEWS, viewHref, type PageKind, type RoutedView } from "./route";
+import { mailHref, parseRoute, ROUTED_VIEWS, viewHref, type RoutedView } from "./route";
 import type { OpenView } from "./openView";
 import {
   forgetLastSession,
@@ -306,7 +307,7 @@ export function App() {
   const openRef = useRef(open);
   openRef.current = open;
   /** The page of the address (#/notebook/<title>) to move to once the Notebook view shows. */
-  const [notebookAt, setNotebookAt] = useState<{ page: string; kind?: PageKind } | undefined>(undefined);
+  const [notebookAt, setNotebookAt] = useState<{ page: string; kind?: NotebookPageKind } | undefined>(undefined);
   const notebookRef = useRef<HTMLElement>(null);
   const [models, setModels] = useState<ModelList | undefined>(undefined);
   const [assistantName, setAssistantName] = useState("Milo");
@@ -1187,7 +1188,7 @@ export function App() {
   }
 
   /** The Notebook view, at the page of the address when there is one (a link in the Mail tab). */
-  async function showNotebook(at?: { page: string; kind?: PageKind }) {
+  async function showNotebook(at?: { page: string; kind?: NotebookPageKind }) {
     try {
       const data = await transportRef.current.getNotebook();
       setOpen({ kind: "notebook", data });
