@@ -18,6 +18,7 @@ fn case(kind: RecallKind, expected: &[&str], outranks: &[&str], cut_by_cap: bool
         kind,
         facts: Vec::new(),
         history: Vec::new(),
+        answered: None,
         batch: vec!["question".into()],
         expected: expected.iter().map(|k| k.to_string()).collect(),
         outranks: outranks.iter().map(|k| k.to_string()).collect(),
@@ -107,6 +108,8 @@ fn seeded(key: &str, statement: &str, backstory: bool) -> SeededFact {
         preference: false,
         backstory,
         superseded_days_ago: None,
+        about: None,
+        linked_to: None,
     }
 }
 

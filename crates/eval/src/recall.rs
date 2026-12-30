@@ -8,11 +8,12 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use chrono::{Duration, Utc};
-use pa_application::port::outbound::{FactStore, ModelGateway, ThreadStore};
+use pa_application::port::outbound::{FactStore, ModelGateway, RelationStore, ThreadStore};
 use pa_application::settings::Settings;
 use pa_domain::context::Context;
 use pa_domain::model::{
-    Fact, FactId, Message, MessageId, ModelPart, Provenance, Subject, Thread, ThreadId, UserMessage,
+    AssistantMessage, Fact, FactId, Message, MessageId, ModelPart, Provenance, RelationId, Subject, Thread,
+    ThreadId, UserMessage,
 };
 use serde::Deserialize;
 
@@ -80,9 +81,16 @@ pub struct SeededFact {
     pub backstory: bool,
     #[serde(default)]
     pub superseded_days_ago: Option<i64>,
+    /// The person the Fact is about; without one it is about the user.
+    #[serde(default)]
+    pub about: Option<String>,
+    /// The other name of the same person, in a link Fact such as "Mom is Ria." (ADR 0007).
+    #[serde(default)]
+    pub linked_to: Option<String>,
 }
 
-/// The `history` Messages of the user, one turn each, are the Session before the `batch`. `expected`: the keys of the
+/// The `history` Messages of the user, one turn each, and then the `answered` reply of the assistant, are the Session
+/// before the `batch`. `expected`: the keys of the
 /// Facts that must reach part 4, except for a Backstory case, where they must be shown in part 2 and not reach part
 /// 4, or, when `cut_by_cap` is set, be cut from part 2 by its cap and reach part 4 through Recall instead (ADR 0019).
 /// `outranks`: the keys of the Facts the expected ones must rank above. An Abstention case passes when part 4 holds
@@ -95,6 +103,8 @@ pub struct RecallCase {
     pub facts: Vec<SeededFact>,
     #[serde(default)]
     pub history: Vec<String>,
+    #[serde(default)]
+    pub answered: Option<String>,
     pub batch: Vec<String>,
     #[serde(default)]
     pub expected: Vec<String>,
@@ -121,7 +131,8 @@ pub fn case_set(name: &str) -> anyhow::Result<RecallCases> {
         "tuning" => return Ok(cases()),
         "holdout" => include_str!("../cases/recall-holdout-cases.json"),
         "holdout-2" => include_str!("../cases/recall-holdout-2-cases.json"),
-        _ => anyhow::bail!("--cases is tuning, holdout or holdout-2, not {name}"),
+        "holdout-3" => include_str!("../cases/recall-holdout-3-cases.json"),
+        _ => anyhow::bail!("--cases is tuning, holdout, holdout-2 or holdout-3, not {name}"),
     };
     Ok(serde_json::from_str(json)?)
 }
@@ -380,6 +391,9 @@ pub async fn run_case(
             embeddings.extend(missing.into_iter().zip(vectors));
         }
     }
+    let person = |name: &Option<String>| -> anyhow::Result<Option<RelationId>> {
+        Ok(name.as_ref().map(|name| RelationStore::named(&backend.store, name)).transpose()?.map(|r| r.id))
+    };
     for seed in &seeded {
         let part = if seed.preference {
             Some(ModelPart::Preference)
@@ -393,7 +407,7 @@ pub async fn run_case(
             &Fact {
                 id: FactId::mint(),
                 statement: seed.statement.clone(),
-                subject: Subject::User,
+                subject: person(&seed.about)?.map_or(Subject::User, Subject::Relation),
                 provenance: Provenance::Asserted,
                 valid_from: now - Duration::days(seed.days_ago),
                 valid_to: seed.superseded_days_ago.map(|days| now - Duration::days(days)),
@@ -401,14 +415,14 @@ pub async fn run_case(
                 message_id: MessageId::mint(),
                 embedding: embeddings.get(&seed.statement).cloned(),
                 part,
-                linked_to: None,
+                linked_to: person(&seed.linked_to)?,
             },
         )?;
     }
 
     let opened = now - Duration::minutes(2 * case.history.len() as i64 + 1);
     let id = backend.open_session(opened)?;
-    let history: Vec<Message> = case
+    let mut history: Vec<Message> = case
         .history
         .iter()
         .enumerate()
@@ -420,6 +434,15 @@ pub async fn run_case(
             ))
         })
         .collect();
+    if let Some(text) = &case.answered {
+        history.push(Message::Assistant(AssistantMessage {
+            id: MessageId::mint(),
+            authored_at: now - Duration::minutes(1),
+            text: text.clone(),
+            answers: history.iter().map(Message::id).collect(),
+            recalled: Vec::new(),
+        }));
+    }
     backend.append(&id, history)?;
     let batch: Vec<UserMessage> = case
         .batch

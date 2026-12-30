@@ -4,6 +4,9 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
+use chrono::NaiveDate;
+
+use crate::context::record;
 use crate::model::{Fact, Message, UserMessage};
 
 // The constant of the RRF paper (Cormack et al., 2009). It limits how far the first rank of one list outweighs the rest.
@@ -66,18 +69,39 @@ pub struct ChoicePrompt {
     pub input: String,
 }
 
-/// Asks which of `candidates` help with `batch`; `window` is the user's turns before it (see [`recall_queries`]).
-pub fn choice_prompt(candidates: &[Fact], window: &str, batch: &str) -> ChoicePrompt {
+/// The characters of each part of the conversation the choice reads: a Message can hold a whole Document, and the user
+/// waits for this call.
+const CHOICE_CHARS: usize = 2_000;
+
+/// Asks which of `candidates` help with `batch`. `window` is the user's turns before it (see [`recall_queries`]), and
+/// `answered` the assistant's last reply, without which "yes, please" says nothing.
+pub fn choice_prompt(
+    candidates: &[Fact],
+    window: &str,
+    answered: &str,
+    batch: &str,
+    today: NaiveDate,
+) -> ChoicePrompt {
     let facts: Vec<String> =
-        candidates.iter().enumerate().map(|(i, fact)| format!("{}. {}", i + 1, fact.statement)).collect();
-    let earlier = if window.is_empty() {
-        String::new()
-    } else {
-        format!("Earlier messages of the user:\n{window}\n\n")
-    };
-    ChoicePrompt {
-        instruction: CHOICE_INSTRUCTION.into(),
-        input: format!("Facts:\n{}\n\n{earlier}Newest message:\n{batch}", facts.join("\n")),
+        candidates.iter().enumerate().map(|(i, fact)| format!("{}. {}", i + 1, record(fact))).collect();
+    let mut input = format!("Today is {today}.\n\nFacts:\n{}\n\n", facts.join("\n"));
+    for (label, text) in [
+        ("Earlier messages of the user", window),
+        ("The assistant's last reply", answered),
+        ("Newest message of the user", batch),
+    ] {
+        if !text.is_empty() {
+            input.push_str(&format!("{label}:\n{}\n\n", last_chars(text)));
+        }
+    }
+    ChoicePrompt { instruction: CHOICE_INSTRUCTION.into(), input: input.trim_end().into() }
+}
+
+/// The end of a text, where a Message most often holds its question.
+fn last_chars(text: &str) -> &str {
+    match text.char_indices().rev().nth(CHOICE_CHARS - 1) {
+        Some((start, _)) => &text[start..],
+        None => text,
     }
 }
 
@@ -200,13 +224,18 @@ mod tests {
     }
 
     #[test]
-    fn the_choice_prompt_numbers_the_facts_and_names_the_earlier_turns_only_when_there_are_some() {
+    fn the_choice_prompt_holds_the_facts_and_the_end_of_each_part_of_the_conversation_that_is_there() {
         let candidates = facts(&["I cycle.", "Mom is Ria."]);
+        let today = NaiveDate::from_ymd_opt(2026, 12, 30).unwrap();
         assert_eq!(
-            choice_prompt(&candidates, "t1\nt2", "and Ria?").input,
-            "Facts:\n1. I cycle.\n2. Mom is Ria.\n\nEarlier messages of the user:\nt1\nt2\n\nNewest message:\nand Ria?"
+            choice_prompt(&candidates, "t1\nt2", "Shall I?", "yes", today).input,
+            "Today is 2026-12-30.\n\nFacts:\n1. 1970-01-01 · asserted · I cycle.\n2. 1970-01-01 · asserted · Mom is Ria.\n\n\
+             Earlier messages of the user:\nt1\nt2\n\nThe assistant's last reply:\nShall I?\n\nNewest message of the user:\nyes"
         );
-        assert!(!choice_prompt(&candidates, "", "and Ria?").input.contains("Earlier"));
+        let long = format!("start{}?", "é".repeat(CHOICE_CHARS));
+        let input = choice_prompt(&candidates, "", "", &long, today).input;
+        assert!(!input.contains("Earlier") && !input.contains("reply") && !input.contains("start"));
+        assert!(input.ends_with("é?"));
     }
 
     #[test]

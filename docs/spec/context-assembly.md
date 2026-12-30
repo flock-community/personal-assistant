@@ -120,7 +120,7 @@ Recall fires before every reply (ADR 0015). The backend runs it; the model does 
 - **Left out.** Facts that part 2 or part 3 already show (not the ones their caps cut), and Facts whose source Message is in part 5 or in the current
   batch: the model reads that Message verbatim. The rule matches Message ids, so a Fact from another Session is never
   left out.
-- **Matching Threads.** The Threads that hold the highest-scoring Facts, and the Thread of the Session's last
+- **Matching Threads.** The Threads that hold the highest-scoring matches, chosen for part 4 or not, and the Thread of the Session's last
   Extraction. Part 3 shows each matching Thread's Thread summary, or its name until Consolidation writes summaries, and
   the Lexicon of the Thread of the last Extraction only.
 - **Choice.** Before the reply the model picks, from the `context.recall.candidates` (default 20) best Facts and every

@@ -15,13 +15,15 @@ Amends ADR 0015 and ADR 0017.
 
 ## Decision
 
-Before each reply the chat model gets a numbered list of candidate Facts, the user's earlier turns and the newest batch,
-and answers with the numbers of the Facts the reply needs, or with none. The candidates are the
-`context.recall.candidates` (default 20) best Facts of the rank fusion at any distance, then every Fact Recall matched
-without the choice, with the linked Facts of ADR 0007. The reply gets the chosen Facts, in the order of the ranking.
+Before each reply the chat model gets today's date, a numbered list of candidate Facts with their dates, the user's
+earlier turns, the assistant's last reply and the newest batch, and answers with the numbers of the Facts the reply
+needs, or with none. The candidates are the `context.recall.candidates` (default 20) best Facts of the rank fusion at
+any distance, then every Fact Recall matched without the choice, with the linked Facts of ADR 0007. The reply gets the
+chosen Facts, in the order of the ranking.
 
 When the call fails, takes more than 5 seconds, or gives any other text, the reply gets every match, as before this ADR.
-Extraction reads the conversation the reply had, and its list of known Facts still holds every match. `context.recall.choose` switches the choice off. Both are Harness Settings
+Extraction reads the conversation the reply had, and its list of known Facts still holds every match. The matching
+Threads of part 3 also come from every match. `context.recall.choose` switches the choice off. Both are Harness Settings
 (ADR 0036).
 
 ## Why
@@ -47,7 +49,10 @@ Extraction reads the conversation the reply had, and its list of known Facts sti
 
 - Each reply starts about half a second later on the Mac. The cost on llama-server is not measured.
 - A Fact the model wrongly leaves out does not reach the reply, although the search found it.
-- After a restart, a pending Extraction is built from the Facts the reply got, so it can miss a match that the model
-  left out.
+- An Extraction that is run again searches again for its matches, because the reply keeps only the Facts it got.
+- Of each part of the conversation the choice reads the last 2,000 characters, so a question at the start of a longer
+  Message can be missed.
+- A question that needs Facts whose words are far from it, such as the diet of a guest who is not named, still misses
+  them. Neither 40 candidates nor a less strict instruction changed that.
 - The find step of Erase and the related pages of a mail use the search without the choice, so they do not change.
 - The prompt belongs to the chat model. Measure again with `make eval-recall` before a change of model.

@@ -170,7 +170,8 @@ recall-holdout-cases.json, another fictional user), Selection ("off" is Recall b
 unexpected Fact in part 4 over all cases, wherever it ranks, and the Abstention cases with an empty part 4. "spread 0.3"
 is a rule on distances that was chosen on the tuning cases and lost on the holdout cases, 60 against 64, so it is not in
 the code. "model" is the choice by the chat model. The holdout cases were unseen for the spread rule only;
-the prompt of the choice was written before holdout-2 (recall-holdout-2-cases.json, a third user) existed.
+the prompt of the choice was written before holdout-2 (recall-holdout-2-cases.json, a third user) existed. holdout-3 is a fourth user, with answers to a question of the
+assistant and Facts filed under other people, written after the review changes were committed.
 
 | Date | Commit | Cases | Search | Limit | Min score | Max distance | Selection | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Backstory | Inflection | Total | Unexpected in part 4 | Empty Abstention |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -179,3 +180,7 @@ the prompt of the choice was written before holdout-2 (recall-holdout-2-cases.js
 | 2026-12-30 | 1c1ee7a8 | holdout | keyword+vector | 50 | 0 | 0.65 | spread 0.3 | 11/14 (1.8, max 9) | 7/10 (4.4, max 20) | 6/6 (0.2, max 1) | 6/6 (0.8, max 2) | 12/18 (3.2, max 9) | 6/6 (0.7, max 2) | 8/8 (0.6, max 4) | - | 4/4 (0.0, max 0) | 60/72 (2.0, max 20) | 513 | 1/18 |
 | 2026-12-30 | 1c1ee7a8 | holdout | keyword+vector | 50 | 0 | 0.55 | off | 12/14 (1.6, max 13) | 9/10 (2.4, max 10) | 6/6 (0.2, max 1) | 6/6 (1.0, max 3) | 13/18 (3.0, max 9) | 6/6 (0.3, max 1) | 8/8 (0.5, max 2) | - | 4/4 (0.0, max 0) | 64/72 (1.6, max 13) | 350 | 2/18 |
 | 2026-12-30 | 1c1ee7a8 | holdout | keyword+vector | 50 | 0 | 0.65 | off | 12/14 (1.8, max 15) | 10/10 (2.6, max 9) | 6/6 (0.2, max 1) | 6/6 (1.0, max 3) | 7/18 (6.8, max 21) | 6/6 (0.7, max 2) | 8/8 (0.6, max 4) | - | 4/4 (0.0, max 0) | 59/72 (2.6, max 21) | 894 | 0/18 |
+| 2026-12-30 | 657c7f32 | holdout-2 | keyword+vector | 50 | 0 | 0.55 | off | 13/14 (1.4, max 6) | 1/10 (9.3, max 22) | 6/6 (1.5, max 3) | 6/6 (1.2, max 7) | 6/18 (8.0, max 21) | 6/6 (0.8, max 3) | 4/8 (0.4, max 3) | - | 4/4 (0.2, max 1) | 46/72 (3.9, max 22) | 569 | 3/18 |
+| 2026-12-30 | 657c7f32 | holdout-2 | keyword+vector | 50 | 0 | 0.55 | model | 14/14 (0.2, max 2) | 3/10 (0.5, max 2) | 6/6 (0.7, max 1) | 6/6 (0.0, max 0) | 18/18 (0.2, max 1) | 6/6 (0.0, max 0) | 6/8 (0.2, max 1) | - | 4/4 (0.2, max 1) | 63/72 (0.2, max 2) | 19 | 15/18 |
+| 2026-12-30 | 657c7f32 | tuning | keyword+vector | 50 | 0 | 0.55 | model | 15/16 (0.0, max 0) | 5/6 (0.3, max 1) | 6/6 (0.5, max 1) | 6/6 (0.3, max 2) | 8/8 (0.1, max 1) | 6/6 (0.0, max 0) | 6/6 (0.3, max 1) | 2/2 (0.5, max 1) | 8/8 (0.0, max 0) | 62/64 (0.2, max 2) | 16 | 7/8 |
+| 2026-12-30 | 657c7f32 | holdout | keyword+vector | 50 | 0 | 0.55 | model | 12/14 (0.3, max 3) | 9/10 (0.2, max 1) | 6/6 (0.2, max 1) | 6/6 (0.2, max 1) | 17/18 (0.8, max 4) | 6/6 (0.2, max 1) | 8/8 (0.0, max 0) | - | 4/4 (0.0, max 0) | 68/72 (0.3, max 4) | 32 | 8/18 |

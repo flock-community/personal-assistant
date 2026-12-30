@@ -2,6 +2,7 @@ mod support;
 
 use pa_application::port::inbound::{SendMessages, SendOutcome, Sessions};
 use pa_application::port::outbound::{ModelError, ReplyFailure, SessionRepository};
+use pa_application::settings::Settings;
 use pa_application::testing::StreamEvent;
 use pa_domain::context::check_in_message;
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
@@ -550,7 +551,7 @@ mod recall {
         app.send(None, "When do I play tennis?").await;
 
         let offered = app.fakes.model.choice_prompts.lock().unwrap().last().unwrap().input.clone();
-        assert!(offered.contains("1. I play tennis on Mondays.\n2. My tennis racket is red."), "{offered}");
+        assert!(offered.contains("on Mondays.") && offered.contains("racket is red."), "{offered}");
         let context = app.last_input();
         assert!(context.contains("on Mondays") && !context.contains("racket"), "{context}");
         let extraction = app.fakes.model.extraction_prompts.lock().unwrap().last().unwrap().clone();
@@ -569,6 +570,82 @@ mod recall {
         app.fakes.model.choice("none");
         app.send(None, "Where is my canoe?").await;
         assert!(!app.last_input().contains("I own a canoe."));
+    }
+
+    #[tokio::test]
+    async fn the_choice_reads_the_question_the_user_answers() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I own a canoe.")])));
+        app.send(None, "boats").await;
+        app.fakes.model.reply(Ok("Shall I list what you own?"));
+        let id = app.send(None, "hi").await;
+        app.send(Some(&id), "yes, my canoe please").await;
+
+        let offered = app.fakes.model.choice_prompts.lock().unwrap().last().unwrap().input.clone();
+        assert!(offered.contains("The assistant's last reply:\nShall I list what you own?"), "{offered}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_choice_that_takes_too_long_gives_the_reply_every_match() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I own a canoe.")])));
+        app.send(None, "boats").await;
+        app.fakes.model.hang_choices();
+        app.send(None, "Where is my canoe?").await;
+        assert!(app.last_input().contains("I own a canoe."));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_does_not_wait_for_the_choice() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I own a canoe.")])));
+        app.send(None, "boats").await;
+        app.fakes.model.hang_choices();
+        let send = SendMessages {
+            attached: Default::default(),
+            session_id: None,
+            client_group_ref: None,
+            messages: vec![app.message("Where is my canoe?")],
+        };
+        let SendOutcome::Accepted { session_id: id, .. } = app.sessions.send(send).await.unwrap() else {
+            panic!("not accepted")
+        };
+        while app.fakes.model.choice_prompts.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        let stopped = tokio::time::Instant::now();
+        app.sessions.cancel(&id);
+        app.replies.idle(&id).await;
+        assert!(stopped.elapsed().as_secs() < 5);
+        assert!(replies(&app.session(&id).await).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_extraction_that_is_run_again_lists_the_match_the_model_left_out() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I own a canoe.")])));
+        app.send(None, "boats").await;
+        app.fakes.model.choice("none");
+        app.fakes.model.extraction(Err(ModelError::Failed("down".into())));
+        let id = app.send(None, "I sold my canoe").await;
+
+        let restarted = app.restarted();
+        restarted.replies.resume_pending_extractions().unwrap();
+        restarted.replies.idle(&id).await;
+        let prompt = restarted.fakes.model.last_extraction_prompt();
+        assert!(prompt.instruction.contains("I own a canoe."), "{}", prompt.instruction);
+    }
+
+    #[tokio::test]
+    async fn with_the_choice_switched_off_the_model_is_not_asked() {
+        let mut settings = Settings::default();
+        settings.recall.choose = false;
+        let app = App::with_settings(settings);
+        app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I own a canoe.")])));
+        app.send(None, "boats").await;
+        app.send(None, "Where is my canoe?").await;
+        assert!(app.last_input().contains("I own a canoe."));
+        assert!(app.fakes.model.choice_prompts.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

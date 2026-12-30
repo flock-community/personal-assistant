@@ -3751,6 +3751,7 @@ pub struct ScriptedModel {
     pub contexts: Mutex<Vec<Context>>,
     pub extraction_prompts: Mutex<Vec<ExtractionPrompt>>,
     choices: Mutex<VecDeque<String>>,
+    choice_hangs: Mutex<bool>,
     pub choice_prompts: Mutex<Vec<ChoicePrompt>>,
     pub summary_prompts: Mutex<Vec<ThreadSummaryPrompt>>,
     summary_time: Mutex<std::time::Duration>,
@@ -3893,6 +3894,11 @@ impl ScriptedModel {
     /// match.
     pub fn choice(&self, answer: &str) {
         self.choices.lock().unwrap().push_back(answer.into());
+    }
+
+    /// From now on the model never finishes a choice.
+    pub fn hang_choices(&self) {
+        *self.choice_hangs.lock().unwrap() = true;
     }
 
     pub fn summary(&self, summary: Result<&str, ModelError>) {
@@ -4080,6 +4086,10 @@ impl ModelGateway for ScriptedModel {
 
     async fn choose_facts(&self, prompt: &ChoicePrompt) -> Result<String, ModelError> {
         self.choice_prompts.lock().unwrap().push(prompt.clone());
+        let hangs = *self.choice_hangs.lock().unwrap();
+        if hangs {
+            std::future::pending::<()>().await;
+        }
         self.choices
             .lock()
             .unwrap()
