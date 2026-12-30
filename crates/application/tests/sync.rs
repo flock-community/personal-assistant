@@ -4697,3 +4697,21 @@ async fn a_subtask_whose_task_went_to_someone_else_becomes_a_task_of_its_own_and
     assert_eq!(sync.fake.changed().len(), 1);
     assert!(sync.fake.created().is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parent_that_is_gone_is_asked_for_once_in_a_sync_for_all_of_its_subtasks() {
+    let sync = milk_and_bread_on(Sync::shared()).await;
+    sync.fake.answer_task("t9", Ok(None));
+    let before = sync.fake.asked_ids().iter().filter(|id| *id == "t9").count();
+    let mut tasks =
+        vec![task("t1", "p1", "Buy milk"), task("t2", "p1", "Buy bread"), under("s1", "t1", "Oat")];
+    tasks.extend(["s7", "s8", "s9"].map(|id| under(id, "t9", id)));
+    sync.fake.read(everything(vec![project("p1", "Shopping")], tasks, "token"));
+
+    sync.services.sync.get("acme").unwrap().run().await;
+
+    assert_eq!(sync.fake.asked_ids().iter().filter(|id| *id == "t9").count() - before, 1);
+    for title in ["s7", "s8", "s9"] {
+        assert!(sync.titles().contains(&title.to_string()), "{title}");
+    }
+}

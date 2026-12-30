@@ -1,8 +1,9 @@
 //! The Extension for Jira Cloud (ADR 0093): a full read of the open issues assigned to the user or to nobody, one read
-//! of one issue, and three writes (complete or reopen, change, create). It never deletes an issue. Jira has no change feed and no
-//! write key, so every read returns everything and each write reads the issue first. The address of the site, the email
-//! and the token are read from the Extension's storage on each request (ADR 0051). No log line and no error names one, and
-//! the client reaches only the origin of the stored address, over HTTPS (or loopback, for tests), without redirects.
+//! of one issue, and three writes (complete or reopen, change, create). It never deletes an issue. Jira has no change
+//! feed and no write key, so every read returns everything and each write reads the issue first. The address of the
+//! site, the email and the token are read from the Extension's storage on each request (ADR 0051). No log line and no
+//! error names one, and the client reaches only the origin of the stored address, over HTTPS (or loopback, for tests),
+//! without redirects.
 
 mod adf;
 

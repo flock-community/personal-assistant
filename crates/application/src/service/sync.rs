@@ -1507,6 +1507,7 @@ impl SyncService {
             .collect();
         let mut skipped = HashSet::new();
         let mut unreachable = HashSet::new();
+        let mut gone = HashSet::new();
         for task in sub_tasks {
             let mut parent = task.parent.expect("a sub-task has a parent");
             for _ in 0..MAX_PARENT_WALK {
@@ -1520,7 +1521,9 @@ impl SyncService {
                 if self.store.top_level_of(connector, &parent).map_err(|e| Failure::store(&e))?.is_some() {
                     break;
                 }
-                let asked = if unreachable.contains(&parent) {
+                let asked = if gone.contains(&parent) {
+                    Ok(None)
+                } else if unreachable.contains(&parent) {
                     Err(ExtensionError("asked before".into()))
                 } else if self.changed_during(settings)? {
                     return Ok(None);
@@ -1532,7 +1535,10 @@ impl SyncService {
                         index.insert(found.id.clone(), found.clone());
                         changes.tasks.push(found);
                     }
-                    Ok(None) => break,
+                    Ok(None) => {
+                        gone.insert(parent);
+                        break;
+                    }
                     Err(error) if error.is_slow_down() => return Err(Failure::read(self.name(), &error)),
                     Err(error) => {
                         tracing::warn!(error = kind(&error), "a sub-task is left for the next Sync");
