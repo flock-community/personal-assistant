@@ -7,6 +7,7 @@ mod calendar;
 mod calendar_edit;
 mod calendar_sync;
 mod calendar_tools;
+mod chore;
 mod consolidation;
 mod erase;
 mod harness;
@@ -42,6 +43,7 @@ pub use calendar::{CalendarService, SwitchedCalendar};
 pub use calendar_edit::CalendarEditor;
 pub use calendar_sync::{CalendarSync, StoredCalendars};
 pub use calendar_tools::CalendarTools;
+pub use chore::{ChoreHold, ChoreService};
 pub use consolidation::ConsolidationService;
 pub use erase::EraseService;
 pub use harness::{HarnessService, HarnessStart};
@@ -73,8 +75,8 @@ use pa_domain::context::TokenCounter;
 use crate::harness::Harness;
 use crate::port::outbound::{
     AddedConnectors, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
-    Calendar, CalendarStore, Clock, Connector, DisclosureStore, DocumentReader, ExtensionStore, FactStore,
-    HarnessStore, MailAssistStore, MailInboxRunStore, ModeStore, ModelDownloads, ModelGateway,
+    Calendar, CalendarStore, ChoreStore, Clock, Connector, DisclosureStore, DocumentReader, ExtensionStore,
+    FactStore, HarnessStore, MailAssistStore, MailInboxRunStore, ModeStore, ModelDownloads, ModelGateway,
     NotebookFolder, PageSources, PersonalDataStore, RegisteredExtension, RelationStore, ReplyStreams,
     RoundStore, SessionRepository, SessionStateStore, SpeechServer, SyncStore, TaskStore, ThreadStore,
     ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
@@ -99,6 +101,7 @@ pub struct Ports {
     pub mail_inbox_runs: Arc<dyn MailInboxRunStore>,
     pub rounds: Arc<dyn RoundStore>,
     pub briefs: Arc<dyn BriefStore>,
+    pub chores: Arc<dyn ChoreStore>,
     pub assistant_name: Arc<dyn AssistantNameStore>,
     /// The Modes as the user set them up (ADR 0043).
     pub modes: Arc<dyn ModeStore>,
@@ -179,6 +182,8 @@ pub struct Services {
     pub mail_run_acts: Arc<MailRunActService>,
     pub mail_informs: Arc<MailInformService>,
     pub rounds: Arc<RoundService>,
+    /// Look into this (ADR 0100).
+    pub chores: Arc<ChoreService>,
     pub harness: Arc<HarnessService>,
     pub vault: Arc<VaultService>,
     pub attachments: Arc<AttachmentService>,
@@ -316,6 +321,15 @@ impl Services {
             settings.clone(),
             memory.clone(),
         ));
+        let chores = Arc::new(ChoreService::new(
+            &ports,
+            mail.clone(),
+            vault.clone(),
+            outbound.clone(),
+            tokens.clone(),
+            settings.clone(),
+            replies.turns(),
+        ));
         let on_facts_changed = Arc::downgrade(&notebook);
         replies.on_facts_changed(Arc::new(move || {
             if let Some(notebook) = on_facts_changed.upgrade() {
@@ -369,6 +383,7 @@ impl Services {
                 sync.clone(),
                 vault.clone(),
                 mail_inbox_runs.clone(),
+                chores.clone(),
                 settings,
             )),
             relations: Arc::new(RelationService::new(ports.clone(), notebook.clone())),
@@ -385,6 +400,7 @@ impl Services {
             mail_informs,
             mail_inbox_runs,
             rounds,
+            chores,
             harness,
             assistant,
             vault,

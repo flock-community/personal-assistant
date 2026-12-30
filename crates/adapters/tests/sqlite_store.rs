@@ -2101,6 +2101,81 @@ mod rounds {
     }
 
     #[test]
+    fn a_chore_and_its_steps_round_trip_and_go_with_their_session() {
+        use pa_application::port::outbound::ChoreStore;
+        use pa_domain::chore::{Chore, ChoreState, ChoreStep, Outcome, Point, Source, StepAction, StepState};
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("assistant.db");
+        let store = SqliteStore::open(&path).unwrap();
+        let at = "2026-12-01T09:00:00Z".parse().unwrap();
+        let session_id = store.open(&Session::new(SessionId::mint(), at, None)).unwrap();
+        let mut chore = Chore {
+            id: pa_domain::model::ChoreId::mint(),
+            session_id,
+            reply_id: MessageId::mint(),
+            approval_id: pa_domain::model::ApprovalId::mint(),
+            question: "Which oak?".into(),
+            notes: true,
+            accounts: vec!["gmail".into(), "mail-work".into()],
+            state: ChoreState::Waiting,
+            worked_ms: 0,
+            created_at: at,
+            ended_at: None,
+        };
+        store.save_chore(&chore).unwrap();
+        let mail = Source {
+            place: "gmail".into(),
+            id: "m1".into(),
+            title: "Kitchen".into(),
+            from: "Peter".into(),
+            day: "2026-11-12".parse().ok(),
+        };
+        let full = Outcome {
+            hits: vec![
+                mail.clone(),
+                Source { place: "vault".into(), id: "a.md".into(), ..Source::default() },
+            ],
+            passages: vec!["we go for \"oak\"".into()],
+            cut: true,
+            points: vec![Point { text: "Oak".into(), passages: vec![0] }],
+            left_out: 2,
+            summary: Some("Oak.".into()),
+        };
+        let mut steps: Vec<ChoreStep> = [
+            StepAction::Choose,
+            StepAction::Search { place: "vault".into(), phrase: "oak".into() },
+            StepAction::Read(mail),
+            StepAction::LookAgain,
+            StepAction::Points,
+            StepAction::Summary,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(position, action)| ChoreStep {
+            position,
+            action,
+            state: StepState::Open,
+            tries: 0,
+            outcome: Outcome::default(),
+        })
+        .collect();
+        store.save_steps(chore.id, &steps).unwrap();
+        steps[2] = ChoreStep { state: StepState::Done, tries: 2, outcome: full, ..steps[2].clone() };
+        store.save_steps(chore.id, &steps[2..3]).unwrap();
+        chore.state = ChoreState::Limit;
+        chore.worked_ms = 1_800_000;
+        chore.ended_at = Some(at);
+        store.save_chore(&chore).unwrap();
+
+        assert_eq!(store.chore_steps(chore.id).unwrap(), steps);
+        assert_eq!(store.chores().unwrap(), [chore]);
+        let raw = rusqlite::Connection::open(&path).unwrap();
+        raw.execute_batch("PRAGMA foreign_keys = ON; DELETE FROM sessions").unwrap();
+        let left: i64 = raw.query_row("SELECT count(*) FROM chore_steps", [], |row| row.get(0)).unwrap();
+        assert_eq!((store.chores().unwrap().len(), left), (0, 0));
+    }
+
+    #[test]
     fn a_scheduled_task_round_trips_its_state_changes_and_a_delete_takes_its_runs() {
         let db = db();
         let store: &dyn RoundStore = &db.store;
@@ -2209,7 +2284,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 47);
+        assert_eq!(versions, 48);
     }
 
     #[test]
@@ -2227,8 +2302,8 @@ mod migrations {
         );
         assert!(store.addresses().unwrap().is_empty());
         let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        // V38 to V47.
-        assert_eq!(after, before + 10);
+        // V38 to V48.
+        assert_eq!(after, before + 11);
     }
 
     #[test]
@@ -2314,7 +2389,7 @@ mod migrations {
             ]
         );
         let max: i64 = raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(max, 47);
+        assert_eq!(max, 48);
         let v42: i64 = raw
             .query_row("SELECT count(*) FROM schema_history WHERE version = 42", [], |r| r.get(0))
             .unwrap();
@@ -2633,7 +2708,7 @@ mod migrations {
         assert_eq!(indexes, ["mail_assist_by_age", "standing_approvals_scope"]);
         let versions: i64 =
             raw.query_row("SELECT max(version) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 47);
+        assert_eq!(versions, 48);
 
         let always = store.standing_always().unwrap();
         assert_eq!(always.len(), 1);

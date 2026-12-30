@@ -574,6 +574,29 @@ const HARNESS_BACKED: HarnessBacked[] = [
     fixed: [],
   },
   {
+    id: "look-into-this",
+    name: "Look into this",
+    summary: "Searches your notes and mail for the answer to a question, and answers with quotes.",
+    group: "LOCAL",
+    overview:
+      'Type the question, press "Look into this" and tick where to look. The assistant searches those places, reads what it finds one by one, and posts one answer in the conversation.',
+    surfaces: ["Look into this, next to Send in a conversation"],
+    requires: [],
+    reach: [
+      {
+        kind: "Sends",
+        text: "Its searches, to the mail accounts you tick for that question. Each one is a Disclosure.",
+      },
+      { kind: "Background", text: "It works on until it has an answer, also after a restart." },
+    ],
+    crosses: true,
+    appliesAtRestart: false,
+    switch: "chore.enabled",
+    settings: [],
+    secrets: [],
+    fixed: [],
+  },
+  {
     id: "rounds",
     name: "Scheduled tasks",
     summary:

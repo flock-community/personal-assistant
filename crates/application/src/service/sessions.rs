@@ -349,6 +349,11 @@ impl Sessions for SessionService {
             exchanges.extend(self.ports.sessions.exchanges(&session.id)?);
         }
         let disclosures = self.ports.disclosures.all()?;
+        let mut chores = Vec::new();
+        for chore in self.ports.chores.chores()? {
+            let steps = self.ports.chores.chore_steps(chore.id)?;
+            chores.push((chore, steps));
+        }
         let pages = audit_export(&AuditRecords {
             sessions: &all,
             facts: &facts,
@@ -367,6 +372,7 @@ impl Sessions for SessionService {
             briefs: &self.ports.briefs.briefs()?,
             tasks: &self.ports.rounds.scheduled_tasks()?,
             task_runs: &self.ports.rounds.task_runs()?,
+            chores: &chores,
             place: &self.replies.place(),
         });
         tracing::debug!(

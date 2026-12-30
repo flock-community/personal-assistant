@@ -178,6 +178,8 @@ pub enum Skip {
     NotDue,
     Running,
     NoSource,
+    /// A Chore works or waits its turn: the user waits for its answer (ADR 0100).
+    Chore,
 }
 
 impl Skip {
@@ -191,6 +193,7 @@ impl Skip {
             Self::NotDue => "not-due",
             Self::Running => "running",
             Self::NoSource => "no-source",
+            Self::Chore => "chore",
         }
     }
 }
@@ -208,6 +211,8 @@ pub struct Gate {
     pub memory_refused: bool,
     pub due: bool,
     pub source: bool,
+    /// A Chore is waiting or working.
+    pub chore: bool,
 }
 
 /// The first reason the Round may not start, or None.
@@ -218,6 +223,7 @@ pub fn gate(gate: &Gate) -> Option<Skip> {
         (gate.turns > 0, Skip::Turn),
         (gate.memory_refused, Skip::Memory),
         (!gate.source, Skip::NoSource),
+        (scheduled && gate.chore, Skip::Chore),
         (scheduled && gate.quiet, Skip::Quiet),
         (scheduled && !gate.idle, Skip::NotIdle),
         (scheduled && !gate.due, Skip::NotDue),
@@ -702,6 +708,7 @@ mod tests {
             memory_refused: false,
             due: true,
             source: true,
+            chore: false,
         }
     }
 
@@ -775,6 +782,7 @@ mod tests {
             (Gate { quiet: true, ..open_gate() }, Skip::Quiet),
             (Gate { idle: false, ..open_gate() }, Skip::NotIdle),
             (Gate { due: false, ..open_gate() }, Skip::NotDue),
+            (Gate { chore: true, ..open_gate() }, Skip::Chore),
         ] {
             assert_eq!(gate(&changed), Some(skip));
         }

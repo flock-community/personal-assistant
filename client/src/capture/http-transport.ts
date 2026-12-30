@@ -77,6 +77,9 @@ import {
   type Message,
   type Subtask,
   type Task,
+  type Chore,
+  type ChorePlaces,
+  type NewChore,
   type RoundRunResult,
   type RoundStatus,
   type Transport,
@@ -756,6 +759,24 @@ export function httpTransport(): Transport {
 
     async removeSyncToken(extension: string): Promise<SyncView> {
       return ok(() => api.removeSyncToken({ extension }));
+    },
+
+    async getChorePlaces(): Promise<ChorePlaces> {
+      return ok(() => api.getChorePlaces());
+    },
+
+    async startChore(chore: NewChore): Promise<Chore> {
+      const response = await answered(() => api.startChore({ body: { ...chore, sessionId: chore.sessionId } }));
+      if (response.status === 202) return response.body;
+      throw new BackendRejected(response.body.code, response.body.description);
+    },
+
+    async listChores(sessionId: SessionId): Promise<Chore[]> {
+      return ok(() => api.listChores({ id: sessionId }));
+    },
+
+    async stopChore(id: string): Promise<Chore> {
+      return ok(() => api.stopChore({ id }));
     },
 
     async getRounds(): Promise<RoundStatus> {

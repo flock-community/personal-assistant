@@ -18,6 +18,7 @@ pa-adapters = { path = "crates/adapters" }
 pa-extension-jira = { path = "crates/extension-jira" }
 pa-extension-todoist = { path = "crates/extension-todoist" }
 pa-extension-things = { path = "crates/extension-things" }
+pa-feature-chore = { path = "crates/feature-chore" }
 pa-feature-mcp = { path = "crates/feature-mcp" }
 pa-things = { path = "crates/things" }
 pa-web = { path = "crates/web" }

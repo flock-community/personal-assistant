@@ -14,6 +14,7 @@ use futures_util::StreamExt;
 use pa_application::port::outbound::{
     BlockedCallLog, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, ServedModels, StreamedReply,
 };
+use pa_domain::chore::{ChorePrompt, ChoreReply};
 use pa_domain::connector::{ModelTool, ToolExchange};
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, TokenCounter};
@@ -518,6 +519,13 @@ impl ModelGateway for ModelServerGateway {
             vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.input)];
         let body = self.request(messages, false).with_round_format();
         wire::parse_round(&self.complete(&body, "round").await?)
+    }
+
+    async fn chore_step(&self, prompt: &ChorePrompt) -> Result<ChoreReply, ModelError> {
+        let messages =
+            vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.input)];
+        let body = self.request(messages, false).with_chore_format(prompt.ask);
+        wire::parse_chore(prompt.ask, &self.complete(&body, "chore").await?)
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {

@@ -5,6 +5,7 @@ use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, Disclosure, PendingAp
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{ApprovalId, DisclosureId};
 
+use super::chore::erase_chore_call;
 use super::{Ports, ReplyService};
 use crate::port::inbound::{AnswerOutcome, Approvals};
 use crate::port::outbound::{StoreError, in_transaction};
@@ -101,6 +102,7 @@ impl Approvals for ApprovalService {
                     &format!("{}_{}", disclosure.connector, disclosure.tool),
                     &disclosure.arguments,
                 )?;
+                erase_chore_call(&*ports.chores, reply_id, &disclosure)?;
             }
             Ok(Some(disclosure))
         })

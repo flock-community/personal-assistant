@@ -6,6 +6,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use pa_application::port::outbound::ModelError;
 use pa_domain::attachment::{AttachmentKind, image_type};
+use pa_domain::chore::{ChoreAsk, ChoreReply, Point};
 use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
 use pa_domain::mail::{MailProposal, ProposedAct, VerdictReply, task_title};
@@ -185,6 +186,10 @@ impl<'a> ChatCompletionRequest<'a> {
         Self { response_format: Some(proposal_format()), ..self }
     }
 
+    pub fn with_chore_format(self, ask: ChoreAsk) -> Self {
+        Self { response_format: Some(chore_format(ask)), ..self }
+    }
+
     pub fn with_round_format(self) -> Self {
         Self { response_format: Some(round_format()), ..self }
     }
@@ -248,6 +253,24 @@ pub(super) fn round_format() -> Value {
             "strict": true,
             "schema": object(&[("brief", json!({ "type": "string" }))]),
         },
+    })
+}
+
+/// The one field a step of a Chore answers in (ADR 0100). A point names its passages before its text, so the text is
+/// written from them.
+pub(super) fn chore_format(ask: ChoreAsk) -> Value {
+    let string = json!({ "type": "string" });
+    let (field, schema) = match ask {
+        ChoreAsk::Searches => ("searches", array(string)),
+        ChoreAsk::Passages => ("passages", array(string)),
+        ChoreAsk::Points => {
+            ("points", array(object(&[("passages", array(json!({ "type": "integer" }))), ("text", string)])))
+        }
+        ChoreAsk::Summary => ("summary", string),
+    };
+    json!({
+        "type": "json_schema",
+        "json_schema": { "name": "chore_step", "strict": true, "schema": object(&[(field, schema)]) },
     })
 }
 
@@ -636,6 +659,61 @@ pub(super) fn parse_round(content: &str) -> Result<BriefReply, ModelError> {
     let dto: BriefDto = serde_json::from_str(content)
         .map_err(|_| ModelError::Failed("the model's round reply does not parse".into()))?;
     Ok(BriefReply { brief: dto.brief })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SearchesDto {
+    searches: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PassagesDto {
+    passages: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointDto {
+    /// A number that is no passage is dropped by the domain; a negative one must not fail the whole answer.
+    passages: Vec<i64>,
+    text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointsDto {
+    points: Vec<PointDto>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SummaryDto {
+    summary: String,
+}
+
+/// The error text is fixed: the content is the model's output about the user's notes and mail.
+pub(super) fn parse_chore(ask: ChoreAsk, content: &str) -> Result<ChoreReply, ModelError> {
+    let parsed = match ask {
+        ChoreAsk::Searches => {
+            serde_json::from_str(content).map(|dto: SearchesDto| ChoreReply::Searches(dto.searches))
+        }
+        ChoreAsk::Passages => {
+            serde_json::from_str(content).map(|dto: PassagesDto| ChoreReply::Passages(dto.passages))
+        }
+        ChoreAsk::Points => serde_json::from_str(content).map(|dto: PointsDto| {
+            let point = |p: PointDto| Point {
+                text: p.text,
+                passages: p.passages.into_iter().filter_map(|n| usize::try_from(n).ok()).collect(),
+            };
+            ChoreReply::Points(dto.points.into_iter().map(point).collect())
+        }),
+        ChoreAsk::Summary => {
+            serde_json::from_str(content).map(|dto: SummaryDto| ChoreReply::Summary(dto.summary))
+        }
+    };
+    parsed.map_err(|_| ModelError::Failed("the model's answer to a step of a chore does not parse".into()))
 }
 
 pub(super) fn parse_extraction(content: &str) -> Result<ExtractionReply, ModelError> {

@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, NaiveDate, Utc};
 use pa_domain::attachment::{Attachment, DocumentFormat};
 use pa_domain::calendar::CalendarEvent;
+use pa_domain::chore::{Chore, ChorePrompt, ChoreReply, ChoreStep};
 use pa_domain::connector::{
     ApprovalChoice, ConnectorTool, Disclosure, ModelTool, PendingApproval, StandingApproval, ToolCall,
     ToolExchange,
@@ -22,8 +23,8 @@ use pa_domain::mail::{
     MailProposal, MailRunOutcome, MailVerdict, VerdictReply,
 };
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
-    FactId, Message, MessageId, ProjectId, Relation, RelationId, ScheduledTaskId, Session, SessionId,
+    ApprovalId, AssistantMessage, AttachmentId, ChoreId, ClientGroupRef, ConnectorExchange, DisclosureId,
+    Fact, FactId, Message, MessageId, ProjectId, Relation, RelationId, ScheduledTaskId, Session, SessionId,
     SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
@@ -538,6 +539,12 @@ pub trait ModelGateway: Send + Sync {
     /// The Latest developments of one Round, with no tools on offer; the engine enforces the reply schema (ADR 0040).
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError>;
 
+    /// One step of a Chore, with no tools on offer; the engine enforces the reply schema of its `ask` (ADR 0100).
+    async fn chore_step(&self, prompt: &ChorePrompt) -> Result<ChoreReply, ModelError> {
+        let _ = prompt;
+        Err(ModelError::Failed("this model gateway does no step of a chore".into()))
+    }
+
     /// The chat models the model server serves, and the one the calls use (ADR 0024).
     async fn models(&self) -> Result<ServedModels, ModelError>;
 
@@ -921,6 +928,21 @@ pub trait BriefStore: Send + Sync {
 
     /// Every kept brief, newest first.
     fn briefs(&self) -> Result<Vec<RoundBrief>, StoreError>;
+}
+
+/// The Chores the user started and their steps (ADR 0100).
+pub trait ChoreStore: Send + Sync {
+    /// Stores the Chore, or its new state.
+    fn save_chore(&self, chore: &Chore) -> Result<(), StoreError>;
+
+    /// Every Chore, oldest first.
+    fn chores(&self) -> Result<Vec<Chore>, StoreError>;
+
+    /// Stores the steps, or their new state, by position.
+    fn save_steps(&self, id: ChoreId, steps: &[ChoreStep]) -> Result<(), StoreError>;
+
+    /// The steps of the Chore in order.
+    fn chore_steps(&self, id: ChoreId) -> Result<Vec<ChoreStep>, StoreError>;
 }
 
 /// The open note tasks a Round reads (ADR 0040): unchecked `- [ ]` lines in Vault notes.

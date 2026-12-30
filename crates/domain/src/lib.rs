@@ -5,6 +5,7 @@ pub mod address;
 pub mod attachment;
 pub mod audit;
 pub mod calendar;
+pub mod chore;
 pub mod connector;
 pub mod consolidation;
 pub mod context;

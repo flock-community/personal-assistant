@@ -5,6 +5,8 @@ import { answerFeatures, createFeatureState, type FakeFeatureState } from "./fak
 import { answerTasks, applyTaskWrite, createTaskData } from "./fake-tasks.ts";
 import { answerCalendars, createCalendarData } from "./fake-calendars.ts";
 import type {
+  Chore,
+  ChoreRequest,
   ApprovalAnswer,
   ApprovalChoice,
   ApprovalDecision,
@@ -58,6 +60,7 @@ import type {
   SendMessagesReceipt,
   UserMessage,
 } from "../src/generated/model/index.ts";
+import { chorePlaces, listChores, startChore, stopChore } from "./fake-chores.ts";
 
 /**
  * Throwaway. Stands in for the backend when FAKE_BACKEND=1. e2e/
@@ -146,6 +149,8 @@ export interface Store {
   /** Set over POST /__dev/backend/mail-run-hold: the next run goes on until POST /__dev/backend/mail-run-release. */
   mailRunHold?: boolean;
   mailRunFinish?: () => void;
+  /** Look into this (ADR 0100), oldest first. */
+  chores: Chore[];
   /** The Tasks the fake lists now, for the links under a reply (ADR 0071). Set by the plugin, which holds them. */
   tasks?: () => Task[];
 }
@@ -234,6 +239,7 @@ export function createStore(): Store {
       { factId: "rf-4", statement: "Al is Alice.", a: "r-al", b: "r-alice" },
     ],
     harness: structuredClone(HARNESS_DEFAULTS),
+    chores: [],
     vault: {
       path: null,
       writableFolder: "Assistant",
@@ -315,6 +321,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
   },
   transcription: { enabled: true, model: "large-v3-turbo", idleMinutes: 0 },
   approvals: { autoMode: false },
+  chore: { enabled: false },
   connectors: { gmail: { enabled: false }, webSearch: { enabled: false } },
 };
 
@@ -2585,6 +2592,32 @@ export function fakeBackend(): Plugin {
         }
         if (isApprovalRoute) {
           req.socket.destroy();
+          return;
+        }
+
+        // Look into this (ADR 0100).
+        const choreList = /^\/sessions\/([^/]+)\/chores$/.exec(url);
+        const choreStop = /^\/chores\/([^/]+)\/stop$/.exec(url);
+        if ((choreList || url.startsWith("/chores")) && !asleep) {
+          if (choreList?.[1] !== undefined) {
+            const id = decodeURIComponent(choreList[1]);
+            const known = store.sessions.has(id);
+            sendJson(res, known ? 200 : 404, known ? listChores(store, id) : problem("unknown-session"));
+          } else if (choreStop?.[1] !== undefined) {
+            const stopped = stopChore(store, decodeURIComponent(choreStop[1]));
+            sendJson(res, stopped ? 200 : 404, stopped ?? problem("unknown-chore"));
+          } else if (method === "GET" && url === "/chores/places") sendJson(res, 200, chorePlaces(store));
+          else if (method === "POST" && url === "/chores")
+            void readBody(req).then((body) => {
+              const result = startChore(
+                store,
+                JSON.parse(body) as ChoreRequest,
+                () => mintSession(store, new Date().toISOString()).sessionId,
+              );
+              sendJson(res, result.status, result.body);
+              log({ method, path: url, status: result.status });
+            });
+          else next();
           return;
         }
 

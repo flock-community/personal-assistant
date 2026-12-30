@@ -133,7 +133,7 @@ fn skipped(skip: Skip) -> &'static str {
         }
         Skip::Running => "Latest developments did not run: a task is already running.",
         Skip::Quiet => "Latest developments did not run: it is in the quiet hours.",
-        Skip::Off | Skip::NotIdle | Skip::NotDue => "Latest developments did not run.",
+        Skip::Off | Skip::NotIdle | Skip::NotDue | Skip::Chore => "Latest developments did not run.",
     }
 }
 
@@ -144,7 +144,7 @@ fn task_skipped(skip: Skip) -> &'static str {
         Skip::Memory => "The task did not run: the model server is out of memory.",
         Skip::NoSource => "The task did not run: Gmail is not connected.",
         Skip::Running => "The task did not run: another task is already running.",
-        Skip::Off | Skip::Quiet | Skip::NotIdle | Skip::NotDue => "The task did not run.",
+        Skip::Off | Skip::Quiet | Skip::NotIdle | Skip::NotDue | Skip::Chore => "The task did not run.",
     }
 }
 

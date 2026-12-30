@@ -5,6 +5,7 @@ use pa_adapters::outbound::egress::Unrecorded;
 use pa_adapters::outbound::model::{Engine, JsonEndpoint, ModelServer, ModelServerGateway};
 use pa_application::port::outbound::{ModelError, ModelGateway};
 use pa_application::testing::Logs;
+use pa_domain::chore::{ChoreAsk, ChorePrompt, ChoreReply, Point};
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::Context;
 use pa_domain::extraction::ExtractionPrompt;
@@ -418,6 +419,36 @@ async fn a_round_reply_that_is_off_schema_or_not_json_is_a_failure() {
             panic!("not a failure: {answer}")
         };
         assert_eq!(reason, "the model's round reply does not parse");
+    }
+}
+
+#[tokio::test]
+async fn a_step_of_a_chore_is_asked_under_the_schema_of_its_kind_with_no_tools_and_thinking_off() {
+    let cases = [
+        (ChoreAsk::Searches, r#"{"searches":["oak"]}"#, ChoreReply::Searches(vec!["oak".into()])),
+        (ChoreAsk::Passages, r#"{"passages":["we go"]}"#, ChoreReply::Passages(vec!["we go".into()])),
+        (
+            ChoreAsk::Points,
+            r#"{"points":[{"passages":[-1,2],"text":"Oak"}]}"#,
+            ChoreReply::Points(vec![Point { text: "Oak".into(), passages: vec![2] }]),
+        ),
+        (ChoreAsk::Summary, r#"{"summary":"Oak."}"#, ChoreReply::Summary("Oak.".into())),
+    ];
+    for (ask, answer, expected) in cases {
+        let (mock, gateway) = llama().await;
+        Mock::given(path("/v1/chat/completions")).respond_with(whole(answer)).mount(&mock).await;
+        let prompt = ChorePrompt { ask, instruction: "Do a step.".into(), input: "Oak?".into() };
+
+        assert_eq!(gateway.chore_step(&prompt).await.unwrap(), expected);
+
+        let request = body(&mock.received_requests().await.unwrap()[0]);
+        assert_eq!(request["response_format"]["json_schema"]["strict"], true);
+        assert_eq!(request["chat_template_kwargs"]["enable_thinking"], false);
+        assert!(request.get("tools").is_none());
+        let off_schema = ChorePrompt { ask, instruction: String::new(), input: String::new() };
+        let (mock, gateway) = llama().await;
+        Mock::given(path("/v1/chat/completions")).respond_with(whole(r#"{"other":1}"#)).mount(&mock).await;
+        assert!(gateway.chore_step(&off_schema).await.is_err());
     }
 }
 

@@ -665,6 +665,11 @@ type ApprovalSettings {
   autoMode: Boolean?
 }
 
+/* enabled: the switch of Look into this on the Features page (ADR 0100), off by default. */
+type ChoreSettings {
+  enabled: Boolean?
+}
+
 type HarnessSettings {
   inference: InferenceSettings?,
   place: PlaceSettings?,
@@ -678,6 +683,7 @@ type HarnessSettings {
   attachments: AttachmentSettings?,
   transcription: TranscriptionSettings?,
   approvals: ApprovalSettings?,
+  chore: ChoreSettings?,
   connectors: ConnectorSettings?
 }
 
@@ -1952,6 +1958,83 @@ endpoint GetRounds GET /rounds -> {
 /* Runs a Round now, also while Rounds are off or in the quiet hours. It gives way to a turn. */
 endpoint RunRound POST /rounds/run -> {
   200 -> RoundRunResult
+}
+
+/* Look into this (ADR 0100): the assistant searches and reads the places the user ticked, in the background, and posts
+   one answer with quotes in the Session. WAITING: not started, another one works. LIMIT: it stopped reading after 30
+   minutes of work and answered from what it had. FAILED: no place could be searched, or the answer could not be written.
+   Every one that ended has posted its answer. */
+enum ChoreState {
+  WAITING,
+  WORKING,
+  FINISHED,
+  STOPPED,
+  LIMIT,
+  FAILED
+}
+
+/* replyId is the Message the answer is or will be. read of toRead notes and mails are done; now says what is being done,
+   and waiting why nothing is, both absent once it ended. accounts holds MailAccount ids. */
+type Chore {
+  id: String,
+  sessionId: SessionId,
+  replyId: MessageId,
+  question: String,
+  notes: Boolean,
+  accounts: String[],
+  state: ChoreState,
+  searches: String[],
+  read: Integer,
+  toRead: Integer,
+  now: String?,
+  waiting: String?,
+  startedAt: Instant,
+  endedAt: Instant?
+}
+
+/* Naming a mail account is the Approval to search and read it for this Chore only. Without sessionId a Session is opened. */
+type ChoreRequest {
+  sessionId: SessionId?,
+  question: String,
+  notes: Boolean,
+  accounts: String[]
+}
+
+type ChorePlace {
+  id: String,
+  name: String
+}
+
+/* Where a Chore can look now. on is the switch of the Feature; notes is true while a Vault is in use. */
+type ChorePlaces {
+  on: Boolean,
+  notes: Boolean,
+  accounts: ChorePlace[]
+}
+
+endpoint GetChorePlaces GET /chores/places -> {
+  200 -> ChorePlaces
+}
+
+/* 202: it is saved and goes on by itself. 400 invalid-fields: the question is empty or over 1000 characters, or no place
+   is named or one that is not connected. 400 session-closed. 404: no such Session. 409 chore-off: the Feature is off. */
+endpoint StartChore POST ChoreRequest /chores -> {
+  202 -> Chore
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* The Chores of a Session, oldest first. The client asks again while one is WAITING or WORKING. */
+endpoint ListChores GET /sessions/{id: SessionId}/chores -> {
+  200 -> Chore[]
+  404 -> Problem
+}
+
+/* Ends it now, with the quotes found so far as its answer. One that ended stays as it is. */
+endpoint StopChore POST /chores/{id: String}/stop -> {
+  200 -> Chore
+  404 -> Problem
 }
 
 /* Streaming (docs/spec/streaming.md). SNAPSHOT: the reply so far, sent when a client connects mid-reply. DELTA: the next

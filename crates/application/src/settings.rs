@@ -180,6 +180,13 @@ impl Default for RoundSettings {
     }
 }
 
+/// Look into this (ADR 0100). Off until the user switches it on.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChoreSettings {
+    pub enabled: bool,
+}
+
 /// Auto mode (ADR 0086): a Project or Task the model creates in a turn with Connector content asks no Approval.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -220,6 +227,7 @@ pub struct Settings {
     /// Whether and how the backend transcribes a voice note (ADR 0068).
     pub transcription: TranscriptionSettings,
     pub approvals: ApprovalSettings,
+    pub chore: ChoreSettings,
 }
 
 impl Default for Settings {
@@ -292,6 +300,7 @@ impl Default for Settings {
             },
             transcription: TranscriptionSettings::default(),
             approvals: ApprovalSettings::default(),
+            chore: ChoreSettings::default(),
         }
     }
 }

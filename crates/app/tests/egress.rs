@@ -142,6 +142,24 @@ fn the_model_gateway_the_calendar_adapter_and_the_task_extensions_get_their_clie
     }
 }
 
+/// ADR 0100: ticking a mail account approves its reads for one Chore, so only the Chore service sends under those ticks.
+#[test]
+fn only_the_chore_service_sends_the_lookups_the_ticks_of_a_chore_approve() {
+    let root = workspace();
+    let mut callers: Vec<String> = all_sources()
+        .into_iter()
+        .filter(|file| std::fs::read_to_string(file).unwrap().contains("send_chore_lookup("))
+        .map(|file| file.strip_prefix(&root).unwrap().display().to_string())
+        .collect();
+    callers.sort();
+    assert_eq!(
+        callers,
+        ["crates/application/src/service/chore.rs", "crates/application/src/service/outbound.rs"]
+    );
+    let port = std::fs::read_to_string(root.join("crates/application/src/service/outbound.rs")).unwrap();
+    assert!(port.contains(r#"const CHORE_LOOKUPS: [&str; 2] = ["search_messages", "get_message"];"#));
+}
+
 /// Calls a Connector: through a binding named like one, through any binding where the `Connector` trait is in scope,
 /// or through the trait's method as a path.
 fn calls_a_connector(source: &str) -> bool {

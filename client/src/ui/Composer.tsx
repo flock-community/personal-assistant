@@ -1,10 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { BackendRejected, type AttachmentInfo, type Mode, type ModeCatalog, type PendingAttachment } from "../capture/port";
+import { BackendRejected, type AttachmentInfo, type ChorePlaces, type Mode, type ModeCatalog, type PendingAttachment } from "../capture/port";
 import { MAX_ATTACHMENTS, filesOf, localInfo, pendingAttachment, readableSize, refusalText } from "./attachments";
 import { useAssistantName } from "./assistantName";
 import { DictationButton, insertSpoken } from "./DictationButton";
 import { useDismiss } from "./dismiss";
 import { Icon } from "./Icon";
+import { LookInto } from "./LookInto";
 import { menuModes, modeInfo } from "./modes";
 import { useMediaQuery } from "./motion";
 import { ariaKeys, isMac, keysLabel, useDesktop } from "./shortcuts";
@@ -32,6 +33,8 @@ export function Composer({
   transcribe,
   replying,
   onCancel,
+  places,
+  onLookInto,
 }: {
   /** Resolves true once the text and files are captured, or a command in it ran; the field clears only then. */
   onCapture: (text: string, mode: Mode, attachments: PendingAttachment[]) => Promise<boolean>;
@@ -59,6 +62,10 @@ export function Composer({
   /** While a reply is under way, or the indicator says one is, Send turns into Stop, which calls [onCancel]. */
   replying?: boolean;
   onCancel?: () => void;
+  /** Where Look into this can search (ADR 0100). Absent while the Feature is off or there is no place. */
+  places?: ChorePlaces;
+  /** Starts it with the typed question. Resolves to why it did not start; the field clears when it did. */
+  onLookInto?: (question: string, notes: boolean, accounts: string[]) => Promise<string | undefined>;
 }) {
   const name = useAssistantName();
   /** On a phone the field is narrow: a one-word placeholder stays on one line. */
@@ -75,6 +82,9 @@ export function Composer({
   const menuRef = useRef<HTMLDivElement>(null);
   const switchRef = useRef<HTMLButtonElement>(null);
   useDismiss(menuOpen, [menuRef, switchRef], () => setMenuOpen(false));
+  const [lookOpen, setLookOpen] = useState(false);
+  const lookRef = useRef<HTMLButtonElement>(null);
+  const lookId = useId();
   const openedFrom = useRef<Element | null>(null);
   useLayoutEffect(() => {
     if (menuOpen) openedFrom.current = document.activeElement;
@@ -310,6 +320,20 @@ export function Composer({
             ))}
           </div>
         )}
+        {lookOpen && places && onLookInto && (
+          <LookInto
+            id={lookId}
+            button={lookRef}
+            question={text}
+            places={places}
+            onStart={async (question, notes, accounts) => {
+              const refused = await onLookInto(question, notes, accounts);
+              if (refused === undefined && fieldRef.current?.value.trim() === question) setTextAndReportEmptiness("");
+              return refused;
+            }}
+            onClose={() => setLookOpen(false)}
+          />
+        )}
         {(attached.length > 0 || notice) && (
           <div className="composer-attachments mb-2 flex flex-col gap-1">
             {attached.length > 0 && (
@@ -417,6 +441,21 @@ export function Composer({
               }}
             />
           </div>
+          {places && (
+            <button
+              ref={lookRef}
+              type="button"
+              aria-label="Look into this"
+              aria-haspopup="dialog"
+              aria-expanded={lookOpen}
+              aria-controls={lookId}
+              title="Look into this: search your notes and mail for the answer"
+              onClick={() => setLookOpen(!lookOpen)}
+              className="attach-button flex-none self-stretch max-sm:min-w-9 max-sm:px-1"
+            >
+              <Icon name="search" className="h-4.5 w-4.5" />
+            </button>
+          )}
           {replying && onCancel ? (
             <button
               type="button"

@@ -5,12 +5,13 @@ use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, CalendarStore,
-    DisclosureStore, ErasedData, EventChanges, EventWindow, ExtensionStore, FactStore, HarnessStore,
-    MailAssistStore, MailInboxRunStore, PageSources, PersonalDataStore, RelationStore, RemoteCalendar,
-    RemoteEvent, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore, ThreadStore,
-    ThreadSummaryStore, VaultSettingStore, WrittenPage,
+    ChoreStore, DisclosureStore, ErasedData, EventChanges, EventWindow, ExtensionStore, FactStore,
+    HarnessStore, MailAssistStore, MailInboxRunStore, PageSources, PersonalDataStore, RelationStore,
+    RemoteCalendar, RemoteEvent, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore,
+    ThreadStore, ThreadSummaryStore, VaultSettingStore, WrittenPage,
 };
 use pa_domain::attachment::{Attachment, AttachmentKind};
+use pa_domain::chore::{Chore, ChoreState, ChoreStep, Outcome, Source, StepAction, StepState};
 use pa_domain::connector::{
     ApprovalChoice, ApprovalStatus, Disclosure, PendingApproval, StandingApproval, ToolCall, ToolExchange,
     ToolKind,
@@ -22,9 +23,9 @@ use pa_domain::mail::{
     MailAssistRun, MailFailureCause, MailRunOutcome,
 };
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, AttachmentId, DisclosureId, Fact, FactId, Message, MessageId, ProjectId,
-    Provenance, RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
-    UserMessage,
+    ApprovalId, AssistantMessage, AttachmentId, ChoreId, DisclosureId, Fact, FactId, Message, MessageId,
+    ProjectId, Provenance, RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId,
+    ThreadSummary, UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief, RoundOutcome, ScheduledTask, TaskRun};
 use pa_domain::tasks::{
@@ -120,6 +121,29 @@ fn fill(store: &SqliteStore) -> SessionId {
         links: Vec::new(),
     };
     store.append_reply(&session, &reply, std::slice::from_ref(&exchange)).unwrap();
+    let chore = Chore {
+        id: ChoreId::mint(),
+        session_id: session.clone(),
+        reply_id: reply.id,
+        approval_id: ApprovalId::mint(),
+        question: format!("Where is {TOKEN}?"),
+        notes: true,
+        accounts: vec!["gmail".into()],
+        state: ChoreState::Working,
+        worked_ms: 1,
+        created_at: at("2026-09-25T06:00:00Z"),
+        ended_at: None,
+    };
+    store.save_chore(&chore).unwrap();
+    let read = Source { place: "gmail".into(), id: "m1".into(), title: TOKEN.into(), ..Source::default() };
+    let step = ChoreStep {
+        position: 0,
+        action: StepAction::Read(read),
+        state: StepState::Done,
+        tries: 1,
+        outcome: Outcome { passages: vec![format!("It is at {TOKEN}")], ..Outcome::default() },
+    };
+    store.save_steps(chore.id, &[step]).unwrap();
     SessionStateStore::save(
         store,
         &session,
