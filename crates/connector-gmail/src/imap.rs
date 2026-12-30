@@ -33,7 +33,7 @@ const SYSTEM_LABELS: [&str; 6] = ["INBOX", "STARRED", "IMPORTANT", "UNREAD", "SE
 const INBOX_LABEL: &str = r"\Inbox";
 const IMPORTANT_LABEL: &str = r"\Important";
 const DRAFT_LABELS: [&str; 2] = [r"\Draft", r"\Drafts"];
-const INBOX_FOLDER: &str = "INBOX";
+pub(crate) const INBOX_FOLDER: &str = "INBOX";
 
 static MESSAGE_ID: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("^[0-9a-f]{1,16}$").expect("a valid pattern"));
@@ -64,15 +64,22 @@ impl Place {
     }
 }
 
-struct Folder {
-    marks: Vec<String>,
-    name: String,
+pub(crate) struct Folder {
+    pub(crate) marks: Vec<String>,
+    pub(crate) name: String,
 }
 
-struct Session {
+impl Folder {
+    pub(crate) fn has_mark(&self, mark: &str) -> bool {
+        self.marks.iter().any(|own| own.eq_ignore_ascii_case(mark))
+    }
+}
+
+pub(crate) struct Session {
     connection: Connection,
-    folders: Vec<Folder>,
-    open: Option<(Place, bool)>,
+    pub(crate) folders: Vec<Folder>,
+    /// The name of the open folder, and whether it is open for writing.
+    open: Option<(String, bool)>,
 }
 
 /// One connection, kept between calls. Calls come one at a time.
@@ -92,7 +99,7 @@ impl ImapMailbox {
     }
 
     /// A session that failed is dropped: what the server still had to say would be read as the next answer.
-    async fn with_session<T>(
+    pub(crate) async fn with_session<T>(
         &self,
         work: impl AsyncFnOnce(&mut Session) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
@@ -132,7 +139,7 @@ impl Session {
         matches!(answer, Ok(Ok(_))).then_some(self)
     }
 
-    async fn run(&mut self, command: Command<'_>) -> Result<Vec<Vec<Value>>, Failure> {
+    pub(crate) async fn run(&mut self, command: Command<'_>) -> Result<Vec<Vec<Value>>, Failure> {
         let answer = self.connection.send(&command).await?;
         if answer.refused.is_some() { Err(Failure::Unusable) } else { Ok(answer.lines) }
     }
@@ -151,8 +158,7 @@ impl Session {
     }
 
     fn folder(&self, place: Place) -> Result<String, Failure> {
-        let marked = |folder: &&Folder| folder.marks.iter().any(|m| m.eq_ignore_ascii_case(place.mark()));
-        self.folders.iter().find(marked).map(|folder| folder.name.clone()).ok_or_else(|| {
+        self.folders.iter().find(|folder| folder.has_mark(place.mark())).map(|folder| folder.name.clone()).ok_or_else(|| {
             invalid(match place {
                 Place::AllMail => {
                     "Gmail hides All Mail from this app; turn on \"Show in IMAP\" for All Mail in Gmail's label settings"
@@ -163,16 +169,21 @@ impl Session {
     }
 
     async fn open(&mut self, place: Place, write: bool) -> Result<(), Failure> {
-        if self.open != Some((place, write)) {
+        let folder = self.folder(place)?;
+        self.open_folder(&folder, write).await
+    }
+
+    pub(crate) async fn open_folder(&mut self, folder: &str, write: bool) -> Result<(), Failure> {
+        let wanted = Some((folder.to_string(), write));
+        if self.open != wanted {
             self.open = None;
-            let folder = self.folder(place)?;
-            self.run(Command::Open { folder: &folder, write }).await?;
-            self.open = Some((place, write));
+            self.run(Command::Open { folder, write }).await?;
+            self.open = wanted;
         }
         Ok(())
     }
 
-    async fn uids(&mut self, command: Command<'_>) -> Result<Vec<u32>, Failure> {
+    pub(crate) async fn uids(&mut self, command: Command<'_>) -> Result<Vec<u32>, Failure> {
         let lines = self.run(command).await?;
         let hits = lines.iter().filter(|line| line.first().and_then(Value::text) == Some("SEARCH"));
         Ok(hits.flat_map(|line| &line[1..]).filter_map(|uid| uid.text()?.parse().ok()).collect())
@@ -227,9 +238,9 @@ fn is_user_label(folder: &Folder) -> bool {
 }
 
 /// One mail of a FETCH answer: names and values in turn.
-struct Fetched<'a>(&'a [Value]);
+pub(crate) struct Fetched<'a>(pub(crate) &'a [Value]);
 
-fn fetched(lines: &[Vec<Value>]) -> impl Iterator<Item = Fetched<'_>> {
+pub(crate) fn fetched(lines: &[Vec<Value>]) -> impl Iterator<Item = Fetched<'_>> {
     lines
         .iter()
         .filter(|line| line.get(1).and_then(Value::text) == Some("FETCH"))
@@ -247,7 +258,7 @@ fn answered<'a>(lines: &'a [Vec<Value>], uid: u32, item: &str) -> Result<Fetched
 }
 
 impl<'a> Fetched<'a> {
-    fn get(&self, name: &str) -> Option<&'a Value> {
+    pub(crate) fn get(&self, name: &str) -> Option<&'a Value> {
         self.0
             .as_chunks::<2>()
             .0
@@ -256,7 +267,7 @@ impl<'a> Fetched<'a> {
             .map(|pair| &pair[1])
     }
 
-    fn uid(&self) -> Option<u32> {
+    pub(crate) fn uid(&self) -> Option<u32> {
         self.get("UID")?.text()?.parse().ok()
     }
 
@@ -283,6 +294,27 @@ fn checked<'a>(id: &'a str, argument: &str) -> Result<&'a str, Failure> {
     }
 }
 
+/// The UID the page before ended with, from its page token. Without one, more than any UID.
+pub(crate) fn page_before(page_token: Option<&str>) -> Result<u32, Failure> {
+    match page_token.filter(|token| !token.is_empty()) {
+        None => Ok(u32::MAX),
+        Some(token) if PAGE_TOKEN.is_match(token) => {
+            token.parse().map_err(|_| invalid("page_token is not a Gmail page token"))
+        }
+        Some(_) => Err(invalid("page_token is not a Gmail page token")),
+    }
+}
+
+/// The page of `uids` before the UID `before`, newest first, and the token of the page after it.
+pub(crate) fn page_of(mut uids: Vec<u32>, before: u32, max_results: u32) -> (Vec<u32>, Option<String>) {
+    uids.retain(|uid| *uid < before);
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    let more = uids.len() > max_results as usize;
+    uids.truncate(max_results as usize);
+    let next_page_token = uids.last().filter(|_| more).map(u32::to_string);
+    (uids, next_page_token)
+}
+
 fn has(labels: &[String], wanted: &[&str]) -> bool {
     labels.iter().any(|label| wanted.iter().any(|w| w.eq_ignore_ascii_case(label)))
 }
@@ -296,13 +328,7 @@ impl Mailbox for ImapMailbox {
         max_results: u32,
         page_token: Option<&str>,
     ) -> Result<SearchPage, Failure> {
-        let before = match page_token.filter(|token| !token.is_empty()) {
-            None => u32::MAX,
-            Some(token) if PAGE_TOKEN.is_match(token) => {
-                token.parse().map_err(|_| invalid("page_token is not a Gmail page token"))?
-            }
-            Some(_) => return Err(invalid("page_token is not a Gmail page token")),
-        };
+        let before = page_before(page_token)?;
         let place = match ELSEWHERE.captures(query) {
             None => Place::AllMail,
             Some(named) if named[0].to_ascii_lowercase().contains("trash") => Place::Bin,
@@ -311,12 +337,8 @@ impl Mailbox for ImapMailbox {
         let query: String = query.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
         self.with_session(async |session| {
             session.open(place, false).await?;
-            let mut uids = session.uids(Command::Search(&query)).await?;
-            uids.retain(|uid| *uid < before);
-            uids.sort_unstable_by(|a, b| b.cmp(a));
-            let more = uids.len() > max_results as usize;
-            uids.truncate(max_results as usize);
-            let next_page_token = uids.last().filter(|_| more).map(u32::to_string);
+            let found = session.uids(Command::Search(&query)).await?;
+            let (uids, next_page_token) = page_of(found, before, max_results);
             if uids.is_empty() {
                 return Ok(SearchPage { messages: Vec::new(), next_page_token });
             }

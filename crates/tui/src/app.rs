@@ -1851,6 +1851,7 @@ mod tests {
     fn mail_message(body: &str) -> MailMessage {
         MailMessage {
             id: "m2".into(),
+            account: "gmail".into(),
             from: "Anna <anna@example.com>".into(),
             to: "me@example.com".into(),
             subject: "Viewing".into(),

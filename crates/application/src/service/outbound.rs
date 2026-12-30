@@ -6,6 +6,7 @@ use pa_domain::connector::{
     ToolCall, ToolExchange, ToolKind, wrap_connector_content,
 };
 use pa_domain::egress::BlockedCall;
+use pa_domain::mail::{GMAIL, is_mail_account};
 use pa_domain::model::{ApprovalId, DisclosureId, MessageId, SessionId};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -45,7 +46,8 @@ pub enum Assessment {
 
 /// The acts a button in the client may send through the port (ADR 0066), by Connector and tool, and the label a Mail
 /// Inbox Run puts on the mails it took, under the standing Approval the user gave a button (ADR 0075), Report spam and
-/// its undo (ADR 0078), and the Vault's own acts for Inform and its undo (ADR 0081), asked Once.
+/// its undo (ADR 0078), and the Vault's own acts for Inform and its undo (ADR 0081), asked Once. "gmail" stands for
+/// every mail account: ask [`lists`].
 const BUTTON_ACTS: [(&str, &str); 8] = [
     ("gmail", "archive_message"),
     ("gmail", "unarchive_message"),
@@ -58,9 +60,15 @@ const BUTTON_ACTS: [(&str, &str); 8] = [
 ];
 
 /// Tools only a button path sends, never the model: it is not offered them, and a call it makes anyway is a Blocked
-/// Call (ADR 0075, ADR 0078).
+/// Call (ADR 0075, ADR 0078). "gmail" stands for every mail account: ask [`lists`].
 const BUTTON_ONLY: [(&str, &str); 3] =
     [("gmail", "label_assistant"), ("gmail", "report_spam"), ("gmail", "unreport_spam")];
+
+/// Whether a list above names the tool of this Connector. The rules of Gmail are those of every mail account.
+fn lists(rule: &[(&str, &str)], connector: &str, tool: &str) -> bool {
+    let connector = if is_mail_account(connector) { GMAIL } else { connector };
+    rule.contains(&(connector, tool))
+}
 
 /// What came of a button act.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,7 +115,7 @@ pub struct OutboundPort {
 impl Offered {
     /// Whether the model is offered the tool: its Connector is usable and no button path keeps it for itself.
     fn for_model(&self) -> bool {
-        self.connector.enabled() && !BUTTON_ONLY.contains(&(self.connector.name(), self.tool.name.as_str()))
+        self.connector.enabled() && !lists(&BUTTON_ONLY, self.connector.name(), &self.tool.name)
     }
 }
 
@@ -253,7 +261,7 @@ impl OutboundPort {
                 && t.tool.name == tool
                 && t.tool.kind == ToolKind::OutwardAct
         });
-        let (Some(target), true) = (target, BUTTON_ACTS.contains(&(connector, tool))) else {
+        let (Some(target), true) = (target, lists(&BUTTON_ACTS, connector, tool)) else {
             return Ok(ButtonAct::NotOnOffer);
         };
         let disclosure = DisclosureId::mint();

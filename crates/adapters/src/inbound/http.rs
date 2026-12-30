@@ -11,9 +11,10 @@ use pa_application::harness::{InvalidSetting, MAX_UPLOAD_MB};
 use pa_application::port::inbound::{
     AddressChange, AnswerOutcome, ApplyOutcome, CalendarRefusal, ERASE_EVERYTHING_CONFIRMATION, EventInput,
     EverythingErasure, HarnessSave, InstallOutcome, Linked, MailAct, MailActOutcome, MailAssistError,
-    MailAssistUnavailable, ProposedTask, Rename, RetryOutcome, RunRefusal, SendOutcome, SubjectErasure,
-    SubtaskCreation, SyncChange, SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError, UndoOutcome,
-    Upload, UploadOutcome, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
+    MailAssistUnavailable, MailListRefused, ProposedTask, Rename, RetryOutcome, RunRefusal, SendOutcome,
+    SubjectErasure, SubtaskCreation, SyncChange, SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError,
+    UndoOutcome, Upload, UploadOutcome, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent,
+    VoiceNoteOutcome,
 };
 use pa_application::port::outbound::{DownloadRefusal, InstallRefusal, ModelSwitch, TranscriptionError};
 use pa_contract::Wire;
@@ -112,6 +113,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         list_ics_calendars::ListIcsCalendars,
         add_ics_calendar::AddIcsCalendar,
         remove_ics_calendar::RemoveIcsCalendar,
+        list_mail_accounts::ListMailAccounts,
         list_mail_labels::ListMailLabels,
         list_mail::ListMail,
         list_mail_drafts::ListMailDrafts,
@@ -1416,6 +1418,15 @@ fn mail_not_found<A>() -> Result<A> {
     problem(StatusCode::NOT_FOUND, "mail-not-found", None)
 }
 
+/// The mail accounts the Mail tab can show.
+async fn list_mail_accounts(
+    cx: &Cx,
+    _: api::list_mail_accounts::Request,
+) -> Result<api::list_mail_accounts::Response> {
+    let accounts = inbound(cx).mail.accounts().into_iter().map(dto::mail_account).collect();
+    Ok(api::list_mail_accounts::Response200::new(accounts).into())
+}
+
 /// The Gmail labels, for the Mail tab (ADR 0034).
 async fn list_mail_labels(
     cx: &Cx,
@@ -1431,13 +1442,21 @@ async fn list_mail_labels(
 }
 
 /// A page of mail matching a Gmail search, newest first; the inbox when `q` is absent. At most 200 mails over all
-/// pages (ADR 0034).
+/// pages (ADR 0034). Of Gmail when no account is named.
 async fn list_mail(cx: &Cx, request: api::list_mail::Request) -> Result<api::list_mail::Response> {
     let queries = request.queries;
     let mail = &inbound(cx).mail;
-    Ok(match mail.search(queries.q.as_deref().unwrap_or(""), queries.after.as_deref()).await {
-        Ok(found) => api::list_mail::Response200::new(dto::mail_list(mail.configured(), &found)).into(),
-        Err(_) => mail_unavailable()?,
+    let (query, after) = (queries.q.as_deref().unwrap_or(""), queries.after.as_deref());
+    let (configured, found) = match &queries.account {
+        Some(account) => (true, mail.list(account, query, after).await),
+        None => (mail.configured(), mail.search(query, after).await.map_err(MailListRefused::from)),
+    };
+    Ok(match found {
+        Ok(found) => api::list_mail::Response200::new(dto::mail_list(configured, &found)).into(),
+        Err(refused @ MailListRefused::Query) => {
+            problem(StatusCode::BAD_REQUEST, "mail-search-refused", Some(refused.to_string()))?
+        }
+        Err(MailListRefused::Unavailable(_)) => mail_unavailable()?,
     })
 }
 
@@ -1448,7 +1467,8 @@ async fn list_mail_drafts(
 ) -> Result<api::list_mail_drafts::Response> {
     let inbound = inbound(cx);
     let found = inbound.mail_assist.drafts(request.queries.after.as_deref()).await?;
-    Ok(api::list_mail_drafts::Response200::new(dto::mail_list(inbound.mail.configured(), &found)).into())
+    Ok(api::list_mail_drafts::Response200::new(dto::mail_list(!inbound.mail.accounts().is_empty(), &found))
+        .into())
 }
 
 /// One mail with its plain-text body (ADR 0034).

@@ -1542,9 +1542,13 @@ export function App() {
     () => mailCall(() => transportRef.current.listMailLabels()),
     [mailCall],
   );
+  const onMailAccounts = useCallback(
+    () => mailCall(() => transportRef.current.listMailAccounts()),
+    [mailCall],
+  );
   const onMailList = useCallback(
-    (query: string, after?: string) =>
-      mailCall(() => transportRef.current.listMail(query, after)),
+    (query: string, after?: string, account?: string) =>
+      mailCall(() => transportRef.current.listMail(query, after, account)),
     [mailCall],
   );
   const onMailDrafts = useCallback(
@@ -2744,6 +2748,7 @@ export function App() {
                 ) : open?.kind === "mail" ? (
                   <MailView
                     onOpenFeature={openFeature}
+                    onAccounts={onMailAccounts}
                     onLabels={onMailLabels}
                     onList={onMailList}
                     onDrafts={onMailDrafts}

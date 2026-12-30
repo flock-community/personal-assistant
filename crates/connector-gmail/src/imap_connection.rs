@@ -1,20 +1,22 @@
-//! The one connection the app password way opens (ADR 0089): IMAP to `imap.gmail.com` over TLS with the certificate
-//! checked, or a fake server on this machine in tests. [`Command`] is every command it can send. No command deletes,
-//! purges, stores a mail or sends one. A move goes to the folder it is given, and `imap.rs` gives only Spam and the
-//! inbox.
+//! The one connection an IMAP way opens: to `imap.gmail.com` with an app password (ADR 0089) or to the server of a mail
+//! account, over TLS with the certificate checked, or to a fake server on this machine in tests. [`Command`] is every
+//! command it can send. No command deletes, purges, stores a mail or sends one. A move goes to the folder it is given,
+//! and `imap.rs` gives only Spam and the inbox.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use mail_parser::DateTime;
 use rustls::ClientConfig;
+use rustls::pki_types::ServerName;
 use rustls_platform_verifier::BuilderVerifierExt as _;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 
 use crate::Failure;
-use crate::config::{IMAP_HOST, IMAP_PORT, ImapConfig};
+use crate::config::{IMAP_PORT, ImapConfig};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The most the server may answer to one command. The largest answers are one mail and the hits of a wide search.
@@ -26,6 +28,11 @@ const MAX_DEPTH: usize = 32;
 pub const MESSAGE_BYTES: usize = 2 * 1024 * 1024;
 /// How much of each hit of a search is read, for its headers and its snippet.
 const SUMMARY_BYTES: usize = 32 * 1024;
+/// The headers that tell one mail from another. A sender writes all of them but the topmost `Received`, which is the
+/// receiving server's own.
+pub const IDENTITY_HEADERS: [&str; 5] = ["Received", "Message-ID", "From", "Subject", "Date"];
+/// How much of [`IDENTITY_HEADERS`] is read. The server puts its own `Received` on top, so it is never cut off.
+const IDENTITY_BYTES: usize = 8 * 1024;
 
 #[derive(Clone, Copy)]
 pub enum Flag {
@@ -47,6 +54,22 @@ pub enum Command<'a> {
     Find(u64),
     Summaries(&'a [u32]),
     Message(u32),
+    /// Every UID in the open folder.
+    All,
+    /// The UIDs the server received on the days from one time to before another, in seconds since 1970. The server
+    /// takes a day in a time zone of its own.
+    ReceivedOn {
+        from: i64,
+        before: i64,
+    },
+    /// When the server received each mail.
+    Received(&'a [u32]),
+    /// What tells each mail from another: when it was received, and [`IDENTITY_HEADERS`].
+    Identities(&'a [u32]),
+    /// As `Summaries`, with the identities in place of Gmail's ids.
+    PlainSummaries(&'a [u32]),
+    /// As `Message`, without Gmail's items.
+    PlainMessage(u32),
     Labels(u32),
     StoreLabels {
         uid: u32,
@@ -81,15 +104,24 @@ impl Command<'_> {
                 }
                 Self::Find(id) => format!("UID SEARCH X-GM-MSGID {id}"),
                 Self::Summaries(uids) => {
-                    let uids: Vec<String> = uids.iter().map(u32::to_string).collect();
                     format!(
                         "UID FETCH {} (UID X-GM-MSGID X-GM-THRID BODY.PEEK[]<0.{SUMMARY_BYTES}>)",
-                        uids.join(",")
+                        joined(uids)
                     )
                 }
                 Self::Message(uid) => {
                     format!("UID FETCH {uid} (UID X-GM-THRID X-GM-LABELS BODY.PEEK[]<0.{MESSAGE_BYTES}>)")
                 }
+                Self::All => "UID SEARCH ALL".into(),
+                Self::ReceivedOn { from, before } => {
+                    format!("UID SEARCH SINCE {} BEFORE {}", day(*from), day(*before))
+                }
+                Self::Received(uids) => format!("UID FETCH {} (UID INTERNALDATE)", joined(uids)),
+                Self::Identities(uids) => format!("UID FETCH {} {})", joined(uids), identity()),
+                Self::PlainSummaries(uids) => {
+                    format!("UID FETCH {} {} BODY.PEEK[]<0.{SUMMARY_BYTES}>)", joined(uids), identity())
+                }
+                Self::PlainMessage(uid) => format!("UID FETCH {uid} (UID BODY.PEEK[]<0.{MESSAGE_BYTES}>)"),
                 Self::Labels(uid) => format!("UID FETCH {uid} (UID X-GM-LABELS)"),
                 Self::StoreLabels { uid, add, labels } => {
                     let labels = labels.iter().map(|l| quoted(l)).collect::<Result<Vec<_>, _>>()?;
@@ -108,6 +140,45 @@ impl Command<'_> {
             None,
         ))
     }
+}
+
+fn joined(uids: &[u32]) -> String {
+    uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",")
+}
+
+/// The items of an identity, with the list left open.
+fn identity() -> String {
+    format!("(UID INTERNALDATE BODY.PEEK[HEADER.FIELDS ({})]<0.{IDENTITY_BYTES}>", IDENTITY_HEADERS.join(" "))
+}
+
+const MONTHS: [&str; 12] =
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// The day of a time, in UTC, as a search names it.
+fn day(seconds: i64) -> String {
+    let at = DateTime::from_timestamp(seconds);
+    format!("{}-{}-{}", at.day, MONTHS[usize::from(at.month.clamp(1, 12)) - 1], at.year)
+}
+
+/// An INTERNALDATE, `17-Jul-1996 02:44:25 -0700`, in seconds since 1970. None when it is something else.
+pub fn seconds(internal_date: &str) -> Option<i64> {
+    let mut parts = internal_date.split_whitespace();
+    let (date, time, zone) = (parts.next()?, parts.next()?, parts.next()?);
+    let mut date = date.split('-');
+    let (day, month, year) = (date.next()?.parse().ok()?, date.next()?, date.next()?.parse().ok()?);
+    let mut time = time.split(':').map(|part| part.parse::<u8>().ok());
+    let at = DateTime {
+        year,
+        month: MONTHS.iter().position(|name| name.eq_ignore_ascii_case(month))? as u8 + 1,
+        day,
+        hour: time.next()??,
+        minute: time.next()??,
+        second: time.next()??,
+        tz_before_gmt: zone.starts_with('-'),
+        tz_hour: zone.get(1..3)?.parse().ok()?,
+        tz_minute: zone.get(3..5)?.parse().ok()?,
+    };
+    at.is_valid().then(|| at.to_timestamp())
 }
 
 /// A quoted string. A wire name holds printable ASCII only; anything else, such as a line break, is refused.
@@ -177,8 +248,8 @@ impl Connection {
             Ok::<Box<dyn Stream>, std::io::Error>(match config.loopback_port {
                 Some(port) => Box::new(TcpStream::connect(("127.0.0.1", port)).await?),
                 None => {
-                    let tcp = TcpStream::connect((IMAP_HOST, IMAP_PORT)).await?;
-                    let name = IMAP_HOST.try_into().map_err(std::io::Error::other)?;
+                    let tcp = TcpStream::connect((config.host.as_str(), IMAP_PORT)).await?;
+                    let name = ServerName::try_from(config.host.clone()).map_err(std::io::Error::other)?;
                     let tls = tls_config().map_err(std::io::Error::other)?;
                     Box::new(tokio_rustls::TlsConnector::from(Arc::new(tls)).connect(name, tcp).await?)
                 }
@@ -202,7 +273,7 @@ impl Connection {
         let answer = self.exchange(&format!("AUTHENTICATE PLAIN {identity}"), None).await?;
         match answer.refused {
             None => Ok(()),
-            // Google has no fixed list. These say "later"; every other refusal is about the account or the password.
+            // Servers have no fixed list. These say "later"; every other refusal is about the account or the password.
             Some(why)
                 if ["UNAVAILABLE", "LIMIT", "INUSE", "Too many"].iter().any(|later| why.contains(later)) =>
             {
@@ -416,6 +487,17 @@ mod tests {
         for broken in ["* LIST (", "* LIST )", "* LIST \"x", &format!("* LIST {}", "(".repeat(100))] {
             assert!(data(vec![Piece::Plain(broken.as_bytes().to_vec())]).is_err(), "{broken}");
         }
+    }
+
+    #[test]
+    fn a_time_of_the_server_is_read_in_its_zone_and_a_search_names_days() {
+        assert_eq!(seconds("17-Jul-1996 02:44:25 -0700"), Some(837_596_665));
+        assert_eq!(seconds(" 7-Jul-1996 09:44:25 +0000"), Some(836_732_665));
+        for broken in ["", "17-Jul-1996", "17-Foo-1996 02:44:25 -0700", "17-Jul-1996 02:44 -0700", "x y z"] {
+            assert_eq!(seconds(broken), None, "{broken}");
+        }
+        let command = Command::ReceivedOn { from: 837_596_665 - 86_400, before: 837_596_665 + 2 * 86_400 };
+        assert_eq!(line(&command), "UID SEARCH SINCE 16-Jul-1996 BEFORE 19-Jul-1996");
     }
 
     #[test]

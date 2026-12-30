@@ -912,6 +912,23 @@ endpoint RemoveIcsCalendar DELETE /calendars/ics/{id: String} -> {
   404 -> Problem
 }
 
+/* A mail account the Mail tab can show: Gmail, or one at another IMAP server. id is the name of its Connector, and what
+   the other mail endpoints take as account. name is "Gmail" or the short name the user gave the account. labels, archive
+   and spam say what the account can do besides listing and reading. */
+type MailAccount {
+  id: String,
+  name: String,
+  address: String?,
+  labels: Boolean,
+  archive: Boolean,
+  spam: Boolean
+}
+
+/* Gmail first. Empty without a mail account. */
+endpoint ListMailAccounts GET /mail/accounts -> {
+  200 -> MailAccount[]
+}
+
 /* The Mail tab (ADR 0034): the user's own Gmail, read through the Gmail Connector for the user. The model sees a mail only when the user asks for mail assist (ADR 0038) or attaches it to a Session with DiscussMail (ADR 0058). configured is false when the Connector is off; the lists are then empty. kind is system or user. */
 type MailLabel {
   id: String,
@@ -944,9 +961,10 @@ type MailList {
 /* truncated is true when the Connector cut the body. inInbox is true when the mail has the INBOX label: Archive
    applies to it. archived is true when the mail is out of the inbox and in none of Trash, Spam and Drafts: Move
    to inbox applies to it only (ADR 0066). inSpam is true when the mail has the SPAM label: Not spam applies to it
-   (ADR 0078). */
+   (ADR 0078). account is the id of the mail account the mail is in. */
 type MailMessage {
   id: String,
+  account: String,
   from: String,
   to: String,
   subject: String,
@@ -963,9 +981,12 @@ endpoint ListMailLabels GET /mail/labels -> {
   424 -> Problem
 }
 
-/* q is a Gmail search query; absent lists the inbox. after is the next of the page before. A failed read answers 424. */
-endpoint ListMail GET /mail ?{q: String?, after: String?} -> {
+/* q is a Gmail search query; absent lists the inbox. after is the next of the page before. account is the id of a mail
+   account; absent reads Gmail. A failed read, or an account that is not there, answers 424. An account that does not
+   take the search answers 400 mail-search-refused, with a sentence for the user. */
+endpoint ListMail GET /mail ?{q: String?, after: String?, account: String?} -> {
   200 -> MailList
+  400 -> Problem
   424 -> Problem
 }
 

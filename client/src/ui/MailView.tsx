@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ApprovalChoice, HarnessValues, MailActOutcome, MailLabel, MailLabelListing, MailListing, MailMessage, MailSummary } from "../capture/port";
+import { BackendRejected, type ApprovalChoice, type HarnessValues, type MailAccount, type MailActOutcome, type MailLabel, type MailLabelListing, type MailListing, type MailMessage, type MailSummary } from "../capture/port";
 import { BusyButton, MailAssistPane, type MailAssistActions } from "./MailAssist";
 import { MailActsPanel, useMailActs, type MailAct, type MailActsView } from "./MailActs";
 import { RelatedPagesPanel, type RelatedPagesActions } from "./RelatedPages";
@@ -7,11 +7,13 @@ import { MailRun, type MailRunActions, type RunMailProps } from "./MailRun";
 import { LoadingRows } from "./LoadingRows";
 import { SegmentedTabs } from "./SegmentedTabs";
 import { useMediaQuery } from "./motion";
-import { DRAFT_REPLIES, INBOX_RUN, fullDate, folders, initials, listDate, paragraphs, parseSender, stepSelection, summaryOf, unchanged, withMail, withoutMail } from "./mail";
+import { DRAFT_REPLIES, INBOX_RUN, PLAIN_FOLDERS, fullDate, folders, initials, listDate, paragraphs, parseSender, stepSelection, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 export interface MailViewProps {
+  /** The mail accounts, Gmail first. */
+  onAccounts: () => Promise<MailAccount[]>;
   onLabels: () => Promise<MailLabelListing>;
-  onList: (query: string, after?: string) => Promise<MailListing>;
+  onList: (query: string, after?: string, account?: string) => Promise<MailListing>;
   /** The mails with a saved draft, the list of the Draft replies folder. */
   onDrafts: (after?: string) => Promise<MailListing>;
   onGet: (id: string) => Promise<MailMessage | undefined>;
@@ -33,6 +35,8 @@ export interface MailViewProps {
 }
 
 const INBOX = "in:inbox";
+/** The account a list is of while the backend names none. */
+const GMAIL = "gmail";
 
 interface Shown {
   messages: MailSummary[];
@@ -42,6 +46,7 @@ interface Shown {
 
 // In memory only, keyed by the backend call, so the tab opens on the last list and refreshes it; a reload forgets it.
 const shownLists = new WeakMap<MailViewProps["onList"], Map<string, Shown>>();
+const shownAccounts = new WeakMap<MailViewProps["onAccounts"], { accounts: MailAccount[]; chosen?: string }>();
 const shownLabels = new WeakMap<MailViewProps["onLabels"], MailLabel[]>();
 
 function listsOf(onList: MailViewProps["onList"]): Map<string, Shown> {
@@ -50,15 +55,50 @@ function listsOf(onList: MailViewProps["onList"]): Map<string, Shown> {
   return lists;
 }
 
+/** Where a list is kept. Draft replies are the same list in every account. */
+function listKey(account: string, query: string): string {
+  return query === DRAFT_REPLIES.query ? query : `${account} ${query}`;
+}
+
+/** The accounts to choose from; nothing with one account. */
+export function AccountSwitch({ accounts, selected, onSelect }: { accounts: MailAccount[]; selected?: string; onSelect: (id: string) => void }) {
+  if (accounts.length < 2) return null;
+  return (
+    <SegmentedTabs
+      label="Mail accounts"
+      manual
+      panelId="mail-folder-panel"
+      idPrefix="mail-account"
+      tabs={accounts.map(({ id, name, address }) => ({
+        id,
+        label: (
+          <>
+            {name}
+            {address && <span className="ml-2 hidden font-normal text-muted @3xl:inline">{address}</span>}
+          </>
+        ),
+      }))}
+      selected={selected}
+      onSelect={onSelect}
+    />
+  );
+}
+
 function typing(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
 }
 
 /**
- * The Mail tab (ADR 0034): the user's own mailbox, read for the user. Folders, the list of a search and one mail in
- * a reading pane. The mailbox is read-only; the reading pane asks the local model about the open mail (ADR 0038).
+ * The Mail tab (ADR 0034): the user's own mailboxes, read for the user, one account at a time. Folders, the list of a
+ * search and one mail in a reading pane. The mailbox is read-only; the reading pane asks the local model about the open mail (ADR 0038).
  */
-export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run, openId, onOpenId, openQuery, related, onOpenFeature }: MailViewProps) {
+export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist, onAct, run, openId, onOpenId, openQuery, related, onOpenFeature }: MailViewProps) {
+  /** Undefined until the backend answered: only then is it known which account to list. */
+  const [accounts, setAccounts] = useState(() => shownAccounts.get(onAccounts)?.accounts);
+  /** The account the user chose; without a choice, the first. */
+  const [chosen, setChosen] = useState(() => shownAccounts.get(onAccounts)?.chosen);
+  const account = accounts?.find((known) => known.id === chosen) ?? accounts?.[0];
+  const accountId = account?.id ?? GMAIL;
   const [labels, setLabels] = useState<MailLabel[]>(() => shownLabels.get(onLabels) ?? []);
   const [configured, setConfigured] = useState<boolean | undefined>(undefined);
   const [query, setQuery] = useState(openQuery ?? INBOX);
@@ -68,7 +108,8 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
   const [capped, setCapped] = useState(false);
   const [more, setMore] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
+  /** Why there is no list; `retry` when asking again can help. */
+  const [failed, setFailed] = useState<{ text: string; retry: boolean } | undefined>(undefined);
   /** Counts Retry presses: each one reads the list again. */
   const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState(-1);
@@ -94,7 +135,8 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
   /** Where each mail archived here stood in the inbox, so Undo puts it back there and Next mail opens the one after. */
   const archived = useRef(new Map<string, { mail: MailSummary; at: number }>());
   const now = useMemo(() => new Date(), [messages]);
-  const folderList = useMemo(() => folders(labels), [labels]);
+  const hasLabels = account?.labels ?? true;
+  const folderList = useMemo(() => (hasLabels ? folders(labels) : PLAIN_FOLDERS), [labels, hasLabels]);
   /** The example in the search placeholder only fits a wide pane. */
   const wide = useMediaQuery("(min-width: 768px)");
   /** Which ends of the sideways-scrolling folder chips have more chips past them: those ends fade out. */
@@ -138,8 +180,18 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
         ? Promise.resolve({ configured: true, messages: [], capped: false }) // the Run view reads its own report
         : wanted === DRAFT_REPLIES.query
           ? onDrafts(after)
-          : onList(wanted, after),
-    [onList, onDrafts],
+          : onList(wanted, after, accountId),
+    [onList, onDrafts, accountId],
+  );
+  const failure = useCallback(
+    (error: unknown) =>
+      error instanceof BackendRejected && error.code === "mail-search-refused"
+        ? { text: error.message, retry: false }
+        : {
+            text: accountId === GMAIL ? "Gmail did not answer. Check the Connector and try again." : `The mail account ${account?.name} did not answer. Try again.`,
+            retry: true,
+          },
+    [accountId, account?.name],
   );
 
   /** The draft is gone: out of the shown Draft replies, which the folder reads again when it opens. */
@@ -178,17 +230,35 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
     [assist, onList, discarded],
   );
 
+  useEffect(() => {
+    let live = true;
+    onAccounts().then(
+      (listed) => live && setAccounts(listed),
+      () => live && setAccounts((known) => known ?? []),
+    );
+    return () => {
+      live = false;
+    };
+  }, [onAccounts]);
+
+  useEffect(() => {
+    if (accounts) shownAccounts.set(onAccounts, { accounts, chosen });
+  }, [onAccounts, accounts, chosen]);
+
   // The search of the address replaces the list; the address stays, so a reload runs it again. The search field takes
-  // the focus: the link that opened it left with its view.
+  // the focus: the link that opened it left with its view. It is a search of Gmail, the first account.
   useEffect(() => {
     if (openQuery === undefined) return;
+    setChosen(undefined);
     setDraft(openQuery);
     setQuery(openQuery);
     setReading(false);
     searchRef.current?.focus();
   }, [openQuery]);
 
+  const ready = accounts !== undefined;
   useEffect(() => {
+    if (!ready || !hasLabels) return;
     let live = true;
     onLabels().then(
       (listing) => {
@@ -202,21 +272,26 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
     return () => {
       live = false;
     };
-  }, [onLabels]);
+  }, [onLabels, ready, hasLabels]);
 
+  // Another list empties the pane. Not when the accounts arrive: a mail opened from its address may be there already.
   useEffect(() => {
-    const request = ++requests.current;
-    const lists = listsOf(onList);
-    const cached = lists.get(query);
-    setFailed(false);
-    setMore(false);
-    setSelected(-1);
     setOpen(undefined);
     setOpenFailed(false);
     readId.current = undefined;
     reads.current++;
     setReading(false);
     setNotice("");
+  }, [query, chosen, onList, attempt]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const request = ++requests.current;
+    const lists = listsOf(onList);
+    const cached = lists.get(listKey(accountId, query));
+    setFailed(undefined);
+    setMore(false);
+    setSelected(-1);
     if (cached) {
       setMessages(cached.messages);
       setNext(cached.next);
@@ -234,7 +309,7 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
         if (cached && unchanged(shown, listing)) return;
         // shortcut: a changed first page replaces the pages loaded so far; merge them if users miss them.
         requests.current++;
-        lists.set(query, { messages: listing.messages, next: listing.next, capped: listing.capped });
+        lists.set(listKey(accountId, query), { messages: listing.messages, next: listing.next, capped: listing.capped });
         setMessages(listing.messages);
         setNext(listing.next);
         setCapped(listing.capped);
@@ -242,17 +317,17 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
         const openId = shown[selectedRef.current]?.id;
         setSelected(openId === undefined ? -1 : listing.messages.findIndex((hit) => hit.id === openId));
       },
-      () => {
+      (error: unknown) => {
         if (request !== requests.current || cached) return;
         setMessages([]);
         setNext(undefined);
         setCapped(false);
-        setFailed(true);
+        setFailed(failure(error));
         setMore(false);
         setLoading(false);
       },
     );
-  }, [query, onList, listOf, attempt]);
+  }, [query, onList, listOf, failure, accountId, ready, attempt]);
 
   useEffect(() => {
     if (focusRow === undefined) return;
@@ -272,16 +347,16 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
         if (request !== requests.current) return;
         setMessages((current) => {
           const messages = [...current, ...listing.messages];
-          listsOf(onList).set(query, { messages, next: listing.next, capped: listing.capped });
+          listsOf(onList).set(listKey(accountId, query), { messages, next: listing.next, capped: listing.capped });
           return messages;
         });
         setNext(listing.next);
         setCapped(listing.capped);
         setMore(false);
       },
-      () => {
+      (error: unknown) => {
         if (request !== requests.current) return;
-        setFailed(true);
+        setFailed(failure(error));
         setMore(false);
       },
     );
@@ -324,8 +399,10 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
     runRef.current.onReport().then(
       (report) => {
         if (stale) return;
-        if (report?.rows.some((row) => row.mailId === openId && row.found)) setQuery(INBOX_RUN.query);
-        else inInbox();
+        if (report?.rows.some((row) => row.mailId === openId && row.found)) {
+          setChosen(undefined); // a run reads Gmail
+          setQuery(INBOX_RUN.query);
+        } else inInbox();
       },
       inInbox,
     );
@@ -398,12 +475,13 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
   /** The mail leaves the shown and the cached inbox on archive, and comes back to both. Other lists keep it: it is in All Mail. */
   function acted(act: MailAct, message: MailMessage) {
     const lists = listsOf(onList);
-    const cached = lists.get(INBOX);
-    const shownInbox = query === INBOX ? messages : undefined;
+    const inbox = listKey(message.account, INBOX);
+    const cached = lists.get(inbox);
+    const shownInbox = query === INBOX && accountId === message.account ? messages : undefined;
     if (act === "archive") {
       const at = withoutMail(shownInbox ?? cached?.messages ?? [], message.id).at;
       archived.current.set(message.id, { mail: summaryOf(message), at });
-      if (cached) lists.set(INBOX, { ...cached, messages: withoutMail(cached.messages, message.id).messages });
+      if (cached) lists.set(inbox, { ...cached, messages: withoutMail(cached.messages, message.id).messages });
       if (shownInbox) {
         setMessages(withoutMail(shownInbox, message.id).messages);
         setSelected(-1);
@@ -412,7 +490,7 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
       const known = archived.current.get(message.id);
       archived.current.delete(message.id);
       const back = (list: MailSummary[]) => withMail(list, known?.mail ?? summaryOf(message), known?.at ?? -1);
-      if (cached) lists.set(INBOX, { ...cached, messages: back(cached.messages) });
+      if (cached) lists.set(inbox, { ...cached, messages: back(cached.messages) });
       if (shownInbox) {
         const restored = back(shownInbox);
         setMessages(restored);
@@ -457,6 +535,14 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
   function choose(folderQuery: string) {
     setDraft("");
     list(folderQuery);
+  }
+
+  function chooseAccount(id: string) {
+    if (id === accountId) return;
+    setDraft("");
+    setQuery(INBOX);
+    setChosen(id);
+    onOpenId?.(undefined);
   }
 
   if (configured === false) {
@@ -523,6 +609,7 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
             </button>
           </form>
         </div>
+        <AccountSwitch accounts={accounts ?? []} selected={accountId} onSelect={chooseAccount} />
         <div
           ref={chipsRef}
           onScroll={measureChips}
@@ -569,11 +656,13 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
           {failed && (
             <div className="flex flex-col items-start gap-3 p-4">
               <p role="alert" className="m-0 text-sm text-danger">
-                Gmail did not answer. Check the Connector and try again.
+                {failed.text}
               </p>
-              <button type="button" onClick={() => setAttempt((count) => count + 1)} className="hud-button">
-                Retry
-              </button>
+              {failed.retry && (
+                <button type="button" onClick={() => setAttempt((count) => count + 1)} className="hud-button">
+                  Retry
+                </button>
+              )}
             </div>
           )}
           {!loading && !failed && messages.length === 0 && (
@@ -639,6 +728,7 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
         >
           <ReadingPane
             message={open}
+            accounts={accounts ?? []}
             failed={openFailed}
             loading={openId !== undefined}
             onBack={close}
@@ -664,6 +754,7 @@ export function MailView({ onLabels, onList, onDrafts, onGet, assist, onAct, run
 }
 
 interface OpenMailProps {
+  accounts: MailAccount[];
   onBack?: () => void;
   /** What Back returns to: the folder or the search results. */
   backLabel: string;
@@ -796,8 +887,10 @@ function DiscardUnread({ onDiscard }: { onDiscard: () => Promise<void> }) {
 }
 
 /** One open mail, keyed by it: the acts and what the model wrote about it start again for each mail. */
-function OpenMail({ message, onBack, backLabel, assist, settings, onAct, related, onActed, nextIndex, onOpenIndex }: { message: MailMessage } & OpenMailProps) {
+function OpenMail({ message, accounts, onBack, backLabel, assist, settings, onAct, related, onActed, nextIndex, onOpenIndex }: { message: MailMessage } & OpenMailProps) {
   const acts = useMailActs(message.id, message.inInbox, message.archived, onAct, (act) => onActed(act, message), message.inSpam);
+  const own = accounts.find((account) => account.id === message.account);
+  const canAct = own === undefined || own.archive || own.spam;
   const next = nextIndex(message.id);
   const openNext = next >= 0 ? () => onOpenIndex(next) : undefined;
   return (
@@ -805,7 +898,7 @@ function OpenMail({ message, onBack, backLabel, assist, settings, onAct, related
       <button type="button" onClick={onBack} className="hud-button back-button self-start @3xl:hidden">
         {backLabel}
       </button>
-      <MailContent message={message} assist={assist} settings={settings} related={related} acts={acts} onNext={openNext} />
+      <MailContent message={message} assist={assist} settings={settings} related={related} acts={canAct ? acts : undefined} onNext={openNext} />
     </div>
   );
 }

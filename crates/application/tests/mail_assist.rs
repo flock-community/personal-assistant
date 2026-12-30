@@ -628,6 +628,26 @@ async fn without_gmail_a_wake_does_nothing_and_fails_nothing() {
     );
 }
 
+/// What the user asked about a mail is stored for every account, so it also goes at its time without Gmail.
+#[tokio::test]
+async fn with_only_another_mail_account_the_sweeper_runs_and_the_drafts_are_listed() {
+    let work = StubConnector::with_tools("mail-work", Vec::new());
+    *work.result.lock().unwrap() = Some(r#"{"id":"mail-work_1-a","subject":"Hi"}"#.into());
+    let fakes = Fakes::new().with_connector(work);
+    let clock = TestClock::new();
+    let services = services_on(&fakes, &clock);
+    fakes.store.save(&row("mail-work_1-a", MailAssistKind::Draft, clock.now())).unwrap();
+
+    services.mail_assist.wake().await;
+
+    assert_eq!(fakes.store.last_run("sweep").unwrap(), Some(clock.now()));
+    let drafts = services.mail_assist.drafts(None).await.unwrap();
+    assert_eq!(
+        (drafts.messages[0].id.as_str(), drafts.messages[0].subject.as_str()),
+        ("mail-work_1-a", "Hi")
+    );
+}
+
 #[test]
 fn the_wake_interval_is_never_less_than_a_minute_also_for_a_configured_zero() {
     let fakes = Fakes::new().with_gmail_mails(0);

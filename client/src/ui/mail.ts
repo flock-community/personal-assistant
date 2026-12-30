@@ -124,6 +124,9 @@ export function labelQuery(name: string): string {
   return `label:"${name.replace(/"/g, "")}"`;
 }
 
+/** The folders of a mail account without labels. Draft replies holds the drafts of every account. */
+export const PLAIN_FOLDERS: Folder[] = [{ query: systemQuery("INBOX"), name: FOLDER_NAMES.INBOX! }, DRAFT_REPLIES];
+
 /** The index j and k move to, kept inside the list. -1 means nothing is selected yet. */
 export function stepSelection(current: number, length: number, delta: 1 | -1): number {
   if (length === 0) return -1;

@@ -322,9 +322,9 @@ impl MailAssistService {
     }
 
     /// One wake of the background task: the sweeper when it is due, then the prefetch when it is due. It does
-    /// nothing while the Gmail Connector is off.
+    /// nothing without a mail account. The prefetch reads Gmail only.
     pub async fn wake(&self) {
-        if !self.mail.configured() {
+        if self.mail.accounts().is_empty() {
             return;
         }
         let settings = self.settings.get().mail_assist;
@@ -731,7 +731,7 @@ impl MailAssist for MailAssistService {
     }
 
     async fn drafts(&self, after: Option<&str>) -> Result<MailSearch, StoreError> {
-        if !self.mail.configured() {
+        if self.mail.accounts().is_empty() {
             return Ok(MailSearch { messages: Vec::new(), next: None, capped: false });
         }
         let offset = after.and_then(|after| after.parse().ok()).unwrap_or(0);

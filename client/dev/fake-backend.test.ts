@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { answerCalendars, createCalendarData } from "./fake-calendars";
-import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, mailDrafts, mailAct, runMailInbox, informMailRunRow, undoInformMailRunRow, vaultNotes, proposeMailAct, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
+import { REPLY_DELAY_MS, answerApproval, calendar, closeSession, createStore, mailList, mailMessage, mailAssist, mailDrafts, mailAct, runMailInbox, informMailRunRow, undoInformMailRunRow, workMailList, vaultNotes, proposeMailAct, summarizeMail, checkMail, reviseMailDraft, saveMailDraft, deleteMailDraft, discussMail, removeSessionMail, eraseEverything, eraseFacts, eraseRelation, findFacts, getSession, listRelations, relationFacts, renameRelation, listSessions, modelHealth, openSession, pendingApprovals, postMessages, retryReply, switchModel } from "./fake-backend";
 
 /**
  * The seed of the real server's test suite: the
@@ -373,6 +373,17 @@ describe("mail", () => {
     expect([first.messages.length, first.next, first.capped]).toEqual([25, "25", false]);
     const last = mailList("many", "175");
     expect([last.messages[24]!.id, last.next, last.capped]).toEqual(["big-200", undefined, true]);
+  });
+  it("has a second account only when asked, which lists its inbox in pages and refuses a search", () => {
+    const store = createStore();
+    const first = workMailList("in:inbox");
+    const id = "mail-work_1-fake";
+
+    expect(first.body).toMatchObject({ messages: expect.arrayContaining([expect.objectContaining({ id })]), next: "25" });
+    expect(workMailList("in:inbox", "25").body).toMatchObject({ next: undefined });
+    expect(workMailList("planning")).toMatchObject({ status: 400, body: { code: "mail-search-refused" } });
+    expect(mailMessage(id, store)).toBeUndefined();
+    expect(mailMessage(id, { ...store, secondMailAccount: true })?.account).toBe("mail-work");
   });
   it("reads one mail and nothing for an unknown id", () => {
     expect(mailMessage("m2")?.subject).toBe("Your appointment for a new passport");

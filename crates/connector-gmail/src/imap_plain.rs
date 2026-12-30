@@ -1,0 +1,335 @@
+//! A mail account at any IMAP server, behind the tools `search_messages` and `get_message`. The server has none of
+//! Gmail's extensions, so the ids are made here: `mail-<name>_<seconds>-<hash>`, from the time the server received the
+//! mail and from headers that hold something only that server wrote. An id is found again by reading the mails of those
+//! days, so it needs no table, and it stays the same after a move or a restart. Every folder is opened read-only.
+
+use std::collections::HashSet;
+use std::sync::LazyLock;
+
+use regex::Regex;
+use sha2::{Digest, Sha256};
+
+use crate::config::MailAccountConfig;
+use crate::gmail::{MAX_BODY_CHARS, MessageDetail, MessageSummary, SearchPage};
+use crate::imap::{Fetched, Folder, INBOX_FOLDER, ImapMailbox, Session, fetched, page_before, page_of};
+use crate::imap_connection::{Command, IDENTITY_HEADERS, seconds};
+use crate::message_text::take;
+use crate::raw_message::RawMessage;
+use crate::server::Mailbox;
+use crate::{Failure, invalid};
+
+/// The backend's adapter (`crates/adapters/src/outbound/connector/mail_imap.rs`) matches on these two texts.
+const SEARCH_REFUSED: &str = "This mail account can only show its inbox. Searching it is not possible yet.";
+const NOT_FOUND: &str = "That mail is not in this mail account any more.";
+
+const DAY: i64 = 24 * 60 * 60;
+/// How many mails one command names, so its line stays short enough for every server.
+const AT_ONCE: usize = 500;
+/// The most mails of the days around an id that are read in one folder.
+/// shortcut: a mail past them is not found, as after an import of a whole mailbox in one day. Upgrade by asking for its
+/// Message-ID as well.
+const MAX_SCANNED: usize = 5_000;
+
+/// The part of an id after the name of the account.
+static REST: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("^([0-9a-f]{1,9})-([0-9a-f]{32})$").expect("a valid pattern"));
+
+/// A folder a mail can be in, in the order they are read.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    Inbox,
+    Archive,
+    Junk,
+    Sent,
+    Drafts,
+    Bin,
+    All,
+}
+
+impl Place {
+    /// The mark of RFC 6154, and the names that count when no folder has the mark.
+    fn known_by(self) -> (&'static str, &'static [&'static str]) {
+        match self {
+            Self::Inbox => ("", &[INBOX_FOLDER]),
+            Self::Archive => (r"\Archive", &["Archive", "Archives"]),
+            Self::Junk => (r"\Junk", &["Junk", "Spam"]),
+            Self::Sent => (r"\Sent", &["Sent"]),
+            Self::Drafts => (r"\Drafts", &["Drafts"]),
+            Self::Bin => (r"\Trash", &["Trash"]),
+            Self::All => (r"\All", &[]),
+        }
+    }
+
+    fn folder(self, folders: &[Folder]) -> Option<String> {
+        if self == Self::Inbox {
+            return Some(INBOX_FOLDER.into());
+        }
+        let (mark, names) = self.known_by();
+        let usable = || folders.iter().filter(|f| !f.has_mark(r"\Noselect") && !f.has_mark(r"\NonExistent"));
+        // Some servers keep every folder under the inbox.
+        let own_name = |folder: &Folder| {
+            let name = folder.name.as_str();
+            let inside = name.strip_prefix("INBOX.").or(name.strip_prefix("INBOX/")).unwrap_or(name);
+            names.iter().any(|known| known.eq_ignore_ascii_case(inside))
+        };
+        usable()
+            .find(|folder| folder.has_mark(mark))
+            .or_else(|| usable().find(|folder| own_name(folder)))
+            .map(|folder| folder.name.clone())
+    }
+}
+
+pub struct PlainMailbox {
+    account: String,
+    server: ImapMailbox,
+}
+
+/// What an id says about its mail.
+#[derive(Clone, Debug, PartialEq)]
+struct Identity {
+    seconds: i64,
+    hash: String,
+}
+
+impl PlainMailbox {
+    pub fn new(config: MailAccountConfig) -> Self {
+        Self { account: config.account, server: ImapMailbox::new(config.imap) }
+    }
+
+    fn id(&self, identity: &Identity) -> String {
+        format!("{}_{:x}-{}", self.account, identity.seconds, identity.hash)
+    }
+
+    fn identity(&self, id: &str) -> Result<Identity, Failure> {
+        id.strip_prefix(&self.account)
+            .and_then(|rest| REST.captures(rest.strip_prefix('_')?))
+            .and_then(|parts| {
+                Some(Identity { seconds: i64::from_str_radix(&parts[1], 16).ok()?, hash: parts[2].into() })
+            })
+            .ok_or_else(|| invalid("id is not a mail of this account"))
+    }
+
+    /// The first mail of the thread names it: the start of References, else In-Reply-To, else the mail itself.
+    fn thread_id(&self, mail: &RawMessage, id: &str) -> String {
+        let first = |name| mail.raw_values(name).first().and_then(|value| message_id(value));
+        match first("References").or_else(|| first("In-Reply-To")).or_else(|| first("Message-ID")) {
+            Some(first) => format!("{}_{}", self.account, hash(&[first])),
+            None => id.to_string(),
+        }
+    }
+}
+
+/// The first `<...>` of a header, or its first word.
+fn message_id(header: &str) -> Option<String> {
+    let bracketed = header.find('<').and_then(|at| Some(&header[at..=at + header[at..].find('>')?]));
+    bracketed.or_else(|| header.split_whitespace().next()).map(str::to_string)
+}
+
+/// 128 bits. The parts hold no line break, so two lists of parts never read the same.
+fn hash(parts: &[String]) -> String {
+    let digest = Sha256::digest(parts.join("\n").as_bytes());
+    digest[..16].iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// None for a mail without a time that can be read.
+fn received(mail: &Fetched<'_>) -> Option<i64> {
+    Some(seconds(mail.get("INTERNALDATE")?.text()?)?.max(0))
+}
+
+/// Of the headers in a fixed order and unfolded, so it is the same whatever order the server gives them in.
+fn identity_of(mail: &Fetched<'_>) -> Option<Identity> {
+    // The item is `BODY[HEADER.FIELDS (...)]<0>`: its names are a list, so its value follows what closes the item.
+    let headers = RawMessage::read(mail.get("]")?.bytes()?);
+    let parts: Vec<String> = IDENTITY_HEADERS
+        .iter()
+        .flat_map(|name| headers.raw_values(name).into_iter().map(move |value| format!("{name}: {value}")))
+        .collect();
+    Some(Identity { seconds: received(mail)?, hash: hash(&parts) })
+}
+
+fn whole(mail: &Fetched<'_>) -> Option<RawMessage> {
+    Some(RawMessage::read(mail.get("BODY[]")?.bytes()?))
+}
+
+/// Opens the folder that holds the mail and gives its UID there. Of mails that are the same in all of the identity, the
+/// first one counts.
+async fn find(session: &mut Session, wanted: &Identity) -> Result<(Place, u32), Failure> {
+    let places =
+        [Place::Inbox, Place::Archive, Place::Junk, Place::Sent, Place::Drafts, Place::Bin, Place::All];
+    for place in places {
+        let Some(folder) = place.folder(&session.folders) else { continue };
+        session.open_folder(&folder, false).await?;
+        // The server takes a day in its own time zone, so the days next to it count too.
+        let days = Command::ReceivedOn { from: wanted.seconds - DAY, before: wanted.seconds + 2 * DAY };
+        let mut uids = session.uids(days).await?;
+        uids.sort_unstable();
+        uids.truncate(MAX_SCANNED);
+        for uids in uids.chunks(AT_ONCE) {
+            let lines = session.run(Command::Received(uids)).await?;
+            let mut then: Vec<u32> = fetched(&lines)
+                .filter(|mail| received(mail) == Some(wanted.seconds))
+                .filter_map(|mail| mail.uid())
+                .collect();
+            if then.is_empty() {
+                continue;
+            }
+            then.sort_unstable();
+            let lines = session.run(Command::Identities(&then)).await?;
+            let same = fetched(&lines).filter(|mail| identity_of(mail).as_ref() == Some(wanted));
+            if let Some(uid) = same.filter_map(|mail| mail.uid()).min() {
+                return Ok((place, uid));
+            }
+        }
+    }
+    Err(invalid(NOT_FOUND))
+}
+
+impl Mailbox for PlainMailbox {
+    /// The inbox, newest first by when the mail came in, in pages as [`ImapMailbox`] gives them.
+    async fn search_page(
+        &self,
+        query: &str,
+        max_results: u32,
+        page_token: Option<&str>,
+    ) -> Result<SearchPage, Failure> {
+        if query.trim() != "in:inbox" {
+            return Err(invalid(SEARCH_REFUSED));
+        }
+        let before = page_before(page_token)?;
+        self.server
+            .with_session(async |session| {
+                session.open_folder(INBOX_FOLDER, false).await?;
+                let all = session.uids(Command::All).await?;
+                let (uids, next_page_token) = page_of(all, before, max_results);
+                if uids.is_empty() {
+                    return Ok(SearchPage { messages: Vec::new(), next_page_token });
+                }
+                let lines = session.run(Command::PlainSummaries(&uids)).await?;
+                let mut hits: Vec<(u32, MessageSummary)> = fetched(&lines)
+                    .filter_map(|hit| {
+                        let (id, mail) = (self.id(&identity_of(&hit)?), whole(&hit)?);
+                        let summary = MessageSummary {
+                            thread_id: self.thread_id(&mail, &id),
+                            id,
+                            from: mail.people("From"),
+                            subject: mail.text("Subject"),
+                            date: mail.text("Date"),
+                            snippet: mail.snippet(),
+                        };
+                        Some((hit.uid()?, summary))
+                    })
+                    .collect();
+                hits.sort_unstable_by_key(|(uid, _)| std::cmp::Reverse(*uid));
+                // The same mail twice in the inbox has one id, and is one mail to read.
+                let mut seen = HashSet::new();
+                hits.retain(|(_, hit)| seen.insert(hit.id.clone()));
+                Ok(SearchPage { messages: hits.into_iter().map(|(_, hit)| hit).collect(), next_page_token })
+            })
+            .await
+    }
+
+    /// `authentication_results` stays empty: only Gmail's own header is trusted, and here a sender can write one that
+    /// looks like it. The unsubscribe link is for the Mail Inbox Run, which reads Gmail only.
+    async fn get(&self, id: &str) -> Result<MessageDetail, Failure> {
+        let wanted = self.identity(id)?;
+        self.server
+            .with_session(async |session| {
+                let (place, uid) = find(session, &wanted).await?;
+                let lines = session.run(Command::PlainMessage(uid)).await?;
+                let mail =
+                    fetched(&lines).filter(|mail| mail.uid() == Some(uid)).find_map(|mail| whole(&mail));
+                let mail = mail.ok_or_else(|| invalid(NOT_FOUND))?;
+                let body = mail.body();
+                let kept = take(&body, MAX_BODY_CHARS);
+                Ok(MessageDetail {
+                    id: id.to_string(),
+                    thread_id: self.thread_id(&mail, id),
+                    from: mail.people("From"),
+                    to: mail.people("To"),
+                    subject: mail.text("Subject"),
+                    date: mail.text("Date"),
+                    authentication_results: Vec::new(),
+                    unsubscribe_link: None,
+                    truncated: kept.len() < body.len() || mail.misses_text(),
+                    body: kept.to_string(),
+                    in_inbox: place == Place::Inbox,
+                    archived: matches!(place, Place::Archive | Place::Sent | Place::All),
+                    in_spam: place == Place::Junk,
+                })
+            })
+            .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::ImapConfig;
+    use crate::imap_connection::Value;
+
+    fn mailbox() -> PlainMailbox {
+        let imap = ImapConfig {
+            host: "imap.example.org".into(),
+            address: String::new(),
+            password: String::new(),
+            loopback_port: None,
+        };
+        PlainMailbox::new(MailAccountConfig { account: "mail-abcdefghijkl".into(), imap })
+    }
+
+    fn text(text: &str) -> Value {
+        Value::Text(text.as_bytes().to_vec())
+    }
+
+    /// As the server answers it, received at `date` with these headers.
+    fn answered(date: &str, headers: &str) -> Vec<Value> {
+        let names = Value::List(IDENTITY_HEADERS.map(text).to_vec());
+        vec![
+            text("BODY[HEADER.FIELDS"),
+            names,
+            text("]<0>"),
+            text(&format!("{headers}\r\n")),
+            text("INTERNALDATE"),
+            text(date),
+        ]
+    }
+
+    const OWN: &str = "Received: by mail.example.org id q1\r\n";
+    const SENT: &str = "From: a@example.com\r\nSubject: Hi\r\nDate: Mon, 5 Oct 2026 09:00:00 +0000\r\nMessage-ID: <1@example.com>\r\n";
+    const AT: &str = "05-Oct-2026 09:00:00 +0000";
+
+    fn id(date: &str, headers: &str) -> String {
+        mailbox().id(&identity_of(&Fetched(&answered(date, headers))).unwrap())
+    }
+
+    #[test]
+    fn a_copy_that_differs_only_in_what_the_server_wrote_has_another_id() {
+        let own = id(AT, &format!("{OWN}{SENT}"));
+        assert_ne!(own, id(AT, &format!("{}{SENT}", OWN.replace("q1", "q2"))));
+        assert_ne!(own, id("05-Oct-2026 09:00:01 +0000", &format!("{OWN}{SENT}")));
+        // A sender cannot move a header of its own into the place of another.
+        assert_ne!(own, id(AT, &format!("{OWN}{}", SENT.replace("Subject: Hi", "Subject: From: Hi"))));
+    }
+
+    #[test]
+    fn the_id_does_not_depend_on_the_zone_the_order_or_the_folds_the_server_answers_with() {
+        let own = id(AT, &format!("{OWN}{SENT}"));
+        assert_eq!(own, id("05-Oct-2026 11:00:00 +0200", &format!("{SENT}{OWN}")));
+        assert_eq!(own, id(AT, &format!("{}{SENT}", OWN.replace(" id", "\r\n\tid"))));
+        assert!(own.len() <= 64, "{own}");
+        assert_eq!(mailbox().id(&mailbox().identity(&own).unwrap()), own);
+    }
+
+    #[test]
+    fn a_reply_is_in_the_thread_of_the_first_mail() {
+        let thread = |headers: &str| {
+            mailbox().thread_id(&RawMessage::read(format!("{headers}\r\n\r\nhi").as_bytes()), "own")
+        };
+        let first = thread("Message-ID: <1@x>");
+        assert!(first.starts_with("mail-abcdefghijkl_"));
+        assert_eq!(thread("Message-ID: <2@x>\r\nIn-Reply-To: <1@x>"), first);
+        assert_eq!(thread("Message-ID: <3@x>\r\nIn-Reply-To: <2@x>\r\nReferences: <1@x>\r\n <2@x>"), first);
+        assert_ne!(thread("Message-ID: <4@x>"), first);
+        assert_eq!(thread("Subject: none"), "own");
+    }
+}

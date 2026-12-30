@@ -1003,19 +1003,53 @@ pub struct MailLabel {
 #[error("the mailbox did not answer")]
 pub struct MailUnavailable;
 
-/// The user's mailbox as the Mail tab reads it (ADR 0034). Read-only; the model is not involved.
+/// A mail account the Mail tab can show. `id` is the name of its Connector. The rest says what the account can do
+/// besides searching and reading.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailAccount {
+    pub id: String,
+    /// "Gmail", or the short name the user gave the account.
+    pub name: String,
+    pub address: Option<String>,
+    pub labels: bool,
+    pub archive: bool,
+    pub spam: bool,
+}
+
+/// Why an account gave no list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum MailListRefused {
+    #[error(transparent)]
+    Unavailable(#[from] MailUnavailable),
+    /// The account does not take this search. The text is for the user.
+    #[error("{}", super::outbound::MAIL_SEARCH_REFUSED)]
+    Query,
+}
+
+/// The user's mailboxes as the Mail tab reads them (ADR 0034). Read-only; the model is not involved.
 #[async_trait]
 pub trait Mail: Send + Sync {
-    /// False when the Gmail Connector is off; every read then answers empty.
+    /// False when the Gmail Connector is off; `labels` and `search` then answer empty.
     fn configured(&self) -> bool;
+
+    /// The mail accounts, Gmail first.
+    fn accounts(&self) -> Vec<MailAccount>;
+
+    /// As `search`, in the mail account with this id. Unavailable for an account that is not there.
+    async fn list(
+        &self,
+        account: &str,
+        query: &str,
+        after: Option<&str>,
+    ) -> Result<MailSearch, MailListRefused>;
 
     async fn labels(&self) -> Result<Vec<MailLabel>, MailUnavailable>;
 
-    /// A page of the mails matching a Gmail search `query`, newest first, and never more than [`MAIL_CAP`] mails
+    /// A page of the mails in Gmail matching a Gmail search `query`, newest first, and never more than [`MAIL_CAP`] mails
     /// over all pages. A blank query lists the inbox. `after` is the `next` of the page before.
     async fn search(&self, query: &str, after: Option<&str>) -> Result<MailSearch, MailUnavailable>;
 
-    /// None when there is no such mail.
+    /// From the account the id names. None when there is no such mail, or when it is Gmail's and Gmail is off.
     async fn message(&self, id: &str) -> Result<Option<MailMessage>, MailUnavailable>;
 }
 

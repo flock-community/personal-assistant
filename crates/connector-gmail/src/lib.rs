@@ -1,6 +1,6 @@
 //! The Gmail Connector (ADR 0022): an MCP server over stdio that the backend starts. Its nine tools are an allow-list
 //! in code; it reaches only Gmail's REST API and Google's OAuth token endpoint, or, with an app password, Gmail's IMAP
-//! server (ADR 0089).
+//! server (ADR 0089). Started for another mail account, it reaches only the IMAP server of that account.
 
 pub mod config;
 pub mod consent;
@@ -8,6 +8,7 @@ pub mod gmail;
 pub mod http;
 pub mod imap;
 mod imap_connection;
+pub mod imap_plain;
 pub mod message_text;
 mod raw_message;
 pub mod server;

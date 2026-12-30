@@ -2,9 +2,11 @@
 
 use std::sync::Arc;
 
-use pa_application::port::inbound::Mail;
+use pa_application::port::inbound::{Mail, MailAccount, MailListRefused};
+use pa_application::port::outbound::{MAIL_NOT_FOUND, MAIL_SEARCH_REFUSED};
 use pa_application::service::MailService;
-use pa_application::testing::Fakes;
+use pa_application::testing::{Fakes, StubConnector};
+use pa_domain::connector::{ApprovalChoice, ConnectorTool, ToolKind};
 
 struct App {
     services: Services,
@@ -146,4 +148,94 @@ async fn the_reads_write_no_approval_and_no_disclosure() {
 
     use pa_application::port::outbound::DisclosureStore;
     assert!(store.all().unwrap().is_empty());
+}
+
+/// Gmail next to the mail account `mail-work`, which only searches and reads.
+fn two_accounts() -> (Fakes, Arc<StubConnector>) {
+    let tool = |name: &str| ConnectorTool {
+        name: name.into(),
+        description: String::new(),
+        parameters_schema: "{}".into(),
+        kind: ToolKind::Lookup,
+        choices: vec![ApprovalChoice::Once],
+    };
+    let work = StubConnector::with_tools("mail-work", vec![tool("search_messages"), tool("get_message")]);
+    let mut fakes = Fakes::new().with_gmail();
+    let work = Arc::new(work);
+    fakes.connectors.push(work.clone());
+    (fakes, work)
+}
+
+#[tokio::test]
+async fn each_mail_account_is_listed_with_what_it_can_do_and_read_through_its_own_connector() {
+    let (fakes, work) = two_accounts();
+    let gmail = fakes.gmail.clone().unwrap();
+    let app = app(fakes);
+    let mail = &app.services.mail;
+
+    let accounts = mail.accounts();
+    let ids: Vec<&str> = accounts.iter().map(|account| account.id.as_str()).collect();
+    assert_eq!(ids, ["gmail", "mail-work"]);
+    assert_eq!(accounts[0].name, "Gmail");
+    assert_eq!(
+        accounts[1],
+        MailAccount {
+            id: "mail-work".into(),
+            name: "work".into(),
+            address: None,
+            labels: false,
+            archive: false,
+            spam: false
+        }
+    );
+
+    *work.result.lock().unwrap() =
+        Some(r#"{"messages":[{"id":"mail-work_1-a","subject":"Hi"}],"next_page_token":"7"}"#.into());
+    let page = mail.list("mail-work", "", None).await.unwrap();
+    assert_eq!((page.messages[0].id.as_str(), page.next.as_deref()), ("mail-work_1-a", Some("1:7")));
+    *work.result.lock().unwrap() = Some(r#"{"id":"mail-work_1-a","subject":"Hi"}"#.into());
+    assert_eq!(mail.message("mail-work_1-a").await.unwrap().unwrap().subject, "Hi");
+    let called: Vec<String> = work.calls().iter().map(|(tool, _)| tool.clone()).collect();
+    assert_eq!(called, ["search_messages", "get_message"]);
+    assert!(gmail.calls().is_empty());
+
+    mail.list("gmail", "from:anna", None).await.unwrap();
+    mail.search("from:anna", None).await.unwrap();
+    assert_eq!(gmail.calls().len(), 2, "a search that names no account reads Gmail");
+    assert_eq!(work.calls().len(), 2);
+}
+
+/// Gmail's own check of an id takes these too, so it must never see them.
+#[tokio::test]
+async fn a_mail_or_a_list_of_an_unknown_account_is_unavailable_and_reaches_no_connector() {
+    let (fakes, work) = two_accounts();
+    let gmail = fakes.gmail.clone().unwrap();
+    let app = app(fakes);
+    let mail = &app.services.mail;
+
+    for id in ["mail-home_1-a", "mail-", "mail-WORK_1-a", "mail-workx_1-a", "mail-_1", "mail-a-b"] {
+        assert!(mail.message(id).await.is_err(), "{id}");
+    }
+    for account in ["mail-home", "", "stub", "vault", "GMAIL"] {
+        assert!(
+            matches!(mail.list(account, "", None).await, Err(MailListRefused::Unavailable(_))),
+            "{account}"
+        );
+    }
+    assert!(gmail.calls().is_empty() && work.calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_search_the_account_does_not_take_and_a_mail_that_is_gone_are_told_apart_from_a_failure() {
+    let (fakes, work) = two_accounts();
+    let app = app(fakes);
+    let mail = &app.services.mail;
+
+    *work.error.lock().unwrap() = Some(MAIL_SEARCH_REFUSED.into());
+    let refused = mail.list("mail-work", "from:anna", None).await;
+    assert!(matches!(refused, Err(MailListRefused::Query)));
+    *work.error.lock().unwrap() = Some(MAIL_NOT_FOUND.into());
+    assert_eq!(mail.message("mail-work_1-a").await.unwrap(), None);
+    *work.error.lock().unwrap() = Some("down".into());
+    assert!(mail.message("mail-work_1-a").await.is_err());
 }

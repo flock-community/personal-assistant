@@ -1,0 +1,187 @@
+//! A mail account at any IMAP server: the Connector binary over MCP against a fake server without Gmail's extensions.
+//! It lists the inbox and reads a mail, and it changes nothing.
+
+mod support;
+
+use serde_json::{Value, json};
+use support::connector::ConnectorProcess;
+use support::imap::{FakeImap, plain_mail};
+
+const NOT_FOUND: &str = "That mail is not in this mail account any more.";
+
+async fn started() -> (FakeImap, ConnectorProcess) {
+    let imap = FakeImap::start_plain().await;
+    let connector = ConnectorProcess::start_mail_account(&imap).await;
+    (imap, connector)
+}
+
+async fn inbox(connector: &mut ConnectorProcess) -> Vec<Value> {
+    let hits = connector.call("search_messages", json!({ "query": "in:inbox" })).await.json();
+    hits.as_array().unwrap().clone()
+}
+
+fn move_to(imap: &FakeImap, subject: &str, folder: &'static str) {
+    let mut state = imap.state();
+    let mail = state.mails.iter_mut().find(|mail| mail.raw.contains(&format!("Subject: {subject}\r\n")));
+    let mail = mail.unwrap();
+    (mail.folder, mail.uid) = (folder, 40);
+}
+
+#[tokio::test]
+async fn the_inbox_is_listed_newest_first_and_a_mail_keeps_its_id_after_a_move_and_a_restart() {
+    let (imap, mut connector) = started().await;
+
+    let hits = inbox(&mut connector).await;
+    let subjects: Vec<&str> = hits.iter().map(|hit| hit["subject"].as_str().unwrap()).collect();
+    assert_eq!(subjects, ["third", "second", "first"]);
+    assert_eq!(hits[0]["from"], "Fake Sender <fake.sender@example.invalid>");
+    assert_eq!(hits[0]["snippet"], "The invented text of third is due) on Friday.");
+    for hit in &hits {
+        let id = hit["id"].as_str().unwrap();
+        assert!(id.starts_with("mail-work_") && id.len() <= 64, "{id}");
+        assert!(id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'), "{id}");
+        let mail = connector.call("get_message", json!({ "id": id })).await.json();
+        assert_eq!((&mail["id"], &mail["subject"]), (&hit["id"], &hit["subject"]));
+        assert_eq!(mail["thread_id"], hit["thread_id"]);
+        assert_eq!((&mail["in_inbox"], &mail["in_spam"]), (&json!(true), &json!(false)));
+        assert!(mail["body"].as_str().unwrap().contains("is due) on Friday."));
+    }
+
+    // Another program archives the first and calls the third spam; the Connector starts again in between.
+    move_to(&imap, "first", "Archief");
+    move_to(&imap, "third", "Ongewenst");
+    connector.close().await;
+    let mut connector = ConnectorProcess::start_mail_account(&imap).await;
+    let archived = connector.call("get_message", json!({ "id": hits[2]["id"] })).await.json();
+    assert_eq!((&archived["subject"], &archived["archived"]), (&json!("first"), &json!(true)));
+    let spam = connector.call("get_message", json!({ "id": hits[0]["id"] })).await.json();
+    let places = (&spam["in_inbox"], &spam["archived"], &spam["in_spam"]);
+    assert_eq!(places, (&json!(false), &json!(false), &json!(true)));
+
+    assert!(imap.writes().is_empty());
+    assert!(imap.state().commands.iter().all(|c| !c.starts_with("SELECT")), "folders open read-only");
+    assert!(imap.state().commands.iter().filter(|c| c.contains("BODY")).all(|c| c.contains("BODY.PEEK[")));
+    connector.close().await;
+}
+
+#[tokio::test]
+async fn the_inbox_is_read_in_pages() {
+    let (_imap, mut connector) = started().await;
+    let mut pages = Vec::new();
+    let mut token = String::new();
+    loop {
+        let query = json!({ "query": "in:inbox", "max_results": 2, "page_token": token });
+        let page = connector.call("search_messages", query).await.json();
+        pages.push(page["messages"].as_array().unwrap().len());
+        match page["next_page_token"].as_str() {
+            Some(next) => token = next.to_string(),
+            None => break,
+        }
+    }
+    assert_eq!(pages, [2, 1]);
+    connector.close().await;
+}
+
+/// The sender can write a header that says Google checked the mail.
+#[tokio::test]
+async fn the_headers_of_a_sender_check_and_an_unsubscribe_link_are_never_passed_on() {
+    let (imap, mut connector) = started().await;
+    assert!(imap.state().mails[0].raw.contains("Authentication-Results: mx.google.com; dmarc=pass"));
+
+    for hit in inbox(&mut connector).await {
+        let mail = connector.call("get_message", json!({ "id": hit["id"] })).await.json();
+        assert_eq!((&mail["authentication_results"], &mail["unsubscribe_link"]), (&json!([]), &Value::Null));
+    }
+    connector.close().await;
+}
+
+/// Two mails that differ only in what the receiving server wrote are two mails, also within one second.
+#[tokio::test]
+async fn a_copy_a_sender_makes_of_a_mail_has_an_id_of_its_own() {
+    let (imap, mut connector) = started().await;
+    let copy = plain_mail(10, "INBOX", "third", "06-Oct-2026 00:10:00 +0200", "q9");
+    imap.state().mails.push(copy);
+
+    let hits = inbox(&mut connector).await;
+    assert_eq!(hits.len(), 4);
+    assert_eq!(hits[0]["subject"], hits[1]["subject"]);
+    assert_ne!(hits[0]["id"], hits[1]["id"]);
+    connector.close().await;
+}
+
+#[tokio::test]
+async fn an_id_that_is_not_of_this_account_is_refused_without_a_question_to_the_server() {
+    let (imap, mut connector) = started().await;
+    let own = inbox(&mut connector).await[0]["id"].as_str().unwrap().to_string();
+    let before = imap.state().commands.len();
+
+    let other = own.replace("mail-work_", "mail-home_");
+    let upper = own.replace("mail-work_", "MAIL-WORK_");
+    for id in ["1a", "18c2f0a1b2c3d4e5", "", "mail-work_", "mail-work", "mail-work_+5-0", &other, &upper] {
+        let refused = connector.call("get_message", json!({ "id": id })).await;
+        assert_eq!((refused.is_error, refused.text.as_str()), (true, "id is not a mail of this account"));
+    }
+    assert_eq!(imap.state().commands.len(), before);
+    connector.close().await;
+}
+
+#[tokio::test]
+async fn an_empty_inbox_is_an_empty_list_and_a_mail_that_is_gone_is_told_apart_from_a_failure() {
+    let (imap, mut connector) = started().await;
+    let id = inbox(&mut connector).await[0]["id"].clone();
+    imap.state().mails.clear();
+
+    assert!(inbox(&mut connector).await.is_empty());
+    let gone = connector.call("get_message", json!({ "id": id })).await;
+    assert_eq!((gone.is_error, gone.text.as_str()), (true, NOT_FOUND));
+    assert_eq!(imap.state().logins, 1, "neither ends the connection");
+    connector.close().await;
+}
+
+#[tokio::test]
+async fn any_other_search_and_every_change_is_refused_and_sends_nothing() {
+    let (imap, mut connector) = started().await;
+    let id = inbox(&mut connector).await[0]["id"].clone();
+    let before = imap.state().commands.len();
+
+    for query in ["from:anna", "in:sent", "in:inbox from:anna", "x\r\na9 LOGOUT"] {
+        let refused = connector.call("search_messages", json!({ "query": query })).await;
+        assert!(refused.is_error);
+        assert_eq!(
+            refused.text,
+            "This mail account can only show its inbox. Searching it is not possible yet."
+        );
+    }
+    for tool in [
+        "list_labels",
+        "modify_labels",
+        "label_assistant",
+        "archive_message",
+        "unarchive_message",
+        "report_spam",
+        "unreport_spam",
+    ] {
+        let refused = connector.call(tool, json!({ "message_id": id })).await;
+        assert_eq!(
+            (refused.is_error, refused.text.as_str()),
+            (true, "This mail account does not offer that")
+        );
+    }
+    assert_eq!(imap.state().commands.len(), before);
+    connector.close().await;
+}
+
+/// A folder without a mark counts when it has the usual name.
+#[tokio::test]
+async fn a_mail_is_found_in_a_folder_called_archive_that_has_no_mark() {
+    let (imap, mut connector) = started().await;
+    let id = inbox(&mut connector).await[1]["id"].clone();
+    connector.close().await;
+    imap.state().plain = Some(vec![("", "INBOX.Archive".into())]);
+    move_to(&imap, "second", "INBOX.Archive");
+
+    let mut connector = ConnectorProcess::start_mail_account(&imap).await;
+    let mail = connector.call("get_message", json!({ "id": id })).await.json();
+    assert_eq!((&mail["subject"], &mail["archived"]), (&json!("second"), &json!(true)));
+    connector.close().await;
+}

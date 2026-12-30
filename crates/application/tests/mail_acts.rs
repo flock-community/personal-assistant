@@ -12,7 +12,7 @@ use pa_application::port::inbound::{
 use pa_application::port::outbound::{ApprovalStore, DisclosureStore, MailAssistStore};
 use pa_application::service::Services;
 use pa_application::settings::Settings;
-use pa_application::testing::Fakes;
+use pa_application::testing::{Fakes, StubConnector};
 use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin};
@@ -417,4 +417,25 @@ async fn deny_sends_nothing_for_report_spam_and_once_writes_the_disclosure_befor
     assert_eq!(gmail.disclosures_at_call(), [1]);
     assert_eq!(disclosures(&fakes).len(), 1);
     assert!(services.approvals.standing_always().await.unwrap().is_empty());
+}
+
+/// The account takes no act yet: nothing is asked, and the act does not go to Gmail.
+#[tokio::test]
+async fn an_act_on_a_mail_of_another_account_never_goes_to_gmail() {
+    let mut fakes = Fakes::new().with_gmail();
+    let work = Arc::new(StubConnector::with_tools("mail-work", Vec::new()));
+    fakes.connectors.push(work.clone());
+    verdict(&fakes, "mail-work_1-a", false, false);
+    let services = services(&fakes);
+
+    for mail in ["mail-work_1-a", "mail-home_1-a"] {
+        for choice in [None, Some(ApprovalChoice::Once), Some(ApprovalChoice::Always)] {
+            for act in [MailAct::Archive, MailAct::Unarchive, MailAct::ReportSpam] {
+                let outcome = services.mail_acts.act(mail, act, choice).await.unwrap();
+                assert_eq!(outcome, MailActOutcome::Unavailable);
+            }
+        }
+    }
+    assert!(fakes.gmail.as_ref().unwrap().calls().is_empty() && work.calls().is_empty());
+    assert!(DisclosureStore::all(&*fakes.store).unwrap().is_empty());
 }

@@ -9,7 +9,8 @@ use serde_json::Value;
 
 use super::ConnectorProcess;
 
-const LOOKUP: [ApprovalChoice; 3] = [ApprovalChoice::Once, ApprovalChoice::Session, ApprovalChoice::Always];
+pub(super) const LOOKUP: [ApprovalChoice; 3] =
+    [ApprovalChoice::Once, ApprovalChoice::Session, ApprovalChoice::Always];
 const OUTWARD_ACT: [ApprovalChoice; 2] = [ApprovalChoice::Once, ApprovalChoice::Session];
 
 /// The Connector's error text when Google does not take the refresh token or the app password. Nothing was changed.
@@ -52,7 +53,7 @@ impl GmailConnector {
     }
 }
 
-fn tool(
+pub(super) fn tool(
     name: &str,
     description: &str,
     schema: &str,

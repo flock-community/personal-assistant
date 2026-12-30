@@ -3278,6 +3278,8 @@ pub struct StubConnector {
     pub calls: Mutex<Vec<(String, String)>>,
     pub disclosures_at_call: Mutex<Vec<Vec<Disclosure>>>,
     pub failing: Mutex<Option<String>>,
+    /// The error of every call.
+    pub error: Mutex<Option<String>>,
     /// What every call answers instead of [`STUB_RESULT`].
     pub result: Mutex<Option<String>>,
 }
@@ -3315,6 +3317,7 @@ impl StubConnector {
             calls: Mutex::new(Vec::new()),
             disclosures_at_call: Mutex::new(Vec::new()),
             failing: Mutex::new(None),
+            error: Mutex::new(None),
             result: Mutex::new(None),
         }
     }
@@ -3355,6 +3358,9 @@ impl Connector for StubConnector {
         self.calls.lock().unwrap().push((tool.into(), arguments.into()));
         if self.failing.lock().unwrap().as_deref() == Some(tool) {
             return Err(ConnectorError("stub failure".into()));
+        }
+        if let Some(error) = self.error.lock().unwrap().clone() {
+            return Err(ConnectorError(error));
         }
         Ok(self.result.lock().unwrap().clone().unwrap_or_else(|| STUB_RESULT.into()))
     }

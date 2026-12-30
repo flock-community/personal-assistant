@@ -13,7 +13,8 @@ use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
 use pa_adapters::outbound::calendar::{self as ics, GuardedGet, IcsExtension};
 use pa_adapters::outbound::connector::{
-    ConnectorProcess, GmailConnector, GmailCredentials, GmailSignIn, WebSearchConnector,
+    ConnectorProcess, GmailConnector, GmailCredentials, GmailSignIn, ImapMailConnector, MAIL_ACCOUNTS,
+    WebSearchConnector, mail_accounts,
 };
 use pa_adapters::outbound::demo::{self, Demo};
 use pa_adapters::outbound::documents::DocumentText;
@@ -136,9 +137,14 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         gmail = Some(running);
     }
     let program = config.connectors.gmail.program();
+    let program = program.canonicalize().unwrap_or(program).to_string_lossy().to_string();
+    if !config.demo.enabled {
+        let storage = ExtensionStorage::new(Arc::new(store.clone()), MAIL_ACCOUNTS);
+        connectors.extend(stored_mail_accounts(&storage, &program, environment));
+    }
     let gmail_sign_in = (!config.demo.enabled).then(|| {
         Arc::new(GmailSignIn::new(
-            program.canonicalize().unwrap_or(program).to_string_lossy().to_string(),
+            program,
             config.gmail_sign_in_environment(environment),
             gmail_storage.clone(),
             gmail,
@@ -222,6 +228,29 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     Ok(App { router, services, calendar_sync })
 }
 
+/// The mail accounts the user added, each with a process of its own. One that cannot be used is left out, so it does not
+/// stop the start.
+fn stored_mail_accounts(
+    storage: &ExtensionStorage,
+    program: &str,
+    environment: &dyn Environment,
+) -> Vec<Arc<dyn Connector>> {
+    let stored = mail_accounts(storage).unwrap_or_else(|e| {
+        tracing::warn!(error = %e, "the backend starts without the mail accounts");
+        Vec::new()
+    });
+    let mut accounts: Vec<Arc<dyn Connector>> = Vec::new();
+    for entry in stored {
+        match ImapMailConnector::new(program.to_string(), entry, environment.var("MAIL_IMAP_URL")) {
+            Some(account) if accounts.iter().all(|other| other.name() != account.name()) => {
+                accounts.push(Arc::new(account));
+            }
+            _ => tracing::warn!("a stored mail account has no usable name of its own and is left out"),
+        }
+    }
+    accounts
+}
+
 /// Where the backend looks for `whisper-server`, the programs of its install (ADR 0068) and `curl` (ADR 0092): its `PATH`, then the
 /// Homebrew folders, which the `PATH` of a program that launchd started leaves out.
 fn search_path(environment: &dyn Environment) -> Vec<std::path::PathBuf> {
@@ -296,7 +325,7 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
         tracing::info!(embedded, "start-up work done");
     });
     watch_memory(services_for_watch);
-    if services_for_mail.mail.configured() {
+    if !services_for_mail.mail.accounts().is_empty() {
         watch_mail(services_for_mail);
     }
     watch_rounds(services_for_rounds);

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, StandingApproval};
-use pa_domain::mail::{InboxRowClosed, MailAssistKind};
+use pa_domain::mail::{GMAIL, InboxRowClosed, MailAssistKind, account_of};
 use pa_domain::model::ApprovalId;
 use serde_json::json;
 
@@ -66,7 +66,8 @@ impl MailActs for MailActService {
         act: MailAct,
         choice: Option<ApprovalChoice>,
     ) -> Result<MailActOutcome, StoreError> {
-        if !self.configured || !is_mail_id(mail_id) {
+        // Another mail account takes no act yet, and its mail must not go to Gmail.
+        if !self.configured || !is_mail_id(mail_id) || account_of(mail_id) != GMAIL {
             return Ok(MailActOutcome::Unavailable);
         }
         // Not spam asks only for a mail that is in Spam. A mail that cannot be read goes on: the Connector refuses it.

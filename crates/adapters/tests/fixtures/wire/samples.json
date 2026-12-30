@@ -2208,6 +2208,7 @@
   {
    "endpoint": "GetMail",
    "json": {
+    "account": "gmail",
     "archived": false,
     "body": "See you at 14:00",
     "date": "Tue, 22 Sep 2026 09:00:00 +0200",
@@ -2228,6 +2229,15 @@
     "code": "mail-not-found"
    },
    "status": 404,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "GetMail",
+   "json": {
+    "code": "mail-unavailable",
+    "description": "The mailbox did not answer"
+   },
+   "status": 424,
    "type": "Problem"
   },
   {
@@ -3090,6 +3100,33 @@
    "type": "IcsCalendar[]"
   },
   {
+   "endpoint": "ListMailAccounts",
+   "json": [
+    {
+     "archive": true,
+     "id": "gmail",
+     "labels": false,
+     "name": "Gmail",
+     "spam": true
+    },
+    {
+     "archive": false,
+     "id": "mail-work",
+     "labels": false,
+     "name": "work",
+     "spam": false
+    }
+   ],
+   "status": 200,
+   "type": "MailAccount[]"
+  },
+  {
+   "endpoint": "ListMailAccounts",
+   "json": [],
+   "status": 200,
+   "type": "MailAccount[]"
+  },
+  {
    "endpoint": "ListMail",
    "json": {
     "capped": false,
@@ -3285,6 +3322,24 @@
    },
    "status": 200,
    "type": "MailList"
+  },
+  {
+   "endpoint": "ListMail",
+   "json": {
+    "code": "mail-search-refused",
+    "description": "This mail account can only show its inbox. Searching it is not possible yet."
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "ListMail",
+   "json": {
+    "code": "mail-unavailable",
+    "description": "The mailbox did not answer"
+   },
+   "status": 424,
+   "type": "Problem"
   },
   {
    "endpoint": "ListMailDrafts",

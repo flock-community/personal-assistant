@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
-    AlwaysWithheld, HarnessView, InboxReport, MailActRequest, MailDraft, MailLabel, MailMessage, MailSearch,
-    ModelHealth, NotebookReading, RelatedPages, RelatedReason, RelationListing, RoundRun, RoundStatus,
-    SendMessages, SessionListItem, SessionView, StoredAssist, SyncView, TranscriptionView, VaultSource,
-    VaultView,
+    AlwaysWithheld, HarnessView, InboxReport, MailAccount, MailActRequest, MailDraft, MailLabel, MailMessage,
+    MailSearch, ModelHealth, NotebookReading, RelatedPages, RelatedReason, RelationListing, RoundRun,
+    RoundStatus, SendMessages, SessionListItem, SessionView, StoredAssist, SyncView, TranscriptionView,
+    VaultSource, VaultView,
 };
 use pa_application::port::outbound::{
     DownloadableModels, HubLogin, InstallState, MemoryShortfall, ModelDownload, ModelOnDisk, ServedModels,
@@ -646,6 +646,17 @@ pub(super) fn calendar_info(
     }
 }
 
+pub(super) fn mail_account(account: MailAccount) -> wire::mail_account::MailAccount {
+    wire::mail_account::MailAccount {
+        id: account.id,
+        name: account.name,
+        address: account.address,
+        labels: account.labels,
+        archive: account.archive,
+        spam: account.spam,
+    }
+}
+
 pub(super) fn mail_labels(configured: bool, labels: &[MailLabel]) -> wire::mail_labels::MailLabels {
     wire::mail_labels::MailLabels {
         configured,
@@ -682,6 +693,7 @@ pub(super) fn mail_list(configured: bool, found: &MailSearch) -> wire::mail_list
 pub(super) fn mail_message(m: &MailMessage) -> wire::mail_message::MailMessage {
     wire::mail_message::MailMessage {
         id: m.id.clone(),
+        account: pa_domain::mail::account_of(&m.id).to_string(),
         from: m.from.clone(),
         to: m.to.clone(),
         subject: m.subject.clone(),

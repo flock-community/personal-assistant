@@ -134,7 +134,7 @@ pub struct Ports {
 
 /// Whether the user connected Gmail: the Mail tab reads it, and a Gmail search can be offered (ADR 0034, ADR 0072).
 pub(crate) fn gmail_connected(ports: &Ports) -> bool {
-    ports.connectors.iter().any(|c| c.name() == mail::CONNECTOR)
+    ports.connectors.iter().any(|c| c.name() == pa_domain::mail::GMAIL)
 }
 
 /// A failure as a log line may show it. The ports' errors carry an operation, a status or a cause by contract, never

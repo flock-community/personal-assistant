@@ -128,15 +128,18 @@ fn the_connector_depends_on_no_crate_of_the_backend() {
     assert!(!dependencies.contains("pa-"), "the Connector is a program of its own");
 }
 
-/// ADR 0089: the IMAP module connects in two places: this machine, for a fake server, and Gmail's server inside TLS with
-/// the platform's check of certificates.
+/// ADR 0089: the IMAP module connects in two places: this machine, for a fake server, and the one server of its
+/// configuration, on port 993, inside TLS with the platform's check of certificates. With an app password that server is
+/// Gmail's.
 #[test]
-fn the_imap_connection_goes_to_gmail_over_checked_tls_or_to_this_machine() {
+fn the_imap_connection_goes_to_its_one_server_over_checked_tls_or_to_this_machine() {
     let connection = source("imap_connection.rs");
     assert!(!connection.contains("reqwest"));
     assert_eq!(connection.matches("TcpStream::connect(").count(), 2);
     assert_eq!(connection.matches("TcpStream::connect((\"127.0.0.1\", port))").count(), 1);
-    assert_eq!(connection.matches("TcpStream::connect((IMAP_HOST, IMAP_PORT))").count(), 1);
+    assert_eq!(connection.matches("TcpStream::connect((config.host.as_str(), IMAP_PORT))").count(), 1);
+    assert_eq!(connection.matches("ServerName::try_from(config.host.clone())").count(), 1);
+    assert_eq!(source("config.rs").matches("host: IMAP_HOST.into()").count(), 1);
     assert_eq!(connection.matches(".with_platform_verifier()").count(), 1);
     assert!(!connection.contains("dangerous") && !connection.contains("with_root_certificates"));
     assert_eq!((IMAP_HOST, IMAP_PORT), ("imap.gmail.com", 993));
@@ -205,6 +208,22 @@ fn the_imap_commands_cannot_delete_purge_store_or_send_a_mail() {
     assert_eq!(imap.matches("let folder = session.folder(Place::Junk)?;").count(), 1);
     assert_eq!(imap.matches("Command::CreateLabel(ASSISTANT_LABEL)").count(), 1);
     assert_eq!(imap.matches("CreateLabel").count(), 1);
+}
+
+/// A mail account that is not Gmail is only read: its module opens each folder read-only and sends no command that
+/// changes something.
+#[test]
+fn a_mail_account_at_another_server_is_only_read() {
+    let plain = strip_comments(&source("imap_plain.rs"));
+    let plain = plain.split("#[cfg(test)]").next().unwrap();
+    let mut commands: Vec<&str> = Regex::new(r"Command::(\w+)")
+        .unwrap()
+        .captures_iter(plain)
+        .map(|c| c.get(1).unwrap().as_str())
+        .collect();
+    commands.sort_unstable();
+    assert_eq!(commands, ["All", "Identities", "PlainMessage", "PlainSummaries", "Received", "ReceivedOn"]);
+    assert_eq!(plain.matches("open_folder(").count(), plain.matches(", false).await?").count());
 }
 
 /// ADR 0066 and ADR 0078: INBOX is reachable only through `archive_message` and `unarchive_message`, and SPAM only

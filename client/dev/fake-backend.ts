@@ -30,6 +30,7 @@ import type {
   AuditPage,
   MemoryShortfall,
   DraftRevisionRequest,
+  MailAccount,
   MailActOutcome,
   MailRunReport,
   MailRunRow,
@@ -136,6 +137,8 @@ export interface Store {
   inbox: Map<string, boolean>;
   /** Mails moved to Spam by Report spam, and moved back by Not spam (false). */
   spam: Map<string, boolean>;
+  /** Set over POST /__dev/backend/mail-accounts: the mail account "work" is there next to Gmail. */
+  secondMailAccount?: boolean;
   /** The report of the latest Mail Inbox Run (ADR 0074); undefined before the first. */
   mailRun?: MailRunReport;
   /** A run goes (POST /mail/runs answers 202 at once; the report comes after MAIL_RUN_DELAY_MS). */
@@ -1092,7 +1095,7 @@ function requestApproval(
   log({ event: "approval-requested", sessionId });
 }
 
-const MAILBOX: (Omit<MailMessage, "inInbox" | "archived" | "inSpam"> & { labels: string[] })[] = [
+const MAILBOX: (Omit<MailMessage, "account" | "inInbox" | "archived" | "inSpam"> & { labels: string[] })[] = [
   {
     id: "m1",
     from: "Anna de Vries <anna@example.com>",
@@ -1154,6 +1157,50 @@ const MAILBOX: (Omit<MailMessage, "inInbox" | "archived" | "inSpam"> & { labels:
     labels: ["SPAM"],
   },
 ];
+
+const GMAIL_ACCOUNT: MailAccount = { id: "gmail", name: "Gmail", address: undefined, labels: true, archive: true, spam: true };
+const WORK_ACCOUNT: MailAccount = {
+  id: "mail-work",
+  name: "work",
+  address: "me@work.example.org",
+  labels: false,
+  archive: false,
+  spam: false,
+};
+
+/** The inbox of the mail account "work": more than one page. */
+const WORK_MAILBOX: MailMessage[] = Array.from({ length: 30 }, (_, i) => ({
+  id: `mail-work_${i + 1}-fake`,
+  account: WORK_ACCOUNT.id,
+  from: i === 0 ? "Noor Smit <noor@work.example.org>" : `Colleague ${i + 1} <c${i + 1}@work.example.org>`,
+  to: WORK_ACCOUNT.address!,
+  subject: i === 0 ? "Planning for next week" : `Work mail number ${i + 1}`,
+  date: "Mon, 09 Nov 2026 16:40:00 +0100",
+  body: i === 0 ? "Hi,\n\nCan you send me your planning before Friday?\n\nNoor" : "Nothing to do here.",
+  truncated: false,
+  inInbox: true,
+  archived: false,
+  inSpam: false,
+}));
+
+/** What GET /mail answers for the account "work": it lists its inbox and refuses a search. */
+export function workMailList(query: string, after?: string): { status: 200; body: MailList } | { status: 400; body: Problem } {
+  if (query !== "in:inbox")
+    return {
+      status: 400,
+      body: { code: "mail-search-refused", description: "This mail account can only show its inbox. Searching it is not possible yet." },
+    };
+  const start = Number(after ?? 0) || 0;
+  const messages = WORK_MAILBOX.slice(start, start + 25).map(({ id, from, subject, date, body }) => ({
+    id,
+    from,
+    subject,
+    date,
+    snippet: body.replace(/\s+/g, " "),
+  }));
+  const end = start + 25;
+  return { status: 200, body: { configured: true, messages, next: end < WORK_MAILBOX.length ? String(end) : undefined, capped: false } };
+}
 
 const MAIL_LABELS: MailLabels = {
   configured: true,
@@ -1237,11 +1284,11 @@ function manyMails(after?: string): MailList {
 
 export function mailMessage(id: string, store?: Store): MailMessage | undefined {
   const found = MAILBOX.find((mail) => mail.id === id);
-  if (!found) return undefined;
+  if (!found) return store?.secondMailAccount ? WORK_MAILBOX.find((mail) => mail.id === id) : undefined;
   const { labels: _labels, ...message } = found;
   const labels = labelsOf(found, store);
   const elsewhere = ["INBOX", "TRASH", "SPAM", "DRAFT"].some((label) => labels.includes(label));
-  return { ...message, inInbox: labels.includes("INBOX"), archived: !elsewhere, inSpam: labels.includes("SPAM") };
+  return { ...message, account: GMAIL_ACCOUNT.id, inInbox: labels.includes("INBOX"), archived: !elsewhere, inSpam: labels.includes("SPAM") };
 }
 
 const ACT_TOOL = {
@@ -2413,6 +2460,13 @@ export function fakeBackend(): Plugin {
           });
           return;
         }
+        if (method === "POST" && url === "/__dev/backend/mail-accounts") {
+          void readBody(req).then((body) => {
+            store.secondMailAccount = body === "two";
+            sendJson(res, 200, {});
+          });
+          return;
+        }
         if (method === "POST" && url === "/__dev/backend/mail-run-hold") {
           store.mailRunHold = true;
           sendJson(res, 200, {});
@@ -2425,6 +2479,7 @@ export function fakeBackend(): Plugin {
           return;
         }
         if (method === "POST" && url === "/__dev/backend/approvals-reset") {
+          store.secondMailAccount = undefined;
           store.mailRunHold = false;
           store.mailRunFinish = undefined;
           store.nextApproval = undefined;
@@ -3012,7 +3067,15 @@ export function fakeBackend(): Plugin {
         }
         if (method === "GET" && mailMatch) {
           const [, id, search] = mailMatch;
-          if (id === "labels") sendJson(res, 200, MAIL_LABELS);
+          const asked = new URLSearchParams(search ?? "");
+          const account = asked.get("account") ?? GMAIL_ACCOUNT.id;
+          const accounts = store.secondMailAccount ? [GMAIL_ACCOUNT, WORK_ACCOUNT] : [GMAIL_ACCOUNT];
+          if (id === "accounts") sendJson(res, 200, accounts);
+          else if (!id && !accounts.some((known) => known.id === account)) sendJson(res, 424, problem("mail-unavailable"));
+          else if (!id && account === WORK_ACCOUNT.id) {
+            const result = workMailList(asked.get("q") ?? "in:inbox", asked.get("after") ?? undefined);
+            sendJson(res, result.status, result.body);
+          } else if (id === "labels") sendJson(res, 200, MAIL_LABELS);
           else if (id === "drafts") sendJson(res, 200, mailDrafts(store));
           else if (id) {
             const found = mailMessage(decodeURIComponent(id), store);
@@ -3023,8 +3086,8 @@ export function fakeBackend(): Plugin {
               res,
               200,
               mailList(
-                new URLSearchParams(search ?? "").get("q") ?? "in:inbox",
-                new URLSearchParams(search ?? "").get("after") ?? undefined,
+                asked.get("q") ?? "in:inbox",
+                asked.get("after") ?? undefined,
                 store,
               ),
             );

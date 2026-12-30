@@ -978,6 +978,13 @@ pub trait ModeStore: Send + Sync {
 /// Move to inbox of a mail in Trash (ADR 0066). Any other text may mean the call was made.
 pub const CONNECTOR_REFUSED: &str = "The Connector refused the call. Nothing was changed";
 
+/// The text of a [`ConnectorError`] for a search a mail account does not take. The user reads it in the Mail tab.
+pub const MAIL_SEARCH_REFUSED: &str =
+    "This mail account can only show its inbox. Searching it is not possible yet.";
+
+/// The text of a [`ConnectorError`] for a mail that is no longer in its account.
+pub const MAIL_NOT_FOUND: &str = "That mail is not in this mail account any more.";
+
 /// A Connector call failed. The text is fixed: what the Connector or the service said can be Personal Data.
 #[derive(Debug, thiserror::Error)]
 #[error("connector: {0}")]
@@ -991,6 +998,11 @@ pub trait Connector: Send + Sync {
     fn name(&self) -> &str;
 
     fn tools(&self) -> Vec<ConnectorTool>;
+
+    /// The address of a mail account, for the user to know it by. None when the Connector does not say.
+    fn address(&self) -> Option<&str> {
+        None
+    }
 
     /// False while the Connector cannot be used, such as the Vault with no folder chosen: its tools are not on offer.
     fn enabled(&self) -> bool {

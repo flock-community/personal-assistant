@@ -73,6 +73,18 @@ impl ConnectorProcess {
         .await
     }
 
+    /// The mail account `mail-work` at a plain IMAP server.
+    pub async fn start_mail_account(imap: &FakeImap) -> Self {
+        Self::start_with(&[
+            ("MAIL_ACCOUNT", "mail-work"),
+            ("MAIL_ADDRESS", ADDRESS),
+            ("MAIL_PASSWORD", APP_PASSWORD),
+            ("MAIL_IMAP_HOST", "imap.example.org"),
+            ("MAIL_IMAP_URL", &imap.url()),
+        ])
+        .await
+    }
+
     async fn start_with(environment: &[(&str, &str)]) -> Self {
         let stderr = NamedTempFile::new().unwrap();
         let mut child = Command::new(BINARY)

@@ -1305,3 +1305,69 @@ async fn the_model_is_not_offered_report_spam_or_its_undo_and_the_button_path_se
         assert!(matches!(sent.await.unwrap(), ButtonAct::Sent), "{name}");
     }
 }
+
+/// A mail account may not get around the rules of Gmail by the tools it declares: what only a button sends is not
+/// offered to the model, and the button path of one account sends nothing for another Connector.
+#[tokio::test]
+async fn a_tool_only_a_button_sends_is_kept_from_the_model_for_every_mail_account() {
+    use pa_application::service::outbound::{Assessment, ButtonAct, TurnInProgress};
+    use pa_domain::connector::ToolCall;
+    let tool = |name: &str, kind| ConnectorTool {
+        name: name.into(),
+        description: String::new(),
+        parameters_schema: "{}".into(),
+        kind,
+        choices: vec![ApprovalChoice::Once, ApprovalChoice::Session],
+    };
+    let tools = || {
+        vec![
+            tool("search_messages", ToolKind::Lookup),
+            tool("report_spam", ToolKind::OutwardAct),
+            tool("unreport_spam", ToolKind::OutwardAct),
+            tool("label_assistant", ToolKind::OutwardAct),
+        ]
+    };
+    let fakes = Fakes::new();
+    let work = Arc::new(StubConnector::with_tools("mail-x", tools()));
+    let other = Arc::new(StubConnector::with_tools("mailer", tools()));
+    let connectors: Vec<Arc<dyn pa_application::port::outbound::Connector>> =
+        vec![work.clone(), other.clone()];
+    let port = OutboundPort::new(
+        &connectors,
+        fakes.store.clone(),
+        fakes.store.clone(),
+        fakes.store.clone(),
+        fakes.ports().clock,
+    )
+    .unwrap();
+
+    let names: Vec<String> = port.tools().into_iter().map(|t| t.name).collect();
+    let of_work: Vec<&String> = names.iter().filter(|name| name.starts_with("mail-x_")).collect();
+    assert_eq!(of_work, ["mail-x_search_messages"]);
+    let session = SessionId::mint();
+    let turn = TurnInProgress {
+        session_id: &session,
+        answers: &[],
+        reply_id: MessageId::mint(),
+        exchanges: &[],
+        context_tainted: false,
+    };
+    let arguments = r#"{"message_id":"mail-x_1-a"}"#;
+    let call = ToolCall { id: "c1".into(), name: "mail-x_report_spam".into(), arguments: arguments.into() };
+    assert_eq!(port.assess(&turn, &call).unwrap(), Assessment::Refused);
+    assert_eq!(fakes.store.blocked_calls()[0].target, "mail-x_report_spam");
+    assert!(work.calls().is_empty());
+
+    for (connector, sent) in [("mail-x", ButtonAct::Sent), ("mailer", ButtonAct::NotOnOffer)] {
+        let act = port.send_button_act(
+            connector,
+            "report_spam",
+            arguments,
+            arguments,
+            ApprovalId::mint(),
+            ApprovalChoice::Once,
+        );
+        assert_eq!(act.await.unwrap(), sent, "{connector}");
+    }
+    assert!(other.calls().is_empty());
+}

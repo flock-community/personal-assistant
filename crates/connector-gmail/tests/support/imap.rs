@@ -1,6 +1,7 @@
 //! A stand-in for `imap.gmail.com` on loopback, with Gmail's extensions (X-GM-RAW, X-GM-MSGID, X-GM-THRID,
 //! X-GM-LABELS). All mail is invented. It keeps every command it got, without the tag and with the login left out. The
-//! end-to-end test of `pa-app` uses it too.
+//! end-to-end test of `pa-app` uses it too. [`FakeImap::start_plain`] is a server without Gmail's extensions, with
+//! folders that hold the mails: a command of Gmail's is one it does not know.
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -25,9 +26,13 @@ pub struct Mail {
     pub labels: Vec<String>,
     pub flags: Vec<String>,
     pub raw: String,
+    /// INTERNALDATE, for a plain server only.
+    pub received: String,
 }
 
 pub struct State {
+    /// Not Gmail: no X-GM extensions, and folders with these marks and names.
+    pub plain: Option<Vec<(&'static str, String)>>,
     pub login: String,
     /// What a refused login is answered with.
     pub refusal: String,
@@ -62,24 +67,68 @@ pub fn mail(id: u64, uid: u32, folder: &'static str, labels: &[&str]) -> Mail {
              List-Unsubscribe: <mailto:off@example.invalid>,\r\n <https://example.invalid/u?u=1>\r\n\r\n\
              The invented invoice INV-{id} is due) on Friday.\r\n"
         ),
+        received: String::new(),
     }
+}
+
+/// A mail at a plain server. `queue` is what only the receiving server wrote: its id for the delivery.
+pub fn plain_mail(uid: u32, folder: &'static str, subject: &str, received: &str, queue: &str) -> Mail {
+    Mail {
+        id: 0,
+        uid,
+        folder,
+        labels: Vec::new(),
+        flags: Vec::new(),
+        raw: format!(
+            "Received: from mx.example.invalid by mail.example.org\r\n\twith ESMTPS id {queue};\r\n\
+             Authentication-Results: mx.google.com; dmarc=pass header.from=example.invalid\r\n\
+             From: Fake Sender <fake.sender@example.invalid>\r\nTo: {ADDRESS}\r\nSubject: {subject}\r\n\
+             Message-ID: <{subject}@example.invalid>\r\nDate: Mon, 5 Oct 2026 09:00:00 +0000\r\n\
+             List-Unsubscribe: <https://example.invalid/u?u=1>\r\n\r\n\
+             The invented text of {subject} is due) on Friday.\r\n"
+        ),
+        received: received.into(),
+    }
+}
+
+fn gmail_mails() -> Vec<Mail> {
+    vec![
+        mail(0x1a, 11, ALL, &["\\Inbox"]),
+        mail(0x1b, 12, ALL, &["Paid"]),
+        mail(0x1c, 13, ALL, &["\\Inbox", "\\Important"]),
+        mail(0x1d, 14, ALL, &["\\Draft"]),
+        mail(0x2a, 5, JUNK, &[]),
+        mail(0x3a, 6, BIN, &[]),
+    ]
 }
 
 impl FakeImap {
     pub async fn start() -> Self {
+        Self::with(None, gmail_mails()).await
+    }
+
+    /// Three mails in the inbox, one in the archive and one in Junk.
+    pub async fn start_plain() -> Self {
+        let folders =
+            [("\\Archive", "Archief"), ("\\Junk", "Ongewenst"), ("\\Sent", "Verzonden"), ("", "Vrienden")];
+        let mails = vec![
+            plain_mail(3, "INBOX", "first", "04-Oct-2026 23:30:00 -0500", "q1"),
+            plain_mail(7, "INBOX", "second", " 5-Oct-2026 09:00:00 +0000", "q2"),
+            plain_mail(9, "INBOX", "third", "06-Oct-2026 00:10:00 +0200", "q3"),
+            plain_mail(4, "Archief", "older", "01-Sep-2026 10:00:00 +0000", "q4"),
+            plain_mail(2, "Ongewenst", "prize", "02-Sep-2026 10:00:00 +0000", "q5"),
+        ];
+        Self::with(Some(folders.map(|(mark, name)| (mark, name.to_string())).to_vec()), mails).await
+    }
+
+    async fn with(plain: Option<Vec<(&'static str, String)>>, mails: Vec<Mail>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let state = Arc::new(Mutex::new(State {
             login: LOGIN.into(),
             refusal: "[AUTHENTICATIONFAILED] Invalid credentials (Failure)".into(),
-            mails: vec![
-                mail(0x1a, 11, ALL, &["\\Inbox"]),
-                mail(0x1b, 12, ALL, &["Paid"]),
-                mail(0x1c, 13, ALL, &["\\Inbox", "\\Important"]),
-                mail(0x1d, 14, ALL, &["\\Draft"]),
-                mail(0x2a, 5, JUNK, &[]),
-                mail(0x3a, 6, BIN, &[]),
-            ],
+            plain,
+            mails,
             user_labels: vec!["Paid".into(), "Tom &- Co/Caf&AOk-".into(), "\\Trash".into()],
             refuse: None,
             hang_up: false,
@@ -154,6 +203,8 @@ async fn serve(stream: TcpStream, state: Arc<Mutex<State>>) -> Option<()> {
                 if state.refuse.as_ref().is_some_and(|refused| command.starts_with(refused)) {
                     state.refuse = None;
                     "TAG NO [CANNOT] refused\r\n".into()
+                } else if state.plain.is_some() {
+                    answer_plain(&state, &mut open, &command)
                 } else {
                     answer(&mut state, &mut open, &command)
                 }
@@ -246,6 +297,83 @@ fn answer(state: &mut State, open: &mut String, command: &str) -> String {
                 mail.folder = JUNK;
             }
             data.push_str("* 1 EXPUNGE\r\n");
+        }
+        _ => return "TAG BAD unknown command\r\n".into(),
+    }
+    data + "TAG OK done\r\n"
+}
+
+/// The day of an IMAP date, `5-Oct-2026`, in the order of the calendar.
+fn day(date: &str) -> (u32, usize, u32) {
+    const MONTHS: [&str; 12] =
+        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let parts: Vec<&str> = date.trim().split(' ').next().unwrap().split('-').collect();
+    let month = MONTHS.iter().position(|month| *month == parts[1]).unwrap();
+    (parts[2].parse().unwrap(), month, parts[0].parse().unwrap())
+}
+
+/// The commands a server with nothing but RFC 3501 and folder marks knows, as far as this Connector reads.
+fn answer_plain(state: &State, open: &mut String, command: &str) -> String {
+    let folders = state.plain.as_ref().unwrap();
+    let words: Vec<&str> = command.split(' ').collect();
+    let here = || state.mails.iter().filter(|mail| mail.folder == open.as_str());
+    let mut data = String::new();
+    match (words[0], words.get(1).copied().unwrap_or_default()) {
+        ("NOOP", _) => {}
+        ("LIST", _) => {
+            data.push_str(
+                "* LIST (\\HasNoChildren) \".\" INBOX\r\n* LIST (\\Noselect \\Trash) \".\" \"Weg\"\r\n",
+            );
+            for (mark, name) in folders {
+                data.push_str(&format!("* LIST (\\HasNoChildren {mark}) \".\" \"{name}\"\r\n"));
+            }
+        }
+        ("EXAMINE", _) => {
+            let name = unquoted(command.split_once(' ').unwrap().1);
+            if name != "INBOX" && !folders.iter().any(|(_, folder)| *folder == name) {
+                return "TAG NO [NONEXISTENT] no such folder\r\n".into();
+            }
+            *open = name;
+        }
+        ("UID", "SEARCH") => {
+            let hits = here().filter(|mail| match words[2..] {
+                ["ALL"] => true,
+                ["SINCE", since, "BEFORE", before] => {
+                    (day(since)..day(before)).contains(&day(&mail.received))
+                }
+                _ => panic!("a search this server does not know: {command}"),
+            });
+            data = hits.fold("* SEARCH".into(), |line, mail| format!("{line} {}", mail.uid)) + "\r\n";
+        }
+        ("UID", "FETCH") => {
+            let uids: Vec<u32> = words[2].split(',').map(|uid| uid.parse().unwrap()).collect();
+            assert!(!command.contains("X-GM"), "not a Gmail server: {command}");
+            for mail in here().filter(|mail| uids.contains(&mail.uid)) {
+                data.push_str(&format!("* {} FETCH (FLAGS ()", mail.uid));
+                if let Some((_, fields)) = command.split_once("BODY.PEEK[HEADER.FIELDS (") {
+                    let names: Vec<&str> = fields.split_once(')').unwrap().0.split(' ').collect();
+                    let headers = mail.raw.split_once("\r\n\r\n").unwrap().0.replace("\r\n\t", "\u{0}");
+                    let kept: String = headers
+                        .split("\r\n")
+                        .filter(|line| {
+                            names.iter().any(|n| line.split(':').next().unwrap().eq_ignore_ascii_case(n))
+                        })
+                        .map(|line| line.replace('\u{0}', "\r\n\t") + "\r\n")
+                        .collect();
+                    data.push_str(&format!(
+                        " BODY[HEADER.FIELDS ({})]<0> {{{}}}\r\n{kept}\r\n",
+                        names.join(" "),
+                        kept.len() + 2
+                    ));
+                }
+                if command.contains("BODY.PEEK[]") {
+                    data.push_str(&format!(" BODY[]<0> {{{}}}\r\n{}", mail.raw.len(), mail.raw));
+                }
+                if command.contains("INTERNALDATE") {
+                    data.push_str(&format!(" INTERNALDATE \"{}\"", mail.received));
+                }
+                data.push_str(&format!(" UID {})\r\n", mail.uid));
+            }
         }
         _ => return "TAG BAD unknown command\r\n".into(),
     }

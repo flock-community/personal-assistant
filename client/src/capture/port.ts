@@ -519,6 +519,20 @@ export interface CalendarListing {
   events?: CalendarEvent[];
 }
 
+/**
+ * A mail account the Mail tab can show: Gmail, or one at another mail server. `id` is what a list and a mail name it by.
+ * `labels`, `archive` and `spam` say what it can do besides listing and reading.
+ */
+export interface MailAccount {
+  id: string;
+  /** "Gmail", or the short name the user gave the account. */
+  name: string;
+  address?: string;
+  labels: boolean;
+  archive: boolean;
+  spam: boolean;
+}
+
 /** A Gmail label (ADR 0034); `kind` is "system" or "user". */
 export interface MailLabel {
   id: string;
@@ -535,7 +549,7 @@ export interface MailSummary {
   snippet: string;
 }
 
-/** `configured` is false when the Gmail Connector is off; the lists are then empty. */
+/** `configured` is false when Gmail is asked for and its Connector is off; the lists are then empty. */
 export interface MailListing {
   configured: boolean;
   messages: MailSummary[];
@@ -552,6 +566,8 @@ export interface MailLabelListing {
 
 export interface MailMessage {
   id: string;
+  /** The id of the mail account the mail is in. */
+  account: string;
   from: string;
   to: string;
   subject: string;
@@ -1128,8 +1144,13 @@ export interface Transport {
   /** Rejects with "invalid-fields" for a blank name or an address that is not https. */
   addIcsCalendar(name: string, address: string): Promise<IcsCalendar>;
   removeIcsCalendar(id: string): Promise<void>;
-  /** The Mail tab (ADR 0034): the user's mailbox, read for the user. Empty `query` lists the inbox. */
-  listMail(query: string, after?: string): Promise<MailListing>;
+  /** The mail accounts, Gmail first. */
+  listMailAccounts(): Promise<MailAccount[]>;
+  /**
+   * The Mail tab (ADR 0034): the user's mailbox, read for the user. Empty `query` lists the inbox. No `account` reads
+   * Gmail. Rejects with "mail-search-refused", whose message is for the user, when the account does not take the search.
+   */
+  listMail(query: string, after?: string, account?: string): Promise<MailListing>;
   /** The mails with a saved draft, newest draft first, each with the draft as its snippet (ADR 0038). */
   listMailDrafts(after?: string): Promise<MailListing>;
   listMailLabels(): Promise<MailLabelListing>;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BackendRejected } from "../capture/port";
-import { DRAFT_REPLIES, INBOX_RUN, assistFailure, draftsFullText, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection, storedFailures, summaryOf, unchanged, withMail, withoutMail } from "./mail";
+import { DRAFT_REPLIES, INBOX_RUN, PLAIN_FOLDERS, assistFailure, draftsFullText, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection, storedFailures, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 describe("parseSender", () => {
   it("splits a name and an address, and drops the quotes around a name", () => {
@@ -39,6 +39,9 @@ describe("dates", () => {
 });
 
 describe("folders", () => {
+  it("are the inbox and the draft replies for an account without labels", () => {
+    expect(PLAIN_FOLDERS.map((folder) => folder.name)).toEqual(["Inbox", DRAFT_REPLIES.name]);
+  });
   it("orders the system labels, drops the rest, lists Draft replies and sorts the user's labels", () => {
     const labels = [
       { id: "CATEGORY_SOCIAL", name: "CATEGORY_SOCIAL", kind: "system" },
@@ -201,7 +204,7 @@ describe("the inbox list around a button act", () => {
   });
 
   it("makes a list entry of an open mail, with the start of its body as the snippet", () => {
-    const message = { id: "m5", from: "Sam <s@example.com>", to: "", subject: "Hi", date: "Mon", body: "Line one\n\nline   two", truncated: false, inInbox: false, archived: true, inSpam: false };
+    const message = { id: "m5", account: "gmail", from: "Sam <s@example.com>", to: "", subject: "Hi", date: "Mon", body: "Line one\n\nline   two", truncated: false, inInbox: false, archived: true, inSpam: false };
 
     expect(summaryOf(message)).toEqual({ id: "m5", from: "Sam <s@example.com>", subject: "Hi", date: "Mon", snippet: "Line one line two" });
   });

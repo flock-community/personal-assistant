@@ -1,34 +1,71 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use pa_domain::mail::{GMAIL, account_of, is_mail_account};
 use serde_json::{Value, json};
 
 use crate::port::inbound::{
-    MAIL_CAP, Mail, MailLabel, MailMessage, MailSearch, MailSummary, MailUnavailable,
+    MAIL_CAP, Mail, MailAccount, MailAct, MailLabel, MailListRefused, MailMessage, MailSearch, MailSummary,
+    MailUnavailable,
 };
-use crate::port::outbound::Connector;
+use crate::port::outbound::{Connector, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSED};
 
-pub(crate) const CONNECTOR: &str = "gmail";
 const INBOX: &str = "in:inbox";
 /// The Connector's most hits for one call.
 const PAGE: u32 = 25;
 
-/// Reads the mailbox for the user through the Gmail Connector (ADR 0034). It names only the Connector's Lookups, so
-/// the Connector's tool list stays the limit, and it writes no Approval or Disclosure: nothing goes to the model. The
-/// Mail tab's changes to the mailbox go through `MailActService` and the OutboundPort (ADR 0066).
+/// Reads the mail accounts for the user, each through its own Connector (ADR 0034). It names only the Connector's
+/// Lookups, so the Connector's tool list stays the limit, and it writes no Approval or Disclosure: nothing goes to the
+/// model. The Mail tab's changes to the mailbox go through `MailActService` and the OutboundPort (ADR 0066).
 pub struct MailService {
-    gmail: Option<Arc<dyn Connector>>,
+    accounts: Vec<Arc<dyn Connector>>,
 }
 
 impl MailService {
     pub fn new(connectors: &[Arc<dyn Connector>]) -> Self {
-        Self { gmail: connectors.iter().find(|c| c.name() == CONNECTOR).cloned() }
+        let mut accounts: Vec<_> = connectors.iter().filter(|c| is_mail_account(c.name())).cloned().collect();
+        accounts.sort_by_key(|account| account.name() != GMAIL);
+        Self { accounts }
     }
 
-    async fn lookup(&self, tool: &str, arguments: Value) -> Result<Value, MailUnavailable> {
-        let gmail = self.gmail.as_ref().ok_or(MailUnavailable)?;
-        let text = gmail.call(tool, &arguments.to_string()).await.map_err(|_| MailUnavailable)?;
-        serde_json::from_str(&text).map_err(|_| MailUnavailable)
+    fn enabled(&self) -> impl Iterator<Item = &Arc<dyn Connector>> {
+        self.accounts.iter().filter(|account| account.enabled())
+    }
+
+    async fn lookup(&self, tool: &str, account: &str, arguments: Value) -> Result<Value, LookupFailed> {
+        let connector = self.enabled().find(|c| c.name() == account).ok_or(LookupFailed::Unavailable)?;
+        let text = connector.call(tool, &arguments.to_string()).await.map_err(|e| match e.0.as_str() {
+            MAIL_SEARCH_REFUSED => LookupFailed::SearchRefused,
+            MAIL_NOT_FOUND => LookupFailed::NotFound,
+            _ => LookupFailed::Unavailable,
+        })?;
+        serde_json::from_str(&text).map_err(|_| LookupFailed::Unavailable)
+    }
+}
+
+enum LookupFailed {
+    Unavailable,
+    SearchRefused,
+    NotFound,
+}
+
+impl From<LookupFailed> for MailUnavailable {
+    fn from(_: LookupFailed) -> Self {
+        MailUnavailable
+    }
+}
+
+fn view(account: &dyn Connector) -> MailAccount {
+    let tools = account.tools();
+    let offers = |name: &str| tools.iter().any(|tool| tool.name == name);
+    let id = account.name();
+    MailAccount {
+        id: id.into(),
+        name: id.strip_prefix("mail-").unwrap_or("Gmail").into(),
+        address: account.address().map(str::to_string),
+        labels: offers("list_labels"),
+        archive: offers(MailAct::Archive.tool()),
+        spam: offers(MailAct::ReportSpam.tool()),
     }
 }
 
@@ -46,14 +83,14 @@ fn items(value: Value) -> Result<Vec<Value>, MailUnavailable> {
 #[async_trait]
 impl Mail for MailService {
     fn configured(&self) -> bool {
-        self.gmail.is_some()
+        self.accounts.iter().any(|account| account.name() == GMAIL)
     }
 
     async fn labels(&self) -> Result<Vec<MailLabel>, MailUnavailable> {
         if !self.configured() {
             return Ok(Vec::new());
         }
-        let found = items(self.lookup("list_labels", json!({})).await?)?;
+        let found = items(self.lookup("list_labels", GMAIL, json!({})).await?)?;
         Ok(found
             .iter()
             .filter(|label| label.get("id").is_some_and(Value::is_string))
@@ -69,6 +106,19 @@ impl Mail for MailService {
         if !self.configured() {
             return Ok(MailSearch { messages: Vec::new(), next: None, capped: false });
         }
+        self.list(GMAIL, query, after).await.map_err(|_| MailUnavailable)
+    }
+
+    fn accounts(&self) -> Vec<MailAccount> {
+        self.enabled().map(|account| view(account.as_ref())).collect()
+    }
+
+    async fn list(
+        &self,
+        account: &str,
+        query: &str,
+        after: Option<&str>,
+    ) -> Result<MailSearch, MailListRefused> {
         let query = if query.trim().is_empty() { INBOX } else { query.trim() };
         // `after` is "<mails read so far>:<Gmail page token>". The count keeps the cap across pages; a token that does
         // not read that way starts again from the newest mail.
@@ -80,9 +130,11 @@ impl Mail for MailService {
             return Ok(MailSearch { messages: Vec::new(), next: None, capped: true });
         }
         let take = PAGE.min(MAIL_CAP - read);
-        let page = self
-            .lookup("search_messages", json!({ "query": query, "max_results": take, "page_token": token }))
-            .await?;
+        let arguments = json!({ "query": query, "max_results": take, "page_token": token });
+        let page = self.lookup("search_messages", account, arguments).await.map_err(|e| match e {
+            LookupFailed::SearchRefused => MailListRefused::Query,
+            LookupFailed::Unavailable | LookupFailed::NotFound => MailUnavailable.into(),
+        })?;
         let found = items(page.get("messages").cloned().unwrap_or(Value::Null))?;
         let messages: Vec<MailSummary> = found
             .iter()
@@ -107,10 +159,14 @@ impl Mail for MailService {
     }
 
     async fn message(&self, id: &str) -> Result<Option<MailMessage>, MailUnavailable> {
-        if !self.configured() {
+        let account = account_of(id);
+        if account == GMAIL && !self.configured() {
             return Ok(None);
         }
-        let found = self.lookup("get_message", json!({ "id": id })).await?;
+        let found = match self.lookup("get_message", account, json!({ "id": id })).await {
+            Err(LookupFailed::NotFound) => return Ok(None),
+            found => found?,
+        };
         if !found.get("id").is_some_and(Value::is_string) {
             return Ok(None);
         }
