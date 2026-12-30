@@ -14,7 +14,7 @@ use pa_domain::notebook::{
 use pa_domain::recall::fuse;
 use tokio::sync::Mutex;
 
-use super::{Ports, ReplyService, gmail_connected, kind};
+use super::{Ports, ReplyService, kind, mail_connected};
 use crate::port::inbound::{
     MailMessage, MailSender, Notebook, NotebookReading, RelatedPage, RelatedPages, RelatedReason,
 };
@@ -97,7 +97,7 @@ impl Notebook for NotebookService {
         if pages.is_empty() {
             return intro(EMPTY);
         }
-        let mail = gmail_connected(&self.inner.ports);
+        let mail = mail_connected(&self.inner.ports);
         Ok(NotebookReading {
             markdown: "# Notebook\n".into(),
             pages: pages

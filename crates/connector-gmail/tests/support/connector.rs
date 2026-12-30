@@ -8,14 +8,15 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 use super::google::FakeGoogle;
-use super::imap::{ADDRESS, APP_PASSWORD, FakeImap};
+use super::imap::{ADDRESS, APP_PASSWORD, FakeImap, LOGIN};
 
 pub const BINARY: &str = env!("CARGO_BIN_EXE_connector-gmail");
 
 /// Nothing the Connector writes to stderr may carry a secret, a query or mail text, in any test.
-pub const FORBIDDEN_IN_STDERR: [&str; 11] = [
+pub const FORBIDDEN_IN_STDERR: [&str; 12] = [
     ADDRESS,
     APP_PASSWORD,
+    LOGIN,
     "fake-refresh-token",
     "fake-access-token",
     "fake-client-secret",
@@ -69,6 +70,18 @@ impl ConnectorProcess {
             ("GMAIL_ADDRESS", ADDRESS),
             ("GMAIL_APP_PASSWORD", APP_PASSWORD),
             ("GMAIL_IMAP_URL", &imap.url()),
+        ])
+        .await
+    }
+
+    /// The mail account `mail-work` at a plain IMAP server.
+    pub async fn start_mail_account(imap: &FakeImap) -> Self {
+        Self::start_with(&[
+            ("MAIL_ACCOUNT", "mail-work"),
+            ("MAIL_ADDRESS", ADDRESS),
+            ("MAIL_PASSWORD", APP_PASSWORD),
+            ("MAIL_IMAP_HOST", "imap.example.org"),
+            ("MAIL_IMAP_URL", &imap.url()),
         ])
         .await
     }

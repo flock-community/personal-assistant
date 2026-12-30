@@ -141,11 +141,7 @@ impl GmailSignIn {
 
     /// Has the Connector program log in once. The error is one of the program's fixed texts.
     async fn try_login(&self, environment: &HashMap<String, String>) -> Result<(), String> {
-        let answer = async {
-            let mut child = spawn(&self.program, &["login".into()], environment).ok()?;
-            next_message(&mut BufReader::new(child.stdout.take()?).lines()).await
-        };
-        let answer = tokio::time::timeout(LOGIN_TIMEOUT, answer).await.ok().flatten().unwrap_or_default();
+        let answer = login_answer(&self.program, environment).await;
         if answer["ok"] == true {
             return Ok(());
         }
@@ -166,6 +162,23 @@ impl GmailSignIn {
         }
         Ok(())
     }
+}
+
+/// What the Connector program answers to `login`; Null when it does not answer.
+pub(super) async fn login_answer(program: &str, environment: &HashMap<String, String>) -> Value {
+    let answer = async {
+        let mut child = spawn(program, &["login".into()], environment).ok()?;
+        next_message(&mut BufReader::new(child.stdout.take()?).lines()).await
+    };
+    tokio::time::timeout(LOGIN_TIMEOUT, answer).await.ok().flatten().unwrap_or_default()
+}
+
+/// Whether the text reads as a whole mail address, such as `name@example.org`.
+pub(super) fn is_address(text: &str) -> bool {
+    let whole = text
+        .split_once('@')
+        .is_some_and(|(name, domain)| !name.is_empty() && domain.contains('.') && !domain.contains('@'));
+    whole && text.len() <= 254 && !text.contains(|c: char| c.is_whitespace() || c.is_control())
 }
 
 /// The 16 letters of an app password, which Google shows in groups of 4. The user's own password is refused here: Google
@@ -225,10 +238,7 @@ impl ConnectorSignIn for GmailSignIn {
 
     async fn set_address(&self, address: &str) -> Result<Result<(), String>, StoreError> {
         let address = address.trim();
-        let whole = address
-            .split_once('@')
-            .is_some_and(|(name, domain)| !name.is_empty() && domain.contains('.') && !domain.contains('@'));
-        if !whole || address.len() > 254 || address.contains(|c: char| c.is_whitespace() || c.is_control()) {
+        if !is_address(address) {
             return Ok(Err("enter the whole address, such as name@gmail.com".into()));
         }
         let _attempt = self.attempt.lock().await;

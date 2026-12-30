@@ -538,11 +538,15 @@ test("Mail while it is off sends the user to Gmail on the Features page, where i
   await page.goto("/");
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Mail/ }).click();
   const mail = page.getByRole("article", { name: "Mail" });
-  await expect(mail).toContainText("Mail is off. Turn on the Gmail Connector in Features.");
+  await expect(mail).toContainText("Mail is off. Connect Gmail, or add a mail account at another service, in Features.");
 
   await mail.getByRole("button", { name: "Open Gmail in Features" }).click();
   const gmail = page.getByRole("article", { name: "Features" }).getByRole("region", { name: "Gmail" });
   await expect(gmail).toContainText("press Connect Gmail");
+
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Mail/ }).click();
+  await mail.getByRole("button", { name: "Open other mail accounts in Features" }).click();
+  await expect(page.getByRole("region", { name: "Other mail accounts" })).toBeVisible();
 });
 
 test.describe("on a phone", () => {

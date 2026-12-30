@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BackendRejected, type MailVerdict } from "../capture/port";
-import { DRAFT_REPLIES, INBOX_RUN, assistFailure, draftsFullText, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, stepSelection, storedFailures, summaryOf, unchanged, withMail, withoutMail } from "./mail";
+import { DRAFT_REPLIES, INBOX_RUN, PLAIN_FOLDERS, assistFailure, draftsFullText, fullDate, folders, initials, labelQuery, listDate, onOpen, paragraphs, parseSender, senderCheck, stepSelection, storedFailures, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 describe("parseSender", () => {
   it("splits a name and an address, and drops the quotes around a name", () => {
@@ -39,6 +39,10 @@ describe("dates", () => {
 });
 
 describe("folders", () => {
+  it("are the folders every mail server has for an account without labels", () => {
+    expect(PLAIN_FOLDERS.map((folder) => folder.name)).toEqual(["Inbox", "Sent", "Unread", "Archive", "Spam", DRAFT_REPLIES.name]);
+    expect(PLAIN_FOLDERS.map((folder) => folder.query).slice(0, -1)).toEqual(["in:inbox", "in:sent", "is:unread in:inbox", "in:archive", "in:spam"]);
+  });
   it("orders the system labels, drops the rest, lists Draft replies and sorts the user's labels", () => {
     const labels = [
       { id: "CATEGORY_SOCIAL", name: "CATEGORY_SOCIAL", kind: "system" },
@@ -111,6 +115,19 @@ describe("assistFailure", () => {
     expect(assistFailure(new BackendRejected("mail-unavailable"))).toEqual({ text: "Gmail did not answer.", retry: true });
     expect(assistFailure(new BackendRejected("mail-too-long"))).toEqual({ text: "This mail is too long for the model.", retry: false });
     expect(assistFailure(new BackendRejected("mail-flagged"))).toEqual({ text: "No act is proposed: the check flagged this mail.", retry: false });
+  });
+});
+
+describe("a mail of another account than Gmail", () => {
+  const work = "mail-work_1-a";
+  const missing: MailVerdict = { spamOrPhishing: false, assistantInstructions: false, auth: "missing", reason: "" };
+  it("names no check that was not made, and does not say that Gmail failed", () => {
+    expect(senderCheck(missing, work)).toBe("Sender check: not done for this account");
+    expect(senderCheck(missing, "m1")).toBe("Sender check: DMARC missing");
+    expect(assistFailure(new BackendRejected("mail-unavailable"), work).text).toBe("The mail account did not answer.");
+    expect(storedFailures({ summaryFailure: { cause: "MAILBOX", tries: 0, failedAt: "2026-11-29T08:00:00Z" } }, {}, work).summary?.text).toBe(
+      "The summary failed: the mail account did not answer.",
+    );
   });
 });
 
@@ -201,7 +218,7 @@ describe("the inbox list around a button act", () => {
   });
 
   it("makes a list entry of an open mail, with the start of its body as the snippet", () => {
-    const message = { id: "m5", from: "Sam <s@example.com>", to: "", subject: "Hi", date: "Mon", body: "Line one\n\nline   two", truncated: false, inInbox: false, archived: true, inSpam: false };
+    const message = { id: "m5", account: "gmail", from: "Sam <s@example.com>", to: "", subject: "Hi", date: "Mon", body: "Line one\n\nline   two", truncated: false, inInbox: false, archived: true, inSpam: false };
 
     expect(summaryOf(message)).toEqual({ id: "m5", from: "Sam <s@example.com>", subject: "Hi", date: "Mon", snippet: "Line one line two" });
   });

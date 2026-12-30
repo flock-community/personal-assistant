@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
@@ -7,10 +8,10 @@ use async_trait::async_trait;
 use pa_domain::connector::{ToolCall, ToolExchange};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
-    AuthResult, MAIL_ASSIST_TRIES, MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun,
+    AuthResult, GMAIL, MAIL_ASSIST_TRIES, MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun,
     MailFailureCause, MailPrompt, MailProposal, MailRunOutcome, MailText, MailVerdict, ProposedAct,
-    discussed_mail, mail_auth, mail_reply_prompt, mail_summary_prompt, mail_triage_prompt,
-    mail_verdict_prompt, without_subject_line,
+    account_of, discussed_mail, is_mail_account, mail_auth, mail_reply_prompt, mail_summary_prompt,
+    mail_triage_prompt, mail_verdict_prompt, without_subject_line,
 };
 use pa_domain::model::{AssistantMessage, MessageId, Session, SessionId};
 use serde_json::{Value, json};
@@ -24,14 +25,25 @@ use crate::port::outbound::{
     in_transaction,
 };
 use crate::service::background::until_turn;
+use crate::service::mail::may_store;
 use crate::service::{MailService, MemoryWatch, Ports, kind};
 use crate::settings::{LiveSettings, MailAssistSettings};
 
 /// The mails with a saved draft that one page lists.
 const DRAFT_PAGE: usize = 25;
 
-/// The subject a draft is listed with when Gmail does not return its mail.
-const NOT_RETURNED: &str = "Gmail did not return this mail";
+/// The name the user gave the account; None for Gmail.
+fn user_named(account: &str) -> Option<&str> {
+    account.strip_prefix("mail-")
+}
+
+/// The subject a draft is listed with when the account does not return its mail.
+fn not_returned(mail_id: &str) -> String {
+    match user_named(account_of(mail_id)) {
+        Some(name) => format!("The mail account {name} did not return this mail"),
+        None => "Gmail did not return this mail".into(),
+    }
+}
 
 /// The room the window leaves for the instruction and the mail: the window minus the reply budget, less a margin.
 ///
@@ -43,14 +55,35 @@ pub(crate) fn room(settings: &LiveSettings) -> usize {
     room - room / 4
 }
 
-/// The Lookup a mail attached with Discuss in chat is stored as.
-pub(super) const DISCUSSED_MAIL: &str = "gmail_get_message";
+/// The Lookup a mail attached with Discuss in chat is stored as, after the name of its account.
+const DISCUSSED_MAIL: &str = "_get_message";
+
+/// Whether a mail attached with Discuss in chat is stored under this name.
+pub(super) fn is_discussed_mail(call: &str) -> bool {
+    call.strip_suffix(DISCUSSED_MAIL).is_some_and(is_mail_account)
+}
+
 /// The opening Message of a Session the user opened with Discuss in chat (ADR 0058). It names no subject or sender:
 /// those are written by someone else.
-const DISCUSS_OPENING: &str = "I've attached a mail from your inbox. I can't send mail or save drafts in Gmail; to keep a reply I write, press Use as draft under it. What would you like to do with it?";
+fn discuss_opening(account: &str) -> String {
+    let (from, drafts) = match user_named(account) {
+        Some(name) => (format!("your mail account {name}"), "there"),
+        None => ("your inbox".into(), "in Gmail"),
+    };
+    format!(
+        "I've attached a mail from {from}. I can't send mail or save drafts {drafts}; to keep a reply I write, press Use as draft under it. What would you like to do with it?"
+    )
+}
 
 fn mail_text(mail: &MailMessage) -> MailText<'_> {
-    MailText { from: &mail.from, to: &mail.to, subject: &mail.subject, date: &mail.date, body: &mail.body }
+    MailText {
+        account: account_of(&mail.id),
+        from: &mail.from,
+        to: &mail.to,
+        subject: &mail.subject,
+        date: &mail.date,
+        body: &mail.body,
+    }
 }
 
 fn prompt_of(
@@ -256,6 +289,9 @@ impl MailAssistService {
         error: &MailAssistError,
         origin: MailAssistOrigin,
     ) {
+        if !may_store(&*self.mail, mail_id) {
+            return;
+        }
         let prefetch = origin == MailAssistOrigin::Prefetch;
         let (cause, counted) = match error {
             MailAssistError::Unavailable(MailAssistUnavailable::Model) if !self.memory.refused() => {
@@ -282,6 +318,9 @@ impl MailAssistService {
         origin: MailAssistOrigin,
     ) -> Result<(), MailAssistError> {
         let model = self.model.models().await.ok().and_then(|served| served.current);
+        if !may_store(&*self.mail, &mail.id) {
+            return Ok(());
+        }
         let now = self.clock.now();
         let entry = MailAssistEntry {
             mail_id: mail.id.clone(),
@@ -322,9 +361,9 @@ impl MailAssistService {
     }
 
     /// One wake of the background task: the sweeper when it is due, then the prefetch when it is due. It does
-    /// nothing while the Gmail Connector is off.
+    /// nothing without a mail account. The prefetch reads Gmail only.
     pub async fn wake(&self) {
-        if !self.mail.configured() {
+        if self.mail.accounts().is_empty() {
             return;
         }
         let settings = self.settings.get().mail_assist;
@@ -731,7 +770,7 @@ impl MailAssist for MailAssistService {
     }
 
     async fn drafts(&self, after: Option<&str>) -> Result<MailSearch, StoreError> {
-        if !self.mail.configured() {
+        if self.mail.accounts().is_empty() {
             return Ok(MailSearch { messages: Vec::new(), next: None, capped: false });
         }
         let offset = after.and_then(|after| after.parse().ok()).unwrap_or(0);
@@ -739,10 +778,22 @@ impl MailAssist for MailAssistService {
         let next = (rows.len() > DRAFT_PAGE).then(|| offset.saturating_add(DRAFT_PAGE).to_string());
         let mut messages = Vec::new();
         // shortcut: one Gmail read after another, up to 25 a page; read them at the same time if the folder is slow.
+        // An account that did not answer is not asked again: each try can take half a minute.
+        let mut silent = HashSet::new();
         for row in rows.into_iter().take(DRAFT_PAGE) {
+            let account = account_of(&row.mail_id);
+            let found = match silent.contains(account) {
+                true => None,
+                false => self.mail.message(&row.mail_id).await.unwrap_or_else(|_| {
+                    if account != GMAIL {
+                        silent.insert(account.to_string());
+                    }
+                    None
+                }),
+            };
             let snippet = row.body.split_whitespace().collect::<Vec<_>>().join(" ");
-            messages.push(match self.mail.message(&row.mail_id).await {
-                Ok(Some(mail)) => MailSummary {
+            messages.push(match found {
+                Some(mail) => MailSummary {
                     id: row.mail_id,
                     thread_id: mail.thread_id,
                     from: mail.from,
@@ -751,11 +802,11 @@ impl MailAssist for MailAssistService {
                     snippet,
                 },
                 // Gmail answers a deleted mail as it answers a failed read, so the two are not told apart.
-                _ => MailSummary {
+                None => MailSummary {
+                    subject: not_returned(&row.mail_id),
                     id: row.mail_id,
                     thread_id: String::new(),
                     from: String::new(),
-                    subject: NOT_RETURNED.into(),
                     date: String::new(),
                     snippet,
                 },
@@ -767,11 +818,12 @@ impl MailAssist for MailAssistService {
     async fn discuss(&self, mail_id: &str) -> Result<Option<SessionId>, MailAssistError> {
         let Some(mail) = self.read(mail_id).await? else { return Ok(None) };
         let draft = self.store.find(mail_id, MailAssistKind::Draft)?.map(|row| row.body);
+        let account = account_of(mail_id);
         let now = self.clock.now();
         let opening = AssistantMessage {
             id: MessageId::mint(),
             authored_at: now,
-            text: DISCUSS_OPENING.into(),
+            text: discuss_opening(account),
             answers: Vec::new(),
             recalled: Vec::new(),
         };
@@ -779,7 +831,7 @@ impl MailAssist for MailAssistService {
         let exchange = ToolExchange {
             call: ToolCall {
                 id: format!("call_{}", opening.id),
-                name: DISCUSSED_MAIL.into(),
+                name: format!("{account}{DISCUSSED_MAIL}"),
                 arguments: json!({ "id": mail_id }).to_string(),
             },
             result: discussed_mail(

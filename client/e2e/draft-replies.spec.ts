@@ -101,6 +101,19 @@ test("a draft reply whose mail Gmail does not return is discarded from the failu
   await expect(mail.getByText("No draft replies. A reply you save under a mail is listed here.")).toBeFocused();
 });
 
+test("a draft reply whose mail another account does not return names that account and not Gmail", async ({ page }) => {
+  await page.request.post("/__dev/backend/mail-draft-gone/mail-work_9-gone");
+  await page.goto("/#/mail");
+  const mail = page.getByRole("region", { name: "Mail" });
+  await mail.getByRole("navigation", { name: "Folders" }).getByRole("tab", { name: "Draft replies" }).click();
+  await mail.getByRole("button", { name: /The mail account work did not return this mail/ }).click();
+  const message = mail.getByRole("article", { name: "Message" });
+  await expect(message.getByText("It may be deleted, or the mail server may be down.", { exact: false })).toBeVisible();
+  await expect(message).not.toContainText("Gmail");
+  await message.getByRole("button", { name: "Discard draft" }).click();
+  await expect(mail.getByText("No draft replies. A reply you save under a mail is listed here.")).toBeVisible();
+});
+
 test("after a discard from the failure pane j goes on from the focused row, and a second discard is announced again", async ({ page }) => {
   for (const id of ["gone-1", "gone-2", "gone-3"]) await page.request.post(`/__dev/backend/mail-draft-gone/${id}`);
   await page.goto("/");

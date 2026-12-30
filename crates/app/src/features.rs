@@ -4,6 +4,7 @@
 
 mod calendar;
 mod gmail;
+mod mail_accounts;
 mod mail_assist;
 mod mail_inbox_run;
 mod rounds;
@@ -14,7 +15,7 @@ mod web_search;
 use std::sync::Arc;
 
 use pa_application::feature::{Feature, FeatureRegistry, TaskSyncFeature};
-use pa_application::port::outbound::ConnectorSignIn;
+use pa_application::port::outbound::{ConnectorSignIn, MailAccountSetup};
 use pa_application::service::Services;
 use pa_feature_mcp::McpServers;
 
@@ -26,8 +27,9 @@ pub const GMAIL: &str = gmail::ID;
 
 /// The built-in Features whose code is still in the composition root. The test below keeps it true.
 #[cfg(test)]
-const NOT_YET_IN_A_CRATE: [&str; 8] = [
+const NOT_YET_IN_A_CRATE: [&str; 9] = [
     gmail::ID,
+    mail_accounts::ID,
     web_search::ID,
     calendar::ID,
     voice_notes::ID,
@@ -38,20 +40,28 @@ const NOT_YET_IN_A_CRATE: [&str; 8] = [
 ];
 
 /// Every Feature of the build: the built-in ones over the services, and one for each shipped task Extension.
-/// `gmail_sign_in` is None in demo mode, which has a fixture mailbox.
+/// `gmail_sign_in`
+/// and `mail_accounts` are None in demo mode, which has a fixture mailbox.
 pub fn registry(
     config: &Config,
     services: &Services,
     gmail_sign_in: Option<Arc<dyn ConnectorSignIn>>,
+    mail_accounts: Option<Arc<dyn MailAccountSetup>>,
     mcp_servers: Arc<McpServers>,
 ) -> FeatureRegistry {
     let harness = services.harness.clone();
-    let mut features: Vec<Arc<dyn Feature>> = vec![
-        gmail::feature(harness.clone(), gmail_sign_in, config.database.encryption != Encryption::Off),
+    let encrypted = config.database.encryption != Encryption::Off;
+    let without_gmail =
+        mail_accounts.as_ref().and_then(|setup| setup.accounts().ok()).is_some_and(|added| !added.is_empty());
+    let mut features: Vec<Arc<dyn Feature>> = vec![gmail::feature(harness.clone(), gmail_sign_in, encrypted)];
+    if let Some(setup) = mail_accounts {
+        features.push(Arc::new(mail_accounts::MailAccountsFeature::new(setup, encrypted)));
+    }
+    features.extend::<[Arc<dyn Feature>; 3]>([
         Arc::new(web_search::feature(harness.clone())),
         Arc::new(calendar::feature(harness.clone())),
         mcp_servers,
-    ];
+    ]);
     for shipped in extensions::shipped(config) {
         features.push(Arc::new(TaskSyncFeature::new(
             services.sync.clone(),
@@ -63,7 +73,7 @@ pub fn registry(
     features.extend::<[Arc<dyn Feature>; 5]>([
         Arc::new(voice_notes::VoiceNotesFeature::new(services.transcription.clone(), harness.clone())),
         Arc::new(vault::VaultFeature::new(services.vault.clone(), harness.clone())),
-        Arc::new(mail_assist::feature(harness.clone())),
+        Arc::new(mail_assist::feature(harness.clone(), without_gmail)),
         Arc::new(mail_inbox_run::MailInboxRunFeature::new(harness.clone(), services.mail_inbox_runs.clone())),
         Arc::new(rounds::RoundsFeature::new(harness, services.rounds.clone())),
     ]);

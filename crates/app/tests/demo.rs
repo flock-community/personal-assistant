@@ -176,3 +176,31 @@ async fn the_demo_task_manager_is_kept_and_a_task_created_here_reaches_it() {
     assert_eq!(made["linked"], "todoist", "the Sync sent the create to the demo task manager");
     assert_eq!(made["pending"], false);
 }
+
+/// The demo has its fixture mailbox only: an account in its database reaches no server.
+#[tokio::test]
+async fn the_demo_starts_no_other_mail_account() {
+    use pa_adapters::outbound::connector::{MAIL_ACCOUNTS, MailAccountEntry, save_mail_accounts};
+    use pa_adapters::outbound::persistence::SqliteStore;
+    use pa_application::port::outbound::ExtensionStorage;
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let config = demo_config(&dir);
+    drop(pa_app::compose(&config, &UsersOwn).unwrap());
+    let store = std::sync::Arc::new(SqliteStore::open(&dir.path().join("run/demo.db")).unwrap());
+    let word = || "work".to_string();
+    let entry = MailAccountEntry {
+        name: word(),
+        address: word(),
+        server: "imap.example.org".into(),
+        password: word(),
+    };
+    save_mail_accounts(&ExtensionStorage::new(store, MAIL_ACCOUNTS), &[entry]).unwrap();
+
+    let app = pa_app::compose(&config, &UsersOwn).unwrap();
+    let accounts = call(&app.router, "GET", "/mail/accounts", None).await;
+    let ids: Vec<&str> = accounts.as_array().unwrap().iter().map(|a| a["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["gmail"]);
+    let page = call(&app.router, "GET", "/features/mail-accounts", None).await;
+    assert_eq!(page["code"], "feature-not-found", "the demo adds no account");
+}

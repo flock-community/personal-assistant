@@ -1,5 +1,5 @@
 //! Mail assist as a Feature (ADR 0038, ADR 0069): summaries, phishing checks and drafts by the local model, kept with
-//! a cap and a lifetime. It reads mail through Gmail, so it requires that Feature.
+//! a cap and a lifetime. It needs a mailbox: Gmail, or a mail account at another service.
 
 use std::sync::Arc;
 
@@ -10,7 +10,8 @@ use pa_application::port::inbound::HarnessSettings;
 
 pub const ID: &str = "mail-assist";
 
-pub fn feature(harness: Arc<dyn HarnessSettings>) -> HarnessFeature {
+/// `without_gmail`: another mail account is there, so it works without Gmail.
+pub fn feature(harness: Arc<dyn HarnessSettings>, without_gmail: bool) -> HarnessFeature {
     let description = FeatureDescription {
         id: ID.into(),
         name: "Mail assist".into(),
@@ -20,7 +21,7 @@ pub fn feature(harness: Arc<dyn HarnessSettings>) -> HarnessFeature {
         group: FeatureGroup::Local,
         overview: include_str!("mail_assist/overview.md").into(),
         surfaces: vec!["Summary, check and draft in the Mail tab".into()],
-        requires: vec![super::gmail::ID.into()],
+        requires: if without_gmail { Vec::new() } else { vec![super::gmail::ID.into()] },
         reach: vec![
             Reach::new(
                 "Local only",
