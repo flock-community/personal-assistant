@@ -214,8 +214,8 @@ _Avoid_: Cloud fallback, remote inference, hybrid mode
 ### Connectors
 
 **Connector**:
-An outside service the user has connected, which holds the user's data and can act on their behalf, such as a mail account. The assistant reads from it with a Lookup and changes it with an Outward Act. It is not a model: sending a sub-task to an outside model is a Delegated Capability.
-_Avoid_: Integration, MCP server, plugin, source
+An outside service the user has connected, which holds the user's data and can act on their behalf, such as a mail account. The assistant reads from it with a Lookup and changes it with an Outward Act. The assistant ships some. The user can add others by the web address of an MCP server: the user then says which of its tools only read, each of its calls asks for an Approval, and none is allowed always (ADR 0094). It is not a model: sending a sub-task to an outside model is a Delegated Capability.
+_Avoid_: Integration, plugin, source, MCP server (only for the server behind a Connector the user added)
 
 **Mail account**:
 One mailbox of the user, connected as a Connector of its own: Gmail, or an account at another mail service under a short name the user chose. A mail belongs to one mail account, and every Approval, Disclosure and Blocked Call names it. The Mail tab shows one account at a time. Every mail account can be searched and read; labels, archive and Report spam exist only where the account has them. For an account other than Gmail the assistant makes no sender check, reads nothing in the background, and offers the model no Outward Act. A removed account's name is not used again (ADR 0096).
@@ -278,7 +278,7 @@ The record of one attempt to reach outside the machine that nothing the user all
 _Avoid_: Refusal (the user declining an Approval), denied request, firewall log
 
 **Egress Allowlist**:
-The origins the backend's HTTP clients may reach, taken from configuration: the model servers, the calendar addresses and the address of a Connector whose Extension the backend runs itself, such as the user's task manager. Every HTTP client is built over it. A Connector's own program keeps its own list.
+The origins the backend's HTTP clients may reach, taken from configuration: the model servers, the calendar addresses and the address of a Connector whose Extension the backend runs itself, such as the user's task manager. The client of an MCP server the user added has the origin of that server alone. Every HTTP client is built over it. A Connector's own program keeps its own list.
 _Avoid_: Whitelist, firewall, network policy
 
 ### Memory operations

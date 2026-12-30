@@ -11,6 +11,8 @@ It is the one tool that creates a label, and the name is fixed in the Connector.
 
 Amended by ADR 0089: the user can also connect with an app password over IMAP. The Connector has nine tools.
 
+Amended by ADR 0094: the user can add MCP servers.
+
 Amended by ADR 0088: the user connects Gmail on the Features page, and the credentials can be in the database.
 
 Amended by ADR 0096: the same program also serves mail accounts at other IMAP servers, each as a Connector of its own.

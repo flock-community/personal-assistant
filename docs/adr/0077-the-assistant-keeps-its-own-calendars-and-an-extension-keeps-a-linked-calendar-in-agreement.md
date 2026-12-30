@@ -1,6 +1,7 @@
 # The assistant keeps its own Calendars, and an Extension keeps a Linked Calendar in agreement
 
 Amends ADR 0023, ADR 0046, ADR 0047 and ADR 0049.
+Amended by ADR 0095: the model names an Event by its title and time, and each kind of write has a switch.
 
 ## Context
 

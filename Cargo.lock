@@ -2358,6 +2358,7 @@ dependencies = [
  "pa-extension-jira",
  "pa-extension-things",
  "pa-extension-todoist",
+ "pa-feature-mcp",
  "pa-web",
  "regex",
  "serde",
@@ -2498,6 +2499,23 @@ dependencies = [
  "serde_json",
  "tokio",
  "uuid",
+ "wiremock",
+]
+
+[[package]]
+name = "pa-feature-mcp"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "pa-adapters",
+ "pa-application",
+ "pa-domain",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
  "wiremock",
 ]
 

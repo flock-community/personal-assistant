@@ -298,7 +298,23 @@ async fn the_assistant_reads_only_the_calendars_whose_switch_is_on() {
 }
 
 #[tokio::test]
-async fn with_no_linked_calendar_the_calendar_is_off() {
+async fn with_no_linked_calendar_the_calendar_is_on_only_while_the_assistant_reads_an_event() {
     let store = SqliteStore::open_in_memory().unwrap();
-    assert!(!StoredCalendars::new(Arc::new(store), true).enabled());
+    let calendar = StoredCalendars::new(Arc::new(store.clone()), true);
+    assert!(!calendar.enabled());
+
+    let personal = store.calendars().unwrap().remove(0);
+    let fields = EventFields {
+        title: "Dentist".into(),
+        start: at(NOW),
+        end: at(NOW) + Duration::hours(1),
+        all_day: false,
+        location: None,
+        notes: String::new(),
+    };
+    store.put_local_event(None, &personal.id, &fields).unwrap();
+    assert!(calendar.enabled());
+
+    store.edit_calendar(&personal.id, &personal.name, None, false).unwrap();
+    assert!(!calendar.enabled());
 }

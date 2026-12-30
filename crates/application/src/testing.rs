@@ -37,17 +37,17 @@ use pa_domain::vault::{
 
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
-    AccountField, AddressAdd, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
-    CONNECTOR_REFUSED, Calendar, CalendarStore, Clock, Connector, ConnectorError, DisclosureStore,
-    DocumentReader, ErasedData, EventChanges, EventFields, EventWindow, ExtensionDescription, ExtensionError,
-    ExtensionStore, FactStore, HarnessStore, LinkedItem, LinkedProject, ListedEvent, ListedSession,
-    MailAssistStore, MailInboxRunStore, ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch,
-    ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, PageSources, PendingExtraction, PersonalDataStore,
-    RegisteredExtension, RelationRename, RelationStore, RemoteCalendar, ReplyFailure, ReplyStats,
-    ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore, StoreError, StoredCalendar,
-    StreamedReply, SyncConflict, SyncStore, TOKEN_KEY, TaskExtension, TaskStore, ThreadStore,
-    ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder, VaultSettingStore,
-    VaultText, WholeNote, WrittenNote, WrittenPage,
+    AccountField, AddedConnectors, AddressAdd, ApprovalStore, AssistantNameStore, AttachmentStore,
+    BlockedCallLog, BriefStore, CONNECTOR_REFUSED, Calendar, CalendarStore, Clock, Connector, ConnectorError,
+    DisclosureStore, DocumentReader, ErasedData, EventChanges, EventFields, EventWindow,
+    ExtensionDescription, ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem, LinkedProject,
+    ListedEvent, ListedSession, MailAssistStore, MailInboxRunStore, ModeStore, ModelError, ModelGateway,
+    ModelSizes, ModelSwitch, ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, PageSources,
+    PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore, RemoteCalendar,
+    ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore,
+    StoreError, StoredCalendar, StreamedReply, SyncConflict, SyncStore, TOKEN_KEY, TaskExtension, TaskStore,
+    ThreadStore, ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder,
+    VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{
     AppliedAct, AppliedDraft, AppliedInform, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin,
@@ -2050,6 +2050,11 @@ impl ApprovalStore for InMemoryStore {
         Ok(())
     }
 
+    fn end_connector_approvals(&self, connector: &str) -> Result<(), StoreError> {
+        self.with(|s| s.standing.retain(|a| a.connector != connector));
+        Ok(())
+    }
+
     fn mark_resumed(&self, id: ApprovalId) -> Result<(), StoreError> {
         self.with(|s| {
             s.approvals.iter_mut().filter(|a| a.id == id).for_each(|a| {
@@ -3340,6 +3345,16 @@ impl StubConnector {
     }
 }
 
+/// The Connectors the user added; a test changes them while the services run.
+#[derive(Default)]
+pub struct StubAdded(pub Mutex<Vec<Arc<StubConnector>>>);
+
+impl AddedConnectors for StubAdded {
+    fn current(&self) -> Vec<Arc<dyn Connector>> {
+        self.0.lock().unwrap().iter().map(|c| c.clone() as Arc<dyn Connector>).collect()
+    }
+}
+
 impl Default for StubConnector {
     fn default() -> Self {
         Self::new()
@@ -4383,6 +4398,7 @@ pub struct Fakes {
     pub model: Arc<ScriptedModel>,
     pub streams: Arc<RecordingStreams>,
     pub connectors: Vec<Arc<StubConnector>>,
+    pub added: Arc<StubAdded>,
     pub calendar: Option<Arc<FakeCalendar>>,
     pub folder: Option<Arc<InMemoryFolder>>,
     pub transcriber: Option<Arc<ScriptedTranscriber>>,
@@ -4403,6 +4419,7 @@ impl Fakes {
             model: Arc::new(ScriptedModel::default()),
             streams: Arc::new(RecordingStreams::default()),
             connectors: Vec::new(),
+            added: Arc::new(StubAdded::default()),
             calendar: None,
             folder: None,
             transcriber: None,
@@ -4513,6 +4530,7 @@ impl Fakes {
                 .map(|c| c.clone() as Arc<dyn Connector>)
                 .chain(self.gmail.iter().map(|g| g.clone() as Arc<dyn Connector>))
                 .collect(),
+            added_connectors: self.added.clone(),
             notebook: self.folder.as_ref().map(|f| f.clone() as Arc<dyn NotebookFolder>),
             vault: self.vault.clone(),
             vault_settings: self.store.clone(),

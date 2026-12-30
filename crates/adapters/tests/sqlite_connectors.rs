@@ -176,6 +176,11 @@ fn standing_approvals_are_unique_by_scope_and_a_session_approval_ends_with_its_s
     assert_eq!(db.store.standing("stub", "search", &id).unwrap(), Some(first));
     assert!(db.store.standing_always().unwrap().is_empty());
 
+    db.store.end_connector_approvals("another").unwrap();
+    assert!(db.store.standing("stub", "search", &id).unwrap().is_some());
+    db.store.end_connector_approvals("stub").unwrap();
+    assert!(db.store.standing("stub", "search", &id).unwrap().is_none());
+    db.store.grant(&grant(Some(id.clone()))).unwrap();
     db.store.end_session_approvals(&id).unwrap();
     assert_eq!(db.store.standing("stub", "search", &id).unwrap(), None);
 

@@ -518,7 +518,11 @@ const HARNESS_BACKED: HarnessBacked[] = [
     crosses: true,
     appliesAtRestart: false,
     switch: "calendar.enabled",
-    settings: [],
+    settings: [
+      { key: "calendar.create_events", label: "The assistant creates events" },
+      { key: "calendar.change_events", label: "The assistant changes events" },
+      { key: "calendar.delete_events", label: "The assistant deletes events" },
+    ],
     secrets: [],
     fixed: [],
   },
