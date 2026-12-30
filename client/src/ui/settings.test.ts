@@ -107,7 +107,7 @@ describe("settings", () => {
       restartPending: [],
       fixed: [],
       secrets: [
-        { name: "Calendar address", source: "CALENDAR_ICS_URL", set: true },
+        { name: "Gmail client id", source: "GMAIL_CLIENT_ID", set: true },
       ],
       unreachable: [],
     };
@@ -133,12 +133,12 @@ describe("settings", () => {
 
     expect(result.settings).toEqual({ "calendar.days": 3 });
     expect(result.secrets).toEqual([
-      { name: "Calendar address", source: "CALENDAR_ICS_URL", set: true },
+      { name: "Gmail client id", source: "GMAIL_CLIENT_ID", set: true },
     ]);
     expect(fetchMock.mock.calls[0]![0]).toBe("/harness");
     expect(fetchMock.mock.calls[0]![1]).toMatchObject({
       method: "PUT",
-      body: JSON.stringify({ calendar: { days: 3 } }),
+      body: new TextEncoder().encode(JSON.stringify({ calendar: { days: 3 } })),
     });
     const refused = httpTransport().saveHarness({ "calendar.days": 99 });
     await expect(refused).rejects.toBeInstanceOf(BackendRejected);

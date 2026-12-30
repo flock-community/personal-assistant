@@ -244,6 +244,9 @@
     </header>
     <main><pre id="lines"></pre></main>
     <script>
+      // A dropped file would open in place of this view (dragDropEnabled is off for the client's composer).
+      for (const type of ["dragover", "drop"]) window.addEventListener(type, (event) => event.preventDefault());
+
       const svg = "http://www.w3.org/2000/svg";
       const ticks = document.getElementById("ticks");
       for (let i = 0; i < 72; i++) {

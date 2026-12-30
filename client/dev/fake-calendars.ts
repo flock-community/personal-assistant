@@ -1,7 +1,7 @@
 import type { Calendar, CalendarDraft, CalendarEvent, CalendarInfo, EventDraft, IcsCalendar, IcsCalendarDraft, Problem } from "../src/generated/model/index.ts";
 import type { Answer } from "./fake-tasks.ts";
 
-/** Throwaway Calendars for the fake backend (ADR 0076): the Local Calendar Personal and one ICS calendar, Work, kept in
+/** Throwaway Calendars for the fake backend (ADR 0077): the Local Calendar Personal and one ICS calendar, Work, kept in
  * memory with a UTC offset like a backend whose place is on UTC. No Sync: an added ICS calendar stays empty. */
 export interface CalendarData {
   calendars: CalendarInfo[];

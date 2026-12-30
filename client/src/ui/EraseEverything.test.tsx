@@ -11,7 +11,7 @@ describe("EraseEverything", () => {
     expect(html).toContain("Type ERASE to confirm.");
     expect(html).toMatch(/aria-label="Erased"[\s\S]*the focus of each day/);
     expect(html).toMatch(/aria-label="Erased"[\s\S]*Every Project, Task and Subtask[\s\S]*Latest developments/);
-    expect(html).toMatch(/aria-label="Kept"[\s\S]*Gmail and the calendar/);
+    expect(html).toMatch(/aria-label="Erased"[\s\S]*Every Event in your Calendars[\s\S]*aria-label="Kept"[\s\S]*The Calendars, without their Events/);
     expect(html).toMatch(/aria-label="Kept"[\s\S]*the Modes/);
     expect(html).toMatch(/aria-label="Kept"[\s\S]*notes the assistant wrote in the Vault, unless you tick the box/);
     expect(html).toMatch(/aria-label="Kept"[\s\S]*Text a Mail Inbox Run added to a note that was already there, also if you tick the box/);

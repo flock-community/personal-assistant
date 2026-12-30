@@ -214,8 +214,8 @@ _Avoid_: Cloud fallback, remote inference, hybrid mode
 ### Connectors
 
 **Connector**:
-An outside service the user has connected, which holds the user's data and can act on their behalf, such as their mail. The assistant reads from it with a Lookup and changes it with an Outward Act. It is not a model: sending a sub-task to an outside model is a Delegated Capability.
-_Avoid_: Integration, MCP server, plugin, source
+An outside service the user has connected, which holds the user's data and can act on their behalf, such as their mail. The assistant reads from it with a Lookup and changes it with an Outward Act. The assistant ships some. The user can add others by the web address of an MCP server: the user then says which of its tools only read, each of its calls asks for an Approval, and none is allowed always (ADR 0094). It is not a model: sending a sub-task to an outside model is a Delegated Capability.
+_Avoid_: Integration, plugin, source, MCP server (only for the server behind a Connector the user added)
 
 **Extension**:
 What joins one Connector to the assistant for one kind of data, such as Tasks, by delivering that Connector's items in the form the assistant keeps them and carrying changes back. The assistant ships some; the user can add another for a Connector the assistant does not know. It is not the Connector: the Connector is the outside service, the Extension is what speaks to it. It is not a tool the model calls.
@@ -226,7 +226,7 @@ A key-value store in the database that belongs to one Extension, where it keeps 
 _Avoid_: Settings, config, vault
 
 **Feature**:
-An optional part of the assistant that the user installs, sets up and switches on, on the Features page: a Connector, an Extension, or a capability of the backend such as Voice notes. The build ships every Feature; none is fetched. It goes through Install, then Set up, then its switch, and skips a step it does not need. The switch is apart from the setup, so switching it off keeps both. One that crosses the Custody Boundary switches on only after the user confirmed what it reaches. One that requires another does nothing while that one is off, and keeps its switch. The core of the assistant is not a Feature: the Modes, Recall and the budgets of Context Assembly stay on the settings page (ADR 0069).
+An optional part of the assistant that the user installs, sets up and switches on, on the Features page. It can use a Connector, directly or through an Extension, or be a capability of the backend such as Voice notes. The build ships every Feature; none is fetched. It goes through Install, then Set up, then its switch, and skips a step it does not need. The switch is apart from the setup, so switching it off keeps both. One that crosses the Custody Boundary switches on only after the user confirmed what it reaches. One that requires another does nothing while that one is off, and keeps its switch. The core of the assistant is not a Feature: the Modes, Recall and the budgets of Context Assembly stay on the settings page (ADR 0069). Every new optional part is a Feature. A new one has at most two places in the client: a view of its own, with a row in the main menu, and a section on the Features page (ADR 0084).
 _Avoid_: Plugin, add-on, integration, module, app
 
 **Features page**:
@@ -274,7 +274,7 @@ The record of one attempt to reach outside the machine that nothing the user all
 _Avoid_: Refusal (the user declining an Approval), denied request, firewall log
 
 **Egress Allowlist**:
-The origins the backend's HTTP clients may reach, taken from configuration: the model servers, the calendar address and the address of a Connector whose Extension the backend runs itself, such as the user's task manager. Every HTTP client is built over it. A Connector's own program keeps its own list.
+The origins the backend's HTTP clients may reach, taken from configuration: the model servers, the calendar addresses and the address of a Connector whose Extension the backend runs itself, such as the user's task manager. The client of an MCP server the user added has the origin of that server alone. Every HTTP client is built over it. A Connector's own program keeps its own list.
 _Avoid_: Whitelist, firewall, network policy
 
 ### Memory operations

@@ -10,7 +10,7 @@ export interface CalendarAddressActions {
 }
 
 /**
- * The calendars of the ICS Extension, in the Calendar Feature's settings (ADR 0076): each secret address becomes one
+ * The calendars of the ICS Extension, in the Calendar Feature's settings (ADR 0077): each secret address becomes one
  * read-only Linked Calendar. The list shows only the names.
  */
 export function CalendarAddresses({ actions }: { actions: CalendarAddressActions }) {

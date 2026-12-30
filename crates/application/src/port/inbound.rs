@@ -24,9 +24,10 @@ use pa_domain::tasks::{ExtensionSettings, Fields, Kept, Project, RemoteProject, 
 
 use crate::harness::{Harness, InvalidSetting};
 use crate::port::outbound::{
-    ErasedData, ErasedVaultNotes, ExtensionDescription, InstallRefusal, MemoryShortfall, ModelError,
-    ModelSwitch, ServedModels, SpeechStatus, StoreError, TranscriptionError,
+    DownloadRefusal, DownloadableModels, ErasedData, ErasedVaultNotes, ExtensionDescription, InstallRefusal,
+    MemoryShortfall, ModelError, ModelSwitch, ServedModels, SpeechStatus, StoreError, TranscriptionError,
 };
+pub use crate::port::outbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
 use crate::transcription::TranscriptionSettings;
 
 /// A batch of Messages from the user. At most one of `session_id` and `client_group_ref`: neither mints a Session
@@ -342,13 +343,6 @@ pub enum Rename {
     Blank,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TaskAssignment {
-    Assigned(Task),
-    UnknownTask,
-    UnknownProject,
-}
-
 /// The people in the user's life as the user manages them in the client (ADR 0033).
 #[async_trait]
 pub trait Relations: Send + Sync {
@@ -650,6 +644,14 @@ pub trait Models: Send + Sync {
 
     /// Whether the model server has memory for the model, and how much background work waits for it (ADR 0052).
     async fn health(&self) -> Result<ModelHealth, StoreError>;
+
+    /// The chat models the user can download, and the download that runs (ADR 0092).
+    fn downloadable(&self) -> DownloadableModels;
+
+    fn download(&self, name: &str) -> Result<DownloadableModels, DownloadRefusal>;
+
+    /// Starts a login at Hugging Face.
+    async fn log_in_to_hub(&self) -> DownloadableModels;
 }
 
 /// The Harness Settings as the client shows them (ADR 0036). `saved` is what the user saved over `defaults`, the
@@ -786,7 +788,7 @@ pub trait CalendarEvents: Send + Sync {
     async fn between(&self, from: NaiveDate, until: NaiveDate) -> Upcoming;
 }
 
-/// Why a change to a Calendar or an Event was not made (ADR 0076).
+/// Why a change to a Calendar or an Event was not made (ADR 0077).
 #[derive(Debug, thiserror::Error)]
 pub enum CalendarRefusal {
     #[error("not found")]
@@ -819,7 +821,7 @@ pub struct EventInput {
     pub notes: String,
 }
 
-/// The Calendars and their Events, as the Calendar tab changes them (ADR 0076).
+/// The Calendars and their Events, as the Calendar tab changes them (ADR 0077).
 #[async_trait]
 pub trait Calendars: Send + Sync {
     /// The place's zone, in which the clients read the Events.
@@ -867,7 +869,7 @@ pub trait Calendars: Send + Sync {
     fn delete_event(&self, id: &str) -> Result<crate::port::outbound::ListedEvent, CalendarRefusal>;
 }
 
-/// The calendars of an Extension that the user adds by address, as the ICS Extension's are (ADR 0076). The address is
+/// The calendars of an Extension that the user adds by address, as the ICS Extension's are (ADR 0077). The address is
 /// secret: nothing here returns it.
 #[async_trait]
 pub trait CalendarAddresses: Send + Sync {
@@ -904,44 +906,6 @@ pub struct MailSearch {
 
 /// The most mails one search of the Mail tab reads, newest first.
 pub const MAIL_CAP: u32 = 200;
-
-/// One mail, read in full for the user. `truncated` is true when the Connector cut the body. `in_inbox` is true when
-/// the mail has the INBOX label. `archived` is true when it is out of the inbox and in none of Trash, Spam, Sent and
-/// Drafts: Move to inbox applies to it only (ADR 0066).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MailMessage {
-    pub id: String,
-    pub thread_id: String,
-    pub from: String,
-    pub to: String,
-    pub subject: String,
-    pub date: String,
-    pub body: String,
-    /// Every `Authentication-Results` header of the mail, topmost first.
-    pub authentication_results: Vec<String>,
-    /// The https link of the `List-Unsubscribe` header, as the Connector checked it (ADR 0082).
-    pub unsubscribe_link: Option<String>,
-    pub truncated: bool,
-    pub in_inbox: bool,
-    pub archived: bool,
-    /// The mail has the SPAM label: Not spam applies to it (ADR 0078).
-    pub in_spam: bool,
-}
-
-/// A mail-assist task could not run (ADR 0038). The texts are fixed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum MailAssistUnavailable {
-    #[error("the mailbox did not answer")]
-    Mailbox,
-    #[error("the model did not answer with a usable result")]
-    Model,
-    /// The room in the model window cannot hold even the headers of the mail, so no call is made.
-    #[error("the mail is too long for the model")]
-    NoRoom,
-    /// The user switched Mail assist off on the Features page (ADR 0069).
-    #[error("mail assist is switched off")]
-    Off,
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum MailAssistError {
@@ -1290,6 +1254,9 @@ pub enum UndoOutcome {
     ProjectArchived,
     /// A Task could not be removed. Those removed stay removed; the others stay recorded for another try.
     Failed,
+    /// A Task is a Linked Task or its create waits for a Connector: it was left as it is, so no delete reaches the
+    /// Connector. The others were removed and the row stays applied; the user deletes the Task in Tasks and tries again.
+    Linked,
 }
 
 /// Apply and Undo all of the Mail Inbox Run Report (ADR 0076): the Tasks of the Proposals the user ticked. Archive is
@@ -1457,13 +1424,24 @@ pub struct SyncStatus {
     pub running: bool,
 }
 
+/// A value the user enters beside the token (ADR 0093), and what is stored for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountValue {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub note: &'static str,
+    pub value: Option<String>,
+}
+
 /// A task Extension as the settings show it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SyncView {
     pub extension: ExtensionDescription,
-    /// Whether a token is stored for the Extension (ADR 0051); the value is never in a view. False: the client then
-    /// offers no connect.
+    /// Whether a token is stored for the Extension (ADR 0051), and all of `account`; the token is never in a view.
+    /// False: the client then offers no connect.
     pub token_set: bool,
+    /// Empty for an Extension that needs no more than a token.
+    pub account: Vec<AccountValue>,
     pub settings: ExtensionSettings,
     pub status: SyncStatus,
     /// Every project at the Connector, kept or not, by name.
@@ -1480,6 +1458,13 @@ pub enum SyncChange {
     /// The Extension is connected: a stored token cannot be replaced or removed.
     Connected,
     Invalid,
+    /// The token or a value of the account is refused, or missing, in words.
+    InvalidAccount {
+        key: &'static str,
+        reason: String,
+    },
+    /// Linked Tasks of the account before are still here, and their ids mean something else at another one.
+    AccountInUse,
     /// A project that has a local Project is no longer kept, and the answer for its Tasks is missing. Nothing was
     /// saved.
     ChoiceNeeded,
@@ -1515,7 +1500,17 @@ pub trait TaskSync: Send + Sync {
     /// connected. The token is never read back out through this port.
     async fn set_token(&self, extension: &str, token: &str) -> Result<SyncChange, StoreError>;
 
-    /// Removes the Extension's token, also for one the build no longer registers. Connected while connected.
+    /// Stores values of the account and the token as one change, by key; one left out stays as it is. Another account
+    /// needs its token in the same call, so a stored token never goes to an account it was not given for. Waits for a
+    /// Sync under way. AccountInUse while Linked Tasks of the account before are here. Connected while connected.
+    async fn set_account(
+        &self,
+        extension: &str,
+        values: &[(String, String)],
+        token: Option<&str>,
+    ) -> Result<SyncChange, StoreError>;
+
+    /// Removes the Extension's token, and its account unless Linked Tasks still belong to it, also for one the build no longer registers. Connected while connected.
     async fn remove_token(&self, extension: &str) -> Result<SyncChange, StoreError>;
 
     /// Starts a Sync now, for the user's button and after a change to a Linked item of this Extension.

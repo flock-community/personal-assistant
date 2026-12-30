@@ -39,7 +39,7 @@ const view: HarnessView = {
   fixed: [{ key: "inference.engine", value: "omlx" }, { key: "notebook.path" }],
   secrets: [
     { name: "Model server API key", source: "OMLX_API_KEY", set: true },
-    { name: "Calendar address", source: "CALENDAR_ICS_URL", set: false },
+    { name: "Gmail client id", source: "GMAIL_CLIENT_ID", set: false },
   ],
   unreachable: [],
 };
@@ -160,7 +160,7 @@ describe("SettingsView", () => {
     expect(html).toMatch(
       /Model server API key[\s\S]*OMLX_API_KEY[\s\S]*Set <span aria-hidden="true">••••••<\/span>/,
     );
-    expect(html).toMatch(/CALENDAR_ICS_URL[\s\S]*Not set/);
+    expect(html).toMatch(/GMAIL_CLIENT_ID[\s\S]*Not set/);
     expect(html).not.toMatch(/<input[^>]*OMLX_API_KEY/);
   });
 
@@ -221,6 +221,16 @@ describe("the section of a task Extension", () => {
     expect(html).toContain(">Save token</button>");
     expect(html).not.toContain("Connect");
     expect(html).not.toContain("Remove token");
+  });
+
+  it("sends the user to the Features page for one that needs an account, and has no token field", () => {
+    for (const connected of [false, true]) {
+      const html = renderToStaticMarkup(
+        <ExtensionSection {...actions} initial={{ ...acme, needsAccount: true, connected }} />,
+      );
+      expect(html).not.toContain('type="password"');
+      if (!connected) expect(html).toContain("Set it up on the Features page.");
+    }
   });
 
   it("with a token offers Connect, and once connected shows the projects, the interval and the buttons", () => {

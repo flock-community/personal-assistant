@@ -177,38 +177,21 @@ impl MailInboxRunStore for SqliteStore {
         closed: Option<InboxRowClosed>,
         at: DateTime<Utc>,
     ) -> Result<bool, StoreError> {
-        self.with(|c| {
-            let changed = match closed {
-                Some(closed) => {
-                    // Keep and Skip never overwrite an archive, an apply or a report as spam; only Undo does. Archive replaces
-                    // any of them, and a report as spam replaces an archive or a report: an apply keeps its Tasks.
-                    c.execute(
-                        "UPDATE mail_inbox_run_mails SET closed_as = ?2, closed_at = ?3 WHERE mail_id = ?1
-                         AND (?2 = 'archived' OR closed_as IS NULL OR closed_as NOT IN ('archived', 'applied', 'spam')
-                              OR (?2 = 'spam' AND closed_as IN ('archived', 'spam')))
-                         AND (?2 != 'gone' OR closed_as IS NULL)",
-                        params![mail_id, closed.name(), encode_instant(at)],
-                    )?;
-                    c.query_row(
-                        "SELECT count(*) FROM mail_inbox_run_mails WHERE mail_id = ?1",
-                        [mail_id],
-                        |r| r.get::<_, i64>(0),
-                    )? as usize
-                }
-                None => {
-                    c.execute(
-                        "UPDATE mail_inbox_run_mails SET closed_as = NULL, closed_at = NULL
-                         WHERE mail_id = ?1 AND closed_as IN ('archived', 'applied', 'spam')",
-                        [mail_id],
-                    )?;
-                    c.query_row(
-                        "SELECT count(*) FROM mail_inbox_run_mails WHERE mail_id = ?1",
-                        [mail_id],
-                        |r| r.get::<_, i64>(0),
-                    )? as usize
-                }
-            };
-            Ok(changed > 0)
+        self.atomic(|c| {
+            let current = c
+                .query_row("SELECT closed_as FROM mail_inbox_run_mails WHERE mail_id = ?1", [mail_id], |r| {
+                    r.get::<_, Option<String>>(0)
+                })
+                .optional()?;
+            let Some(current) = current else { return Ok(false) };
+            let current = current.as_deref().and_then(InboxRowClosed::from_name);
+            if closed.map_or(current.is_some_and(InboxRowClosed::undoable), |c| c.replaces(current)) {
+                c.execute(
+                    "UPDATE mail_inbox_run_mails SET closed_as = ?2, closed_at = ?3 WHERE mail_id = ?1",
+                    params![mail_id, closed.map(InboxRowClosed::name), closed.map(|_| encode_instant(at))],
+                )?;
+            }
+            Ok(true)
         })
     }
 

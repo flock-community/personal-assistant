@@ -11,13 +11,17 @@ use pa_application::port::inbound::{
     MailActs as _, MailAssist as _, MailInboxRuns as _, MailRunActs as _, ProposedTask, Tasks as _,
     UndoOutcome,
 };
-use pa_application::port::outbound::{MailInboxRunStore, StoreError};
+use pa_application::port::outbound::{MailInboxRunStore, StoreError, SyncStore as _};
 use pa_application::service::Services;
 use pa_application::settings::Settings;
 use pa_application::testing::Fakes;
 use pa_domain::connector::ApprovalChoice;
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{InboxRowClosed, InboxRowState, MailProposal, ProposedAct, VerdictReply};
+use pa_domain::model::{ApprovalId, TaskId};
+use pa_domain::tasks::{
+    Author, CONSENT_VERSION, Change, Consent, ExtensionSettings, Kept, PendingChange, RemoteTask, Replaced,
+};
 
 fn estimate(text: &str) -> usize {
     (text.encode_utf16().count() * 2).div_ceil(7)
@@ -1089,4 +1093,104 @@ async fn a_draft_the_user_saved_before_the_rollback_stays() {
     assert_eq!(draft_of(&services, "m1").await.as_deref(), Some("The user's own words"));
     assert!(fakes.store.drafts().unwrap().is_empty());
     assert!(services.tasks.all_tasks().await.unwrap().is_empty());
+}
+
+/// One mail and the task Extension "acme", connected: a delete of its Linked Task is stored for the next Sync.
+fn connected_fakes() -> Fakes {
+    let fakes = Fakes::new().with_gmail_mails(1).with_task_extension();
+    let settings = ExtensionSettings {
+        connected_at: Some("2026-09-24T08:00:00Z".parse().unwrap()),
+        consent: Some(Consent { id: ApprovalId::mint(), version: CONSENT_VERSION }),
+        kept: Kept::All,
+        interval_minutes: 5,
+    };
+    fakes.store.save_extension_settings("acme", &settings).unwrap();
+    fakes
+}
+
+/// Applies a Task and a Waiting-for for m1 and gives the first one a counterpart at the Connector "acme".
+async fn applied_with_a_linked_task(fakes: &Fakes, services: &Services) -> TaskId {
+    run(services).await;
+    let acts =
+        [to_make(ProposedAct::Task, "Pay", None), to_make(ProposedAct::WaitingFor, "Waiting for Anna", None)];
+    services.mail_run_acts.apply("m1", &acts).await.unwrap();
+    let linked = services.tasks.all_tasks().await.unwrap().into_iter().find(|t| t.title == "Pay").unwrap().id;
+    let remote = RemoteTask {
+        id: "r1".into(),
+        project_id: "p1".into(),
+        parent: None,
+        title: "Pay".into(),
+        description: String::new(),
+        done: false,
+        due: None,
+        repeats: None,
+    };
+    assert!(fakes.store.link_created("acme", &linked.to_string(), &remote).unwrap());
+    linked
+}
+
+fn stored_change(connector: &str, external_id: String, change: Change) -> PendingChange {
+    PendingChange {
+        connector: connector.into(),
+        external_id,
+        change,
+        key: "create-key".into(),
+        author: Author::User,
+        made_at: chrono::DateTime::UNIX_EPOCH,
+        attempts: 0,
+        tried: None,
+        tried_edit: Replaced::default(),
+    }
+}
+
+#[tokio::test]
+async fn undo_all_leaves_a_linked_task_stores_no_delete_for_it_and_removes_the_others() {
+    let fakes = connected_fakes();
+    fakes.model.proposal(Ok(task_proposal()));
+    let services = services_over(&fakes).await;
+    let linked = applied_with_a_linked_task(&fakes, &services).await;
+
+    let undone = services.mail_run_acts.undo("m1").await.unwrap();
+
+    assert_eq!(undone, UndoOutcome::Linked);
+    let left: Vec<TaskId> = services.tasks.all_tasks().await.unwrap().into_iter().map(|t| t.id).collect();
+    assert_eq!(left, [linked]);
+    assert!(fakes.store.pending_changes().unwrap().iter().all(|c| c.change != Change::Delete));
+    let kept = row(&services, "m1").await;
+    assert_eq!((kept.closed_as, kept.applied.len()), (Some(InboxRowClosed::Applied), 1));
+}
+
+#[tokio::test]
+async fn undo_all_leaves_a_task_whose_create_waits() {
+    let fakes = connected_fakes();
+    fakes.model.proposal(Ok(task_proposal()));
+    let services = services_over(&fakes).await;
+    run(&services).await;
+    services.mail_run_acts.apply("m1", &[to_make(ProposedAct::Task, "Pay", None)]).await.unwrap();
+    let made = services.tasks.all_tasks().await.unwrap().remove(0);
+    fakes.store.add_change(&stored_change("acme", made.id.to_string(), Change::Create)).unwrap();
+
+    let undone = services.mail_run_acts.undo("m1").await.unwrap();
+
+    assert_eq!(undone, UndoOutcome::Linked);
+    assert_eq!(services.tasks.all_tasks().await.unwrap().len(), 1);
+    assert_eq!(fakes.store.pending_changes().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn undo_all_opens_the_row_once_the_user_deleted_the_linked_task() {
+    let fakes = connected_fakes();
+    fakes.model.proposal(Ok(task_proposal()));
+    let services = services_over(&fakes).await;
+    let linked = applied_with_a_linked_task(&fakes, &services).await;
+    assert_eq!(services.mail_run_acts.undo("m1").await.unwrap(), UndoOutcome::Linked);
+    services.tasks.delete_task(linked).await.unwrap();
+    // The Task is hidden and its delete waits for the Sync.
+    assert!(fakes.store.pending_changes().unwrap().iter().any(|c| c.change == Change::Delete));
+
+    let undone = services.mail_run_acts.undo("m1").await.unwrap();
+
+    assert_eq!(undone, UndoOutcome::Undone);
+    assert!(fakes.store.acts().unwrap().is_empty());
+    assert_eq!(row(&services, "m1").await.closed_as, None);
 }

@@ -17,7 +17,19 @@ MODEL_API_KEY_VAR := OMLX_API_KEY
 # oMLX loads each model from a direct subdirectory of MODEL_DIR holding a config.json.
 MODEL_MARKER := config.json
 
-MODELS_ALL := Qwen3.8-27B-4bit gemma-4-26b-a4b-it-4bit Qwen4-35B-A3B-MLX-4bit
+# ADR 0092: chosen for this assistant, the default first. NOTE_ and FITS_ are what the client says about each; they hold
+# no quote, "|" or ";". On a Mac about three quarters of the memory can hold the model, its context and the embedding
+# model; the FITS_ below are estimates from the size.
+MODELS_ALL := Qwen3.6-35B-A3B-4bit Qwen4-35B-A3B-MLX-4bit
+
+NOTE_Qwen3.6-35B-A3B-4bit := Default
+FITS_Qwen3.6-35B-A3B-4bit := 36 GB Mac (estimate)
+NOTE_Qwen4-35B-A3B-MLX-4bit := Newer, larger
+# About 11 GB of it is an n-gram table that oMLX leaves on the SSD when the whole model does not fit in memory.
+FITS_Qwen4-35B-A3B-MLX-4bit := 48 GB Mac, tight on 36 GB (estimate)
+
+REPO_Qwen3.6-35B-A3B-4bit := mlx-community/Qwen3.6-35B-A3B-4bit
+SIZE_Qwen3.6-35B-A3B-4bit := 20.4 GB
 
 REPO_Qwen4-35B-A3B-MLX-4bit := unsloth/Qwen4-35B-A3B-MLX-4bit
 SIZE_Qwen4-35B-A3B-MLX-4bit := 35.5 GB
@@ -34,7 +46,7 @@ EMBED_MODEL   := Qwen3-Embedding-0.6B-8bit
 EMBED_REPO    := mlx-community/Qwen3-Embedding-0.6B-8bit
 EMBED_FILE    :=
 # The backend names both models in each request; oMLX serves every model in MODEL_DIR on one port.
-BACKEND_ENV = PA_ENGINE=omlx PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" \
+BACKEND_ENV = PA_ENGINE=omlx PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" $(CATALOG_ENV) \
               PA_EMBEDDING_URL=http://127.0.0.1:$(MODEL_PORT) PA_EMBEDDING_MODEL=$(EMBED_MODEL)
 else ifeq ($(UNAME_S),Linux)
 ENGINE      := llama-cpp
@@ -42,8 +54,17 @@ SERVE_PREREQ = $(LLAMA_SERVER)
 MODEL_API_KEY_VAR := LLAMA_API_KEY
 MODEL_MARKER := *.gguf
 
-# Gemma first: the MoE fits a 12 GB GPU with its expert tensors on the CPU. Qwen is dense and fits only partly (NGL_<name>).
-MODELS_ALL := gemma-4-26b-a4b-it-Q4_K_M Qwen4-35B-A3B-Q4_K_XL Qwen3.6-35B-A3B-Q4_K_M Qwen3.8-27B-Q4_K_M Inkling-2-Mini-Q4_K_M
+# ADR 0092: chosen for this assistant, the default first. NOTE_ and FITS_ are what the client says about each; they hold
+# no quote, "|" or ";". They
+# are MoE models, which fit a 12 GB GPU with expert tensors on the CPU.
+MODELS_ALL := Qwen3.6-35B-A3B-Q4_K_M Qwen4-35B-A3B-Q4_K_XL
+# No longer in the list above, and still served from the HF cache and fetched by name.
+MODELS_OLD := gemma-4-26b-a4b-it-Q4_K_M Qwen3.8-27B-Q4_K_M Inkling-2-Mini-Q4_K_M
+
+NOTE_Qwen3.6-35B-A3B-Q4_K_M := Default
+FITS_Qwen3.6-35B-A3B-Q4_K_M := 12 GB graphics card, 32 GB memory
+NOTE_Qwen4-35B-A3B-Q4_K_XL := Newer, larger
+FITS_Qwen4-35B-A3B-Q4_K_XL := 12 GB graphics card, 32 GB memory
 
 REPO_gemma-4-26b-a4b-it-Q4_K_M := unsloth/gemma-4-26B-A4B-it-GGUF
 FILE_gemma-4-26b-a4b-it-Q4_K_M := gemma-4-26B-A4B-it-UD-Q4_K_M.gguf
@@ -74,16 +95,21 @@ SIZE_Inkling-2-Mini-Q4_K_M := 16.6 GB
 # A catalog model already fetched with a plain `hf download` sits in the HF cache; use it from there.
 HF_HUB ?= $(or $(HF_HUB_CACHE),$(HF_HOME:%=%/hub),$(HOME)/.cache/huggingface/hub)
 cached_gguf = $(firstword $(wildcard $(HF_HUB)/models--$(subst /,--,$(REPO_$(1)))/snapshots/*/$(FILE_$(1))))
-CACHED_NAMES := $(foreach m,$(MODELS_ALL),$(if $(call cached_gguf,$(m)),$(m)))
+CACHED_NAMES := $(foreach m,$(MODELS_ALL) $(MODELS_OLD),$(if $(call cached_gguf,$(m)),$(m)))
 
 # ADR 0017: the embedding model, served by a second llama-server on EMBED_PORT.
 EMBED_MODEL   := Qwen3-Embedding-0.6B-Q8_0
 EMBED_REPO    := Qwen/Qwen3-Embedding-0.6B-GGUF
 EMBED_FILE    := Qwen3-Embedding-0.6B-Q8_0.gguf
 # The backend names the model in each request; the router loads it (ADR 0024).
-BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" \
+BACKEND_ENV = PA_ENGINE=llama-cpp PA_MODEL_URL=http://127.0.0.1:$(MODEL_PORT) PA_MODEL="$$(cat $(CHOICE_FILE))" $(CATALOG_ENV) \
               PA_EMBEDDING_URL=http://127.0.0.1:$(EMBED_PORT)
 endif
+
+# ADR 0092: the models the user can download in the client, as name|repository|size|files|note|fits; no files means all of them. A
+# model that sits in the HF cache is left out: it is served from there.
+CATALOG_ENV = PA_MODEL_DIR="$(MODEL_DIR)" \
+              PA_MODEL_CATALOG='$(foreach m,$(filter-out $(CACHED_NAMES),$(MODELS_ALL)),$(m)|$(REPO_$(m))|$(SIZE_$(m))|$(FILE_$(m)) $(MMPROJ_$(m))|$(NOTE_$(m))|$(FITS_$(m));)'
 
 LLAMA_CPP_TAG := v1.1.1
 LLAMA_CPP_DIR := vendor/llama.cpp/$(LLAMA_CPP_TAG)
@@ -175,8 +201,8 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: generate-rust wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-metal check-kernels check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
-        desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli stack
+.PHONY: wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-metal check-kernels check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+        desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli stack tag-release stable-checkout
 
 help: ## Show this help
 	@echo "personal-assistant -- local inference setup ($(ENGINE))"
@@ -594,17 +620,10 @@ release: ## Build the workspace with optimisations
 test: ## Run the workspace's tests
 	cargo test --workspace
 
-# The Rust types of contract/session.ws (crates/contract). Checked in, as client/src/generated is, so a build needs no
-# Node.
-WIRESPEC_RUST := 0.24.3
 wire-samples: ## Capture the http_api wire again into crates/adapters/tests/fixtures/wire/samples.json
 	capture=$$(mktemp) && trap 'rm -f "$$capture"' EXIT && \
 	PA_WIRE_CAPTURE="$$capture" cargo test -q -p pa-adapters --test http_api && \
 	python3 scripts/wire-samples.py "$$capture" crates/adapters/tests/fixtures/wire/samples.json
-
-generate-rust: ## Regenerate crates/contract from contract/session.ws
-	rm -rf crates/contract/src/generated
-	npx -y @flock/wirespec@$(WIRESPEC_RUST) compile -i contract -o crates/contract/src -l Rust --shared -e RustSerde -p generated
 
 lint: ## Run clippy with warnings as errors
 	cargo clippy --workspace --all-targets --all-features -- -D warnings
@@ -653,7 +672,8 @@ gmail-consent: ## Run the one-time Gmail consent flow (ADR 0022); prints the ref
 
 # The desktop app (ADR 0029, ADR 0053): a macOS or Linux app that runs the model server, your own assistant
 # (`make assistant`) and the built client from this checkout, and shows the client. Its Update menu item runs
-# desktop-update. On Linux it is the release binary, which desktop-install adds to the application launcher.
+# desktop-update. desktop-install puts it in /Applications, or on Linux adds the release
+# binary to the application launcher.
 DESKTOP := desktop/src-tauri
 DESKTOP_BIN := $(CURDIR)/$(DESKTOP)/target/release/pa-desktop
 DESKTOP_ENTRY := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/applications/personal-assistant.desktop
@@ -661,24 +681,46 @@ DESKTOP_ENTRY := $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/applications/person
 desktop: desktop-client tauri-cli ## Build the desktop app (macOS: target/release/bundle/macos, Linux: target/release/pa-desktop)
 	cd $(DESKTOP) && cargo tauri build $(if $(filter Darwin,$(UNAME_S)),--bundles app,--no-bundle)
 
-desktop-install: desktop ## Linux: build the desktop app and add it to the application launcher
-	@[ "$(UNAME_S)" = Linux ] || { echo "desktop-install is for Linux; on macOS copy the .app to /Applications"; exit 1; }
+ifeq ($(UNAME_S),Darwin)
+APPLICATIONS ?= /Applications
+DESKTOP_APP := Personal Assistant.app
+
+# Moves the bundle instead of copying it: a second copy in target/ shows up in Spotlight and gets opened by mistake.
+desktop-install: desktop ## Build the desktop app and put it in /Applications (macOS) or the application launcher (Linux)
+	rm -rf "$(APPLICATIONS)/$(DESKTOP_APP)"
+	mv "$(DESKTOP)/target/release/bundle/macos/$(DESKTOP_APP)" "$(APPLICATIONS)/"
+	@echo "==> installed $(APPLICATIONS)/$(DESKTOP_APP); it runs the stack from $(CURDIR)"
+else
+desktop-install: desktop
 	mkdir -p "$(dir $(DESKTOP_ENTRY))"
 	printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Personal Assistant' \
 	  'Exec="$(DESKTOP_BIN)"' 'Icon=$(CURDIR)/$(DESKTOP)/icons/icon.png' 'Categories=Office;' \
 	  'StartupWMClass=pa-desktop' > "$(DESKTOP_ENTRY)"
 	@echo "==> added Personal Assistant to the launcher ($(DESKTOP_ENTRY))"
+endif
 
 desktop-dev: tauri-cli ## Run the desktop app from its sources
 	cd $(DESKTOP) && cargo tauri dev
 
 desktop-client: client/node_modules client/dist/index.html ## Build the client the desktop app serves, when its sources changed
 
-client/dist/index.html: $(shell find client/src client/public -type f) client/index.html client/vite.config.ts client/package-lock.json
+client/dist/index.html: $(shell find client/src client/public -type f) contract/session.ws client/index.html client/vite.config.ts client/package-lock.json
 	cd client && npm run build
 
-desktop-update: ## Pull the latest sources and build what the desktop app runs (make assistant builds the backend too)
-	git pull --ff-only
+# ADR 0091: a release is a vX.Y.Z tag. Any other tag is yours to test with: Update never offers it.
+STABLE_DIR ?= $(HOME)/personal-assistant-stable
+
+tag-release: ## Release origin/main as RELEASE=v1.2.3: tag it and push the tag
+	@scripts/tag-release.sh "$(RELEASE)"
+
+stable-checkout: ## Clone the newest release into STABLE_DIR, to run your assistant apart from the checkout you develop in
+	@scripts/stable-checkout.sh "$(STABLE_DIR)"
+
+# The channel chosen in Settings, which the stack runner keeps in .update-channel (ADR 0091).
+UPDATE_CHANNEL ?= $(shell cat .update-channel 2>/dev/null)
+
+desktop-update: ## Move this checkout to the newest release (or RELEASE=v1.2.3, or UPDATE_CHANNEL=latest for main) and build what the desktop app runs
+	scripts/checkout-release.sh "$(or $(RELEASE),$(filter latest,$(UPDATE_CHANNEL)))"
 	cargo build --release --bin personal-assistant --bin connector-gmail --bin pa-stack
 	@$(MAKE) --no-print-directory desktop-client
 

@@ -24,6 +24,7 @@ const UNKEPT: &str = "unkept";
 pub struct TaskSyncFeature {
     sync: Arc<dyn TaskSync>,
     description: FeatureDescription,
+    no_credential: bool,
 }
 
 impl TaskSyncFeature {
@@ -34,32 +35,60 @@ impl TaskSyncFeature {
         screenshots: Vec<Media>,
     ) -> Self {
         let name = &extension.name;
-        let description = FeatureDescription {
-            id: extension.id.clone(),
-            name: format!("{name} Tasks"),
-            summary: format!(
-                "Keeps the tasks of the {name} projects you choose here as Linked Tasks, and carries your changes back to {name}."
-            ),
-            group: FeatureGroup::Connectors,
-            overview: format!(
-                "The tasks of the {name} projects you choose show up in Tasks as Linked Tasks, next to your own. A Sync \
+        let no_credential = extension.no_credential;
+        let tasks = if extension.shared { "open tasks assigned to you in" } else { "tasks of" };
+        let reads = if extension.shared {
+            format!(
+                "The open tasks assigned to you at {name}, in every project, on every Sync. It keeps here only those of \
+                 the projects you choose."
+            )
+        } else {
+            format!(
+                "Your {name} projects and all their tasks and sub-tasks, on every Sync. It keeps here only those of \
+                 the projects you choose."
+            )
+        };
+        let adds_and_deletes = if extension.shared {
+            format!(
+                "A task or sub-task you add to a kept project here is added at {name}, assigned to you, where your team \
+                 sees it. A task you delete here is not deleted at {name}: it comes back here after a few Syncs."
+            )
+        } else {
+            format!(
+                "A task or sub-task you add to a kept project here is added at {name}, and one you delete here is \
+                 deleted at {name}, with its sub-tasks."
+            )
+        };
+        let overview = if no_credential {
+            format!(
+                "The {tasks} the {name} projects you choose show up in Tasks as Linked Tasks, next to your own. A Sync \
+                 reads what changed at {name} every few minutes, and what you change here is sent back to {name}.\n\n\
+                 No token is needed: {name} is a local app.\n\n\
+                 The assistant does not use {name} in a conversation: the model has no tool for it."
+            )
+        } else {
+            format!(
+                "The {tasks} the {name} projects you choose show up in Tasks as Linked Tasks, next to your own. A Sync \
                  reads what changed at {name} every few minutes, and what you change here is sent back to {name}.\n\n\
                  It needs a token from {name}. The token is kept in the assistant's database and never shown again.\n\n\
                  The assistant does not use {name} in a conversation: the model has no tool for it."
+            )
+        };
+        let description = FeatureDescription {
+            id: extension.id.clone(),
+            name: name.clone(),
+            summary: format!(
+                "Keeps the {tasks} the {name} projects you choose here as Linked Tasks, and carries your changes back to {name}."
             ),
+            group: FeatureGroup::Connectors,
+            overview,
             surfaces: vec![
                 format!("Linked projects and tasks from {name} in Tasks"),
                 "The Sync of each linked project".into(),
             ],
             requires: Vec::new(),
             reach: vec![
-                Reach::new(
-                    "Reads",
-                    format!(
-                        "Your {name} projects and all their tasks and sub-tasks, on every Sync. It keeps here only those of \
-                         the projects you choose."
-                    ),
-                ),
+                Reach::new("Reads", reads),
                 Reach::new(
                     "Changes",
                     format!(
@@ -69,21 +98,15 @@ impl TaskSyncFeature {
                          changed at {name}, {name}'s value is kept and you are told."
                     ),
                 ),
-                Reach::new(
-                    "Adds and deletes",
-                    format!(
-                        "A task or sub-task you add to a kept project here is added at {name}, and one you delete here is \
-                         deleted at {name}, with its sub-tasks."
-                    ),
-                ),
+                Reach::new("Adds and deletes", adds_and_deletes),
                 Reach::new("Sends", "Nothing from your conversations."),
             ],
-            crosses: true,
+            crosses: !no_credential,
             applies: Applies::Live,
             icon,
             screenshots,
         };
-        Self { sync, description }
+        Self { sync, description, no_credential }
     }
 
     fn id(&self) -> &str {
@@ -92,7 +115,7 @@ impl TaskSyncFeature {
 
     /// The Connector's own name, as the Extension gave it.
     fn connector(&self) -> &str {
-        self.description.name.strip_suffix(" Tasks").unwrap_or(&self.description.name)
+        &self.description.name
     }
 
     async fn view(&self) -> Result<Option<SyncView>, StoreError> {
@@ -118,6 +141,14 @@ impl TaskSyncFeature {
                 ),
             }),
             SyncChange::Invalid => Err(Refusal::Invalid { key: INTERVAL.into(), reason: interval_rule() }),
+            SyncChange::InvalidAccount { key, reason } => Err(Refusal::Invalid { key: key.into(), reason }),
+            SyncChange::AccountInUse => Err(Refusal::Conflict {
+                code: "account-in-use".into(),
+                reason: format!(
+                    "The {name} tasks kept here belong to the account you had. Choose Remove its data on the Privacy \
+                     tab first."
+                ),
+            }),
             // Answered by `save`, which knows the names to ask about.
             SyncChange::ChoiceNeeded => {
                 Err(Refusal::Conflict { code: "choice-needed".into(), reason: String::new() })
@@ -182,16 +213,46 @@ fn state(view: &SyncView, name: &str) -> FeatureState {
     state
 }
 
-fn fields(view: &SyncView, name: &str) -> Vec<Field> {
+fn fields(view: &SyncView, name: &str, no_credential: bool) -> Vec<Field> {
     let connected = view.settings.connected_at.is_some();
-    let mut fields = vec![
-        Field::new(TOKEN_KEY, "API token", FieldKind::Secret(view.token_set.then_some(SecretSource::Stored)))
-            .note("Kept in the assistant's database and not shown again.")
-            .locked(connected.then(|| {
-                format!("Turn {name} off before you replace or remove the token: another token can be another account.")
-            })),
-    ];
-    if !(view.token_set || connected) {
+    let mut fields = if no_credential {
+        Vec::new()
+    } else {
+        let token_field = Field::new(
+            TOKEN_KEY,
+            "API token",
+            FieldKind::Secret(view.token_set.then_some(SecretSource::Stored)),
+        )
+        .note("Kept in the assistant's database and not shown again.")
+        .locked(connected.then(|| {
+            format!("Turn {name} off before you replace or remove the token: another token can be another account.")
+        }));
+        let why = connected.then(|| {
+            format!("Turn {name} off before you change this: the tasks kept here belong to this account.")
+        });
+        let mut account: Vec<Field> = view
+            .account
+            .iter()
+            .map(|entry| {
+                Field::new(entry.key, entry.label, FieldKind::Text)
+                    .value(entry.value.clone().unwrap_or_default())
+                    .note(entry.note)
+                    .locked(why.clone())
+            })
+            .collect();
+        if account.is_empty() {
+            vec![token_field]
+        } else {
+            let note = if view.token_set {
+                "A token is stored and not shown again. Enter one to replace it."
+            } else {
+                "Kept in the assistant's database and not shown again."
+            };
+            account.push(Field::new(TOKEN_KEY, "API token", FieldKind::Password).note(note).locked(why));
+            account
+        }
+    };
+    if !no_credential && !(view.token_set || connected) {
         return fields;
     }
     let locked = (!connected).then(|| format!("Turn {name} on to choose what it keeps."));
@@ -228,13 +289,17 @@ fn fields(view: &SyncView, name: &str) -> Vec<Field> {
 
 fn actions(view: &SyncView, name: &str) -> Vec<Action> {
     let connected = view.settings.connected_at.is_some();
+    let forgets = if view.account.is_empty() {
+        "The kept projects, the interval and the Linked Tasks stay."
+    } else {
+        "The kept projects, the interval and the Linked Tasks stay, and the account too while there are Linked Tasks."
+    };
     vec![
         Action::new("sync", "Sync now", ActionPlace::Settings).enabled(connected && !view.status.running),
         Action::new("forget", "Forget setup", ActionPlace::Remove)
-            .note(format!("Turns {name} off and removes its token. The kept projects, the interval and the Linked Tasks stay."))
+            .note(format!("Turns {name} off and removes its token. {forgets}"))
             .confirm(format!(
-                "Forget the setup of {name}? It is turned off and its token is removed. The kept projects, the interval \
-                 and the Linked Tasks stay."
+                "Forget the setup of {name}? It is turned off and its token is removed. {forgets}"
             ))
             .enabled(connected || view.token_set),
         Action::new("remove-data", "Remove its data", ActionPlace::Remove)
@@ -263,10 +328,11 @@ impl Feature for TaskSyncFeature {
 
     async fn detail(&self) -> Result<FeatureDetail, StoreError> {
         let name = self.connector();
+        let no_credential = self.no_credential;
         Ok(match self.view().await? {
             Some(view) => FeatureDetail {
                 state: state(&view, name),
-                fields: fields(&view, name),
+                fields: fields(&view, name, no_credential),
                 actions: actions(&view, name),
             },
             None => FeatureDetail {
@@ -289,6 +355,27 @@ impl Feature for TaskSyncFeature {
 
     async fn save(&self, inputs: &[FieldInput]) -> Result<Outcome, StoreError> {
         let Some(view) = self.view().await? else { return Ok(self.changed(SyncChange::UnknownExtension)) };
+        let (account, inputs): (Vec<&FieldInput>, Vec<&FieldInput>) = inputs.iter().partition(|input| {
+            !view.account.is_empty()
+                && (input.key == TOKEN_KEY || view.account.iter().any(|entry| entry.key == input.key))
+        });
+        if !account.is_empty() {
+            // The account is saved while off and the rest while on, so no save can hold both.
+            if !inputs.is_empty() {
+                let connected = view.settings.connected_at.is_some();
+                return Ok(self.changed(if connected {
+                    SyncChange::Connected
+                } else {
+                    SyncChange::NotConnected
+                }));
+            }
+            let (token, values): (Vec<_>, Vec<_>) = account
+                .into_iter()
+                .map(|input| (input.key.clone(), input.value.clone().unwrap_or_default()))
+                .partition(|(key, _)| key == TOKEN_KEY);
+            let token = token.first().map(|(_, token)| token.as_str());
+            return Ok(self.changed(self.sync.set_account(self.id(), &values, token).await?));
+        }
         let mut kept = view.settings.kept.clone();
         let mut interval = view.settings.interval_minutes;
         let mut unkept = None;
@@ -388,7 +475,7 @@ mod tests {
 
     use super::*;
     use crate::feature::{FeatureChange, FeatureRegistry, Features};
-    use crate::port::inbound::SyncStatus;
+    use crate::port::inbound::{AccountValue, SyncStatus};
 
     /// The task Syncs of one Extension, kept in memory: what `Syncs` answers, without a Connector.
     struct FakeSync {
@@ -408,8 +495,14 @@ mod tests {
             };
             Arc::new(Self {
                 view: Mutex::new(SyncView {
-                    extension: ExtensionDescription { id: "acme".into(), name: "Acme".into() },
+                    extension: ExtensionDescription {
+                        id: "acme".into(),
+                        name: "Acme".into(),
+                        no_credential: false,
+                        shared: false,
+                    },
                     token_set,
+                    account: Vec::new(),
                     settings,
                     status: SyncStatus::default(),
                     projects: vec![
@@ -471,6 +564,23 @@ mod tests {
             Ok(self.saved())
         }
 
+        async fn set_account(
+            &self,
+            _: &str,
+            values: &[(String, String)],
+            token: Option<&str>,
+        ) -> Result<SyncChange, StoreError> {
+            let mut view = self.view.lock().unwrap();
+            for entry in &mut view.account {
+                if let Some((_, value)) = values.iter().find(|(key, _)| key == entry.key) {
+                    entry.value = Some(value.clone());
+                }
+            }
+            view.token_set |= token.is_some();
+            drop(view);
+            Ok(self.saved())
+        }
+
         async fn set_token(&self, _: &str, token: &str) -> Result<SyncChange, StoreError> {
             let mut view = self.view.lock().unwrap();
             if view.settings.connected_at.is_some() {
@@ -511,7 +621,12 @@ mod tests {
     }
 
     fn features(sync: &Arc<FakeSync>) -> FeatureRegistry {
-        let extension = ExtensionDescription { id: "acme".into(), name: "Acme".into() };
+        let extension = ExtensionDescription {
+            id: "acme".into(),
+            name: "Acme".into(),
+            no_credential: false,
+            shared: false,
+        };
         FeatureRegistry::new(vec![Arc::new(TaskSyncFeature::new(sync.clone(), &extension, None, Vec::new()))])
     }
 
@@ -523,6 +638,30 @@ mod tests {
         FieldInput { key: key.into(), value: Some(value.into()), values: None }
     }
 
+    #[test]
+    fn only_an_extension_that_needs_a_credential_reaches_outside_this_machine() {
+        let crosses = |no_credential| {
+            let extension =
+                ExtensionDescription { id: "acme".into(), name: "Acme".into(), no_credential, shared: false };
+            TaskSyncFeature::new(FakeSync::new(true, false), &extension, None, Vec::new()).description.crosses
+        };
+        assert!(crosses(false));
+        assert!(!crosses(true));
+    }
+
+    #[test]
+    fn a_shared_connector_says_that_a_delete_is_not_carried_out_there_and_that_it_reads_your_own_tasks() {
+        let reach = |shared| {
+            let extension =
+                ExtensionDescription { id: "acme".into(), name: "Acme".into(), no_credential: false, shared };
+            let feature = TaskSyncFeature::new(FakeSync::new(true, false), &extension, None, Vec::new());
+            format!("{:?}", feature.description.reach)
+        };
+        assert!(reach(false).contains("one you delete here is deleted at Acme"));
+        assert!(reach(true).contains("not deleted at Acme") && !reach(true).contains("is deleted at Acme"));
+        assert!(reach(true).contains("open tasks assigned to you"));
+    }
+
     #[tokio::test]
     async fn without_a_token_it_is_not_set_up_and_once_one_is_stored_it_switches_on_after_the_user_confirms()
     {
@@ -530,7 +669,7 @@ mod tests {
         let features = features(&sync);
 
         let first = view(&features).await;
-        assert_eq!(first.description.name, "Acme Tasks");
+        assert_eq!(first.description.name, "Acme");
         assert_eq!(first.detail.state.stage, Stage::NotSetUp);
         assert_eq!(first.detail.fields.len(), 1, "only the token until there is one");
 
@@ -641,5 +780,34 @@ mod tests {
         let state = view(&features).await.detail.state;
         assert!(state.on && !state.confirmed);
         assert!(state.problem.unwrap().starts_with("What Acme changes has grown"));
+    }
+
+    #[tokio::test]
+    async fn an_extension_that_needs_an_account_takes_it_and_the_token_as_fields_of_one_form() {
+        let sync = FakeSync::new(false, false);
+        sync.view.lock().unwrap().account =
+            vec![AccountValue { key: "site", label: "Site", note: "Where.", value: None }];
+        let extension = sync.view.lock().unwrap().extension.clone();
+        let feature = TaskSyncFeature::new(sync.clone(), &extension, None, Vec::new());
+        let input =
+            |key: &str, value: &str| FieldInput { key: key.into(), value: Some(value.into()), values: None };
+        let kinds = |detail: &FeatureDetail| -> Vec<(String, FieldKind)> {
+            detail.fields.iter().take(2).map(|field| (field.key.clone(), field.kind.clone())).collect()
+        };
+        let form = [("site".to_string(), FieldKind::Text), (TOKEN_KEY.to_string(), FieldKind::Password)];
+        let before = feature.detail().await.unwrap();
+        assert_eq!((kinds(&before), before.fields.len()), (form.to_vec(), 2));
+
+        let mixed = [input("site", "one"), input(INTERVAL, "9")];
+        assert!(matches!(feature.save(&mixed).await.unwrap(), Err(Refusal::Conflict { .. })));
+        assert_eq!(sync.view.lock().unwrap().account[0].value, None);
+        assert_eq!(feature.save(&[input("site", "one"), input(TOKEN_KEY, "t")]).await.unwrap(), Ok(()));
+
+        let after = feature.detail().await.unwrap();
+        assert_eq!(after.state.stage, Stage::Ready);
+        assert_eq!((after.fields[0].value.as_deref(), after.fields[1].value.as_deref()), (Some("one"), None));
+        assert!(after.fields[..2].iter().all(|field| field.locked.is_none()));
+        feature.switch(true).await.unwrap().unwrap();
+        assert!(feature.detail().await.unwrap().fields[..2].iter().all(|field| field.locked.is_some()));
     }
 }

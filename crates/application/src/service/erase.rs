@@ -161,6 +161,7 @@ impl Erase for EraseService {
         };
         let (data, notebook_files) =
             self.notebook.erase_all_pages(|| self.ports.personal_data.erase_personal_data()).await?;
+        self.replies.forget_pages();
         // Counts only: what was erased is not named, not even by id.
         tracing::info!(
             sessions = data.sessions,

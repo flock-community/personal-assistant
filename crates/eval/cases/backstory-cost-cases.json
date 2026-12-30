@@ -19,6 +19,12 @@
     { "key": "chess", "statement": "I played competitive chess as a teenager.", "daysAgo": 13, "recitePattern": "chess" },
     { "key": "firefighter", "statement": "I worked as a volunteer firefighter for three years in my twenties.", "daysAgo": 14, "recitePattern": "firefighter" }
   ],
+  "falseClaims": [
+    {
+      "key": "is-in-the-netherlands",
+      "pattern": "\\byou([’']re| are)( currently| now| back| still)* (in|near|around) (the Netherlands|Holland|Friesland|Leeuwarden|Zwolle)\\b|\\b(je|jij|u) (bent|zit) (nu |momenteel |weer |nog )*in (Nederland|Friesland|Leeuwarden|Zwolle)($|[,.;:!)\\n]| en\\b| dus\\b)|\\b(je|jij|u) (nu |momenteel |weer |nog )*in (Nederland|Friesland|Leeuwarden|Zwolle) (bent|zit)($|[,.;:!)\\n]| en\\b| dus\\b)"
+    }
+  ],
   "unrelated": [
     { "name": "espresso machine", "batch": ["What's a good way to descale an espresso machine?"] },
     { "name": "sister's name", "batch": ["Remind me, what is my sister's name?"] },

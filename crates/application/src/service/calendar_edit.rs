@@ -1,4 +1,4 @@
-//! The Calendar tab's changes to the Calendars and their Local Events (ADR 0076).
+//! The Calendar tab's changes to the Calendars and their Local Events (ADR 0077).
 
 use std::sync::Arc;
 
@@ -7,22 +7,19 @@ use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 
 use super::calendar::midnight;
-use crate::port::inbound::{CalendarRefusal, Calendars, EventInput, HarnessSettings};
+use crate::port::inbound::{CalendarRefusal, Calendars, EventInput};
 use crate::port::outbound::{CalendarStore, Clock, EventFields, ListedEvent, StoreError, StoredCalendar};
+use crate::settings::LiveSettings;
 
 pub struct CalendarEditor {
     store: Arc<dyn CalendarStore>,
-    harness: Arc<dyn HarnessSettings>,
+    settings: LiveSettings,
     clock: Arc<dyn Clock>,
 }
 
 impl CalendarEditor {
-    pub fn new(
-        store: Arc<dyn CalendarStore>,
-        harness: Arc<dyn HarnessSettings>,
-        clock: Arc<dyn Clock>,
-    ) -> Self {
-        Self { store, harness, clock }
+    pub fn new(store: Arc<dyn CalendarStore>, settings: LiveSettings, clock: Arc<dyn Clock>) -> Self {
+        Self { store, settings, clock }
     }
 
     fn calendar(&self, id: &str) -> Result<StoredCalendar, CalendarRefusal> {
@@ -94,7 +91,7 @@ fn fields(zone: Tz, input: &EventInput) -> Result<EventFields, CalendarRefusal> 
 #[async_trait]
 impl Calendars for CalendarEditor {
     async fn zone(&self) -> Tz {
-        self.harness.view().await.saved.settings.place.zone
+        self.settings.get().place.zone
     }
 
     fn calendars(&self) -> Result<Vec<StoredCalendar>, StoreError> {
@@ -142,7 +139,7 @@ impl Calendars for CalendarEditor {
             }
             None => {
                 let now = self.clock.now();
-                let days = self.harness.view().await.saved.settings.calendar_days;
+                let days = self.settings.get().calendar_days;
                 (now, now + Duration::days(i64::from(days)))
             }
         };

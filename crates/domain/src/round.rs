@@ -375,18 +375,19 @@ pub struct BriefReply {
     pub brief: String,
 }
 
-/// The brief as it is kept: trimmed, at most [`MAX_BRIEF_WORDS`] words and [`MAX_BRIEF_CHARS`] characters. None when
-/// the model wrote nothing.
+/// The brief as it is kept: trimmed, at most [`MAX_BRIEF_WORDS`] words and [`MAX_BRIEF_CHARS`] characters, with its
+/// line breaks. None when the model wrote nothing.
 pub fn capped_brief(reply: &BriefReply) -> Option<String> {
     let brief = reply.brief.trim();
     if brief.is_empty() {
         return None;
     }
-    let words: Vec<&str> = brief.split_whitespace().collect();
-    let brief = if words.len() > MAX_BRIEF_WORDS {
-        format!("{}…", words[..MAX_BRIEF_WORDS].join(" "))
-    } else {
-        brief.to_string()
+    let brief = match brief.split_whitespace().nth(MAX_BRIEF_WORDS) {
+        Some(over) => {
+            let end = over.as_ptr() as usize - brief.as_ptr() as usize;
+            format!("{}…", brief[..end].trim_end())
+        }
+        None => brief.to_string(),
     };
     if brief.chars().count() <= MAX_BRIEF_CHARS {
         return Some(brief);
@@ -903,6 +904,10 @@ mod tests {
         let long = capped_brief(&BriefReply { brief: "word ".repeat(500) }).unwrap();
         assert_eq!(long.split_whitespace().count(), MAX_BRIEF_WORDS);
         assert!(long.ends_with('…'));
+        let listed =
+            capped_brief(&BriefReply { brief: format!("Intro.\n\n{}", "- één punt\n".repeat(100)) }).unwrap();
+        assert!(listed.starts_with("Intro.\n\n- één punt\n- één punt\n"), "{listed}");
+        assert_eq!(listed.split_whitespace().count(), MAX_BRIEF_WORDS);
         let wide = capped_brief(&BriefReply { brief: "x".repeat(5_000) }).unwrap();
         assert_eq!(wide.chars().count(), MAX_BRIEF_CHARS);
     }

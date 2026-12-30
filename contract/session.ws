@@ -141,12 +141,19 @@ type SessionSummary {
   lastActivityAt: Instant
 }
 
-/* One page of the Notebook view (ADR 0072). kind is about, thread, lexicon or relation: a Thread and a Relation can share
-   a title. markdown is the page the model wrote, links shown as page names, each heading one level down. mailQuery: on a Thread page while Gmail is connected, the Gmail search for the title; the client
-   shows it as a link under the page heading. No text the model wrote opens an address of the client. */
+enum NotebookPageKind {
+  about,
+  thread,
+  lexicon,
+  relation
+}
+
+/* One page of the Notebook view (ADR 0072). A Thread and a Relation can share a title, so kind tells them apart.
+   markdown is the page the model wrote, links shown as page names, each heading one level down. mailQuery: on a Thread
+   page while Gmail is connected, the Gmail search for the title; the client shows it as a link under the page heading. No text the model wrote opens an address of the client. */
 type NotebookPage {
   title: String,
-  kind: String,
+  kind: NotebookPageKind,
   markdown: String,
   mailQuery: String?
 }
@@ -435,6 +442,74 @@ endpoint SwitchModel PUT ModelChoice /models/current -> {
   503 -> Problem
 }
 
+/* PARTIAL: a download stopped part way, and the next one goes on from there. UNMANAGED: its folder is there without the
+   mark of a finished download, put there by hand or by make; StartModelDownload leaves it alone. */
+enum ModelOnDisk {
+  ABSENT,
+  PARTIAL,
+  UNMANAGED,
+  READY
+}
+
+/* For the user: size, such as "16.9 GB"; note, why the model is in the catalog; fits, the machine it runs well on. */
+type DownloadableModel {
+  name: String,
+  size: String,
+  note: String,
+  fits: String,
+  onDisk: ModelOnDisk
+}
+
+/* totalBytes is 0 until the size of the files is known. problem is set when the download stopped, in words for the user. */
+type ModelDownload {
+  model: String,
+  doneBytes: Integer,
+  totalBytes: Integer,
+  problem: String?
+}
+
+/* models: the catalog of the Makefile, the default first, empty when the backend was started without it. download: the one that runs, or
+   the last one when it stopped; absent when none runs and the last one finished. */
+type DownloadableModels {
+  models: DownloadableModel[],
+  download: ModelDownload?,
+  login: HubLogin
+}
+
+enum HubLoginState {
+  LOGGED_OUT,
+  WAITING,
+  LOGGED_IN
+}
+
+/* The user's login at Hugging Face, which makes the downloads faster. WAITING: the user opens url, an https address at
+   Hugging Face, and enters code there. problem: why the last login did not work, in words for the user. */
+type HubLogin {
+  state: HubLoginState,
+  url: String?,
+  code: String?,
+  problem: String?
+}
+
+endpoint ListDownloadableModels GET /models/downloads -> {
+  200 -> DownloadableModels
+}
+
+/* Starts a login with the hf program of Hugging Face; the token stays where hf keeps it. Poll ListDownloadableModels while
+   it is WAITING. A login that waits already is replaced. */
+endpoint StartHubLogin POST /models/downloads/login -> {
+  202 -> DownloadableModels
+}
+
+/* Downloads a model of the catalog from Hugging Face in the background (ADR 0092). Poll ListDownloadableModels for its
+   progress. The model server serves it from its next start. 400 model-not-in-catalog. 409 download-running: one runs;
+   409 model-on-disk. */
+endpoint StartModelDownload POST ModelChoice /models/downloads -> {
+  202 -> DownloadableModels
+  400 -> Problem
+  409 -> Problem
+}
+
 /* Harness Settings (ADR 0036): the values of config.toml the user may change in the client, nested and named as there
    in camelCase. Every field of a body is optional: a PUT sets the fields it carries over what is saved. */
 type InferenceSettings {
@@ -485,10 +560,14 @@ type ContextSettings {
   parts: ContextPartSwitches?
 }
 
-/* enabled: the switch of the Calendar on the Features page (ADR 0069); off, nothing reads the calendar. */
+/* enabled: the switch of the Calendar on the Features page (ADR 0069); off, nothing reads the calendar.
+   createEvents, changeEvents and deleteEvents: what the assistant may do to the Events of the Local Calendars (ADR 0095). */
 type CalendarSettings {
   enabled: Boolean?,
-  days: Integer?
+  days: Integer?,
+  createEvents: Boolean?,
+  changeEvents: Boolean?,
+  deleteEvents: Boolean?
 }
 
 /* enabled: the switch of the Vault on the Features page (ADR 0069); off, no Vault is in use and the choice stays. */
@@ -658,14 +737,29 @@ type SpeechModelView {
   installed: Boolean
 }
 
+enum SpeechInstallState {
+  idle,
+  program,
+  model,
+  failed
+}
+
 /* state: idle, program (installing whisper-server), model (downloading model: doneBytes of totalBytes) or failed
    (problem says where, for the user). */
 type SpeechInstall {
-  state: String,
+  state: SpeechInstallState,
   model: String?,
   doneBytes: Integer?,
   totalBytes: Integer?,
   problem: String?
+}
+
+enum SpeechServerStatus {
+  unconfigured,
+  stopped,
+  loading,
+  running,
+  elsewhere
 }
 
 /* enabled, model and idleMinutes are the Harness Settings of transcription; change them with PUT /harness.
@@ -680,7 +774,7 @@ type TranscriptionView {
   program: String?,
   installer: String?,
   models: SpeechModelView[],
-  server: String,
+  server: SpeechServerStatus,
   serverModel: String?,
   install: SpeechInstall
 }
@@ -703,7 +797,7 @@ endpoint RemoveSpeechModel DELETE /transcription/models/{name: String} -> {
   404 -> Problem
 }
 
-/* One Event of a Calendar (ADR 0023, ADR 0076). start carries the offset of place.zone, so a client reads the date
+/* One Event of a Calendar (ADR 0023, ADR 0077). start carries the offset of place.zone, so a client reads the date
    and time the event has there. An all-day event starts at midnight. end is exclusive and carries the same offset;
    it equals start for an event without length. calendarId names its Calendar. writable is false for an Event of a
    read-only Calendar, and for one with attendees in a Linked Calendar. attendees are read only. */
@@ -721,14 +815,14 @@ type CalendarEvent {
 }
 
 /* The Events of every Calendar over the next calendar.days days, or over the days from up to, not including, to
-   (YYYY-MM-DD in place.zone, at most 42 days apart), soonest first. configured is always true since ADR 0076: the
+   (YYYY-MM-DD in place.zone, at most 42 days apart), soonest first. configured is always true since ADR 0077: the
    Local Calendar Personal exists from the start. */
 type Calendar {
   configured: Boolean,
   events: CalendarEvent[]?
 }
 
-/* One Calendar (ADR 0076). extension is the id of the Extension that keeps a Linked Calendar, absent for a Local
+/* One Calendar (ADR 0077). extension is the id of the Extension that keeps a Linked Calendar, absent for a Local
    Calendar. colour is #rrggbb. assistantReads: whether the model and a Round read it. */
 type CalendarInfo {
   id: String,
@@ -826,7 +920,7 @@ endpoint DeleteEvent DELETE /calendar/events/{id: String} -> {
   409 -> Problem
 }
 
-/* The calendars of the ICS Extension (ADR 0076). Adding or removing one starts a Sync of the calendars. */
+/* The calendars of the ICS Extension (ADR 0077). Adding or removing one starts a Sync of the calendars. */
 endpoint ListIcsCalendars GET /calendars/ics -> {
   200 -> IcsCalendar[]
 }
@@ -918,7 +1012,7 @@ endpoint GetMail GET /mail/{id: String} -> {
    first (reason SENDER), then the Thread pages whose Facts match the subject and the start of the body (reason TOPIC).
    A display name never matches. No chat-model call; the mail's text goes to the local embedding model only and nothing
    of it is stored. sender.address is absent when the From header holds none; relationId and name are absent when no
-   Relation holds the address. kind is a page kind: about, thread, lexicon or relation. */
+   Relation holds the address. */
 enum RelatedReason {
   SENDER,
   TOPIC
@@ -926,7 +1020,7 @@ enum RelatedReason {
 
 type RelatedPage {
   title: String,
-  kind: String,
+  kind: NotebookPageKind,
   reason: RelatedReason
 }
 
@@ -950,14 +1044,19 @@ endpoint RelatedMailPages GET /mail/{id: String}/related-pages -> {
   424 -> Problem
 }
 
+enum MailAuth {
+  pass,
+  fail,
+  missing
+}
+
 /* Mail assist (ADR 0038): what the local model writes about one mail, stored with a cap and a TTL. The model's flags
    and reason are hints written about text an attacker may write; a client never shows false and false as safe. auth is
-   pass, fail or missing: what Gmail found when it checked the sender. authDomain is the domain DMARC checked, absent
-   without a DMARC result. */
+   what Gmail found when it checked the sender. authDomain is the domain DMARC checked, absent without a DMARC result. */
 type MailVerdictView {
   spamOrPhishing: Boolean,
   assistantInstructions: Boolean,
-  auth: String,
+  auth: MailAuth,
   authDomain: String?,
   reason: String
 }
@@ -1323,7 +1422,9 @@ endpoint ApplyMailRunRow POST MailRunApplyRequest /mail/runs/mails/{id: String}/
 /* Removes every Task Apply made for the mail, also one the user changed since, and opens an APPLIED row again. A row
    closed as ARCHIVED stays so: the client sends UnarchiveMail first. Answers the report. 404 mail-run-not-found. 500
    mail-run-undo-failed: a Task could not be removed; the others stay recorded. 409 mail-run-undo-archived: a Task is in
-   an archived Project; the user brings the Project back first, and the others stay recorded. */
+   an archived Project; the user brings the Project back first, and the others stay recorded. 409 mail-run-undo-linked:
+   a Task is also at a Connector (or its create waits to be sent); it is left as it is, the others are removed, the row
+   stays applied, and the user deletes the Task in Tasks first. */
 endpoint UndoMailRunRow POST /mail/runs/mails/{id: String}/undo -> {
   200 -> MailRunReport
   404 -> Problem
@@ -1421,16 +1522,20 @@ type SyncProject {
 
 /* A task Extension and its Sync (ADR 0047). id is the Connector's name as a link stores it (the linked of a Project, Task
    or Subtask) and what the paths below take; name is what the client shows the user. tokenSet: a token is stored for the
-   Extension (ADR 0051); the value is never in a view. False: connect is refused. connected: the user confirmed what the Extension reads and changes. changesApproved: that answer covers
-   the current text; false for an answer given to an earlier text, and then nothing is sent, completions, new tasks
+   Extension (ADR 0051), with the account it is for when needsAccount; the token is never in a view. False: connect is refused.
+   needsAccount: the token needs an account beside it, which the user enters on the Features page.
+   connected: the user confirmed what the Extension reads and changes. changesApproved: that answer covers the current text; false for an answer given to an earlier text, and then nothing is sent, completions, new tasks
    and deletes included, until the user confirms again with ConnectSync. keepAll: every project is kept,
    also one created later. keptIds: the ids of the kept projects when keepAll is false, also those the Connector no
    longer lists. running: a Sync is requested or under way. problem: why the last Sync read nothing, one sentence.
-   deletesWaiting: Tasks the Connector named as deleted that the next Sync deletes. */
+   deletesWaiting: Tasks the Connector named as deleted that the next Sync deletes. shared: the items belong to a team, and
+   a delete here is not carried out at the Connector. */
 type SyncView {
   id: String,
   name: String,
+  shared: Boolean,
   tokenSet: Boolean,
+  needsAccount: Boolean,
   connected: Boolean,
   changesApproved: Boolean,
   syncedAt: Instant?,
@@ -1446,6 +1551,11 @@ type SyncView {
 /* 1 to 1440 minutes between Syncs; the backend enforces both bounds. */
 type SyncInterval = Integer(1, 1440)
 
+enum UnkeptTasks {
+  keep,
+  remove
+}
+
 /* keepAll true keeps every project and ignores projectIds. keepAll false with no projectIds, or with them left out,
    keeps none. intervalMinutes is 1 to 1440. unkept answers what happens to the Tasks of a project that has a local
    Project and is no longer kept: keep leaves them as Tasks that are not linked, remove deletes them with the local
@@ -1454,7 +1564,7 @@ type SyncSettings {
   keepAll: Boolean,
   projectIds: String[]?,
   intervalMinutes: SyncInterval,
-  unkept: String?
+  unkept: UnkeptTasks?
 }
 
 /* Every task Extension the backend has, also one with no token, each with its own Sync. An Extension the backend no
@@ -1495,8 +1605,8 @@ type SyncToken {
 }
 
 /* Stores the token for the Extension, trimmed, in place of one stored before. 400 with code invalid-fields when it is
-   blank. 409 with code connected while the Extension is connected: a different token can be a different account, and the
-   links would then point at the wrong tasks. Disconnect first. */
+   blank, or when needsAccount and no account is stored. 409 with code connected while the Extension is
+   connected: a different token can be a different account, and the links would then point at the wrong tasks. Disconnect first. */
 endpoint SetSyncToken PUT SyncToken /sync/{extension: String}/token -> {
   200 -> SyncView
   400 -> Problem
@@ -1546,8 +1656,10 @@ enum FeatureFieldKind {
   LONG_TEXT,
   PATH,
   SECRET,
+  PASSWORD,
   FIXED,
-  PROSE
+  PROSE,
+  LINK
 }
 
 /* SETTINGS: offered with the settings. REMOVE: offered under Remove, on the Privacy tab. */
@@ -1581,9 +1693,15 @@ type FeatureFieldCondition {
   values: String[]
 }
 
+enum FeatureSecretSource {
+  STORED,
+  ENVIRONMENT
+}
+
 /* One setting. value: of every kind but MULTI, which has values ("true" or "false" for a SWITCH). min, max and unit:
-   of a NUMBER. secretSource: of a SECRET that is set, STORED or ENVIRONMENT; absent when none is set. A secret's value
-   is never sent. locked: why it cannot be changed now. FIXED and PROSE are shown, not changed. section: the heading of
+   of a NUMBER. secretSource: of a SECRET that is set; absent when none is set. A secret's value is never sent. PASSWORD: a secret that SaveFeatureSettings takes with the other fields; its value is never sent either.
+   locked: why it cannot be changed now. FIXED, PROSE and LINK are shown, not changed; the value of a LINK is
+   the https address it opens. section: the heading of
    the part of the settings it is in, saved on its own; absent for the one part without a heading. */
 type FeatureField {
   key: String,
@@ -1595,7 +1713,7 @@ type FeatureField {
   min: Integer?,
   max: Integer?,
   unit: String?,
-  secretSource: String?,
+  secretSource: FeatureSecretSource?,
   note: String?,
   locked: String?,
   section: String?,
@@ -1897,9 +2015,10 @@ type ReplyEvent {
   shortfall: MemoryShortfall?
 }
 
-/* Pushed over the WebSocket that OpenReplyStream opens, one ReplyEvent per text frame; an absent approval, failure or
-   shortfall is null. The stream is a view: the stored reply stays the one GetSession returns, so a client that skips an
-   event it cannot read, such as one of a kind it does not know, still gets the reply from GetSession. */
+/* Pushed over the WebSocket that OpenReplyStream opens, one ReplyEvent per text frame; approval, failure and
+   shortfall are absent when there is none. The stream is a view: the stored reply stays the one GetSession returns, so
+   a client that skips an event it cannot read, such as one of a kind it does not know, still gets the reply from
+   GetSession. */
 channel ReplyStream -> ReplyEvent
 
 /* The WebSocket handshake of the ReplyStream. A channel carries no path in Wirespec (wirespec#803, issue 9), so the
@@ -2195,12 +2314,17 @@ endpoint RemoveRelationAddress DELETE /relations/{id: String}/addresses/{address
   404 -> Problem
 }
 
+enum DeleteNotice {
+  delete-failed,
+  changed-at-connector
+}
+
 /* Projects in the order of priority the user gives them, and every Task in one global rank across Projects, first
-   priority first. A Task is in at most one Project: projectId null is none. linked names the Connector a Project,
-   Task or Subtask is the local copy of, such as the id of a task Extension; null for one that stays on this machine. repeats is that
+   priority first. A Task is in at most one Project: projectId absent is none. linked names the Connector a Project,
+   Task or Subtask is the local copy of, such as the id of a task Extension; absent for one that stays on this machine. repeats is that
    Connector's rule for a Linked Task that repeats, as text. pending: the user completed, reopened or edited the Linked
-   Task or linked Subtask here and the Sync has not sent it to the Connector yet; for a Task or Subtask with linked null
-   it says that its create waits, so it has no counterpart yet (a Task in a linked Project with linked null and pending
+   Task or linked Subtask here and the Sync has not sent it to the Connector yet; for a Task or Subtask without linked
+   it says that its create waits, so it has no counterpart yet (a Task in a linked Project without linked and with pending
    false stays on this machine only). deleting: the user deleted the Linked Task or linked Subtask here and the
    Connector has not answered: it is in no list, and is true only in the answer to the delete. notice: what the Sync
    tells about a delete the user made, until the user dismisses it or changes the item: "delete-failed" (the Connector
@@ -2226,12 +2350,12 @@ type Task {
   linked: String?,
   pending: Boolean,
   deleting: Boolean,
-  notice: String?,
+  notice: DeleteNotice?,
   repeats: String?,
   replaced: ReplacedFields?
 }
 
-/* The user's values that were replaced. A field that was not replaced is null; due is the day, or the empty string for a
+/* The user's values that were replaced. A field that was not replaced is left out; due is the day, or the empty string for a
    due day the user had cleared. */
 type ReplacedFields {
   title: String?,
@@ -2253,7 +2377,7 @@ type Subtask {
   linked: String?,
   pending: Boolean,
   deleting: Boolean,
-  notice: String?,
+  notice: DeleteNotice?,
   repeats: String?,
   replaced: ReplacedFields?,
   below: String[]
@@ -2373,7 +2497,7 @@ endpoint ListArchivedTasks GET /archived-tasks -> {
 
 /* A new Task, last in the global rank, in the Project or in none. 400 with code invalid-fields: the title is blank.
    404: the Project is unknown. In a linked Project of a connected Connector the Task is added at the Connector by the
-   next Sync, so the answer has pending true and linked null until then (ADR 0049). */
+   next Sync, so the answer has pending true and no linked until then (ADR 0049). */
 endpoint CreateTask POST TaskDraft /tasks -> {
   200 -> Task
   400 -> Problem
@@ -2443,7 +2567,7 @@ endpoint ListSubtasks GET /subtasks -> {
 
 /* A new Subtask, last among the Subtasks of the Task, not done. 400 with code invalid-fields: the title is blank or
    the due day malformed. 404: the Task is unknown. Under a Linked Task, or a Task whose create waits, the Subtask is
-   added at the Connector by the Sync after its Task, so the answer has pending true and linked null until then. */
+   added at the Connector by the Sync after its Task, so the answer has pending true and no linked until then. */
 endpoint CreateSubtask POST TaskChange /tasks/{id: String}/subtasks -> {
   200 -> Subtask
   400 -> Problem

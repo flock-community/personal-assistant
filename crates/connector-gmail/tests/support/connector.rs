@@ -8,11 +8,14 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 use super::google::FakeGoogle;
+use super::imap::{ADDRESS, APP_PASSWORD, FakeImap};
 
 pub const BINARY: &str = env!("CARGO_BIN_EXE_connector-gmail");
 
 /// Nothing the Connector writes to stderr may carry a secret, a query or mail text, in any test.
-pub const FORBIDDEN_IN_STDERR: [&str; 9] = [
+pub const FORBIDDEN_IN_STDERR: [&str; 11] = [
+    ADDRESS,
+    APP_PASSWORD,
     "fake-refresh-token",
     "fake-access-token",
     "fake-client-secret",
@@ -51,14 +54,30 @@ impl ConnectorProcess {
 
     /// With both base URLs at `base_url`.
     pub async fn start_at(base_url: &str) -> Self {
+        Self::start_with(&[
+            ("GMAIL_CLIENT_ID", "fake-client-id"),
+            ("GMAIL_CLIENT_SECRET", "fake-client-secret"),
+            ("GMAIL_REFRESH_TOKEN", "fake-refresh-token"),
+            ("GMAIL_API_BASE_URL", base_url),
+            ("GMAIL_OAUTH_BASE_URL", base_url),
+        ])
+        .await
+    }
+
+    pub async fn start_imap(imap: &FakeImap) -> Self {
+        Self::start_with(&[
+            ("GMAIL_ADDRESS", ADDRESS),
+            ("GMAIL_APP_PASSWORD", APP_PASSWORD),
+            ("GMAIL_IMAP_URL", &imap.url()),
+        ])
+        .await
+    }
+
+    async fn start_with(environment: &[(&str, &str)]) -> Self {
         let stderr = NamedTempFile::new().unwrap();
         let mut child = Command::new(BINARY)
             .env_clear()
-            .env("GMAIL_CLIENT_ID", "fake-client-id")
-            .env("GMAIL_CLIENT_SECRET", "fake-client-secret")
-            .env("GMAIL_REFRESH_TOKEN", "fake-refresh-token")
-            .env("GMAIL_API_BASE_URL", base_url)
-            .env("GMAIL_OAUTH_BASE_URL", base_url)
+            .envs(environment.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(stderr.reopen().unwrap())

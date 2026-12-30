@@ -64,7 +64,12 @@ const MAX_HOST_CHARS: usize = 253;
 /// since URL parsing would drop some of them silently. The first https entry is the link; the result is the parsed
 /// URL, with the host in punycode.
 pub fn unsubscribe_link(payload: &Value) -> Option<String> {
-    let value = header(payload, "List-Unsubscribe").replace("\r\n ", " ").replace("\r\n\t", " ");
+    https_link(&header(payload, "List-Unsubscribe"))
+}
+
+/// [`unsubscribe_link`] of the value of the header.
+pub fn https_link(value: &str) -> Option<String> {
+    let value = value.replace("\r\n ", " ").replace("\r\n\t", " ");
     let value = value.trim();
     if value.chars().count() > MAX_UNSUBSCRIBE_CHARS || value.chars().any(char::is_control) {
         return None;

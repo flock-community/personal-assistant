@@ -117,7 +117,12 @@ fn world() -> World {
     let first = Arc::new(Scripted::default());
     let second = Arc::new(Scripted::default());
     let registered = |id: &str, client: &Arc<Scripted>| RegisteredCalendarExtension {
-        description: ExtensionDescription { id: id.into(), name: id.into() },
+        description: ExtensionDescription {
+            id: id.into(),
+            name: id.into(),
+            no_credential: false,
+            shared: false,
+        },
         client: client.clone(),
     };
     let sync = CalendarSync::new(
@@ -282,7 +287,7 @@ async fn the_assistant_reads_only_the_calendars_whose_switch_is_on() {
     w.first.answer("family", everything(vec![event("b", "Dinner", at("2026-12-08T18:00:00Z"))]));
     w.sync.run().await;
     let family = w.store.calendars().unwrap().into_iter().find(|c| c.name == "FAMILY").unwrap();
-    w.store.set_assistant_reads(&family.id, false).unwrap();
+    w.store.edit_calendar(&family.id, &family.name, family.colour.as_deref(), false).unwrap();
 
     assert_eq!(titles(&w.store, false), ["Standup", "Dinner"]);
     assert_eq!(titles(&w.store, true), ["Standup"]);
@@ -293,7 +298,23 @@ async fn the_assistant_reads_only_the_calendars_whose_switch_is_on() {
 }
 
 #[tokio::test]
-async fn with_no_linked_calendar_the_calendar_is_off() {
+async fn with_no_linked_calendar_the_calendar_is_on_only_while_the_assistant_reads_an_event() {
     let store = SqliteStore::open_in_memory().unwrap();
-    assert!(!StoredCalendars::new(Arc::new(store), true).enabled());
+    let calendar = StoredCalendars::new(Arc::new(store.clone()), true);
+    assert!(!calendar.enabled());
+
+    let personal = store.calendars().unwrap().remove(0);
+    let fields = EventFields {
+        title: "Dentist".into(),
+        start: at(NOW),
+        end: at(NOW) + Duration::hours(1),
+        all_day: false,
+        location: None,
+        notes: String::new(),
+    };
+    store.put_local_event(None, &personal.id, &fields).unwrap();
+    assert!(calendar.enabled());
+
+    store.edit_calendar(&personal.id, &personal.name, None, false).unwrap();
+    assert!(!calendar.enabled());
 }

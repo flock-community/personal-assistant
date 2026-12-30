@@ -276,7 +276,7 @@ impl Generated {
     fn rate(&self, completion_tokens: Option<usize>) -> Option<f64> {
         let seconds = self.last?.duration_since(self.first?).as_secs_f64();
         let after_first = completion_tokens.unwrap_or(self.events).checked_sub(1)?;
-        (seconds > 0.0 && after_first > 0).then(|| after_first as f64 / seconds)
+        (seconds > 0.0 && after_first > 0).then_some(after_first as f64 / seconds)
     }
 }
 
@@ -322,9 +322,9 @@ fn conversation(context: &Context) -> Vec<ChatMessage<'_>> {
                 let media = m
                     .attachments
                     .iter()
-                    .filter_map(|a| {
-                        let bytes = context.media.get(&a.id)?;
-                        wire::Part::media(a.kind, &a.media_type, bytes)
+                    .filter_map(|a| Some((a, context.media.get(&a.id)?)))
+                    .flat_map(|(a, files)| {
+                        files.iter().filter_map(|bytes| wire::Part::media(a.kind, &a.media_type, bytes))
                     })
                     .collect();
                 messages.push(ChatMessage::with_media(&m.text, media));

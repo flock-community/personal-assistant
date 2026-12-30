@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { BackendRejected, type AttachmentInfo, type Mode, type ModeCatalog, type PendingAttachment } from "../capture/port";
 import { MAX_ATTACHMENTS, filesOf, localInfo, pendingAttachment, readableSize, refusalText } from "./attachments";
 import { useAssistantName } from "./assistantName";
@@ -70,6 +70,8 @@ export function Composer({
   const [notice, setNotice] = useState<string>();
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const draggedInside = useRef(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const switchRef = useRef<HTMLButtonElement>(null);
   useDismiss(menuOpen, [menuRef, switchRef], () => setMenuOpen(false));
@@ -183,18 +185,37 @@ export function Composer({
     fieldRef.current?.focus();
   }
 
-  function onDragOver(event: DragEvent) {
-    if (!event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    setDragging(true);
-  }
-
-  function onDrop(event: DragEvent) {
-    if (!event.dataTransfer.types.includes("Files")) return;
-    event.preventDefault();
-    setDragging(false);
-    addFiles(filesOf(event.dataTransfer));
-  }
+  // The whole window takes a dropped file: a miss of the composer would make the browser open the file over the app.
+  useEffect(() => {
+    const onDrag = (event: DragEvent) => {
+      if (draggedInside.current || !event.dataTransfer?.types.includes("Files")) return;
+      if (event.target instanceof HTMLInputElement && event.target.type === "file") return;
+      event.preventDefault();
+      // Under an open view the composer is hidden, and a file added to it would go unseen.
+      const shown = (formRef.current?.getClientRects().length ?? 0) > 0;
+      setDragging(shown && event.type === "dragover");
+      if (shown && event.type === "drop") addFiles(filesOf(event.dataTransfer));
+      else if (!shown) event.dataTransfer.dropEffect = "none";
+    };
+    // Chromium names an image of the page dragged within it "Files" too.
+    const onDragStart = () => void (draggedInside.current = true);
+    const onDragEnd = () => void (draggedInside.current = false);
+    const onDragLeave = (event: DragEvent) => {
+      if (!event.relatedTarget) setDragging(false);
+    };
+    window.addEventListener("dragover", onDrag);
+    window.addEventListener("drop", onDrag);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("dragstart", onDragStart);
+    window.addEventListener("dragend", onDragEnd);
+    return () => {
+      window.removeEventListener("dragover", onDrag);
+      window.removeEventListener("drop", onDrag);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("dragstart", onDragStart);
+      window.removeEventListener("dragend", onDragEnd);
+    };
+  });
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -241,9 +262,7 @@ export function Composer({
     <form
       aria-label="Composer"
       onSubmit={onSubmit}
-      onDragOver={onDragOver}
-      onDragLeave={() => setDragging(false)}
-      onDrop={onDrop}
+      ref={formRef}
       data-dragging={dragging || undefined}
       className="composer relative z-20 flex-none px-4 pt-2"
     >

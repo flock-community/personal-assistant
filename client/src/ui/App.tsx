@@ -42,6 +42,7 @@ import {
   type ModeCatalog,
   type ModelHealth,
   type ModelList,
+  type NotebookPageKind,
   type PendingAttachment,
   type ReplyStats,
   type SessionId,
@@ -116,7 +117,7 @@ import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
 import { deriveReactorState } from "./reactorState";
 import type { RelatedPagesActions } from "./RelatedPages";
-import { mailHref, parseRoute, ROUTED_VIEWS, viewHref, type PageKind, type RoutedView } from "./route";
+import { mailHref, parseRoute, ROUTED_VIEWS, viewHref, type RoutedView } from "./route";
 import type { OpenView } from "./openView";
 import {
   forgetLastSession,
@@ -170,6 +171,7 @@ import {
   subscribeClientUpdate,
 } from "./update";
 import { PhoneSettingsSection } from "./PhoneSettingsSection";
+import { UpdatesSection } from "./UpdatesSection";
 import { ready as laptopReady } from "./transcription";
 import { canRecord } from "../capture/recorder";
 import { FailedReply } from "./FailedReply";
@@ -305,7 +307,7 @@ export function App() {
   const openRef = useRef(open);
   openRef.current = open;
   /** The page of the address (#/notebook/<title>) to move to once the Notebook view shows. */
-  const [notebookAt, setNotebookAt] = useState<{ page: string; kind?: PageKind } | undefined>(undefined);
+  const [notebookAt, setNotebookAt] = useState<{ page: string; kind?: NotebookPageKind } | undefined>(undefined);
   const notebookRef = useRef<HTMLElement>(null);
   const [models, setModels] = useState<ModelList | undefined>(undefined);
   const [assistantName, setAssistantName] = useState("Milo");
@@ -315,6 +317,7 @@ export function App() {
   const [calendars, setCalendars] = useState<CalendarInfo[]>([]);
   /** What the Tasks view calls each Connector its items come from: the names of the task Extensions, by id. */
   const [extensionNames, setExtensionNames] = useState<ExtensionNames>({});
+  const [sharedExtensions, setSharedExtensions] = useState<string[]>([]);
   // The mail or task in the address (#/mail/<id>, #/tasks/<id>), from a link in a chat or a reload.
   const [route, setRoute] = useState(() => parseRoute(window.location.hash));
   const routeShown = useRef(false);
@@ -437,11 +440,15 @@ export function App() {
     if (open?.kind !== "tasks") return;
     let current = true;
     transportRef.current.listSyncs().then(
-      (views) =>
-        current &&
+      (views) => {
+        if (!current) return;
         setExtensionNames(
           Object.fromEntries(views.map((view) => [view.id, view.name])),
-        ),
+        );
+        setSharedExtensions(
+          views.filter((view) => view.shared).map((view) => view.id),
+        );
+      },
       () => undefined,
     );
     return () => {
@@ -1181,7 +1188,7 @@ export function App() {
   }
 
   /** The Notebook view, at the page of the address when there is one (a link in the Mail tab). */
-  async function showNotebook(at?: { page: string; kind?: PageKind }) {
+  async function showNotebook(at?: { page: string; kind?: NotebookPageKind }) {
     try {
       const data = await transportRef.current.getNotebook();
       setOpen({ kind: "notebook", data });
@@ -1848,7 +1855,7 @@ export function App() {
     setCalendar(await transportRef.current.getCalendar());
   }
 
-  /** A change in the Calendar tab (ADR 0076). The Agenda and the list of Calendars are read again after it. */
+  /** A change in the Calendar tab (ADR 0077). The Agenda and the list of Calendars are read again after it. */
   async function calendarCall<T>(work: () => Promise<T>): Promise<Outcome<T>> {
     const outcome = await call(
       work,
@@ -2715,7 +2722,14 @@ export function App() {
                       harnessCall(() => transportRef.current.resetHarness())
                     }
                     onRenameAssistant={renameAssistant}
-                    model={{ models, onList: listModels, onSwitch: switchModel }}
+                    model={{
+                      models,
+                      onList: listModels,
+                      onSwitch: switchModel,
+                      onListDownloads: () => transportRef.current.listDownloadableModels(),
+                      onDownload: (name) => transportRef.current.downloadModel(name),
+                      onLogin: () => transportRef.current.startHubLogin(),
+                    }}
                     modes={modeActions}
                     phone={
                       android && (
@@ -2725,6 +2739,7 @@ export function App() {
                         />
                       )
                     }
+                    updates={<UpdatesSection />}
                     sync={syncActions}
                   />
                 ) : open?.kind === "mail" ? (
@@ -2746,6 +2761,7 @@ export function App() {
                   <TasksView
                     openId={route && "task" in route ? route.task : undefined}
                     names={extensionNames}
+                    shared={sharedExtensions}
                     onListProjects={() =>
                       taskCall(() => transportRef.current.listProjects())
                     }

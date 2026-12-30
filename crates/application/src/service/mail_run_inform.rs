@@ -2,14 +2,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use pa_domain::connector::ApprovalChoice;
-use pa_domain::mail::{
-    AppliedInform, AuthResult, InboxRowClosed, InboxRowState, MailAssistKind, ProposedAct,
-};
+use pa_domain::mail::{AppliedInform, InboxRowClosed, InboxRowState, MailAssistKind, ProposedAct};
 use pa_domain::model::ApprovalId;
 use pa_domain::vault::{MAX_NOTE_BYTES, note_to_change, note_to_write};
 use serde_json::json;
 
 use super::mail_assist::{parse_proposal, parse_verdict};
+use super::mail_run_acts::still_applied;
 use super::outbound::ButtonAct;
 use super::vault::NoteState;
 use crate::port::inbound::{MailActOutcome, MailActRequest, MailInforms};
@@ -57,7 +56,7 @@ impl MailInformService {
     fn clean(&self, mail_id: &str) -> Result<bool, StoreError> {
         let verdict =
             self.assist.find(mail_id, MailAssistKind::Verdict)?.and_then(|row| parse_verdict(&row.body));
-        Ok(verdict.is_some_and(|v| !v.flags() && v.auth != AuthResult::Fail))
+        Ok(verdict.is_some_and(|v| !v.suspect()))
     }
 
     /// The note Inform works on and whether it is there. A name that ends in a note extension, such as `.txt`, is
@@ -74,13 +73,13 @@ impl MailInformService {
         Ok((to_write.to_string(), NoteState::Missing))
     }
 
-    /// Drops the record of an Inform, and opens the row again when nothing else of the set is applied. Tasks of the
-    /// same set keep the row applied; an archived row is opened again by the Undo of the archive.
+    /// Drops the record of an Inform, and opens the row again when nothing else of the set is applied. Tasks or a
+    /// draft of the same set keep the row applied; an archived row is opened again by the Undo of the archive.
     fn drop_record(&self, mail_id: &str) -> Result<(), StoreError> {
         self.store.remove_inform(mail_id)?;
         let row = self.store.mails()?.into_iter().find(|m| m.mail_id == mail_id);
         if row.is_some_and(|r| r.closed_as == Some(InboxRowClosed::Applied))
-            && !self.store.acts()?.iter().any(|a| a.mail_id == mail_id)
+            && !still_applied(self.store.as_ref(), mail_id)?
         {
             self.store.close(mail_id, None, self.clock.now())?;
         }

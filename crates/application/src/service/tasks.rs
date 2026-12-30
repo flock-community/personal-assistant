@@ -1,8 +1,7 @@
 use async_trait::async_trait;
 use chrono::NaiveDate;
 use pa_domain::connector::{
-    ApprovalChoice, ApprovalStatus, LinkKind, ModelTool, PendingApproval, ToolCall, ToolExchange, ToolKind,
-    wrap_connector_content,
+    LinkKind, ModelTool, PendingApproval, ToolCall, ToolExchange, wrap_connector_content,
 };
 use pa_domain::model::{ApprovalId, ProjectId, SubtaskId, TaskId};
 use pa_domain::tasks::{Author, Change, Fields, Link, PendingChange, Project, Replaced, Subtask, Task};
@@ -10,7 +9,8 @@ use pa_domain::tasks::{Author, Change, Fields, Link, PendingChange, Project, Rep
 use std::collections::{HashMap, HashSet};
 
 use super::Ports;
-use super::outbound::{NOT_ON_OFFER, TurnInProgress, canonical_json, hash};
+use super::local_writes;
+use super::outbound::TurnInProgress;
 use super::sync::below_of;
 use crate::port::inbound::{
     Linked, SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, TaskError, Tasks,
@@ -57,7 +57,7 @@ pub const ARCHIVE_PROJECT_TOOL: &str = "archive_project";
 /// The name a task write's Approval carries in the place of a Connector's.
 pub const TASKS_APPROVAL: &str = "tasks";
 
-fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> ModelTool {
+pub(super) fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> ModelTool {
     let mut schema = json!({ "type": "object", "properties": properties });
     if !required.is_empty() {
         schema["required"] = json!(required);
@@ -65,7 +65,7 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
     ModelTool { name: name.into(), description: description.into(), parameters_schema: schema.to_string() }
 }
 
-fn text_property(description: &str) -> Value {
+pub(super) fn text_property(description: &str) -> Value {
     json!({ "type": "string", "description": description })
 }
 
@@ -389,62 +389,16 @@ impl TaskService {
         call: &ToolCall,
         group: Option<ApprovalId>,
     ) -> Result<Box<PendingApproval>, Box<ToolExchange>> {
-        let Some(arguments) = canonical_json(&call.arguments) else {
-            return Err(Box::new(ToolExchange::told(call.clone(), NOT_ON_OFFER)));
-        };
-        let call = ToolCall { arguments, ..call.clone() };
-        let id = ApprovalId::mint();
-        Ok(Box::new(PendingApproval {
-            id,
-            group: group.unwrap_or(id),
-            session_id: turn.session_id.clone(),
-            connector: TASKS_APPROVAL.into(),
-            tool: call.name.clone(),
-            kind: ToolKind::OutwardAct,
-            offered: vec![ApprovalChoice::Once, ApprovalChoice::Deny],
-            arguments_hash: hash(&call.arguments),
-            diff: Some(described(&call)),
-            answers: turn.answers.to_vec(),
-            reply_id: turn.reply_id,
-            exchanges: turn.exchanges.to_vec(),
-            requested_at: self.ports.clock.now(),
-            status: ApprovalStatus::Pending,
-            choice: None,
-            reason: None,
-            result: None,
-            resumed: false,
-            progress: None,
-            call,
-        }))
+        local_writes::request(turn, call, group, TASKS_APPROVAL, described, self.ports.clock.now())
     }
 
     /// What the model is told about a task write the user answered: the reason of a refusal, or the result of the
     /// write. A write made before a restart is not made again.
     pub async fn resolve(&self, pending: &PendingApproval) -> Result<ToolExchange, StoreError> {
-        let call = pending.call.clone();
-        if pending.status == ApprovalStatus::Denied {
-            let reason = pending.reason.as_ref().map(|r| format!(" Their reason: {r}")).unwrap_or_default();
-            return Ok(ToolExchange::told(
-                call,
-                format!("The user declined this change, so nothing was changed.{reason}"),
-            ));
+        if let Some(settled) = local_writes::settled(pending) {
+            return Ok(settled);
         }
-        if let Some(result) = &pending.result {
-            // shortcut: a write resumed from its stored result has no links; store them with the result if they are missed.
-            return Ok(ToolExchange {
-                call,
-                result: result.clone(),
-                connector_content: true,
-                links: Vec::new(),
-            });
-        }
-        if hash(&call.arguments) != pending.arguments_hash {
-            return Ok(ToolExchange::told(
-                call,
-                "The request changed after the user approved it, so nothing was changed.",
-            ));
-        }
-        let answered = self.answer(call).await?;
+        let answered = self.answer(pending.call.clone()).await?;
         self.ports.approvals.record_result(pending.id, &answered.result)?;
         Ok(answered)
     }

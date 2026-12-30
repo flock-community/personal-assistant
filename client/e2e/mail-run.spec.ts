@@ -710,6 +710,21 @@ test("Undo all of a Task in an archived Project says to bring the Project back",
   await expect(passport.getByRole("alert")).toContainText("Bring the Project back");
 });
 
+test("Undo all that left a Linked Task says it was not removed and keeps Undo all", async ({ page }) => {
+  const { passport } = await passportRow(page);
+  await passport.getByRole("checkbox", { name: "Archive" }).uncheck();
+  await passport.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(passport).toContainText("Made");
+  await page.route("**/mail/runs/mails/m2/undo", (route) =>
+    route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ code: "mail-run-undo-linked" }) }),
+  );
+
+  await passport.getByRole("button", { name: "Undo all" }).click();
+
+  await expect(passport.getByRole("alert")).toContainText("was not removed");
+  await expect(passport.getByRole("button", { name: "Undo all" })).toBeVisible();
+});
+
 // Report spam (ADR 0078): a button act that offers once and deny only, for a flagged and an unflagged mail alike.
 test("Report spam on a flagged and on an unflagged row asks with once and deny only, says 30 days, closes the row and offers Undo", async ({
   page,

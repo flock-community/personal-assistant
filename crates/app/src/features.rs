@@ -14,10 +14,15 @@ mod web_search;
 use std::sync::Arc;
 
 use pa_application::feature::{Feature, FeatureRegistry, TaskSyncFeature};
+use pa_application::port::outbound::ConnectorSignIn;
 use pa_application::service::Services;
+use pa_feature_mcp::McpServers;
 
-use crate::config::Config;
+use crate::config::{Config, Encryption};
 use crate::extensions;
+
+/// Whose storage holds the Gmail credentials the user entered.
+pub const GMAIL: &str = gmail::ID;
 
 /// The built-in Features whose code is still in the composition root. The test below keeps it true.
 #[cfg(test)]
@@ -33,12 +38,19 @@ const NOT_YET_IN_A_CRATE: [&str; 8] = [
 ];
 
 /// Every Feature of the build: the built-in ones over the services, and one for each shipped task Extension.
-pub fn registry(config: &Config, services: &Services) -> FeatureRegistry {
+/// `gmail_sign_in` is None in demo mode, which has a fixture mailbox.
+pub fn registry(
+    config: &Config,
+    services: &Services,
+    gmail_sign_in: Option<Arc<dyn ConnectorSignIn>>,
+    mcp_servers: Arc<McpServers>,
+) -> FeatureRegistry {
     let harness = services.harness.clone();
     let mut features: Vec<Arc<dyn Feature>> = vec![
-        Arc::new(gmail::feature(harness.clone())),
+        gmail::feature(harness.clone(), gmail_sign_in, config.database.encryption != Encryption::Off),
         Arc::new(web_search::feature(harness.clone())),
         Arc::new(calendar::feature(harness.clone())),
+        mcp_servers,
     ];
     for shipped in extensions::shipped(config) {
         features.push(Arc::new(TaskSyncFeature::new(

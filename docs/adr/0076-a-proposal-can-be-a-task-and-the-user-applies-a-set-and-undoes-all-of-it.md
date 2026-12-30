@@ -27,7 +27,7 @@ was applied and not undone. When a Task cannot be made, the Tasks Apply made bef
 stays open.
 
 Undo all removes every Task Apply made for the mail, also one the user changed since, and opens the row again. For an
-archived mail the client sends the Unarchive first, which asks its own Approval, and then Undo all. The Undo of the archive after Apply leaves the row applied. A Task in an archived Project is not deleted (answer 409 `mail-run-undo-archived`): the user brings the Project back first, and the Tasks stay recorded. Apply and Undo all run one at a time, so two windows do not make the Tasks twice.
+archived mail the client sends the Unarchive first, which asks its own Approval, and then Undo all. The Undo of the archive after Apply leaves the row applied. A Task in an archived Project is not deleted (answer 409 `mail-run-undo-archived`): the user brings the Project back first, and the Tasks stay recorded. A Task that is a Linked Task, or whose create waits for a Connector, is not deleted either (answer 409 `mail-run-undo-linked`): no delete reaches the Connector, the other Tasks and the draft are removed, and the row stays applied until the user deletes that Task in Tasks and presses Undo all again. Apply and Undo all run one at a time, so two windows do not make the Tasks twice.
 
 A title is one line of at most 120 characters, without control characters; a Task Proposal without a title gets the
 subject of the mail. A due day that is not a date, is in the past or is more than a year ahead is left out. A Waiting-for

@@ -12,6 +12,11 @@ use topcoat::router::{Body, Router};
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+/// The fake `imap.gmail.com` of the Connector's own tests.
+#[allow(dead_code)]
+#[path = "../../connector-gmail/tests/support/imap.rs"]
+mod fake_imap;
+
 struct NoVars;
 
 impl Environment for NoVars {
@@ -277,7 +282,8 @@ async fn the_settings_say_whether_each_secret_is_set_and_hold_no_secret_value() 
     let set: Vec<(&str, bool)> =
         secrets.iter().map(|s| (s["source"].as_str().unwrap(), s["set"].as_bool().unwrap())).collect();
     assert!(set.contains(&("LLAMA_API_KEY", true)));
-    assert!(set.contains(&("CALENDAR_ICS_URL", true)));
+    // The calendar addresses are on the Features page (ADR 0077); the environment does not say which there are.
+    assert!(!text.contains("CALENDAR_ICS_URL"));
     assert!(set.contains(&("GMAIL_REFRESH_TOKEN", true)));
     assert_eq!(secrets.last().unwrap()["name"], "Database key");
     assert_eq!(secrets.last().unwrap()["set"], true);
@@ -440,6 +446,119 @@ async fn with_no_token_or_while_not_connected_nothing_is_sent_to_todoist() {
     assert!(todoist.received_requests().await.unwrap().is_empty());
 }
 
+/// Jira with three open issues of the user: one with a formatted description, one in another project, and a sub-task of
+/// issue 90, which is someone else's.
+async fn fake_jira() -> MockServer {
+    let issue = |id: &str, project: &str, summary: &str| {
+        json!({ "id": id, "key": format!("{project}-{id}"), "fields": {
+            "summary": summary, "description": null, "duedate": "2026-12-30",
+            "status": { "name": "To Do", "statusCategory": { "key": "new" } },
+            "issuetype": { "subtask": false },
+            "project": { "id": if project == "ABC" { "10" } else { "20" }, "key": project, "name": "Apollo" },
+            "assignee": { "accountId": "me" }
+        }})
+    };
+    let mut login = issue("1", "ABC", "Fix the login");
+    login["fields"]["description"] = json!({ "type": "doc", "version": 1, "content": [
+        { "type": "heading", "attrs": { "level": 2 }, "content": [{ "type": "text", "text": "Steps" }] }
+    ]});
+    let mut tests = issue("2", "ABC", "Write the tests");
+    tests["fields"]["issuetype"]["subtask"] = true.into();
+    tests["fields"]["parent"] = json!({ "id": "90" });
+    let mut parent = issue("90", "ABC", "Someone else's story");
+    parent["fields"]["assignee"]["accountId"] = "other".into();
+    let elsewhere = issue("3", "XYZ", "Not kept");
+
+    let server = MockServer::start().await;
+    let ok = |body: Value| ResponseTemplate::new(200).set_body_json(body);
+    let get = |of: &str| Mock::given(method("GET")).and(path(format!("/rest/api/3/{of}")));
+    get("myself").respond_with(ok(json!({ "accountId": "me" }))).mount(&server).await;
+    get("issue/1").respond_with(ok(login.clone())).mount(&server).await;
+    get("issue/90").respond_with(ok(parent)).mount(&server).await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/search/jql"))
+        .respond_with(ok(json!({ "issues": [login, tests, elsewhere], "isLast": true })))
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_users_jira_issues_become_linked_tasks_and_a_formatted_description_is_never_overwritten() {
+    let jira = fake_jira().await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("e2e.db");
+    config.notebook.path = String::new();
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+    let sync = app.services.sync.get("jira").unwrap();
+    let feature = call(&app.router, "GET", "/features/jira", None).await;
+    assert_eq!((&feature["stage"], feature["fields"].as_array().unwrap().len()), (&json!("NOT_SET_UP"), 3));
+    let account = json!({ "values": [
+        { "key": "site", "value": format!("{}/jira/your-work", jira.uri()) },
+        { "key": "email", "value": "me@acme.example" },
+        { "key": "token", "value": "test-token" }
+    ]});
+    let feature = call(&app.router, "PUT", "/features/jira/settings", Some(account)).await;
+    assert_eq!((&feature["stage"], &feature["fields"][0]["value"]), (&json!("READY"), &json!(jira.uri())));
+    assert!(!feature.to_string().contains("test-token"), "{feature}");
+    call(&app.router, "POST", "/sync/jira/connect", None).await;
+    sync.run().await;
+    let settings = json!({ "keepAll": false, "projectIds": ["10"], "intervalMinutes": 5 });
+    let view = call(&app.router, "PUT", "/sync/jira/settings", Some(settings)).await;
+    assert!(view.to_string().contains("Apollo (ABC)") && view.to_string().contains("Apollo (XYZ)"), "{view}");
+
+    sync.run().await;
+    let first = call(&app.router, "GET", "/tasks", None).await;
+    sync.run().await;
+    let tasks = call(&app.router, "GET", "/tasks", None).await;
+
+    assert_eq!(first, tasks, "a second Sync changes nothing");
+    let titles: Vec<&str> = tasks.as_array().unwrap().iter().map(|t| t["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["ABC-1 Fix the login", "ABC-2 Write the tests"]);
+    assert_eq!((&tasks[0]["linked"], &tasks[0]["due"]), (&json!("jira"), &json!("2026-12-30")));
+
+    let edit = json!({ "title": "ABC-1 Fix the login", "description": "My text", "due": "2026-12-30" });
+    call(&app.router, "PUT", &format!("/tasks/{}", tasks[0]["taskId"].as_str().unwrap()), Some(edit)).await;
+    for _ in 0..4 {
+        sync.run().await;
+    }
+
+    let after = call(&app.router, "GET", "/tasks", None).await;
+    assert_eq!(after[0]["description"], "Steps");
+    assert_eq!(after[0]["replaced"]["description"], "My text");
+    let sent = jira.received_requests().await.unwrap();
+    assert!(sent.iter().all(|r| ["GET", "POST"].contains(&r.method.as_str())), "nothing was written");
+
+    let issue = |category: &str| {
+        json!({ "id": "1", "key": "ABC-1", "fields": {
+            "summary": "Fix the login", "status": { "statusCategory": { "key": category } },
+            "issuetype": { "subtask": false }, "project": { "id": "10", "key": "ABC", "name": "Apollo" },
+            "assignee": { "accountId": "me" }
+        }})
+    };
+    let ok = |body: Value| ResponseTemplate::new(200).set_body_json(body);
+    let get = |of: &str| Mock::given(method("GET")).and(path(format!("/rest/api/3/issue/{of}")));
+    get("1").respond_with(ok(issue("new"))).up_to_n_times(1).with_priority(1).mount(&jira).await;
+    get("1").respond_with(ok(issue("done"))).with_priority(2).mount(&jira).await;
+    let to_done = json!([{ "id": "4", "to": { "name": "Done", "statusCategory": { "key": "done" } } }]);
+    get("1/transitions").respond_with(ok(json!({ "transitions": to_done }))).mount(&jira).await;
+    Mock::given(method("POST"))
+        .and(path("/rest/api/3/issue/1/transitions"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&jira)
+        .await;
+    let done = format!("/tasks/{}/done", tasks[0]["taskId"].as_str().unwrap());
+    call(&app.router, "PUT", &done, Some(json!({ "done": true }))).await;
+    for _ in 0..2 {
+        sync.run().await;
+        let after = call(&app.router, "GET", "/tasks", None).await;
+        let login = after.as_array().unwrap().iter().find(|t| t["title"] == "ABC-1 Fix the login").unwrap();
+        assert_eq!(login["done"], true, "the search still has the issue as open");
+    }
+}
+
 #[tokio::test]
 async fn a_merge_of_a_conflict_copy_is_asked_with_its_diff_and_changes_and_trashes_the_notes_on_disk() {
     let dir = tempfile::TempDir::new().unwrap();
@@ -526,4 +645,284 @@ async fn a_merge_of_a_conflict_copy_is_asked_with_its_diff_and_changes_and_trash
     let disclosures = call(&app.router, "GET", "/disclosures", None).await;
     assert_eq!(disclosures.as_array().unwrap().len(), 1);
     assert_eq!(disclosures[0]["destination"], ".trash/2026-11-20.sync-conflict-20261121-080000-ABCDEFG.md");
+}
+
+struct GoogleAt(String);
+
+impl Environment for GoogleAt {
+    fn var(&self, name: &str) -> Option<String> {
+        ["GMAIL_API_BASE_URL", "GMAIL_OAUTH_BASE_URL"].contains(&name).then(|| self.0.clone())
+    }
+}
+
+/// Google's token endpoint, which takes only the refresh token of the second sign-in, and an empty inbox.
+async fn fake_google() -> MockServer {
+    let google = MockServer::start().await;
+    let sign_ins = std::sync::atomic::AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path("/token"))
+        .respond_with(move |request: &wiremock::Request| {
+            let form = String::from_utf8_lossy(&request.body).to_string();
+            if form.contains("grant_type=authorization_code") {
+                let count = sign_ins.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({ "refresh_token": format!("refresh-token-{count}") }))
+            } else if form.contains("refresh_token=refresh-token-2") {
+                ResponseTemplate::new(200).set_body_json(json!({ "access_token": "access" }))
+            } else {
+                ResponseTemplate::new(400).set_body_json(json!({ "error": "invalid_grant" }))
+            }
+        })
+        .mount(&google)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/gmail/v1/users/me/messages"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "messages": [] })))
+        .mount(&google)
+        .await;
+    google
+}
+
+/// Presses Connect, gives access as the browser would after Google's page, and waits for the end of the sign-in.
+async fn connect_gmail(app: &pa_app::App) -> Value {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let waiting = call(&app.router, "POST", "/features/gmail/actions/connect", Some(json!({}))).await;
+    assert_eq!(waiting["busy"], true, "{waiting}");
+    let link = waiting["fields"].as_array().unwrap().iter().find(|field| field["kind"] == "LINK").unwrap();
+    let link = link["value"].as_str().unwrap();
+    assert!(link.starts_with("https://accounts.google.com/"));
+    let parameter = |name: &str| {
+        link.split(['?', '&']).find_map(|pair| pair.strip_prefix(&format!("{name}="))).unwrap().to_string()
+    };
+    let port = parameter("redirect_uri").rsplit("%3A").next().unwrap().parse::<u16>().unwrap();
+    let mut browser = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+    let redirect = format!("GET /?code=c&state={} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", parameter("state"));
+    browser.write_all(redirect.as_bytes()).await.unwrap();
+    browser.read_to_string(&mut String::new()).await.unwrap();
+    for _ in 0..200 {
+        let view = call(&app.router, "GET", "/features/gmail", None).await;
+        if view["busy"] == false {
+            return view;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("the sign-in did not end");
+}
+
+/// ADR 0088.
+#[tokio::test]
+async fn the_user_connects_gmail_on_the_features_page_and_connects_again_without_a_restart_when_google_refuses()
+ {
+    let google = fake_google().await;
+    let environment = GoogleAt(google.uri());
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("dev.db");
+    config.notebook.path = String::new();
+    // Turned on in the configuration without credentials: the page must still open.
+    config.connectors.gmail.enabled = true;
+    config.connectors.gmail.command = Some(connector_gmail());
+    let app = pa_app::compose(&config, &environment).unwrap();
+
+    assert_eq!(call(&app.router, "GET", "/features/gmail", None).await["stage"], "NOT_SET_UP");
+    let secret = |value: Value| Some(json!({ "value": value.to_string() }));
+    let client = json!({ "installed": { "client_id": "the-client", "client_secret": "the-secret" } });
+    let web = secret(json!({ "web": { "client_id": "the-client", "client_secret": "the-secret" } }));
+    let refused = call(&app.router, "PUT", "/features/gmail/secrets/client", web).await;
+    assert!(refused["description"].as_str().unwrap().contains("Desktop app"));
+    call(&app.router, "PUT", "/features/gmail/secrets/client", secret(client.clone())).await;
+    let connected = connect_gmail(&app).await;
+    assert_eq!((&connected["stage"], &connected["problem"]), (&json!("READY"), &Value::Null));
+    for value in ["the-client", "the-secret", "refresh-token-1"] {
+        assert!(!connected.to_string().contains(value), "the page holds a credential");
+    }
+    assert_eq!((&connected["on"], &connected["waitsForRestart"]), (&json!(true), &json!(true)));
+    drop(app);
+
+    let app = pa_app::compose(&config, &environment).unwrap();
+    call(&app.router, "GET", "/mail", None).await;
+    let refused = call(&app.router, "GET", "/features/gmail", None).await;
+    assert!(refused["problem"].as_str().unwrap().contains("no longer accepts"), "{refused}");
+    let in_use = call(&app.router, "PUT", "/features/gmail/secrets/client", secret(client)).await;
+    assert_eq!(in_use["code"], "client-in-use");
+
+    assert_eq!(connect_gmail(&app).await["problem"], Value::Null);
+    let mail = call(&app.router, "GET", "/mail", None).await;
+    assert_eq!(mail["messages"], json!([]), "{mail}");
+
+    let forgotten = call(&app.router, "POST", "/features/gmail/actions/forget", Some(json!({}))).await;
+    assert_eq!((&forgotten["stage"], &forgotten["on"]), (&json!("NOT_SET_UP"), &json!(false)));
+    let after = call(&app.router, "GET", "/mail", None).await;
+    assert!(after["messages"].is_null(), "the running Connector has no credentials left: {after}");
+}
+
+fn connector_gmail() -> std::path::PathBuf {
+    let here = std::env::current_exe().unwrap();
+    let mut programs = here.ancestors().map(|dir| dir.join("connector-gmail"));
+    programs.find(|program| program.is_file()).expect("build it first: cargo build --bin connector-gmail")
+}
+
+struct ImapAt(String);
+
+impl Environment for ImapAt {
+    fn var(&self, name: &str) -> Option<String> {
+        match name {
+            "GMAIL_IMAP_URL" => Some(self.0.clone()),
+            // An app password is only taken from the page, and a token without its client is not used.
+            "GMAIL_APP_PASSWORD" | "GMAIL_REFRESH_TOKEN" => Some("from-the-environment".into()),
+            _ => None,
+        }
+    }
+}
+
+/// ADR 0089.
+#[tokio::test]
+async fn the_user_connects_gmail_with_an_app_password_that_is_tried_first_and_never_shown() {
+    let imap = fake_imap::FakeImap::start().await;
+    let environment = ImapAt(imap.url());
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("dev.db");
+    config.notebook.path = String::new();
+    config.connectors.gmail.command = Some(connector_gmail());
+    let app = pa_app::compose(&config, &environment).unwrap();
+    let store = async |app: &pa_app::App, key: &str, value: &str| {
+        let uri = format!("/features/gmail/secrets/{key}");
+        call(&app.router, "PUT", &uri, Some(json!({ "value": value }))).await
+    };
+
+    let page = call(&app.router, "GET", "/features/gmail", None).await;
+    assert_eq!(page["stage"], "NOT_SET_UP");
+    let password_field =
+        page["fields"].as_array().unwrap().iter().find(|f| f["key"] == "app_password").unwrap();
+    assert!(password_field["note"].as_str().unwrap().contains("not encrypted"));
+    let without_address = store(&app, "app_password", fake_imap::APP_PASSWORD).await;
+    assert!(without_address["description"].as_str().unwrap().contains("address first"));
+    store(&app, "address", fake_imap::ADDRESS).await;
+    let own_password = store(&app, "app_password", "correct horse battery").await;
+    assert!(own_password["description"].as_str().unwrap().contains("16 letters"));
+    assert_eq!(imap.state().logins, 0);
+    let wrong = store(&app, "app_password", "zzzz zzzz zzzz zzzz").await;
+    assert_eq!(wrong["description"], "app_password: Google refused the sign-in");
+    assert_eq!(call(&app.router, "GET", "/features/gmail", None).await["stage"], "NOT_SET_UP");
+
+    let connected = store(&app, "app_password", "abcd efgh ijkl mnop").await;
+    assert_eq!(connected["stage"], "READY");
+    for uri in ["/features/gmail", "/features", "/harness"] {
+        let view = call(&app.router, "GET", uri, None).await.to_string();
+        assert!(!view.contains(fake_imap::APP_PASSWORD) && !view.contains(fake_imap::ADDRESS), "{uri}");
+    }
+    let on = Some(json!({ "on": true, "confirmed": true }));
+    call(&app.router, "POST", "/features/gmail/switch", on).await;
+    drop(app);
+
+    let app = pa_app::compose(&config, &environment).unwrap();
+    let mail = call(&app.router, "GET", "/mail", None).await;
+    let ids: Vec<&str> =
+        mail["messages"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["1c", "1a"]);
+
+    // Google ends the password: the page says so, and a new one works without a restart.
+    let new_login = "AHRlc3QucGVyc29uQGdtYWlsLmNvbQBxcnN0dXZ3eHl6YWJjZGVm";
+    imap.state().login = new_login.into();
+    imap.state().hang_up = true;
+    call(&app.router, "GET", "/mail", None).await;
+    let refused = call(&app.router, "GET", "/features/gmail", None).await;
+    assert!(refused["problem"].as_str().unwrap().contains("no longer accepts the app password"), "{refused}");
+    assert_eq!(store(&app, "address", "other@gmail.com").await["code"], "client-in-use");
+    let removed = call(&app.router, "DELETE", "/features/gmail/secrets/app_password", None).await;
+    assert_eq!(removed["code"], "client-in-use");
+    assert_eq!(store(&app, "app_password", "qrst uvwx yzab cdef").await["problem"], Value::Null);
+    let mail = call(&app.router, "GET", "/mail", None).await;
+    assert_eq!(mail["messages"].as_array().unwrap().len(), 2, "{mail}");
+
+    call(&app.router, "POST", "/features/gmail/switch", Some(json!({ "on": false }))).await;
+    let client = json!({ "installed": { "client_id": "the-client", "client_secret": "the-secret" } });
+    let other_way = store(&app, "client", &client.to_string()).await;
+    assert_eq!(other_way["stage"], "NOT_SET_UP", "a Google client takes the place of the app password");
+    let sync = call(&app.router, "GET", "/sync", None).await.to_string();
+    assert!(!sync.contains("gmail"), "the stored credentials do not make Gmail a task Extension: {sync}");
+    let after = call(&app.router, "GET", "/mail", None).await;
+    assert!(after["messages"].is_null(), "the running Connector has no credentials left: {after}");
+}
+
+/// A fake MCP server with one tool, which keeps no sessions.
+async fn fake_mcp() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/mcp"))
+        .respond_with(|request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let result = match body["method"].as_str().unwrap() {
+                "tools/list" => {
+                    json!({ "tools": [{ "name": "lights", "description": "Read the lights.", "inputSchema": { "type": "object" } }] })
+                }
+                "tools/call" => json!({ "content": [{ "type": "text", "text": "The hall is on." }] }),
+                "initialize" => json!({ "protocolVersion": "2025-06-18", "capabilities": {} }),
+                _ => return ResponseTemplate::new(202),
+            };
+            ResponseTemplate::new(200).set_body_json(json!({ "jsonrpc": "2.0", "id": body["id"], "result": result }))
+        })
+        .mount(&server)
+        .await;
+    server
+}
+
+#[tokio::test]
+async fn a_tool_of_an_mcp_server_the_user_added_is_called_after_an_approval_without_a_restart() {
+    let mcp = fake_mcp().await;
+    let model = MockServer::start().await;
+    Mock::given(path("/v1/chat/completions"))
+        .respond_with(|request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            if body.get("stream").is_none() {
+                return ResponseTemplate::new(500);
+            }
+            let text = body.to_string();
+            let delta = if text.contains("The hall is on.") {
+                json!({ "content": "Yes, the hall is on." })
+            } else {
+                assert!(body["tools"].to_string().contains("mcp-home_lights"));
+                json!({ "tool_calls": [{ "index": 0, "id": "c1", "function": { "name": "mcp-home_lights", "arguments": "{\"room\":\"hall\"}" } }] })
+            };
+            let chunk = json!({ "choices": [{ "delta": delta, "finish_reason": "stop" }] });
+            ResponseTemplate::new(200).set_body_raw(format!("data: {chunk}\n\ndata: [DONE]\n\n"), "text/event-stream")
+        })
+        .mount(&model)
+        .await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let mut config = Config::default();
+    config.database.path = dir.path().join("e2e.db");
+    config.inference.base_url = model.uri();
+    config.inference.embedding_base_url = model.uri();
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+
+    let server = json!({ "values": [{ "key": "name", "value": "home" }, { "key": "url", "value": format!("{}/mcp", mcp.uri()) }] });
+    let added = call(&app.router, "PUT", "/features/mcp-servers/settings", Some(server)).await;
+    assert_eq!(added["stage"], "READY", "{added}");
+    let on = json!({ "on": true, "confirmed": true });
+    let on = call(&app.router, "POST", "/features/mcp-servers/switch", Some(on)).await;
+    assert_eq!(on["on"], true, "{on}");
+    let message = json!({ "messages": [{ "role": "USER", "messageId": MessageId::mint().to_string(), "authoredAt": "2026-09-24T10:00:00Z", "text": "Is the hall light on?" }] });
+    let receipt = call(&app.router, "POST", "/messages", Some(message)).await;
+    let session = SessionId(receipt["sessionId"].as_str().unwrap().to_string());
+    app.services.replies.idle(&session).await;
+
+    let calls = |requests: Vec<wiremock::Request>| {
+        requests.iter().filter(|r| String::from_utf8_lossy(&r.body).contains("tools/call")).count()
+    };
+    assert_eq!(calls(mcp.received_requests().await.unwrap()), 0);
+    let approvals = &app.services.approvals;
+    let pending = pa_application::port::inbound::Approvals::pending(approvals.as_ref()).await.unwrap();
+    assert_eq!((pending[0].connector.as_str(), pending[0].tool.as_str()), ("mcp-home", "lights"));
+    let once = pa_domain::connector::ApprovalChoice::Once;
+    pa_application::port::inbound::Approvals::answer(approvals.as_ref(), pending[0].id, once, None)
+        .await
+        .unwrap();
+    app.services.replies.all_idle().await;
+
+    assert_eq!(calls(mcp.received_requests().await.unwrap()), 1);
+    let stored = call(&app.router, "GET", &format!("/sessions/{}", session.0), None).await;
+    assert_eq!(stored["messages"][1]["text"], "Yes, the hall is on.", "{stored}");
 }

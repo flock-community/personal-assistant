@@ -1,6 +1,7 @@
 # Outbound calls that nothing the user allowed covers are blocked and recorded
 
 Amends ADR 0002 and ADR 0020.
+Amended by ADR 0094: the client of an MCP server the user added reaches the origin of that server.
 
 ## Context
 

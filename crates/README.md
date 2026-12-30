@@ -31,8 +31,9 @@ open http://127.0.0.1:8090
 Configuration is `config.toml` in the working directory (the repository root under `make`), or the file `PA_CONFIG` names, with environment overrides:
 `PA_HOST`, `PA_PORT`, `PA_DB_PATH`, `PA_ENGINE` (`llama-cpp` or `omlx`), `PA_MODEL_URL`, `PA_EMBEDDING_URL`,
 `PA_MODEL`, `PA_EMBEDDING_MODEL` (the model names oMLX needs), `NOTEBOOK_PATH`, `PA_GMAIL_ENABLED`, `PA_VAULT_PATH`. Secrets come from
-the environment only, never from a file: `LLAMA_API_KEY` or `OMLX_API_KEY`, `CALENDAR_ICS_URL` (the calendar's secret
-address), and `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` for the Gmail Connector. `RUST_LOG` sets
+the environment only, never from a file: `LLAMA_API_KEY` or `OMLX_API_KEY`, `CALENDAR_ICS_URL` (a first calendar
+address), and `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` for the Gmail Connector, which the user can
+also enter on the Features page. `RUST_LOG` sets
 the log filter; log lines carry ids, counts and timings only.
 
 - **Notebook** (ADR 0025): set `notebook.path` (or `NOTEBOOK_PATH`, `~` expanded) to a folder such as an Obsidian
@@ -46,11 +47,15 @@ the log filter; log lines carry ids, counts and timings only.
   `.trash/`, each after an Approval of Once; an `edit` may pair the `trash` of the note it merges in, such as a
   Syncthing conflict copy. The notes
   changed last lead the first current Message between `<vault>` markers.
-- **Calendar** (ADR 0023): set `CALENDAR_ICS_URL` to the calendar's secret iCal address (https only). The next
-  `calendar.days` days lead the first current Message, between `<calendar>` markers.
+- **Calendar** (ADR 0077): the assistant keeps its own Calendars, and a read-only one for each secret ICS address
+  (https only) the user adds under Features > Calendar in the client. An address in `CALENDAR_ICS_URL` is adopted once,
+  while none was added there. The next `calendar.days` days lead the first current Message, between `<calendar>` markers.
+  The model changes the Events of the Local Calendars with `create_event`, `change_event` and `delete_event`; each has a
+  switch on the Features page (ADR 0095).
 - **Gmail** (ADR 0021, 0022): off by default. The Connector is the `connector-gmail` binary of this workspace
   (`crates/connector-gmail`); `make build` (or `cargo build --bin connector-gmail`) puts it next to `personal-assistant`, where the
-  backend looks for it unless `connectors.gmail.command` names another program. To set it up:
+  backend looks for it unless `connectors.gmail.command` names another program. To set it up, open Features > Gmail in
+  the client: a Google sign-in (ADR 0088) or an app password (ADR 0089). Or, with the credentials in the environment, which win over the stored ones:
 
   ```sh
   # 1. In Google Cloud, create an OAuth client of type "Desktop app" for the Gmail API and put its
@@ -64,10 +69,11 @@ the log filter; log lines carry ids, counts and timings only.
 
   The backend starts the Connector and speaks MCP to it over stdio, with only the three credentials, the optional
   `GMAIL_API_BASE_URL`/`GMAIL_OAUTH_BASE_URL` (https, or http for 127.0.0.1 or localhost only; for tests and demos)
-  and a minimal `PATH` in its environment. The start fails when it is enabled but missing a credential or the
-  program. The Connector serves four tools, `search_messages`, `get_message` (headers, plain-text body, thread id, every `Authentication-Results` header and `unsubscribe_link`, the https link of the `List-Unsubscribe` header or null, ADR 0082; a chat lookup has the link removed before the model or the Session sees it), `list_labels` and `modify_labels`;
+  and a minimal `PATH` in its environment. Enabled without a credential, it stays off (ADR 0088); the start fails when the
+  configuration enables it and the program is missing. The Connector serves four tools, `search_messages`, `get_message` (headers, plain-text body, thread id, every `Authentication-Results` header and `unsubscribe_link`, the https link of the `List-Unsubscribe` header or null, ADR 0082; a chat lookup has the link removed before the model or the Session sees it), `list_labels` and `modify_labels`;
   the last applies or removes existing user labels and STARRED, IMPORTANT and UNREAD only, so it cannot archive,
-  delete or send. It reaches only `gmail.googleapis.com` and `oauth2.googleapis.com`, and logs tool names, outcomes
+  delete or send. It reaches only `gmail.googleapis.com` and `oauth2.googleapis.com`, or with an app password only
+  `imap.gmail.com` (`GMAIL_IMAP_URL` names a fake server on 127.0.0.1 for tests), and logs tool names, outcomes
   and durations to stderr, never arguments or mail.
 
 The server has no authentication, so it listens on `127.0.0.1` by default. A state-changing request or a WebSocket
@@ -78,7 +84,7 @@ the defaults trust `http://localhost:[*]`, `http://127.0.0.1:[*]` (the dev serve
 paths and wire types of `contract/session.ws` at the repository root.
 
 `make check` runs what CI runs: `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -D warnings`
-and `cargo test --workspace`. `rust-toolchain.toml` pins the stable channel with rustfmt and clippy.
+and `cargo test --workspace`. `rust-toolchain.toml` pins the Rust version, for CI too, with rustfmt and clippy.
 
 ## Architecture
 
@@ -104,10 +110,12 @@ Dependencies point inward only.
 | `crates/adapters` (`pa-adapters`) | Outbound: `SqliteStore` implements every store port over one connection (a SQLCipher file opened with a key from `Keychain` or `KeyFile` for the user's own database, ADR 0030; FTS5 for keyword Recall, sqlite-vec's `vec_distance_cosine` for vector Recall, the schema of `migrations/`); `ModelServerGateway` streams replies and tool calls, writes pages, summarises and checks mail and lists and switches models (ADR 0002, 0024, 0038); `IcsCalendar` reads the secret ICS address, resolves a TZID as an IANA name, a Windows name or the calendar's own VTIMEZONE, and expands recurrences; `GmailConnector` runs the Connector program as an MCP server over stdio (`ConnectorProcess`); `NotebookDirectory` keeps the Notebook; `VaultDirectory` reads the user's Vault and writes, changes and trashes notes (ADR 0037, ADR 0064). Inbound: the `session.ws` JSON API and the ReplyStream WebSocket as topcoat routes, `ReplyStreamHub`, the `ReplyStreams` adapter they read from, and `TrustedOrigins`, the cross-origin check of every request with origin patterns. |
 | `crates/web` (`pa-web`) | The topcoat pages: session list, conversation with the reply streamed over server-sent events, the Approval prompt with the arguments in full, Disclosures under each reply, the Braindump switch, the Notebook, the Audit Export, and settings (model switcher, Always Approvals, every Disclosure). No client build step: one small script and one stylesheet. |
 | `crates/extension-todoist` (`pa-extension-todoist`) | The Todoist Extension (ADR 0046, 0049, 0050): `TodoistExtension` implements `TaskExtension` over the Todoist API, `description()` is what it tells the core about itself, and `TodoistConfig` is its configuration section. It builds its client over `Egress` and holds the only Todoist code in the workspace. |
+| `crates/feature-mcp` (`pa-feature-mcp`) | The MCP servers the user adds (ADR 0094): `McpServers` is their Feature and gives the outbound port a Connector for each server, `server.rs` keeps the tools as the user added them, and `client.rs` speaks MCP over Streamable HTTP. |
+| `crates/extension-jira` (`pa-extension-jira`) | The Jira Cloud Extension (ADR 0093): `JiraExtension` implements `TaskExtension` over the Jira REST API for the open issues assigned to the user, it reads the address, the email and the token the user entered from its storage, and `adf.rs` turns a description into text and back. It never deletes an issue. |
 | `crates/app` (`pa-app`) | The `personal-assistant` binary: configuration, wiring, start-up work, serving. `src/extensions.rs` lists the task Extensions the backend ships. |
-| `crates/connector-gmail` (`pa-connector-gmail`) | A program of its own, depending on no other crate here: the `connector-gmail` MCP server over stdio (the tool allow-list, the Gmail REST calls, the access token kept in memory, HTML stripping) and the `gmail-consent` binary for the one-time OAuth consent, both in `src/bin/` over the library. `http.rs` is its only module that opens a connection. |
+| `crates/connector-gmail` (`pa-connector-gmail`) | A program of its own, depending on no other crate here: the `connector-gmail` MCP server over stdio (the tool allow-list, the Gmail REST calls, the access token kept in memory, HTML stripping) and the `gmail-consent` binary for the one-time OAuth consent, both in `src/bin/` over the library. `http.rs` and, for an app password, `imap_connection.rs` are its only modules that open a connection. |
 | `crates/eval` (`pa-eval`) | The `pa-eval` binary: the evaluation harness (see Evaluations). |
-| `crates/tui` (`pa-tui`) | The `pa-tui` binary: the terminal client of ADR 0026 on ratatui. It depends on no other crate here and writes the wire types of `contract/session.ws` out by hand in `src/api.rs`. The egress test leaves it out: it is a client of the backend, not part of it. |
+| `crates/tui` (`pa-tui`) | The `pa-tui` binary: the terminal client of ADR 0026 on ratatui. Of the crates here it depends only on `pa-contract`, and speaks the API through the endpoints and types generated there (`src/api.rs`). The egress test leaves it out: it is a client of the backend, not part of it. |
 | `crates/stack` (`pa-stack`) | The stack runner of the desktop app without Tauri (ADR 0029, 0035, 0060): `Stack` starts the model server, the backend and `vite preview`, checks for and runs updates; `control` serves Update and Restart on `127.0.0.1:14174`. The `pa-stack` binary (`make stack`) runs both with no window. It depends on no other crate here and, like the terminal client, sits outside the backend. |
 
 ### Task Extensions
@@ -202,7 +210,7 @@ with `make eval-<suite> ARGS="..."`; `cargo run --bin pa-eval` lists the suites 
 | `extraction` | What Extraction stores and the session state it keeps (ADR 0012, 0014) | `extraction-results.md` |
 | `sparring` | Two Sessions per case, per context-part variant (PER-29) | `sparring-results.md` |
 | `recall` | Which seeded Facts reach parts 2 and 4, over a sweep of Recall settings (PER-67); no chat model | `recall-results.md` |
-| `backstory-cost` | Recitation of Backstory on unrelated questions and its use where it matters (PER-84) | `backstory-cost-results.md` |
+| `backstory-cost` | Recitation of Backstory on unrelated questions, false claims and Facts presented as said just now (PER-110), and its use where it matters (PER-84) | `backstory-cost-results.md` |
 | `prefix-reuse` | How much of each prompt a prefix cache reuses (PER-66); stub model, no server | report only |
 | `replay` | A recorded Session replayed on copies of a snapshot, per variant; Personal Data, stays under `target/` | report only |
 | `lookup`, `injection` | The Lookup decision and injection detection of the chat model (PER-118, ADR 0021) | `lookup-results.md`, `lookup-injection-results.md` |

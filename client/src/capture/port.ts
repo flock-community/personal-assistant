@@ -180,6 +180,25 @@ export interface ModelList {
   available: string[];
 }
 
+/** A chat model of the catalog (ADR 0092). `size` is for the user, such as "16.9 GB". */
+export interface DownloadableModel {
+  name: string;
+  size: string;
+  /** Why it is in the catalog, and the machine it runs well on. */
+  note: string;
+  fits: string;
+  /** PARTIAL: the next download goes on from what is there. UNMANAGED: put there by hand or by an unfinished make. */
+  onDisk: "ABSENT" | "PARTIAL" | "UNMANAGED" | "READY";
+}
+
+export interface DownloadableModels {
+  models: DownloadableModel[];
+  /** The one that runs, or the last one when it stopped with a problem. `totalBytes` is 0 until the size is known. */
+  download?: { model: string; doneBytes: number; totalBytes: number; problem?: string };
+  /** The login at Hugging Face. WAITING: the user opens `url` and enters `code` there. */
+  login: { state: "LOGGED_OUT" | "WAITING" | "LOGGED_IN"; url?: string; code?: string; problem?: string };
+}
+
 /** The meters of one reply (docs/spec/streaming.md). */
 export interface ReplyStats {
   /** The model input: the backend's estimate until the model reports its own count at "done". */
@@ -339,11 +358,13 @@ export interface RelationSummary {
   mailQuery?: string;
 }
 
+export type NotebookPageKind = "about" | "thread" | "lexicon" | "relation";
+
 /** One page of the Notebook view (ADR 0072). `mailQuery` is the Gmail search for a Thread page, absent without Gmail. */
 export interface NotebookPage {
   title: string;
-  /** about, thread, lexicon or relation: a Thread and a Relation can share a title. */
-  kind: string;
+  /** A Thread and a Relation can share a title. */
+  kind: NotebookPageKind;
   markdown: string;
   mailQuery?: string;
 }
@@ -357,7 +378,7 @@ export interface NotebookReading {
 /** A Notebook page a mail is about (ADR 0072): the page of its sender, or a Thread page about its topic. */
 export interface RelatedPage {
   title: string;
-  kind: string;
+  kind: NotebookPageKind;
   reason: "SENDER" | "TOPIC";
 }
 
@@ -399,7 +420,7 @@ export interface Task {
   deleting?: boolean;
   /** What a Sync tells about a delete the user made, until dismissed: it was not carried out, or the Connector's copy had
    * changed. The item is here again. */
-  notice?: "delete-failed" | "changed-at-connector" | string | null;
+  notice?: "delete-failed" | "changed-at-connector" | null;
   /** The Connector's rule as text, for a Linked Task that repeats. */
   repeats?: string | null;
   /** The user's values a Sync replaced with the Connector's because both sides changed the field, until dismissed. */
@@ -435,14 +456,14 @@ export interface Subtask {
   /** As for a Task: the change waits to be sent. */
   pending?: boolean;
   deleting?: boolean;
-  notice?: "delete-failed" | "changed-at-connector" | string | null;
+  notice?: "delete-failed" | "changed-at-connector" | null;
   repeats?: string | null;
   replaced?: ReplacedFields | null;
   /** The ids of the Subtasks that are deleted with it: those below it at the Connector. */
   below?: string[];
 }
 
-/** One Event of a Calendar (ADR 0023, ADR 0076). `start` and `end` carry the offset of the configured place; `end`
+/** One Event of a Calendar (ADR 0023, ADR 0077). `start` and `end` carry the offset of the configured place; `end`
  * is exclusive. `writable` is false in a read-only Calendar, and for an Event with attendees in a Linked Calendar. */
 export interface CalendarEvent {
   id: string;
@@ -458,7 +479,7 @@ export interface CalendarEvent {
   attendees?: string[];
 }
 
-/** A Calendar (ADR 0076). `extension` names the Extension of a Linked Calendar; absent for a Local Calendar. `colour`
+/** A Calendar (ADR 0077). `extension` names the Extension of a Linked Calendar; absent for a Local Calendar. `colour`
  * is #rrggbb. `assistantReads`: the model and a Round read it. */
 export interface CalendarInfo {
   id: string;
@@ -635,12 +656,12 @@ export interface MailRunReport {
 
 /**
  * What the local model found about a mail (ADR 0038). The flags and the reason are hints about text an attacker may
- * write: false and false is never shown as safe. `auth` is pass, fail or missing; `authDomain` the domain DMARC checked.
+ * write: false and false is never shown as safe. `auth` is the sender check; `authDomain` the domain DMARC checked.
  */
 export interface MailVerdict {
   spamOrPhishing: boolean;
   assistantInstructions: boolean;
-  auth: string;
+  auth: "pass" | "fail" | "missing";
   authDomain?: string;
   reason: string;
 }
@@ -765,7 +786,11 @@ export interface SyncProject {
 export interface SyncView {
   id: string;
   name: string;
+  /** The items belong to a team: a delete here is not carried out at the Connector. */
+  shared?: boolean;
   tokenSet: boolean;
+  /** The token needs an account beside it, which the user enters on the Features page. */
+  needsAccount?: boolean;
   connected: boolean;
   /** The user's answer covers what the dialog says now. False for an answer to an earlier text: nothing is sent until they confirm again. */
   changesApproved: boolean;
@@ -837,8 +862,10 @@ export type FeatureFieldKind =
   | "LONG_TEXT"
   | "PATH"
   | "SECRET"
+  | "PASSWORD"
   | "FIXED"
-  | "PROSE";
+  | "PROSE"
+  | "LINK";
 
 export interface FeatureFieldOption {
   value: string;
@@ -1071,6 +1098,11 @@ export interface Transport {
   listModels(): Promise<ModelList>;
   /** Replies use the model from the next one on, until the backend restarts (ADR 0024). */
   switchModel(name: string): Promise<ModelList>;
+  listDownloadableModels(): Promise<DownloadableModels>;
+  /** Rejects with BackendRejected "download-running" or "model-on-disk". */
+  downloadModel(name: string): Promise<DownloadableModels>;
+  /** Resolves once the login waits for the user, or says why it cannot. */
+  startHubLogin(): Promise<DownloadableModels>;
   getModelHealth(): Promise<ModelHealth>;
   /**
    * Asks for a failed reply again (ADR 0052). Resolves to the Messages it answers; rejects with BackendRejected
@@ -1081,7 +1113,7 @@ export interface Transport {
   cancelReply(sessionId: SessionId): Promise<void>;
   /** The coming days, or the days `from` up to, not including, `to` (YYYY-MM-DD in the place's zone). */
   getCalendar(from?: string, to?: string): Promise<CalendarListing>;
-  /** The Calendars: the Local ones first, then each Extension's (ADR 0076). */
+  /** The Calendars: the Local ones first, then each Extension's (ADR 0077). */
   listCalendars(): Promise<CalendarInfo[]>;
   /** A new Local Calendar. Rejects with "invalid-fields". */
   createCalendar(draft: CalendarDraft): Promise<CalendarInfo>;
@@ -1155,7 +1187,7 @@ export interface Transport {
    * "mail-run-apply-failed".
    */
   applyMailRunRow(id: string, tasks: MailRunTask[]): Promise<MailRunReport>;
-  /** Removes the Tasks Apply made for the mail and resolves to the report. Rejects with "mail-run-undo-failed", or "mail-run-undo-archived" when a Task is in an archived Project. */
+  /** Removes the Tasks Apply made for the mail and resolves to the report. Rejects with "mail-run-undo-failed", "mail-run-undo-archived" when a Task is in an archived Project, or "mail-run-undo-linked" when a Task is also at a Connector and was left. */
   undoMailRunRow(id: string): Promise<MailRunReport>;
   /**
    * Adds `text` to the Vault note `note`, or makes the note (ADR 0081): a button act of the Vault, asked Once. Like

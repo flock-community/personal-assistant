@@ -791,6 +791,7 @@ mod attachments {
             size: 3,
             kind,
             text: None,
+            page_images: 0,
         }
     }
 
@@ -812,8 +813,8 @@ mod attachments {
         let mut context = context();
         let Message::User(last) = context.messages.last_mut().unwrap() else { panic!("a user Message") };
         last.attachments = vec![image.clone(), video.clone()];
-        context.media.insert(image.id, Arc::new(b"png".to_vec()));
-        context.media.insert(video.id, Arc::new(b"mp4".to_vec()));
+        context.media.insert(image.id, Arc::new(vec![b"png".to_vec()]));
+        context.media.insert(video.id, Arc::new(vec![b"mp4".to_vec()]));
 
         let request = sent(&context).await;
 
@@ -826,6 +827,28 @@ mod attachments {
             ])
         );
         assert_eq!(request["messages"][1]["content"], "one");
+    }
+
+    #[tokio::test]
+    async fn the_pages_of_a_document_follow_the_text_under_their_own_type() {
+        let document =
+            Attachment { page_images: 2, ..attachment(AttachmentKind::Document, "application/pdf") };
+        let mut context = context();
+        let Message::User(last) = context.messages.last_mut().unwrap() else { panic!("a user Message") };
+        last.attachments = vec![document.clone()];
+        let files = vec![b"\x89PNG\r\n\x1a\n".to_vec(), b"\xff\xd8\xff".to_vec()];
+        context.media.insert(document.id, Arc::new(files));
+
+        let request = sent(&context).await;
+
+        assert_eq!(
+            request["messages"][3]["content"],
+            json!([
+                { "type": "text", "text": "two" },
+                { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw0KGgo=" } },
+                { "type": "image_url", "image_url": { "url": "data:image/jpeg;base64,/9j/" } },
+            ])
+        );
     }
 
     #[tokio::test]

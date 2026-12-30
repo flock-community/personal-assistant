@@ -11,15 +11,17 @@ use pa_application::port::inbound::{
     Erase as _, EverythingErasure, HarnessSave, HarnessSettings as _, InboxReport, InboxRow, MailAct,
     MailActOutcome, MailActs as _, MailInboxRuns as _, MailInforms as _, MailRunActs as _, ProposedTask,
 };
-use pa_application::port::outbound::{Connector as _, DisclosureStore, MailAssistStore};
+use pa_application::port::outbound::{
+    Connector as _, DisclosureStore, MailAssistStore, MailInboxRunStore as _,
+};
 use pa_application::service::Services;
 use pa_application::settings::Settings;
 use pa_application::testing::Fakes;
 use pa_domain::connector::{ApprovalChoice, Disclosure};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
-    InboxRowClosed, MailAssistEntry, MailAssistKind, MailAssistOrigin, MailProposal, ProposedAct,
-    VerdictReply,
+    AppliedDraft, InboxRowClosed, MailAssistEntry, MailAssistKind, MailAssistOrigin, MailProposal,
+    ProposedAct, VerdictReply,
 };
 use pa_domain::vault::VaultChoice;
 
@@ -858,6 +860,27 @@ async fn inform_then_archive_then_unarchive_leaves_an_applied_row_and_the_inform
 
     let open = row(&services).await;
     assert_eq!((open.closed_as, open.applied), (None, vec![]));
+}
+
+#[tokio::test]
+async fn the_undo_of_an_inform_leaves_the_row_applied_while_the_draft_of_a_reply_is_there() {
+    let fakes = fakes();
+    let services = services_over(&fakes).await;
+    run(&services).await;
+    let (note, text) = proposed(&services).await;
+    let draft = AppliedDraft {
+        mail_id: "m1".into(),
+        body: "Dear Harm".into(),
+        created: true,
+        applied_at: "2026-09-23T10:00:00Z".parse().unwrap(),
+    };
+    fakes.store.add_draft(&draft).unwrap();
+    services.mail_informs.inform("m1", &note, &text, Some(ApprovalChoice::Once)).await.unwrap();
+    services.mail_informs.undo("m1", Some(ApprovalChoice::Once)).await.unwrap();
+
+    assert_eq!(row(&services).await.closed_as, Some(InboxRowClosed::Applied));
+    services.mail_run_acts.undo("m1").await.unwrap();
+    assert_eq!(row(&services).await.closed_as, None);
 }
 
 #[tokio::test]

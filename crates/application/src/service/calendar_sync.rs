@@ -28,10 +28,13 @@ impl StoredCalendars {
 
 #[async_trait]
 impl Calendar for StoredCalendars {
-    /// On when a Calendar is linked, so a user without one gets no calendar block.
-    // shortcut: ignores Local Events, which nothing creates yet; count them once the tools and the tab can (ADR 0077).
+    /// On when a Calendar is linked or holds an Event, so a user who has neither gets no calendar block.
     fn enabled(&self) -> bool {
         self.store.calendars().is_ok_and(|calendars| calendars.iter().any(|c| c.link.is_some()))
+            || self
+                .store
+                .events_between(DateTime::UNIX_EPOCH, DateTime::<Utc>::MAX_UTC, self.assistant_only)
+                .is_ok_and(|events| !events.is_empty())
     }
 
     async fn between(

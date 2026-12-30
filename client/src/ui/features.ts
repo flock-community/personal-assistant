@@ -54,12 +54,13 @@ export function statusLine(view: FeatureView): string | undefined {
     : view.status;
 }
 
-/** A field the settings form edits and saves; a secret has its own buttons and a fixed value or prose none. */
+/** A field the settings form edits and saves; a secret has its own buttons and a fixed value, prose or a link none. */
 export function editable(field: FeatureField): boolean {
   return (
     field.kind !== "SECRET" &&
     field.kind !== "FIXED" &&
     field.kind !== "PROSE" &&
+    field.kind !== "LINK" &&
     field.locked === undefined
   );
 }

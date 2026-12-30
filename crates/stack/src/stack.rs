@@ -16,7 +16,10 @@ use std::{
 
 use serde::Serialize;
 
-use crate::login_env::login_env;
+use crate::{
+    login_env::login_env,
+    release::{self, Channel, Version},
+};
 
 pub const BACKEND_PORT: u16 = 18080;
 pub const CLIENT_PORT: u16 = 14173;
@@ -90,7 +93,20 @@ pub struct Stack {
     show: Box<dyn Fn(Screen) + Send + Sync>,
     state: Mutex<State>,
     update_available: AtomicBool,
+    /// Held to read or write the channel together with what it makes available, so the two always agree.
+    channel: Mutex<()>,
+    /// The commit the running stack was started from. A failed update moves the checkout and not this.
+    running: Mutex<Option<String>>,
 }
+
+/// Stands on the status view while macOS may ask for the login password, once after each build (ADR 0030).
+const STARTING_BACKEND: &str = if cfg!(target_os = "macos") {
+    "Starting the backend. If macOS asks for your login password, it is to unlock the encrypted database with your \
+     conversations and memory. The password goes to macOS, not to the assistant. Choose Always Allow, or macOS asks \
+     at every start."
+} else {
+    "Starting the backend"
+};
 
 type Job = fn(&Arc<Stack>) -> Result<(), String>;
 
@@ -115,6 +131,8 @@ impl Stack {
                 asking_to_quit: false,
             }),
             update_available: AtomicBool::new(false),
+            channel: Mutex::new(()),
+            running: Mutex::new(None),
         }))
     }
 
@@ -176,7 +194,37 @@ impl Stack {
         self.update_available.load(Ordering::Relaxed)
     }
 
-    /// Fetches the checkout's upstream now and then, so the client can offer Update when there is something to pull.
+    /// Which versions Update moves to.
+    pub fn channel(&self) -> Channel {
+        Channel::read(&self.repo)
+    }
+
+    /// Saves the channel and compares the checkout with it, from what the last check fetched: a choice also works
+    /// offline.
+    pub fn set_channel(&self, channel: Channel) -> io::Result<()> {
+        let _held = self.channel.lock().unwrap();
+        channel.write(&self.repo)?;
+        self.log.line("desktop", &format!("updates follow {channel}"));
+        if let Err(reason) = self.compare_with_channel() {
+            self.log.line("desktop", &format!("could not compare with {channel}: {reason}"));
+        }
+        Ok(())
+    }
+
+    /// The version the running stack was started from. None before the first start, or without git.
+    pub fn version(&self) -> Option<Version> {
+        let commit = self.running.lock().unwrap().clone()?;
+        release::version(&self.repo, self.env(), &commit).ok()
+    }
+
+    /// Stores and returns the version Update would move to. The caller holds the channel.
+    fn compare_with_channel(&self) -> Result<Option<String>, String> {
+        let newer = release::newer(&self.repo, self.env(), self.channel());
+        self.update_available.store(matches!(newer, Ok(Some(_))), Ordering::Relaxed);
+        newer
+    }
+
+    /// Looks for a new version now and then, so the client can offer Update when there is one.
     pub fn watch_for_updates(self: &Arc<Self>) {
         let stack = self.clone();
         thread::spawn(move || {
@@ -187,18 +235,24 @@ impl Stack {
         });
     }
 
-    /// Fetches the upstream now, unless a step is running (an update may be pulling).
+    /// Looks for a new version now, unless a step is running (an update may be moving the checkout).
     pub fn check_for_updates(&self) -> Check {
         if self.busy().is_some() {
             return Check::Busy;
         }
         self.log.line("desktop", "checking for updates");
-        match behind_upstream(&self.repo, self.env()) {
-            Ok(behind) => {
-                self.update_available.store(behind, Ordering::Relaxed);
-                let outcome = if behind { "an update is available" } else { "up to date" };
-                self.log.line("desktop", outcome);
-                if behind { Check::Available } else { Check::Current }
+        let newer = release::fetch(&self.repo, self.env()).and_then(|()| {
+            let _held = self.channel.lock().unwrap();
+            self.compare_with_channel()
+        });
+        match newer {
+            Ok(Some(version)) => {
+                self.log.line("desktop", &format!("{version} is available"));
+                Check::Available
+            }
+            Ok(None) => {
+                self.log.line("desktop", "up to date");
+                Check::Current
             }
             Err(reason) => {
                 self.log.line("desktop", &format!("could not check for updates: {reason}"));
@@ -239,9 +293,19 @@ impl Stack {
 
     pub fn update(self: &Arc<Self>) {
         self.exclusive(Phase::Updating, |stack| {
-            stack.step(Phase::Updating, "Pulling the latest sources and building them");
-            stack.run("update", "make", &["desktop-update"])?;
-            stack.update_available.store(false, Ordering::Relaxed);
+            let channel = stack.channel();
+            stack.step(
+                Phase::Updating,
+                match channel {
+                    Channel::Stable => "Getting the newest release and building it",
+                    Channel::Latest => "Getting the newest changes and building them",
+                },
+            );
+            stack.run("update", "make", &["desktop-update", &format!("UPDATE_CHANNEL={channel}")])?;
+            {
+                let _held = stack.channel.lock().unwrap();
+                let _ = stack.compare_with_channel();
+            }
             stack.step(Phase::Updating, "Restarting with the new build");
             stack.stop();
             stack.bring_up()
@@ -329,6 +393,7 @@ impl Stack {
                 self.repo.display()
             ));
         }
+        *self.running.lock().unwrap() = release::head(&self.repo, self.env()).ok();
         self.step(Phase::Starting, "Building the client if its sources changed");
         self.run("build", "make", &["desktop-client"])?;
 
@@ -366,7 +431,7 @@ impl Stack {
             self.wait(generation, MODEL_SERVER, Some(MODEL_SERVER), None, loading)?;
         }
 
-        self.step(Phase::Starting, "Starting the backend");
+        self.step(Phase::Starting, STARTING_BACKEND);
         if self.reused(generation, "backend", BACKEND_PORT, backend_up)? {
             self.log.line("desktop", &format!("a backend already answers on :{BACKEND_PORT}; using it"));
         } else {
@@ -664,34 +729,6 @@ fn alive(pgid: i32) -> bool {
     unsafe { libc::kill(-pgid, 0) == 0 }
 }
 
-/// Whether the checkout's upstream branch has commits the checkout lacks. Err says why the fetch or the count failed
-/// (offline, no upstream, a key that needs a passphrase).
-fn behind_upstream(repo: &Path, env: &[(String, String)]) -> Result<bool, String> {
-    let git = |args: &[&str]| {
-        let output = Command::new("git")
-            .args(args)
-            .current_dir(repo)
-            .env_clear()
-            .envs(env.iter().cloned())
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("could not run git: {e}"))?;
-        if output.status.success() {
-            Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        } else {
-            Err(format!(
-                "`git {}` failed: {}",
-                args.join(" "),
-                String::from_utf8_lossy(&output.stderr).trim()
-            ))
-        }
-    };
-    git(&["fetch", "--quiet"])?;
-    let count = git(&["rev-list", "--count", "HEAD..@{upstream}"])?;
-    count.parse::<u32>().map(|count| count > 0).map_err(|_| format!("unexpected count from git: {count:?}"))
-}
-
 /// The pid and command of the program that listens on a loopback port, as lsof reports them.
 fn holder(port: u16) -> Option<(i32, String)> {
     let output = Command::new("lsof")
@@ -800,47 +837,6 @@ mod tests {
     fn a_loading_model_server_is_not_up() {
         assert!(!model_up(answer("HTTP/1.1 503 Service Unavailable\r\n\r\n")));
         assert!(model_up(answer("HTTP/1.1 401 Unauthorized\r\n\r\n")));
-    }
-
-    #[test]
-    fn a_checkout_is_behind_once_its_upstream_has_a_new_commit() {
-        let dir = env::temp_dir().join(format!("pa-desktop-update-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let env: Vec<_> = env::vars().collect();
-        let git = |cwd: &Path, args: &[&str]| {
-            let status = Command::new("git")
-                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
-                .args(args)
-                .current_dir(cwd)
-                .output()
-                .unwrap()
-                .status;
-            assert!(status.success(), "git {args:?}");
-        };
-        let (upstream, checkout) = (dir.join("upstream"), dir.join("checkout"));
-        git(&dir, &["init", "--quiet", "upstream"]);
-        git(&upstream, &["commit", "--quiet", "--allow-empty", "-m", "one"]);
-        git(&dir, &["clone", "--quiet", "upstream", "checkout"]);
-        assert_eq!(behind_upstream(&checkout, &env), Ok(false));
-
-        git(&upstream, &["commit", "--quiet", "--allow-empty", "-m", "two"]);
-        assert_eq!(behind_upstream(&checkout, &env), Ok(true));
-
-        git(&checkout, &["pull", "--quiet", "--ff-only"]);
-        assert_eq!(behind_upstream(&checkout, &env), Ok(false));
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_checkout_without_an_upstream_says_why_it_cannot_check() {
-        let dir = env::temp_dir().join(format!("pa-desktop-no-upstream-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        assert!(Command::new("git").args(["init", "--quiet"]).current_dir(&dir).status().unwrap().success());
-        let env: Vec<_> = env::vars().collect();
-        assert!(behind_upstream(&dir, &env).is_err());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

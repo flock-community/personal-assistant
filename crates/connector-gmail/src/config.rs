@@ -8,6 +8,37 @@ pub const DEFAULT_OAUTH_BASE_URL: &str = "https://oauth2.googleapis.com";
 pub const REQUIRED_FOR_SERVER: [&str; 3] = ["GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN"];
 pub const REQUIRED_FOR_CONSENT: [&str; 2] = ["GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET"];
 
+/// The one IMAP server the Connector reaches, over TLS (ADR 0089).
+pub const IMAP_HOST: &str = "imap.gmail.com";
+pub const IMAP_PORT: u16 = 993;
+
+pub const REQUIRED_FOR_IMAP: [&str; 2] = ["GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"];
+
+/// What the app password way needs. No Debug: it holds the password.
+#[derive(Clone)]
+pub struct ImapConfig {
+    pub address: String,
+    pub password: String,
+    /// The port of a fake server on this machine, reached without TLS. None: [`IMAP_HOST`].
+    pub loopback_port: Option<u16>,
+}
+
+impl ImapConfig {
+    /// Fails, naming the variable and never repeating its value.
+    pub fn from_env(env: &HashMap<String, String>) -> Result<Self, String> {
+        let value = |name: &str| env.get(name).map(|v| v.trim().to_string()).unwrap_or_default();
+        let loopback_port = match value("GMAIL_IMAP_URL").as_str() {
+            "" => None,
+            url => Some(
+                url.strip_prefix("imap://127.0.0.1:")
+                    .and_then(|port| port.parse().ok())
+                    .ok_or("GMAIL_IMAP_URL must be imap://127.0.0.1 with a port; it is for tests only")?,
+            ),
+        };
+        Ok(Self { address: value("GMAIL_ADDRESS"), password: value("GMAIL_APP_PASSWORD"), loopback_port })
+    }
+}
+
 /// What the Connector needs, from the environment only: whoever starts the process loads the git-ignored `.env`.
 /// The base URLs are for the fakes of tests and the demo; unset, the Connector talks to Google.
 #[derive(Clone, Debug, PartialEq)]

@@ -16,7 +16,7 @@ import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalList
 import { CSS } from "@dnd-kit/utilities";
 import type { Project, Subtask, Task, TaskBase } from "../capture/port";
 import type { Outcome } from "./EraseView";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 import { RowMenu } from "./RowMenu";
 import { LoadingRows } from "./LoadingRows";
 import { SegmentedTabs, tabId } from "./SegmentedTabs";
@@ -53,11 +53,13 @@ export interface TasksActions {
   onDeleteSubtask: (subtaskId: string) => Promise<Outcome<void>>;
   /** What the user calls each task Extension, by id: the names of the Connectors the items come from. */
   names: ExtensionNames;
+  /** The ids of the task Extensions that do not carry out a delete made here. */
+  shared: string[];
 }
 
 /** The user's Projects in priority order, and every Task in one global rank; an opened Project shows its own Tasks in it. A
- * Task shows its Subtasks under it. */
-export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onListArchivedTasks, onArchiveProject, onCreateTask, onMoveTask, onAssignTask, onEditProject, onDeleteProject, onEditTask, onDeleteTask, onSetTaskDone, onListSubtasks, onCreateSubtask, onEditSubtask, onDismissReplaced, onDismissReplacedSubtask, onSetSubtaskDone, onMoveSubtask, onDeleteSubtask, names, openId }: TasksActions) {
+ * Task is one line until the user opens it; one Task is open at a time, with its Subtasks and its controls. */
+export function TasksView({ onListProjects, onCreateProject, onMoveProject, onListTasks, onListArchivedTasks, onArchiveProject, onCreateTask, onMoveTask, onAssignTask, onEditProject, onDeleteProject, onEditTask, onDeleteTask, onSetTaskDone, onListSubtasks, onCreateSubtask, onEditSubtask, onDismissReplaced, onDismissReplacedSubtask, onSetSubtaskDone, onMoveSubtask, onDeleteSubtask, names, shared, openId }: TasksActions) {
   const [state, setState] = useState<TasksState>(initialTasksState);
   const [busy, setBusy] = useState(false);
   const [drafting, setDrafting] = useState(false);
@@ -66,6 +68,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   const [showDone, setShowDone] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [addingSubtaskTo, setAddingSubtaskTo] = useState<string | undefined>(undefined);
+  const [expanded, setExpanded] = useState<string | undefined>(undefined);
   const [notice, setNotice] = useState("");
   const returnTo = useRef<string | undefined>(undefined);
   const dragging = useRef(false);
@@ -146,6 +149,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     }
     setState(target.state);
     if (target.done) setShowDone(true);
+    expand(openId);
     // After the render that shows the row.
     requestAnimationFrame(() => {
       const row = document.querySelector<HTMLElement>(`[data-task-id="${window.CSS.escape(openId)}"]`);
@@ -153,6 +157,14 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
       row?.focus();
     });
   }, [openId, listed]);
+
+  /** A form or question of the Task that closes goes with it: left behind, it would hold back the background reads. */
+  function expand(taskId: string | undefined) {
+    setAddingSubtaskTo(undefined);
+    setConfirming(undefined);
+    setEditing(undefined);
+    setExpanded(taskId);
+  }
 
   function openProject(projectId: string) {
     setDrafting(false);
@@ -333,11 +345,11 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   function subtaskBlock(task: Task) {
     const own = subtasksOf(state.subtasks ?? [], task.taskId);
     return (
-      <div className="mt-2" onPointerDown={keepFromRow} onKeyDown={(event) => event.stopPropagation()}>
+      <>
         {own.length > 0 && (
-          <ul aria-label={`Subtasks of ${task.title}`} className="m-0 list-none space-y-1 p-0">
+          <ul aria-label={`Subtasks of ${task.title}`} className="m-0 mt-2 list-none p-0">
             {own.map((subtask, index) => (
-              <li key={subtask.subtaskId} className="flex items-start gap-2">
+              <li key={subtask.subtaskId} className="subtask-row">
                 {editing === subtask.subtaskId ? (
                   <DraftForm label={`Edit ${subtask.title}`} busy={busy} initial={subtask} dated dueLocked={subtask.repeats && subtask.linked ? nameOf(subtask.linked, names) : undefined} onSubmit={(draft) => editSubtask(subtask.subtaskId, draft)} onClose={() => setEditing(undefined)} />
                 ) : (
@@ -358,33 +370,42 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                       <NoticeNote item={subtask} names={names} busy={busy} onDismiss={() => void dismissSubtask(subtask.subtaskId)} />
                       {subtask.due && <DueDay task={subtask} />}
                       {confirming === subtask.subtaskId && (
-                        <ConfirmDelete question={deleteSubtaskQuestion(subtask, subtasksBelow(state.subtasks ?? [], subtask), names)} onDelete={() => void deleteSubtask(subtask)} onCancel={() => setConfirming(undefined)} />
+                        <ConfirmDelete question={deleteSubtaskQuestion(subtask, subtasksBelow(state.subtasks ?? [], subtask), names, shared)} onDelete={() => void deleteSubtask(subtask)} onCancel={() => setConfirming(undefined)} />
                       )}
                     </Entry>
-                    <div className="flex flex-none gap-1">
+                    <div className="subtask-actions">
                       <button type="button" aria-label={`Move ${subtask.title} up`} title="Move up" disabled={busy || index === 0} onClick={() => void moveSubtask(task.taskId, subtask.subtaskId, index - 1)} className="task-action">
                         <Icon name="chevron" className="h-4 w-4 rotate-180" />
                       </button>
                       <button type="button" aria-label={`Move ${subtask.title} down`} title="Move down" disabled={busy || index === own.length - 1} onClick={() => void moveSubtask(task.taskId, subtask.subtaskId, index + 1)} className="task-action">
                         <Icon name="chevron" />
                       </button>
+                      <RowActions title={subtask.title} disabled={busy} onEdit={() => startEditing(subtask.subtaskId)} onDelete={() => setConfirming(subtask.subtaskId)} />
                     </div>
-                    <RowActions title={subtask.title} disabled={busy} onEdit={() => startEditing(subtask.subtaskId)} onDelete={() => setConfirming(subtask.subtaskId)} />
+                    {/* A phone has no room for four buttons beside the title. */}
+                    <div className="subtask-menu">
+                      <RowMenu
+                        label={`Actions for ${subtask.title}`}
+                        disabled={busy}
+                        className="task-action"
+                        items={[
+                          ...(index > 0 ? [{ label: "Move up", icon: "send" as const, onSelect: () => void moveSubtask(task.taskId, subtask.subtaskId, index - 1) }] : []),
+                          ...(index < own.length - 1 ? [{ label: "Move down", icon: "chevron" as const, onSelect: () => void moveSubtask(task.taskId, subtask.subtaskId, index + 1) }] : []),
+                          { label: "Edit", icon: "pencil", onSelect: () => startEditing(subtask.subtaskId) },
+                          { label: "Delete", icon: "trash", danger: true, onSelect: () => setConfirming(subtask.subtaskId) },
+                        ]}
+                      />
+                    </div>
                   </>
                 )}
               </li>
             ))}
           </ul>
         )}
-        {addingSubtaskTo === task.taskId ? (
+        {addingSubtaskTo === task.taskId && (
           <DraftForm label={`New subtask of ${task.title}`} busy={busy} dated onSubmit={(draft) => addSubtask(task.taskId, draft)} onClose={() => setAddingSubtaskTo(undefined)} />
-        ) : (
-          <button type="button" aria-label={`Add subtask to ${task.title}`} disabled={busy} onClick={() => setAddingSubtaskTo(task.taskId)} className="hud-button mt-2">
-            <Icon name="plus" />
-            Subtask
-          </button>
         )}
-      </div>
+      </>
     );
   }
 
@@ -392,6 +413,11 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     if (editing === task.taskId) {
       return <DraftForm label={`Edit ${task.title}`} busy={busy} initial={task} dated dueLocked={task.repeats && task.linked ? nameOf(task.linked, names) : undefined} onSubmit={(draft) => editTask(task.taskId, draft)} onClose={() => setEditing(undefined)} />;
     }
+    const isOpen = expanded === task.taskId;
+    const own = subtasksOf(state.subtasks ?? [], task.taskId);
+    const project = projects?.find((each) => each.projectId === task.projectId);
+    const unsent = notSent(task, projects ?? []) ? unsentTo(task, projects ?? [], names) : undefined;
+    const pending = task.pending ? (task.linked ? nameOf(task.linked, names) : unsentTo(task, projects ?? [], names)) : undefined;
     return (
       <>
         <label className="task-done-hit" onPointerDown={keepFromRow}>
@@ -405,25 +431,52 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
             className="task-done"
           />
         </label>
-        <Entry
-          title={
-            <span data-task-id={task.taskId} tabIndex={-1} aria-current={task.taskId === openId || undefined} className="task-linked">
+        <div className="min-w-0 flex-1">
+          <div className="task-line">
+            <button
+              type="button"
+              data-task-id={task.taskId}
+              aria-expanded={isOpen}
+              aria-current={task.taskId === openId || undefined}
+              onClick={() => expand(isOpen ? undefined : task.taskId)}
+              className="task-toggle task-linked"
+            >
               {task.done ? <s className="text-muted">{task.title}</s> : task.title}
-            </span>
-          }
-          description={task.description}
-        >
-          <Origin of={task} names={names} repeats={task.repeats} unsent={notSent(task, projects ?? []) ? unsentTo(task, projects ?? [], names) : undefined} pending={task.pending ? (task.linked ? nameOf(task.linked, names) : unsentTo(task, projects ?? [], names)) : undefined} />
+            </button>
+            {!isOpen && (
+              <>
+                <TaskMarks task={task} subtasks={own} unsent={unsent} pending={pending} />
+                <span className="task-line-gap" />
+                {task.due && <DueMark task={task} />}
+                {project && !state.opened && <span className="task-line-project">{project.title}</span>}
+              </>
+            )}
+          </div>
           <ReplacedNote item={task} names={names} busy={busy} onDismiss={() => void dismissTask(task.taskId)} />
           <NoticeNote item={task} names={names} busy={busy} onDismiss={() => void dismissTask(task.taskId)} />
-          {task.due && <DueDay task={task} />}
-          {confirming === task.taskId && (
-            <ConfirmDelete question={deleteTaskQuestion(task, subtasksOf(state.subtasks ?? [], task.taskId), names)} onDelete={() => void deleteTask(task.taskId)} onCancel={() => setConfirming(undefined)} />
+          {isOpen && (
+            <div className="task-details" onPointerDown={keepFromRow} onKeyDown={(event) => event.stopPropagation()}>
+              <Description text={task.description} />
+              <Origin of={task} names={names} repeats={task.repeats} unsent={unsent} pending={pending} />
+              {task.due && <DueDay task={task} />}
+              {subtaskBlock(task)}
+              {confirming === task.taskId && (
+                <ConfirmDelete question={deleteTaskQuestion(task, own, names, shared)} onDelete={() => void deleteTask(task.taskId)} onCancel={() => setConfirming(undefined)} />
+              )}
+              <div className="task-foot-row">
+                {addingSubtaskTo !== task.taskId && (
+                  <button type="button" aria-label={`Add subtask to ${task.title}`} disabled={busy} onClick={() => setAddingSubtaskTo(task.taskId)} className="task-add-subtask">
+                    <Icon name="plus" />
+                    Subtask
+                  </button>
+                )}
+                <span className="task-line-gap" />
+                <ProjectPicker task={task} projects={shownProjects(projects ?? [], false)} disabled={busy || !changeable(task)} onPick={assignTask} />
+                <RowActions title={task.title} disabled={busy} onEdit={() => startEditing(task.taskId)} onDelete={() => setConfirming(task.taskId)} />
+              </div>
+            </div>
           )}
-          {subtaskBlock(task)}
-        </Entry>
-        <ProjectPicker task={task} projects={shownProjects(projects ?? [], false)} disabled={busy || !changeable(task)} onPick={assignTask} />
-        <RowActions title={task.title} disabled={busy} onEdit={() => startEditing(task.taskId)} onDelete={() => setConfirming(task.taskId)} />
+        </div>
       </>
     );
   }
@@ -528,8 +581,9 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
         {opened.description && <p className="m-0 mb-5 break-words whitespace-pre-wrap text-muted">{opened.description}</p>}
         {problem}
         <section aria-label="Backlog">
-          <ListHeader label="Backlog" count={own?.length} />
-          <DoneToggle tasks={own} showDone={showDone} onToggle={() => setShowDone((current) => !current)} />
+          <ListHeader label="Backlog" count={own?.length}>
+            <DoneToggle tasks={own} showDone={showDone} onToggle={() => setShowDone((current) => !current)} />
+          </ListHeader>
           {drafting && (
             <DraftForm label="New task" busy={busy} dated onSubmit={(draft) => addTask({ ...draft, projectId: opened.projectId })} onClose={() => setDrafting(false)} />
           )}
@@ -588,8 +642,9 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
       <div id="tasks-tab-panel" role="tabpanel" aria-labelledby={tabId("tasks", state.tab)}>
       {state.tab === "all" ? (
         <section aria-label="All tasks">
-          <ListHeader label="All tasks" count={tasks?.length} />
-          <DoneToggle tasks={tasks} showDone={showDone} onToggle={() => setShowDone((current) => !current)} />
+          <ListHeader label="All tasks" count={tasks?.length}>
+            <DoneToggle tasks={tasks} showDone={showDone} onToggle={() => setShowDone((current) => !current)} />
+          </ListHeader>
           {drafting && <DraftForm label="New task" busy={busy} projects={shownProjects(projects ?? [], false)} dated onSubmit={addTask} onClose={() => setDrafting(false)} />}
           {tasks === undefined && !state.problem && <TaskSkeleton />}
           {tasks !== undefined && tasks.length === 0 && !drafting && (
@@ -614,8 +669,9 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
         </section>
       ) : (
         <section aria-label="Projects">
-          <ListHeader label="Projects" count={shownInList?.length} />
-          <ArchivedToggle count={archivedCount} showArchived={showArchived} onToggle={() => setShowArchived((current) => !current)} />
+          <ListHeader label="Projects" count={shownInList?.length}>
+            <ArchivedToggle count={archivedCount} showArchived={showArchived} onToggle={() => setShowArchived((current) => !current)} />
+          </ListHeader>
           {drafting && <DraftForm label="New project" busy={busy} onSubmit={addProject} onClose={() => setDrafting(false)} />}
           {projects === undefined && !state.problem && <TaskSkeleton />}
           {projects !== undefined && projects.length === 0 && !drafting && (
@@ -717,13 +773,16 @@ function countOf(count: number, noun: string) {
   return `${count} ${count === 1 ? noun : `${noun}s`}`;
 }
 
-/** A list's label and count, under the page title. */
-function ListHeader({ label, count }: { label: string; count?: number }) {
+/** A list's label and count, under the page title, and at its end the toggle for what the list hides. */
+function ListHeader({ label, count, children }: { label: string; count?: number; children?: ReactNode }) {
   return (
-    <h3 className="hud-label m-0 mb-3 whitespace-nowrap">
-      {label}
-      {count !== undefined && <span className="text-muted"> · {count}</span>}
-    </h3>
+    <div className="mb-2 flex min-h-8 items-center justify-between gap-3">
+      <h3 className="hud-label m-0 whitespace-nowrap">
+        {label}
+        {count !== undefined && <span className="text-muted"> · {count}</span>}
+      </h3>
+      {children}
+    </div>
   );
 }
 
@@ -755,11 +814,9 @@ function DoneToggle({ tasks, showDone, onToggle }: { tasks?: Task[]; showDone: b
   const done = tasks?.filter((task) => task.done).length ?? 0;
   if (done === 0) return null;
   return (
-    <p className="m-0 mb-3">
-      <button type="button" aria-pressed={showDone} onClick={onToggle} className="mail-chip">
-        Show done ({done})
-      </button>
-    </p>
+    <button type="button" aria-pressed={showDone} onClick={onToggle} className="mail-chip">
+      Show done ({done})
+    </button>
   );
 }
 
@@ -767,11 +824,9 @@ function DoneToggle({ tasks, showDone, onToggle }: { tasks?: Task[]; showDone: b
 function ArchivedToggle({ count, showArchived, onToggle }: { count: number; showArchived: boolean; onToggle: () => void }) {
   if (count === 0) return null;
   return (
-    <p className="m-0 mb-3">
-      <button type="button" aria-pressed={showArchived} onClick={onToggle} className="mail-chip">
-        Show archived ({count})
-      </button>
-    </p>
+    <button type="button" aria-pressed={showArchived} onClick={onToggle} className="mail-chip">
+      Show archived ({count})
+    </button>
   );
 }
 
@@ -779,16 +834,50 @@ export function Entry({ title, description, children }: { title: ReactNode; desc
   return (
     <div className="min-w-0 flex-1">
       <div className="break-words">{title}</div>
-      {/* A Task a Mail Inbox Run made has only the link to its mail as description (ADR 0076). */}
-      {/^#\/mail\/[^\n]+$/.test(description) ? (
-        <a href={mailHref(description.slice("#/mail/".length))} className="mt-1 inline-block text-sm text-accent underline">
-          Open the mail
-        </a>
-      ) : (
-        description && <p className="m-0 mt-1 text-sm break-words whitespace-pre-wrap text-muted">{description}</p>
-      )}
+      <Description text={description} />
       {children}
     </div>
+  );
+}
+
+/** A Task a Mail Inbox Run made has only the link to its mail as description (ADR 0076). */
+function Description({ text }: { text: string }) {
+  if (/^#\/mail\/[^\n]+$/.test(text)) {
+    return (
+      <a href={mailHref(text.slice("#/mail/".length))} className="mt-1 inline-block text-sm text-accent underline">
+        Open the mail
+      </a>
+    );
+  }
+  return text ? <p className="m-0 mt-1 text-sm break-words whitespace-pre-wrap text-muted">{text}</p> : null;
+}
+
+/** What a closed Task holds, as small marks beside its title: the words are in the open Task and for a screen reader. */
+function TaskMarks({ task, subtasks, unsent, pending }: { task: Task; subtasks: Subtask[]; unsent?: string; pending?: string }) {
+  const done = subtasks.filter((each) => each.done).length;
+  const waiting = pending ? `not sent to ${pending} yet` : unsent && `only here, not in ${unsent}`;
+  if (!task.description && subtasks.length === 0 && !task.repeats && !waiting) return null;
+  return (
+    <span className="task-marks">
+      {task.description && <Mark icon="notebook" says="Has a description" />}
+      {subtasks.length > 0 && (
+        <Mark icon="tasks" says={`${done} of ${countOf(subtasks.length, "subtask")} done`}>
+          {done}/{subtasks.length}
+        </Mark>
+      )}
+      {task.repeats && <Mark icon="repeat" says={`Repeats: ${task.repeats}`} />}
+      {waiting && <Mark icon="clock" says={waiting} />}
+    </span>
+  );
+}
+
+function Mark({ icon, says, children }: { icon: IconName; says: string; children?: ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      <Icon name={icon} className="h-3.5 w-3.5" />
+      {children && <span aria-hidden="true">{children}</span>}
+      <span className="sr-only">{says}</span>
+    </span>
   );
 }
 
@@ -978,7 +1067,6 @@ function ProjectOptions({ projects }: { projects: Project[] }) {
   );
 }
 
-/** The due day of a Task or Subtask on its row, marked when it has passed and the Task is not done. */
 export function Origin({ of, names, repeats, unsent, pending }: { of: { linked?: string | null }; names: ExtensionNames; repeats?: string | null; unsent?: string; pending?: string }) {
   const from = origin(of, names);
   if (!from && !unsent && !pending) return null;
@@ -1020,6 +1108,22 @@ export function NoticeNote({ item, names, busy, onDismiss }: { item: Pick<Task, 
   );
 }
 
+/** The due day of a closed Task, as short as it can be. */
+function DueMark({ task }: { task: Pick<Task, "done" | "due"> }) {
+  const now = today();
+  const late = overdue(task, now);
+  const year = task.due?.slice(0, 4) === now.slice(0, 4) ? undefined : "numeric";
+  const shown = task.due === now ? "Today" : new Date(`${task.due}T00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year });
+  return (
+    <span className={`task-line-due ${late ? "text-danger" : "text-muted"}`}>
+      <span className="sr-only">Due </span>
+      <time dateTime={task.due ?? undefined}>{shown}</time>
+      {late && <span className="sr-only"> (overdue)</span>}
+    </span>
+  );
+}
+
+/** The due day of an open Task or a Subtask, marked when it has passed and the Task is not done. */
 function DueDay({ task }: { task: Pick<Task, "done" | "due"> }) {
   const late = overdue(task, today());
   const shown = new Date(`${task.due}T00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });

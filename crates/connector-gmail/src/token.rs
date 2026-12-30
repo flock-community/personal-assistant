@@ -45,7 +45,9 @@ impl AccessTokenSource {
         ];
         let response = self.http.post_form(&self.config.token_url(), &form).await?;
         if response.status != 200 {
-            return Err(Failure::Unusable);
+            let refused = serde_json::from_str::<Value>(&response.body)
+                .is_ok_and(|json| json.get("error").and_then(Value::as_str) == Some("invalid_grant"));
+            return Err(if refused { Failure::SignInRefused } else { Failure::Unusable });
         }
         let json: Value = serde_json::from_str(&response.body).map_err(|_| Failure::Unusable)?;
         let token = json.get("access_token").and_then(Value::as_str).ok_or(Failure::Unusable)?.to_string();

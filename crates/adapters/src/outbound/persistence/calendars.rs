@@ -186,13 +186,6 @@ impl CalendarStore for SqliteStore {
         })
     }
 
-    fn set_assistant_reads(&self, calendar: &str, reads: bool) -> Result<(), StoreError> {
-        self.with(|c| {
-            c.execute("UPDATE calendars SET assistant_reads = ?2 WHERE id = ?1", params![calendar, reads])
-        })
-        .map(drop)
-    }
-
     fn create_calendar(&self, name: &str, colour: Option<&str>) -> Result<StoredCalendar, StoreError> {
         self.atomic(|c| {
             let id = Uuid::new_v4().to_string();

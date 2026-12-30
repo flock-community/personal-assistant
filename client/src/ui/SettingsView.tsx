@@ -1,12 +1,14 @@
 import {
+  Fragment,
   useEffect,
   useId,
   useState,
   type FormEvent,
   type ReactNode,
 } from "react";
-import type { HarnessValues, HarnessView, ModelList } from "../capture/port";
+import type { DownloadableModels, HarnessValues, HarnessView, ModelList } from "../capture/port";
 import { ModelControl } from "./ModelControl";
+import { ModelDownloads } from "./ModelDownloads";
 import type { Outcome } from "./EraseView";
 import { InfoNote } from "./InfoDot";
 import { LoadingRows } from "./LoadingRows";
@@ -176,9 +178,12 @@ export interface ModelActions {
   models?: ModelList;
   onList: () => Promise<unknown>;
   onSwitch: (name: string) => Promise<unknown>;
+  onListDownloads: () => Promise<DownloadableModels>;
+  onDownload: (name: string) => Promise<DownloadableModels>;
+  onLogin: () => Promise<DownloadableModels>;
 }
 
-function ModelSection({ models, onList, onSwitch }: ModelActions) {
+function ModelSection({ models, onList, onSwitch, onListDownloads, onDownload, onLogin }: ModelActions) {
   return (
     <section aria-label="Model" className="settings-section">
       <h3 className="hud-label m-0 mb-2 text-accent">Model</h3>
@@ -194,6 +199,7 @@ function ModelSection({ models, onList, onSwitch }: ModelActions) {
           <ModelControl models={models} onList={onList} onSwitch={onSwitch} />
         </div>
       </div>
+      <ModelDownloads served={models} onList={onListDownloads} onDownload={onDownload} onLogin={onLogin} />
     </section>
   );
 }
@@ -212,6 +218,7 @@ export function SettingsView({
   model,
   modes,
   phone,
+  updates,
   sync,
 }: {
   view?: HarnessView;
@@ -225,6 +232,8 @@ export function SettingsView({
   modes?: ModeActions;
   /** The settings of the phone, in the Android app (ADR 0044): they do not need the backend. */
   phone?: ReactNode;
+  /** The update channel, which the app that runs the stack keeps (ADR 0091): it does not need the backend. */
+  updates?: ReactNode;
   /**
    * The task Extensions that are not a Feature, such as one the build no longer ships (ADR 0046). The others, and Whisper
    * on the laptop, are on the Features page (ADR 0069).
@@ -293,6 +302,7 @@ export function SettingsView({
         {phone}
         {/* Keyed as in the loaded page, so an open model list stays open when the settings arrive. */}
         {model && <ModelSection key="model" {...model} />}
+        <Fragment key="updates">{updates}</Fragment>
         {loadError ? (
           <p role="alert" className="m-0 text-danger">
             {loadError}
@@ -423,6 +433,7 @@ export function SettingsView({
         </section>
       )}
       {model && <ModelSection key="model" {...model} />}
+      <Fragment key="updates">{updates}</Fragment>
       <form
         onSubmit={(event) => void save(event)}
         aria-label="Settings"
@@ -547,8 +558,8 @@ export function SettingsView({
         </dl>
         <h3 className="settings-group-heading mt-6">Secrets</h3>
         <p className="m-0 mb-2 text-sm text-muted">
-          Read from the environment or the Keychain at start. The client only
-          learns whether each is set.
+          Read from the environment, the Keychain or the Features page at start.
+          The client only learns whether each is set.
         </p>
         <dl aria-label="Secrets" className="settings-list">
           {shown.secrets.map((secret) => (

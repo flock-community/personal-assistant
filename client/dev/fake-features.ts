@@ -156,7 +156,7 @@ function tasks(state: FakeFeatureState): FeatureView {
   const ready = tokenSet || on;
   return {
     id: "todoist",
-    name: "Todoist Tasks",
+    name: "Todoist",
     summary:
       "Keeps the tasks of the Todoist projects you choose here as Linked Tasks, and carries your changes back to Todoist.",
     group: "CONNECTORS",
@@ -320,7 +320,7 @@ const HARNESS_BACKED: HarnessBacked[] = [
       "Reads your mailbox, read-only: the Mail tab, and a mail the assistant looks up when you ask.",
     group: "CONNECTORS",
     overview:
-      "Gmail reads your mailbox, read-only. Every lookup in a conversation asks for an Approval first.\n\nTo set it up: put the client id and secret of a \"Desktop app\" OAuth client in `.env`, run `make gmail-consent` to grant access, add the `GMAIL_REFRESH_TOKEN` it prints to `.env`, turn Gmail on here, and restart the backend.",
+      "Gmail reads your mailbox, read-only. Every lookup in a conversation asks for an Approval first.\n\nTo set it up: paste the JSON file of your Google \"Desktop app\" client under Settings, press Connect Gmail, turn Gmail on, and restart the backend.",
     surfaces: [
       "The Mail tab",
       "Mail lookups in a conversation, each after an Approval",
@@ -409,7 +409,11 @@ const HARNESS_BACKED: HarnessBacked[] = [
     crosses: true,
     appliesAtRestart: false,
     switch: "calendar.enabled",
-    settings: [],
+    settings: [
+      { key: "calendar.create_events", label: "The assistant creates events" },
+      { key: "calendar.change_events", label: "The assistant changes events" },
+      { key: "calendar.delete_events", label: "The assistant deletes events" },
+    ],
     secrets: [],
     fixed: [],
   },

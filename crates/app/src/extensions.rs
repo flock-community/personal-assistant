@@ -9,6 +9,8 @@ use pa_application::port::outbound::{
     BlockedCallLog, ExtensionDescription, ExtensionStorage, ExtensionStore, RegisteredExtension, TOKEN_KEY,
     TaskExtension,
 };
+use pa_extension_jira::JiraExtension;
+use pa_extension_things::LiveThingsExtension;
 use pa_extension_todoist::TodoistExtension;
 
 use crate::config::Config;
@@ -28,17 +30,36 @@ pub struct Shipped {
     connect: Connect,
 }
 
-/// Every shipped task Extension, with its configuration.
+/// Every shipped task Extension, with its configuration. The demo leaves Jira out: it reaches no account of the user.
 pub fn shipped(config: &Config) -> Vec<Shipped> {
     let todoist = config.connectors.todoist.clone();
-    vec![Shipped {
-        description: pa_extension_todoist::description(),
-        settings: vec![("connectors.todoist.url", todoist.url.clone())],
-        icon: Some(pa_extension_todoist::ICON),
-        connect: Box::new(move |storage, blocked| {
-            Ok(Arc::new(TodoistExtension::new(&todoist.url, storage, blocked)?))
-        }),
-    }]
+    let mut shipped = vec![
+        Shipped {
+            description: pa_extension_todoist::description(),
+            settings: vec![("connectors.todoist.url", todoist.url.clone())],
+            icon: Some(pa_extension_todoist::ICON),
+            connect: Box::new(move |storage, blocked| {
+                Ok(Arc::new(TodoistExtension::new(&todoist.url, storage, blocked)?))
+            }),
+        },
+        Shipped {
+            description: pa_extension_things::description(),
+            settings: Vec::new(),
+            icon: Some(pa_extension_things::ICON),
+            connect: Box::new(|storage, _blocked| {
+                Ok(Arc::new(LiveThingsExtension::live(storage)) as Arc<dyn TaskExtension>)
+            }),
+        },
+    ];
+    if !config.demo.enabled {
+        shipped.push(Shipped {
+            description: pa_extension_jira::description(),
+            settings: Vec::new(),
+            icon: Some(pa_extension_jira::ICON),
+            connect: Box::new(|storage, blocked| Ok(Arc::new(JiraExtension::new(storage, blocked)))),
+        });
+    }
+    shipped
 }
 
 /// The token a demo task manager is stored with, so the Features page offers to connect it (ADR 0073).
@@ -71,4 +92,18 @@ pub fn registered(
             Ok(RegisteredExtension { description: extension.description, client: Some(client) })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jira_is_always_shipped_and_the_demo_leaves_it_out() {
+        let ships_jira = |config: &Config| shipped(config).iter().any(|e| e.description.id == "jira");
+        let mut config = Config::default();
+        assert!(ships_jira(&config));
+        config.demo.enabled = true;
+        assert!(!ships_jira(&config));
+    }
 }

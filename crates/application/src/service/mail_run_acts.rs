@@ -35,6 +35,14 @@ impl MailRunActService {
     }
 }
 
+/// Whether anything an Apply or an Inform made for the mail is still there: its Tasks, the draft of a Reply or its
+/// Inform. The row of such a mail stays applied.
+pub(crate) fn still_applied(store: &dyn MailInboxRunStore, mail_id: &str) -> Result<bool, StoreError> {
+    Ok(store.acts()?.iter().any(|a| a.mail_id == mail_id)
+        || store.drafts()?.iter().any(|d| d.mail_id == mail_id)
+        || store.informs()?.iter().any(|i| i.mail_id == mail_id))
+}
+
 #[async_trait]
 impl MailRunActs for MailRunActService {
     async fn apply(&self, mail_id: &str, tasks: &[ProposedTask]) -> Result<ApplyOutcome, StoreError> {
@@ -145,7 +153,22 @@ impl MailRunActs for MailRunActService {
             return Ok(UndoOutcome::NotInRun);
         };
         let acts: Vec<AppliedAct> = self.store.acts()?.into_iter().filter(|a| a.mail_id == mail_id).collect();
+        // A Task of the list that is linked, or whose create waits, is the user's at the Connector: a delete here would
+        // be sent there. Only a Task in the list can be one: a deleted or archived one is not in it.
+        let linked: Vec<_> = self
+            .tasks
+            .all_tasks()
+            .await?
+            .into_iter()
+            .filter(|t| t.link.is_some() || t.unsent.is_some())
+            .map(|t| t.id)
+            .collect();
+        let mut left = false;
         for act in acts {
+            if linked.contains(&act.task_id) {
+                left = true;
+                continue;
+            }
             // A Task the user changed after Apply is removed as well; one the user deleted is gone already.
             match self.tasks.delete_task(act.task_id).await {
                 Ok(_) => {}
@@ -162,10 +185,11 @@ impl MailRunActs for MailRunActService {
             }
             self.store.remove_draft(mail_id)?;
         }
+        if left {
+            return Ok(UndoOutcome::Linked);
+        }
         // An archived row is opened again by the Undo of the archive (`MailActService`), not here.
-        if row.closed_as == Some(InboxRowClosed::Applied)
-            && !self.store.informs()?.iter().any(|i| i.mail_id == mail_id)
-        {
+        if row.closed_as == Some(InboxRowClosed::Applied) && !still_applied(self.store.as_ref(), mail_id)? {
             self.store.close(mail_id, None, self.clock.now())?;
         }
         Ok(UndoOutcome::Undone)

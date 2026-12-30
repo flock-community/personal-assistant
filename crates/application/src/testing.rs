@@ -37,17 +37,17 @@ use pa_domain::vault::{
 
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
-    AddressAdd, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
-    CONNECTOR_REFUSED, Calendar, CalendarStore, Clock, Connector, ConnectorError, DisclosureStore,
-    DocumentReader, ErasedData, EventChanges, EventFields, EventWindow, ExtensionDescription, ExtensionError,
-    ExtensionStore, FactStore, HarnessStore, LinkedItem, LinkedProject, ListedEvent, ListedSession,
-    MailAssistStore, MailInboxRunStore, ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch,
-    ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, PageSources, PendingExtraction, PersonalDataStore,
-    RegisteredExtension, RelationRename, RelationStore, RemoteCalendar, ReplyFailure, ReplyStats,
-    ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore, StoreError, StoredCalendar,
-    StreamedReply, SyncConflict, SyncStore, TOKEN_KEY, TaskExtension, TaskStore, ThreadStore,
-    ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder, VaultSettingStore,
-    VaultText, WholeNote, WrittenNote, WrittenPage,
+    AccountField, AddedConnectors, AddressAdd, ApprovalStore, AssistantNameStore, AttachmentStore,
+    BlockedCallLog, BriefStore, CONNECTOR_REFUSED, Calendar, CalendarStore, Clock, Connector, ConnectorError,
+    DisclosureStore, DocumentReader, ErasedData, EventChanges, EventFields, EventWindow,
+    ExtensionDescription, ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem, LinkedProject,
+    ListedEvent, ListedSession, MailAssistStore, MailInboxRunStore, ModeStore, ModelError, ModelGateway,
+    ModelSizes, ModelSwitch, ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, PageSources,
+    PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore, RemoteCalendar,
+    ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore,
+    StoreError, StoredCalendar, StreamedReply, SyncConflict, SyncStore, TOKEN_KEY, TaskExtension, TaskStore,
+    ThreadStore, ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder,
+    VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{
     AppliedAct, AppliedDraft, AppliedInform, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin,
@@ -498,6 +498,12 @@ impl DocumentReader for FakeDocumentReader {
         let text = String::from_utf8_lossy(bytes);
         let body = text.strip_prefix("%PDF-").or_else(|| text.strip_prefix("PK\u{3}\u{4}"))?;
         Some(body.to_string())
+    }
+
+    /// One page for each `<image>` in the text.
+    fn page_images(&self, bytes: &[u8], limit: usize) -> Vec<Vec<u8>> {
+        let count = String::from_utf8_lossy(bytes).matches("<image>").count();
+        (1..=count.min(limit)).map(|n| format!("page {n}").into_bytes()).collect()
     }
 }
 
@@ -1143,7 +1149,7 @@ impl SyncStore for InMemoryStore {
                 .chain(s.tasks.iter().filter_map(|t| named(&t.link)))
                 .chain(s.subtasks.iter().filter_map(|t| named(&t.link)))
                 .chain(s.changes.iter().map(|c| c.connector.clone()))
-                .chain(s.extension_storage.keys().map(|(extension, _)| extension.clone()))
+                .chain(s.extension_storage.keys().filter(|(_, key)| key == TOKEN_KEY).map(|(e, _)| e.clone()))
                 .chain(
                     s.extension_settings
                         .iter()
@@ -1614,9 +1620,15 @@ pub struct FakeTaskExtension {
     deleted: Mutex<Vec<(String, String)>>,
     hold: Mutex<Option<PageHold>>,
     during_complete: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    account: Mutex<&'static [AccountField]>,
 }
 
 impl FakeTaskExtension {
+    /// Asks for these beside the token.
+    pub fn needs_account(&self, account: &'static [AccountField]) {
+        *self.account.lock().unwrap() = account;
+    }
+
     /// The answer to the next read. A read with no script fails.
     pub fn read(&self, changes: TaskChanges) {
         self.reads.lock().unwrap().push_back(Ok(changes));
@@ -1701,6 +1713,10 @@ impl FakeTaskExtension {
 
 #[async_trait]
 impl TaskExtension for FakeTaskExtension {
+    fn account(&self) -> &'static [AccountField] {
+        *self.account.lock().unwrap()
+    }
+
     async fn changes(&self, since: Option<&str>) -> Result<TaskChanges, ExtensionError> {
         self.asked_since.lock().unwrap().push(since.map(str::to_string));
         let hold = self.hold.lock().unwrap().take();
@@ -2034,6 +2050,11 @@ impl ApprovalStore for InMemoryStore {
         Ok(())
     }
 
+    fn end_connector_approvals(&self, connector: &str) -> Result<(), StoreError> {
+        self.with(|s| s.standing.retain(|a| a.connector != connector));
+        Ok(())
+    }
+
     fn mark_resumed(&self, id: ApprovalId) -> Result<(), StoreError> {
         self.with(|s| {
             s.approvals.iter_mut().filter(|a| a.id == id).for_each(|a| {
@@ -2271,28 +2292,10 @@ impl MailInboxRunStore for InMemoryStore {
     ) -> Result<bool, StoreError> {
         Ok(self.with(|s| {
             let Some(row) = s.inbox_mails.iter_mut().find(|m| m.mail_id == mail_id) else { return false };
-            // As the SQL store: Archive replaces any mark, a report as spam replaces an archive or a report, and
-            // nothing else replaces an archive, an apply or a report as spam.
-            let held = matches!(
-                row.closed_as,
-                Some(InboxRowClosed::Archived | InboxRowClosed::Applied | InboxRowClosed::Spam)
-            );
-            match closed {
-                Some(closed)
-                    if (closed == InboxRowClosed::Archived
-                        || !held
-                        || (closed == InboxRowClosed::Spam
-                            && matches!(
-                                row.closed_as,
-                                Some(InboxRowClosed::Archived | InboxRowClosed::Spam)
-                            )))
-                        && (closed != InboxRowClosed::Gone || row.closed_as.is_none()) =>
-                {
-                    (row.closed_as, row.closed_at) = (Some(closed), Some(at))
-                }
-                Some(_) => {}
-                None if held => (row.closed_as, row.closed_at) = (None, None),
-                None => {}
+            if closed
+                .map_or(row.closed_as.is_some_and(InboxRowClosed::undoable), |c| c.replaces(row.closed_as))
+            {
+                (row.closed_as, row.closed_at) = (closed, closed.map(|_| at));
             }
             true
         }))
@@ -2804,15 +2807,6 @@ impl CalendarStore for InMemoryStore {
 
     fn event_point(&self, calendar: &str) -> Result<Option<String>, StoreError> {
         Ok(self.with(|s| s.calendar_points.get(calendar).and_then(|p| p.clone())))
-    }
-
-    fn set_assistant_reads(&self, calendar: &str, reads: bool) -> Result<(), StoreError> {
-        self.with(|s| {
-            if let Some(c) = s.calendars.iter_mut().find(|c| c.id == calendar) {
-                c.assistant_reads = reads;
-            }
-        });
-        Ok(())
     }
 
     fn create_calendar(&self, name: &str, colour: Option<&str>) -> Result<StoredCalendar, StoreError> {
@@ -3340,6 +3334,16 @@ impl StubConnector {
 
     pub fn fail(&self, tool: &str) {
         *self.failing.lock().unwrap() = Some(tool.into());
+    }
+}
+
+/// The Connectors the user added; a test changes them while the services run.
+#[derive(Default)]
+pub struct StubAdded(pub Mutex<Vec<Arc<StubConnector>>>);
+
+impl AddedConnectors for StubAdded {
+    fn current(&self) -> Vec<Arc<dyn Connector>> {
+        self.0.lock().unwrap().iter().map(|c| c.clone() as Arc<dyn Connector>).collect()
     }
 }
 
@@ -4193,6 +4197,58 @@ impl crate::port::outbound::Transcriber for ScriptedTranscriber {
     }
 }
 
+/// Two models to download, "small" and "large"; "large" is on disk. A download stays at a quarter.
+#[derive(Default)]
+pub struct FakeModelDownloads {
+    running: Mutex<Option<String>>,
+    logging_in: Mutex<bool>,
+}
+
+#[async_trait]
+impl crate::port::outbound::ModelDownloads for FakeModelDownloads {
+    fn list(&self) -> crate::port::outbound::DownloadableModels {
+        use crate::port::outbound::{CatalogModel, DownloadableModels, HubLogin, ModelDownload, ModelOnDisk};
+        let model = |name: &str| CatalogModel {
+            name: name.into(),
+            repo: format!("org/{name}"),
+            size: "4 GB".into(),
+            files: Vec::new(),
+            note: "The default.".into(),
+            fits: "Mac with 16 GB".into(),
+        };
+        DownloadableModels {
+            models: vec![(model("small"), ModelOnDisk::Absent), (model("large"), ModelOnDisk::Ready)],
+            download: self.running.lock().unwrap().clone().map_or(ModelDownload::Idle, |model| {
+                ModelDownload::Running { model, done: 1_000_000_000, total: 4_000_000_000 }
+            }),
+            login: match *self.logging_in.lock().unwrap() {
+                true => {
+                    HubLogin::Waiting { url: "https://hf.co/oauth/device".into(), code: "ABCD-1234".into() }
+                }
+                false => HubLogin::LoggedOut { problem: None },
+            },
+        }
+    }
+
+    fn start(&self, model: &str) -> Result<(), crate::port::outbound::DownloadRefusal> {
+        use crate::port::outbound::DownloadRefusal;
+        let mut running = self.running.lock().unwrap();
+        match model {
+            "small" if running.is_some() => Err(DownloadRefusal::Running),
+            "small" => {
+                *running = Some(model.into());
+                Ok(())
+            }
+            "large" => Err(DownloadRefusal::OnDisk),
+            _ => Err(DownloadRefusal::NotInCatalog),
+        }
+    }
+
+    async fn log_in(&self) {
+        *self.logging_in.lock().unwrap() = true;
+    }
+}
+
 /// A Whisper server that starts and stops in memory (ADR 0068), and records the installs and removals asked of it.
 pub struct FakeSpeechServer {
     installed: Mutex<Vec<String>>,
@@ -4324,11 +4380,13 @@ pub struct Fakes {
     pub model: Arc<ScriptedModel>,
     pub streams: Arc<RecordingStreams>,
     pub connectors: Vec<Arc<StubConnector>>,
+    pub added: Arc<StubAdded>,
     pub calendar: Option<Arc<FakeCalendar>>,
     pub folder: Option<Arc<InMemoryFolder>>,
     pub transcriber: Option<Arc<ScriptedTranscriber>>,
     /// The Whisper server (ADR 0068): by default one another program runs, so a voice note is transcribed at once.
     pub speech: Arc<FakeSpeechServer>,
+    pub model_downloads: Arc<FakeModelDownloads>,
     pub gmail: Option<Arc<FakeGmail>>,
     pub vault: Arc<InMemoryVault>,
     pub task_extension: Option<Arc<FakeTaskExtension>>,
@@ -4343,10 +4401,12 @@ impl Fakes {
             model: Arc::new(ScriptedModel::default()),
             streams: Arc::new(RecordingStreams::default()),
             connectors: Vec::new(),
+            added: Arc::new(StubAdded::default()),
             calendar: None,
             folder: None,
             transcriber: None,
             speech: Arc::new(FakeSpeechServer::elsewhere()),
+            model_downloads: Arc::new(FakeModelDownloads::default()),
             gmail: None,
             vault: Arc::new(InMemoryVault::default()),
             task_extension: None,
@@ -4445,12 +4505,14 @@ impl Fakes {
                 None => Arc::new(crate::port::outbound::NoTranscriber),
             },
             speech: self.speech.clone(),
+            model_downloads: self.model_downloads.clone(),
             connectors: self
                 .connectors
                 .iter()
                 .map(|c| c.clone() as Arc<dyn Connector>)
                 .chain(self.gmail.iter().map(|g| g.clone() as Arc<dyn Connector>))
                 .collect(),
+            added_connectors: self.added.clone(),
             notebook: self.folder.as_ref().map(|f| f.clone() as Arc<dyn NotebookFolder>),
             vault: self.vault.clone(),
             vault_settings: self.store.clone(),
@@ -4462,7 +4524,12 @@ impl Fakes {
             // The second is listed only when asked for; the first always, as a token that is not set.
             .filter(|(id, _, client)| *id == "acme" || client.is_some())
             .map(|(id, name, client)| RegisteredExtension {
-                description: ExtensionDescription { id: id.into(), name: name.into() },
+                description: ExtensionDescription {
+                    id: id.into(),
+                    name: name.into(),
+                    no_credential: false,
+                    shared: false,
+                },
                 client: client.as_ref().map(|e| e.clone() as Arc<dyn TaskExtension>),
             })
             .collect(),

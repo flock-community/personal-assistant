@@ -61,6 +61,21 @@ test("the Calendar and Settings items open their pages", async ({ page }) => {
   await expect(page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" })).toHaveAttribute("aria-current", "page");
 });
 
+test("the Settings row opens the settings, and a second click goes back to the chat", async ({ page }) => {
+  const row = page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" });
+  const settings = page.getByRole("article", { name: "Settings" });
+
+  await row.click();
+  await expect(settings).toBeVisible();
+  await expect(page).toHaveURL(/#\/settings$/);
+
+  await row.click();
+  await expect(settings).toHaveCount(0);
+  await expect(page.getByPlaceholder(/^Message/)).toBeVisible();
+  await expect(page).not.toHaveURL(/#/);
+  await expect(row).not.toHaveAttribute("aria-current", "page");
+});
+
 test("New Chat starts a Session, and Mod+1…9 and Mod+Shift+[ ] move between them", async ({ page }) => {
   const sessions = page.getByRole("navigation", { name: "Sessions" });
   await send(page, "Help me choose a bike");

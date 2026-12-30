@@ -1,10 +1,11 @@
-//! ADR 0022: the Connector reaches only Google's Gmail and OAuth hosts, through one HTTP module. Not covered: libraries
+//! ADR 0022, ADR 0089: the Connector reaches only Google's Gmail and OAuth hosts, through one HTTP module, and Gmail's
+//! IMAP server, through one IMAP module. Not covered: libraries
 //! that open their own connections, and a base URL overridden by an environment variable at start-up.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use pa_connector_gmail::config::{DEFAULT_GMAIL_BASE_URL, DEFAULT_OAUTH_BASE_URL};
+use pa_connector_gmail::config::{DEFAULT_GMAIL_BASE_URL, DEFAULT_OAUTH_BASE_URL, IMAP_HOST, IMAP_PORT};
 use regex::Regex;
 
 fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
@@ -38,12 +39,12 @@ fn source(name: &str) -> String {
 }
 
 #[test]
-fn only_the_http_module_uses_an_http_client_or_an_outbound_socket() {
-    let outbound = ["reqwest", "TcpStream", "UdpSocket", "hyper", "ureq", "std::net"];
+fn only_the_http_module_uses_an_http_client_and_only_the_imap_connection_opens_a_socket() {
+    let outbound = ["reqwest", "TcpStream", "UdpSocket", "hyper", "ureq", "std::net", "rustls"];
 
     let found: Vec<String> = main_sources()
         .into_iter()
-        .filter(|(file, _)| file != "http.rs")
+        .filter(|(file, _)| file != "http.rs" && file != "imap_connection.rs")
         .flat_map(|(file, text)| {
             outbound.into_iter().filter(move |p| text.contains(p)).map(move |p| format!("{file} uses {p}"))
         })
@@ -127,6 +128,85 @@ fn the_connector_depends_on_no_crate_of_the_backend() {
     assert!(!dependencies.contains("pa-"), "the Connector is a program of its own");
 }
 
+/// ADR 0089: the IMAP module connects in two places: this machine, for a fake server, and Gmail's server inside TLS with
+/// the platform's check of certificates.
+#[test]
+fn the_imap_connection_goes_to_gmail_over_checked_tls_or_to_this_machine() {
+    let connection = source("imap_connection.rs");
+    assert!(!connection.contains("reqwest"));
+    assert_eq!(connection.matches("TcpStream::connect(").count(), 2);
+    assert_eq!(connection.matches("TcpStream::connect((\"127.0.0.1\", port))").count(), 1);
+    assert_eq!(connection.matches("TcpStream::connect((IMAP_HOST, IMAP_PORT))").count(), 1);
+    assert_eq!(connection.matches(".with_platform_verifier()").count(), 1);
+    assert!(!connection.contains("dangerous") && !connection.contains("with_root_certificates"));
+    assert_eq!((IMAP_HOST, IMAP_PORT), ("imap.gmail.com", 993));
+    let elsewhere = |name: &str| {
+        main_sources()
+            .iter()
+            .filter(|(file, text)| file != "imap_connection.rs" && text.contains(name))
+            .count()
+    };
+    assert_eq!(
+        (elsewhere("IMAP_HOST"), elsewhere("imap.gmail.com")),
+        (1, 1),
+        "only config.rs names the host"
+    );
+}
+
+/// ADR 0089: an app password allows everything, so the commands are the control. The list of `Command` is every command
+/// there is, none of them deletes, purges, stores or sends a mail, and a move goes to Spam or the inbox only.
+#[test]
+fn the_imap_commands_cannot_delete_purge_store_or_send_a_mail() {
+    let connection = strip_comments(&source("imap_connection.rs"));
+    let connection = connection.split("#[cfg(test)]").next().unwrap().to_string();
+    let verbs: BTreeSet<String> = Regex::new(r#""((?:UID )?[A-Z]{4,}) ?"#)
+        .unwrap()
+        .captures_iter(&connection)
+        .map(|c| c[1].to_string())
+        .collect();
+    let expected = [
+        "AUTHENTICATE",
+        "CREATE",
+        "EXAMINE",
+        "LIST",
+        "NOOP",
+        "SELECT",
+        "UID FETCH",
+        "UID MOVE",
+        "UID SEARCH",
+        "UID STORE",
+        // Not commands: the words of a line and of a refused login.
+        "FETCH",
+        "INUSE",
+        "LIMIT",
+        "SEARCH",
+        "UNAVAILABLE",
+    ];
+    assert_eq!(verbs, expected.into_iter().map(str::to_string).collect());
+
+    let imap = strip_comments(&source("imap.rs"));
+    let imap = imap.split("#[cfg(test)]").next().unwrap();
+    for (file, text) in [("imap_connection.rs", connection.as_str()), ("imap.rs", imap)] {
+        for refused in ["EXPUNGE", "Deleted", "APPEND", "COPY", "DELETE", "RENAME", "smtp", "SMTP", "CLOSE"] {
+            assert!(!text.contains(refused), "{file} names {refused}");
+        }
+    }
+    // The Trash folder is named to look a mail up there, and to leave it out of the user's labels.
+    assert_eq!(imap.matches(r"\Trash").count(), 2);
+    let moves: Vec<&str> =
+        imap.lines().filter(|line| line.contains("Command::MoveTo")).map(str::trim).collect();
+    assert_eq!(
+        moves,
+        [
+            "session.run(Command::MoveTo { uid, folder: &folder }).await?;",
+            "session.run(Command::MoveTo { uid, folder: INBOX_FOLDER }).await?;"
+        ]
+    );
+    assert_eq!(imap.matches("let folder = session.folder(Place::Junk)?;").count(), 1);
+    assert_eq!(imap.matches("Command::CreateLabel(ASSISTANT_LABEL)").count(), 1);
+    assert_eq!(imap.matches("CreateLabel").count(), 1);
+}
+
 /// ADR 0066 and ADR 0078: INBOX is reachable only through `archive_message` and `unarchive_message`, and SPAM only
 /// through `report_spam` and `unreport_spam`. No request adds or removes TRASH, SENT or DRAFT, and there is no send,
 /// trash, draft or delete path. SENT appears nowhere in the code. TRASH and DRAFT appear only in `NOT_ARCHIVED`, and
@@ -140,6 +220,7 @@ fn the_connector_cannot_send_delete_or_touch_trash_spam_sent_or_draft() {
     let refused = ["\"TRASH\"", "\"SPAM\"", "\"SENT\"", "\"DRAFT\""];
     let list_line = "const NOT_ARCHIVED: [&str; 3] = [\"TRASH\", \"SPAM\", \"DRAFT\"];";
     let spam_line = "const SPAM: &str = \"SPAM\";";
+    let shown_line = "const SYSTEM_LABELS: [&str; 6] = [\"INBOX\", \"STARRED\", \"IMPORTANT\", \"UNREAD\", \"SENT\", \"DRAFT\"];";
     for (file, text) in main_sources() {
         let code: Vec<&str> = text.lines().filter(|line| !line.trim_start().starts_with("//")).collect();
         let naming: Vec<&str> = code
@@ -147,7 +228,12 @@ fn the_connector_cannot_send_delete_or_touch_trash_spam_sent_or_draft() {
             .copied()
             .filter(|line| refused.iter().any(|literal| line.contains(literal)))
             .collect();
-        let expected: &[&str] = if file == "gmail.rs" { &[spam_line, list_line] } else { &[] };
+        // ADR 0089: over IMAP the system labels are only listed, by the one use of this list.
+        let expected: &[&str] = match file.as_str() {
+            "gmail.rs" => &[spam_line, list_line],
+            "imap.rs" => &[shown_line],
+            _ => &[],
+        };
         assert_eq!(
             naming.iter().map(|l| l.trim()).collect::<Vec<_>>(),
             expected,
@@ -164,6 +250,7 @@ fn the_connector_cannot_send_delete_or_touch_trash_spam_sent_or_draft() {
             assert!(!code.contains("NOT_ARCHIVED"), "{file} reads the refusal list");
         }
     }
+    assert_eq!(source("imap.rs").matches("SYSTEM_LABELS").count(), 2);
     let gmail = source("gmail.rs");
     assert_eq!(gmail.matches("\"INBOX\"").count(), 1, "INBOX is named once, for the two tools");
     assert_eq!(gmail.matches("http.post_json(").count(), 1);

@@ -1,7 +1,8 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import type { CheckOutcome, DesktopState } from "../src/ui/DesktopUpdate";
+import type { DesktopState } from "../src/ui/desktop";
+import type { CheckOutcome } from "../src/ui/DesktopUpdate";
 
-type Fake = DesktopState & { calls: string[]; upstreamAhead: boolean; checkFails: boolean; hold: Promise<void> };
+type Fake = DesktopState & { calls: string[]; upstreamAhead: boolean; checkFails: boolean; saveFails: boolean; hold: Promise<void> };
 type Options = Partial<Omit<Fake, "calls">>;
 
 /** Stands in for the desktop app's control endpoint, which `vite preview` proxies at /desktop. */
@@ -13,14 +14,18 @@ async function asDesktopApp(page: Page, options: Options = {}) {
     busy: null,
     upstreamAhead: false,
     checkFails: false,
+    saveFails: false,
+    channel: "stable",
+    version: { name: "v0.1.0 + 12 commits", released: false },
     hold: Promise.resolve(),
     ...options,
   };
   const json = (route: Route, body: unknown) => route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
-  await page.route("**/desktop/*", async (route) => {
+  await page.route("**/desktop/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace("/desktop/", "");
-    if (request.method() === "GET") return json(route, { updateAvailable: fake.updateAvailable, relaunchPending: fake.relaunchPending, busy: fake.busy });
+    const { updateAvailable, relaunchPending, busy, channel, version } = fake;
+    if (request.method() === "GET") return json(route, { updateAvailable, relaunchPending, busy, channel, version });
     fake.calls.push(path);
     if (request.headers()["x-desktop-control"] !== "1") return route.fulfill({ status: 403 });
     if (path === "check") {
@@ -28,6 +33,12 @@ async function asDesktopApp(page: Page, options: Options = {}) {
       const outcome: CheckOutcome = fake.checkFails ? "failed" : fake.upstreamAhead ? "available" : "current";
       fake.updateAvailable = outcome === "available";
       return json(route, { outcome });
+    }
+    if (path.startsWith("channel/")) {
+      if (fake.saveFails) return route.fulfill({ status: 500 });
+      fake.channel = path === "channel/latest" ? "latest" : "stable";
+      fake.updateAvailable = fake.channel === "latest" && fake.upstreamAhead;
+      return json(route, { updateAvailable: fake.updateAvailable, relaunchPending, busy, channel: fake.channel, version });
     }
     if (path === "update") fake.busy = "Pulling the latest sources and building them";
     return route.fulfill({ status: 202 });
@@ -68,7 +79,7 @@ test("Update checks for updates when none is known, and updates once one is foun
   await update.click();
   await expect.poll(() => fake.calls).toContain("check");
   expect(fake.calls).not.toContain("update");
-  await expect(update).toHaveAttribute("title", /Pull the latest sources/);
+  await expect(update).toHaveAttribute("title", /Get the newest release/);
   await update.click();
   await expect.poll(() => fake.calls).toContain("update");
 });
@@ -125,4 +136,44 @@ test("the client reloads once an update it started is over", async ({ page }) =>
   fake.busy = null;
   fake.updateAvailable = false;
   await reloaded;
+});
+
+test("Settings switches the update channel, and the Update button follows at once", async ({ page }) => {
+  const fake = await asDesktopApp(page, { upstreamAhead: true });
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" }).click();
+  const updates = page.getByRole("region", { name: "Updates" });
+  const stable = updates.getByRole("button", { name: "Stable", exact: true });
+  const latest = updates.getByRole("button", { name: "Latest", exact: true });
+  await expect(stable).toHaveAttribute("aria-pressed", "true");
+  await expect(updates).toContainText("v0.1.0 + 12 commits");
+  await expect(updates.getByRole("status")).toHaveText("You'll move to Stable at the next release.");
+
+  await latest.click();
+  await expect(latest).toHaveAttribute("aria-pressed", "true");
+  await expect(updates.getByRole("status")).toBeEmpty();
+  expect(fake.calls).toEqual(["channel/latest"]);
+  const update = page.getByRole("banner").getByRole("button", { name: "Update" });
+  await expect(update).toHaveAttribute("title", /Get the newest changes/);
+
+  await stable.click();
+  await expect(stable).toHaveAttribute("aria-pressed", "true");
+  await expect(update).toHaveAttribute("title", "Check for updates now");
+});
+
+test("a channel that could not be saved says so and keeps the old one", async ({ page }) => {
+  await asDesktopApp(page, { saveFails: true });
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" }).click();
+  const updates = page.getByRole("region", { name: "Updates" });
+  await updates.getByRole("button", { name: "Latest", exact: true }).click();
+  await expect(updates.getByRole("alert")).toContainText("try again");
+  await expect(updates.getByRole("button", { name: "Stable", exact: true })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("Settings has no Updates without the desktop app", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" }).click();
+  await expect(page.getByRole("article", { name: "Settings" }).getByRole("form", { name: "Settings", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Updates" })).toHaveCount(0);
 });

@@ -2,10 +2,12 @@
 
 pub mod control;
 mod login_env;
+mod release;
 mod stack;
 
 use std::{fs, path::PathBuf, time::SystemTime};
 
+pub use release::{Channel, Version};
 pub use stack::{BACKEND_PORT, CLIENT_PORT, CONTROL_PORT, Check, Phase, Screen, Stack, Status};
 
 pub struct Launched {
