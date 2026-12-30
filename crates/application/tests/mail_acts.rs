@@ -538,3 +538,19 @@ async fn without_gmail_every_act_of_another_account_works_and_one_it_does_not_ha
     }
     nothing_happened(&fakes);
 }
+
+/// Its Approvals were taken back with the account, so the act that ended with it does not leave a new one.
+#[tokio::test]
+async fn an_always_is_not_kept_for_an_account_that_is_removed_during_the_act() {
+    let fakes = Fakes::new().with_connector(work(&ALL_ACTS));
+    verdict(&fakes, WORK_MAIL, false, false);
+    let (services, work) = (services(&fakes), fakes.connectors[0].clone());
+    work.fail("archive_message");
+    *work.off_after.lock().unwrap() = Some("archive_message".into());
+
+    let ended =
+        services.mail_acts.act(WORK_MAIL, MailAct::Archive, Some(ApprovalChoice::Always)).await.unwrap();
+
+    assert_eq!(ended, MailActOutcome::Failed);
+    assert!(services.approvals.standing_always().await.unwrap().is_empty());
+}

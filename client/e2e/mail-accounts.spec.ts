@@ -270,3 +270,100 @@ test("a search from a Notebook page runs in the account on screen, and again in 
   await expect(search).toHaveValue('"House hunting"');
   await expect(page).toHaveURL(/#\/mail\?q=%22House%20hunting%22$/);
 });
+
+test("while another account's list is read, no mail and no Load more of the previous one is shown", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.request.post("/__dev/backend/mail-accounts", { data: "two" });
+  const mail = await openMailTab(page);
+  const list = mail.getByRole("list", { name: "Messages" });
+  const loadMore = list.getByRole("button", { name: "Load more" });
+  await mail.getByRole("searchbox").fill("many");
+  await mail.getByRole("searchbox").press("Enter");
+  await expect(list).toContainText("Mail number 25");
+  await expect(loadMore).toBeVisible();
+
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route(/\/mail\?.*account=mail-work/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await mail.getByRole("tab", { name: /^work/ }).click();
+  await expect(mail.getByText("Loading mail.")).toBeAttached();
+  await expect(list.getByRole("button")).toHaveCount(0);
+
+  answer();
+  await expect(list).toContainText("Planning for next week");
+  await expect(loadMore).toBeVisible();
+  await expect(list).not.toContainText("Mail number");
+});
+
+test("a next page that comes after the list was refused is dropped", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.request.post("/__dev/backend/mail-accounts", { data: "two" });
+  const mail = await openMailTab(page);
+  const list = mail.getByRole("list", { name: "Messages" });
+  await mail.getByRole("tab", { name: /^work/ }).click();
+  await expect(list).toContainText("Planning for next week");
+  await mail.getByRole("tab", { name: "Gmail" }).click();
+  await expect(list).toContainText("passport");
+
+  // Both answers wait: the list read again, and the next page, which the server gave before the password changed.
+  let refuse = () => {};
+  const refused = new Promise<void>((resolve) => (refuse = resolve));
+  let answerPage = () => {};
+  const pageHeld = new Promise<void>((resolve) => (answerPage = resolve));
+  let pageRead = () => {};
+  const pageAsked = new Promise<void>((resolve) => (pageRead = resolve));
+  await page.route(/\/mail\?.*account=mail-work/, async (route) => {
+    if (!route.request().url().includes("after=")) {
+      await refused;
+      return route.continue();
+    }
+    const response = await route.fetch();
+    pageRead();
+    await pageHeld;
+    await route.fulfill({ response });
+  });
+  await mail.getByRole("tab", { name: /^work/ }).click();
+  await list.getByRole("button", { name: "Load more" }).click();
+  await pageAsked;
+  await page.request.post("/__dev/backend/mail-accounts", { data: "password-changed" });
+  refuse();
+  await expect(mail.getByRole("alert")).toContainText("no longer takes the password");
+
+  const late = page.waitForResponse(/after=/);
+  answerPage();
+  await (await late).finished();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+  await expect(list.getByRole("button")).toHaveCount(0);
+});
+
+test("Next mail is not offered from another account's list than the mail was in", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.request.post("/__dev/backend/mail-accounts", { data: "two" });
+  const mail = await openMailTab(page);
+  const list = mail.getByRole("list", { name: "Messages" });
+  const message = mail.getByRole("article", { name: "Message" });
+  const archive = async () => {
+    await message.getByRole("button", { name: "Archive", exact: true }).click();
+    await message.getByRole("button", { name: "Allow once" }).click();
+    await expect(message.getByRole("status").filter({ hasText: "Archived." })).toBeVisible();
+  };
+  await mail.getByRole("tab", { name: /^work/ }).click();
+  await list.getByRole("button", { name: /Planning for next week/ }).click();
+  await archive();
+  await expect(message.getByRole("button", { name: "Next mail" })).toBeVisible();
+  await message.getByRole("button", { name: "Undo" }).click();
+  await message.getByRole("button", { name: "Allow once" }).click();
+  await expect(list).toContainText("Planning for next week");
+
+  // Its address opens the mail beside the Gmail inbox.
+  await mail.getByRole("tab", { name: "Gmail" }).click();
+  await expect(list).toContainText("passport");
+  await page.goto("/#/mail/mail-work_1-fake");
+  await expect(message).toContainText("before Friday?");
+  await archive();
+  await expect(message.getByRole("button", { name: "Undo" })).toBeVisible();
+  await expect(message.getByRole("button", { name: "Next mail" })).toHaveCount(0);
+});

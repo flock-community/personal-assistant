@@ -47,7 +47,10 @@ and Report spam only for one with `report_spam`. An IMAP account declares the tw
 
 The core knows an error only by its fixed text:
 
-- The text for a search the account does not take. The Mail tab shows it. It lists the terms that work.
+- The texts for a search the account does not do. The Mail tab shows them and the model gets them. One lists the terms
+  that work, one says that a search for words took too long, and one for each folder of `in:` says that the account does
+  not have it.
+- The text for a refused password. After an act too it means that nothing was changed.
 - "That mail is not in this mail account any more." The core treats the mail as not there.
 - A list of texts for an act that changed nothing. The user is told that nothing was changed.
 
@@ -98,18 +101,20 @@ are for buttons only: the model is not offered them, and a call it makes is a Bl
 account. An "always" for one account never covers another.
 
 Archive, Move to inbox, Report spam and Not spam each move one mail with the IMAP command `MOVE`. The archive and junk
-folders are the ones with the marks `\Archive` and `\Junk`, else a folder with a known name: "Archive", "Archives",
-"Junk" or "Spam". The act is refused, with nothing changed, when the folder is missing, when the server does not
-announce `MOVE` after the login, or when the mail is in a folder the act does not start from. The program creates no
-folder, and it does not copy and delete in place of a move.
+folders are the ones with the marks `\Archive` and `\Junk`, else a folder with a common name, such as "Archive", "Spam"
+or "Junk E-mail", also directly under the inbox. When the list of folders has no marks and the server can give them on
+request (`SPECIAL-USE` and `LIST-EXTENDED`), the program asks for them. The act is refused, with nothing changed, when
+the folder is missing, when the server does not announce `MOVE` after the login, or when the mail is in a folder the act
+does not start from. The program creates no folder, and it does not copy and delete in place of a move.
 
 ### Search
 
 An IMAP account takes a part of Gmail's search words: words, a "phrase", `from:`, `to:`, `subject:`, `is:unread`,
 `is:read`, `newer_than:7d`, `older_than:7d`, `OR` between two terms, and `in:` with `inbox`, `sent`, `archive`, `spam`
 or `trash`. `me` stands for the address of the account. Without `in:` a search looks in the inbox, the archive and the
-sent mail. A query with any other term is refused whole. Text from a query is sent as a quoted text or a literal and
-never as a command.
+sent mail, and skips the ones the account does not have. With `in:` for a folder the account does not have, the search
+is refused with a text that names the folder. A query with any other term is refused whole. Text from a query is sent as
+a quoted text or a literal and never as a command.
 
 ### The program
 
@@ -119,8 +124,10 @@ minimal `PATH` and nothing of Gmail or another account. The program refuses to s
 them.
 
 It connects to the one server the user named, on port 993 over TLS with the certificate checked. The server is a DNS
-name with a dot. An IP address, a port and Gmail's own server are refused. The closed list of commands of ADR 0089 holds
-for this mode too: it has no command to delete, purge, store or send a mail.
+name with a dot. It sends the password only when the server announces `AUTH=PLAIN`, and only after the server asks for
+it, because not every server takes it on the line of the command (`SASL-IR`). For another server the login says that the
+server does not take a password. An IP address, a port and Gmail's own server are refused. The closed list of commands
+of ADR 0089 holds for this mode too: it has no command to delete, purge, store or send a mail.
 
 ### Adding, changing and removing an account
 
@@ -134,13 +141,16 @@ The Feature "Other mail accounts" on the Features page holds the accounts, in it
 - **Switch.** One switch turns all these accounts off and on, at once.
 - **Remove.** It works at once: a call under way ends and the process stops. The password, the "always" Approvals of the
   account, and the summaries, verdicts and drafts of its mail are deleted. The Sessions and the Disclosures stay, and so
-  does the mail at the service. The name is kept, so that no later account gets it.
+  does the mail at the service. The name is kept, so that no later account gets it. It is stored before anything is
+  deleted: an account whose removal did not finish is not used again, also after a restart, and the user removes it
+  again. A summary, verdict, proposal or "always" that is ready only after the account went out of use is not stored.
 
 ### The questions of the request
 
 - **Which service first?** Any IMAP server with a password. One implementation serves many services.
 - **One inbox or a list for each account?** The Mail tab shows one list for each account, with a switch between them
-  when there are two or more. There is no combined inbox. The Draft replies folder holds the drafts of all accounts.
+  when there are two or more. There is no combined inbox. The Draft replies folder holds the drafts of all accounts. For
+  each page of it, an IMAP account that does not answer is asked once.
 - **What must every service support?** Search and read. The rest is shown when the account declares it.
 - **A local copy?** No. A mail is read when it is needed, as in ADR 0034.
 - **Can the user choose for each account whether the assistant reads it?** Not yet. The assistant reads an IMAP mail
@@ -195,7 +205,10 @@ The Feature "Other mail accounts" on the Features page holds the accounts, in it
 - The terminal client shows Gmail only. It has no switch between accounts.
 - Verified against Dovecot 2.3.21 in Docker, over loopback and without TLS: list, open, page, move, report spam, undo,
   search, text that is not ASCII, and a server that announces `MOVE` only after the login.
-- Not verified: any public mail provider, TLS to a real provider, and whether other servers keep INTERNALDATE on a
-  `MOVE`.
+- On 2026-12-30 sixteen public servers were asked `CAPABILITY` without a login, over TLS with the certificate checked.
+  All answered. Two of them, Strato and Ziggo, do not announce `SASL-IR`. outlook.office365.com announces
+  `LOGINDISABLED` and only `XOAUTH2`, which confirms that Microsoft needs OAuth. No account was used.
+- Not verified: a login, reading and the acts at a public mail provider, and whether other servers keep INTERNALDATE on
+  a `MOVE`.
 - We open this decision again when the user wants background reading for these accounts, when a mail service cannot
   serve the two required tools, or when mail gets a local copy.

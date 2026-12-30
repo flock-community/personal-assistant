@@ -179,7 +179,8 @@ fn the_imap_commands_cannot_delete_purge_store_or_send_a_mail() {
         "UID MOVE",
         "UID SEARCH",
         "UID STORE",
-        // Not commands: the words of a search, of a line and of a refused login.
+        // Not commands: the words of a search, of a line, of a refused login and of what a server can do.
+        "AUTH",
         "FETCH",
         "FROM",
         "INUSE",

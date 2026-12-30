@@ -1453,7 +1453,7 @@ async fn list_mail(cx: &Cx, request: api::list_mail::Request) -> Result<api::lis
     };
     Ok(match found {
         Ok(found) => api::list_mail::Response200::new(dto::mail_list(configured, &found)).into(),
-        Err(refused @ MailListRefused::Query) => {
+        Err(refused @ MailListRefused::Query(_)) => {
             problem(StatusCode::BAD_REQUEST, "mail-search-refused", Some(refused.to_string()))?
         }
         Err(refused @ MailListRefused::SignIn) => {
@@ -1679,6 +1679,11 @@ fn mail_act_outcome<A>(outcome: MailActOutcome, done: impl FnOnce(WireMailActOut
             StatusCode::CONFLICT,
             "mail-act-refused",
             Some("The change was refused. Nothing was changed".into()),
+        )?,
+        MailActOutcome::SignInRefused => problem(
+            StatusCode::FAILED_DEPENDENCY,
+            "mail-sign-in-refused",
+            Some(MailListRefused::SignIn.to_string()),
         )?,
         MailActOutcome::Unavailable => mail_unavailable()?,
         MailActOutcome::NotInSpam => problem(

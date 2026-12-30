@@ -1,4 +1,4 @@
-//! The mail accounts at other services than Gmail as a Feature (ADR 0069, ADR 0089). The user adds and removes them on the
+//! The mail accounts at other services than Gmail as a Feature (ADR 0069, ADR 0094). The user adds and removes them on the
 //! page. A new one is used from the next start; the switch and a removal apply at once.
 
 use std::sync::Arc;

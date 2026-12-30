@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use pa_application::port::inbound::{Mail, MailAccount, MailListRefused};
-use pa_application::port::outbound::{MAIL_NOT_FOUND, MAIL_SEARCH_REFUSED};
+use pa_application::port::outbound::{MAIL_NOT_FOUND, MAIL_SEARCH_REFUSALS};
 use pa_application::service::MailService;
 use pa_application::testing::{Fakes, StubConnector};
 use pa_domain::connector::{ApprovalChoice, ConnectorTool, ToolKind};
@@ -231,9 +231,11 @@ async fn a_search_the_account_does_not_take_and_a_mail_that_is_gone_are_told_apa
     let app = app(fakes);
     let mail = &app.services.mail;
 
-    *work.error.lock().unwrap() = Some(MAIL_SEARCH_REFUSED.into());
-    let refused = mail.list("mail-work", "from:anna", None).await;
-    assert!(matches!(refused, Err(MailListRefused::Query)));
+    for refusal in MAIL_SEARCH_REFUSALS {
+        *work.error.lock().unwrap() = Some(refusal.into());
+        let refused = mail.list("mail-work", "from:anna", None).await;
+        assert_eq!(refused, Err(MailListRefused::Query(refusal)));
+    }
     *work.error.lock().unwrap() = Some(MAIL_NOT_FOUND.into());
     assert_eq!(mail.message("mail-work_1-a").await.unwrap(), None);
     *work.error.lock().unwrap() = Some("down".into());

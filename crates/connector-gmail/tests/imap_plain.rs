@@ -4,8 +4,8 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::connector::ConnectorProcess;
-use support::imap::{FakeImap, plain_mail};
+use support::connector::{BINARY, ConnectorProcess};
+use support::imap::{ADDRESS, APP_PASSWORD, FakeImap, plain_mail};
 
 const NOT_FOUND: &str = "That mail is not in this mail account any more.";
 
@@ -178,6 +178,91 @@ async fn a_mail_is_found_in_a_folder_called_archive_that_has_no_mark() {
     connector.close().await;
 }
 
+/// Without a mark a folder counts by its usual name, whatever its case, also under the inbox.
+#[tokio::test]
+async fn a_folder_is_known_by_the_common_names_of_mail_servers() {
+    let (imap, mut connector) = started().await;
+    inbox(&mut connector).await;
+    for (place, name) in [
+        ("sent", "Sent"),
+        ("sent", "Sent Items"),
+        ("sent", "Sent Messages"),
+        ("sent", "INBOX/sent mail"),
+        ("trash", "Trash"),
+        ("trash", "Deleted Items"),
+        ("trash", "INBOX.Deleted Messages"),
+        ("trash", "Bin"),
+        ("spam", "Spam"),
+        ("spam", "Junk E-mail"),
+        ("spam", "JUNK EMAIL"),
+        ("spam", "Inbox.Bulk Mail"),
+        ("archive", "Archives"),
+    ] {
+        {
+            let mut state = imap.state();
+            state.plain = Some(vec![("", "Vrienden".into()), ("", name.into())]);
+            let mail = state.mails.iter_mut().find(|mail| mail.folder != "INBOX").unwrap();
+            mail.folder = name;
+            // The Connector lists the folders again after the connection ended.
+            state.hang_up = true;
+        }
+        assert_eq!(subjects(&mut connector, &format!("in:{place}")).await, ["older"], "{name}");
+    }
+    connector.close().await;
+}
+
+/// RFC 6154: a server may give the marks only to a client that asks for them.
+#[tokio::test]
+async fn the_marks_of_the_folders_are_asked_for_when_the_list_has_none() {
+    let imap = FakeImap::start_plain().await;
+    imap.state().marks_on_request = true;
+    let mut connector = ConnectorProcess::start_mail_account(&imap).await;
+    assert_eq!(subjects(&mut connector, "in:archive").await, ["older"]);
+    assert_eq!(subjects(&mut connector, "in:spam").await, ["prize"]);
+    connector.close().await;
+}
+
+/// A search in a folder the account does not have is never an empty list. A search without `in:` skips the folder.
+#[tokio::test]
+async fn a_search_in_a_folder_the_account_does_not_have_is_refused_and_names_it() {
+    let (imap, mut connector) = started().await;
+    let folders = imap.state().plain.replace(vec![("", "Vrienden".into())]);
+    for name in ["archive", "sent", "spam", "trash"] {
+        let refused = connector.call("search_messages", json!({ "query": format!("in:{name}") })).await;
+        assert!(refused.is_error && refused.text.contains(&format!("in:{name} ")), "{}", refused.text);
+    }
+    assert_eq!(subjects(&mut connector, "example.invalid").await, ["third", "second", "first"]);
+    // A folder the user made since then is used.
+    imap.state().plain = folders;
+    assert_eq!(subjects(&mut connector, "in:archive").await, ["older"]);
+    assert_eq!(imap.state().logins, 1);
+    connector.close().await;
+}
+
+/// The password is not sent to a server that does not say it takes one, such as outlook.office365.com.
+#[tokio::test]
+async fn a_server_that_takes_no_password_is_told_apart_from_a_wrong_password() {
+    let imap = FakeImap::start_plain().await;
+    imap.state().capabilities = "IMAP4rev1 LOGINDISABLED AUTH=XOAUTH2 SASL-IR".into();
+    let login = tokio::process::Command::new(BINARY)
+        .arg("login")
+        .env_clear()
+        .envs([
+            ("MAIL_ACCOUNT", "mail-work"),
+            ("MAIL_ADDRESS", ADDRESS),
+            ("MAIL_PASSWORD", APP_PASSWORD),
+            ("MAIL_IMAP_HOST", "imap.example.org"),
+            ("MAIL_IMAP_URL", &imap.url()),
+        ])
+        .output()
+        .await
+        .unwrap();
+    let answer: Value = serde_json::from_slice(&login.stdout).unwrap();
+    assert_eq!(answer["about"], "server", "{answer}");
+    assert!(answer["error"].as_str().unwrap().contains("does not take a password"), "{answer}");
+    assert_eq!(imap.state().logins, 0);
+}
+
 /// Where the mail is, by what the Connector says and by the folder at the server.
 async fn place(imap: &FakeImap, connector: &mut ConnectorProcess, id: &Value) -> (String, [bool; 3]) {
     let mail = connector.call("get_message", json!({ "id": id })).await.json();
@@ -318,7 +403,6 @@ async fn each_search_term_finds_its_mails_newest_first_over_the_inbox_the_archiv
         ("in:sent", &["caf\u{e9} plans"]),
         ("in:archive", &["older"]),
         ("in:spam", &["prize"]),
-        ("in:trash", &[]),
         ("in:inbox is:unread", &["third", "first"]),
         ("is:read", &["second"]),
         ("subject:second", &["second"]),

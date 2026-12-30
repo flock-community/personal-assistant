@@ -17,14 +17,14 @@ use crate::gmail::{
     ASSISTANT_LABEL, InboxChange, Label, LabelChange, MAX_BODY_CHARS, MessageDetail, MessageSummary,
     PAGE_TOKEN, SearchPage, SpamChange, label_names_accepted, named_labels,
 };
-use crate::imap_connection::{Command, Connection, Flag, Value};
+use crate::imap_connection::{Command, Connection, Flag, Value, announces};
 use crate::message_text::take;
 use crate::raw_message::RawMessage;
 use crate::server::Mailbox;
 use crate::{Failure, invalid};
 
 /// Less than the 30 s the backend gives a call, so the caller gets the reason.
-const CALL_TIMEOUT: Duration = Duration::from_secs(25);
+const CALL_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 25 });
 
 /// The system labels list_labels names. They are only listed: a change goes through `modify_labels`.
 const SYSTEM_LABELS: [&str; 6] = ["INBOX", "STARRED", "IMPORTANT", "UNREAD", "SENT", "DRAFT"];
@@ -124,7 +124,7 @@ impl ImapMailbox {
             Ok::<_, Failure>((done, clean.then_some(session)))
         };
         let (done, session) =
-            tokio::time::timeout(CALL_TIMEOUT, run).await.map_err(|_| Failure::Unreachable)??;
+            tokio::time::timeout(CALL_TIMEOUT, run).await.map_err(|_| Failure::TimedOut)??;
         *kept = session;
         done
     }
@@ -150,7 +150,21 @@ impl Session {
     }
 
     pub(crate) async fn list(&mut self) -> Result<(), Failure> {
-        let lines = self.run(Command::List).await?;
+        self.list_by(Command::List).await?;
+        // Servers that give the marks in every list, as Gmail does, are not asked a second time.
+        let marks = [r"\All", r"\Archive", r"\Drafts", r"\Junk", r"\Sent"];
+        if self.folders.iter().any(|folder| marks.iter().any(|mark| folder.has_mark(mark))) {
+            return Ok(());
+        }
+        let capabilities = self.run(Command::Capability).await?;
+        if announces(&capabilities, "SPECIAL-USE") && announces(&capabilities, "LIST-EXTENDED") {
+            self.list_by(Command::ListWithMarks).await?;
+        }
+        Ok(())
+    }
+
+    async fn list_by(&mut self, command: Command<'_>) -> Result<(), Failure> {
+        let lines = self.run(command).await?;
         self.folders = lines
             .iter()
             .filter(|line| line.first().and_then(Value::text) == Some("LIST"))

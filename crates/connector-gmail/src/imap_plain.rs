@@ -2,8 +2,10 @@
 //! Gmail's extensions, so the ids are made here: `mail-<name>_<seconds>-<hash>`, from the time the server received the
 //! mail and from headers that hold something only that server wrote. An id is found again by reading the mails of those
 //! days, so it needs no table, and it stays the same after a move or a restart. Reading opens a folder read-only.
+//! A search without `in:` skips a folder the account does not have; one with `in:` for such a folder is refused.
 //! Writing moves one mail between the inbox, the archive and Spam. It creates no folder, and it copies or deletes no mail.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -14,7 +16,7 @@ use sha2::{Digest, Sha256};
 use crate::config::MailAccountConfig;
 use crate::gmail::{InboxChange, MAX_BODY_CHARS, MessageDetail, MessageSummary, SearchPage, SpamChange};
 use crate::imap::{Fetched, Folder, INBOX_FOLDER, ImapMailbox, Session, fetched, page_before, page_of};
-use crate::imap_connection::{Command, IDENTITY_HEADERS, Value, seconds};
+use crate::imap_connection::{Command, IDENTITY_HEADERS, Key, announces, seconds};
 use crate::imap_query;
 use crate::message_text::take;
 use crate::raw_message::RawMessage;
@@ -26,6 +28,8 @@ use crate::{Failure, invalid};
 const SEARCH_REFUSED: &str = "This mail account can be searched with words, \"a phrase\", from:, to:, subject:, \
 is:unread, is:read, newer_than:7d, older_than:7d, OR, and in: with inbox, sent, archive, spam or trash. Without in:, it \
 looks in the inbox, the archive and the sent mail.";
+const SEARCH_TOO_SLOW: &str =
+    "The search took too long. Make it smaller, for example with from:, subject: or newer_than:7d.";
 const NOT_FOUND: &str = "That mail is not in this mail account any more.";
 const NO_FOLDER: &str = "the mail account has no folder for that";
 const NO_MOVE: &str = "the mail account cannot move a mail";
@@ -57,15 +61,34 @@ pub(crate) enum Place {
 }
 
 impl Place {
-    /// The mark of RFC 6154, and the names that count when no folder has the mark.
+    /// Why a search in this folder is refused when the account does not have it.
+    fn missing(self) -> &'static str {
+        match self {
+            Self::Archive => {
+                "This mail account has no archive folder that the assistant knows, so in:archive does not work here."
+            }
+            Self::Junk => {
+                "This mail account has no spam folder that the assistant knows, so in:spam does not work here."
+            }
+            Self::Sent => {
+                "This mail account has no folder for sent mail that the assistant knows, so in:sent does not work here."
+            }
+            Self::Bin => {
+                "This mail account has no trash folder that the assistant knows, so in:trash does not work here."
+            }
+            Self::Inbox | Self::Drafts | Self::All => NO_FOLDER,
+        }
+    }
+
+    /// The mark of RFC 6154, and the names that count when no folder has the mark, the first one first.
     fn known_by(self) -> (&'static str, &'static [&'static str]) {
         match self {
             Self::Inbox => ("", &[INBOX_FOLDER]),
             Self::Archive => (r"\Archive", &["Archive", "Archives"]),
-            Self::Junk => (r"\Junk", &["Junk", "Spam"]),
-            Self::Sent => (r"\Sent", &["Sent"]),
+            Self::Junk => (r"\Junk", &["Junk", "Spam", "Junk E-mail", "Junk Email", "Bulk Mail"]),
+            Self::Sent => (r"\Sent", &["Sent", "Sent Items", "Sent Messages", "Sent Mail"]),
             Self::Drafts => (r"\Drafts", &["Drafts"]),
-            Self::Bin => (r"\Trash", &["Trash"]),
+            Self::Bin => (r"\Trash", &["Trash", "Deleted Items", "Deleted Messages", "Bin"]),
             Self::All => (r"\All", &[]),
         }
     }
@@ -77,14 +100,14 @@ impl Place {
         let (mark, names) = self.known_by();
         let usable = || folders.iter().filter(|f| !f.has_mark(r"\Noselect") && !f.has_mark(r"\NonExistent"));
         // Some servers keep every folder under the inbox.
-        let own_name = |folder: &Folder| {
-            let name = folder.name.as_str();
-            let inside = name.strip_prefix("INBOX.").or(name.strip_prefix("INBOX/")).unwrap_or(name);
-            names.iter().any(|known| known.eq_ignore_ascii_case(inside))
+        let is_called = |folder: &Folder, known: &str| {
+            let inside = folder.name.split_once(['.', '/']);
+            let inside = inside.filter(|(above, _)| above.eq_ignore_ascii_case(INBOX_FOLDER));
+            inside.map_or(folder.name.as_str(), |(_, name)| name).eq_ignore_ascii_case(known)
         };
         usable()
             .find(|folder| folder.has_mark(mark))
-            .or_else(|| usable().find(|folder| own_name(folder)))
+            .or_else(|| names.iter().find_map(|known| usable().find(|folder| is_called(folder, known))))
             .map(|folder| folder.name.clone())
     }
 }
@@ -150,7 +173,7 @@ impl PlainMailbox {
             .with_session(async |session| {
                 session.list().await?;
                 let folder = to.folder(&session.folders).ok_or_else(|| invalid(NO_FOLDER))?;
-                if !can_move(&session.run(Command::Capability).await?) {
+                if !announces(&session.run(Command::Capability).await?, "MOVE") {
                     return Err(invalid(NO_MOVE));
                 }
                 let (place, uid) = find(session, &wanted, true).await?;
@@ -173,15 +196,6 @@ impl PlainMailbox {
             None => id.to_string(),
         }
     }
-}
-
-fn can_move(capabilities: &[Vec<Value>]) -> bool {
-    capabilities
-        .iter()
-        .filter(|line| line.first().and_then(Value::text) == Some("CAPABILITY"))
-        .flatten()
-        .filter_map(Value::text)
-        .any(|name| name.eq_ignore_ascii_case("MOVE"))
 }
 
 /// The first `<...>` of a header, or its first word.
@@ -281,12 +295,25 @@ impl Mailbox for PlainMailbox {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
         let search = imap_query::read(query, &self.address, now).ok_or_else(|| invalid(SEARCH_REFUSED))?;
         let mut before = ends(page_token, search.places.len())?;
-        self.server
+        let has_words = search.keys.iter().flatten().any(|key| matches!(key, Key::Text(_)));
+        let searching = Cell::new(false);
+        let found = self
+            .server
             .with_session(async |session| {
+                if let [place] = search.places[..]
+                    && place.folder(&session.folders).is_none()
+                {
+                    // The user may have made it since the last list.
+                    session.list().await?;
+                    if place.folder(&session.folders).is_none() {
+                        return Err(invalid(place.missing()));
+                    }
+                }
                 let (mut found, mut more) = (Vec::new(), false);
                 for (at, place) in search.places.iter().enumerate() {
                     let Some(folder) = place.folder(&session.folders) else { continue };
                     session.open_folder(&folder, false).await?;
+                    searching.set(true);
                     let hits = session.uids(Command::PlainSearch(&search.keys)).await?;
                     let (uids, next) = page_of(hits, before[at], max_results);
                     more |= next.is_some();
@@ -324,7 +351,11 @@ impl Mailbox for PlainMailbox {
                 let token = before.iter().map(u32::to_string).collect::<Vec<_>>().join("-");
                 Ok(SearchPage { messages, next_page_token: more.then_some(token) })
             })
-            .await
+            .await;
+        match found {
+            Err(Failure::TimedOut) if has_words && searching.get() => Err(invalid(SEARCH_TOO_SLOW)),
+            found => found,
+        }
     }
 
     /// `authentication_results` stays empty: only Gmail's own header is trusted, and here a sender can write one that
@@ -438,6 +469,35 @@ mod tests {
         assert_eq!(own, id(AT, &format!("{}{SENT}", OWN.replace(" id", "\r\n\tid"))));
         assert!(own.len() <= 64, "{own}");
         assert_eq!(mailbox().id(&mailbox().identity(&own).unwrap()), own);
+    }
+
+    /// The server never answers the search. The next search logs in again.
+    #[tokio::test]
+    async fn a_search_for_a_word_that_takes_too_long_says_so_and_a_list_keeps_the_general_error() {
+        use crate::fake_imap::{ADDRESS, APP_PASSWORD, FakeImap};
+        let server = FakeImap::start_plain().await;
+        let port = server.url().rsplit_once(':').unwrap().1.parse().unwrap();
+        let account = || {
+            let imap = ImapConfig {
+                host: "imap.example.org".into(),
+                address: ADDRESS.into(),
+                password: APP_PASSWORD.into(),
+                loopback_port: Some(port),
+            };
+            PlainMailbox::new(MailAccountConfig { account: "mail-work".into(), imap })
+        };
+        let mailbox = account();
+        server.state().stall = Some("UID SEARCH".into());
+        for (query, error) in
+            [("invoice", invalid(SEARCH_TOO_SLOW)), ("in:inbox is:unread", Failure::TimedOut)]
+        {
+            assert_eq!(mailbox.search_page(query, 10, None).await.err(), Some(error), "{query}");
+        }
+        server.state().stall = Some("NOOP".into());
+        assert_eq!(mailbox.search_page("in:inbox text", 10, None).await.unwrap().messages.len(), 3);
+        server.state().stall = Some("LIST".into());
+        let slow_start = account().search_page("invoice", 10, None).await.err();
+        assert_eq!(slow_start, Some(Failure::TimedOut), "the search did not start");
     }
 
     #[test]

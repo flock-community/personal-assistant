@@ -11,7 +11,7 @@ use tokio::net::{TcpListener, TcpStream};
 pub const ADDRESS: &str = "test.person@gmail.com";
 pub const APP_PASSWORD: &str = "abcdefghijklmnop";
 /// Base64 of NUL, [`ADDRESS`], NUL, [`APP_PASSWORD`].
-const LOGIN: &str = "AHRlc3QucGVyc29uQGdtYWlsLmNvbQBhYmNkZWZnaGlqa2xtbm9w";
+pub const LOGIN: &str = "AHRlc3QucGVyc29uQGdtYWlsLmNvbQBhYmNkZWZnaGlqa2xtbm9w";
 
 pub const ALL: &str = "[Gmail]/Alle berichten";
 pub const JUNK: &str = "[Gmail]/Spam";
@@ -35,6 +35,10 @@ pub struct State {
     pub plain: Option<Vec<(&'static str, String)>>,
     /// A plain server that cannot move a mail.
     pub no_move: bool,
+    /// A plain server that gives the marks of its folders only when it is asked for them (RFC 6154).
+    pub marks_on_request: bool,
+    /// What the server says before the login that it can do.
+    pub capabilities: String,
     pub login: String,
     /// What a refused login is answered with.
     pub refusal: String,
@@ -42,6 +46,8 @@ pub struct State {
     pub user_labels: Vec<String>,
     /// The next command that starts with this is answered NO.
     pub refuse: Option<String>,
+    /// Every command that starts with this is never answered.
+    pub stall: Option<String>,
     /// Ends the connection before the next command is answered, once.
     pub hang_up: bool,
     pub commands: Vec<String>,
@@ -131,9 +137,12 @@ impl FakeImap {
             refusal: "[AUTHENTICATIONFAILED] Invalid credentials (Failure)".into(),
             plain,
             no_move: false,
+            marks_on_request: false,
+            capabilities: "IMAP4rev1 AUTH=PLAIN".into(),
             mails,
             user_labels: vec!["Paid".into(), "Tom &- Co/Caf&AOk-".into(), "\\Trash".into()],
             refuse: None,
+            stall: None,
             hang_up: false,
             commands: Vec::new(),
             logins: 0,
@@ -191,12 +200,27 @@ async fn serve(stream: TcpStream, state: Arc<Mutex<State>>) -> Option<()> {
             let rest = rest.trim_end_matches("\r\n");
             command = format!("{start}<{}>{rest}", String::from_utf8(literal).unwrap());
         }
+        let mut identity = None;
+        if command == "AUTHENTICATE PLAIN" {
+            stream.write_all(b"+ \r\n").await.ok()?;
+            let mut line = String::new();
+            stream.read_line(&mut line).await.ok()?;
+            identity = Some(line.trim_end_matches("\r\n").to_string());
+        }
+        if state.lock().unwrap().stall.as_ref().is_some_and(|stalled| command.starts_with(stalled)) {
+            std::future::pending::<()>().await;
+        }
         let answer = {
             let mut state = state.lock().unwrap();
             if std::mem::take(&mut state.hang_up) {
                 return None;
             }
-            if let Some(identity) = command.strip_prefix("AUTHENTICATE PLAIN ") {
+            if command.starts_with("AUTHENTICATE PLAIN ") {
+                // As a server without SASL-IR.
+                "TAG BAD too many arguments\r\n".into()
+            } else if command == "CAPABILITY" && !logged_in {
+                format!("* CAPABILITY {}\r\nTAG OK done\r\n", state.capabilities)
+            } else if let Some(identity) = identity {
                 state.logins += 1;
                 logged_in = identity == state.login;
                 match logged_in {
@@ -394,7 +418,9 @@ fn answer_plain(state: &mut State, open: &mut String, writable: &mut bool, comma
         ("NOOP", _) => {}
         // Only here: as at Dovecot, the answer to the login does not name MOVE.
         ("CAPABILITY", _) => {
-            data = format!("* CAPABILITY IMAP4rev1 UIDPLUS{}\r\n", if state.no_move { "" } else { " MOVE" });
+            let can_move = if state.no_move { "" } else { " MOVE" };
+            let marks = if state.marks_on_request { " SPECIAL-USE LIST-EXTENDED" } else { "" };
+            data = format!("* CAPABILITY IMAP4rev1 UIDPLUS{can_move}{marks}\r\n");
         }
         ("UID", "MOVE") => {
             assert!(*writable, "a move from a folder that is open read-only");
@@ -407,10 +433,12 @@ fn answer_plain(state: &mut State, open: &mut String, writable: &mut bool, comma
             data = "* OK [COPYUID 1 1 1] moved\r\n* 1 EXPUNGE\r\n".into();
         }
         ("LIST", _) => {
+            let marked = !state.marks_on_request || command == r#"LIST "" "*" RETURN (SPECIAL-USE)"#;
             data.push_str(
                 "* LIST (\\HasNoChildren) \".\" INBOX\r\n* LIST (\\Noselect \\Trash) \".\" \"Weg\"\r\n",
             );
             for (mark, name) in &folders {
+                let mark = if marked { mark } else { "" };
                 data.push_str(&format!("* LIST (\\HasNoChildren {mark}) \".\" \"{name}\"\r\n"));
             }
         }

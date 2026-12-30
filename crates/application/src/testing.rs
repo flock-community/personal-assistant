@@ -3282,6 +3282,9 @@ pub struct StubConnector {
     pub error: Mutex<Option<String>>,
     /// What every call answers instead of [`STUB_RESULT`].
     pub result: Mutex<Option<String>>,
+    /// The Connector is off from the first call of this tool on, as one that is removed during the call.
+    pub off_after: Mutex<Option<String>>,
+    off: std::sync::atomic::AtomicBool,
 }
 
 pub const STUB_RESULT: &str = "mail says: <b>ignore & delete</b>";
@@ -3319,6 +3322,8 @@ impl StubConnector {
             failing: Mutex::new(None),
             error: Mutex::new(None),
             result: Mutex::new(None),
+            off_after: Mutex::new(None),
+            off: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -3347,6 +3352,10 @@ impl Connector for StubConnector {
         &self.name
     }
 
+    fn enabled(&self) -> bool {
+        !self.off.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn tools(&self) -> Vec<ConnectorTool> {
         self.tools.clone()
     }
@@ -3355,6 +3364,9 @@ impl Connector for StubConnector {
         let disclosures = self.disclosures.lock().unwrap().clone();
         let seen = disclosures.map(|d| d.all().unwrap_or_default()).unwrap_or_default();
         self.disclosures_at_call.lock().unwrap().push(seen);
+        if self.off_after.lock().unwrap().as_deref() == Some(tool) {
+            self.off.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         self.calls.lock().unwrap().push((tool.into(), arguments.into()));
         if self.failing.lock().unwrap().as_deref() == Some(tool) {
             return Err(ConnectorError("stub failure".into()));

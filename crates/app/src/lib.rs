@@ -28,7 +28,7 @@ use pa_adapters::outbound::transcription::{WhisperProcess, WhisperProcessConfig,
 use pa_adapters::outbound::vault::VaultDirectory;
 use pa_application::harness::Harness;
 use pa_application::port::inbound::HarnessSettings;
-use pa_application::port::inbound::{Consolidation, Mail, Notebook};
+use pa_application::port::inbound::{Consolidation, Notebook};
 use pa_application::port::outbound::{
     BlockedCallLog, CalendarExtension, Connector, ConnectorSignIn, ExtensionStorage, MailAccountSetup,
     ModelDownloads, NoModelDownloads, NoSpeechServer, NoTranscriber, NotebookFolder,
@@ -306,9 +306,7 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
         tracing::info!(embedded, "start-up work done");
     });
     watch_memory(services_for_watch);
-    if !services_for_mail.mail.accounts().is_empty() {
-        watch_mail(services_for_mail);
-    }
+    watch_mail(services_for_mail);
     watch_rounds(services_for_rounds);
     watch_sync(services_for_sync);
     watch_transcription(services_for_transcription);
@@ -320,7 +318,8 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
 const MEMORY_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The mail-assist task (ADR 0038): the sweeper and the prefetch, each when due. The first wake is one interval after
-/// the start, so it does not compete with the start-up work. The interval is read again on each round.
+/// the start, so it does not compete with the start-up work. The interval is read again on each round. Each does nothing
+/// without a mail account, so accounts that are switched on later need no restart.
 fn watch_mail(services: Arc<Services>) {
     tokio::spawn(async move {
         loop {

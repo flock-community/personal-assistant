@@ -5,7 +5,8 @@ use std::path::PathBuf;
 
 use pa_adapters::outbound::connector::{ImapMailConnector, MailAccountEntry};
 use pa_application::port::outbound::{
-    CONNECTOR_REFUSED, Connector, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSED, MAIL_SIGN_IN_REFUSED,
+    CONNECTOR_REFUSED, Connector, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSALS, MAIL_SEARCH_REFUSED,
+    MAIL_SIGN_IN_REFUSED,
 };
 use pa_domain::connector::{ApprovalChoice, ToolKind};
 use serde_json::{Value, json};
@@ -75,6 +76,22 @@ async fn the_search_tool_names_every_term_and_a_refused_search_does_too() {
     assert!(account.call("search_messages", r#"{"query":"from:fake.sender is:unread"}"#).await.is_ok());
 }
 
+/// The user and the model read the program's own sentence. The one for a slow search is in the program's own tests.
+#[tokio::test]
+async fn a_search_in_a_folder_the_account_does_not_have_says_which_one() {
+    let imap = FakeImap::start_plain().await;
+    imap.state().plain = Some(Vec::new());
+    let account = account(&imap, fake_imap::APP_PASSWORD);
+    for name in ["archive", "spam", "sent", "trash"] {
+        let query = json!({ "query": format!("in:{name}") }).to_string();
+        let refused = account.call("search_messages", &query).await.unwrap_err().0;
+        assert!(refused.contains(&format!("in:{name} ")), "{refused}");
+        assert!(MAIL_SEARCH_REFUSALS.contains(&refused.as_str()), "{refused}");
+    }
+    let program = std::fs::read_to_string("../connector-gmail/src/imap_plain.rs").unwrap();
+    assert!(program.contains(MAIL_SEARCH_REFUSALS[1]), "both sides have the same text");
+}
+
 #[tokio::test]
 async fn an_act_that_changed_nothing_is_a_refusal_and_any_other_failure_may_have_been_made() {
     let imap = FakeImap::start_plain().await;
@@ -111,13 +128,13 @@ async fn an_act_that_changed_nothing_is_a_refusal_and_any_other_failure_may_have
 }
 
 #[tokio::test]
-async fn an_act_with_a_password_the_server_does_not_take_changed_nothing() {
+async fn an_act_with_a_password_the_server_does_not_take_says_that_the_sign_in_was_refused() {
     let imap = FakeImap::start_plain().await;
     let refused = account(&imap, "wrong")
         .call("archive_message", r#"{"message_id":"mail-work_1-00000000000000000000000000000000"}"#)
         .await
         .unwrap_err();
-    assert_eq!(refused.0, CONNECTOR_REFUSED);
+    assert_eq!(refused.0, MAIL_SIGN_IN_REFUSED);
     let read = account(&imap, "wrong").call("search_messages", r#"{"query":"in:inbox"}"#).await.unwrap_err();
     assert_eq!(read.0, MAIL_SIGN_IN_REFUSED);
 }

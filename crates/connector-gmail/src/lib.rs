@@ -25,9 +25,13 @@ pub enum Failure {
     InvalidArguments(String),
     Gmail(u16),
     Unreachable,
+    /// The answer did not come in time.
+    TimedOut,
     Unusable,
     /// Google does not take the refresh token or the app password: the user must connect again (ADR 0088).
     SignInRefused,
+    /// The server does not say that it takes a password, so none was sent.
+    PasswordNotTaken,
 }
 
 impl fmt::Display for Failure {
@@ -35,14 +39,22 @@ impl fmt::Display for Failure {
         match self {
             Failure::InvalidArguments(message) => f.write_str(message),
             Failure::Gmail(status) => write!(f, "Gmail answered HTTP {status}"),
-            Failure::Unreachable => f.write_str("could not reach Gmail or the token endpoint"),
+            Failure::Unreachable | Failure::TimedOut => {
+                f.write_str("could not reach Gmail or the token endpoint")
+            }
             Failure::Unusable => {
                 f.write_str("Gmail or the token endpoint sent something this connector could not use")
             }
             Failure::SignInRefused => f.write_str("Google refused the sign-in"),
+            Failure::PasswordNotTaken => f.write_str("the mail server does not take a password"),
         }
     }
 }
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/support/imap.rs"]
+mod fake_imap;
 
 pub(crate) fn invalid(message: impl Into<String>) -> Failure {
     Failure::InvalidArguments(message.into())

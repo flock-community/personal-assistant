@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Utc};
@@ -7,7 +8,7 @@ use async_trait::async_trait;
 use pa_domain::connector::{ToolCall, ToolExchange};
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{
-    AuthResult, MAIL_ASSIST_TRIES, MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun,
+    AuthResult, GMAIL, MAIL_ASSIST_TRIES, MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun,
     MailFailureCause, MailPrompt, MailProposal, MailRunOutcome, MailText, MailVerdict, ProposedAct,
     account_of, discussed_mail, is_mail_account, mail_auth, mail_reply_prompt, mail_summary_prompt,
     mail_triage_prompt, mail_verdict_prompt, without_subject_line,
@@ -24,6 +25,7 @@ use crate::port::outbound::{
     in_transaction,
 };
 use crate::service::background::until_turn;
+use crate::service::mail::may_store;
 use crate::service::{MailService, MemoryWatch, Ports, kind};
 use crate::settings::{LiveSettings, MailAssistSettings};
 
@@ -74,7 +76,14 @@ fn discuss_opening(account: &str) -> String {
 }
 
 fn mail_text(mail: &MailMessage) -> MailText<'_> {
-    MailText { from: &mail.from, to: &mail.to, subject: &mail.subject, date: &mail.date, body: &mail.body }
+    MailText {
+        account: account_of(&mail.id),
+        from: &mail.from,
+        to: &mail.to,
+        subject: &mail.subject,
+        date: &mail.date,
+        body: &mail.body,
+    }
 }
 
 fn prompt_of(
@@ -280,6 +289,9 @@ impl MailAssistService {
         error: &MailAssistError,
         origin: MailAssistOrigin,
     ) {
+        if !may_store(&*self.mail, mail_id) {
+            return;
+        }
         let prefetch = origin == MailAssistOrigin::Prefetch;
         let (cause, counted) = match error {
             MailAssistError::Unavailable(MailAssistUnavailable::Model) if !self.memory.refused() => {
@@ -306,6 +318,9 @@ impl MailAssistService {
         origin: MailAssistOrigin,
     ) -> Result<(), MailAssistError> {
         let model = self.model.models().await.ok().and_then(|served| served.current);
+        if !may_store(&*self.mail, &mail.id) {
+            return Ok(());
+        }
         let now = self.clock.now();
         let entry = MailAssistEntry {
             mail_id: mail.id.clone(),
@@ -763,10 +778,22 @@ impl MailAssist for MailAssistService {
         let next = (rows.len() > DRAFT_PAGE).then(|| offset.saturating_add(DRAFT_PAGE).to_string());
         let mut messages = Vec::new();
         // shortcut: one Gmail read after another, up to 25 a page; read them at the same time if the folder is slow.
+        // An account that did not answer is not asked again: each try can take half a minute.
+        let mut silent = HashSet::new();
         for row in rows.into_iter().take(DRAFT_PAGE) {
+            let account = account_of(&row.mail_id);
+            let found = match silent.contains(account) {
+                true => None,
+                false => self.mail.message(&row.mail_id).await.unwrap_or_else(|_| {
+                    if account != GMAIL {
+                        silent.insert(account.to_string());
+                    }
+                    None
+                }),
+            };
             let snippet = row.body.split_whitespace().collect::<Vec<_>>().join(" ");
-            messages.push(match self.mail.message(&row.mail_id).await {
-                Ok(Some(mail)) => MailSummary {
+            messages.push(match found {
+                Some(mail) => MailSummary {
                     id: row.mail_id,
                     thread_id: mail.thread_id,
                     from: mail.from,
@@ -775,7 +802,7 @@ impl MailAssist for MailAssistService {
                     snippet,
                 },
                 // Gmail answers a deleted mail as it answers a failed read, so the two are not told apart.
-                _ => MailSummary {
+                None => MailSummary {
                     subject: not_returned(&row.mail_id),
                     id: row.mail_id,
                     thread_id: String::new(),
@@ -808,7 +835,6 @@ impl MailAssist for MailAssistService {
                 arguments: json!({ "id": mail_id }).to_string(),
             },
             result: discussed_mail(
-                account,
                 &mail_text(&mail),
                 draft.as_deref(),
                 self.settings.get().budget.connector_result,

@@ -983,11 +983,21 @@ pub const MAIL_SEARCH_REFUSED: &str = "This mail account can be searched with wo
 is:unread, is:read, newer_than:7d, older_than:7d, OR, and in: with inbox, sent, archive, spam or trash. Without in:, it \
 looks in the inbox, the archive and the sent mail.";
 
+/// Every text of a [`ConnectorError`] for a search a mail account does not do. Each says why, for the user and the model.
+pub const MAIL_SEARCH_REFUSALS: [&str; 6] = [
+    MAIL_SEARCH_REFUSED,
+    "The search took too long. Make it smaller, for example with from:, subject: or newer_than:7d.",
+    "This mail account has no archive folder that the assistant knows, so in:archive does not work here.",
+    "This mail account has no spam folder that the assistant knows, so in:spam does not work here.",
+    "This mail account has no folder for sent mail that the assistant knows, so in:sent does not work here.",
+    "This mail account has no trash folder that the assistant knows, so in:trash does not work here.",
+];
+
 /// The text of a [`ConnectorError`] for a mail that is no longer in its account.
 pub const MAIL_NOT_FOUND: &str = "That mail is not in this mail account any more.";
 
-/// The text of a [`ConnectorError`] for a read of a mail account whose password its server refused. The user reads it in
-/// the Mail tab.
+/// The text of a [`ConnectorError`] for a call to a mail account whose password its server refused. Nothing was changed.
+/// The user reads it in the Mail tab.
 pub const MAIL_SIGN_IN_REFUSED: &str = "The mail server no longer takes the password of this account. Enter the new one \
 on the Features page, under Other mail accounts.";
 

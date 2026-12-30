@@ -1225,6 +1225,12 @@ async fn a_password_the_server_no_longer_takes_is_said_and_replaced_without_a_re
     assert!(why.contains("no longer takes") && why.contains("Other mail accounts"), "{why}");
     let problem = page().await["problem"].as_str().unwrap().to_string();
     assert!(problem.contains("password of work"), "{problem}");
+    let once = Some(json!({ "choice": "ONCE" }));
+    let act = call(&app.router, "POST", &format!("/mail/{id}/archive"), once).await;
+    assert_eq!(
+        (&act["code"], &act["description"]),
+        (&json!("mail-sign-in-refused"), &refused["description"])
+    );
 
     let elsewhere = add_account(&app, "work", "imap.example.com", NEW).await;
     let why = elsewhere["description"].as_str().unwrap();

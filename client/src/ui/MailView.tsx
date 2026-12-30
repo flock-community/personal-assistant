@@ -133,8 +133,8 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
   /** True from a mail's address until it is read: focus then goes to its subject, or to why it could not be read. */
   const fromAddress = useRef(false);
   const paneRef = useRef<HTMLElement>(null);
-  /** Where each mail archived here stood in the inbox, so Undo puts it back there and Next mail opens the one after. */
-  const archived = useRef(new Map<string, { mail: MailSummary; at: number }>());
+  /** Where each mail archived here stood in `inbox`, its account's, so Undo puts it back there and Next mail opens the one after. */
+  const archived = useRef(new Map<string, { mail: MailSummary; at: number; inbox: string }>());
   const now = useMemo(() => new Date(), [messages]);
   const hasLabels = account?.labels ?? true;
   const folderList = useMemo(() => (hasLabels ? folders(labels) : PLAIN_FOLDERS), [labels, hasLabels]);
@@ -292,14 +292,11 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
     setFailed(undefined);
     setMore(false);
     setSelected(-1);
-    if (cached) {
-      setMessages(cached.messages);
-      setNext(cached.next);
-      setCapped(cached.capped);
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
+    // Without a cached list the rows and the page token of the previous list go at once: they belong to that list only.
+    setMessages(cached?.messages ?? []);
+    setNext(cached?.next);
+    setCapped(cached?.capped ?? false);
+    setLoading(!cached);
     listOf(query).then(
       (listing) => {
         if (request !== requests.current) return;
@@ -321,6 +318,7 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
         if (request !== requests.current) return;
         // The last list stays over a passing failure, not over one the user must repair.
         if (cached && !(error instanceof BackendRejected && error.code === SIGN_IN_REFUSED)) return;
+        requests.current++; // a next page still under way belongs to the list that goes
         setMessages([]);
         setNext(undefined);
         setCapped(false);
@@ -482,7 +480,7 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
     const shownInbox = query === INBOX && accountId === message.account ? messages : undefined;
     if (act === "archive" || act === "spam") {
       const at = withoutMail(shownInbox ?? cached?.messages ?? [], message.id).at;
-      archived.current.set(message.id, { mail: summaryOf(message), at });
+      archived.current.set(message.id, { mail: summaryOf(message), at, inbox });
       if (cached) lists.set(inbox, { ...cached, messages: withoutMail(cached.messages, message.id).messages });
       if (shownInbox) {
         setMessages(withoutMail(shownInbox, message.id).messages);
@@ -501,10 +499,11 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
     }
   }
 
-  /** The index of the mail after this one in the shown list, by its old place when it left the list; -1 for none. */
+  /** The index of the mail after this one in the shown list, by its old place when it left that same list; -1 for none. */
   function nextIndex(id: string): number {
     const index = messages.findIndex((hit) => hit.id === id);
-    const next = index >= 0 ? index + 1 : (archived.current.get(id)?.at ?? -1);
+    const left = archived.current.get(id);
+    const next = index >= 0 ? index + 1 : left?.inbox === listKey(accountId, query) ? left.at : -1;
     return next >= 0 && next < messages.length ? next : -1;
   }
 
@@ -899,11 +898,11 @@ function DiscardUnread({ mailId, onDiscard }: { mailId?: string; onDiscard: () =
 
 /** One open mail, keyed by it: the acts and what the model wrote about it start again for each mail. */
 function OpenMail({ message, accounts, onBack, backLabel, assist, settings, onAct, related, onActed, nextIndex, onOpenIndex }: { message: MailMessage } & OpenMailProps) {
-  const acts = useMailActs(message.id, message.inInbox, message.archived, onAct, (act) => onActed(act, message), message.inSpam, false, message.account);
+  const acts = useMailActs(message.id, message.inInbox, message.archived, onAct, (act) => onActed(act, message), message.inSpam);
   const own = accounts.find((account) => account.id === message.account);
   const canAct = own === undefined || own.archive || own.spam;
   // The report offers it for Gmail; it does not cover another account.
-  const reportSpam = message.account !== GMAIL && own?.spam === true;
+  const reportSpam = !inGmail(message.id) && own?.spam === true;
   const next = nextIndex(message.id);
   const openNext = next >= 0 ? () => onOpenIndex(next) : undefined;
   return (

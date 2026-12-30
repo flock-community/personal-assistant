@@ -8,7 +8,7 @@ use crate::port::inbound::{
     MAIL_CAP, Mail, MailAccount, MailAct, MailLabel, MailListRefused, MailMessage, MailSearch, MailSummary,
     MailUnavailable,
 };
-use crate::port::outbound::{Connector, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSED, MAIL_SIGN_IN_REFUSED};
+use crate::port::outbound::{Connector, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSALS, MAIL_SIGN_IN_REFUSED};
 
 const INBOX: &str = "in:inbox";
 /// The Connector's most hits for one call.
@@ -35,18 +35,27 @@ impl MailService {
     async fn lookup(&self, tool: &str, account: &str, arguments: Value) -> Result<Value, LookupFailed> {
         let connector = self.enabled().find(|c| c.name() == account).ok_or(LookupFailed::Unavailable)?;
         let text = connector.call(tool, &arguments.to_string()).await.map_err(|e| match e.0.as_str() {
-            MAIL_SEARCH_REFUSED => LookupFailed::SearchRefused,
             MAIL_NOT_FOUND => LookupFailed::NotFound,
             MAIL_SIGN_IN_REFUSED => LookupFailed::SignInRefused,
-            _ => LookupFailed::Unavailable,
+            text => match MAIL_SEARCH_REFUSALS.into_iter().find(|refusal| *refusal == text) {
+                Some(refusal) => LookupFailed::SearchRefused(refusal),
+                None => LookupFailed::Unavailable,
+            },
         })?;
         serde_json::from_str(&text).map_err(|_| LookupFailed::Unavailable)
     }
 }
 
+/// Whether what is made about this mail may be stored: always for Gmail, and else while its account is in use. A removal
+/// deletes what was stored for the account, so nothing may come after it.
+pub(super) fn may_store(mail: &dyn Mail, mail_id: &str) -> bool {
+    let account = account_of(mail_id);
+    account == GMAIL || mail.accounts().iter().any(|own| own.id == account)
+}
+
 enum LookupFailed {
     Unavailable,
-    SearchRefused,
+    SearchRefused(&'static str),
     SignInRefused,
     NotFound,
 }
@@ -134,7 +143,7 @@ impl Mail for MailService {
         let take = PAGE.min(MAIL_CAP - read);
         let arguments = json!({ "query": query, "max_results": take, "page_token": token });
         let page = self.lookup("search_messages", account, arguments).await.map_err(|e| match e {
-            LookupFailed::SearchRefused => MailListRefused::Query,
+            LookupFailed::SearchRefused(why) => MailListRefused::Query(why),
             LookupFailed::SignInRefused => MailListRefused::SignIn,
             LookupFailed::Unavailable | LookupFailed::NotFound => MailUnavailable.into(),
         })?;

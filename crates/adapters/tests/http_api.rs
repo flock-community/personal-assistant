@@ -1903,11 +1903,12 @@ async fn the_mail_accounts_are_listed_and_a_list_reads_the_account_it_names() {
     assert_eq!((&mail["account"], &mail["body"]), (&json!("mail-work"), &json!("Hi")));
     assert_eq!(on.call("GET", "/mail/m1", None).await.1["account"], "gmail");
 
-    let refusal = pa_application::port::outbound::MAIL_SEARCH_REFUSED;
-    *work.error.lock().unwrap() = Some(refusal.into());
-    let (status, refused) = on.call("GET", "/mail?q=x&account=mail-work", None).await;
-    assert_eq!((status, &refused["code"]), (400, &json!("mail-search-refused")));
-    assert_eq!(refused["description"], refusal);
+    for refusal in pa_application::port::outbound::MAIL_SEARCH_REFUSALS {
+        *work.error.lock().unwrap() = Some(refusal.into());
+        let (status, refused) = on.call("GET", "/mail?q=x&account=mail-work", None).await;
+        assert_eq!((status, &refused["code"]), (400, &json!("mail-search-refused")));
+        assert_eq!(refused["description"], refusal);
+    }
     let refusal = pa_application::port::outbound::MAIL_SIGN_IN_REFUSED;
     *work.error.lock().unwrap() = Some(refusal.into());
     let (status, refused) = on.call("GET", "/mail?account=mail-work", None).await;

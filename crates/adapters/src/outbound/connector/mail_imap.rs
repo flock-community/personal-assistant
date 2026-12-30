@@ -4,7 +4,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use pa_application::feature::{Outcome, Refusal};
 use pa_application::port::outbound::{
-    CONNECTOR_REFUSED, Connector, ConnectorError, ExtensionStorage, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSED,
+    CONNECTOR_REFUSED, Connector, ConnectorError, ExtensionStorage, MAIL_NOT_FOUND, MAIL_SEARCH_REFUSALS,
     MAIL_SIGN_IN_REFUSED, StoreError,
 };
 use pa_domain::connector::{ConnectorTool, ToolKind};
@@ -48,7 +48,7 @@ pub fn save_mail_accounts(
 }
 
 /// A mail account at an IMAP server: the same program as Gmail's, in a process of its own that gets only this account
-/// (ADR 0022, ADR 0089). It searches and reads, and moves a mail between the inbox, the archive and Spam; the model is
+/// (ADR 0022, ADR 0094). It searches and reads, and moves a mail between the inbox, the archive and Spam; the model is
 /// offered the two Lookups only (`button_only` of the OutboundPort). The program starts every mail id with the name of
 /// the account.
 pub struct ImapMailConnector {
@@ -209,15 +209,17 @@ impl Connector for ImapMailConnector {
         if !result.is_error {
             return Ok(result.text);
         }
+        // A password is refused at the login, before any change.
+        if result.text == SIGN_IN_REFUSED {
+            return Err(ConnectorError(MAIL_SIGN_IN_REFUSED.into()));
+        }
         let reads = ["search_messages", "get_message"].contains(&tool);
         if !reads && refused(&result.text) {
             return Err(ConnectorError(CONNECTOR_REFUSED.into()));
         }
-        if result.text == SIGN_IN_REFUSED {
-            return Err(ConnectorError(MAIL_SIGN_IN_REFUSED.into()));
-        }
-        // The program's own two sentences; any other text could hold what the server said.
-        let known = [MAIL_SEARCH_REFUSED, MAIL_NOT_FOUND].into_iter().find(|text| *text == result.text);
+        // The program's own sentences; any other text could hold what the server said.
+        let mut known = MAIL_SEARCH_REFUSALS.into_iter().chain([MAIL_NOT_FOUND]);
+        let known = known.find(|text| *text == result.text);
         Err(ConnectorError(known.unwrap_or("The Connector reported an error").into()))
     }
 }
@@ -227,7 +229,7 @@ impl Connector for ImapMailConnector {
 fn refused(text: &str) -> bool {
     const TEXTS: [&str; 8] = [
         MAIL_NOT_FOUND,
-        SIGN_IN_REFUSED,
+        "the mail server does not take a password",
         "This mail account does not offer that",
         "id is not a mail of this account",
         "the mail account cannot move a mail",

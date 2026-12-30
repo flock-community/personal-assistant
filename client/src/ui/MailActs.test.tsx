@@ -174,7 +174,7 @@ describe("MailActsPanel", () => {
 });
 
 /** The controller of the hook, with the state, the calls and the focus requests recorded. */
-function controlled(answers: (MailActOutcome | Error)[], account?: string) {
+function controlled(answers: (MailActOutcome | Error)[], mailId?: string) {
   let state: MailActState = { kind: "idle" };
   const sent: { act: MailAct; choice?: ApprovalChoice }[] = [];
   const focused: string[] = [];
@@ -192,7 +192,7 @@ function controlled(answers: (MailActOutcome | Error)[], account?: string) {
     },
     focus: (target) => void focused.push(target),
     onDone: (act) => void done.push(act),
-    account,
+    mailId,
   });
   return { controller, sent, focused, done, state: () => state };
 }
@@ -300,7 +300,7 @@ describe("a mail of another account than Gmail", () => {
 
   it("is not told about All Mail, Gmail or 30 days", async () => {
     const done = { ...work, status: "DONE" as const };
-    const run = controlled([done, done, done, done], "mail-work");
+    const run = controlled([done, done, done, done], "mail-work_1-a");
     const texts: string[] = [];
     for (const act of ["archive", "unarchive", "spam", "unspam"] as const) {
       await run.controller.start(act);
@@ -318,14 +318,23 @@ describe("a mail of another account than Gmail", () => {
   it("names the mail account in a failure, and says why the server can refuse", async () => {
     const codes = ["mail-act-failed", "mail-act-refused", "mail-unavailable", "mail-not-in-spam"];
     for (const error of [new Error("offline"), ...codes.map((code) => new BackendRejected(code))]) {
-      expect(actFailure(error, "mail-work")).not.toContain("Gmail");
+      expect(actFailure(error, "mail-work_1-a")).not.toContain("Gmail");
     }
-    const run = controlled([new BackendRejected("mail-act-refused")], "mail-work");
+    const run = controlled([new BackendRejected("mail-act-refused")], "mail-work_1-a");
     await run.controller.start("archive");
     expect(run.state()).toEqual({
       kind: "failed",
       text: "The mail server refused the change, for example because it has no folder for it or cannot move mail. Nothing was changed.",
       noRetry: true,
+    });
+  });
+
+  it("says the server refused the password, and offers Retry for after it is replaced", async () => {
+    const run = controlled([new BackendRejected("mail-sign-in-refused")], "mail-work_1-a");
+    await run.controller.start("archive");
+    expect(run.state()).toEqual({
+      kind: "failed",
+      text: "The mail server refused the password of this account. Nothing was changed. Enter the new one on the Features page, under Other mail accounts.",
     });
   });
 });

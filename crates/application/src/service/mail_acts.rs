@@ -6,6 +6,7 @@ use pa_domain::mail::{InboxRowClosed, MailAssistKind, account_of};
 use pa_domain::model::ApprovalId;
 use serde_json::json;
 
+use super::mail::may_store;
 use super::mail_assist::parse_verdict;
 use super::mail_run_acts::still_applied;
 use super::outbound::ButtonAct;
@@ -146,10 +147,12 @@ impl MailActs for MailActService {
             }
             ButtonAct::Failed => MailActOutcome::Failed,
             ButtonAct::Refused => return Ok(MailActOutcome::Refused),
+            ButtonAct::SignInRefused => return Ok(MailActOutcome::SignInRefused),
             ButtonAct::NotOnOffer => return Ok(MailActOutcome::Unavailable),
         };
-        // Stored after the send, so a send that was not on offer or refused leaves no grant. A failed call may have been made, so it keeps it.
-        if new_always {
+        // Stored after the send, so a send that was not on offer or refused leaves no grant. A failed call may have been made, so it keeps it,
+        // unless the account was removed during the call.
+        if new_always && may_store(self.mail.as_ref(), mail_id) {
             self.approvals.grant(&StandingApproval {
                 id: approval,
                 connector: connector.into(),

@@ -22,6 +22,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// The most the server may answer to one command. The largest answers are one mail and the hits of a wide search.
 const MAX_ANSWER_BYTES: usize = 32 * 1024 * 1024;
 const MAX_DEPTH: usize = 32;
+const LOGIN: &str = "AUTHENTICATE PLAIN";
 
 /// How much of one mail is read. Its text comes before its attachments in nearly every mail.
 /// shortcut: text after 2 MB of attachments is not found. Upgrade by reading BODYSTRUCTURE and fetching the text part.
@@ -46,6 +47,8 @@ pub enum Command<'a> {
     /// What the server can do. Many servers name `MOVE` only after the login.
     Capability,
     List,
+    /// As `List`, for a server that gives the marks of the folders only when asked (RFC 6154).
+    ListWithMarks,
     Open {
         folder: &'a str,
         write: bool,
@@ -162,6 +165,7 @@ impl Command<'_> {
                 Self::Noop => "NOOP".into(),
                 Self::Capability => "CAPABILITY".into(),
                 Self::List => r#"LIST "" "*""#.into(),
+                Self::ListWithMarks => r#"LIST "" "*" RETURN (SPECIAL-USE)"#.into(),
                 Self::Open { folder, write: true } => format!("SELECT {}", quoted(folder)?),
                 Self::Open { folder, write: false } => format!("EXAMINE {}", quoted(folder)?),
                 Self::Search(query) => {
@@ -333,10 +337,16 @@ impl Connection {
         Ok(connection)
     }
 
-    /// The address and the password go base64 encoded, so nothing in them is read as a command.
+    /// The address and the password go base64 encoded, so nothing in them is read as a command. They go when the server
+    /// asks for them: not every server takes them on the line of the command (SASL-IR).
     async fn login(&mut self, address: &str, password: &str) -> Result<(), Failure> {
+        if !announces(&self.send(&Command::Capability).await?.lines, "AUTH=PLAIN") {
+            return Err(Failure::PasswordNotTaken);
+        }
         let identity = STANDARD.encode(format!("\0{address}\0{password}"));
-        let answer = self.exchange(&format!("AUTHENTICATE PLAIN {identity}"), Vec::new()).await?;
+        let tag = self.tag();
+        self.write(format!("{tag} {LOGIN}\r\n").as_bytes()).await?;
+        let answer = self.answer(&tag, vec![(identity.into_bytes(), String::new())]).await?;
         match answer.refused {
             None => Ok(()),
             // Servers have no fixed list. These say "later"; every other refusal is about the account or the password.
@@ -354,24 +364,28 @@ impl Connection {
         self.exchange(&line, literals).await
     }
 
-    async fn exchange(&mut self, line: &str, literals: Vec<(Vec<u8>, String)>) -> Result<Answer, Failure> {
+    fn tag(&mut self) -> String {
         self.commands += 1;
-        let tag = format!("a{}", self.commands);
-        let mut literals = literals.into_iter().peekable();
-        // The server asks for a literal once it read the line up to its length.
-        let ending = |next: Option<&(Vec<u8>, String)>| match next {
-            Some((literal, _)) => format!(" {{{}}}\r\n", literal.len()),
-            None => "\r\n".to_string(),
-        };
-        self.write(format!("{tag} {line}{}", ending(literals.peek())).as_bytes()).await?;
+        format!("a{}", self.commands)
+    }
+
+    async fn exchange(&mut self, line: &str, literals: Vec<(Vec<u8>, String)>) -> Result<Answer, Failure> {
+        let tag = self.tag();
+        self.write(format!("{tag} {line}{}", ending(literals.first())).as_bytes()).await?;
+        self.answer(&tag, literals).await
+    }
+
+    /// Reads the answer to the command with this tag, and sends each of `parts` when the server asks for it.
+    async fn answer(&mut self, tag: &str, parts: Vec<(Vec<u8>, String)>) -> Result<Answer, Failure> {
+        let mut parts = parts.into_iter().peekable();
         let mut size = 0;
         let mut lines = Vec::new();
         loop {
             let line = self.line(&mut size).await?;
             if starts_with(&line, b"+") {
-                // The server waits for the literal, or, after a refused login, for an empty line.
-                let (mut next, after) = literals.next().unwrap_or_default();
-                next.extend(format!("{after}{}", ending(literals.peek())).bytes());
+                // The server waits for the next part, or, after a refused login, for an empty line.
+                let (mut next, after) = parts.next().unwrap_or_default();
+                next.extend(format!("{after}{}", ending(parts.peek())).bytes());
                 self.write(&next).await?;
             } else if starts_with(&line, b"* BYE") {
                 return Err(Failure::Unreachable);
@@ -432,6 +446,24 @@ impl Connection {
             pieces.push(Piece::Literal(literal));
         }
     }
+}
+
+/// The end of a line before `next`: the server asks for a literal once it read the line up to its length.
+fn ending(next: Option<&(Vec<u8>, String)>) -> String {
+    match next {
+        Some((literal, _)) => format!(" {{{}}}\r\n", literal.len()),
+        None => "\r\n".to_string(),
+    }
+}
+
+/// Whether the answer to `Capability` names this one.
+pub fn announces(capabilities: &[Vec<Value>], name: &str) -> bool {
+    capabilities
+        .iter()
+        .filter(|line| line.first().and_then(Value::text) == Some("CAPABILITY"))
+        .flatten()
+        .filter_map(Value::text)
+        .any(|own| own.eq_ignore_ascii_case(name))
 }
 
 fn tls_config() -> Result<ClientConfig, rustls::Error> {

@@ -33,7 +33,7 @@ fn not_offered<T>() -> Result<T, Failure> {
 
 /// The user's mailbox behind the nine tools: the Gmail API with a refresh token, IMAP with an app password (ADR 0089),
 /// or a mail account at another IMAP server. There is one method for each tool, so no way can do more than another.
-/// Every mail account searches and reads; it refuses each tool it has no method for, so another account changes no label.
+/// Every mail account searches, reads, archives and reports spam. The methods for labels refuse unless Gmail has them.
 #[allow(async_fn_in_trait)]
 pub trait Mailbox {
     async fn search(&self, query: &str, max_results: u32) -> Result<Vec<MessageSummary>, Failure> {
@@ -66,21 +66,13 @@ pub trait Mailbox {
         not_offered()
     }
 
-    async fn archive(&self, _message_id: &str) -> Result<InboxChange, Failure> {
-        not_offered()
-    }
+    async fn archive(&self, message_id: &str) -> Result<InboxChange, Failure>;
 
-    async fn unarchive(&self, _message_id: &str) -> Result<InboxChange, Failure> {
-        not_offered()
-    }
+    async fn unarchive(&self, message_id: &str) -> Result<InboxChange, Failure>;
 
-    async fn report_spam(&self, _message_id: &str) -> Result<SpamChange, Failure> {
-        not_offered()
-    }
+    async fn report_spam(&self, message_id: &str) -> Result<SpamChange, Failure>;
 
-    async fn unreport_spam(&self, _message_id: &str) -> Result<SpamChange, Failure> {
-        not_offered()
-    }
+    async fn unreport_spam(&self, message_id: &str) -> Result<SpamChange, Failure>;
 }
 
 fn tools() -> Value {

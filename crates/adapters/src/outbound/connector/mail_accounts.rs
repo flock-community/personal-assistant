@@ -14,12 +14,13 @@ use super::mail_imap::{
 };
 
 /// The key of the names of removed accounts, a JSON list. Old Approvals, Disclosures and mail ids still hold such a
-/// name, so no later account gets it.
+/// name, so no later account gets it. The name of an account that is still stored is there while its removal is not
+/// finished: that account is not used.
 const REMOVED_NAMES: &str = "removed-names";
 /// The key that is there while the user switched the accounts off.
 const OFF: &str = "off";
 
-/// The mail accounts the user added (ADR 0089): stored in the Feature's own storage, each with a Connector from the
+/// The mail accounts the user added (ADR 0094): stored in the Feature's own storage, each with a Connector from the
 /// start of the backend after it was added.
 pub struct MailAccounts {
     program: String,
@@ -34,7 +35,7 @@ pub struct MailAccounts {
 }
 
 impl MailAccounts {
-    /// With a Connector for each stored account. One that cannot be used is left out, so it does not stop the start.
+    /// With a Connector for each stored account. One that cannot be used, or whose removal did not finish, is left out.
     pub fn start(
         program: String,
         test_server: Option<String>,
@@ -42,7 +43,7 @@ impl MailAccounts {
         approvals: Arc<dyn ApprovalStore>,
         assist: Arc<dyn MailAssistStore>,
     ) -> Self {
-        let stored = mail_accounts(&storage).unwrap_or_else(|e| {
+        let stored = accounts_in_use(&storage).unwrap_or_else(|e| {
             tracing::warn!(error = %e, "the backend starts without the mail accounts");
             Vec::new()
         });
@@ -73,19 +74,14 @@ impl MailAccounts {
     }
 
     fn use_of(&self, account: &str) -> Result<MailAccountUse, StoreError> {
-        let on = self.on()?;
+        if removed_names(&self.storage)?.iter().any(|removed| removed == account) {
+            return Ok(MailAccountUse::HalfRemoved);
+        }
         Ok(match self.connector(account) {
             None => MailAccountUse::AtNextStart,
-            Some(connector) if on && !connector.enabled() => MailAccountUse::HalfRemoved,
             Some(connector) if connector.password_refused() => MailAccountUse::PasswordRefused,
             Some(_) => MailAccountUse::InUse,
         })
-    }
-
-    fn removed_names(&self) -> Result<Vec<String>, StoreError> {
-        let Some(text) = self.storage.get(REMOVED_NAMES)? else { return Ok(Vec::new()) };
-        serde_json::from_str(&text)
-            .map_err(|_| StoreError("the names of the removed mail accounts could not be read".into()))
     }
 
     /// None for a new name, and for the name of an account in use at the same address and server: that one gets a new
@@ -100,7 +96,9 @@ impl MailAccounts {
         Ok(if !is_mail_account(&connector_name(name)) {
             Some("Use 1 to 12 lowercase letters or digits, such as work.")
         } else if let Some(account) = same_name {
-            if account.address != entry.address || !account.server.eq_ignore_ascii_case(&entry.server) {
+            if !account.address.eq_ignore_ascii_case(&entry.address)
+                || !account.server.eq_ignore_ascii_case(&entry.server)
+            {
                 Some(
                     "You already have a mail account with this name, at another address or server. Choose another name. \
                      To change its password, enter the address and the server it has now.",
@@ -110,11 +108,22 @@ impl MailAccounts {
             } else {
                 None
             }
-        } else if self.removed_names()?.iter().any(|removed| removed == name) {
+        } else if removed_names(&self.storage)?.iter().any(|removed| removed == name) {
             Some("An account you removed had this name, and it is not used again. Choose another one.")
         } else {
             None
         })
+    }
+
+    /// Keeps the name, which takes the account out of use for good. Nothing is deleted before it.
+    fn mark_removed(&self, name: &str) -> Result<(), StoreError> {
+        let mut names = removed_names(&self.storage)?;
+        if names.iter().any(|removed| removed == name) {
+            return Ok(());
+        }
+        names.push(name.into());
+        let text = serde_json::to_string(&names).expect("a list of names serialises");
+        self.storage.set(REMOVED_NAMES, &text)
     }
 
     /// Deletes the account with its password last, so whatever fails before leaves it on the page. What Mail assist made
@@ -130,16 +139,24 @@ impl MailAccounts {
         for mail in made.chain(failed).filter(|mail| account_of(mail) == connector_name(name)) {
             self.assist.delete_for_mail(&mail)?;
         }
-        let mut names = self.removed_names()?;
-        if !names.iter().any(|removed| removed == name) {
-            names.push(name.into());
-            let text = serde_json::to_string(&names).expect("a list of names serialises");
-            self.storage.set(REMOVED_NAMES, &text)?;
-        }
         let kept: Vec<MailAccountEntry> =
             stored.iter().filter(|account| account.name != name).cloned().collect();
         save_mail_accounts(&self.storage, &kept)
     }
+}
+
+fn removed_names(storage: &ExtensionStorage) -> Result<Vec<String>, StoreError> {
+    let Some(text) = storage.get(REMOVED_NAMES)? else { return Ok(Vec::new()) };
+    serde_json::from_str(&text)
+        .map_err(|_| StoreError("the names of the removed mail accounts could not be read".into()))
+}
+
+/// The stored accounts without those whose removal did not finish.
+fn accounts_in_use(storage: &ExtensionStorage) -> Result<Vec<MailAccountEntry>, StoreError> {
+    let removed = removed_names(storage)?;
+    let mut stored = mail_accounts(storage)?;
+    stored.retain(|account| !removed.contains(&account.name));
+    Ok(stored)
 }
 
 fn refused(key: &str, reason: &str) -> Outcome {
@@ -165,15 +182,15 @@ impl MailAccountSetup for MailAccounts {
         {
             let _change = self.change();
             if on {
-                let stored = mail_accounts(&self.storage)?;
+                let stored = accounts_in_use(&self.storage)?;
                 self.storage.remove(OFF)?;
                 // A removed account keeps its Connector until the backend stops, and stays off.
                 for connector in stored.iter().filter_map(|account| self.connector(&account.name)) {
                     connector.turn(true);
                 }
             } else {
-                self.running.iter().for_each(|connector| connector.turn(false));
                 self.storage.set(OFF, "true")?;
+                self.running.iter().for_each(|connector| connector.turn(false));
             }
         }
         if !on {
@@ -191,14 +208,19 @@ impl MailAccountSetup for MailAccounts {
         server: &str,
         password: &str,
     ) -> Result<Outcome, StoreError> {
-        let entry = MailAccountEntry {
+        let mut entry = MailAccountEntry {
             name: name.trim().into(),
             address: address.trim().into(),
             server: server.trim().into(),
             password: password.into(),
         };
-        if let Some(why) = self.name_refused(&entry, &mail_accounts(&self.storage)?)? {
+        let stored = mail_accounts(&self.storage)?;
+        if let Some(why) = self.name_refused(&entry, &stored)? {
             return Ok(refused("name", why));
+        }
+        // The new password is tried with the address as it is stored, which is how it will be used.
+        if let Some(account) = stored.into_iter().find(|account| account.name == entry.name) {
+            entry.address = account.address;
         }
         if !is_address(&entry.address) {
             return Ok(refused("address", "Enter the whole address, such as name@example.org."));
@@ -241,6 +263,7 @@ impl MailAccountSetup for MailAccounts {
             if stored.iter().all(|account| account.name != name) {
                 return Ok(());
             }
+            self.mark_removed(name)?;
             if let Some(connector) = connector {
                 connector.turn(false);
             }
@@ -258,7 +281,6 @@ impl MailAccountSetup for MailAccounts {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     use pa_application::port::outbound::ExtensionStore;
@@ -268,11 +290,11 @@ mod tests {
 
     use super::*;
 
-    /// A storage whose writes fail while `broken`.
+    /// A storage in which the key `broken` cannot be written.
     #[derive(Default)]
     struct Storage {
         kept: InMemoryStore,
-        broken: AtomicBool,
+        broken: Mutex<Option<&'static str>>,
     }
 
     impl ExtensionStore for Storage {
@@ -281,7 +303,7 @@ mod tests {
         }
 
         fn set(&self, extension: &str, key: &str, value: &str) -> Result<(), StoreError> {
-            if self.broken.load(Ordering::SeqCst) {
+            if *self.broken.lock().unwrap() == Some(key) {
                 return Err(StoreError("the disk is full".into()));
             }
             ExtensionStore::set(&self.kept, extension, key, value)
@@ -321,20 +343,43 @@ mod tests {
                 granted_at: chrono::DateTime::UNIX_EPOCH,
             })
             .unwrap();
-        stored.broken.store(true, Ordering::SeqCst);
-
+        *stored.broken.lock().unwrap() = Some(REMOVED_NAMES);
         assert!(accounts.remove("work").await.is_err());
+        assert_eq!(accounts.accounts().unwrap()[0].now, MailAccountUse::InUse, "nothing was deleted yet");
+        assert_eq!(approvals.standing_always().unwrap().len(), 1);
 
-        let listed = accounts.accounts().unwrap();
-        assert_eq!((listed.len(), listed[0].now), (1, MailAccountUse::HalfRemoved));
-        assert!(accounts.connectors().all(|connector| !connector.enabled()));
+        *stored.broken.lock().unwrap() = Some("accounts");
+        assert!(accounts.remove("work").await.is_err());
         assert!(approvals.standing_always().unwrap().is_empty());
 
-        stored.broken.store(false, Ordering::SeqCst);
-        accounts.remove("work").await.unwrap();
-        assert!(accounts.accounts().unwrap().is_empty());
+        let storage = ExtensionStorage::new(stored.clone(), super::super::MAIL_ACCOUNTS);
+        let restarted =
+            MailAccounts::start("/bin/cat".into(), None, storage, approvals.clone(), approvals.clone());
+        for accounts in [&*accounts, &restarted] {
+            for on in [None, Some(false), Some(true)] {
+                if let Some(on) = on {
+                    accounts.switch(on).await.unwrap();
+                }
+                let listed = accounts.accounts().unwrap();
+                assert_eq!((listed.len(), listed[0].now), (1, MailAccountUse::HalfRemoved), "{on:?}");
+                assert!(accounts.connectors().all(|connector| !connector.enabled()), "{on:?}");
+            }
+        }
+
+        *stored.broken.lock().unwrap() = None;
+        restarted.remove("work").await.unwrap();
+        assert!(restarted.accounts().unwrap().is_empty());
         accounts.switch(true).await.unwrap();
         assert!(accounts.connectors().all(|connector| !connector.enabled()), "a removed account stays off");
+    }
+
+    #[tokio::test]
+    async fn a_switch_off_that_cannot_be_stored_leaves_the_accounts_in_use() {
+        let (stored, _, accounts) = started();
+        *stored.broken.lock().unwrap() = Some(OFF);
+        assert!(accounts.switch(false).await.is_err());
+        assert!(accounts.connectors().all(|connector| connector.enabled()));
+        assert_eq!(accounts.accounts().unwrap()[0].now, MailAccountUse::InUse);
     }
 
     #[tokio::test]
@@ -371,7 +416,7 @@ mod tests {
         let program = program.to_string_lossy().to_string();
         let accounts = Arc::new(MailAccounts::start(program, None, storage, approvals.clone(), approvals));
         let replace = |accounts: Arc<MailAccounts>| async move {
-            accounts.add("work", "me@example.org", "IMAP.example.org", "new-word").await.unwrap()
+            accounts.add("work", "Me@Example.org", "IMAP.example.org", "new-word").await.unwrap()
         };
         let password = || {
             let text =
@@ -382,13 +427,13 @@ mod tests {
         assert!(replace(accounts.clone()).await.is_ok());
         assert_eq!(password(), Some("new-word"));
 
-        stored.broken.store(true, Ordering::SeqCst);
+        *stored.broken.lock().unwrap() = Some("accounts");
         assert!(accounts.remove("work").await.is_err());
-        stored.broken.store(false, Ordering::SeqCst);
+        *stored.broken.lock().unwrap() = None;
         let Err(Refusal::Invalid { reason, .. }) = replace(accounts.clone()).await else { panic!("refused") };
         assert!(reason.contains("Remove it again"), "{reason}");
 
-        accounts.switch(true).await.unwrap();
+        ExtensionStore::remove(&*stored, super::super::MAIL_ACCOUNTS, REMOVED_NAMES).unwrap();
         let replacing = tokio::spawn(replace(accounts.clone()));
         tokio::time::sleep(Duration::from_millis(100)).await;
         accounts.remove("work").await.unwrap();

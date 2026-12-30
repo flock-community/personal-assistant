@@ -131,9 +131,14 @@ async fn for_mail_account(env: &HashMap<String, String>, login: bool) -> ExitCod
             "The server refused the address or the password. Many services want an app password here, not the password \
              you sign in with.",
         ),
-        Err(Failure::Unreachable) => {
+        Err(Failure::Unreachable | Failure::TimedOut) => {
             ("server", "The server could not be reached. Check its name, or try again later.")
         }
+        Err(Failure::PasswordNotTaken) => (
+            "server",
+            "This server does not take a password over IMAP. Some services, such as Microsoft, take only their own \
+             sign-in, which the assistant does not have.",
+        ),
         Err(_) => ("server", "The server answered, but not in a way the assistant can use to log in."),
     };
     println!("{}", json!({ "error": error, "about": about }));

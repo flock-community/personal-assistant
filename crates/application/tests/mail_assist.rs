@@ -1651,3 +1651,59 @@ async fn a_draft_whose_mail_another_account_does_not_return_names_that_account()
 
     assert_eq!(page.messages[0].subject, "The mail account work did not return this mail");
 }
+
+/// The account is removed while the model writes: what was deleted with it does not come back.
+#[tokio::test]
+async fn nothing_is_kept_for_a_mail_whose_account_is_removed_while_the_model_answers() {
+    let (fakes, work) = with_work();
+    *work.off_after.lock().unwrap() = Some("get_message".into());
+    services(&fakes).mail_assist.summary("mail-work_1-a").await.unwrap();
+
+    let (failing, work) = with_work();
+    *work.off_after.lock().unwrap() = Some("get_message".into());
+    failing.model.verdict(Err(ModelError::Failed("down".into())));
+    assert!(services(&failing).mail_assist.verdict("mail-work_1-a").await.is_err());
+
+    for fakes in [fakes, failing] {
+        assert!(fakes.store.all().unwrap().is_empty());
+        assert!(fakes.store.failures().unwrap().is_empty());
+    }
+}
+
+/// Each read of an account that does not answer can take half a minute.
+#[tokio::test]
+async fn the_drafts_ask_an_account_that_does_not_answer_once_and_gmail_for_each_mail() {
+    let (fakes, work) = with_work();
+    let services = services(&fakes);
+    for mail in ["mail-work_1-a", "mail-work_1-b", "mail-work_1-c", "m1", "m2"] {
+        services.mail_assist.save_draft(mail, "First").await.unwrap();
+    }
+    let before = (work.calls().len(), get_message_calls(&fakes));
+    work.fail("get_message");
+    fakes.gmail.as_ref().unwrap().fail("get_message");
+
+    let page = services.mail_assist.drafts(None).await.unwrap();
+
+    assert_eq!((work.calls().len() - before.0, get_message_calls(&fakes) - before.1), (1, 2));
+    let of_work =
+        page.messages.iter().filter(|mail| mail.subject.contains("mail account work did not return"));
+    assert_eq!((page.messages.len(), of_work.count()), (5, 3));
+
+    // A mail that is gone is an answer.
+    *work.failing.lock().unwrap() = None;
+    *work.error.lock().unwrap() = Some(pa_application::port::outbound::MAIL_NOT_FOUND.into());
+    let before = work.calls().len();
+    services.mail_assist.drafts(None).await.unwrap();
+    assert_eq!(work.calls().len() - before, 3);
+}
+
+#[tokio::test]
+async fn the_model_is_told_which_account_a_mail_came_from() {
+    let (fakes, _) = with_work();
+    let services = services(&fakes);
+    services.mail_assist.summary("mail-work_1-a").await.unwrap();
+    services.mail_assist.summary("m1").await.unwrap();
+    let prompts = fakes.model.mail_prompts.lock().unwrap();
+    assert!(prompts[0].mail.starts_with("Result of mail-work get_message."), "{}", prompts[0].mail);
+    assert!(prompts[1].mail.starts_with("Result of gmail get_message."), "{}", prompts[1].mail);
+}

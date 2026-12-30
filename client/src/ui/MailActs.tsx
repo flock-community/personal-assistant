@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { BackendRejected, type ApprovalChoice, type MailActOutcome } from "../capture/port";
 import { CHOICE_LABEL, formatArguments, toolKindExplanation, toolKindLabel } from "./approvals";
+import { inGmail } from "./mail";
 
 /** `spam` and `unspam` are Report spam and Not spam (ADR 0078). */
 export type MailAct = "archive" | "unarchive" | "spam" | "unspam";
@@ -52,22 +53,24 @@ const DONE_ELSEWHERE: Record<MailAct, string> = {
 };
 
 /** Why an act did not go through. A failed call after its Disclosure may still have changed the mail. */
-export function actFailure(error: unknown, account = GMAIL): string {
-  const where = account === GMAIL ? "in Gmail" : "in your mail program";
+export function actFailure(error: unknown, mailId?: string): string {
+  const where = inGmail(mailId) ? "in Gmail" : "in your mail program";
   if (!(error instanceof BackendRejected)) return `Backend unreachable. Check the mail ${where} before you try again.`;
   switch (error.code) {
     case "mail-act-failed":
       return `The change may have been made. Check the mail ${where} before you try again.`;
     case "mail-act-refused":
-      return account === GMAIL
+      return inGmail(mailId)
         ? "Gmail refused the change, for example because the mail is in Trash, Spam or Drafts. Nothing was changed."
         : "The mail server refused the change, for example because it has no folder for it or cannot move mail. Nothing was changed.";
+    case "mail-sign-in-refused":
+      return "The mail server refused the password of this account. Nothing was changed. Enter the new one on the Features page, under Other mail accounts.";
     case "mail-not-in-spam":
       return "Nothing was changed: the mail is not in Spam.";
     case "approval-choice-not-offered":
       return "That choice is not offered for this mail. Nothing was changed.";
     default:
-      return `${account === GMAIL ? "Gmail" : "The mail account"} did not answer. Nothing was changed.`;
+      return `${inGmail(mailId) ? "Gmail" : "The mail account"} did not answer. Nothing was changed.`;
   }
 }
 
@@ -80,8 +83,8 @@ export interface MailActIo {
   focus: (target: "approval" | "panel") => void;
   /** The mailbox changed. */
   onDone: (act: MailAct) => void;
-  /** The mail account of the mail; Gmail when absent. */
-  account?: string;
+  /** Tells the mail account of the mail; Gmail when absent. */
+  mailId?: string;
 }
 
 /**
@@ -104,14 +107,14 @@ export function mailActController(io: MailActIo) {
       if (outcome.status === "DENIED") io.setState({ kind: "done", text: DENIED_TEXT });
       else {
         io.onDone(act);
-        io.setState({ kind: "done", text: (io.account ?? GMAIL) === GMAIL ? DONE[act] : DONE_ELSEWHERE[act] });
+        io.setState({ kind: "done", text: inGmail(io.mailId) ? DONE[act] : DONE_ELSEWHERE[act] });
       }
     } catch (error) {
       // The backend refused the choice: Retry asks again, and the backend offers what it offers now.
       if (error instanceof BackendRejected && error.code === "approval-choice-not-offered") last = { act };
       const refused =
         error instanceof BackendRejected && (error.code === "mail-act-refused" || error.code === "mail-not-in-spam");
-      io.setState({ kind: "failed", text: actFailure(error, io.account), noRetry: refused || undefined });
+      io.setState({ kind: "failed", text: actFailure(error, io.mailId), noRetry: refused || undefined });
     }
     io.focus("panel");
   }
@@ -167,7 +170,6 @@ export function useMailActs(
   onChanged: (act: MailAct) => void,
   inSpam = false,
   reported = false,
-  account = GMAIL,
 ): MailActsView {
   const [inbox, setInbox] = useState(inInbox);
   const [spamNow, setSpamNow] = useState(inSpam);
@@ -201,7 +203,7 @@ export function useMailActs(
         setSpamHere(act === "spam");
         latest.current.onChanged(act);
       },
-      account,
+      mailId,
     }),
   );
 

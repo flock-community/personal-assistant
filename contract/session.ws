@@ -1245,7 +1245,8 @@ type MailActOutcome {
    archive, the inbox or Spam. 400 approval-choice-not-offered. 409 mail-act-refused: the Connector or the mail server
    refused the call after its Disclosure, for example because the server has no folder for it; nothing was changed. 424
    mail-unavailable: the mail account is not there or does not offer the act, or the id is not a mail id; nothing was
-   sent. 424 mail-act-failed: the call failed after its Disclosure, so the change may have been made. */
+   sent. 424 mail-sign-in-refused: the mail server no longer takes the password of this account; nothing was changed. 424
+   mail-act-failed: the call failed after its Disclosure, so the change may have been made. */
 endpoint ArchiveMail POST MailActAnswer /mail/{id: String}/archive -> {
   200 -> MailActOutcome
   400 -> Problem

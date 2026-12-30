@@ -12,7 +12,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::port::outbound::{
-    Acted, ApprovalStore, BlockedCallLog, CONNECTOR_REFUSED, Clock, Connector, DisclosureStore, StoreError,
+    Acted, ApprovalStore, BlockedCallLog, CONNECTOR_REFUSED, Clock, Connector, DisclosureStore,
+    MAIL_SIGN_IN_REFUSED, StoreError,
 };
 
 pub const MAY_HAVE_BEEN_MADE: &str = "The call may have been made; check before asking again.";
@@ -86,6 +87,8 @@ pub enum ButtonAct {
     Failed,
     /// The Connector refused the call after its Disclosure was written. Nothing was changed.
     Refused,
+    /// The server of the mail account refused its password after the Disclosure was written. Nothing was changed.
+    SignInRefused,
     /// Not a button act, or its Connector is not on offer. Nothing was written or sent.
     NotOnOffer,
 }
@@ -302,6 +305,7 @@ impl OutboundPort {
                 ButtonAct::Sent
             }
             Err(e) if e.0 == CONNECTOR_REFUSED => ButtonAct::Refused,
+            Err(e) if e.0 == MAIL_SIGN_IN_REFUSED => ButtonAct::SignInRefused,
             // A refused Vault call wrote nothing: its failures are fixed texts about files on this machine.
             Err(_) if target.connector.within_custody() => ButtonAct::Refused,
             Err(e) => {

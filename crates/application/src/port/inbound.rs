@@ -1021,9 +1021,9 @@ pub struct MailAccount {
 pub enum MailListRefused {
     #[error(transparent)]
     Unavailable(#[from] MailUnavailable),
-    /// The account does not take this search. The text is for the user.
-    #[error("{}", super::outbound::MAIL_SEARCH_REFUSED)]
-    Query,
+    /// The account does not do this search. The text is for the user: one of `MAIL_SEARCH_REFUSALS`.
+    #[error("{0}")]
+    Query(&'static str),
     /// The server of the account refused its password. The text is for the user.
     #[error("{}", super::outbound::MAIL_SIGN_IN_REFUSED)]
     SignIn,
@@ -1115,6 +1115,8 @@ pub enum MailActOutcome {
     Failed,
     /// The Connector refused the call, such as Move to inbox of a mail in Trash. Its Disclosure stays; nothing changed.
     Refused,
+    /// The server of the account refused its password. The Disclosure stays; nothing changed.
+    SignInRefused,
     /// Gmail is not connected, or the id is not a mail id. Nothing was stored or sent.
     Unavailable,
     /// Not spam for a mail that is not in Spam. Nothing was asked, stored or sent (ADR 0078).
