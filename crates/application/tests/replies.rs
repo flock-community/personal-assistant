@@ -573,6 +573,23 @@ mod recall {
     }
 
     #[tokio::test]
+    async fn a_chosen_fact_about_a_person_brings_the_other_facts_about_that_person() {
+        let app = App::new();
+        let ria = |text| ExtractedStatement { about: "Ria".into(), ..says(0, text) };
+        app.fakes.model.extraction(Ok(extraction(
+            "Family",
+            vec![ria("Ria likes tennis."), ria("Nuts make her ill."), says(0, "My tennis racket is red.")],
+        )));
+        app.send(None, "family").await;
+        app.fakes.model.choice("1");
+        app.send(None, "Ria and tennis?").await;
+
+        let input = app.last_input();
+        assert!(input.contains("Ria likes tennis.") && input.contains("Nuts make her ill."), "{input}");
+        assert!(!input.contains("racket"), "{input}");
+    }
+
+    #[tokio::test]
     async fn the_choice_reads_the_question_the_user_answers() {
         let app = App::new();
         app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I own a canoe.")])));

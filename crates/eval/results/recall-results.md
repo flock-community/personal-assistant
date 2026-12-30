@@ -171,7 +171,9 @@ unexpected Fact in part 4 over all cases, wherever it ranks, and the Abstention 
 is a rule on distances that was chosen on the tuning cases and lost on the holdout cases, 60 against 64, so it is not in
 the code. "model" is the choice by the chat model. The holdout cases were unseen for the spread rule only;
 the prompt of the choice was written before holdout-2 (recall-holdout-2-cases.json, a third user) existed. holdout-3 is a fourth user, with answers to a question of the
-assistant and Facts filed under other people, written after the review changes were committed.
+assistant and Facts filed under other people, written after the review changes were committed. Its two rows at ea625296 are
+the unseen ones. They led to the rule that a chosen Fact about a person brings that person's other Facts, so its later
+rows are not.
 
 | Date | Commit | Cases | Search | Limit | Min score | Max distance | Selection | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Backstory | Inflection | Total | Unexpected in part 4 | Empty Abstention |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|

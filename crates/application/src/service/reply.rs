@@ -1461,8 +1461,12 @@ impl Core {
         let today = self.ports.clock.now().with_timezone(&self.settings().place.zone).date_naive();
         let prompt =
             choice_prompt(&candidates, &window_query, answered.unwrap_or_default(), &batch_query, today);
-        let chosen = self.choose(&candidates, &prompt, cancels).await;
-        Ok(Recalled { chosen: chosen.unwrap_or_else(|| matched.clone()), matched })
+        let chosen = match self.choose(&candidates, &prompt, cancels).await {
+            // The model names one Fact about a guest and can leave out the allergy, so the person's others come along.
+            Some(chosen) => self.gather_linked(chosen, earlier)?,
+            None => matched.clone(),
+        };
+        Ok(Recalled { chosen, matched })
     }
 
     /// The candidates the model says the reply needs, or None when it gives no usable answer in time or the user stops

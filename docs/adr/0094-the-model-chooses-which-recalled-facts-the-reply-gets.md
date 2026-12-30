@@ -4,8 +4,8 @@ Amends ADR 0015 and ADR 0017.
 
 ## Context
 
-- Rank fusion orders the matched Facts by rank (ADR 0017). A rank does not tell whether a Fact helps the reply, so part 4
-  was filled up to its limit and its token cap with whatever a search returned.
+- Rank fusion orders the matched Facts by rank (ADR 0017). A rank does not tell whether a Fact helps the reply, so part
+  4 was filled up to its limit and its token cap with whatever a search returned.
 - The maximum cosine distance of 0.55 was a guess (ADR 0017). Measured with Qwen3-Embedding-0.6B, it leaves out Facts
   that answer the Message, above all across Dutch and English. At 0.75 every expected Fact passes, and so many others
   that almost no question without an answer gets an empty part 4.
@@ -19,7 +19,8 @@ Before each reply the chat model gets today's date, a numbered list of candidate
 earlier turns, the assistant's last reply and the newest batch, and answers with the numbers of the Facts the reply
 needs, or with none. The candidates are the `context.recall.candidates` (default 20) best Facts of the rank fusion at
 any distance, then every Fact Recall matched without the choice, with the linked Facts of ADR 0007. The reply gets the
-chosen Facts, in the order of the ranking.
+chosen Facts, in the order of the ranking, then the other current Facts of each person a chosen Fact is about (ADR
+0007).
 
 When the call fails, takes more than 5 seconds, or gives any other text, the reply gets every match, as before this ADR.
 Extraction reads the conversation the reply had, and its list of known Facts still holds every match. The matching
@@ -32,6 +33,8 @@ Threads of part 3 also come from every match. `context.recall.choose` switches t
   not overlap, so no limit on it separates them.
 - The model that writes the reply is already loaded. There is no second model to download, to keep in memory or to tune.
 - The answer can only name Facts from the list, so the worst result is a wrong selection, never an invented Fact.
+- For a guest, the model names one Fact and can leave out the allergy. A missing Fact does more harm than one too many,
+  so the person's other Facts follow. With them 52 of 58 needed Facts reached the reply, and 47 without the choice.
 - Extraction can supersede only a Fact it sees (ADR 0015), so its list must not shrink.
 
 ## Considered options
@@ -42,8 +45,10 @@ Threads of part 3 also come from every match. `context.recall.choose` switches t
   nothing fits.
 - **A reranking model.** Not chosen. It needs a download and memory next to the chat model, and its score needs a limit
   again. It is the option to measure when half a second is too long.
-- **The model writes the search query.** Still rejected (ADR 0015). Here it chooses among results that the backend found.
-- **Leave the linked Facts out of the choice.** Rejected. A person with many Facts fills part 4 with all of them.
+- **The model writes the search query.** Still rejected (ADR 0015). Here it chooses among results that the backend
+  found.
+- **Leave the linked Facts out of the choice.** Rejected. A Message that only shares a topic with one Fact about a
+  person then brings all of them.
 
 ## Consequences
 
