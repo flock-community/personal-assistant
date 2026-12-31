@@ -10,7 +10,7 @@ use pa_application::harness::{ConnectorSwitches, Harness};
 use pa_application::port::inbound::SecretStatus;
 use pa_application::port::outbound::CatalogModel;
 use pa_application::settings::{
-    ApprovalSettings, AttachmentSettings, CalendarWrites, ContextParts, MailAssistSettings,
+    ApprovalSettings, AttachmentSettings, CalendarWrites, ChoreSettings, ContextParts, MailAssistSettings,
     MailInboxRunSettings, RecallSettings, RoundSettings, Settings, check_hours,
 };
 use pa_application::transcription::TranscriptionSettings;
@@ -38,6 +38,7 @@ pub struct Config {
     pub vault: VaultConfig,
     pub attachments: AttachmentSettings,
     pub approvals: ApprovalSettings,
+    pub chore: ChoreSettings,
     pub demo: DemoConfig,
 }
 
@@ -711,6 +712,7 @@ impl Config {
                 }
             },
             approvals: self.approvals,
+            chore: self.chore,
         })
     }
 
@@ -812,6 +814,7 @@ impl Config {
         config.transcription.model = s.transcription.model.clone();
         config.transcription.idle_minutes = s.transcription.idle_minutes;
         config.approvals = s.approvals;
+        config.chore = s.chore;
         config.inference.enable_thinking = harness.enable_thinking;
         config.connectors.gmail.enabled = harness.connectors.gmail;
         config.connectors.web_search.enabled = harness.connectors.web_search;

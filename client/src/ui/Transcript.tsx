@@ -6,7 +6,7 @@ import { AttachmentList } from "./AttachmentList";
 import { DisclosureDot, DisclosureList } from "./DisclosureList";
 import { Icon } from "./Icon";
 import { InfoDot } from "./InfoDot";
-import { Markdown } from "./Markdown";
+import { CHORE_ANSWER, Markdown } from "./Markdown";
 import { Reactor } from "./Reactor";
 import { REACTOR_LABEL, type ReactorState } from "./reactorState";
 import { closeOpenMarkdown } from "./partial-markdown";
@@ -82,6 +82,7 @@ export function Reply({
   streaming = false,
   disclosures = [],
   isNew = false,
+  ofChore = false,
 }: {
   message: LocalMessage;
   answered: LocalMessage[];
@@ -91,6 +92,8 @@ export function Reply({
   streaming?: boolean;
   /** What left the machine for this reply (ADR 0020). */
   disclosures?: Disclosure[];
+  /** The answer of a Chore (ADR 0100). */
+  ofChore?: boolean;
 }) {
   const name = useAssistantName();
   const re = answered.map((utterance) => formatClock(utterance.authoredAt)).join(", ");
@@ -133,7 +136,7 @@ export function Reply({
       </header>
       <div className="reply-text text-[1.0625rem] leading-[1.55] break-words text-ink" data-message-text data-streaming={streaming || undefined}>
         <span className="sr-only">Assistant: </span>
-        <Markdown text={streaming ? closeOpenMarkdown(message.text) : message.text} />
+        <Markdown text={streaming ? closeOpenMarkdown(message.text) : message.text} components={ofChore ? CHORE_ANSWER : undefined} />
       </div>
       {facts.length > 0 && <RecalledList id={recalledId} facts={facts} hidden={!showRecalled} />}
       {disclosures.length > 0 && <DisclosureList id={disclosuresId} disclosures={disclosures} hidden={!showDisclosures} />}

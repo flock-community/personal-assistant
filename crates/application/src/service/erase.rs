@@ -6,8 +6,8 @@ use pa_domain::model::{Fact, FactId, RelationId};
 use pa_domain::recall::fuse;
 
 use super::{
-    ConsolidationService, MailInboxRunService, NotebookService, Ports, ReplyService, RoundService, Syncs,
-    VaultService, kind,
+    ChoreService, ConsolidationService, MailInboxRunService, NotebookService, Ports, ReplyService,
+    RoundService, Syncs, VaultService, kind,
 };
 use crate::port::inbound::{
     Consolidation, ERASE_EVERYTHING_CONFIRMATION, Erase, EverythingErasure, Notebook, SubjectErasure,
@@ -24,6 +24,7 @@ pub struct EraseService {
     sync: Arc<Syncs>,
     vault: Arc<VaultService>,
     mail_inbox_runs: Arc<MailInboxRunService>,
+    chores: Arc<ChoreService>,
     settings: LiveSettings,
 }
 
@@ -38,9 +39,21 @@ impl EraseService {
         sync: Arc<Syncs>,
         vault: Arc<VaultService>,
         mail_inbox_runs: Arc<MailInboxRunService>,
+        chores: Arc<ChoreService>,
         settings: LiveSettings,
     ) -> Self {
-        Self { ports, consolidation, notebook, replies, rounds, sync, vault, mail_inbox_runs, settings }
+        Self {
+            ports,
+            consolidation,
+            notebook,
+            replies,
+            rounds,
+            sync,
+            vault,
+            mail_inbox_runs,
+            chores,
+            settings,
+        }
     }
 }
 
@@ -148,6 +161,8 @@ impl Erase for EraseService {
         let _sync = self.sync.hold().await;
         // A Mail Inbox Run ends after the mail in hand and no other starts; it waits on none of the later holds.
         let _inbox_run = self.mail_inbox_runs.hold().await;
+        // A Chore drops the step it is in, and none starts another; it waits on none of the later holds (ADR 0100).
+        let _chore = self.chores.hold().await;
         // The Round next: it yields only to a turn that starts, and none can start once the replies are held.
         let _round = self.rounds.hold().await;
         let _replies = self.replies.hold().await;

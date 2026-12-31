@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::chore::{Chore, ChoreStep, StepAction};
 use crate::connector::Disclosure;
 use crate::context::{DayFocus, Place, SessionState, focus_by_day};
 use crate::format::{day, minute};
@@ -24,6 +25,7 @@ const MAIL_ASSIST: &str = "Mail assist";
 const INBOX_RUNS: &str = "Mail inbox runs";
 const DEVELOPMENTS: &str = "Latest developments";
 const TASKS: &str = "Scheduled tasks";
+const CHORES: &str = "Looked into";
 const FOCUS: &str = "Focus by day";
 
 /// One page of the Audit Export. Other pages link to it as `[[title]]`; `path` places it in an Obsidian vault.
@@ -62,6 +64,8 @@ pub struct AuditRecords<'a> {
     /// The Scheduled Tasks the user wrote and their kept runs (ADR 0080).
     pub tasks: &'a [ScheduledTask],
     pub task_runs: &'a [TaskRun],
+    /// The Chores the user started, oldest first, with their steps (ADR 0100).
+    pub chores: &'a [(Chore, Vec<ChoreStep>)],
     /// Where the user is: a day's focus is the check-in of that day in the user's zone.
     pub place: &'a Place,
 }
@@ -78,6 +82,7 @@ pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
     result.extend(pages.inbox_runs_page());
     result.extend(pages.developments_page());
     result.extend(pages.tasks_page(records));
+    result.extend(pages.chores_page());
     result
 }
 
@@ -101,6 +106,7 @@ struct Pages<'a> {
     inbox_mails: &'a [InboxRunMail],
     briefs: Vec<&'a RoundBrief>,
     tasks: usize,
+    chores: &'a [(Chore, Vec<ChoreStep>)],
     session_by_message: HashMap<MessageId, &'a Session>,
     facts_by_message: HashMap<MessageId, Vec<&'a Fact>>,
     fact_by_id: HashMap<FactId, &'a Fact>,
@@ -162,6 +168,7 @@ impl<'a> Pages<'a> {
             inbox_mails: records.inbox_mails,
             briefs,
             tasks: records.tasks.len(),
+            chores: records.chores,
             session_by_message,
             facts_by_message,
             fact_by_id,
@@ -236,6 +243,9 @@ impl<'a> Pages<'a> {
         }
         if self.tasks > 0 {
             let _ = write!(body, "\n## {TASKS} ({})\n\n- {}\n", self.tasks, link(TASKS));
+        }
+        if !self.chores.is_empty() {
+            let _ = write!(body, "\n## {CHORES} ({})\n\n- {}\n", self.chores.len(), link(CHORES));
         }
         page("Index".into(), "Index.md".into(), body)
     }
@@ -581,6 +591,46 @@ impl<'a> Pages<'a> {
         Some(page(TASKS.into(), format!("{TASKS}.md"), blocks.join("\n")))
     }
 
+    /// Every Chore with each of its steps and what is kept of it.
+    fn chores_page(&self) -> Option<AuditPage> {
+        let blocks: Vec<String> = self
+            .chores
+            .iter()
+            .map(|(chore, steps)| {
+                let session = self
+                    .sessions
+                    .iter()
+                    .find(|s| s.id == chore.session_id)
+                    .map(|s| format!(" · {}", link(&session_title(s))))
+                    .unwrap_or_default();
+                let mut block = format!(
+                    "## {}\n\n{} · looks in {}{session}\n\n",
+                    minute(chore.created_at),
+                    chore.state.name(),
+                    chore.places().join(", ")
+                );
+                let _ = write!(block, "{}\n\n", quote(&chore.question));
+                for step in steps {
+                    let _ = writeln!(block, "- {} · {}", step.state.name(), step_line(&step.action));
+                    for passage in step.outcome.passages.iter().filter(|p| !p.is_empty()) {
+                        let _ = writeln!(block, "  - \"{passage}\"");
+                    }
+                    for hit in &step.outcome.hits {
+                        let _ = writeln!(block, "  - found {}", hit.label());
+                    }
+                    for point in &step.outcome.points {
+                        let _ = writeln!(block, "  - {}", point.text);
+                    }
+                    if let Some(summary) = &step.outcome.summary {
+                        let _ = writeln!(block, "  - {summary}");
+                    }
+                }
+                block
+            })
+            .collect();
+        (!blocks.is_empty()).then(|| page(CHORES.into(), format!("{CHORES}.md"), blocks.join("\n")))
+    }
+
     fn disclosure_line(&self, disclosure: &Disclosure) -> String {
         let destination = disclosure.destination.as_ref().map(|d| format!(" → {d}")).unwrap_or_default();
         format!(
@@ -684,6 +734,17 @@ fn part_name(part: ModelPart) -> &'static str {
 
 fn page(title: String, path: String, body: String) -> AuditPage {
     AuditPage { markdown: format!("# {title}\n\n{body}"), path, title }
+}
+
+fn step_line(action: &StepAction) -> String {
+    match action {
+        StepAction::Choose => "choose searches".into(),
+        StepAction::Search { place, phrase } => format!("search {place} for \"{phrase}\""),
+        StepAction::Read(source) => format!("read {}", source.label()),
+        StepAction::LookAgain => "look once more".into(),
+        StepAction::Points => "write the points".into(),
+        StepAction::Summary => "write the summary".into(),
+    }
 }
 
 fn session_title(session: &Session) -> String {

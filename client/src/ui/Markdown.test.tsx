@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Markdown } from "./Markdown";
+import { CHORE_ANSWER, Markdown } from "./Markdown";
 
 function render(text: string): string {
   return renderToStaticMarkup(<Markdown text={text} />);
@@ -19,6 +19,14 @@ describe("Markdown", () => {
 
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  });
+
+  it("opens a mail in place in the answer of a Chore only", () => {
+    const text = "[mail](#/mail/m1) https://example.org";
+    const answer = renderToStaticMarkup(<Markdown text={text} components={CHORE_ANSWER} />);
+
+    expect(answer.match(/target="_blank"/g)).toHaveLength(1);
+    expect(render(text).match(/target="_blank"/g)).toHaveLength(2);
   });
 
   it("opens links in a new tab without passing the opener", () => {

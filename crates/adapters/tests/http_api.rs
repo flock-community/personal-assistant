@@ -3685,3 +3685,45 @@ async fn inform_on_a_row_whose_proposals_do_not_include_inform_is_refused_with_4
     assert_eq!((status, refused["code"].clone()), (409, json!("mail-inform-refused")));
     assert_eq!(api.fakes.vault.get("Projects/Plan.md").as_deref(), Some("# Plan\n\nPapers.\n"));
 }
+
+#[tokio::test]
+async fn a_chore_is_started_listed_and_stopped() {
+    let fakes = Fakes::new();
+    fakes.vault.folder("/vault");
+    let mut settings = Settings::default();
+    settings.chore.enabled = true;
+    settings.vault = Some(pa_domain::vault::VaultChoice::new("/vault", None));
+    let api = api_with(fakes, settings);
+    let (status, places) = api.call("GET", "/chores/places", None).await;
+    assert_eq!((status, places), (200, json!({ "on": true, "notes": true, "accounts": [] })));
+
+    let ask = |notes: bool| json!({ "question": "Which oak?", "notes": notes, "accounts": [] });
+    let (status, refused) = api.call("POST", "/chores", Some(ask(false))).await;
+    assert_eq!((status, &refused["code"]), (400, &json!("invalid-fields")));
+    let (status, started) = api.call("POST", "/chores", Some(ask(true))).await;
+    assert_eq!((status, &started["state"]), (202, &json!("WAITING")));
+    let session = started["sessionId"].as_str().unwrap();
+
+    let (status, listed) = api.call("GET", &format!("/sessions/{session}/chores"), None).await;
+    assert_eq!((status, &listed[0]["id"]), (200, &started["id"]));
+    assert_eq!(listed[0]["now"], "Choosing searches");
+    let stop = format!("/chores/{}/stop", started["id"].as_str().unwrap());
+    let (status, stopped) = api.call("POST", &stop, None).await;
+    assert_eq!((status, &stopped["state"]), (200, &json!("STOPPED")));
+    let (_, shown) = api.call("GET", &format!("/sessions/{session}"), None).await;
+    assert_eq!(shown["messages"][0]["messageId"], started["replyId"]);
+
+    assert_eq!(api.call("POST", "/chores/nothing/stop", None).await.0, 404);
+    assert_eq!(api.call("GET", "/sessions/nothing/chores", None).await.0, 404);
+    let mut elsewhere = ask(true);
+    elsewhere["sessionId"] = json!("nothing");
+    assert_eq!(api.call("POST", "/chores", Some(elsewhere)).await.0, 404);
+}
+
+#[tokio::test]
+async fn no_chore_starts_while_the_feature_is_off() {
+    let api = api();
+    let body = json!({ "question": "Which oak?", "notes": true, "accounts": [] });
+    let (status, refused) = api.call("POST", "/chores", Some(body)).await;
+    assert_eq!((status, &refused["code"]), (409, &json!("chore-off")));
+}

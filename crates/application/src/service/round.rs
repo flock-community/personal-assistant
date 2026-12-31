@@ -21,10 +21,11 @@ use crate::port::inbound::{
     Mail, NewScheduledTask, RoundRun, RoundStatus, Rounds, TaskChange, TaskChanged, TaskSchedule, TaskStatus,
 };
 use crate::port::outbound::{
-    BriefStore, Calendar, Clock, MailAssistStore, ModelGateway, NoteTaskSource, RoundStore,
+    BriefStore, Calendar, ChoreStore, Clock, MailAssistStore, ModelGateway, NoteTaskSource, RoundStore,
     SessionRepository, StoreError, Transactions, in_transaction,
 };
 use crate::service::background::until_turn;
+use crate::service::chore::chore_waits;
 use crate::service::{MailService, MemoryWatch, Ports, ReplyService, VaultService, kind};
 use crate::settings::{LiveSettings, RoundSettings, RoundSources};
 
@@ -63,6 +64,7 @@ pub struct RoundService {
     model: Arc<dyn ModelGateway>,
     rounds: Arc<dyn RoundStore>,
     briefs: Arc<dyn BriefStore>,
+    chores: Arc<dyn ChoreStore>,
     calendar: Arc<dyn Calendar>,
     mail_assist: Arc<dyn MailAssistStore>,
     sessions: Arc<dyn SessionRepository>,
@@ -96,6 +98,7 @@ impl RoundService {
             model: ports.model.clone(),
             rounds: ports.rounds.clone(),
             briefs: ports.briefs.clone(),
+            chores: ports.chores.clone(),
             calendar: ports.calendar.clone(),
             mail_assist: ports.mail_assist.clone(),
             sessions: ports.sessions.clone(),
@@ -185,6 +188,10 @@ impl RoundService {
         Ok(self.sessions.last_user_message_at()?.is_none_or(|at| now - at >= Duration::minutes(minutes)))
     }
 
+    fn chore_waits(&self) -> Result<bool, StoreError> {
+        chore_waits(&*self.chores, &self.settings)
+    }
+
     fn turn_running(&self) -> bool {
         *self.turns.borrow() > 0
     }
@@ -234,6 +241,7 @@ impl RoundService {
                 || self.reads_tasks(&settings)
                 || self.reads_calendar(&settings)
                 || self.reads_mail(&settings),
+            chore: self.chore_waits()?,
         };
         if let Some(skip) = gate(&checked) {
             return Ok(RoundRun::Skipped(skip));
@@ -430,6 +438,7 @@ impl RoundService {
             memory_refused: self.memory.refused(),
             due,
             source: !matches!(task.trigger, Trigger::Mail(_)) || self.mail.configured(),
+            chore: self.chore_waits()?,
         };
         if let Some(skip) = gate(&checked) {
             return Ok(Some(Err(skip)));

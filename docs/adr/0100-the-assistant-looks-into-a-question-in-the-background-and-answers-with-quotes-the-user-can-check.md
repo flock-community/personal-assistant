@@ -1,6 +1,6 @@
 # The assistant looks into a question in the background and answers with quotes the user can check
 
-Status: proposed. Nothing in this decision is built yet.
+Status: built, with the Feature off. The measurement under "When it is good enough to switch on" has not run yet.
 
 The evidence is in `docs/research/background-chores-2026-12.md`.
 
@@ -25,7 +25,8 @@ finished step is saved, so a restart does not lose it.
 
 The first kind of Chore is **Look into this**. The user asks a question. The assistant searches the user's notes and
 mail, reads what it finds, and posts one answer in the Session. The answer is a short summary and a list of points. Every
-point has a quote and a link to the note or mail it came from.
+point has a quote, and names the note or mail it came from. A mail is a link that opens it. A note is named by its path,
+because the client has no page that shows a note.
 
 This kind only reads. It sends no mail and changes no note, Task or Event.
 
@@ -52,7 +53,8 @@ This kind only reads. It sends no mail and changes no note, Task or Event.
 The program decides which step comes next. The model gets one small task at a time and has no tools.
 
 1. **Choose searches.** The model turns the question into at most 6 searches.
-2. **Search.** The program runs them, removes duplicates and keeps at most 25 notes and mails.
+2. **Search.** The program runs them, removes duplicates and keeps at most 18 notes and mails. It holds 7 of the 25 back
+   for the second round of searches.
 3. **Read one at a time.** The model gets the question and the text of one note or mail. It returns the passages that
    help to answer the question, copied word for word. The program looks up each passage in the text. It throws away a
    passage that is not there. A text too long for the model is read up to a fixed length, and the answer says so.
@@ -93,7 +95,7 @@ waiting for the answer.
 
 Both are Personal Data. Erase Everything stops a working Chore and deletes the rows. A Chore is deleted with its
 Session. The Audit Export lists the Chores with their steps. Erase of a Disclosure also blanks the passages that came
-from that call.
+from that call. The answer itself is a Message and keeps the quotes, as every reply does.
 
 The answer is stored as a Message of the assistant, with the passages attached as Connector content. No Extraction
 runs over it, so nothing another person wrote becomes a Fact about the user. A later turn in the Session follows the
@@ -159,7 +161,7 @@ existing rules for a turn that holds Connector content (ADR 0020, ADR 0065).
 - Chore is a Feature with a switch on the Features page (ADR 0084). It amends ADR 0041: Erase Everything also waits for
   the step under way.
 - The client asks for the state of a Chore while one is waiting or working, so the answer appears without a reload.
-- `CONTEXT.md` gets the term Chore when it is built.
+- `CONTEXT.md` has the term Chore.
 
 ### When it is good enough to switch on
 

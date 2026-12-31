@@ -6,7 +6,7 @@
 # first calendar address, see [calendar]), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail
 # Connector.
 # The client's settings page (the gear) stores values of [inference] enable_thinking, [place], [onboarding], [context],
-# [calendar], [mail_assist], [rounds], [approvals] and the Connectors' enabled over this file, in the database (ADR 0036).
+# [calendar], [mail_assist], [rounds], [approvals], [chore] and the Connectors' enabled over this file, in the database (ADR 0036).
 
 [server]
 # No authentication, so loopback only. The phone reaches the server through a proxy on this machine.
@@ -192,6 +192,12 @@ document_tokens = 4000
 # Connector content. Every other change and every call that leaves the machine still asks.
 [approvals]
 auto_mode = false
+
+# Look into this (ADR 0100): the user gives a question and ticks the notes and mail accounts to look in, and the assistant
+# searches and reads them in the background and answers in the Session with quotes. enabled is its switch on the Features
+# page and applies at once.
+[chore]
+enabled = false
 
 # The Gmail Connector (ADR 0021, ADR 0022), off by default. The backend runs the Connector program with the
 # credentials in its environment. Unset, command is the connector-gmail that cargo build puts next to the

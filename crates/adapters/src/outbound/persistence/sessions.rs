@@ -158,7 +158,8 @@ impl SessionRepository for SqliteStore {
     fn listed(&self) -> Result<Vec<ListedSession>, StoreError> {
         self.with(|c| {
             c.prepare(&format!(
-                "SELECT {SESSION_COLUMNS}, (SELECT MAX(m.authored_at) FROM messages m WHERE m.session_id = s.id)
+                "SELECT {SESSION_COLUMNS},
+                        COALESCE((SELECT MAX(m.authored_at) FROM messages m WHERE m.session_id = s.id), s.opened_at)
                  FROM sessions s
                  WHERE s.title IS NOT NULL
                     OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.role = 'USER')

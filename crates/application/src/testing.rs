@@ -10,6 +10,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use pa_domain::attachment::{Attachment, DocumentFormat};
 use pa_domain::calendar::CalendarEvent;
+use pa_domain::chore::{Chore, ChoreAsk, ChorePrompt, ChoreReply, ChoreStep};
 use pa_domain::connector::{
     ApprovalChoice, ApprovalOrigin, ApprovalStatus, ConnectorTool, Disclosure, ModelTool, PendingApproval,
     StandingApproval, ToolCall, ToolExchange, ToolKind,
@@ -19,9 +20,9 @@ use pa_domain::context::{Context, SessionState};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
-    FactId, Message, MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId, ScheduledTaskId,
-    Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
+    ApprovalId, AssistantMessage, AttachmentId, ChoreId, ClientGroupRef, ConnectorExchange, DisclosureId,
+    Fact, FactId, Message, MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId,
+    ScheduledTaskId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
 use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt, ScheduledTask, TaskRun};
@@ -38,8 +39,8 @@ use pa_domain::vault::{
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
     AccountField, AddedConnectors, AddressAdd, ApprovalStore, AssistantNameStore, AttachmentStore,
-    BlockedCallLog, BriefStore, CONNECTOR_REFUSED, Calendar, CalendarStore, Clock, Connector, ConnectorError,
-    DisclosureStore, DocumentReader, ErasedData, EventChanges, EventFields, EventWindow,
+    BlockedCallLog, BriefStore, CONNECTOR_REFUSED, Calendar, CalendarStore, ChoreStore, Clock, Connector,
+    ConnectorError, DisclosureStore, DocumentReader, ErasedData, EventChanges, EventFields, EventWindow,
     ExtensionDescription, ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem, LinkedProject,
     ListedEvent, ListedSession, MailAssistStore, MailInboxRunStore, ModeStore, ModelError, ModelGateway,
     ModelSizes, ModelSwitch, ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, PageSources,
@@ -104,6 +105,7 @@ struct State {
     rounds: Vec<Round>,
     watermarks: HashMap<String, DateTime<Utc>>,
     briefs: Vec<RoundBrief>,
+    chores: Vec<(Chore, Vec<ChoreStep>)>,
     scheduled_tasks: Vec<ScheduledTask>,
     task_runs: Vec<TaskRun>,
     pages: Vec<WrittenPage>,
@@ -1931,6 +1933,39 @@ impl ThreadSummaryStore for InMemoryStore {
     fn consolidated(&self, thread_id: ThreadId) -> Result<(), StoreError> {
         self.with(|s| s.pending_consolidations.retain(|id| *id != thread_id));
         Ok(())
+    }
+}
+
+impl ChoreStore for InMemoryStore {
+    fn save_chore(&self, chore: &Chore) -> Result<(), StoreError> {
+        self.with(|s| match s.chores.iter_mut().find(|(c, _)| c.id == chore.id) {
+            Some((stored, _)) => *stored = chore.clone(),
+            None => s.chores.push((chore.clone(), Vec::new())),
+        });
+        Ok(())
+    }
+
+    fn chores(&self) -> Result<Vec<Chore>, StoreError> {
+        Ok(self.with(|s| s.chores.iter().map(|(chore, _)| chore.clone()).collect()))
+    }
+
+    fn save_steps(&self, id: ChoreId, steps: &[ChoreStep]) -> Result<(), StoreError> {
+        self.with(|s| {
+            let Some((_, stored)) = s.chores.iter_mut().find(|(c, _)| c.id == id) else { return };
+            for step in steps {
+                match stored.iter_mut().find(|st| st.position == step.position) {
+                    Some(old) => *old = step.clone(),
+                    None => stored.push(step.clone()),
+                }
+            }
+        });
+        Ok(())
+    }
+
+    fn chore_steps(&self, id: ChoreId) -> Result<Vec<ChoreStep>, StoreError> {
+        Ok(self.with(|s| {
+            s.chores.iter().find(|(c, _)| c.id == id).map(|(_, steps)| steps.clone()).unwrap_or_default()
+        }))
     }
 }
 
@@ -3794,6 +3829,10 @@ pub struct ScriptedModel {
     turn_hold: Mutex<Option<PageHold>>,
     round_replies: Mutex<VecDeque<Result<BriefReply, ModelError>>>,
     round_hold: Mutex<Option<PageHold>>,
+    chore_replies: Mutex<VecDeque<Result<ChoreReply, ModelError>>>,
+    chore_hold: Mutex<Option<(ChoreAsk, PageHold)>>,
+    /// Every prompt of a Chore the model was given, in order.
+    pub chore_prompts: Mutex<Vec<ChorePrompt>>,
     /// Every prompt of a Round the model was given, in order.
     pub round_prompts: Mutex<Vec<RoundPrompt>>,
     /// Every prompt the model was given about a mail, summary, verdict or reply, in order.
@@ -3883,6 +3922,18 @@ impl ScriptedModel {
     pub fn hold_next_round(&self) -> PageHold {
         let hold = PageHold::default();
         *self.round_hold.lock().unwrap() = Some(hold.clone());
+        hold
+    }
+
+    /// The next answer to a step of a Chore. Without one the model finds nothing.
+    pub fn chore_reply(&self, reply: Result<ChoreReply, ModelError>) {
+        self.chore_replies.lock().unwrap().push_back(reply);
+    }
+
+    /// The next step of a Chore that asks for `ask` waits inside the model call until the hold is released.
+    pub fn hold_chore_step(&self, ask: ChoreAsk) -> PageHold {
+        let hold = PageHold::default();
+        *self.chore_hold.lock().unwrap() = Some((ask, hold.clone()));
         hold
     }
 
@@ -4062,6 +4113,23 @@ impl ModelGateway for ScriptedModel {
             hold.released.notified().await;
         }
         self.round_replies.lock().unwrap().pop_front().unwrap_or_else(|| Ok(BriefReply::default()))
+    }
+
+    async fn chore_step(&self, prompt: &ChorePrompt) -> Result<ChoreReply, ModelError> {
+        self.chore_prompts.lock().unwrap().push(prompt.clone());
+        let hold = self.chore_hold.lock().unwrap().take_if(|(ask, _)| *ask == prompt.ask);
+        if let Some((_, hold)) = hold {
+            hold.started.notify_one();
+            hold.released.notified().await;
+        }
+        self.chore_replies.lock().unwrap().pop_front().unwrap_or_else(|| {
+            Ok(match prompt.ask {
+                ChoreAsk::Searches => ChoreReply::Searches(Vec::new()),
+                ChoreAsk::Passages => ChoreReply::Passages(Vec::new()),
+                ChoreAsk::Points => ChoreReply::Points(Vec::new()),
+                ChoreAsk::Summary => ChoreReply::Summary("Summary.".into()),
+            })
+        })
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {
@@ -4501,6 +4569,7 @@ impl Fakes {
             mail_inbox_runs: self.store.clone(),
             rounds: self.store.clone(),
             briefs: self.store.clone(),
+            chores: self.store.clone(),
             assistant_name: self.store.clone(),
             modes: self.store.clone(),
             harness: self.store.clone(),

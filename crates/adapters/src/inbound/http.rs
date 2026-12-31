@@ -9,12 +9,12 @@ use chrono::NaiveDate;
 pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::{InvalidSetting, MAX_UPLOAD_MB};
 use pa_application::port::inbound::{
-    AddressChange, AnswerOutcome, ApplyOutcome, CalendarRefusal, ERASE_EVERYTHING_CONFIRMATION, EventInput,
-    EverythingErasure, HarnessSave, InstallOutcome, Linked, MailAct, MailActOutcome, MailAssistError,
-    MailAssistUnavailable, MailListRefused, ProposedTask, Rename, RetryOutcome, RunRefusal, SendOutcome,
-    SubjectErasure, SubtaskCreation, SyncChange, SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError,
-    UndoOutcome, Upload, UploadOutcome, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent,
-    VoiceNoteOutcome,
+    AddressChange, AnswerOutcome, ApplyOutcome, CalendarRefusal, ChoreRefusal, ERASE_EVERYTHING_CONFIRMATION,
+    EventInput, EverythingErasure, HarnessSave, InstallOutcome, Linked, MailAct, MailActOutcome,
+    MailAssistError, MailAssistUnavailable, MailListRefused, NewChore, ProposedTask, Rename, RetryOutcome,
+    RunRefusal, SendOutcome, SubjectErasure, SubtaskCreation, SyncChange, SyncView, TaskAssignment,
+    TaskCreation, TaskEdit, TaskError, UndoOutcome, Upload, UploadOutcome, VaultChange, VaultRefusal,
+    VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::{DownloadRefusal, InstallRefusal, ModelSwitch, TranscriptionError};
 use pa_contract::Wire;
@@ -50,7 +50,8 @@ use pa_contract::model::voice_note_receipt::VoiceNoteReceipt;
 use pa_domain::attachment::SENT_TYPES;
 use pa_domain::mail::{InboxRowClosed, ProposedAct};
 use pa_domain::model::{
-    ApprovalId, AttachmentId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, SubtaskId, TaskId,
+    ApprovalId, AttachmentId, ChoreId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, SubtaskId,
+    TaskId,
 };
 use pa_domain::tasks::Fields;
 use tokio::sync::broadcast::error::RecvError;
@@ -157,6 +158,10 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         run_feature_action::RunFeatureAction,
         get_feature_media::GetFeatureMedia,
         get_rounds::GetRounds,
+        get_chore_places::GetChorePlaces,
+        start_chore::StartChore,
+        list_chores::ListChores,
+        stop_chore::StopChore,
         run_round::RunRound,
         answer_approval::AnswerApproval,
         list_pending_approvals::ListPendingApprovals,
@@ -1949,6 +1954,53 @@ async fn choose_vault(cx: &Cx, request: api::choose_vault::Request) -> Result<ap
 async fn forget_vault(cx: &Cx, _: api::forget_vault::Request) -> Result<api::forget_vault::Response> {
     let view = inbound(cx).vault.forget().await?;
     Ok(api::forget_vault::Response200::new(dto::vault(&view)).into())
+}
+
+/// Where a Chore can look now (ADR 0100).
+async fn get_chore_places(
+    cx: &Cx,
+    _: api::get_chore_places::Request,
+) -> Result<api::get_chore_places::Response> {
+    let places = inbound(cx).chores.places().await;
+    Ok(api::get_chore_places::Response200::new(dto::chore_places(places)).into())
+}
+
+/// Starts a Chore. It is saved when this answers, and goes on by itself.
+async fn start_chore(cx: &Cx, request: api::start_chore::Request) -> Result<api::start_chore::Response> {
+    let body = request.body;
+    let new = NewChore {
+        session_id: body.session_id.map(|id| SessionId(id.value)),
+        question: body.question,
+        notes: body.notes,
+        accounts: body.accounts,
+    };
+    let invalid = |field: &str| problem(StatusCode::BAD_REQUEST, "invalid-fields", Some(field.into()));
+    Ok(match inbound(cx).chores.start(new).await? {
+        Ok(view) => api::start_chore::Response202::new(dto::chore(&view)).into(),
+        Err(ChoreRefusal::Off) => problem(StatusCode::CONFLICT, "chore-off", None)?,
+        Err(ChoreRefusal::UnknownSession) => session_not_found()?,
+        Err(ChoreRefusal::ClosedSession) => problem(StatusCode::BAD_REQUEST, "session-closed", None)?,
+        Err(ChoreRefusal::Question) => invalid("question")?,
+        Err(ChoreRefusal::Places) => invalid("accounts")?,
+    })
+}
+
+async fn list_chores(cx: &Cx, request: api::list_chores::Request) -> Result<api::list_chores::Response> {
+    Ok(match inbound(cx).chores.of_session(&SessionId(request.path.id.value)).await? {
+        Some(views) => api::list_chores::Response200::new(views.iter().map(dto::chore).collect()).into(),
+        None => session_not_found()?,
+    })
+}
+
+async fn stop_chore(cx: &Cx, request: api::stop_chore::Request) -> Result<api::stop_chore::Response> {
+    let view = match request.path.id.parse() {
+        Ok(id) => inbound(cx).chores.stop(ChoreId(id)).await?,
+        Err(_) => None,
+    };
+    Ok(match view {
+        Some(view) => api::stop_chore::Response200::new(dto::chore(&view)).into(),
+        None => problem(StatusCode::NOT_FOUND, "chore-not-found", None)?,
+    })
 }
 
 /// Where Rounds stand, with the newest Latest developments (ADR 0040).

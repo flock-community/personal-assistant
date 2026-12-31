@@ -15,6 +15,7 @@ use pa_application::port::outbound::{
 };
 use pa_application::service::{Ports, Services};
 use pa_application::settings::Settings;
+use pa_domain::chore::{ChorePrompt, ChoreReply};
 use pa_domain::connector::{ModelTool, PendingApproval, ToolExchange};
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState, TokenCounter};
@@ -186,6 +187,10 @@ impl ModelGateway for RecordingModel {
         self.inner.summarize_round(prompt).await
     }
 
+    async fn chore_step(&self, prompt: &ChorePrompt) -> Result<ChoreReply, ModelError> {
+        self.inner.chore_step(prompt).await
+    }
+
     async fn models(&self) -> Result<ServedModels, ModelError> {
         self.inner.models().await
     }
@@ -298,6 +303,7 @@ impl Backend {
             mail_assist: Arc::new(store.clone()),
             mail_inbox_runs: Arc::new(store.clone()),
             rounds: Arc::new(store.clone()),
+            chores: Arc::new(store.clone()),
             briefs: Arc::new(store.clone()),
             assistant_name: Arc::new(store.clone()),
             modes: Arc::new(store.clone()),

@@ -975,6 +975,39 @@ export function featureMediaUrl(id: string, name: string): string {
   return `/features/${encodeURIComponent(id)}/media/${encodeURIComponent(name)}`;
 }
 
+/** Where a Chore can look (ADR 0100). `on` is the switch of the Feature, `notes` whether a Vault is in use. */
+export interface ChorePlaces {
+  on: boolean;
+  notes: boolean;
+  accounts: { id: string; name: string }[];
+}
+
+/**
+ * One "Look into this" of a Session (ADR 0100). `read` of `toRead` notes and mails are done. `now` and `waiting` are
+ * absent once it ended; `replyId` is the Message its answer is then.
+ */
+export interface Chore {
+  id: string;
+  sessionId: SessionId;
+  replyId: MessageId;
+  question: string;
+  state: "WAITING" | "WORKING" | "FINISHED" | "STOPPED" | "LIMIT" | "FAILED";
+  searches: string[];
+  read: number;
+  toRead: number;
+  now?: string;
+  waiting?: string;
+  endedAt?: string;
+}
+
+/** `accounts` are the mail accounts the user ticked: the Approval to search and read them for this Chore. */
+export interface NewChore {
+  sessionId?: SessionId;
+  question: string;
+  notes: boolean;
+  accounts: string[];
+}
+
 /** What came of "Run now": the Round, or why none ran (turn, memory, no-source, running). */
 export type RoundRunResult = { ran: true; round: RoundSummary } | { ran: false; skipped: string };
 
@@ -1263,6 +1296,13 @@ export interface Transport {
   getRounds(): Promise<RoundStatus>;
   /** Runs a Round now, also while Rounds are off. It gives way to a turn. */
   runRound(): Promise<RoundRunResult>;
+  getChorePlaces(): Promise<ChorePlaces>;
+  /** Without a Session it opens one. Rejects with "invalid-fields", "session-closed", "unknown-session" or "chore-off". */
+  startChore(chore: NewChore): Promise<Chore>;
+  /** The Chores of a Session, oldest first. */
+  listChores(sessionId: SessionId): Promise<Chore[]>;
+  /** Ends it, with what it found so far as its answer. */
+  stopChore(id: string): Promise<Chore>;
   /** Every Feature of the build (ADR 0069). */
   listFeatures(): Promise<FeatureView[]>;
   /**

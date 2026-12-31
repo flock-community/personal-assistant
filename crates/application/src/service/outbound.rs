@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use pa_domain::chore::Chore;
 use pa_domain::connector::{
     ApprovalChoice, ApprovalStatus, ConnectorTool, Disclosure, Link, LinkKind, ModelTool, PendingApproval,
     ToolCall, ToolExchange, ToolKind, wrap_connector_content,
@@ -64,6 +65,9 @@ const BUTTON_ACTS: [(&str, &str); 8] = [
 /// Call (ADR 0075, ADR 0078). "gmail" stands for every mail account: ask [`lists`].
 const BUTTON_ONLY: [(&str, &str); 3] =
     [("gmail", "label_assistant"), ("gmail", "report_spam"), ("gmail", "unreport_spam")];
+
+/// The tools of a mail account a Chore uses (ADR 0100).
+const CHORE_LOOKUPS: [&str; 2] = ["search_messages", "get_message"];
 
 /// Whether the model is kept from the tool. Of a mail account other than Gmail it gets the Lookups only: a server this
 /// program does not know is changed by the user's own button, never by the model.
@@ -353,6 +357,47 @@ impl OutboundPort {
             Err(e) => {
                 tracing::warn!(connector, tool, reason = %e.0, "button act failed");
                 ButtonAct::Failed
+            }
+        })
+    }
+
+    /// Sends a Lookup of a Chore to a mail account the user ticked, which is its Approval (ADR 0100). The Disclosure is
+    /// written before the call. Only a search of mail and the read of one mail are sent. Returns what the account
+    /// answered, for the program and not for a model, or None when it could not be asked.
+    pub async fn send_chore_lookup(
+        &self,
+        chore: &Chore,
+        account: &str,
+        tool: &str,
+        arguments: &str,
+    ) -> Result<Option<String>, StoreError> {
+        let target = self.offered.get(&format!("{account}_{tool}")).filter(|t| {
+            t.connector.enabled()
+                && is_mail_account(account)
+                && CHORE_LOOKUPS.contains(&tool)
+                && t.tool.kind == ToolKind::Lookup
+        });
+        let (Some(target), true) = (target, chore.accounts.iter().any(|ticked| ticked == account)) else {
+            return Ok(None);
+        };
+        self.disclosures.save(&Disclosure {
+            id: DisclosureId::mint(),
+            session_id: Some(chore.session_id.clone()),
+            reply_id: Some(chore.reply_id),
+            connector: account.to_string(),
+            tool: tool.to_string(),
+            arguments: arguments.to_string(),
+            destination: None,
+            approval_id: chore.approval_id,
+            choice: ApprovalChoice::Once,
+            disclosed_at: self.clock.now(),
+        })?;
+        tracing::debug!(chore = %chore.id, connector = account, tool, "sending a lookup of a chore");
+        Ok(match target.connector.call(tool, arguments).await {
+            Ok(content) => Some(content),
+            Err(e) => {
+                tracing::warn!(connector = account, tool, reason = %e.0, "a lookup of a chore failed");
+                None
             }
         })
     }

@@ -193,6 +193,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         mail_inbox_runs: Arc::new(store.clone()),
         rounds: Arc::new(store.clone()),
         briefs: Arc::new(store.clone()),
+        chores: Arc::new(store.clone()),
         assistant_name: Arc::new(store.clone()),
         modes: Arc::new(store.clone()),
         harness: Arc::new(store.clone()),
@@ -305,6 +306,7 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     let services_for_mail = services.clone();
     let services_for_rounds = services.clone();
     let services_for_sync = services.clone();
+    let chores = services.chores.clone();
     let services_for_transcription = services.clone();
     let services = services.clone();
     tokio::spawn(async move {
@@ -317,6 +319,8 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     watch_mail(services_for_mail);
     watch_rounds(services_for_rounds);
     watch_sync(services_for_sync);
+    // A Chore that was under way when the backend stopped goes on from its last saved step (ADR 0100).
+    tokio::spawn(async move { chores.run().await });
     watch_transcription(services_for_transcription);
     Ok(())
 }

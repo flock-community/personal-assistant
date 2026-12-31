@@ -31,6 +31,8 @@ import {
   type ApprovalId,
   type CalendarInfo,
   type CalendarListing,
+  type Chore,
+  type ChorePlaces,
   type Disclosure,
   type ErasableFact,
   type ErasedEverything,
@@ -53,6 +55,8 @@ import {
 } from "../capture/port";
 import { AttachedMail, ReplyLinks, UseAsDraft } from "./MailChat";
 import { ApprovalCard, ApprovalGroupCard } from "./ApprovalCard";
+import { ChoreCard } from "./ChoreCard";
+import { choreRefusal, useChores } from "./chores";
 import { PrivacyView } from "./PrivacyView";
 import { EraseView, type Outcome } from "./EraseView";
 import { outcomeOf } from "./outcome";
@@ -458,13 +462,64 @@ export function App() {
   const pageOpen = open !== undefined;
   const viewKey = open?.kind;
 
+  // Look into this (ADR 0100). Asked again as a view closes: the Features page may have switched it.
+  const [chorePlaces, setChorePlaces] = useState<ChorePlaces>();
+  useEffect(() => {
+    if (pageOpen) return;
+    transportRef.current.getChorePlaces().then(setChorePlaces, () => undefined);
+  }, [pageOpen, streamedSession]);
+  const { chores, put: putChore } = useChores(
+    transportRef.current,
+    streamedSession,
+    new Set(messages.map((message) => message.messageId)),
+    pollOnce,
+  );
+
+  /** The sentence for a Chore call that failed; anything unexpected is thrown on. */
+  function choreProblem(error: unknown): string {
+    if (error instanceof Unreachable) {
+      setBackend({ kind: "unreachable" });
+      return "The backend is unreachable. Try again.";
+    }
+    if (error instanceof BackendRejected) return choreRefusal(error);
+    throw error;
+  }
+
+  async function lookInto(question: string, notes: boolean, accounts: string[]) {
+    const sessionId = sessionIdRef.current;
+    try {
+      const chore = await transportRef.current.startChore({ sessionId, question, notes, accounts });
+      if (sessionIdRef.current === sessionId) {
+        if (!sessionId) setSessionId(chore.sessionId);
+        putChore(chore);
+        followTranscript.current = true;
+      }
+      void refreshSessions();
+      return undefined;
+    } catch (error) {
+      return choreProblem(error);
+    }
+  }
+
+  async function stopChore(id: string) {
+    try {
+      putChore(await transportRef.current.stopChore(id));
+      await pollOnce();
+      return undefined;
+    } catch (error) {
+      return choreProblem(error);
+    }
+  }
+
+  const choreCard = (chore: Chore) => <ChoreCard key={chore.id} chore={chore} onStop={() => stopChore(chore.id)} />;
+
   // Re-pins on new items, on the indicator's mount, and as the draft grows.
   useLayoutEffect(() => {
     const transcript = transcriptRef.current;
     // #main also scrolls the views: an open view keeps its place, and a late load does not drop it to its bottom.
     if (transcript && followTranscript.current && !pageOpen)
       transcript.scrollTop = transcript.scrollHeight;
-  }, [messages, replyActive, theme, draft?.text, approvals, pageOpen]);
+  }, [messages, replyActive, theme, draft?.text, approvals, chores, pageOpen]);
 
   function onTranscriptScroll() {
     const transcript = transcriptRef.current;
@@ -2024,7 +2079,7 @@ export function App() {
   // and derivePosture folds it together with composerHasText for
   // WAITING/ATTENDING. Neither is driven by what was typed, by reply
   // latency, or by pendingCount; composerHasText is emptiness, not content.
-  const sessionHasUtterances = messages.length > 0;
+  const sessionHasUtterances = messages.length > 0 || chores.length > 0;
   const isColdOpen = !sessionHasUtterances;
   // The composer sits at mid-height only on the cold open itself, not under the Notebook or Audit.
   const composerCentred = isColdOpen && !pageOpen;
@@ -3002,6 +3057,7 @@ export function App() {
                     {messages.map((message, index) =>
                       message.role === "assistant" ? (
                         <Fragment key={message.messageId}>
+                          {chores.filter((chore) => chore.replyId === message.messageId).map(choreCard)}
                           <Reply
                             message={message}
                             isNew={!seen.has(message.messageId)}
@@ -3010,6 +3066,7 @@ export function App() {
                               .filter((id) => id !== messages[index - 1]?.messageId)
                               .flatMap((id) => byId.get(id) ?? [])}
                             disclosures={sentByReply.get(message.messageId)}
+                            ofChore={chores.some((chore) => chore.replyId === message.messageId)}
                           />
                           <ReplyLinks links={message.links ?? []} />
                           {sessionMail && index === 0 && (
@@ -3042,6 +3099,7 @@ export function App() {
                         />
                       ),
                     )}
+                    {chores.filter((chore) => !byId.has(chore.replyId)).map(choreCard)}
                     {groupCards(
                       approvals.filter(
                         (card) => card.request.sessionId === streamedSession,
@@ -3184,6 +3242,8 @@ export function App() {
                     transcribe={dictation ? transcribeSpeech : undefined}
                     replying={replyActive || streaming}
                     onCancel={cancelReply}
+                    places={chorePlaces?.on && (chorePlaces.notes || chorePlaces.accounts.length > 0) ? chorePlaces : undefined}
+                    onLookInto={lookInto}
                   />
                 </div>
               </div>

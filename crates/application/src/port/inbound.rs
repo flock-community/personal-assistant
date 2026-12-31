@@ -8,6 +8,7 @@ use chrono_tz::Tz;
 use pa_domain::attachment::Attachment;
 use pa_domain::audit::AuditPage;
 use pa_domain::calendar::CalendarEvent;
+use pa_domain::chore::{Chore, ChoreStep};
 use pa_domain::connector::{ApprovalChoice, Disclosure, Link, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{
@@ -15,8 +16,8 @@ use pa_domain::mail::{
     ProposedAct,
 };
 use pa_domain::model::{
-    ApprovalId, AttachmentId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation,
-    RelationId, ScheduledTaskId, Session, SessionId, SubtaskId, TaskId, UserMessage,
+    ApprovalId, AttachmentId, ChoreId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId,
+    Relation, RelationId, ScheduledTaskId, Session, SessionId, SubtaskId, TaskId, UserMessage,
 };
 use pa_domain::notebook::{PageKind, ReadingPage};
 use pa_domain::round::{Round, RoundBrief, ScheduledTask, Skip, TaskRun, Trigger};
@@ -1560,4 +1561,85 @@ pub trait TaskSync: Send + Sync {
     /// user's own in a linked Project stays, in no Project. The token, the kept projects and the interval stay.
     /// Connected while connected: the next Sync would bring the copy back.
     async fn remove_local(&self, extension: &str) -> Result<SyncChange, StoreError>;
+}
+
+/// Why an active Chore does not work now (ADR 0100).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChoreWait {
+    /// Another Chore works.
+    Queue,
+    /// The Feature is off.
+    Off,
+    /// The model answers the user.
+    Reply,
+    /// The model server does not answer.
+    Model,
+    /// The model server has no memory for the model.
+    Memory,
+    /// A step failed and is tried again.
+    Retry,
+}
+
+impl ChoreWait {
+    /// As the card says it.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Queue => "Waiting for another question to finish",
+            Self::Off => "Waiting: Look into this is switched off",
+            Self::Reply => "Waiting for a reply to finish",
+            Self::Model => "Waiting: the model server does not answer",
+            Self::Memory => "Waiting: the model server is out of memory",
+            Self::Retry => "A step failed, trying again",
+        }
+    }
+}
+
+/// What the user asks to look into. Without a Session a new one is opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewChore {
+    pub session_id: Option<SessionId>,
+    pub question: String,
+    pub notes: bool,
+    pub accounts: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChoreRefusal {
+    Off,
+    UnknownSession,
+    ClosedSession,
+    /// The question is empty or too long.
+    Question,
+    /// No place is ticked, or one that is not connected.
+    Places,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChoreView {
+    pub chore: Chore,
+    pub steps: Vec<ChoreStep>,
+    pub waiting: Option<ChoreWait>,
+}
+
+/// Where a Chore can look now. `accounts` holds the id and the name of each mail account.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChorePlaces {
+    pub on: bool,
+    pub notes: bool,
+    pub accounts: Vec<(String, String)>,
+}
+
+/// Look into this (ADR 0100): the user starts a Chore, sees how far it is and stops it.
+#[async_trait]
+pub trait Chores: Send + Sync {
+    async fn places(&self) -> ChorePlaces;
+
+    /// Starting it approves the reads of the ticked mail accounts for this Chore only.
+    async fn start(&self, new: NewChore) -> Result<Result<ChoreView, ChoreRefusal>, StoreError>;
+
+    /// The Chores of the Session, oldest first. None for an unknown Session.
+    async fn of_session(&self, id: &SessionId) -> Result<Option<Vec<ChoreView>>, StoreError>;
+
+    /// Ends an active Chore, with the quotes found so far as its answer. An ended one stays as it is.
+    async fn stop(&self, id: ChoreId) -> Result<Option<ChoreView>, StoreError>;
 }

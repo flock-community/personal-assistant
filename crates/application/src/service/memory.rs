@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use pa_domain::chore::{ChorePrompt, ChoreReply};
 use pa_domain::connector::{ModelTool, ToolExchange};
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::Context;
@@ -198,6 +199,10 @@ impl ModelGateway for MemoryWatch {
 
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {
         self.observe(self.inner.summarize_round(prompt).await, true)
+    }
+
+    async fn chore_step(&self, prompt: &ChorePrompt) -> Result<ChoreReply, ModelError> {
+        self.observe(self.inner.chore_step(prompt).await, true)
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {

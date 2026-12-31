@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
-    AlwaysWithheld, HarnessView, InboxReport, MailAccount, MailActRequest, MailDraft, MailLabel, MailMessage,
-    MailSearch, ModelHealth, NotebookReading, RelatedPages, RelatedReason, RelationListing, RoundRun,
-    RoundStatus, SendMessages, SessionListItem, SessionView, StoredAssist, SyncView, TranscriptionView,
-    VaultSource, VaultView,
+    AlwaysWithheld, ChorePlaces, ChoreView, HarnessView, InboxReport, MailAccount, MailActRequest, MailDraft,
+    MailLabel, MailMessage, MailSearch, ModelHealth, NotebookReading, RelatedPages, RelatedReason,
+    RelationListing, RoundRun, RoundStatus, SendMessages, SessionListItem, SessionView, StoredAssist,
+    SyncView, TranscriptionView, VaultSource, VaultView,
 };
 use pa_application::port::outbound::{
     DownloadableModels, HubLogin, InstallState, MemoryShortfall, ModelDownload, ModelOnDisk, ServedModels,
@@ -23,6 +23,7 @@ use pa_contract::model::mode_catalog_input::ModeCatalogInput;
 use pa_contract::model::retry_request::RetryRequest;
 use pa_contract::model::sync_settings::SyncSettings;
 use pa_domain::attachment::Attachment;
+use pa_domain::chore::{ChoreState, doing, progress, searches};
 use pa_domain::connector::{
     ApprovalChoice, ApprovalOrigin, ApprovalStatus, Disclosure, LinkKind, PendingApproval, StandingApproval,
     ToolKind,
@@ -316,6 +317,48 @@ pub(super) fn send_messages(
 
 pub(crate) fn instant(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::AutoSi, true)
+}
+
+pub(super) fn chore_places(places: ChorePlaces) -> wire::chore_places::ChorePlaces {
+    wire::chore_places::ChorePlaces {
+        on: places.on,
+        notes: places.notes,
+        accounts: places
+            .accounts
+            .into_iter()
+            .map(|(id, name)| wire::chore_place::ChorePlace { id, name })
+            .collect(),
+    }
+}
+
+pub(super) fn chore(view: &ChoreView) -> wire::chore::Chore {
+    use wire::chore_state::ChoreState as State;
+    let ChoreView { chore, steps, waiting } = view;
+    let (read, to_read) = progress(steps);
+    let active = chore.state.is_active();
+    wire::chore::Chore {
+        id: chore.id.to_string(),
+        session_id: wire::session_id::SessionId { value: chore.session_id.0.clone() },
+        reply_id: wire::message_id::MessageId { value: chore.reply_id.to_string() },
+        question: chore.question.clone(),
+        notes: chore.notes,
+        accounts: chore.accounts.clone(),
+        state: match chore.state {
+            ChoreState::Waiting => State::WAITING,
+            ChoreState::Working => State::WORKING,
+            ChoreState::Finished => State::FINISHED,
+            ChoreState::Stopped => State::STOPPED,
+            ChoreState::Limit => State::LIMIT,
+            ChoreState::Failed => State::FAILED,
+        },
+        searches: searches(steps).into_iter().map(String::from).collect(),
+        read: read as i64,
+        to_read: to_read as i64,
+        now: active.then(|| doing(steps)),
+        waiting: waiting.map(|wait| wait.text().into()),
+        started_at: wire_instant(chore.created_at),
+        ended_at: chore.ended_at.map(wire_instant),
+    }
 }
 
 pub(super) fn session(view: &SessionView) -> wire::session::Session {

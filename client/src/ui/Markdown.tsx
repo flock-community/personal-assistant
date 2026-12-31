@@ -41,6 +41,19 @@ export const BELOW_HEADER: Components = {
   h3: ({ node: _, ...props }) => <h3 className="md-heading text-base" {...props} />,
 };
 
+/**
+ * For the answer of a Chore only (ADR 0100): the program wrote its links and escaped every word of the model and of the
+ * sources, so an address of the client in it opens the mail in place. Any other text keeps the links above.
+ */
+export const CHORE_ANSWER: Components = {
+  a: ({ node: _, ...props }) =>
+    props.href?.startsWith("#/mail/") ? (
+      <a className="hud-link md-link break-words" {...props} />
+    ) : (
+      <a className="hud-link md-link break-words" {...props} target="_blank" rel="noopener noreferrer" />
+    ),
+};
+
 /** [overrides] replaces the rendering of the elements it names, for example links that open a page in place. */
 export function Markdown({ text, components: overrides }: { text: string; components?: Components }) {
   return (

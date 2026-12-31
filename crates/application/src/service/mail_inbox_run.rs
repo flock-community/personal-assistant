@@ -24,9 +24,10 @@ use crate::port::inbound::{
     MailMessage, Notebook, NotebookReading, RunRefusal,
 };
 use crate::port::outbound::{
-    ApprovalStore, Clock, MailAssistStore, MailInboxRunStore, ModelGateway, StoreError,
+    ApprovalStore, ChoreStore, Clock, MailAssistStore, MailInboxRunStore, ModelGateway, StoreError,
 };
 use crate::service::background::until_turn;
+use crate::service::chore::chore_waits;
 use crate::service::outbound::ButtonAct;
 use crate::service::{MailService, MemoryWatch, OutboundPort, Ports, VaultService, kind};
 use crate::settings::LiveSettings;
@@ -144,6 +145,7 @@ pub struct MailInboxRunService {
     assist: Arc<dyn MailAssist>,
     assist_store: Arc<dyn MailAssistStore>,
     store: Arc<dyn MailInboxRunStore>,
+    chores: Arc<dyn ChoreStore>,
     approvals: Arc<dyn ApprovalStore>,
     outbound: Arc<OutboundPort>,
     model: Arc<dyn ModelGateway>,
@@ -189,6 +191,7 @@ impl MailInboxRunService {
             assist,
             assist_store: ports.mail_assist.clone(),
             store: ports.mail_inbox_runs.clone(),
+            chores: ports.chores.clone(),
             approvals: ports.approvals.clone(),
             outbound,
             model: ports.model.clone(),
@@ -769,6 +772,12 @@ impl MailInboxRuns for MailInboxRunService {
         let tried = *self.scheduled.lock().unwrap();
         if last_run.into_iter().chain(tried).any(|at| at >= due) {
             return;
+        }
+        // The user waits for the answer of a Chore: it goes first, and the next wake tries again (ADR 0100).
+        match chore_waits(&*self.chores, &self.settings) {
+            Ok(false) => {}
+            Ok(true) => return,
+            Err(error) => return tracing::warn!(error = kind(&error), "the chores could not be read"),
         }
         match self.start(InboxRunOrigin::Schedule).await {
             Ok(Ok(started)) => {

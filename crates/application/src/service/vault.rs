@@ -14,7 +14,7 @@ use super::mail_run_inform::{ADDS, MAKES, TRASHES, whole_line_matches};
 use crate::port::inbound::{VaultChange, VaultRefusal, VaultSettings, VaultSource, VaultView};
 use crate::port::outbound::{
     Acted, Connector, ConnectorError, ErasedVaultNotes, NOTE_CHANGED, NOTE_CUT, NoteTaskSource, StoreError,
-    VaultError, VaultFolder, VaultSettingStore, WholeNote, WrittenNote,
+    VaultError, VaultFolder, VaultSettingStore, VaultText, WholeNote, WrittenNote,
 };
 use crate::settings::LiveSettings;
 
@@ -101,6 +101,16 @@ impl VaultService {
     pub fn read(&self, note: &str) -> Option<String> {
         let vault = self.in_use()?;
         self.folder.read(&vault, note).ok().map(|read| read.text)
+    }
+
+    /// The notes that hold every word of `query`, at most `limit`. None when no Vault is in use or the search fails.
+    pub fn search(&self, query: &str, limit: usize) -> Option<Vec<VaultNote>> {
+        self.folder.search(&self.in_use()?, query, limit).ok()
+    }
+
+    /// One note as far as the read limit goes, and whether it was cut there. None as for [`Self::read`].
+    pub fn read_text(&self, note: &str) -> Option<VaultText> {
+        self.folder.read(&self.in_use()?, note).ok()
     }
 
     /// The path of the newest note whose file name (the last part of the path, without its extension) holds `title`
