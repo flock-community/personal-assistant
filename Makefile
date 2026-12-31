@@ -264,7 +264,7 @@ check-metal: ## Check full Xcode and its Metal toolchain are there to build oMLX
 
 check-kernels: ## Check oMLX was installed with its custom kernels
 	@brew info --json=v2 --formula omlx | python3 -c 'import json, sys; i = json.load(sys.stdin)["formulae"][0]["installed"]; \
-	  sys.exit(0 if i and "--with-custom-kernel" in i[0]["used_options"] else 1)' || { \
+	  sys.exit(0 if i and "--with-custom-kernel" in i[-1]["used_options"] else 1)' || { \
 	  echo "oMLX is not installed with its custom kernels; 'make deps' reinstalls it with them."; exit 1; }
 
 check-grammar: ## Check oMLX still has the grammar extra (ADR 0005)
