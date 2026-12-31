@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { LoadError } from "./FeaturesView";
 import type { ErasableFact, RelationSummary } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { InfoNote } from "./InfoDot";
@@ -116,7 +117,10 @@ export function RelationsView({ onList, onHeld, onEraseRelation, onUnlink, onRen
         The people the assistant holds Facts about, by the name you said. Rename a misheard name, undo a link you did not mean, or
         erase everything held about a person.
       </p>
-      {state.problem && (
+      {state.problem && state.relations === undefined && (
+        <LoadError text={state.problem} onRetry={() => refresh()} />
+      )}
+      {state.problem && state.relations !== undefined && (
         <p role="alert" className="m-0 mb-4 break-words text-danger">
           {state.problem}
         </p>

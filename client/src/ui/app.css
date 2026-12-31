@@ -15,9 +15,9 @@
   --color-page: #03070d; /* The void behind the HUD. */
   --color-panel: #071423; /* Panels: replies, rails, popovers. */
   /* An off switch: its track in the field edge (3:1 or more), its knob near white. A theme may warm both. */
-  --color-switch-off: var(--color-field-edge);
-  --color-switch-knob: color-mix(in oklab, var(--color-field-edge) 12%, white);
-  --color-switch-off-edge: var(--color-switch-off);
+  --color-switch-off: transparent;
+  --color-switch-knob: var(--color-field-edge);
+  --color-switch-off-edge: var(--color-field-edge);
   /* A card or a dialog on a panel: the panel, warmed by the accent, in every theme. */
   --color-surface: color-mix(in oklab, var(--color-accent) 3%, var(--color-panel));
   --color-crust: #0a1b2e; /* Raised or inset fields. */
@@ -197,8 +197,8 @@
   --color-shadow: #1f243026;
   --color-scrim: #1f243066;
   --color-field-edge: #7a8393; /* 3.3:1 or more on every surface. */
-  --color-switch-off: #857a68; /* Warm taupe, as the gold page: 3.6:1 or more on every surface. */
-  --color-switch-knob: #fbf8f1;
+  --color-switch-off: transparent;
+  --color-switch-knob: #857a68; /* Warm taupe, as the gold page: 3.6:1 or more on every surface. */
   --color-switch-off-edge: #6b6153; /* A darker rim: 5.8:1 on a card, 5.2:1 on a selected row. */
 }
 
@@ -2511,6 +2511,14 @@ body {
     margin: 1rem; /* All round: the frame's corners stay clear of the header and the window's edge. */
   }
 
+  /* A reading view's frame hugs its measure, centred, so it never ends two thirds across a wide window. */
+  @media (min-width: 640px) {
+    .page:not(.page-wide) {
+      width: min(calc(100% - 2rem), calc(var(--measure-view) + 2 * var(--gutter) + 2px));
+      margin-inline: auto;
+    }
+  }
+
   /* A frame holds its content. An empty view keeps a floor, so its centred empty state does not sit in a sliver. */
   .page:has(.empty-list) {
     min-height: min(calc(100% - 2rem), 36rem);
@@ -4458,8 +4466,8 @@ body {
   }
 
   .settings-badge-restart {
-    color: var(--color-warn);
-    border-color: color-mix(in oklab, var(--color-warn) 60%, transparent);
+    color: var(--color-muted);
+    border-color: var(--color-line);
   }
 
   .settings-badge-changed {

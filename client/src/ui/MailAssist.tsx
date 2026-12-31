@@ -368,11 +368,11 @@ export function MailAssistPane({
             </BusyButton>
           )}
           {button && (
-            <BusyButton ref={buttonRef} busy={running} running={running} onClick={() => void summariseAndCheck()} className="hud-button">
+            <BusyButton ref={buttonRef} busy={running} running={running} onClick={() => void summariseAndCheck()} className="hud-button hud-button-quiet">
               Summarise and check
             </BusyButton>
           )}
-          <BusyButton busy={discussing} running={discussing} onClick={() => void discuss()} className="hud-button">
+          <BusyButton busy={discussing} running={discussing} onClick={() => void discuss()} className="hud-button hud-button-quiet">
             Discuss in chat
           </BusyButton>
           {/* Before there is a proposal, the panel is its Propose button, in this row. */}
@@ -470,7 +470,7 @@ export function ProposalPanel({
   }
   if (!proposal) {
     return (
-      <BusyButton ref={proposeRef} busy={busy} running={busy} onClick={onPropose} className="hud-button">
+      <BusyButton ref={proposeRef} busy={busy} running={busy} onClick={onPropose} className="hud-button hud-button-quiet">
         Propose an act
       </BusyButton>
     );
@@ -614,7 +614,7 @@ export function DraftPanel({
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        <BusyButton busy={busy !== undefined} running={busy === "revise"} onClick={onRevise} className="hud-button">
+        <BusyButton busy={busy !== undefined} running={busy === "revise"} onClick={onRevise} className={empty ? "hud-button hud-button-primary" : "hud-button"}>
           {empty ? "Draft reply" : "Amend"}
         </BusyButton>
         {!empty && (

@@ -11,6 +11,7 @@ import { ModelControl } from "./ModelControl";
 import { ModelDownloads } from "./ModelDownloads";
 import type { Outcome } from "./EraseView";
 import { InfoNote } from "./InfoDot";
+import { LoadError } from "./FeaturesView";
 import { LoadingRows } from "./LoadingRows";
 import { NameControl } from "./NameControl";
 import {
@@ -212,6 +213,7 @@ function ModelSection({ models, onList, onSwitch, onListDownloads, onDownload, o
 export function SettingsView({
   view,
   loadError,
+  onRetry,
   onSave,
   onReset,
   onRenameAssistant,
@@ -223,6 +225,8 @@ export function SettingsView({
 }: {
   view?: HarnessView;
   loadError?: string;
+  /** Reads the settings again after `loadError`. */
+  onRetry?: () => Promise<void>;
   onSave: (values: HarnessValues) => Promise<Outcome<HarnessView>>;
   onReset: () => Promise<Outcome<HarnessView>>;
   /** The assistant's name has its own route and store (ADR 0055); the page edits it there. */
@@ -304,9 +308,7 @@ export function SettingsView({
         {model && <ModelSection key="model" {...model} />}
         <Fragment key="updates">{updates}</Fragment>
         {loadError ? (
-          <p role="alert" className="m-0 text-danger">
-            {loadError}
-          </p>
+          <LoadError text={loadError} onRetry={onRetry ?? (async () => {})} />
         ) : (
           <LoadingRows
             label="Loading settings."

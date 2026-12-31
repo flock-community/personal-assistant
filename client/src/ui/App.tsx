@@ -113,6 +113,8 @@ import { Announce } from "./announce";
 import { AssistantName } from "./assistantName";
 import { backendStatusText, Header, type BackendStatus } from "./Header";
 import { NotebookPages } from "./NotebookPages";
+import { LoadingRows } from "./LoadingRows";
+import { LoadError } from "./FeaturesView";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
 import { deriveReactorState } from "./reactorState";
@@ -755,13 +757,16 @@ export function App() {
   // A view that opens (a row, a G sequence, the palette, an address) enters with a short rise, and takes the focus
   // unless something in it took it already, so the keys and a screen reader go on from the view and not the row.
   const shownView = useRef(viewKey);
+  // A read view is drawn anew when its data arrives, which drops the focus: it takes it again.
+  const viewRead = (open?.kind === "audit" || open?.kind === "notebook") ? !!open.data : open?.kind === "privacy" && !!open.disclosures;
   useEffect(() => {
-    if (shownView.current === viewKey) return;
+    const arrived = shownView.current === viewKey;
+    if (arrived && !(viewRead && document.activeElement === document.body)) return;
     shownView.current = viewKey;
     const main = transcriptRef.current;
     const root = main?.firstElementChild;
     if (!viewKey || !main || !(root instanceof HTMLElement)) return;
-    if (!prefersReducedMotion()) {
+    if (!arrived && !prefersReducedMotion()) {
       // The motion tokens (app.css) set its pace, so the rise matches every other arrival.
       root.animate?.([{ opacity: 0, transform: "translateY(4px)" }, {}], {
         duration: motionToken("--dur-base"),
@@ -772,12 +777,12 @@ export function App() {
     if (focus && focus !== main && main.contains(focus)) return;
     if (!root.hasAttribute("tabindex")) root.tabIndex = -1;
     root.focus({ preventScroll: true });
-  }, [viewKey]);
+  }, [viewKey, viewRead]);
 
   // A page of the address: the heading that reads as the page's title takes the focus (the model writes the heading).
   // With none, the view itself does, so the user stays in the view.
   useEffect(() => {
-    if (open?.kind !== "notebook" || notebookAt === undefined) return;
+    if (open?.kind !== "notebook" || !open.data || notebookAt === undefined) return;
     setNotebookAt(undefined);
     const wanted = notebookAt.page.toLowerCase();
     // The kind is one of PAGE_KINDS (parseRoute), so it is safe in the selector.
@@ -790,7 +795,7 @@ export function App() {
     heading.tabIndex = -1;
     heading.focus();
     heading.scrollIntoView({ block: "start" });
-  }, [open?.kind, notebookAt]);
+  }, [open?.kind, open?.kind === "notebook" && open.data, notebookAt]);
 
   /** The Mail tab opened or closed a mail: the address follows, without a step in the browser's history. */
   const onMailOpenId = useCallback((id: string | undefined) => {
@@ -1187,37 +1192,45 @@ export function App() {
     setSessionsOpen(false);
   }
 
-  /** The Notebook view, at the page of the address when there is one (a link in the Mail tab). */
-  async function showNotebook(at?: { page: string; kind?: NotebookPageKind }) {
+  /** Opens a view that is only a read at once, so it shows its own loading and failure. */
+  async function readView(kind: "notebook" | "audit" | "privacy") {
+    setViewError(undefined);
+    setOpen({ kind });
+    const name = { notebook: "Notebook", audit: "Audit", privacy: "Privacy" }[kind];
+    const settle = (next: OpenView) => setOpen((current) => (current?.kind === kind ? next : current));
     try {
-      const data = await transportRef.current.getNotebook();
-      setOpen({ kind: "notebook", data });
-      if (at) setNotebookAt(at);
+      if (kind === "notebook") settle({ kind, data: await transportRef.current.getNotebook() });
+      else if (kind === "audit") settle({ kind, data: await transportRef.current.getAudit() });
+      else {
+        const [disclosures, standing] = await Promise.all([
+          transportRef.current.listDisclosures(),
+          transportRef.current.listStandingApprovals(),
+        ]);
+        settle({ kind, disclosures, standing });
+      }
     } catch (error) {
-      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
-      else if (error instanceof BackendRejected)
-        setViewError(`The backend did not return the Notebook: ${error.message}`);
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        const cause = error instanceof ServerFailed ? "ran into an error" : "is unreachable";
+        settle({ kind, loadError: `Couldn't read ${name}. The backend ${cause}.` });
+      } else if (error instanceof BackendRejected)
+        settle({ kind, loadError: `The backend did not return ${kind === "privacy" ? "" : "the "}${name}: ${error.message}` });
       else throw error;
     }
   }
 
+  /** The Notebook view, at the page of the address when there is one (a link in the Mail tab). */
+  async function showNotebook(at?: { page: string; kind?: NotebookPageKind }) {
+    if (at) setNotebookAt(at);
+    await readView("notebook");
+  }
+
   async function onToggleNotebook() {
-    setViewError(undefined);
     if (open?.kind === "notebook") {
       setOpen(undefined);
       return;
     }
-    try {
-      const data = await transportRef.current.getNotebook();
-      setOpen({ kind: "notebook", data });
-    } catch (error) {
-      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
-      else if (error instanceof BackendRejected)
-        setViewError(
-          `The backend did not return the Notebook: ${error.message}`,
-        );
-      else throw error;
-    }
+    await readView("notebook");
   }
 
   function onToggleMail() {
@@ -1278,6 +1291,10 @@ export function App() {
     }
     setSessionsOpen(false);
     setTelemetryOpen(false);
+    await readSettings();
+  }
+
+  async function readSettings() {
     setOpen({ kind: "settings" });
     try {
       const view = await transportRef.current.getHarness();
@@ -1378,7 +1395,7 @@ export function App() {
         ? { read: true, view: outcome.value.find((view) => view.id === SCHEDULED_TASKS) }
         : current.read
           ? current
-          : { read: false, error: outcome.problem },
+          : { read: false, error: outcome.problem.replace("the Features", "the scheduled tasks") },
     );
     return outcome;
   }
@@ -1654,42 +1671,19 @@ export function App() {
   }, []);
 
   async function onToggleAudit() {
-    setViewError(undefined);
     if (open?.kind === "audit") {
       setOpen(undefined);
       return;
     }
-    try {
-      const data = await transportRef.current.getAudit();
-      setOpen({ kind: "audit", data });
-    } catch (error) {
-      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
-      else if (error instanceof BackendRejected)
-        setViewError(`The backend did not return the Audit: ${error.message}`);
-      else throw error;
-    }
+    await readView("audit");
   }
 
   async function onTogglePrivacy() {
-    setViewError(undefined);
     if (open?.kind === "privacy") {
       setOpen(undefined);
       return;
     }
-    try {
-      const [sent, standing] = await Promise.all([
-        transportRef.current.listDisclosures(),
-        transportRef.current.listStandingApprovals(),
-      ]);
-      setOpen({ kind: "privacy", disclosures: sent, standing });
-    } catch (error) {
-      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
-      else if (error instanceof BackendRejected)
-        setViewError(
-          `The backend did not return Privacy: ${error.message}`,
-        );
-      else throw error;
-    }
+    await readView("privacy");
   }
 
   async function onEraseDisclosure(disclosureId: string) {
@@ -1711,7 +1705,7 @@ export function App() {
     setOpen(
       (current) =>
         current?.kind === "privacy"
-          ? { ...current, disclosures: gone(current.disclosures), error: undefined }
+          ? { ...current, disclosures: gone(current.disclosures ?? []), error: undefined }
           : current,
     );
   }
@@ -1818,7 +1812,7 @@ export function App() {
       setDisclosures([]);
       // A page still open stays on its result: the lists it showed are empty now, the tools always allowed are not.
       if (wasOpen?.kind === "privacy")
-        setOpen({ kind: "privacy", disclosures: [], standing: wasOpen.standing, error: undefined });
+        setOpen({ kind: "privacy", disclosures: [], standing: wasOpen.standing ?? [], error: undefined });
       // Erase stays on its result too, with its people list asked again, now empty.
       else if (wasOpen?.kind === "erase") {
         eraseOpenings.current += 1;
@@ -1840,7 +1834,7 @@ export function App() {
       setOpen(
         (current) =>
           current?.kind === "privacy"
-            ? { ...current, standing: current.standing.filter((a) => a.standingId !== standingId), error: undefined }
+            ? { ...current, standing: (current.standing ?? []).filter((a) => a.standingId !== standingId), error: undefined }
             : current,
       );
     } catch (error) {
@@ -2719,6 +2713,7 @@ export function App() {
                   <SettingsView
                     view={open.view}
                     loadError={open.error}
+                    onRetry={readSettings}
                     onSave={(values) =>
                       harnessCall(() => transportRef.current.saveHarness(values))
                     }
@@ -2960,10 +2955,12 @@ export function App() {
                     {/* No key: a new erase.key after Erase everything renews the lists above, and its result stays. */}
                     <EraseEverything onErase={eraseEverything} />
                   </>
+                ) : (open?.kind === "privacy" && !open.disclosures) || ((open?.kind === "audit" || open?.kind === "notebook") && !open.data) ? (
+                  <PendingView key={open.kind} kind={open.kind} error={open.loadError} onRetry={() => readView(open.kind)} />
                 ) : open?.kind === "privacy" ? (
                   <PrivacyView
-                    disclosures={open.disclosures}
-                    standing={open.standing}
+                    disclosures={open.disclosures!}
+                    standing={open.standing!}
                     error={open.error}
                     onRevoke={(id) => void onRevokeStanding(id)}
                     onErase={(id) => void onEraseDisclosure(id)}
@@ -2971,7 +2968,7 @@ export function App() {
                     onListFeatures={featureActions.onList}
                   />
                 ) : open?.kind === "audit" ? (
-                  <AuditView pages={open.data} />
+                  <AuditView pages={open.data!} />
                 ) : open?.kind === "notebook" ? (
                   <article ref={notebookRef} aria-labelledby="view-title-notebook" className="page">
                     <div className="view-head">
@@ -2980,7 +2977,7 @@ export function App() {
                       </h2>
                     </div>
                     <div className="prose-hud leading-relaxed break-words text-ink">
-                      <NotebookPages notebook={open.data} />
+                      <NotebookPages notebook={open.data!} />
                     </div>
                   </article>
                 ) : isColdOpen ? (
@@ -3104,6 +3101,9 @@ export function App() {
                         Undo
                       </button>
                     </p>
+                  )}
+                  {backend.kind === "unreachable" && (
+                    <p className="notice-danger m-0">Backend unreachable. What you send is kept on this device and goes when it is back.</p>
                   )}
                   {stats && !pageOpen && (
                     <div className="lg:hidden">
@@ -3235,5 +3235,20 @@ export function App() {
         </div>
       </Announce.Provider>
     </AssistantName.Provider>
+  );
+}
+
+/** A read view before its data: loading rows, or why the read failed and Retry. */
+function PendingView({ kind, error, onRetry }: { kind: "notebook" | "audit" | "privacy"; error?: string; onRetry: () => Promise<void> }) {
+  const name = { notebook: "Notebook", audit: "Audit", privacy: "Privacy" }[kind];
+  return (
+    <article aria-labelledby={`view-title-${kind}`} className="page">
+      <div className="view-head">
+        <h2 id={`view-title-${kind}`} className="page-heading page-heading-repeat">
+          {name}
+        </h2>
+      </div>
+      {error ? <LoadError text={error} onRetry={onRetry} /> : <LoadingRows label={`Loading ${name}.`} row={<span className="skeleton mb-3 h-10 w-full" />} />}
+    </article>
   );
 }

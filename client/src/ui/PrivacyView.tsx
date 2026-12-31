@@ -86,7 +86,7 @@ export function PrivacyView({
             <ul className="m-0 list-none space-y-3 p-0">
               {sending.map((view) => (
                 <li key={view.id} className="text-sm leading-relaxed text-muted">
-                  <span className="hud-chip hud-chip-warn mr-2">{view.name}</span>
+                  <span className="hud-chip mr-2">{view.name}</span>
                   {/* What it reaches, in the Feature's own words: they say what goes where, and when it is asked first. */}
                   {view.reach.length === 0
                     ? view.summary

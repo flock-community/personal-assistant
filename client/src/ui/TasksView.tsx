@@ -18,6 +18,7 @@ import type { Project, Subtask, Task, TaskBase } from "../capture/port";
 import type { Outcome } from "./EraseView";
 import { Icon, type IconName } from "./Icon";
 import { RowMenu } from "./RowMenu";
+import { LoadError } from "./FeaturesView";
 import { LoadingRows } from "./LoadingRows";
 import { SegmentedTabs, tabId } from "./SegmentedTabs";
 import { mailHref } from "./route";
@@ -503,6 +504,19 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   }
 
   const { projects, tasks, archivedTasks } = state;
+  // Nothing could be read at all: one error with Retry, not a sentence over empty headings.
+  if (state.problem && projects === undefined && tasks === undefined)
+    return (
+      <article aria-labelledby="view-title-tasks" className="page text-ink">
+        <h2 id="view-title-tasks" className="sr-only">
+          Tasks
+        </h2>
+        <LoadError
+          text={state.problem}
+          onRetry={async () => void (await Promise.all([readProjects(), readTasks(), readArchivedTasks(), readSubtasks()]))}
+        />
+      </article>
+    );
   const archivedCount = projects?.filter((project) => project.archived).length ?? 0;
   const shownInList = projects && shownProjects(projects, showArchived);
   const shownAll = tasks && visible(tasks, showDone);

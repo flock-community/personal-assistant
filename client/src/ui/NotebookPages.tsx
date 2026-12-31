@@ -10,6 +10,8 @@ import { mailSearchHref } from "./route";
 export function NotebookPages({ notebook }: { notebook: NotebookReading }) {
   // The header's h1 already says Notebook: its own heading would say it twice.
   const intro = notebook.markdown.replace(/^# Notebook\n*/, "");
+  if (intro.trim() === "" && notebook.pages.length === 0)
+    return <p className="empty-list m-0 py-12 text-center text-muted">Nothing in the Notebook yet. Pages appear as you tell the assistant things.</p>;
   return (
     <div className="space-y-3">
       {/* With no pages, the backend's text says why (off, or nothing yet) in one quiet line. Empty text takes no room,

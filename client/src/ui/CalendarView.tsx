@@ -26,6 +26,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import type { Outcome } from "./EraseView";
 import { Icon } from "./Icon";
 import { useMediaQuery } from "./motion";
+import { LoadError } from "./FeaturesView";
 import { SegmentedTabs, tabId } from "./SegmentedTabs";
 import { ConfirmDelete } from "./TasksView";
 
@@ -188,14 +189,7 @@ export function CalendarView({ calendars, actions }: { calendars: CalendarInfo[]
             </p>
           )}
           {failed && (
-            <div className="flex flex-wrap items-center gap-3">
-              <p role="alert" className="m-0 text-sm text-danger">
-                The calendar could not be read. Check that the backend is running.
-              </p>
-              <button type="button" onClick={refetch} className="hud-button">
-                Retry
-              </button>
-            </div>
+            <LoadError text="The calendar could not be read. Check that the backend is running." onRetry={async () => refetch()} />
           )}
           {problem && (
             <p role="alert" className="m-0 text-sm break-words text-danger">
