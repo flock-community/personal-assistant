@@ -305,12 +305,12 @@ impl<'a> Fetched<'a> {
     }
 }
 
+pub(crate) fn is_message_id(id: &str) -> bool {
+    MESSAGE_ID.is_match(id)
+}
+
 fn checked<'a>(id: &'a str, argument: &str) -> Result<&'a str, Failure> {
-    if MESSAGE_ID.is_match(id) {
-        Ok(id)
-    } else {
-        Err(invalid(format!("{argument} is not a Gmail message id")))
-    }
+    if is_message_id(id) { Ok(id) } else { Err(invalid(format!("{argument} is not a Gmail message id"))) }
 }
 
 /// The UID the page before ended with, from its page token. Without one, more than any UID.

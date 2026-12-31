@@ -7,6 +7,7 @@ pub mod consent;
 pub mod gmail;
 pub mod http;
 pub mod imap;
+pub mod imap_account;
 mod imap_connection;
 pub mod imap_plain;
 mod imap_query;

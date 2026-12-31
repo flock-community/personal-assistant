@@ -16,7 +16,7 @@ pub const IMAP_PORT: u16 = 993;
 
 pub const REQUIRED_FOR_IMAP: [&str; 2] = ["GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"];
 
-/// What one mail account that is not Gmail needs. One of these in the environment chooses that way.
+/// What one mail account the user added needs. One of these in the environment chooses that way.
 pub const REQUIRED_FOR_MAIL_ACCOUNT: [&str; 4] =
     ["MAIL_ACCOUNT", "MAIL_ADDRESS", "MAIL_PASSWORD", "MAIL_IMAP_HOST"];
 
@@ -61,7 +61,7 @@ fn loopback_port(env: &HashMap<String, String>, name: &str) -> Result<Option<u16
     }
 }
 
-/// One mail account that is not Gmail: its name, and how to reach its server.
+/// One mail account the user added: its name, and how to reach its server.
 pub struct MailAccountConfig {
     pub account: String,
     pub imap: ImapConfig,
@@ -75,29 +75,36 @@ impl MailAccountConfig {
         if !ACCOUNT_NAME.is_match(&account) {
             return Err("MAIL_ACCOUNT must be mail- and 1 to 12 lowercase letters or digits".into());
         }
+        let host =
+            server_name(value("MAIL_IMAP_HOST").trim()).map_err(|why| format!("{SERVER_REFUSED}{why}"))?;
+        let mut password = value("MAIL_PASSWORD");
+        if host == IMAP_HOST {
+            // Google shows an app password in groups of 4 letters.
+            password.retain(|c| !c.is_whitespace());
+        }
         Ok(Self {
             account,
             imap: ImapConfig {
-                host: server_name(value("MAIL_IMAP_HOST").trim())
-                    .map_err(|why| format!("{SERVER_REFUSED}{why}"))?,
+                host,
                 address: value("MAIL_ADDRESS").trim().into(),
-                password: value("MAIL_PASSWORD"),
+                password,
                 loopback_port: loopback_port(env, "MAIL_IMAP_URL")?,
             },
         })
     }
+
+    pub fn is_gmail(&self) -> bool {
+        self.imap.host == IMAP_HOST
+    }
 }
 
-/// A DNS name with a dot. Gmail is refused: its mail has labels and no archive folder, which this way does not know.
+/// A DNS name with a dot. Gmail's server has two names and gets one here.
 fn server_name(host: &str) -> Result<String, &'static str> {
     let name = match Host::parse(host) {
         Ok(Host::Domain(name)) if name.contains('.') && !name.ends_with('.') => name,
         _ => return Err("Enter the name of the server, such as imap.example.org, without a port."),
     };
-    if name == IMAP_HOST || name.ends_with(".googlemail.com") {
-        return Err("This is Gmail's server. Connect a Gmail account under the Feature Gmail.");
-    }
-    Ok(name)
+    Ok(if name == "imap.googlemail.com" { IMAP_HOST.into() } else { name })
 }
 
 /// What the Connector needs, from the environment only: whoever starts the process loads the git-ignored `.env`.

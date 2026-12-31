@@ -307,7 +307,7 @@ describe("a mail of another account than Gmail", () => {
       const state = run.state();
       texts.push(state.kind === "done" ? state.text : state.kind);
     }
-    expect(texts).toEqual(["Archived. The mail is in the archive folder.", "Back in the inbox.", "Moved to the spam folder.", "Back in the inbox."]);
+    expect(texts).toEqual(["Archived. The mail is no longer in the inbox.", "Back in the inbox.", "Moved to Spam. The mail service can delete it there after some days.", "Back in the inbox."]);
 
     const html = panel({ state: { kind: "asking", outcome: { ...work, tool: "report_spam", offered: ["ONCE", "DENY"], alwaysWithheld: "NEVER" } } });
     expect(html).toContain("<strong>mail-work</strong>");

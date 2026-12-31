@@ -556,7 +556,7 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
             Mail
           </h2>
         </div>
-        <p className="m-0 mb-4">Mail is off. Connect Gmail, or add a mail account at another service, in Features.</p>
+        <p className="m-0 mb-4">Mail is off. Connect Gmail, or add another mail account, in Features.</p>
         {onOpenFeature && (
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => onOpenFeature("gmail")} className="hud-button hud-button-primary">
@@ -679,7 +679,7 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
                 ? "No draft replies. A reply you save under a mail is listed here."
                 : folderName
                   ? `Nothing in ${folderName}.`
-                  : `No mail matches this search. ${accountId === GMAIL || /(^|\s)in:/i.test(query) ? "" : "It looked in the inbox, the archive and the sent mail. "}Try fewer words, or pick a folder.`}
+                  : `No mail matches this search. ${accountId === GMAIL || /(^|\s)in:/i.test(query) ? "" : "It did not look in every folder, such as Spam and Trash. "}Try fewer words, or pick a folder.`}
             </p>
           )}
           {/* Out of the flow while empty, but kept in the tree, so the first announcement is read out. */}

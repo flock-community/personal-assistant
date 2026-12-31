@@ -1,4 +1,4 @@
-//! The mail accounts at other services than Gmail as a Feature (ADR 0069, ADR 0096). The user adds and removes them on the
+//! The mail accounts next to the Feature Gmail as a Feature (ADR 0069, ADR 0096, ADR 0101). The user adds and removes them on the
 //! page. A new one is used from the next start; the switch and a removal apply at once.
 
 use std::sync::Arc;
@@ -35,7 +35,7 @@ fn description() -> FeatureDescription {
     FeatureDescription {
         id: ID.into(),
         name: "Other mail accounts".into(),
-        summary: "Mail accounts at other services than Gmail, over IMAP: Fastmail, iCloud, GMX and others."
+        summary: "More mail accounts, over IMAP: a second Gmail account, Fastmail, iCloud, GMX and others."
             .into(),
         group: FeatureGroup::Connectors,
         overview: include_str!("mail_accounts/overview.md").into(),
@@ -64,7 +64,7 @@ fn description() -> FeatureDescription {
             Reach::new(
                 "Does not do",
                 "No background reading: the Mail assist prefetch, the Mail Inbox Run, Latest developments and scheduled \
-                 tasks that wait for a mail read Gmail only. No labels. No sender check: a sender always shows as not \
+                 tasks that wait for a mail read only the account under the Feature Gmail. No labels. No sender check: a sender always shows as not \
                  confirmed.",
             ),
         ],
@@ -274,7 +274,7 @@ mod tests {
             }
         }
         assert!(description.surfaces.iter().any(|surface| surface.contains("Archive")));
-        assert!(description.overview.contains("second Gmail account"));
+        assert!(description.overview.contains("`imap.gmail.com`"));
         assert!(description.overview.contains("before the @"));
     }
 

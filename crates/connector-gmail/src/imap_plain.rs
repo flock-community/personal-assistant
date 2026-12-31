@@ -30,7 +30,8 @@ is:unread, is:read, newer_than:7d, older_than:7d, OR, and in: with inbox, sent, 
 looks in the inbox, the archive and the sent mail.";
 const SEARCH_TOO_SLOW: &str =
     "The search took too long. Make it smaller, for example with from:, subject: or newer_than:7d.";
-const NOT_FOUND: &str = "That mail is not in this mail account any more.";
+pub(crate) const NOT_FOUND: &str = "That mail is not in this mail account any more.";
+pub(crate) const NOT_OF_THIS_ACCOUNT: &str = "id is not a mail of this account";
 const NO_FOLDER: &str = "the mail account has no folder for that";
 const NO_MOVE: &str = "the mail account cannot move a mail";
 const ELSEWHERE: &str = "the mail is in a folder it is not moved from";
@@ -144,7 +145,7 @@ impl PlainMailbox {
             .and_then(|parts| {
                 Some(Identity { seconds: i64::from_str_radix(&parts[1], 16).ok()?, hash: parts[2].into() })
             })
-            .ok_or_else(|| invalid("id is not a mail of this account"))
+            .ok_or_else(|| invalid(NOT_OF_THIS_ACCOUNT))
     }
 
     fn summary(&self, hit: &Fetched<'_>) -> Option<MessageSummary> {

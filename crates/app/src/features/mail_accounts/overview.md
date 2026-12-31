@@ -1,4 +1,4 @@
-Read the mail of accounts at other services than Gmail in the Mail tab, next to Gmail or without it. It works with every service that offers IMAP with a password. In a conversation the assistant can look a mail up when you ask. Every such lookup asks for an Approval that names the account.
+Read the mail of more accounts in the Mail tab, next to the one under the Feature Gmail or without it: a second Gmail account, or an account at another service. It works with every service that offers IMAP with a password. In a conversation the assistant can look a mail up when you ask. Every such lookup asks for an Approval that names the account.
 
 You can search each account in the Mail tab. With the buttons there you archive a mail or report it as spam, and undo that. Each asks for an Approval, and works only where the server has the folder for it. The assistant cannot send or delete a mail.
 
@@ -10,6 +10,7 @@ You can search each account in the Mail tab. With the buttons there you archive 
 
 | Service | Server | Password |
 | --- | --- | --- |
+| Gmail | `imap.gmail.com` | An app password, from myaccount.google.com/apppasswords. Google needs 2-Step Verification for it |
 | Fastmail | `imap.fastmail.com` | An app password: Settings, Privacy & Security |
 | iCloud | `imap.mail.me.com` | An app-specific password, from account.apple.com |
 | mailbox.org | `imap.mailbox.org` | An app password if you made one, else your own |
@@ -21,13 +22,15 @@ For another service, look for "IMAP" in its help pages. The assistant uses port 
 
 The assistant signs in with the whole address. For iCloud, Apple names the part before the @ as the user name, and the whole address when that does not work. An iCloud account that takes only the part before the @ cannot be added.
 
-**Outlook.com and Microsoft 365 do not work.** Microsoft takes only its own sign-in, not a password. For Gmail, use the Feature Gmail. It holds one account; a second Gmail account is not possible yet.
+**Outlook.com and Microsoft 365 do not work.** Microsoft takes only its own sign-in, not a password.
+
+Connect your main Gmail account under the Feature Gmail: only that one has labels, background reading and the sender check. Add each other Gmail account here.
 
 ## What it does not do
 
-- **Background reading.** The Mail assist prefetch, the Mail Inbox Run, Latest developments and scheduled tasks that wait for a mail read Gmail only. A mail of these accounts is read when you open it, or when you approve a lookup.
-- **Labels.** They are a part of Gmail.
-- **The sender check.** Only Gmail says in a way the assistant can trust whether a sender is who they say. A sender in these accounts always shows as not confirmed.
+- **Background reading.** The Mail assist prefetch, the Mail Inbox Run, Latest developments and scheduled tasks that wait for a mail read only the account under the Feature Gmail. A mail of these accounts is read when you open it, or when you approve a lookup.
+- **Labels.** They are shown only for the account under the Feature Gmail.
+- **The sender check.** It is done only for the account under the Feature Gmail. A sender in these accounts always shows as not confirmed.
 
 ## Change a password
 

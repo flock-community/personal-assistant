@@ -171,12 +171,12 @@ export function warningHeadings(verdict: MailVerdict): string[] {
   ];
 }
 
-/** Whether the mail is in Gmail: an account at another service starts its mail ids with its own name, `mail-<name>_`. */
+/** Whether the mail is in the account of the Feature Gmail: an account the user added starts its mail ids with its own name, `mail-<name>_`. */
 export function inGmail(mailId?: string): boolean {
   return !mailId?.startsWith("mail-");
 }
 
-/** Only Gmail says in a way that is trusted whether a sender is who they say. */
+/** The check is made only for the account of the Feature Gmail (ADR 0096, ADR 0101). */
 export function senderCheck(verdict: MailVerdict, mailId?: string): string {
   if (!inGmail(mailId)) return "Sender check: not done for this account";
   return `Sender check: DMARC ${verdict.auth}${verdict.authDomain ? ` (${verdict.authDomain})` : ""}`;

@@ -26,10 +26,14 @@ fn connector_program() -> PathBuf {
 }
 
 fn account(imap: &FakeImap, password: &str) -> ImapMailConnector {
+    account_at("imap.example.org", imap, password)
+}
+
+fn account_at(server: &str, imap: &FakeImap, password: &str) -> ImapMailConnector {
     let entry = MailAccountEntry {
         name: "work".into(),
         address: fake_imap::ADDRESS.into(),
-        server: "imap.example.org".into(),
+        server: server.into(),
         password: password.into(),
     };
     let program = connector_program().to_string_lossy().to_string();
@@ -137,4 +141,61 @@ async fn an_act_with_a_password_the_server_does_not_take_says_that_the_sign_in_w
     assert_eq!(refused.0, MAIL_SIGN_IN_REFUSED);
     let read = account(&imap, "wrong").call("search_messages", r#"{"query":"in:inbox"}"#).await.unwrap_err();
     assert_eq!(read.0, MAIL_SIGN_IN_REFUSED);
+}
+
+/// A second Gmail account (ADR 0101): Gmail's own search and archive, with ids that name the account.
+#[tokio::test]
+async fn an_account_at_gmails_server_reads_and_archives_as_gmail_with_ids_of_its_own() {
+    let imap = FakeImap::start().await;
+    let account = account_at("imap.gmail.com", &imap, fake_imap::APP_PASSWORD);
+    let read = async |tool: &str, arguments: Value| -> Value {
+        serde_json::from_str(&account.call(tool, &arguments.to_string()).await.unwrap()).unwrap()
+    };
+    let error = async |tool: &str, id: &str| {
+        let argument = if tool == "get_message" { "id" } else { "message_id" };
+        account.call(tool, &json!({ argument: id }).to_string()).await.unwrap_err().0
+    };
+
+    let page =
+        read("search_messages", json!({ "query": "in:inbox", "max_results": 1, "page_token": "" })).await;
+    let hit = &page["messages"][0];
+    assert_eq!((&hit["id"], &hit["thread_id"]), (&json!("mail-work_1c"), &json!("mail-work_11c")));
+    assert!(page["next_page_token"].is_string());
+    let mail = read("get_message", json!({ "id": "mail-work_1a" })).await;
+    assert_eq!((&mail["id"], &mail["in_inbox"]), (&json!("mail-work_1a"), &json!(true)));
+    assert_eq!((&mail["authentication_results"], &mail["unsubscribe_link"]), (&json!([]), &Value::Null));
+
+    let message = json!({ "message_id": "mail-work_1a" });
+    for (act, key, value) in [
+        ("archive_message", "in_inbox", false),
+        ("unarchive_message", "in_inbox", true),
+        ("report_spam", "in_spam", true),
+        ("unreport_spam", "in_spam", false),
+    ] {
+        assert_eq!(read(act, message.clone()).await, json!({ "id": "mail-work_1a", key: value }), "{act}");
+    }
+    assert_eq!(imap.writes().len(), 4);
+
+    assert_eq!(error("get_message", "mail-work_ff").await, MAIL_NOT_FOUND);
+    for (act, id) in [
+        ("archive_message", "mail-work_ff"),
+        ("archive_message", "1a"),
+        ("archive_message", "mail-home_1a"),
+        ("archive_message", "mail-work_1-00000000000000000000000000000000"),
+        ("unarchive_message", "mail-work_3a"),
+        ("unreport_spam", "mail-work_1a"),
+        ("label_assistant", "mail-work_1a"),
+    ] {
+        assert_eq!(error(act, id).await, CONNECTOR_REFUSED, "{act} {id}");
+    }
+
+    // The user hid the folders from IMAP. The text says how to show them again.
+    imap.state().plain = Some(Vec::new());
+    imap.state().hang_up = true;
+    for (query, hidden) in [("in:inbox", MAIL_SEARCH_REFUSALS[6]), ("in:spam", MAIL_SEARCH_REFUSALS[7])] {
+        let refused = account.call("search_messages", &json!({ "query": query }).to_string()).await;
+        assert_eq!(refused.unwrap_err().0, hidden);
+    }
+    assert_eq!(error("report_spam", "mail-work_1a").await, CONNECTOR_REFUSED);
+    assert_eq!(imap.writes().len(), 4, "a refused act changes nothing");
 }
