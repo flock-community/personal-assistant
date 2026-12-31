@@ -230,9 +230,9 @@ deps-omlx: check-metal
 	brew install hf
 	brew tap jundot/omlx https://github.com/jundot/omlx
 	@echo "==> oMLX builds its Rust packages and Metal kernels from source: expect several minutes without output"
-	@if ! brew list omlx >/dev/null 2>&1; then brew install jundot/omlx/omlx --with-custom-kernel; \
+	@if ! brew list --formula omlx >/dev/null 2>&1; then brew install jundot/omlx/omlx --with-custom-kernel; \
 	 elif ! $(MAKE) -s check-kernels >/dev/null 2>&1; then brew reinstall jundot/omlx/omlx --with-custom-kernel; fi
-	$$(brew --prefix omlx)/libexec/bin/pip install 'xgrammar==0.2.3' 'apache-tvm-ffi==0.1.11'
+	$$(brew --prefix omlx)/libexec/bin/pip install 'xgrammar==0.2.9' 'apache-tvm-ffi==0.1.11'
 	@$(MAKE) --no-print-directory check-grammar
 
 # Arch/CachyOS packages. nvcc lands in /opt/cuda/bin, which a fresh install has not put on PATH yet.
@@ -263,8 +263,8 @@ check-metal: ## Check full Xcode and its Metal toolchain are there to build oMLX
 	} >&2
 
 check-kernels: ## Check oMLX was installed with its custom kernels
-	@brew info --json=v2 omlx | python3 -c 'import json, sys; i = json.load(sys.stdin)["formulae"][0]["installed"]; \
-	  sys.exit(0 if i and "--with-custom-kernel" in i[0]["used_options"] else 1)' || { \
+	@brew info --json=v2 --formula omlx | python3 -c 'import json, sys; i = json.load(sys.stdin)["formulae"][0]["installed"]; \
+	  sys.exit(0 if i and "--with-custom-kernel" in i[-1]["used_options"] else 1)' || { \
 	  echo "oMLX is not installed with its custom kernels; 'make deps' reinstalls it with them."; exit 1; }
 
 check-grammar: ## Check oMLX still has the grammar extra (ADR 0005)
