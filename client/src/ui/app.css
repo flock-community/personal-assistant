@@ -2107,31 +2107,14 @@ body {
     }
   }
 
-  /* Stands where Send was while a reply is under way: a red disc with a filled square (PER-192). */
+  /* Stands where Send was while a reply is under way: Send's shape with a square (PER-192). Stopping is routine, not danger. */
   .stop-button {
     display: flex;
     align-items: center;
     justify-content: center;
     min-width: 4.5rem;
-    min-height: 2.75rem;
-    color: var(--color-danger);
-    background: transparent;
   }
 
-  @media (hover: hover) {
-    .stop-button:hover {
-      filter: brightness(1.15);
-    }
-  }
-
-  .stop-button:focus-visible {
-    outline: 2px solid var(--color-focus);
-    outline-offset: 2px;
-  }
-
-  .stop-square {
-    fill: var(--color-page);
-  }
 
   /* Attachments (ADR 0059): the paperclip, the files waiting in the composer, and the files of a sent Message. */
   .attach-button {
@@ -2724,46 +2707,19 @@ body {
     mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent);
   }
 
-  /* An open mail: Archive and the assist buttons. Below @3xl one row scrolling sideways like the folder chips, with
-     the same fades, so the mail's first lines stay high up. From @3xl the row wraps (MailAssist), so no button is cut
-     off for a mouse, which has no swipe; a mouse also gets tighter padding, so the four buttons fit on one line. */
-  .mail-assist-row::after {
-    content: "";
-    flex: none;
-    width: 1.5rem;
-  }
-
-  .mail-assist-row > * {
-    flex: none;
-  }
-
-  .mail-assist-row[data-more-end] {
-    mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
-  }
-
-  .mail-assist-row[data-more-start] {
-    mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent);
-  }
-
-  .mail-assist-row[data-more-start][data-more-end] {
-    mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent);
-  }
-
-  /* On a phone the buttons take the folder chips' border, and the row no bar: a finger scrolls it. Below @3xl,
-     MailView's breakpoint for the two panes. */
+  /* An open mail on a phone (below @3xl, MailView's breakpoint for the two panes): the assist actions wait behind
+     More, so the mail's first lines stay high up. A chief-of-staff card shows them all. */
   @container (width < 48rem) {
-    .mail-assist-row {
-      scrollbar-width: none;
-    }
-
-    .mail-assist-row::-webkit-scrollbar {
+    .mail-assist-row:not([data-open]) .hud-button-quiet {
       display: none;
     }
 
-    .mail-assist-row > .hud-button {
-      padding: 0 0.75rem;
-      border-color: var(--color-line);
-      --edge: var(--color-line);
+    .run-mail .mail-assist-row .hud-button-quiet {
+      display: inline-flex;
+    }
+
+    .run-mail .mail-more {
+      display: none;
     }
   }
 
@@ -3871,17 +3827,6 @@ body {
     flex: 1 0 100%;
   }
 
-  /* The assist buttons of an opened mail wrap in a card, on a phone too, instead of scrolling sideways. */
-  .run-mail .mail-assist-row {
-    flex-wrap: wrap;
-    overflow: visible !important;
-    mask-image: none !important;
-  }
-
-  .run-mail .mail-assist-row::after {
-    display: none;
-  }
-
   @media (max-width: 640px) {
     .run-card {
       padding: 0.875rem;
@@ -3981,7 +3926,14 @@ body {
     font-size: 0.8125rem;
   }
 
+  /* Fixed columns, so dates and projects line up down the list. */
+  .task-line-due {
+    width: 5.5rem;
+    text-align: right;
+  }
+
   .task-line-project {
+    width: 10rem;
     max-width: 10rem;
     overflow: hidden;
     color: var(--color-muted);
@@ -4101,8 +4053,18 @@ body {
       display: block;
     }
 
+    /* A title wraps rather than lose words to the date. */
+    .task-toggle {
+      white-space: normal;
+    }
+
+    .task-line-due {
+      width: auto;
+    }
+
     .task-line-project {
       grid-column: 1 / -1;
+      width: auto;
       max-width: none;
       font-size: 0.75rem;
     }
@@ -4185,19 +4147,19 @@ body {
 
   /* A thin outline, so a list of open Tasks reads as its titles. */
   @media not (forced-colors: active) {
-    .ranked-row .task-done {
+    .task-done {
       appearance: none;
       border: 1.5px solid var(--color-muted);
-      border-radius: 0.25rem;
+      border-radius: 0;
       background: transparent;
     }
 
-    .ranked-row .task-done:checked {
-      border-color: var(--color-accent);
-      background: var(--color-accent);
+    .task-done:checked {
+      border-color: var(--check, var(--color-accent));
+      background: var(--check, var(--color-accent));
     }
 
-    .ranked-row .task-done:checked::after {
+    .task-done:checked::after {
       content: "";
       display: block;
       width: 0.3125rem;
@@ -5249,4 +5211,9 @@ body {
 
 .calendar .fc-list-empty > * {
   padding: 0.75rem; /* In line with the times of a List with events. */
+}
+
+/* Events take the app's square corners. */
+.calendar [style*="--fc-event-color"] {
+  border-radius: 0;
 }

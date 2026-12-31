@@ -3038,7 +3038,7 @@ export function App() {
                 )}
                 <div className="notices space-y-1 px-4 pb-1 empty:hidden">
                   {backend.kind === "unreachable" && (
-                    <p className="notice-danger m-0">Backend unreachable. What you send is kept on this device and goes when it is back.</p>
+                    <p className="notice-danger m-0 font-sans">Backend unreachable. What you send is kept on this device and goes when it is back.</p>
                   )}
                   {stats && !pageOpen && (
                     <div className="lg:hidden">

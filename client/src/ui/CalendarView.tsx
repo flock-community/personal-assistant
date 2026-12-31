@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import FullCalendar, { type CalendarRef, type EventChangeInfo, type EventSourceFuncInfo } from "@fullcalendar/react";
 import themePlugin from "@fullcalendar/react/themes/classic";
 import dayGridPlugin from "@fullcalendar/react/daygrid";
@@ -283,6 +283,7 @@ function CalendarList({
   onNewEvent?: () => void;
 }) {
   const { onCreateCalendar, onEditCalendar, onDeleteCalendar } = actions;
+  const [unfolded, setUnfolded] = useState(false);
   const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState<string | undefined>(undefined);
   const [removing, setRemoving] = useState<CalendarInfo | undefined>(undefined);
@@ -308,8 +309,12 @@ function CalendarList({
           New event
         </button>
       )}
-      <h3 className="hud-label m-0 mt-2 text-accent">Calendars</h3>
-      <ul className="m-0 flex list-none flex-col gap-1 p-0">
+      <h3 className="hud-label m-0 mt-2 text-accent max-sm:sr-only">Calendars</h3>
+      <button type="button" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)} className="hud-button hud-button-quiet sm:hidden">
+        Calendars ({calendars.length})
+        <Icon name="chevron" className={`h-4 w-4 ${unfolded ? "" : "-rotate-90"}`} />
+      </button>
+      <ul className={`m-0 flex list-none flex-col gap-1 p-0 ${unfolded ? "" : "max-sm:hidden"}`}>
         {calendars.map((calendar) => {
           const colour = calendarColour(calendar);
           const local = calendar.extension === undefined;
@@ -331,7 +336,7 @@ function CalendarList({
                     checked={!hidden.has(calendar.id)}
                     onChange={(event) => onShown(calendar.id, event.target.checked)}
                     className="task-done"
-                    style={{ accentColor: colour }}
+                    style={{ accentColor: colour, "--check": colour } as CSSProperties}
                   />
                   <span className="min-w-0 flex-1 truncate" title={calendar.name}>
                     {calendar.name}
@@ -377,7 +382,7 @@ function CalendarList({
           onClose={() => setAdding(false)}
         />
       ) : (
-        <button type="button" disabled={busy} onClick={() => setAdding(true)} className="hud-button flex items-center justify-center gap-2">
+        <button type="button" disabled={busy} onClick={() => setAdding(true)} className={`hud-button flex items-center justify-center gap-2 ${unfolded ? "" : "max-sm:hidden"}`}>
           <Icon name="plus" />
           Add calendar
         </button>

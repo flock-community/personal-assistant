@@ -448,8 +448,8 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
               <>
                 <TaskMarks task={task} subtasks={own} unsent={unsent} pending={pending} />
                 <span className="task-line-gap" />
-                {task.due && <DueMark task={task} />}
-                {project && !state.opened && <span className="task-line-project">{project.title}</span>}
+                {task.due ? <DueMark task={task} /> : <span aria-hidden="true" className="task-line-due" />}
+                {!state.opened && <span className="task-line-project">{project?.title}</span>}
               </>
             )}
           </div>
@@ -560,7 +560,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
             {own.map((task) => (
               <li key={task.taskId} className="record">
                 <Entry title={task.done ? <s className="text-muted">{task.title}</s> : task.title} description={task.description}>
-                  {task.due && <p className="m-0 mt-1 text-xs text-muted">Due {task.due}</p>}
+                  {task.due && <p className="m-0 mt-1 text-xs text-muted">Due {dueText(task.due)}</p>}
                   <ul aria-label={`Subtasks of ${task.title}`} className="m-0 mt-2 list-none space-y-1 p-0 text-sm">
                     {subtasksOf(state.subtasks ?? [], task.taskId).map((subtask) => (
                       <li key={subtask.subtaskId}>{subtask.done ? <s className="text-muted">{subtask.title}</s> : subtask.title}</li>
@@ -717,6 +717,8 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                 }
                 const kept = project.archived ? archivedTasks : tasks;
                 const owned = kept && tasksOf(kept, project.projectId).length;
+                const open = kept && tasksOf(kept, project.projectId).filter((task) => !task.done);
+                const next = open?.flatMap((task) => task.due ?? []).sort()[0];
                 return (
                   <>
                     <Entry
@@ -727,6 +729,11 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                       }
                       description={project.description}
                     >
+                      {open && (
+                        <p className={`m-0 text-xs ${next && next < today() ? "text-danger" : "text-muted"}`}>
+                          {open.length} open{next && ` · next due ${dueText(next)}`}
+                        </p>
+                      )}
                       <Origin of={project} names={names} />
                       {confirming === project.projectId && (
                         <ConfirmDelete
@@ -1122,12 +1129,17 @@ export function NoticeNote({ item, names, busy, onDismiss }: { item: Pick<Task, 
   );
 }
 
+/** A due date as the app writes days, "2 Jan", with the year only when it is another one. */
+function dueText(due: string): string {
+  const year = due.slice(0, 4) === today().slice(0, 4) ? undefined : "numeric";
+  return new Date(`${due}T00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year });
+}
+
 /** The due day of a closed Task, as short as it can be. */
 function DueMark({ task }: { task: Pick<Task, "done" | "due"> }) {
   const now = today();
   const late = overdue(task, now);
-  const year = task.due?.slice(0, 4) === now.slice(0, 4) ? undefined : "numeric";
-  const shown = task.due === now ? "Today" : new Date(`${task.due}T00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year });
+  const shown = task.due === now ? "Today" : dueText(task.due!);
   return (
     <span className={`task-line-due ${late ? "text-danger" : "text-muted"}`}>
       <span className="sr-only">Due </span>
@@ -1140,7 +1152,7 @@ function DueMark({ task }: { task: Pick<Task, "done" | "due"> }) {
 /** The due day of an open Task or a Subtask, marked when it has passed and the Task is not done. */
 function DueDay({ task }: { task: Pick<Task, "done" | "due"> }) {
   const late = overdue(task, today());
-  const shown = new Date(`${task.due}T00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  const shown = dueText(task.due!);
   return (
     <p className={`m-0 mt-1 text-sm ${late ? "text-danger" : "text-muted"}`}>
       Due <time dateTime={task.due ?? undefined}>{shown}</time>
