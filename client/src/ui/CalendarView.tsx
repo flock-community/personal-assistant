@@ -225,6 +225,7 @@ export function CalendarView({ calendars, actions }: { calendars: CalendarInfo[]
               dayMaxEvents
               scrollTime="07:00:00"
               height={shortList ? "auto" : "100%"}
+              views={{ listWeek: { titleFormat: { year: "numeric", month: "short", day: "numeric" } } }}
               eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
               slotHeaderFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
               events={events}

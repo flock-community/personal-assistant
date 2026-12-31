@@ -350,11 +350,11 @@ export function MailAssistPane({
             </BusyButton>
           )}
           {button && (
-            <BusyButton ref={buttonRef} busy={running} running={running} onClick={() => void summariseAndCheck()} className="hud-button hud-button-quiet">
+            <BusyButton ref={buttonRef} busy={running} running={running} onClick={() => void summariseAndCheck()} className="hud-button mail-extra">
               Summarise and check
             </BusyButton>
           )}
-          <BusyButton busy={discussing} running={discussing} onClick={() => void discuss()} className="hud-button hud-button-quiet">
+          <BusyButton busy={discussing} running={discussing} onClick={() => void discuss()} className="hud-button mail-extra">
             Discuss in chat
           </BusyButton>
           {/* Before there is a proposal, the panel is its Propose button, in this row. */}
@@ -455,7 +455,7 @@ export function ProposalPanel({
   }
   if (!proposal) {
     return (
-      <BusyButton ref={proposeRef} busy={busy} running={busy} onClick={onPropose} className="hud-button hud-button-quiet">
+      <BusyButton ref={proposeRef} busy={busy} running={busy} onClick={onPropose} className="hud-button mail-extra">
         Propose an act
       </BusyButton>
     );

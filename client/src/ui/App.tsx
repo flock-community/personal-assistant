@@ -3037,7 +3037,8 @@ export function App() {
                   </button>
                 )}
                 <div className="notices space-y-1 px-4 pb-1 empty:hidden">
-                  {backend.kind === "unreachable" && (
+                  {/* A view says it itself, where its data is. */}
+                  {backend.kind === "unreachable" && !pageOpen && (
                     <p className="notice-danger m-0 font-sans">Backend unreachable. What you send is kept on this device and goes when it is back.</p>
                   )}
                   {stats && !pageOpen && (

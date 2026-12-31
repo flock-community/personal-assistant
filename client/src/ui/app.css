@@ -2739,11 +2739,11 @@ body {
   /* An open mail on a phone (below @3xl, MailView's breakpoint for the two panes): the assist actions wait behind
      More, so the mail's first lines stay high up. A chief-of-staff card shows them all. */
   @container (width < 48rem) {
-    .mail-assist-row:not([data-open]) .hud-button-quiet {
+    .mail-assist-row:not([data-open]) .mail-extra {
       display: none;
     }
 
-    .run-mail .mail-assist-row .hud-button-quiet {
+    .run-mail .mail-assist-row .mail-extra {
       display: inline-flex;
     }
 
@@ -2755,7 +2755,7 @@ body {
   /* Placeholder rows while a list loads: the shape of the real rows, pulsing; still under reduced motion. */
   .skeleton {
     display: block;
-    background: var(--color-line-soft);
+    background: var(--color-line);
     animation: skeleton-pulse var(--dur-ambient-skeleton) var(--ease-out) infinite alternate;
   }
 
@@ -4526,6 +4526,10 @@ body {
       border: 0;
       background:
         linear-gradient(var(--switch-knob), var(--switch-knob)) no-repeat 4px 50% / 1rem 1rem,
+        linear-gradient(var(--color-switch-off-edge), var(--color-switch-off-edge)) no-repeat 0 0.625rem / 100% 1px,
+        linear-gradient(var(--color-switch-off-edge), var(--color-switch-off-edge)) no-repeat 0 calc(100% - 0.625rem) / 100% 1px,
+        linear-gradient(var(--color-switch-off-edge), var(--color-switch-off-edge)) no-repeat 0 50% / 1px 1.5rem,
+        linear-gradient(var(--color-switch-off-edge), var(--color-switch-off-edge)) no-repeat 100% 50% / 1px 1.5rem,
         linear-gradient(var(--color-switch-off), var(--color-switch-off)) no-repeat 50% 50% / 100% 1.5rem;
     }
 
@@ -5230,6 +5234,11 @@ body {
  * Outside the layers, as FullCalendar's stylesheet is. It names its classes by hash, so an event is found by the colour
  * it is given, and a dot event (Month, List) by its empty first child, the dot.
  */
+/* The List's and Month's dot, square like the rest. */
+.calendar [style*="--fc-event-color"] > :first-child:empty {
+  border-radius: 0;
+}
+
 .calendar [style*="--fc-event-color"]:not(:has(> :first-child:empty)) {
   border-left: 2px solid var(--fc-event-color); /* A block event's edge, in its Calendar's colour. */
   font-size: 0.75rem; /* The app's smallest text, not FullCalendar's 11px. */
