@@ -1391,6 +1391,15 @@ body {
     }
   }
 
+  .session-close[data-armed] {
+    width: auto;
+    padding-inline: 0.5rem;
+    background: var(--color-panel);
+    color: var(--color-danger);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+
   .session-close:disabled {
     cursor: default;
     opacity: 0.4;

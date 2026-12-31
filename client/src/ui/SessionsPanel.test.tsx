@@ -123,11 +123,13 @@ describe("SessionsPanel", () => {
     expect(html).toMatch(/<li data-closing="true" inert=""[^>]*>.*?Session 2/);
   });
 
-  it("lets the current Session settle, or unsettle, beside its close button", () => {
-    expect(render(undefined, undefined, [item(1, false, true)])).toMatch(
-      /Session 1<\/span><\/button><button[^>]*aria-label="Move to Settled: Session 1"[^>]*>.*?<\/button><button[^>]*aria-label="Close session"/,
+  it("lets the current Session settle, and offers Delete only once it is settled", () => {
+    const active = render(undefined, undefined, [item(1, false, true)]);
+    expect(active).toContain('aria-label="Move to Settled: Session 1"');
+    expect(active).not.toContain('aria-label="Delete');
+    expect(render(undefined, undefined, [item(1, true, true)])).toMatch(
+      /aria-label="Move out of Settled: Session 1"[^>]*>.*?<\/button><button[^>]*aria-label="Delete: Session 1"/,
     );
-    expect(render(undefined, undefined, [item(1, true, true)])).toContain('aria-label="Move out of Settled: Session 1"');
   });
 
   it("has no settle button on a new Session nothing has been said in", () => {

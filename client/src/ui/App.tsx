@@ -237,7 +237,6 @@ const TELEMETRY_DRAWER = "telemetry-drawer";
 /** localStorage: set once the user opened a view, which ends the phone's first-run hint (ColdOpen). */
 const VIEW_SEEN_KEY = "view-seen";
 /** How long a closed Session can be brought back before the backend closes it. */
-const CLOSE_UNDO_MS = 5000;
 /** The heading of each view. */
 const VIEW_NAMES = {
   features: "Features",
@@ -337,9 +336,6 @@ export function App() {
     [android],
   );
   const [viewError, setViewError] = useState<string | undefined>(undefined);
-  /** The settle choices from before the last settle, while its Undo stands (settleSession). */
-  const [settling, setSettling] = useState<ReturnType<typeof loadSettleChoices> | undefined>(undefined);
-  const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /** The text of the app's one status region (Announce), such as "Copied". */
   const [announcement, setAnnouncement] = useState("");
   const announce = useCallback((text: string) => {
@@ -347,16 +343,8 @@ export function App() {
     setAnnouncement("");
     requestAnimationFrame(() => setAnnouncement(text));
   }, []);
-  /** The Session the user closed while its Undo stands (onCloseSession). */
+  /** The Session being deleted from Settled, while the backend closes it. */
   const [closingSession, setClosingSession] = useState<SessionId | undefined>(undefined);
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // Leaving the page while the Undo stands closes the Session now; the request may not finish as the page goes.
-  useEffect(() => {
-    if (!closingSession) return;
-    const flush = () => void transportRef.current.closeSession(closingSession).catch(() => undefined);
-    window.addEventListener("pagehide", flush);
-    return () => window.removeEventListener("pagehide", flush);
-  }, [closingSession]);
   // The reply the model is still writing, and the meters of the last reply of this Session.
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
   const [stats, setStats] = useState<ReplyStats | undefined>(undefined);
@@ -1149,25 +1137,15 @@ export function App() {
   }
 
   /**
-   * ADR 0011: only the user closes a session. The next capture opens a new one. The Session leaves the screen and the
-   * list at once; the backend closes it CLOSE_UNDO_MS later, until when Undo brings it back.
+   * ADR 0011: only the user closes a session. The user deletes it from Settled, which closes it: it leaves the list,
+   * and the Audit keeps it.
    */
-  function onCloseSession() {
-    const sessionId = sessionIdRef.current;
-    if (!sessionId) return;
-    // One Undo at a time: an earlier close goes through now.
-    if (closingSession) void finishClose(closingSession);
-    clearSession();
+  async function onDeleteSession(sessionId: SessionId) {
+    if (sessionId === sessionIdRef.current) clearSession();
     setClosingSession(sessionId);
-    announce("Session closed.");
-    closeTimer.current = setTimeout(() => void finishClose(sessionId), CLOSE_UNDO_MS);
-  }
-
-  async function finishClose(sessionId: SessionId) {
-    clearTimeout(closeTimer.current);
-    closeTimer.current = undefined;
     try {
       await transportRef.current.closeSession(sessionId);
+      announce("Session deleted.");
     } catch (error) {
       // The Session stays open, and its row comes back.
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
@@ -1176,14 +1154,6 @@ export function App() {
       setClosingSession((current) => (current === sessionId ? undefined : current));
     }
     void refreshSessions();
-  }
-
-  function undoClose() {
-    clearTimeout(closeTimer.current);
-    closeTimer.current = undefined;
-    const sessionId = closingSession;
-    setClosingSession(undefined);
-    if (sessionId && pendingCount === 0) void selectSession(sessionId);
   }
 
   function onShowSession() {
@@ -2228,21 +2198,7 @@ export function App() {
     const next = { ...settleChoices, [sessionId]: { lastActivityAt, settled } };
     setSettleChoices(next);
     saveSettleChoices(next);
-    // As a close: a settle has an Undo for CLOSE_UNDO_MS, which puts back the choices as they were.
-    clearTimeout(settleTimer.current);
-    setSettling(settled ? settleChoices : undefined);
-    if (settled) {
-      announce("Session settled.");
-      settleTimer.current = setTimeout(() => setSettling(undefined), CLOSE_UNDO_MS);
-    }
-  }
-
-  function undoSettle() {
-    if (!settling) return;
-    clearTimeout(settleTimer.current);
-    setSettleChoices(settling);
-    saveSettleChoices(settling);
-    setSettling(undefined);
+    if (settled) announce("Session settled.");
   }
 
   /** A view row or G sequence: whatever opens, the Sessions drawer closes, as a phone would otherwise keep it over the view. */
@@ -2305,11 +2261,7 @@ export function App() {
           setSessionsOpen(false);
           setPaletteOpen(true);
         }}
-        onCloseSession={
-          sessionIdRef.current && pendingCount === 0
-            ? onCloseSession
-            : undefined
-        }
+        onDeleteSession={pendingCount === 0 ? (sessionId) => void onDeleteSession(sessionId) : undefined}
         onToggleMail={navigate(onToggleMail)}
         mailOpen={open?.kind === "mail"}
         onToggleTasks={navigate(onToggleTasks)}
@@ -2430,11 +2382,11 @@ export function App() {
         run: () => void startSession(false),
       },
       {
-        id: "close-session",
+        id: "settle-session",
         group: "Session",
-        label: "Close session",
-        disabled: !sessionIdRef.current || pendingCount > 0,
-        run: onCloseSession,
+        label: "Move session to Settled",
+        disabled: !sessionItems.some((item) => item.current && !item.fresh && !item.settled) || replyActive,
+        run: () => sessionIdRef.current && settleSession(sessionIdRef.current, true),
       },
       {
         id: "onboarding",
@@ -3085,23 +3037,6 @@ export function App() {
                   </button>
                 )}
                 <div className="notices space-y-1 px-4 pb-1 empty:hidden">
-                  {/* Said through the app's status region (announce), which a toast that mounts with its text is not. */}
-                  {closingSession && (
-                    <p className="m-0 flex items-center gap-3 text-ink">
-                      Session closed.
-                      <button type="button" className="hud-button" onClick={undoClose}>
-                        Undo
-                      </button>
-                    </p>
-                  )}
-                  {settling && (
-                    <p className="m-0 flex items-center gap-3 text-ink">
-                      Session settled.
-                      <button type="button" className="hud-button" onClick={undoSettle}>
-                        Undo
-                      </button>
-                    </p>
-                  )}
                   {backend.kind === "unreachable" && (
                     <p className="notice-danger m-0">Backend unreachable. What you send is kept on this device and goes when it is back.</p>
                   )}

@@ -209,12 +209,14 @@ for (const name of ["Notebook", "Audit"] as const) {
     await expect(page.getByRole("main").getByText("in this session")).toBeVisible();
   });
 
-  test(`after Close session, the New session entry leaves the ${name}, and the next message starts a new session`, async ({ page }) => {
+  test(`after deleting the session, the New session entry leaves the ${name}, and the next message starts a new session`, async ({ page }) => {
     await page.goto("/");
     await send(page, "in the closed session");
     await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
     const sessions = page.getByRole("navigation", { name: "Sessions" });
-    await sessions.getByRole("button", { name: "Close session" }).click();
+    await sessions.locator("[aria-current=true]").getByRole("button", { name: /^Move to Settled/ }).click();
+    await sessions.locator("[aria-current=true]").getByRole("button", { name: /^Delete/ }).click();
+    await sessions.locator("[aria-current=true]").getByRole("button", { name: /^Confirm delete/ }).click();
     await expect(sessions.locator("[aria-current=true]")).toContainText("New session");
     await showRecords(page, name);
     await sessions.getByRole("button", { name, exact: true }).click();
