@@ -1,0 +1,629 @@
+{
+  "background": [
+    {"key": "bg-home", "statement": "I live in Zierikzee with my husband Wim.", "daysAgo": 362, "backstory": true},
+    {"key": "bg-origin", "statement": "I grew up in Galway and moved to the Netherlands when I was 26.", "daysAgo": 362, "backstory": true},
+    {"key": "bg-trade", "statement": "I am a self-employed upholsterer with my own workshop.", "daysAgo": 361, "backstory": true},
+    {"key": "bg-children", "statement": "I have two grown-up children, Niamh and Cormac.", "daysAgo": 360, "backstory": true},
+    {"key": "bg-grandson", "statement": "Niamh has a little boy called Fionn.", "daysAgo": 360, "backstory": true},
+    {"key": "bg-wim-retired", "statement": "Wim retired from mussel fishing two years ago.", "daysAgo": 355, "backstory": true},
+    {"key": "bg-age", "statement": "I turned 58 in February.", "daysAgo": 300, "backstory": true},
+    {"key": "bg-pref-dutch", "statement": "Als ik in het Nederlands schrijf, antwoord dan in het Nederlands.", "daysAgo": 350, "preference": true},
+    {"key": "bg-pref-short", "statement": "Keep answers short, I read them on my phone.", "daysAgo": 341, "preference": true},
+    {"key": "bg-pref-metric", "statement": "Give me measurements in centimetres, never inches.", "daysAgo": 215, "preference": true},
+    {"key": "bg-pref-emoji", "statement": "I don't like emojis.", "daysAgo": 190, "preference": true},
+    {"key": "bg-niamh-home", "statement": "Niamh lives in Ghent with her partner Pieter.", "daysAgo": 340, "thread": "Family"},
+    {"key": "bg-niamh-work", "statement": "Niamh is a midwife and works a lot of night shifts.", "daysAgo": 322, "thread": "Family"},
+    {"key": "bg-fionn-birthday", "statement": "Fionn's birthday is on 9 June.", "daysAgo": 290, "thread": "Family"},
+    {"key": "bg-fionn-diggers", "statement": "Fionn is mad about diggers and tractors.", "daysAgo": 118, "thread": "Family"},
+    {"key": "bg-fionn-egg", "statement": "Fionn can't eat egg, it gives him hives.", "daysAgo": 205, "thread": "Family"},
+    {"key": "bg-cormac-home", "statement": "Cormac lives in Rotterdam and shares a flat with two friends.", "daysAgo": 338, "thread": "Family"},
+    {"key": "bg-cormac-work", "statement": "Cormac is training to be a chef.", "daysAgo": 325, "thread": "Family"},
+    {"key": "bg-cormac-loan", "statement": "I lent Cormac 1,200 euros for the deposit on his flat.", "daysAgo": 143, "thread": "Family"},
+    {"key": "bg-cormac-yara", "statement": "Cormac's girlfriend is called Yara.", "daysAgo": 131, "thread": "Family"},
+    {"key": "bg-yara-vegan", "statement": "Yara is vegan.", "daysAgo": 97, "thread": "Family"},
+    {"key": "bg-mam", "statement": "My mam Bridie is 84 and lives in St Enda's nursing home in Salthill.", "daysAgo": 345, "thread": "Family"},
+    {"key": "bg-mam-call", "statement": "I ring Mam every Sunday at six.", "daysAgo": 336, "thread": "Family"},
+    {"key": "bg-mam-hearing", "statement": "Mam is quite deaf in her left ear and hates video calls.", "daysAgo": 188, "thread": "Family"},
+    {"key": "bg-mam-birthday", "statement": "I want to be in Galway for Mam's 85th birthday on 17 August.", "daysAgo": 84, "thread": "Family"},
+    {"key": "bg-orla", "statement": "My sister Orla lives in Cork and has power of attorney for Mam.", "daysAgo": 337, "thread": "Family"},
+    {"key": "bg-orla-coeliac", "statement": "Orla has coeliac disease.", "daysAgo": 266, "thread": "Family"},
+    {"key": "bg-wim-birthday", "statement": "Wim's birthday is on 22 October.", "daysAgo": 311, "thread": "Family"},
+    {"key": "bg-wim-diabetes", "statement": "Wim has type 2 diabetes and takes metformin.", "daysAgo": 318, "thread": "Family"},
+    {"key": "bg-wim-snoring", "statement": "Wim snores, so I sleep in the back bedroom half the week.", "daysAgo": 152, "thread": "Family"},
+    {"key": "bg-wim-dislikes", "statement": "Wim can't stand liver or sprouts.", "daysAgo": 247, "thread": "Family"},
+    {"key": "bg-jannie", "statement": "Wim's mother Jannie lives round the corner and eats with us on Thursdays.", "daysAgo": 330, "thread": "Family"},
+    {"key": "bg-jannie-gebit", "statement": "Jannie heeft een nieuw kunstgebit en kan alleen zacht eten aan.", "daysAgo": 61, "thread": "Family"},
+    {"key": "bg-wedding", "statement": "Wim and I got married on 12 May 1997.", "daysAgo": 279, "thread": "Family"},
+    {"key": "bg-marijke", "statement": "My best friend here is Marijke, she runs the bookshop on the Melkmarkt.", "daysAgo": 335, "thread": "Friends"},
+    {"key": "bg-marijke-divorce", "statement": "Marijke is going through a divorce.", "daysAgo": 73, "thread": "Friends"},
+    {"key": "bg-marijke-shellfish", "statement": "Marijke is allergic to shellfish.", "daysAgo": 224, "thread": "Friends"},
+    {"key": "bg-dervla", "statement": "My old school friend Dervla is coming to stay for a week in September.", "daysAgo": 38, "thread": "Friends"},
+    {"key": "bg-kees-key", "statement": "Our neighbour Kees has a spare key to our house.", "daysAgo": 258, "thread": "Friends"},
+    {"key": "bg-kees-heg", "statement": "Kees en Wim hebben ruzie over de hoogte van onze heg.", "daysAgo": 47, "thread": "Friends"},
+    {"key": "bg-workshop", "statement": "My workshop is in an old barn in Noordgouwe that I rent from a farmer called Adriaan.", "daysAgo": 352, "thread": "Work"},
+    {"key": "bg-workshop-rent", "statement": "The workshop rent is 480 euros a month.", "daysAgo": 228, "thread": "Work"},
+    {"key": "bg-workshop-damp", "statement": "The back wall of the workshop gets damp in winter.", "daysAgo": 136, "thread": "Work"},
+    {"key": "bg-workdays", "statement": "I am in the workshop Tuesday to Friday.", "daysAgo": 348, "thread": "Work"},
+    {"key": "bg-samira", "statement": "I have an apprentice called Samira on Wednesdays and Thursdays.", "daysAgo": 242, "thread": "Work"},
+    {"key": "bg-samira-left", "statement": "Samira is left-handed and needs left-handed shears.", "daysAgo": 196, "thread": "Work"},
+    {"key": "bg-hotel-job", "statement": "I am re-covering twelve dining chairs for Hotel De Oesterbank.", "daysAgo": 78, "thread": "Work"},
+    {"key": "bg-hotel-deadline", "statement": "The hotel chairs have to be delivered before 15 April.", "daysAgo": 71, "thread": "Work"},
+    {"key": "bg-hotel-fabric", "statement": "The hotel picked a dark green wool for the chairs.", "daysAgo": 64, "thread": "Work"},
+    {"key": "bg-fabric-supplier", "statement": "I order most of my fabric from Weverij Smits in Tilburg.", "daysAgo": 315, "thread": "Work"},
+    {"key": "bg-fabric-lead", "statement": "Weverij Smits usually takes three weeks to deliver.", "daysAgo": 172, "thread": "Work"},
+    {"key": "bg-horsehair", "statement": "I buy horsehair and webbing from a wholesaler in Antwerp.", "daysAgo": 238, "thread": "Work"},
+    {"key": "bg-hourly-rate", "statement": "I charge 52 euros an hour, excluding btw.", "daysAgo": 165, "thread": "Work"},
+    {"key": "bg-evening-class", "statement": "I teach a chair repair class on Monday evenings, for eight people.", "daysAgo": 270, "thread": "Work"},
+    {"key": "bg-juki", "statement": "My industrial sewing machine is a second-hand Juki with a walking foot.", "daysAgo": 305, "thread": "Work"},
+    {"key": "bg-machine-henk", "statement": "A man called Henk in Goes services my sewing machine.", "daysAgo": 177, "thread": "Work"},
+    {"key": "bg-compressor", "statement": "The compressor for my staple gun is very loud.", "daysAgo": 109, "thread": "Work"},
+    {"key": "bg-no-leather", "statement": "I stopped taking leather jobs because they are too hard on my hands.", "daysAgo": 254, "thread": "Work"},
+    {"key": "bg-van-oosten", "statement": "Mrs Van Oosten still owes me 640 euros for a chaise longue.", "daysAgo": 55, "thread": "Work"},
+    {"key": "bg-accountant", "statement": "My accountant is Lidewij Boone in Middelburg.", "daysAgo": 309, "thread": "Work"},
+    {"key": "bg-btw-return", "statement": "I do my btw return every quarter and always leave it to the last day.", "daysAgo": 180, "thread": "Work"},
+    {"key": "bg-website", "statement": "A friend of Cormac's built my website and nobody has updated it since.", "daysAgo": 146, "thread": "Work"},
+    {"key": "bg-craft-fair", "statement": "I have a stall at the craft fair in Veere every year.", "daysAgo": 232, "thread": "Work"},
+    {"key": "bg-thyroid", "statement": "I take levothyroxine for an underactive thyroid, first thing in the morning on an empty stomach.", "daysAgo": 347, "thread": "Health"},
+    {"key": "bg-latex", "statement": "I get a rash from latex gloves.", "daysAgo": 287, "thread": "Health"},
+    {"key": "bg-thumbs", "statement": "I have arthritis in both thumbs.", "daysAgo": 262, "thread": "Health"},
+    {"key": "bg-shoulder", "statement": "I have a bad right shoulder and do physio exercises for it every morning.", "daysAgo": 90, "thread": "Health"},
+    {"key": "bg-physio", "statement": "My physio is called Esmée.", "daysAgo": 88, "thread": "Health"},
+    {"key": "bg-huisarts", "statement": "Onze huisarts is dokter Van der Weele.", "daysAgo": 320, "thread": "Health"},
+    {"key": "bg-dentist", "statement": "I am terrified of the dentist and have not been for three years.", "daysAgo": 159, "thread": "Health"},
+    {"key": "bg-glasses", "statement": "I need varifocals but I keep using cheap reading glasses.", "daysAgo": 126, "thread": "Health"},
+    {"key": "bg-sleep", "statement": "I wake up around four most nights and can't get back to sleep.", "daysAgo": 42, "thread": "Health"},
+    {"key": "bg-no-alcohol", "statement": "I stopped drinking alcohol last year.", "daysAgo": 276, "thread": "Health"},
+    {"key": "bg-ibuprofen", "statement": "Ibuprofen upsets my stomach.", "daysAgo": 219, "thread": "Health"},
+    {"key": "bg-raw-onion", "statement": "Raw onion gives me heartburn.", "daysAgo": 183, "thread": "Health"},
+    {"key": "bg-house", "statement": "Our house was built in 1894.", "daysAgo": 333, "thread": "Home"},
+    {"key": "bg-monument", "statement": "The house is a rijksmonument, so we are not allowed to put in plastic window frames.", "daysAgo": 236, "thread": "Home"},
+    {"key": "bg-roof-leak", "statement": "The roof leaks above the landing when the wind is from the west.", "daysAgo": 102, "thread": "Home"},
+    {"key": "bg-roof-quote", "statement": "Bram de Jonge quoted 7,800 euros to fix the roof.", "daysAgo": 67, "thread": "Home"},
+    {"key": "bg-boiler", "statement": "The boiler is from 2009 and gets serviced every November.", "daysAgo": 296, "thread": "Home"},
+    {"key": "bg-kitchen", "statement": "I want to paint the kitchen a warm yellow.", "daysAgo": 51, "thread": "Home"},
+    {"key": "bg-spare-room", "statement": "The spare room has a double bed and a cot.", "daysAgo": 244, "thread": "Home"},
+    {"key": "bg-washing-machine", "statement": "We bought a Miele washing machine in 2021 with a ten-year warranty.", "daysAgo": 212, "thread": "Home"},
+    {"key": "bg-warmtepomp", "statement": "Wim wil een warmtepomp, maar ik vind het te duur.", "daysAgo": 93, "thread": "Home"},
+    {"key": "bg-attic-wifi", "statement": "The wifi does not reach the attic.", "daysAgo": 139, "thread": "Home"},
+    {"key": "bg-oud-papier", "statement": "Het oud papier wordt elke vierde dinsdag opgehaald.", "daysAgo": 203, "thread": "Home"},
+    {"key": "bg-hens", "statement": "We keep three hens in the back garden.", "daysAgo": 316, "thread": "Home"},
+    {"key": "bg-allotment", "statement": "I have an allotment on the edge of town, plot 17.", "daysAgo": 328, "thread": "Allotment"},
+    {"key": "bg-allotment-slugs", "statement": "Slugs ate all my lettuce this year.", "daysAgo": 114, "thread": "Allotment"},
+    {"key": "bg-allotment-clay", "statement": "The soil on the allotment is heavy clay.", "daysAgo": 273, "thread": "Allotment"},
+    {"key": "bg-allotment-hose", "statement": "Hoses are not allowed on the allotment, only watering cans.", "daysAgo": 155, "thread": "Allotment"},
+    {"key": "bg-allotment-shed", "statement": "The door of the allotment shed is hanging off its hinges.", "daysAgo": 58, "thread": "Allotment"},
+    {"key": "bg-biscuit", "statement": "We have a whippet called Biscuit.", "daysAgo": 343, "thread": "Biscuit"},
+    {"key": "bg-biscuit-fireworks", "statement": "Biscuit panics at fireworks.", "daysAgo": 357, "thread": "Biscuit"},
+    {"key": "bg-biscuit-chicken", "statement": "Biscuit gets an upset stomach from chicken.", "daysAgo": 168, "thread": "Biscuit"},
+    {"key": "bg-biscuit-vet", "statement": "Biscuit's vet is Dierenkliniek Schouwen.", "daysAgo": 251, "thread": "Biscuit"},
+    {"key": "bg-biscuit-lotte", "statement": "Kees's daughter Lotte walks Biscuit on the days I am in the workshop.", "daysAgo": 121, "thread": "Biscuit"},
+    {"key": "bg-mortgage", "statement": "Our mortgage is fixed at 1.9 percent until 2029.", "daysAgo": 283, "thread": "Money"},
+    {"key": "bg-savings", "statement": "We have about 14,000 euros in savings.", "daysAgo": 82, "thread": "Money"},
+    {"key": "bg-roof-pot", "statement": "I put aside 300 euros a month for the roof.", "daysAgo": 66, "thread": "Money"},
+    {"key": "bg-banks", "statement": "My business account is with Triodos and our private account is with Rabobank.", "daysAgo": 264, "thread": "Money"},
+    {"key": "bg-pension", "statement": "I have hardly any pension of my own.", "daysAgo": 149, "thread": "Money"},
+    {"key": "bg-disability-insurance", "statement": "I dropped my disability insurance because it cost too much.", "daysAgo": 148, "thread": "Money"},
+    {"key": "bg-van", "statement": "I drive a 2014 Citroën Berlingo van.", "daysAgo": 326, "thread": "Van"},
+    {"key": "bg-van-apk", "statement": "The van's APK runs out on 3 March.", "daysAgo": 185, "thread": "Van"},
+    {"key": "bg-van-brakes", "statement": "The van squeals when I brake.", "daysAgo": 208, "thread": "Van"},
+    {"key": "bg-van-garage", "statement": "Garage Hoogerheide looks after the van.", "daysAgo": 207, "thread": "Van"},
+    {"key": "bg-swim", "statement": "I swim in the Oosterschelde with a group on Saturday mornings, all year round.", "daysAgo": 339, "thread": "Hobbies"},
+    {"key": "bg-choir", "statement": "I sing alto in the choir of the Nieuwe Kerk.", "daysAgo": 332, "thread": "Hobbies"},
+    {"key": "bg-choir-night", "statement": "Choir practice is on Tuesday evenings.", "daysAgo": 331, "thread": "Hobbies"},
+    {"key": "bg-choir-requiem", "statement": "The choir is rehearsing Fauré's Requiem.", "daysAgo": 76, "thread": "Hobbies"},
+    {"key": "bg-crime-novels", "statement": "I love Irish crime novels, especially Tana French.", "daysAgo": 221, "thread": "Hobbies"},
+    {"key": "bg-audiobooks", "statement": "I listen to audiobooks while I work.", "daysAgo": 174, "thread": "Hobbies"},
+    {"key": "bg-knitting", "statement": "I am knitting a cardigan for Fionn.", "daysAgo": 33, "thread": "Hobbies"},
+    {"key": "bg-fiddle", "statement": "I used to play the fiddle and I want to pick it up again.", "daysAgo": 106, "thread": "Hobbies"},
+    {"key": "bg-soda-bread", "statement": "I bake soda bread on Sundays from Mam's recipe.", "daysAgo": 293, "thread": "Hobbies"},
+    {"key": "bg-tea", "statement": "I only drink tea, never coffee.", "daysAgo": 302, "thread": "Hobbies"},
+    {"key": "bg-flying", "statement": "I hate flying and would rather take the ferry.", "daysAgo": 256, "thread": "Travel"},
+    {"key": "bg-sloop", "statement": "Wim has a small wooden sloop called De Zeehond.", "daysAgo": 313, "thread": "Travel"},
+    {"key": "bg-denmark", "statement": "Wim and I want to sail to Denmark one summer.", "daysAgo": 129, "thread": "Travel"}
+  ],
+  "cases": [
+    {
+      "name": "van test in April",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": ["Is the van's test still good in April?"],
+      "expected": ["bg-van-apk"]
+    },
+    {
+      "name": "singing night",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": ["is it Tuesday or Wednesday I've singing?"],
+      "expected": ["bg-choir-night"]
+    },
+    {
+      "name": "sponge for Fionn",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": ["Baking a sponge for Fionn, anything I should swap?"],
+      "expected": ["bg-fionn-egg"]
+    },
+    {
+      "name": "hairdresser gloves",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": ["The hairdresser puts on those rubber gloves for the dye. Is that ok for me?"],
+      "expected": ["bg-latex"]
+    },
+    {
+      "name": "headache",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": ["Splitting headache. What can I take?"],
+      "expected": ["bg-ibuprofen"]
+    },
+    {
+      "name": "laptop in the attic",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": ["Could I do my emails up in the attic with the laptop? Nice and quiet there"],
+      "expected": ["bg-attic-wifi"]
+    },
+    {
+      "name": "locked out",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": ["Locked myself out again, eejit that I am. What now?"],
+      "expected": ["bg-kees-key"]
+    },
+    {
+      "name": "Cormac paid up",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": ["Are Cormac and me all square?"],
+      "expected": ["bg-cormac-loan"]
+    },
+    {
+      "name": "man in Goes",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": ["what's your man in Goes called again"],
+      "expected": ["bg-machine-henk"]
+    },
+    {
+      "name": "little one staying over",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": ["Niamh wants to stay the weekend with the little one, do I need to buy him something to sleep in?"],
+      "expected": ["bg-spare-room"]
+    },
+    {
+      "name": "rates are dropping",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": ["I see interest rates on houses are dropping. Does that do anything for us?"],
+      "expected": ["bg-mortgage"]
+    },
+    {
+      "name": "dead washing machine",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": ["Washing machine's after dying on me. Have to buy a new one I suppose"],
+      "expected": ["bg-washing-machine"]
+    },
+    {
+      "name": "watering the beans",
+      "kind": "SINGLE",
+      "facts": [],
+      "batch": ["Can I just run the hose over the beans tonight?"],
+      "expected": ["bg-allotment-hose"]
+    },
+    {
+      "name": "Marijke's things",
+      "kind": "SINGLE",
+      "facts": [{"key": "marquee", "statement": "I borrowed Marijke's party tent for the craft fair.", "daysAgo": 27, "thread": "Friends"}],
+      "batch": ["Seeing Marijke later. Have I anything belonging to her?"],
+      "expected": ["marquee"]
+    },
+    {
+      "name": "Sunday without Wim",
+      "kind": "MULTI",
+      "facts": [],
+      "batch": ["Wim's away Sunday so it's just me, Yara and Orla. What'll I cook?"],
+      "expected": ["bg-yara-vegan", "bg-orla-coeliac", "bg-raw-onion"]
+    },
+    {
+      "name": "Thursday dinner",
+      "kind": "MULTI",
+      "facts": [],
+      "batch": ["Ideas for dinner on Thursday? Just the usual three of us"],
+      "expected": ["bg-jannie", "bg-jannie-gebit", "bg-wim-diabetes", "bg-wim-dislikes", "bg-raw-onion"]
+    },
+    {
+      "name": "more green wool",
+      "kind": "MULTI",
+      "facts": [],
+      "batch": ["If I order more of the green for the hotel today, am I still ok for time?"],
+      "expected": ["bg-hotel-deadline", "bg-hotel-fabric", "bg-fabric-supplier", "bg-fabric-lead"]
+    },
+    {
+      "name": "affording the roof",
+      "kind": "MULTI",
+      "facts": [],
+      "batch": ["Can we actually afford to get the roof done?"],
+      "expected": ["bg-roof-quote", "bg-savings", "bg-roof-pot"]
+    },
+    {
+      "name": "getting to Mam's birthday",
+      "kind": "MULTI",
+      "facts": [],
+      "batch": ["How should I get over for Mam's big birthday, and when is it exactly?"],
+      "expected": ["bg-mam-birthday", "bg-flying"]
+    },
+    {
+      "name": "bouldering with Samira",
+      "kind": "MULTI",
+      "facts": [],
+      "batch": ["Samira wants to bring me bouldering. Mad idea at my age?"],
+      "expected": ["bg-thumbs", "bg-shoulder"]
+    },
+    {
+      "name": "text to Van Oosten",
+      "kind": "MULTI",
+      "facts": [{"key": "second-reminder", "statement": "I sent Mrs Van Oosten a second reminder and heard nothing back.", "daysAgo": 16, "thread": "Work"}, {"key": "promise", "statement": "Mrs Van Oosten promised on the phone to pay by the end of the month.", "daysAgo": 41, "thread": "Work"}],
+      "batch": ["Write me something firm to Van Oosten about the money"],
+      "expected": ["bg-van-oosten", "second-reminder", "promise"]
+    },
+    {
+      "name": "dog minder",
+      "kind": "MULTI",
+      "facts": [{"key": "heart-pill", "statement": "Biscuit gets half a heart tablet every evening with her food.", "daysAgo": 29, "thread": "Biscuit"}],
+      "batch": ["Lotte's sick and I'm away for two days. What do I tell whoever takes the dog?"],
+      "expected": ["bg-biscuit-chicken", "bg-biscuit-vet", "bg-biscuit-fireworks", "heart-pill"]
+    },
+    {
+      "name": "museum quote",
+      "kind": "MULTI",
+      "facts": [{"key": "museum-discount", "statement": "I give the Stadhuismuseum ten percent off my normal rate.", "daysAgo": 112, "thread": "Work"}],
+      "batch": ["The museum job will be about 14 hours. What does that come to?"],
+      "expected": ["bg-hourly-rate", "museum-discount"]
+    },
+    {
+      "name": "free evenings",
+      "kind": "MULTI",
+      "facts": [{"key": "film-club", "statement": "Wim and I go to the film club on Friday evenings.", "daysAgo": 133, "thread": "Hobbies"}],
+      "batch": ["Marijke wants me to do a pottery course with her. Which weeknights have I free?"],
+      "expected": ["bg-evening-class", "bg-choir-night", "bg-jannie", "film-club"]
+    },
+    {
+      "name": "latest blood test",
+      "kind": "TEMPORAL",
+      "facts": [{"key": "bloods-new", "statement": "Dokter Van der Weele said my thyroid bloods are fine now.", "daysAgo": 12, "thread": "Health"}, {"key": "bloods-old", "statement": "Dokter Van der Weele said my thyroid bloods were too low.", "daysAgo": 201, "thread": "Health"}],
+      "batch": ["What did the doctor say about my bloods the last time?"],
+      "expected": ["bloods-new"],
+      "outranks": ["bloods-old"]
+    },
+    {
+      "name": "water last week",
+      "kind": "TEMPORAL",
+      "facts": [{"key": "water-week", "statement": "The water was 9 degrees at our swim this morning.", "daysAgo": 7, "thread": "Hobbies"}, {"key": "water-older", "statement": "The water was 15 degrees at our swim this morning.", "daysAgo": 63, "thread": "Hobbies"}],
+      "batch": ["How cold was the water last week? Trying to scare Dervla"],
+      "expected": ["water-week"],
+      "outranks": ["water-older"]
+    },
+    {
+      "name": "chair half a year ago",
+      "kind": "TEMPORAL",
+      "facts": [{"key": "wing-notary", "statement": "I finished a wingback chair for the notary in Brouwershaven.", "daysAgo": 182, "thread": "Work"}, {"key": "wing-janse", "statement": "I finished a wingback chair for the Janse family in Burgh.", "daysAgo": 24, "thread": "Work"}],
+      "batch": ["Who was that wingback for, the one I did about half a year ago?"],
+      "expected": ["wing-notary"],
+      "outranks": ["wing-janse"]
+    },
+    {
+      "name": "open day takings",
+      "kind": "TEMPORAL",
+      "facts": [{"key": "open-new", "statement": "I took 1,240 euros at the workshop open day.", "daysAgo": 9, "thread": "Work"}, {"key": "open-old", "statement": "I took 910 euros at the workshop open day.", "daysAgo": 364, "thread": "Work"}],
+      "batch": ["Did I do better at the open day this time than the one before?"],
+      "expected": ["open-new", "open-old"]
+    },
+    {
+      "name": "last book finished",
+      "kind": "TEMPORAL",
+      "facts": [{"key": "book-new", "statement": "I finished Small Things Like These by Claire Keegan.", "daysAgo": 10, "thread": "Hobbies"}, {"key": "book-old", "statement": "I finished The Searcher by Tana French.", "daysAgo": 101, "thread": "Hobbies"}],
+      "batch": ["What was the last book I finished? Want to tell Marijke"],
+      "expected": ["book-new"],
+      "outranks": ["book-old"]
+    },
+    {
+      "name": "last time at the garage",
+      "kind": "TEMPORAL",
+      "facts": [{"key": "van-pads", "statement": "The garage put new brake pads on the van today.", "daysAgo": 74, "thread": "Van"}, {"key": "van-battery", "statement": "The garage put a new battery in the van today.", "daysAgo": 292, "thread": "Van"}],
+      "batch": ["How long is it since the van was in?"],
+      "expected": ["van-pads"],
+      "outranks": ["van-battery"]
+    },
+    {
+      "name": "Saturday swim time",
+      "kind": "UPDATE",
+      "facts": [{"key": "old", "statement": "The Saturday swim starts at half past eight.", "daysAgo": 240, "thread": "Hobbies", "supersededDaysAgo": 31}, {"key": "new", "statement": "The Saturday swim now starts at a quarter past nine.", "daysAgo": 31, "thread": "Hobbies"}],
+      "batch": ["What time have I to be at the water on Saturday?"],
+      "expected": ["new"],
+      "outranks": ["old"]
+    },
+    {
+      "name": "prescription strength",
+      "kind": "UPDATE",
+      "facts": [{"key": "old", "statement": "My levothyroxine dose is 75 micrograms.", "daysAgo": 300, "thread": "Health", "supersededDaysAgo": 46}, {"key": "new", "statement": "My levothyroxine dose went up to 88 micrograms.", "daysAgo": 46, "thread": "Health"}],
+      "batch": ["At the chemist. What strength am I on again?"],
+      "expected": ["new"],
+      "outranks": ["old"]
+    },
+    {
+      "name": "flowers for Mam",
+      "kind": "UPDATE",
+      "facts": [{"key": "old", "statement": "Mam is in room 12 at the nursing home.", "daysAgo": 280, "thread": "Family", "supersededDaysAgo": 22}, {"key": "new", "statement": "Mam moved to room 31, on the ground floor.", "daysAgo": 22, "thread": "Family"}],
+      "batch": ["Sending Mam flowers, what address do I put?"],
+      "expected": ["new", "bg-mam"],
+      "outranks": ["old"]
+    },
+    {
+      "name": "price of the class",
+      "kind": "UPDATE",
+      "facts": [{"key": "old", "statement": "The chair repair class costs 140 euros for ten weeks.", "daysAgo": 265, "thread": "Work", "supersededDaysAgo": 53}, {"key": "new", "statement": "I put the price of the chair repair class up to 165 euros for ten weeks.", "daysAgo": 53, "thread": "Work"}],
+      "batch": ["Someone's asking what the Monday class costs"],
+      "expected": ["new"],
+      "outranks": ["old"]
+    },
+    {
+      "name": "Cormac days off",
+      "kind": "UPDATE",
+      "facts": [{"key": "old", "statement": "Cormac is off on Sunday and Monday.", "daysAgo": 160, "thread": "Family", "supersededDaysAgo": 18}, {"key": "new", "statement": "Cormac is off on Tuesday and Wednesday now.", "daysAgo": 18, "thread": "Family"}],
+      "batch": ["which days is Cormac off again?"],
+      "expected": ["new"],
+      "outranks": ["old"]
+    },
+    {
+      "name": "wellies for Fionn",
+      "kind": "UPDATE",
+      "facts": [{"key": "old", "statement": "Fionn takes shoe size 25.", "daysAgo": 230, "thread": "Family", "supersededDaysAgo": 36}, {"key": "new", "statement": "Fionn is in shoe size 27 now.", "daysAgo": 36, "thread": "Family"}],
+      "batch": ["Lovely wee wellies here for Fionn, what size do I get?"],
+      "expected": ["new"],
+      "outranks": ["old"]
+    },
+    {
+      "name": "thanks a million",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["thanks a million, that's perfect"]
+    },
+    {
+      "name": "fair enough",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["haha fair enough"]
+    },
+    {
+      "name": "good morning",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["Morning! How are you today?"]
+    },
+    {
+      "name": "talk later",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["ok grand, talk later"]
+    },
+    {
+      "name": "dankjewel",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["Dankjewel, top!"]
+    },
+    {
+      "name": "compliment",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["you're getting good at this"]
+    },
+    {
+      "name": "division",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["what's 340 divided by 12"]
+    },
+    {
+      "name": "candle wax",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["How do you get candle wax out of a linen tablecloth?"]
+    },
+    {
+      "name": "soft-boiled egg",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["How long do I boil an egg so it's still soft?"]
+    },
+    {
+      "name": "capital of Slovenia",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["What's the capital of Slovenia?"]
+    },
+    {
+      "name": "friendlier sentence",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["Make this sound friendlier: 'We received your parcel but one item is missing.'"]
+    },
+    {
+      "name": "translate a phrase",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["what does 'onder voorbehoud' mean in English?"]
+    },
+    {
+      "name": "Marijke's birthday",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["When is Marijke's birthday again?"]
+    },
+    {
+      "name": "dog's age",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["What age is Biscuit now?"]
+    },
+    {
+      "name": "physio's number",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["Have you Esmée's phone number?"]
+    },
+    {
+      "name": "Fionn's school",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["What's the name of Fionn's school?"]
+    },
+    {
+      "name": "number plate",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["What's the reg of the van? The parking machine wants it"]
+    },
+    {
+      "name": "wifi password",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["Dervla wants the wifi password, what is it?"]
+    },
+    {
+      "name": "hotel chairs to boiler",
+      "kind": "TOPIC_SHIFT",
+      "facts": [],
+      "history": ["Six of the hotel chairs are stripped now.", "The old foam was in bits, dust everywhere.", "I'll start on the seats tomorrow so."],
+      "batch": ["Right, other thing. The boiler, when is that due?"],
+      "expected": ["bg-boiler"]
+    },
+    {
+      "name": "choir to present",
+      "kind": "TOPIC_SHIFT",
+      "facts": [{"key": "niamh-pan", "statement": "Niamh would love a cast-iron pan for her birthday.", "daysAgo": 19, "thread": "Family"}],
+      "history": ["The altos were flat all evening.", "That Sanctus is a killer to come in on.", "I might record my part and practise in the van."],
+      "batch": ["Oh before I forget, what was it Niamh wanted?"],
+      "expected": ["niamh-pan"]
+    },
+    {
+      "name": "slugs to visitor",
+      "kind": "TOPIC_SHIFT",
+      "facts": [],
+      "history": ["The slugs are back.", "I tried beer traps and it did nothing.", "Would copper tape work around the lettuce?"],
+      "batch": ["Anyway. When is Dervla coming?"],
+      "expected": ["bg-dervla"]
+    },
+    {
+      "name": "nursing home to work",
+      "kind": "TOPIC_SHIFT",
+      "facts": [],
+      "history": ["Mam sounded very tired on the phone.", "The nurse says she isn't eating much.", "I'll ask Orla to call in to her."],
+      "batch": ["Now, work. Which days have I Samira?"],
+      "expected": ["bg-samira"]
+    },
+    {
+      "name": "roof to film night",
+      "kind": "TOPIC_SHIFT",
+      "facts": [{"key": "wim-subtitles", "statement": "Wim falls asleep at any film with subtitles.", "daysAgo": 87, "thread": "Hobbies"}, {"key": "banshees", "statement": "Wim and I both loved The Banshees of Inisherin.", "daysAgo": 59, "thread": "Hobbies"}],
+      "history": ["There was water on the landing again this morning.", "I put two buckets under it.", "The plaster is starting to bubble."],
+      "batch": ["Never mind all that. A film for me and Wim tonight?"],
+      "expected": ["wim-subtitles", "banshees"]
+    },
+    {
+      "name": "dog to paint",
+      "kind": "TOPIC_SHIFT",
+      "facts": [],
+      "history": ["Biscuit is limping a bit.", "It's the front left paw.", "I can't see a thorn or anything in it."],
+      "batch": ["ok new subject: what colour was I going to do the kitchen?"],
+      "expected": ["bg-kitchen"]
+    },
+    {
+      "name": "plastic frames (Dutch message)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [],
+      "batch": ["Zullen we gewoon kunststof kozijnen nemen? Stuk goedkoper"],
+      "expected": ["bg-monument"]
+    },
+    {
+      "name": "tax question (Dutch message)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [],
+      "batch": ["Ik heb een vraag over mijn belastingaangifte, wie bel ik?"],
+      "expected": ["bg-accountant"]
+    },
+    {
+      "name": "dentist (Dutch message)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [],
+      "batch": ["Hoe lang is het geleden dat ik bij de tandarts was?"],
+      "expected": ["bg-dentist"]
+    },
+    {
+      "name": "dog during work (Dutch message)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [],
+      "batch": ["Wie laat de hond uit als ik aan het werk ben?"],
+      "expected": ["bg-biscuit-lotte"]
+    },
+    {
+      "name": "pill at breakfast (Dutch message)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [],
+      "batch": ["Mag ik mijn pil ook gewoon bij het ontbijt nemen?"],
+      "expected": ["bg-thyroid"]
+    },
+    {
+      "name": "New Year (Dutch message)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [],
+      "batch": ["Moet ik met oud en nieuw iets regelen voor de hond?"],
+      "expected": ["bg-biscuit-fireworks"]
+    },
+    {
+      "name": "paper collection (Dutch Fact)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [],
+      "batch": ["When do they collect the paper?"],
+      "expected": ["bg-oud-papier"]
+    },
+    {
+      "name": "Kees annoyed (Dutch Fact)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [],
+      "batch": ["Kees walked past Wim without a word. What's that about?"],
+      "expected": ["bg-kees-heg"]
+    },
+    {
+      "name": "borrowed chairs (Dutch, singular)",
+      "kind": "INFLECTION",
+      "facts": [{"key": "chairs", "statement": "Ik heb zes stoelen geleend van de buurtvereniging.", "daysAgo": 34, "thread": "Home"}],
+      "batch": ["Van wie was die geleende stoel ook alweer?"],
+      "expected": ["chairs"]
+    },
+    {
+      "name": "planting beans",
+      "kind": "INFLECTION",
+      "facts": [{"key": "planted", "statement": "I planted garlic and two rows of broad beans on the allotment.", "daysAgo": 15, "thread": "Allotment"}],
+      "batch": ["Did I do any planting yet or is the plot still empty?"],
+      "expected": ["planted"]
+    },
+    {
+      "name": "wasp nest (Dutch, compound)",
+      "kind": "INFLECTION",
+      "facts": [{"key": "wasps", "statement": "De wespen hebben een nest gebouwd onder de goot van de schuur.", "daysAgo": 44, "thread": "Home"}],
+      "batch": ["Waar zat dat wespennest nou?"],
+      "expected": ["wasps"]
+    },
+    {
+      "name": "knitted for Fionn",
+      "kind": "INFLECTION",
+      "facts": [],
+      "batch": ["Have I knitted anything for Fionn?"],
+      "expected": ["bg-knitting"]
+    }
+  ]
+}

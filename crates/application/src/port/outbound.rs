@@ -27,6 +27,7 @@ use pa_domain::model::{
     SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
+use pa_domain::recall::ChoicePrompt;
 use pa_domain::round::{BriefReply, NoteTask, Round, RoundBrief, RoundPrompt, ScheduledTask, TaskRun};
 use pa_domain::tasks::{
     Completion, ExtensionSettings, Fields, NewTask, Notice, PendingChange, Project, RemoteProject,
@@ -516,6 +517,12 @@ pub trait ModelGateway: Send + Sync {
 
     /// The text of one Thread summary (Consolidation).
     async fn summarize(&self, prompt: &ThreadSummaryPrompt) -> Result<String, ModelError>;
+
+    /// Which of the numbered Facts help with the user's Message, as the model wrote it (ADR 0097).
+    async fn choose_facts(&self, prompt: &ChoicePrompt) -> Result<String, ModelError> {
+        let _ = prompt;
+        Err(ModelError::Failed("this model gateway chooses no Facts".into()))
+    }
 
     /// The body of one Notebook page (ADR 0025).
     async fn write_page(&self, prompt: &PagePrompt) -> Result<String, ModelError>;

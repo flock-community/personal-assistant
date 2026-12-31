@@ -95,6 +95,10 @@ limit = 50
 min_score = 0.0
 max_distance = 0.55
 window_turns = 4
+# The chat model picks, from the best matches, the Facts the reply needs, in one short call before each reply (ADR 0097).
+# Off, or when that call fails or takes over 5 seconds, every match within the limits above reaches the reply.
+choose = true
+candidates = 20
 
 [context.parts]
 backstory = true

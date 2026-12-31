@@ -159,3 +159,40 @@ no embedding model was served on the machine.
 | 2026-11-28 | 68dda769 | keyword+vector | 50 | 0 | 0.55 | 15/16 (0.8, max 6) | 4/6 (1.3, max 3) | 6/6 (0.5, max 1) | 6/6 (0.3, max 2) | 6/8 (3.1, max 12) | 6/6 (0.0, max 0) | 3/6 (1.2, max 5) | 2/2 (1.5, max 3) | 8/8 (0.0, max 0) | 56/64 (1.0, max 12) |
 Hybrid run with the embedding server on the CPU (`--device none`, 4 threads), next to Inkling 2 Mini: the vector
 search adds three cases over keyword alone, one of them cross-language.
+| 2026-12-29 | 004d80bf | keyword+vector | 50 | 0 | 0.45 | 14/16 (0.8, max 6) | 4/6 (0.7, max 3) | 6/6 (0.7, max 1) | 6/6 (1.0, max 5) | 6/8 (3.1, max 12) | 6/6 (0.3, max 2) | 2/6 (0.5, max 2) | 2/2 (1.5, max 3) | 8/8 (0.0, max 0) | 54/64 (0.9, max 12) |
+| 2026-12-29 | 004d80bf | keyword+vector | 50 | 0 | 0.55 | 15/16 (0.8, max 6) | 4/6 (1.2, max 3) | 6/6 (0.5, max 1) | 6/6 (0.3, max 2) | 6/8 (3.1, max 12) | 6/6 (0.0, max 0) | 3/6 (1.2, max 5) | 2/2 (1.5, max 3) | 8/8 (0.0, max 0) | 56/64 (0.9, max 12) |
+| 2026-12-29 | 004d80bf | keyword+vector | 50 | 0 | 0.65 | 15/16 (1.1, max 13) | 6/6 (1.0, max 2) | 6/6 (0.5, max 1) | 6/6 (0.7, max 4) | 6/8 (4.2, max 16) | 6/6 (0.0, max 0) | 5/6 (1.7, max 6) | 2/2 (4.0, max 8) | 8/8 (0.0, max 0) | 60/64 (1.3, max 16) |
+| 2026-12-29 | 004d80bf | keyword+vector | 50 | 0 | 0.75 | 16/16 (2.1, max 22) | 6/6 (1.2, max 3) | 6/6 (0.5, max 1) | 6/6 (0.7, max 4) | 1/8 (14.1, max 27) | 6/6 (2.2, max 4) | 6/6 (1.8, max 7) | 2/2 (10.5, max 21) | 8/8 (0.0, max 0) | 57/64 (3.2, max 27) |
+| 2026-12-29 | 004d80bf | keyword+vector | 50 | 0 | 1 | 16/16 (2.2, max 23) | 6/6 (1.2, max 3) | 6/6 (0.5, max 1) | 6/6 (0.7, max 4) | 0/8 (28.0, max 28) | 6/6 (2.3, max 4) | 6/6 (1.8, max 7) | 2/2 (14.0, max 28) | 8/8 (0.0, max 0) | 56/64 (5.1, max 28) |
+
+Below (ADR 0097): a selection follows the rank fusion. New columns: Cases (tuning is recall-cases.json; holdout is
+recall-holdout-cases.json, another fictional user), Selection ("off" is Recall before ADR 0097), and at the end every
+unexpected Fact in part 4 over all cases, wherever it ranks, and the Abstention cases with an empty part 4. "spread 0.3"
+is a rule on distances that was chosen on the tuning cases and lost on the holdout cases, 60 against 64, so it is not in
+the code. "model" is the choice by the chat model. The holdout cases were unseen for the spread rule only;
+the prompt of the choice was written before holdout-2 (recall-holdout-2-cases.json, a third user) existed. holdout-3 is a fourth user, with answers to a question of the
+assistant and Facts filed under other people, written after the review changes were committed. Its two rows at ea625296 are
+the unseen ones. They led to the rule that a chosen Fact about a person brings that person's other Facts, so its later
+rows are not.
+
+| Date | Commit | Cases | Search | Limit | Min score | Max distance | Selection | Single fact | Multi-fact | Temporal | Knowledge update | Abstention | Topic shift | Cross-language | Backstory | Inflection | Total | Unexpected in part 4 | Empty Abstention |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-30 | 1c1ee7a8 | tuning | keyword+vector | 50 | 0 | 0.55 | off | 15/16 (0.8, max 6) | 4/6 (1.2, max 3) | 6/6 (0.5, max 1) | 6/6 (0.3, max 2) | 6/8 (3.1, max 12) | 6/6 (0.0, max 0) | 3/6 (1.2, max 5) | 2/2 (1.5, max 3) | 8/8 (0.0, max 0) | 56/64 (0.9, max 12) | 197 | 4/8 |
+| 2026-12-30 | 1c1ee7a8 | tuning | keyword+vector | 50 | 0 | 0.65 | spread 0.3 | 15/16 (0.3, max 1) | 6/6 (1.0, max 2) | 6/6 (0.5, max 1) | 6/6 (0.7, max 4) | 8/8 (1.0, max 3) | 6/6 (0.0, max 0) | 5/6 (1.5, max 5) | 2/2 (3.5, max 7) | 8/8 (0.0, max 0) | 62/64 (0.7, max 7) | 197 | 4/8 |
+| 2026-12-30 | 1c1ee7a8 | holdout | keyword+vector | 50 | 0 | 0.65 | spread 0.3 | 11/14 (1.8, max 9) | 7/10 (4.4, max 20) | 6/6 (0.2, max 1) | 6/6 (0.8, max 2) | 12/18 (3.2, max 9) | 6/6 (0.7, max 2) | 8/8 (0.6, max 4) | - | 4/4 (0.0, max 0) | 60/72 (2.0, max 20) | 513 | 1/18 |
+| 2026-12-30 | 1c1ee7a8 | holdout | keyword+vector | 50 | 0 | 0.55 | off | 12/14 (1.6, max 13) | 9/10 (2.4, max 10) | 6/6 (0.2, max 1) | 6/6 (1.0, max 3) | 13/18 (3.0, max 9) | 6/6 (0.3, max 1) | 8/8 (0.5, max 2) | - | 4/4 (0.0, max 0) | 64/72 (1.6, max 13) | 350 | 2/18 |
+| 2026-12-30 | 1c1ee7a8 | holdout | keyword+vector | 50 | 0 | 0.65 | off | 12/14 (1.8, max 15) | 10/10 (2.6, max 9) | 6/6 (0.2, max 1) | 6/6 (1.0, max 3) | 7/18 (6.8, max 21) | 6/6 (0.7, max 2) | 8/8 (0.6, max 4) | - | 4/4 (0.0, max 0) | 59/72 (2.6, max 21) | 894 | 0/18 |
+| 2026-12-30 | 657c7f32 | holdout-2 | keyword+vector | 50 | 0 | 0.55 | off | 13/14 (1.4, max 6) | 1/10 (9.3, max 22) | 6/6 (1.5, max 3) | 6/6 (1.2, max 7) | 6/18 (8.0, max 21) | 6/6 (0.8, max 3) | 4/8 (0.4, max 3) | - | 4/4 (0.2, max 1) | 46/72 (3.9, max 22) | 569 | 3/18 |
+| 2026-12-30 | 657c7f32 | holdout-2 | keyword+vector | 50 | 0 | 0.55 | model | 14/14 (0.2, max 2) | 3/10 (0.5, max 2) | 6/6 (0.7, max 1) | 6/6 (0.0, max 0) | 18/18 (0.2, max 1) | 6/6 (0.0, max 0) | 6/8 (0.2, max 1) | - | 4/4 (0.2, max 1) | 63/72 (0.2, max 2) | 19 | 15/18 |
+| 2026-12-30 | 657c7f32 | tuning | keyword+vector | 50 | 0 | 0.55 | model | 15/16 (0.0, max 0) | 5/6 (0.3, max 1) | 6/6 (0.5, max 1) | 6/6 (0.3, max 2) | 8/8 (0.1, max 1) | 6/6 (0.0, max 0) | 6/6 (0.3, max 1) | 2/2 (0.5, max 1) | 8/8 (0.0, max 0) | 62/64 (0.2, max 2) | 16 | 7/8 |
+| 2026-12-30 | 657c7f32 | holdout | keyword+vector | 50 | 0 | 0.55 | model | 12/14 (0.3, max 3) | 9/10 (0.2, max 1) | 6/6 (0.2, max 1) | 6/6 (0.2, max 1) | 17/18 (0.8, max 4) | 6/6 (0.2, max 1) | 8/8 (0.0, max 0) | - | 4/4 (0.0, max 0) | 68/72 (0.3, max 4) | 32 | 8/18 |
+| 2026-12-30 | ea625296 | holdout-3 | keyword+vector | 50 | 0 | 0.55 | off | 16/20 (3.8, max 34) | 13/18 (10.4, max 28) | - | - | 5/22 (14.6, max 44) | - | - | - | - | 34/60 (9.7, max 44) | 1012 | 2/22 |
+| 2026-12-30 | ea625296 | holdout-3 | keyword+vector | 50 | 0 | 0.55 | model | 17/20 (0.5, max 3) | 11/18 (0.6, max 2) | - | - | 22/22 (0.3, max 2) | - | - | - | - | 50/60 (0.4, max 3) | 27 | 17/22 |
+| 2026-12-30 | ea625296 | holdout-2 | keyword+vector | 50 | 0 | 0.55 | model | 14/14 (0.1, max 1) | 3/10 (0.6, max 2) | 6/6 (0.7, max 1) | 6/6 (0.0, max 0) | 18/18 (0.2, max 1) | 5/6 (0.0, max 0) | 6/8 (0.4, max 2) | - | 4/4 (0.0, max 0) | 62/72 (0.2, max 2) | 21 | 15/18 |
+| 2026-12-30 | ea625296 | holdout | keyword+vector | 50 | 0 | 0.55 | model | 12/14 (0.2, max 3) | 9/10 (0.1, max 1) | 6/6 (0.2, max 1) | 6/6 (0.0, max 0) | 18/18 (0.7, max 2) | 6/6 (0.2, max 1) | 8/8 (0.0, max 0) | - | 4/4 (0.0, max 0) | 69/72 (0.3, max 3) | 28 | 7/18 |
+| 2026-12-30 | ea625296 | tuning | keyword+vector | 50 | 0 | 0.55 | model | 15/16 (0.0, max 0) | 5/6 (0.5, max 1) | 6/6 (0.3, max 1) | 6/6 (0.3, max 2) | 8/8 (0.1, max 1) | 6/6 (0.0, max 0) | 6/6 (0.3, max 1) | 2/2 (0.5, max 1) | 8/8 (0.0, max 0) | 62/64 (0.2, max 2) | 15 | 7/8 |
+| 2026-12-30 | 8da1784a | holdout-3 | keyword+vector | 50 | 0 | 0.55 | model | 18/20 (0.7, max 5) | 15/18 (0.9, max 3) | - | - | 21/22 (0.5, max 5) | - | - | - | - | 54/60 (0.7, max 5) | 119 | 17/22 |
+| 2026-12-30 | 78b3f3b3 | tuning | keyword+vector | 50 | 0 | 0.55 | model | 15/16 (0.0, max 0) | 5/6 (0.5, max 1) | 6/6 (0.3, max 1) | 6/6 (0.3, max 2) | 8/8 (0.1, max 1) | 6/6 (0.0, max 0) | 6/6 (0.3, max 1) | 2/2 (0.5, max 1) | 8/8 (0.0, max 0) | 62/64 (0.2, max 2) | 15 | 7/8 |
+| 2026-12-30 | 78b3f3b3 | holdout | keyword+vector | 50 | 0 | 0.55 | model | 12/14 (0.2, max 3) | 9/10 (0.1, max 1) | 6/6 (0.2, max 1) | 6/6 (0.0, max 0) | 18/18 (0.7, max 2) | 6/6 (0.2, max 1) | 8/8 (0.0, max 0) | - | 4/4 (0.0, max 0) | 69/72 (0.3, max 3) | 28 | 7/18 |
+| 2026-12-30 | 78b3f3b3 | holdout-2 | keyword+vector | 50 | 0 | 0.55 | model | 14/14 (0.1, max 1) | 3/10 (0.6, max 2) | 6/6 (0.7, max 1) | 6/6 (0.0, max 0) | 18/18 (0.2, max 1) | 5/6 (0.0, max 0) | 6/8 (0.4, max 2) | - | 4/4 (0.0, max 0) | 62/72 (0.2, max 2) | 21 | 15/18 |
+| 2026-12-30 | 78b3f3b3 | holdout-3 | keyword+vector | 50 | 0 | 0.55 | model | 18/20 (0.7, max 5) | 15/18 (0.9, max 3) | - | - | 21/22 (0.5, max 5) | - | - | - | - | 54/60 (0.7, max 5) | 119 | 17/22 |

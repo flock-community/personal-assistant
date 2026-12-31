@@ -530,7 +530,9 @@ type RecallTuning {
   limit: Integer?,
   minScore: Number?,
   maxDistance: Number?,
-  windowTurns: Integer?
+  windowTurns: Integer?,
+  choose: Boolean?,
+  candidates: Integer?
 }
 
 type ContextPartSwitches {

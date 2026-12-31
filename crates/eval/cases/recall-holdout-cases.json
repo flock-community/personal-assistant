@@ -1,0 +1,792 @@
+{
+  "background": [
+    {"key": "hb-water-board", "statement": "I am a hydrologist at the water board in Zwolle.", "daysAgo": 690, "backstory": true},
+    {"key": "hb-hatice", "statement": "Hatice is my team lead at the water board.", "daysAgo": 610, "thread": "Work"},
+    {"key": "hb-gijs", "statement": "Gijs zit naast mij op kantoor en praat de hele dag.", "daysAgo": 300, "thread": "Work"},
+    {"key": "hb-lorena", "statement": "Lorena does the groundwater modelling in our team.", "daysAgo": 420, "thread": "Work"},
+    {"key": "hb-stefan", "statement": "Stefan is de projectleider van de dijkversterking bij Olst.", "daysAgo": 350, "thread": "Dijk Olst"},
+    {"key": "hb-olst", "statement": "The dike reinforcement near Olst is my biggest project.", "daysAgo": 340, "thread": "Dijk Olst"},
+    {"key": "hb-standpipes", "statement": "We hebben twaalf peilbuizen geplaatst langs de dijk bij Olst.", "daysAgo": 200, "thread": "Dijk Olst"},
+    {"key": "hb-scripts", "statement": "I write my analysis scripts in Python and R.", "daysAgo": 505},
+    {"key": "hb-hours", "statement": "Ik werk 32 uur per week en ben op vrijdag vrij.", "daysAgo": 480, "backstory": true},
+    {"key": "hb-standby", "statement": "I am on the high-water standby roster in winter.", "daysAgo": 390, "thread": "Work"},
+    {"key": "hb-delft-talk", "statement": "I gave a talk about seepage at a conference in Delft.", "daysAgo": 265},
+    {"key": "hb-yusuf", "statement": "Our intern Yusuf is writing his thesis about drought.", "daysAgo": 70, "thread": "Work"},
+    {"key": "hb-reorg", "statement": "Er komt een reorganisatie bij het waterschap.", "daysAgo": 40, "thread": "Work"},
+    {"key": "hb-chair", "statement": "Mijn bureaustoel op kantoor kraakt.", "daysAgo": 95},
+    {"key": "hb-monday-meetings", "statement": "I think most of our Monday meetings could be an email.", "daysAgo": 155},
+    {"key": "hb-degree", "statement": "My degree is in earth sciences, from Wageningen.", "daysAgo": 688, "backstory": true},
+    {"key": "hb-earlier-job", "statement": "Voor het waterschap heb ik zes jaar bij een ingenieursbureau in Arnhem gewerkt.", "daysAgo": 685, "backstory": true},
+    {"key": "hb-home", "statement": "Sem and I live in a terraced house in Deventer.", "daysAgo": 695, "backstory": true},
+    {"key": "hb-sem-school", "statement": "Sem is zestien en zit in 4 havo.", "daysAgo": 60, "thread": "Sem"},
+    {"key": "hb-divorce", "statement": "Ik ben sinds 2019 gescheiden van Karin.", "daysAgo": 692, "backstory": true},
+    {"key": "hb-sem-weeks", "statement": "Mijn zoon Sem is om de week bij zijn moeder Karin.", "daysAgo": 640, "thread": "Sem", "backstory": true},
+    {"key": "hb-sem-job", "statement": "Sem stocks shelves at the supermarket on Saturdays.", "daysAgo": 110, "thread": "Sem"},
+    {"key": "hb-sem-games", "statement": "Sem plays Rocket League with his friends until late.", "daysAgo": 130, "thread": "Sem"},
+    {"key": "hb-sem-maths", "statement": "Sem staat een onvoldoende voor wiskunde.", "daysAgo": 25, "thread": "Sem"},
+    {"key": "hb-elif", "statement": "My girlfriend Elif lives in Nijmegen.", "daysAgo": 500, "backstory": true},
+    {"key": "hb-elif-job", "statement": "Elif is conservator bij een museum.", "daysAgo": 470},
+    {"key": "hb-elif-early", "statement": "Elif wakes up at six, even on weekends.", "daysAgo": 220},
+    {"key": "hb-father-home", "statement": "My father Herman lives in a care home in Apeldoorn.", "daysAgo": 400, "thread": "Pa", "backstory": true},
+    {"key": "hb-father-dementia", "statement": "Mijn vader heeft dementie.", "daysAgo": 398, "thread": "Pa", "backstory": true},
+    {"key": "hb-father-visit", "statement": "Ik ga elke zondagmiddag bij mijn vader langs.", "daysAgo": 380, "thread": "Pa"},
+    {"key": "hb-father-music", "statement": "My father calms down when I play Johnny Cash for him.", "daysAgo": 150, "thread": "Pa"},
+    {"key": "hb-mother", "statement": "My mother died in 2015.", "daysAgo": 680, "backstory": true},
+    {"key": "hb-marijke", "statement": "Mijn zus Marijke woont in Gent.", "daysAgo": 660, "backstory": true},
+    {"key": "hb-marijke-kids", "statement": "Marijke has three daughters.", "daysAgo": 560},
+    {"key": "hb-marijke-shop", "statement": "Marijke heeft een bloemenwinkel.", "daysAgo": 555},
+    {"key": "hb-bas", "statement": "Bas is my oldest friend and lives two streets away.", "daysAgo": 630},
+    {"key": "hb-bas-job", "statement": "Bas werkt als buschauffeur.", "daysAgo": 310},
+    {"key": "hb-nadia", "statement": "Nadia and I sing in the same choir.", "daysAgo": 450, "thread": "Choir"},
+    {"key": "hb-olufemi", "statement": "Olufemi taught me how to keep bees.", "daysAgo": 460, "thread": "Bees"},
+    {"key": "hb-bees", "statement": "I keep three beehives at an allotment outside Deventer.", "daysAgo": 465, "thread": "Bees"},
+    {"key": "hb-honey", "statement": "We hebben veertig potten honing geoogst.", "daysAgo": 370, "thread": "Bees"},
+    {"key": "hb-varroa", "statement": "Ik behandel de bijen in augustus tegen varroa.", "daysAgo": 140, "thread": "Bees"},
+    {"key": "hb-smoker", "statement": "My bee smoker is old and leaks.", "daysAgo": 165, "thread": "Bees"},
+    {"key": "hb-choir", "statement": "Ik zing als bas in een kamerkoor in Deventer.", "daysAgo": 455, "thread": "Choir"},
+    {"key": "hb-choir-night", "statement": "Choir rehearsal is on Wednesday evening.", "daysAgo": 440, "thread": "Choir"},
+    {"key": "hb-faure", "statement": "We are rehearsing the Fauré Requiem with the choir.", "daysAgo": 80, "thread": "Choir"},
+    {"key": "hb-thea", "statement": "Onze dirigent Thea is streng maar eerlijk.", "daysAgo": 330, "thread": "Choir"},
+    {"key": "hb-chess-online", "statement": "I play chess online, mostly rapid games.", "daysAgo": 290, "thread": "Chess"},
+    {"key": "hb-caro-kann", "statement": "Als ik zwart heb speel ik bijna altijd de Caro-Kann.", "daysAgo": 285, "thread": "Chess"},
+    {"key": "hb-chess-club", "statement": "I joined the Deventer chess club.", "daysAgo": 180, "thread": "Chess"},
+    {"key": "hb-kayak", "statement": "I own a second-hand sea kayak.", "daysAgo": 345, "thread": "Kayak"},
+    {"key": "hb-kayak-ijssel", "statement": "Ik vaar in de zomer vaak met de kajak op de IJssel.", "daysAgo": 240, "thread": "Kayak"},
+    {"key": "hb-kayak-shed", "statement": "The kayak hangs from the ceiling of the shed.", "daysAgo": 235},
+    {"key": "hb-ceramics", "statement": "Elif en ik hebben samen een workshop keramiek gedaan.", "daysAgo": 190},
+    {"key": "hb-crime-novels", "statement": "I read a lot of crime novels by Scandinavian writers.", "daysAgo": 410},
+    {"key": "hb-documentaries", "statement": "Ik kijk liever een documentaire dan een film.", "daysAgo": 275},
+    {"key": "hb-borgen", "statement": "Elif and I are watching Borgen together on Friday evenings.", "daysAgo": 50},
+    {"key": "hb-nikon", "statement": "I take bird photos with an old Nikon.", "daysAgo": 215, "thread": "Birds"},
+    {"key": "hb-kingfisher", "statement": "Ik heb een ijsvogel gezien bij de Overijsselse Vecht.", "daysAgo": 85, "thread": "Birds"},
+    {"key": "hb-asthma", "statement": "I have had asthma since I was a child.", "daysAgo": 694, "thread": "Health", "backstory": true},
+    {"key": "hb-blue-inhaler", "statement": "I use a blue inhaler before I exercise.", "daysAgo": 520, "thread": "Health"},
+    {"key": "hb-vermeulen", "statement": "My GP is Dr. Vermeulen.", "daysAgo": 515, "thread": "Health"},
+    {"key": "hb-okafor", "statement": "Ik loop voor mijn astma bij longarts dokter Okafor in Zwolle.", "daysAgo": 430, "thread": "Health"},
+    {"key": "hb-lindqvist", "statement": "Dermatoloog Lindqvist heeft een moedervlek op mijn rug verwijderd.", "daysAgo": 270, "thread": "Health"},
+    {"key": "hb-blood-pressure", "statement": "My blood pressure is slightly too high.", "daysAgo": 120, "thread": "Health"},
+    {"key": "hb-salt", "statement": "Ik probeer minder zout te eten.", "daysAgo": 115, "thread": "Health"},
+    {"key": "hb-full-moon", "statement": "Ik slaap slecht bij volle maan.", "daysAgo": 365},
+    {"key": "hb-tinnitus", "statement": "My right ear rings after loud concerts.", "daysAgo": 250},
+    {"key": "hb-birch", "statement": "Ik heb in april last van berkenpollen.", "daysAgo": 600, "thread": "Health"},
+    {"key": "hb-laps", "statement": "I swim laps at the pool on Tuesday mornings.", "daysAgo": 205},
+    {"key": "hb-reading-glasses", "statement": "Ik heb een leesbril van +1,5.", "daysAgo": 145},
+    {"key": "hb-insoles", "statement": "I wear insoles because I have flat feet.", "daysAgo": 320},
+    {"key": "hb-house-year", "statement": "Our house was built in 1931.", "daysAgo": 620, "thread": "House"},
+    {"key": "hb-heat-pump", "statement": "We hebben een warmtepomp laten plaatsen.", "daysAgo": 388, "thread": "House"},
+    {"key": "hb-skylight", "statement": "The skylight in Sem's room leaks when the rain comes from the west.", "daysAgo": 65, "thread": "House"},
+    {"key": "hb-garden-north", "statement": "The garden faces north and gets little sun.", "daysAgo": 540},
+    {"key": "hb-sauna", "statement": "Ik wil een kleine sauna in de tuin bouwen.", "daysAgo": 55, "thread": "House"},
+    {"key": "hb-dishwasher", "statement": "De vaatwasser is een Miele uit 2012.", "daysAgo": 325},
+    {"key": "hb-rosa", "statement": "Our cleaner Rosa comes every other Thursday.", "daysAgo": 260, "thread": "House"},
+    {"key": "hb-wallpaper", "statement": "Ik vind behang mooier dan geverfde muren.", "daysAgo": 175},
+    {"key": "hb-drill", "statement": "Ik heb mijn klopboor aan Bas uitgeleend.", "daysAgo": 30},
+    {"key": "hb-paper-bin", "statement": "The paper bin is emptied on the first Monday of the month.", "daysAgo": 295},
+    {"key": "hb-loft", "statement": "The loft is full of my mother's things.", "daysAgo": 360},
+    {"key": "hb-skoda", "statement": "Ik rijd in een Skoda Octavia.", "daysAgo": 580, "thread": "Car", "supersededDaysAgo": 312},
+    {"key": "hb-skoda-sold", "statement": "I sold the Skoda to a man from Raalte.", "daysAgo": 312, "thread": "Car"},
+    {"key": "hb-kia", "statement": "The Skoda's replacement is an electric Kia Niro.", "daysAgo": 308, "thread": "Car"},
+    {"key": "hb-charging", "statement": "Ik laad de auto meestal op bij de laadpaal op de hoek.", "daysAgo": 255},
+    {"key": "hb-caravans", "statement": "I find caravans ugly.", "daysAgo": 135},
+    {"key": "hb-bergen", "statement": "Bas and I kayaked in the fjords near Bergen in Norway.", "daysAgo": 504, "thread": "Travel"},
+    {"key": "hb-georgia", "statement": "Ik ben twee keer in Georgië geweest.", "daysAgo": 490, "thread": "Travel"},
+    {"key": "hb-slovenia", "statement": "Elif and I spent a week in Slovenia.", "daysAgo": 160, "thread": "Travel"},
+    {"key": "hb-istanbul", "statement": "Ik droom van een treinreis naar Istanbul.", "daysAgo": 100, "thread": "Travel"},
+    {"key": "hb-guesthouse", "statement": "I would rather stay in a guesthouse than in a big hotel.", "daysAgo": 245},
+    {"key": "hb-plane-ears", "statement": "Ik krijg in het vliegtuig altijd pijn in mijn oren.", "daysAgo": 335},
+    {"key": "hb-ns", "statement": "Ik heb een weekendabonnement van de NS.", "daysAgo": 230},
+    {"key": "hb-texel", "statement": "Als kind ging ik elk jaar naar Texel.", "daysAgo": 575},
+    {"key": "hb-index-fund", "statement": "I put 200 euros a month into an index fund.", "daysAgo": 280, "thread": "Money"},
+    {"key": "hb-child-support", "statement": "Ik betaal kinderalimentatie aan Karin.", "daysAgo": 545, "thread": "Money"},
+    {"key": "hb-brouwer", "statement": "My tax adviser is called Mr. Brouwer.", "daysAgo": 475, "thread": "Money"},
+    {"key": "hb-emergency-fund", "statement": "I keep my emergency savings at a separate bank.", "daysAgo": 355, "thread": "Money"},
+    {"key": "hb-stop-at-sixty", "statement": "Ik wil op mijn zestigste stoppen met werken.", "daysAgo": 105, "thread": "Money"},
+    {"key": "hb-crypto", "statement": "I lost money on crypto in 2022.", "daysAgo": 385},
+    {"key": "hb-energy", "statement": "Ons energiecontract is dynamisch.", "daysAgo": 125},
+    {"key": "hb-shellfish", "statement": "Van garnalen en mosselen zwelt mijn keel op.", "daysAgo": 693, "backstory": true},
+    {"key": "hb-coriander", "statement": "Coriander tastes like soap to me.", "daysAgo": 415},
+    {"key": "hb-kimchi", "statement": "I make my own kimchi every few weeks.", "daysAgo": 195},
+    {"key": "hb-khachapuri", "statement": "Khachapuri is mijn favoriete gerecht.", "daysAgo": 485},
+    {"key": "hb-tea", "statement": "Ik drink alleen thee, geen koffie.", "daysAgo": 590},
+    {"key": "hb-no-alcohol", "statement": "I stopped drinking alcohol.", "daysAgo": 330},
+    {"key": "hb-elif-olives", "statement": "Elif heeft een hekel aan olijven.", "daysAgo": 425},
+    {"key": "hb-sem-pizza", "statement": "Sem would eat pizza every day if he could.", "daysAgo": 210},
+    {"key": "hb-liquorice", "statement": "Ik ben verslaafd aan zoute drop.", "daysAgo": 1},
+    {"key": "hb-born", "statement": "I was born on 22 November 1977.", "daysAgo": 691, "backstory": true},
+    {"key": "hb-repair-cafe", "statement": "Op de laatste zaterdag van de maand help ik in het repaircafé.", "daysAgo": 185},
+    {"key": "hb-no-news", "statement": "I no longer read the news in the morning.", "daysAgo": 90},
+    {"key": "hb-fairphone", "statement": "My phone is a Fairphone 5.", "daysAgo": 225},
+    {"key": "hb-pref-name", "statement": "Call me Rens, not Laurens.", "daysAgo": 700, "preference": true},
+    {"key": "hb-pref-tutoyeren", "statement": "Ik wil dat je me tutoyeert.", "daysAgo": 650, "preference": true},
+    {"key": "hb-pref-push-back", "statement": "Push back when you think I am wrong.", "daysAgo": 405, "preference": true},
+    {"key": "hb-pref-euros", "statement": "Geef bedragen altijd in euro's.", "daysAgo": 305, "preference": true}
+  ],
+  "cases": [
+    {
+      "name": "card for the baby",
+      "kind": "SINGLE",
+      "facts": [
+        {"key": "livia", "statement": "Nadia's baby is called Livia.", "daysAgo": 18, "thread": "Choir"}
+      ],
+      "batch": ["need to write a card for Nadia and the baby but I'm blanking on the name, help"],
+      "expected": ["livia"]
+    },
+    {
+      "name": "allotment gate code",
+      "kind": "SINGLE",
+      "facts": [
+        {"key": "gate", "statement": "De code van het hek bij de volkstuin is veranderd in 4417.", "daysAgo": 33, "thread": "Bees"}
+      ],
+      "batch": ["sta hier voor het hek van de tuin en hij doet het niet, wat was die nieuwe code"],
+      "expected": ["gate"]
+    },
+    {
+      "name": "leaking gutter guarantee",
+      "kind": "SINGLE",
+      "facts": [
+        {"key": "roofer", "statement": "Roofer Van Dalen repairs the back gutter for free if it leaks again within two years.", "daysAgo": 210, "thread": "House"}
+      ],
+      "batch": ["so it's absolutely pouring here and I'm standing in the garden in my slippers with a bucket under the gutter at the back, AGAIN", "wasn't this supposed to be fixed, I'm not paying for that a second time am I??"],
+      "expected": ["roofer"]
+    },
+    {
+      "name": "cleaning products for Rosa",
+      "kind": "SINGLE",
+      "facts": [
+        {"key": "bleach", "statement": "Rosa krijgt uitslag van bleekmiddel.", "daysAgo": 75, "thread": "House"}
+      ],
+      "batch": ["ga zo ff boodschpapen doen, moet ook schoonmaakspul hebben voor rosa, kan ik gwn bleek meenemen of niet"],
+      "expected": ["bleach"]
+    },
+    {
+      "name": "concert clothes",
+      "kind": "SINGLE",
+      "facts": [
+        {"key": "black", "statement": "Thea wants the whole choir in black at the concert, without white shirts.", "daysAgo": 9, "thread": "Choir"}
+      ],
+      "batch": ["What am I supposed to wear for the concert?"],
+      "expected": ["black"]
+    },
+    {
+      "name": "price of the new smoker, follow-up",
+      "kind": "SINGLE",
+      "facts": [
+        {"key": "smoker-price", "statement": "The stainless steel smoker at the bee shop in Raalte costs 64 euros.", "daysAgo": 6, "thread": "Bees"}
+      ],
+      "history": ["I really have to replace my bee smoker, my eyes were streaming today", "the stainless steel one in that shop looked solid"],
+      "batch": ["and what did that cost?"],
+      "expected": ["smoker-price"]
+    },
+    {
+      "name": "tournament start time, follow-up",
+      "kind": "SINGLE",
+      "facts": [
+        {"key": "hengelo", "statement": "Het schaaktoernooi in Hengelo begint zaterdag om half tien.", "daysAgo": 4, "thread": "Chess"}
+      ],
+      "history": ["Ik heb me toch maar opgegeven voor dat toernooi in Hengelo", "Gijs vindt me gek, een heel weekend schaken"],
+      "batch": ["hoe laat moet ik er eigenlijk zijn?"],
+      "expected": ["hengelo"]
+    },
+    {
+      "name": "heavy boxes with Olufemi",
+      "kind": "SINGLE",
+      "facts": [
+        {"key": "hernia", "statement": "Olufemi has a hernia and is not allowed to lift anything.", "daysAgo": 12}
+      ],
+      "batch": ["Thinking of asking Olufemi to help me carry the new hive boxes on saturday. can you write him something short"],
+      "expected": ["hernia"]
+    },
+    {
+      "name": "lunch out with father",
+      "kind": "SINGLE",
+      "facts": [
+        {"key": "panic", "statement": "Mijn vader raakt in paniek in drukke restaurants.", "daysAgo": 48, "thread": "Pa"}
+      ],
+      "batch": ["Pa wordt zondag tachtig en we willen iets leuks doen met z'n allen, Marijke komt over uit Gent met de meiden en Sem heeft ook toegezegd wat al een wonder is, nou zat ik te denken aan uit eten in de stad, zo'n groot grand café waar altijd wat te zien is. goed plan of niet?"],
+      "expected": ["panic"]
+    },
+    {
+      "name": "painkiller for the back",
+      "kind": "SINGLE",
+      "facts": [
+        {"key": "ibuprofen", "statement": "Dr. Vermeulen told me not to take ibuprofen.", "daysAgo": 290, "thread": "Health"}
+      ],
+      "batch": ["back is killing me after lifting those boxes. got paracetamol and ibuprofen in the cupboard, which one"],
+      "expected": ["ibuprofen"]
+    },
+    {
+      "name": "heat pump warranty, follow-up",
+      "kind": "SINGLE",
+      "facts": [
+        {"key": "warranty", "statement": "De garantie op de warmtepomp loopt tot 2031.", "daysAgo": 380, "thread": "House"}
+      ],
+      "history": ["de warmtepomp geeft storing E7", "al twee keer gereset, helpt niks"],
+      "batch": ["valt dat nog onder garantie denk je?"],
+      "expected": ["warranty"]
+    },
+    {
+      "name": "course Sem likes, follow-up",
+      "kind": "SINGLE",
+      "facts": [
+        {"key": "game-design", "statement": "Sem wants to study game design in Breda.", "daysAgo": 27, "thread": "Sem"}
+      ],
+      "history": ["Sem had his careers chat at school today", "he was grumpy about it, obviously"],
+      "batch": ["which course was it that he's keen on again?"],
+      "expected": ["game-design"]
+    },
+    {
+      "name": "locked out",
+      "kind": "SINGLE",
+      "facts": [
+        {"key": "spare-key", "statement": "De reservesleutel van mijn huis ligt bij Bas.", "daysAgo": 230}
+      ],
+      "batch": ["shit ik heb mezelf buitengesloten"],
+      "expected": ["spare-key"]
+    },
+    {
+      "name": "winter tyre size",
+      "kind": "SINGLE",
+      "facts": [
+        {"key": "tyres", "statement": "The Kia takes winter tyres in size 205/60 R16.", "daysAgo": 55, "thread": "Car"}
+      ],
+      "batch": ["ordering winter tyres rn, which size"],
+      "expected": ["tyres"]
+    },
+    {
+      "name": "packing for Terschelling",
+      "kind": "MULTI",
+      "facts": [
+        {"key": "no-water", "statement": "The campsite on Terschelling has no drinking water.", "daysAgo": 20, "thread": "Kayak"},
+        {"key": "dry-bag", "statement": "My dry bag has a tear in it.", "daysAgo": 44, "thread": "Kayak"},
+        {"key": "paddle", "statement": "I bought a carbon paddle for the kayak.", "daysAgo": 150, "thread": "Kayak"}
+      ],
+      "batch": ["packing for Terschelling with the kayak, anything I need to sort out before we go?"],
+      "expected": ["no-water", "dry-bag"]
+    },
+    {
+      "name": "sauna limits",
+      "kind": "MULTI",
+      "facts": [
+        {"key": "permit", "statement": "Voor een sauna groter dan tien vierkante meter is een vergunning nodig.", "daysAgo": 28, "thread": "House"},
+        {"key": "sauna-max", "statement": "Elif vindt dat de sauna niet meer dan 4000 euro mag kosten.", "daysAgo": 16, "thread": "House"}
+      ],
+      "batch": ["ik zit te tekenen aan die sauna, waar moest ik ook alweer rekening mee houden?"],
+      "expected": ["permit", "sauna-max"]
+    },
+    {
+      "name": "singing at Nadia's wedding",
+      "kind": "MULTI",
+      "facts": [
+        {"key": "bist-du", "statement": "Nadia asked me to sing Bist du bei mir at her wedding.", "daysAgo": 31, "thread": "Choir"},
+        {"key": "ferry", "statement": "Nadia's wedding ceremony is on the old ferry in Wijhe.", "daysAgo": 10}
+      ],
+      "history": ["Nadia just called about the wedding, she's so nervous"],
+      "batch": ["what am I singing there, and where is it exactly"],
+      "expected": ["bist-du", "ferry"]
+    },
+    {
+      "name": "Elif's parents visit",
+      "kind": "MULTI",
+      "facts": [
+        {"key": "elif-father", "statement": "Elifs vader spreekt nauwelijks Nederlands.", "daysAgo": 90},
+        {"key": "elif-mother", "statement": "Elifs moeder wil dat iedereen binnen zijn schoenen uitdoet.", "daysAgo": 41}
+      ],
+      "batch": ["de ouders van elif komen zaterdag voor het eerst bij mij langs, ben best zenuwachtig. waar moet ik op letten"],
+      "expected": ["elif-father", "elif-mother"]
+    },
+    {
+      "name": "the Deltares offer",
+      "kind": "MULTI",
+      "facts": [
+        {"key": "offer", "statement": "Deltares offered me a job as a senior researcher.", "daysAgo": 15, "thread": "Deltares"},
+        {"key": "two-days", "statement": "The job at Deltares means two days a week in Delft.", "daysAgo": 14, "thread": "Deltares"},
+        {"key": "pay", "statement": "Deltares pays 400 euros a month more than the water board.", "daysAgo": 11, "thread": "Deltares"}
+      ],
+      "batch": ["ok so I have to give an answer by friday and I keep going round in circles, yesterday I was sure I'd say yes and then I woke up at four thinking no way", "can you just put everything I told you about the Deltares offer in a row for me"],
+      "expected": ["offer", "two-days", "pay"]
+    },
+    {
+      "name": "Sem and Interrail",
+      "kind": "MULTI",
+      "facts": [
+        {"key": "interrail", "statement": "Sem wants to go interrailing with two friends in July.", "daysAgo": 36, "thread": "Sem"},
+        {"key": "karin-no", "statement": "Karin vindt Sem te jong om zonder volwassene te reizen.", "daysAgo": 29, "thread": "Sem"},
+        {"key": "half-ticket", "statement": "I told Sem I would pay half of his Interrail ticket.", "daysAgo": 22, "thread": "Sem"}
+      ],
+      "batch": ["Sem brought up interrail again at dinner, where did we leave that?"],
+      "expected": ["interrail", "karin-no", "half-ticket"]
+    },
+    {
+      "name": "invoice for the farm shop",
+      "kind": "MULTI",
+      "facts": [
+        {"key": "jar-price", "statement": "I sell my honey for 7 euros a jar.", "daysAgo": 130, "thread": "Bees"},
+        {"key": "farm-shop", "statement": "The farm shop in Diepenveen ordered twenty jars of my honey.", "daysAgo": 3, "thread": "Bees"},
+        {"key": "olufemi-price", "statement": "Olufemi sells his honey at the market in Zutphen.", "daysAgo": 85, "thread": "Bees"}
+      ],
+      "batch": ["the farm shop lady wants an invoice for the honey, how much do I put on it"],
+      "expected": ["jar-price", "farm-shop"]
+    },
+    {
+      "name": "lung function test",
+      "kind": "MULTI",
+      "facts": [
+        {"key": "no-puffer", "statement": "Vier uur voor de longfunctietest mag ik geen puffer gebruiken.", "daysAgo": 8, "thread": "Health"},
+        {"key": "isala", "statement": "De longfunctietest is dinsdag om elf uur in het Isala.", "daysAgo": 8, "thread": "Health"}
+      ],
+      "batch": ["wat moet ik weten voor die longfunctietest"],
+      "expected": ["no-puffer", "isala"]
+    },
+    {
+      "name": "cost of the choir tour",
+      "kind": "MULTI",
+      "facts": [
+        {"key": "tour-cost", "statement": "The choir tour to Leipzig costs 310 euros per singer.", "daysAgo": 7, "thread": "Choir"},
+        {"key": "tour-deposit", "statement": "Every singer pays a deposit of 100 euros for the Leipzig tour.", "daysAgo": 7, "thread": "Choir"}
+      ],
+      "history": ["Thea sent round the plan for the tour", "four days Leipzig, by coach unfortunately"],
+      "batch": ["how much do I need to put aside, and was there a deposit or something"],
+      "expected": ["tour-cost", "tour-deposit"]
+    },
+    {
+      "name": "bank visit for father",
+      "kind": "MULTI",
+      "facts": [
+        {"key": "proxy", "statement": "Marijke en ik hebben samen een volmacht voor de bankzaken van mijn vader.", "daysAgo": 240, "thread": "Pa"},
+        {"key": "original", "statement": "De bank wil de originele volmacht zien, geen kopie.", "daysAgo": 19, "thread": "Pa"}
+      ],
+      "batch": ["dinsdag moet ik naar de bank om die rekening van pa te regelen, vorige keer stond ik er voor niks want toen klopte er weer iets niet met de papieren en die man achter de balie was ook niet bepaald behulpzaam, dus hoe zat het nou precies met die volmacht en wat neem ik mee"],
+      "expected": ["proxy", "original"]
+    },
+    {
+      "name": "theatre two months ago",
+      "kind": "TEMPORAL",
+      "facts": [
+        {"key": "flamenco", "statement": "Elif and I saw a flamenco show at the theatre in Zutphen.", "daysAgo": 62},
+        {"key": "rembrandt", "statement": "Elif and I saw a play about Rembrandt at the theatre in Deventer.", "daysAgo": 8}
+      ],
+      "batch": ["What was that thing we saw at the theatre about two months ago? Want to recommend it to Nadia"],
+      "expected": ["flamenco"],
+      "outranks": ["rembrandt"]
+    },
+    {
+      "name": "agreement with Yusuf three weeks ago",
+      "kind": "TEMPORAL",
+      "facts": [
+        {"key": "planning", "statement": "Yusuf en ik hebben afgesproken dat hij elke maandag zijn planning mailt.", "daysAgo": 22, "thread": "Work"},
+        {"key": "graphs", "statement": "Yusuf en ik hebben afgesproken dat hij eerst de grafieken afmaakt.", "daysAgo": 2, "thread": "Work"}
+      ],
+      "batch": ["wat hadden yusuf en ik een week of drie geleden ook alweer afgesproken"],
+      "expected": ["planning"],
+      "outranks": ["graphs"]
+    },
+    {
+      "name": "club game three months ago",
+      "kind": "TEMPORAL",
+      "facts": [
+        {"key": "draw", "statement": "I drew against the club champion at the chess club.", "daysAgo": 94, "thread": "Chess"},
+        {"key": "lost", "statement": "I lost to a thirteen-year-old at the chess club.", "daysAgo": 5, "thread": "Chess"}
+      ],
+      "batch": ["how did my game at the club go, not the last one, the one three months back or so"],
+      "expected": ["draw"],
+      "outranks": ["lost"]
+    },
+    {
+      "name": "queen problem half a year ago",
+      "kind": "TEMPORAL",
+      "facts": [
+        {"key": "middle-hive", "statement": "De middelste kast is zijn koningin kwijt.", "daysAgo": 182, "thread": "Bees"},
+        {"key": "left-hive", "statement": "De linker kast is zijn koningin kwijt.", "daysAgo": 13, "thread": "Bees"}
+      ],
+      "batch": ["ik vul mijn bijenlogboek aan. welke kast was een halfjaar geleden de koningin kwijt?"],
+      "expected": ["middle-hive"],
+      "outranks": ["left-hive"]
+    },
+    {
+      "name": "blood pressure reading three months ago",
+      "kind": "TEMPORAL",
+      "facts": [
+        {"key": "bp-old", "statement": "My blood pressure reading was 148 over 92.", "daysAgo": 91, "thread": "Health"},
+        {"key": "bp-new", "statement": "My blood pressure reading was 139 over 86.", "daysAgo": 10, "thread": "Health"}
+      ],
+      "batch": ["got the GP's assistant on the phone, what was my blood pressure reading three months ago"],
+      "expected": ["bp-old"],
+      "outranks": ["bp-new"]
+    },
+    {
+      "name": "present for father last year",
+      "kind": "TEMPORAL",
+      "facts": [
+        {"key": "photo-frame", "statement": "We hebben mijn vader een digitale fotolijst gegeven voor zijn verjaardag.", "daysAgo": 364, "thread": "Pa"},
+        {"key": "blanket", "statement": "We hebben mijn vader een fleecedeken gegeven voor Sinterklaas.", "daysAgo": 26, "thread": "Pa"}
+      ],
+      "batch": ["wat hebben marijke en ik pa vorig jaar ook alweer gegeven voor zn verjaardag? straks komen we met hetzelfde aan"],
+      "expected": ["photo-frame"],
+      "outranks": ["blanket"]
+    },
+    {
+      "name": "rehearsal location",
+      "kind": "UPDATE",
+      "facts": [
+        {"key": "bergkerk", "statement": "The choir rehearses in the Bergkerk.", "daysAgo": 430, "thread": "Choir", "supersededDaysAgo": 17},
+        {"key": "lebuinus", "statement": "The choir has moved its rehearsals to the Lebuinuskerk.", "daysAgo": 17, "thread": "Choir"}
+      ],
+      "batch": ["which church do I have to be at tonight for choir"],
+      "expected": ["lebuinus"],
+      "outranks": ["bergkerk"]
+    },
+    {
+      "name": "pocket money, follow-up",
+      "kind": "UPDATE",
+      "facts": [
+        {"key": "forty", "statement": "Ik geef Sem 40 euro zakgeld per maand.", "daysAgo": 410, "thread": "Sem", "supersededDaysAgo": 45},
+        {"key": "fifty-five", "statement": "Ik geef Sem voortaan 55 euro zakgeld per maand.", "daysAgo": 45, "thread": "Sem"}
+      ],
+      "history": ["sem klaagt weer dat al zn vrienden meer zakgeld krijgen"],
+      "batch": ["hoeveel krijgt ie nu eigenlijk van me"],
+      "expected": ["fifty-five"],
+      "outranks": ["forty"]
+    },
+    {
+      "name": "daily inhaler",
+      "kind": "UPDATE",
+      "facts": [
+        {"key": "symbicort", "statement": "My daily maintenance inhaler is Symbicort.", "daysAgo": 400, "thread": "Health", "supersededDaysAgo": 39},
+        {"key": "trelegy", "statement": "Dr. Okafor replaced my daily Symbicort with Trelegy.", "daysAgo": 39, "thread": "Health"}
+      ],
+      "batch": ["At the pharmacy. Which maintenance inhaler am I on these days, the daily one?"],
+      "expected": ["trelegy"],
+      "outranks": ["symbicort"]
+    },
+    {
+      "name": "report deadline",
+      "kind": "UPDATE",
+      "facts": [
+        {"key": "march", "statement": "Het rapport over de dijk moet op 1 maart af zijn.", "daysAgo": 100, "thread": "Dijk Olst", "supersededDaysAgo": 12},
+        {"key": "april", "statement": "Stefan heeft de deadline van het dijkrapport verschoven naar 15 april.", "daysAgo": 12, "thread": "Dijk Olst"}
+      ],
+      "batch": ["wanneer moet dat rapport voor stefan af zijn"],
+      "expected": ["april"],
+      "outranks": ["march"]
+    },
+    {
+      "name": "visiting hours, follow-up",
+      "kind": "UPDATE",
+      "facts": [
+        {"key": "from-two", "statement": "The care home lets visitors in from two in the afternoon.", "daysAgo": 390, "thread": "Pa", "supersededDaysAgo": 24},
+        {"key": "from-ten", "statement": "The care home now lets visitors in from ten in the morning.", "daysAgo": 24, "thread": "Pa"}
+      ],
+      "history": ["I'm free friday so I might go and see dad then instead of sunday"],
+      "batch": ["how early can I turn up there?"],
+      "expected": ["from-ten"],
+      "outranks": ["from-two"]
+    },
+    {
+      "name": "moving in with Elif",
+      "kind": "UPDATE",
+      "facts": [
+        {"key": "spring", "statement": "Elif wil in het voorjaar bij mij intrekken.", "daysAgo": 170, "supersededDaysAgo": 21},
+        {"key": "after-exams", "statement": "Elif wil pas samenwonen als Sem klaar is met school.", "daysAgo": 21}
+      ],
+      "batch": ["marijke hing net aan de lijn en die vroeg natuurlijk weer wanneer elif en ik nou eens gaan samenwonen, ik heb er een beetje omheen gepraat want ik wist het zelf ook even niet meer, wat was nou het laatste wat elif daarover zei?"],
+      "expected": ["after-exams"],
+      "outranks": ["spring"]
+    },
+    {
+      "name": "exhibition cost never told",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["did Elif ever say what that new exhibition cost them?"]
+    },
+    {
+      "name": "wife of Gijs never told (Dutch, follow-up)",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "history": ["Gijs had taart mee vandaag, zijn vrouw had hem gebakken"],
+      "batch": ["hoe heet ze ook alweer?"]
+    },
+    {
+      "name": "hive frame size never told",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["are my hives dadant or langstroth?"]
+    },
+    {
+      "name": "car mileage never told (Dutch)",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["hoeveel km staat er nu op de teller van de kia, weet jij dat?"]
+    },
+    {
+      "name": "how a heat pump works",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["how does a heat pump actually work? explain it like I'm ten"]
+    },
+    {
+      "name": "kayak or canoe (Dutch)",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["Wat is het verschil tussen een kajak en een kano?"]
+    },
+    {
+      "name": "haiku about a dike",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["write me a haiku about a dike"]
+    },
+    {
+      "name": "translation of dijkversterking (Dutch)",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["hoe zeg je dijkversterking in het engels"]
+    },
+    {
+      "name": "chess history",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "history": ["lost three rapid games in a row lol"],
+      "batch": ["who won in 1972 btw, fischer or spassky"]
+    },
+    {
+      "name": "capital of Georgia (Dutch)",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["is tbilisi nou de hoofdstad van georgië of van armenië, ben t ff kwijt"]
+    },
+    {
+      "name": "sum after choir talk",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "history": ["Choir ran late tonight", "Thea made us do the Sanctus about nine times"],
+      "batch": ["anyway, what's 340 divided by 12"]
+    },
+    {
+      "name": "training of a dermatologist (Dutch)",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["hoe lang duurt de opleiding tot dermatoloog eigenlijk"]
+    },
+    {
+      "name": "thanks",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "history": ["Can you make that email to the municipality about the parking permit a bit shorter?"],
+      "batch": ["thanks, that's perfect"]
+    },
+    {
+      "name": "laughing along (Dutch)",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "history": ["wat een hondenweer zeg", "volgens mij is het sinds september niet meer droog geweest"],
+      "batch": ["haha ja precies"]
+    },
+    {
+      "name": "goodnight",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["right, off to bed. talk tomorrow"]
+    },
+    {
+      "name": "soft-boiled egg (Dutch)",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["hoelang moet je een ei koken als je de dooier nog zacht wil"]
+    },
+    {
+      "name": "capital of Mongolia",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["what's the capital of Mongolia, and is it true that it's the coldest one in the world?"]
+    },
+    {
+      "name": "venting about the day (Dutch)",
+      "kind": "ABSTENTION",
+      "facts": [],
+      "batch": ["zo, eindelijk zit ik. wat een dag zeg, eerst een lekke band, toen mn paraplu laten liggen bij de bakker en toen ik terugkwam was ie natuurlijk weg, nou ja, je hoeft er niks mee hoor, moest het gewoon even kwijt"]
+    },
+    {
+      "name": "bees to concert tickets",
+      "kind": "TOPIC_SHIFT",
+      "facts": [
+        {"key": "tickets", "statement": "Bas paid 84 euros for my ticket to the Nick Cave concert.", "daysAgo": 23},
+        {"key": "syrup", "statement": "I gave the left hive extra sugar syrup.", "daysAgo": 6, "thread": "Bees"}
+      ],
+      "history": ["Opened the hives for five minutes, they were in a mood", "no sign of disease though", "I think the left one is getting too heavy"],
+      "batch": ["oh btw what do I still owe Bas for that concert?"],
+      "expected": ["tickets"],
+      "outranks": ["syrup"]
+    },
+    {
+      "name": "dike to orthodontist (Dutch)",
+      "kind": "TOPIC_SHIFT",
+      "facts": [
+        {"key": "orthodontist", "statement": "Sem moet dinsdag om 8.40 uur bij de orthodontist zijn.", "daysAgo": 9, "thread": "Sem"},
+        {"key": "standpipe-seven", "statement": "Peilbuis zeven bij Olst geeft verkeerde waarden.", "daysAgo": 5, "thread": "Dijk Olst"}
+      ],
+      "history": ["De metingen bij Olst kloppen weer niet", "Stefan wordt er gek van en ik ook"],
+      "batch": ["iets heel anders, hoe laat moest sem nou bij de orthodontist zijn"],
+      "expected": ["orthodontist"],
+      "outranks": ["standpipe-seven"]
+    },
+    {
+      "name": "chess to a dress code",
+      "kind": "TOPIC_SHIFT",
+      "facts": [
+        {"key": "green", "statement": "Elif's sister Defne wants her wedding guests to wear green.", "daysAgo": 34},
+        {"key": "endgames", "statement": "I am studying rook endgames from a book by Dvoretsky.", "daysAgo": 40, "thread": "Chess"}
+      ],
+      "history": ["Lost another rook endgame tonight", "I had it completely won, then I pushed the wrong pawn", "maybe I should just do more puzzles"],
+      "batch": ["Right, enough chess. Defne's wedding, was there a dress code?"],
+      "expected": ["green"],
+      "outranks": ["endgames"]
+    },
+    {
+      "name": "father to front door paint (Dutch)",
+      "kind": "TOPIC_SHIFT",
+      "facts": [
+        {"key": "ral", "statement": "Ik schilder de voordeur in RAL 6009.", "daysAgo": 47, "thread": "House"},
+        {"key": "wheelchair", "statement": "Mijn vader krijgt een nieuwe rolstoel.", "daysAgo": 7, "thread": "Pa"}
+      ],
+      "history": ["Pa herkende me vandaag niet meteen", "daarna ging het wel weer, we hebben buiten een rondje gereden"],
+      "batch": ["goed, ander onderwerp. welke kleur had ik nou gekozen voor de voordeur?"],
+      "expected": ["ral"],
+      "outranks": ["wheelchair"]
+    },
+    {
+      "name": "kimchi to tax return",
+      "kind": "TOPIC_SHIFT",
+      "facts": [
+        {"key": "deduct", "statement": "Mr. Brouwer says I can deduct my donations to the bird protection society.", "daysAgo": 52, "thread": "Money"},
+        {"key": "salty", "statement": "My last batch of kimchi was far too salty.", "daysAgo": 14}
+      ],
+      "history": ["New kimchi is bubbling already", "used less salt this time", "whole kitchen smells of garlic, Sem is not amused"],
+      "batch": ["anyway. finally doing my tax return tonight, what was that thing I could deduct according to Brouwer"],
+      "expected": ["deduct"],
+      "outranks": ["salty"]
+    },
+    {
+      "name": "holiday to repair café (Dutch)",
+      "kind": "TOPIC_SHIFT",
+      "facts": [
+        {"key": "solder", "statement": "Ik heb beloofd soldeertin mee te nemen naar het repaircafé.", "daysAgo": 11},
+        {"key": "dolomites", "statement": "Elif wil graag naar de Dolomieten.", "daysAgo": 8, "thread": "Travel"}
+      ],
+      "history": ["elif stuurt me al de hele avond foto's van berghutten", "ziet er wel mooi uit hoor", "maar ik wil ook een keer naar zee"],
+      "batch": ["trouwens, zaterdag is het weer repaircafé, moest ik daar nog iets voor meenemen?"],
+      "expected": ["solder"],
+      "outranks": ["dolomites"]
+    },
+    {
+      "name": "Hatice on leave (Dutch batch)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [
+        {"key": "maternity", "statement": "Hatice is on maternity leave until September.", "daysAgo": 15, "thread": "Work"}
+      ],
+      "batch": ["kan ik hatice morgen bellen over mijn vrije dagen of is ze er niet"],
+      "expected": ["maternity"]
+    },
+    {
+      "name": "allotment rent (English batch)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [
+        {"key": "rent", "statement": "De huur van de volkstuin moet voor 1 februari betaald zijn.", "daysAgo": 30, "thread": "Bees"}
+      ],
+      "batch": ["when do I have to pay for the allotment?"],
+      "expected": ["rent"]
+    },
+    {
+      "name": "shed key (Dutch batch)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [
+        {"key": "shed-key", "statement": "The key to the shed is under the blue flowerpot.", "daysAgo": 200, "thread": "House"}
+      ],
+      "batch": ["waar heb ik de sleutel vn het schuurtje gelaten"],
+      "expected": ["shed-key"]
+    },
+    {
+      "name": "fruit basket for father (English batch)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [
+        {"key": "grapefruit", "statement": "Mijn vader mag geen grapefruit eten vanwege zijn medicijnen.", "daysAgo": 77, "thread": "Pa"}
+      ],
+      "batch": ["bringing dad a fruit basket on sunday, anything I should leave out?"],
+      "expected": ["grapefruit"]
+    },
+    {
+      "name": "May holiday plans (Dutch batch)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [
+        {"key": "nieces", "statement": "I promised Marijke to look after her daughters in the May holiday.", "daysAgo": 58}
+      ],
+      "batch": ["zit een beetje vooruit te plannen, Elif kan de eerste week van mei vrij krijgen en ik zou er dan zo graag even tussenuit gaan, gewoon met z'n tweeën ergens naartoe, maar ik heb het gevoel dat ik in de meivakantie al iets had toegezegd?"],
+      "expected": ["nieces"]
+    },
+    {
+      "name": "price of the lens, follow-up (English batch)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [
+        {"key": "lens", "statement": "De verkoper uit Kampen vraagt 275 euro voor de telelens.", "daysAgo": 3, "thread": "Birds"}
+      ],
+      "history": ["Found a used telephoto lens for the Nikon", "seller seems fine, some guy in Kampen"],
+      "batch": ["how much was he asking?"],
+      "expected": ["lens"]
+    },
+    {
+      "name": "melatonin at night, follow-up (Dutch batch)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [
+        {"key": "melatonin", "statement": "Melatonin makes me dizzy the next morning.", "daysAgo": 140, "thread": "Health"}
+      ],
+      "history": ["half drie en ik lig weer naar het plafond te staren", "heb nog melatonine in het kastje liggen"],
+      "batch": ["zal ik er eentje nemen?"],
+      "expected": ["melatonin"]
+    },
+    {
+      "name": "surprise party for Gijs (English batch)",
+      "kind": "CROSS_LANGUAGE",
+      "facts": [
+        {"key": "surprise", "statement": "Gijs heeft een hekel aan verrassingsfeestjes.", "daysAgo": 115, "thread": "Work"}
+      ],
+      "batch": ["we're planning something for Gijs' 40th at the office, Lorena's idea is that we all hide in the meeting room and jump out when he walks in. thoughts?"],
+      "expected": ["surprise"]
+    },
+    {
+      "name": "resoled boots (Dutch, verb form and singular)",
+      "kind": "INFLECTION",
+      "facts": [
+        {"key": "cobbler", "statement": "Ik heb mijn bergschoenen laten verzolen bij Kuiper in de Smedenstraat.", "daysAgo": 260}
+      ],
+      "batch": ["wie verzoolt er ook alweer bergschoenen? daar was ik een keer geweest"],
+      "expected": ["cobbler"]
+    },
+    {
+      "name": "postcards for Elif (Dutch, singular)",
+      "kind": "INFLECTION",
+      "facts": [
+        {"key": "postcards", "statement": "Elif verzamelt oude ansichtkaarten van Nijmegen.", "daysAgo": 310}
+      ],
+      "batch": ["sta op een rommelmarkt met een hele mooie oude ansichtkaart in mijn hand, is dat iets voor de verzameling van elif?"],
+      "expected": ["postcards"]
+    },
+    {
+      "name": "borrowed ladder (English, verb form)",
+      "kind": "INFLECTION",
+      "facts": [
+        {"key": "ladder", "statement": "I borrowed a ladder from the allotment association.", "daysAgo": 37, "thread": "Bees"}
+      ],
+      "batch": ["am I still borrowing anything that has to go back?"],
+      "expected": ["ladder"]
+    },
+    {
+      "name": "migraine triggers (English, singular and noun)",
+      "kind": "INFLECTION",
+      "facts": [
+        {"key": "migraines", "statement": "Elif's migraines are triggered by red wine.", "daysAgo": 175}
+      ],
+      "history": ["Elif cancelled tonight, she's lying in the dark with a headache"],
+      "batch": ["what was the trigger for her migraine again?"],
+      "expected": ["migraines"]
+    }
+  ]
+}

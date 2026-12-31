@@ -8,11 +8,12 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use chrono::{Duration, Utc};
-use pa_application::port::outbound::{FactStore, ModelGateway, ThreadStore};
+use pa_application::port::outbound::{FactStore, ModelGateway, RelationStore, ThreadStore};
 use pa_application::settings::Settings;
 use pa_domain::context::Context;
 use pa_domain::model::{
-    Fact, FactId, Message, MessageId, ModelPart, Provenance, Subject, Thread, ThreadId, UserMessage,
+    AssistantMessage, Fact, FactId, Message, MessageId, ModelPart, Provenance, RelationId, Subject, Thread,
+    ThreadId, UserMessage,
 };
 use serde::Deserialize;
 
@@ -80,9 +81,16 @@ pub struct SeededFact {
     pub backstory: bool,
     #[serde(default)]
     pub superseded_days_ago: Option<i64>,
+    /// The person the Fact is about; without one it is about the user.
+    #[serde(default)]
+    pub about: Option<String>,
+    /// The other name of the same person, in a link Fact such as "Mom is Ria." (ADR 0007).
+    #[serde(default)]
+    pub linked_to: Option<String>,
 }
 
-/// The `history` Messages of the user, one turn each, are the Session before the `batch`. `expected`: the keys of the
+/// The `history` Messages of the user, one turn each, and then the `answered` reply of the assistant, are the Session
+/// before the `batch`. `expected`: the keys of the
 /// Facts that must reach part 4, except for a Backstory case, where they must be shown in part 2 and not reach part
 /// 4, or, when `cut_by_cap` is set, be cut from part 2 by its cap and reach part 4 through Recall instead (ADR 0019).
 /// `outranks`: the keys of the Facts the expected ones must rank above. An Abstention case passes when part 4 holds
@@ -95,6 +103,8 @@ pub struct RecallCase {
     pub facts: Vec<SeededFact>,
     #[serde(default)]
     pub history: Vec<String>,
+    #[serde(default)]
+    pub answered: Option<String>,
     pub batch: Vec<String>,
     #[serde(default)]
     pub expected: Vec<String>,
@@ -104,7 +114,7 @@ pub struct RecallCase {
     pub cut_by_cap: bool,
 }
 
-/// The `background` Facts are in the store for every case; none of them answers a case.
+/// The `background` Facts are in the store for every case. In `tuning` none of them answers a case.
 #[derive(Clone, Debug, Deserialize)]
 pub struct RecallCases {
     pub background: Vec<SeededFact>,
@@ -113,6 +123,18 @@ pub struct RecallCases {
 
 pub fn cases() -> RecallCases {
     serde_json::from_str(include_str!("../cases/recall-cases.json")).expect("recall-cases.json")
+}
+
+/// The case sets by name: settings are chosen on `tuning`, and the holdout sets only check a choice.
+pub fn case_set(name: &str) -> anyhow::Result<RecallCases> {
+    let json = match name {
+        "tuning" => return Ok(cases()),
+        "holdout" => include_str!("../cases/recall-holdout-cases.json"),
+        "holdout-2" => include_str!("../cases/recall-holdout-2-cases.json"),
+        "holdout-3" => include_str!("../cases/recall-holdout-3-cases.json"),
+        _ => anyhow::bail!("--cases is tuning, holdout, holdout-2 or holdout-3, not {name}"),
+    };
+    Ok(serde_json::from_str(json)?)
 }
 
 /// `shown` is the part 2 Backstory list, `recalled` is part 4, both best first, as keys. `ranks` holds the rank of
@@ -214,6 +236,8 @@ pub struct Options {
     pub limits: Vec<usize>,
     pub min_scores: Vec<f64>,
     pub max_distances: Vec<f64>,
+    pub chooses: Vec<bool>,
+    pub case_set: String,
     pub case: Option<String>,
 }
 
@@ -222,13 +246,20 @@ pub struct Run {
     pub limit: usize,
     pub min_score: f64,
     pub max_distance: Option<f64>,
+    pub choose: bool,
     pub outcomes: Vec<Outcome>,
 }
 
 impl Run {
     fn label(&self) -> String {
         let distance = self.max_distance.map(|d| format!(", max-distance {d}")).unwrap_or_default();
-        format!("{}, limit {}, min-score {}{distance}", self.search.label(), self.limit, self.min_score)
+        let choose = if self.choose { ", the model chooses" } else { "" };
+        format!(
+            "{}, limit {}, min-score {}{distance}{choose}",
+            self.search.label(),
+            self.limit,
+            self.min_score
+        )
     }
 }
 
@@ -239,7 +270,7 @@ pub async fn run(
     settings: Settings,
     options: &Options,
 ) -> anyhow::Result<String> {
-    let all = cases();
+    let all = case_set(&options.case_set)?;
     let cases: Vec<&RecallCase> = all
         .cases
         .iter()
@@ -267,33 +298,31 @@ pub async fn run(
         for limit in &limits {
             for min_score in or_configured(&options.min_scores, settings.recall.min_score) {
                 for max_distance in &distances {
-                    let mut settings = settings.clone();
-                    settings.recall.limit = *limit;
-                    settings.recall.min_score = min_score;
-                    if let Some(distance) = max_distance {
-                        settings.recall.max_distance = *distance;
+                    for choose in &options.chooses {
+                        let mut settings = settings.clone();
+                        settings.recall.limit = *limit;
+                        settings.recall.min_score = min_score;
+                        if let Some(distance) = max_distance {
+                            settings.recall.max_distance = *distance;
+                        }
+                        settings.recall.choose = *choose;
+                        let mut outcomes = Vec::new();
+                        for case in &cases {
+                            let model = model.clone();
+                            outcomes.push(
+                                run_case(model, *search, &settings, &mut embeddings, &all.background, case)
+                                    .await?,
+                            );
+                        }
+                        runs.push(Run {
+                            search: *search,
+                            limit: *limit,
+                            min_score,
+                            max_distance: *max_distance,
+                            choose: *choose,
+                            outcomes,
+                        });
                     }
-                    let mut outcomes = Vec::new();
-                    for case in &cases {
-                        outcomes.push(
-                            run_case(
-                                model.clone(),
-                                *search,
-                                &settings,
-                                &mut embeddings,
-                                &all.background,
-                                case,
-                            )
-                            .await?,
-                        );
-                    }
-                    runs.push(Run {
-                        search: *search,
-                        limit: *limit,
-                        min_score,
-                        max_distance: *max_distance,
-                        outcomes,
-                    });
                 }
             }
         }
@@ -307,14 +336,17 @@ pub async fn run(
         let mut rows = String::new();
         for run in &runs {
             let distance = run.max_distance.map_or("-".to_string(), |d| d.to_string());
+            let selection = if run.choose { "model" } else { "off" };
             let _ = writeln!(
                 rows,
-                "| {} | {commit} | {} | {} | {} | {distance} | {} |",
+                "| {} | {commit} | {} | {} | {} | {} | {distance} | {selection} | {} | {} |",
                 history::today(),
+                options.case_set,
                 run.search.label(),
                 run.limit,
                 run.min_score,
-                scores(&run.outcomes).join(" | ")
+                scores(&run.outcomes).join(" | "),
+                noise(&run.outcomes)
             );
         }
         history::append(&path, &header(), &rows)?;
@@ -359,6 +391,9 @@ pub async fn run_case(
             embeddings.extend(missing.into_iter().zip(vectors));
         }
     }
+    let person = |name: &Option<String>| -> anyhow::Result<Option<RelationId>> {
+        Ok(name.as_ref().map(|name| RelationStore::named(&backend.store, name)).transpose()?.map(|r| r.id))
+    };
     for seed in &seeded {
         let part = if seed.preference {
             Some(ModelPart::Preference)
@@ -372,7 +407,7 @@ pub async fn run_case(
             &Fact {
                 id: FactId::mint(),
                 statement: seed.statement.clone(),
-                subject: Subject::User,
+                subject: person(&seed.about)?.map_or(Subject::User, Subject::Relation),
                 provenance: Provenance::Asserted,
                 valid_from: now - Duration::days(seed.days_ago),
                 valid_to: seed.superseded_days_ago.map(|days| now - Duration::days(days)),
@@ -380,14 +415,14 @@ pub async fn run_case(
                 message_id: MessageId::mint(),
                 embedding: embeddings.get(&seed.statement).cloned(),
                 part,
-                linked_to: None,
+                linked_to: person(&seed.linked_to)?,
             },
         )?;
     }
 
     let opened = now - Duration::minutes(2 * case.history.len() as i64 + 1);
     let id = backend.open_session(opened)?;
-    let history: Vec<Message> = case
+    let mut history: Vec<Message> = case
         .history
         .iter()
         .enumerate()
@@ -399,6 +434,15 @@ pub async fn run_case(
             ))
         })
         .collect();
+    if let Some(text) = &case.answered {
+        history.push(Message::Assistant(AssistantMessage {
+            id: MessageId::mint(),
+            authored_at: now - Duration::minutes(1),
+            text: text.clone(),
+            answers: history.iter().map(Message::id).collect(),
+            recalled: Vec::new(),
+        }));
+    }
     backend.append(&id, history)?;
     let batch: Vec<UserMessage> = case
         .batch
@@ -442,6 +486,15 @@ pub fn scores(outcomes: &[Outcome]) -> Vec<String> {
         .collect()
 }
 
+/// Every unexpected Fact in part 4 over all cases, wherever it ranks, and the Abstention cases with an empty part 4.
+pub fn noise(outcomes: &[Outcome]) -> String {
+    let expected = |o: &Outcome| o.ranks.iter().filter(|(_, rank)| rank.is_some()).count();
+    let unexpected: usize = outcomes.iter().map(|o| o.recalled.len() - expected(o)).sum();
+    let abstention: Vec<&Outcome> = outcomes.iter().filter(|o| o.kind == RecallKind::Abstention).collect();
+    let empty = abstention.iter().filter(|o| o.recalled.is_empty()).count();
+    format!("{unexpected} | {empty}/{}", abstention.len())
+}
+
 fn labels() -> String {
     RecallKind::ALL.iter().map(|k| k.label()).collect::<Vec<_>>().join(" | ")
 }
@@ -454,8 +507,9 @@ all cases of the kind, then in parentheses the mean and the max number of unexpe
 expected ones, e.g. \"2/8 (5.9, max 15)\": for a case whose expected Facts did not all reach part 4, and for\n\
 Abstention, that is everything in part 4. The max is over the same cases as the mean; a mean hides one bad\n\
 case, a max cannot.\n\
-Compare rows with the same cases: when recall-cases.json changes, the totals change with it.\n\n\
-| Date | Commit | Search | Limit | Min score | Max distance | {} | Total |\n|---|---|---|---|---|---|{}---|\n",
+Compare rows with the same cases: when recall-cases.json changes, the totals change with it.\n\
+Choose settings on the tuning cases; the holdout cases only check the choice.\n\n\
+| Date | Commit | Cases | Search | Limit | Min score | Max distance | Selection | {} | Total | Unexpected in part 4 | Empty Abstention |\n|---|---|---|---|---|---|---|---|{}---|---|---|\n",
         labels(),
         "---|".repeat(RecallKind::ALL.len())
     )
@@ -464,10 +518,16 @@ Compare rows with the same cases: when recall-cases.json changes, the totals cha
 fn render(runs: &[Run]) -> String {
     let mut out = String::from("# Recall evaluation\n\n");
     out.push_str("A cell is cases passed / cases, then in parentheses the mean and the max number of unexpected Facts ranked above the expected ones, e.g. \"2/8 (5.9, max 15)\": a mean hides one bad case, a max cannot.\n\n");
-    let _ = writeln!(out, "| Run | {} | Total |", labels());
-    let _ = writeln!(out, "|---|{}---|", "---|".repeat(RecallKind::ALL.len()));
+    let _ = writeln!(out, "| Run | {} | Total | Unexpected in part 4 | Empty Abstention |", labels());
+    let _ = writeln!(out, "|---|{}---|---|---|", "---|".repeat(RecallKind::ALL.len()));
     for run in runs {
-        let _ = writeln!(out, "| {} | {} |", run.label(), scores(&run.outcomes).join(" | "));
+        let _ = writeln!(
+            out,
+            "| {} | {} | {} |",
+            run.label(),
+            scores(&run.outcomes).join(" | "),
+            noise(&run.outcomes)
+        );
     }
     for run in runs {
         let _ = write!(out, "\n## {}\n", run.label());

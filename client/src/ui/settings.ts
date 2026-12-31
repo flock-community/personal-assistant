@@ -195,6 +195,21 @@ export const SECTIONS: Section[] = [
         max: 100,
         advanced: true,
       },
+      {
+        key: "context.recall.choose",
+        label: "The model chooses the Facts",
+        kind: "switch",
+        hint: "Before each reply the chat model picks the matched Facts the reply needs. Off: all matches, and a faster start of the reply.",
+        advanced: true,
+      },
+      {
+        key: "context.recall.candidates",
+        label: "Facts to choose from",
+        kind: "count",
+        min: 1,
+        max: 100,
+        advanced: true,
+      },
     ],
   },
   {

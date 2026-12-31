@@ -1,11 +1,12 @@
 mod support;
 
 use pa_application::port::inbound::{SendMessages, SendOutcome, Sessions};
-use pa_application::port::outbound::{ModelError, ReplyFailure, SessionRepository};
+use pa_application::port::outbound::{FactStore, ModelError, ReplyFailure, SessionRepository};
+use pa_application::settings::Settings;
 use pa_application::testing::StreamEvent;
 use pa_domain::context::check_in_message;
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
-use pa_domain::model::{ClientGroupRef, Message, ModelPart, SessionId};
+use pa_domain::model::{ClientGroupRef, Fact, FactId, Message, MessageId, ModelPart, SessionId};
 use support::{App, extraction, replies, says};
 
 #[tokio::test]
@@ -536,6 +537,143 @@ mod recall {
         let input = app.last_input();
         assert!(input.contains("I swim on Mondays."), "by embedding: {input}");
         assert!(input.contains("Tennis is my weekend thing."), "by keyword: {input}");
+    }
+
+    #[tokio::test]
+    async fn the_reply_gets_the_facts_the_model_chose_and_extraction_every_match() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction(
+            "Sport",
+            vec![says(0, "I play tennis on Mondays."), says(0, "My tennis racket is red.")],
+        )));
+        app.send(None, "sport").await;
+        app.fakes.model.choice("1");
+        app.send(None, "When do I play tennis?").await;
+
+        let offered = app.fakes.model.choice_prompts.lock().unwrap().last().unwrap().input.clone();
+        assert!(offered.contains("on Mondays.") && offered.contains("racket is red."), "{offered}");
+        let context = app.last_input();
+        assert!(context.contains("on Mondays") && !context.contains("racket"), "{context}");
+        let extraction = app.fakes.model.extraction_prompts.lock().unwrap().last().unwrap().clone();
+        assert!(format!("{extraction:?}").contains("My tennis racket is red."), "{extraction:?}");
+    }
+
+    #[tokio::test]
+    async fn an_unusable_choice_gives_the_reply_every_match_and_none_gives_it_no_fact() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I own a canoe.")])));
+        app.send(None, "boats").await;
+        app.fakes.model.choice("The first one.");
+        app.send(None, "Where is my canoe?").await;
+        assert!(app.last_input().contains("I own a canoe."));
+
+        app.fakes.model.choice("none");
+        app.send(None, "Where is my canoe?").await;
+        assert!(!app.last_input().contains("I own a canoe."));
+    }
+
+    #[tokio::test]
+    async fn a_chosen_fact_about_a_person_brings_the_other_facts_about_that_person() {
+        let app = App::new();
+        let ria = |text| ExtractedStatement { about: "Ria".into(), ..says(0, text) };
+        app.fakes.model.extraction(Ok(extraction(
+            "Family",
+            vec![ria("Ria likes tennis."), ria("Nuts make her ill."), says(0, "My tennis racket is red.")],
+        )));
+        app.send(None, "family").await;
+        app.fakes.model.choice("1");
+        app.send(None, "Ria and tennis?").await;
+
+        let input = app.last_input();
+        assert!(input.contains("Ria likes tennis.") && input.contains("Nuts make her ill."), "{input}");
+        assert!(!input.contains("racket"), "{input}");
+    }
+
+    #[tokio::test]
+    async fn the_choice_reads_the_question_the_user_answers() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I own a canoe.")])));
+        app.send(None, "boats").await;
+        app.fakes.model.reply(Ok("Shall I list what you own?"));
+        let id = app.send(None, "hi").await;
+        app.send(Some(&id), "yes, my canoe please").await;
+
+        let offered = app.fakes.model.choice_prompts.lock().unwrap().last().unwrap().input.clone();
+        assert!(offered.contains("The assistant's last reply:\nShall I list what you own?"), "{offered}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_choice_that_takes_too_long_gives_the_reply_every_match() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I own a canoe.")])));
+        app.send(None, "boats").await;
+        app.fakes.model.hang_choices();
+        app.send(None, "Where is my canoe?").await;
+        assert!(app.last_input().contains("I own a canoe."));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_does_not_wait_for_the_choice() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I own a canoe.")])));
+        app.send(None, "boats").await;
+        app.fakes.model.hang_choices();
+        let send = SendMessages {
+            attached: Default::default(),
+            session_id: None,
+            client_group_ref: None,
+            messages: vec![app.message("Where is my canoe?")],
+        };
+        let SendOutcome::Accepted { session_id: id, .. } = app.sessions.send(send).await.unwrap() else {
+            panic!("not accepted")
+        };
+        while app.fakes.model.choice_prompts.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        let stopped = tokio::time::Instant::now();
+        app.sessions.cancel(&id);
+        app.replies.idle(&id).await;
+        assert!(stopped.elapsed().as_secs() < 5);
+        assert!(replies(&app.session(&id).await).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_extraction_that_is_run_again_lists_the_match_the_model_left_out() {
+        let app = App::new();
+        app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I own a canoe.")])));
+        app.send(None, "boats").await;
+        app.fakes.model.choice("none");
+        app.fakes.model.extraction(Err(ModelError::Failed("down".into())));
+        let id = app.send(None, "I sold my canoe").await;
+
+        // Stated after the reply, so the older words must not supersede it.
+        let owned = app.fakes.store.facts()[0].clone();
+        let later = Fact {
+            id: FactId::mint(),
+            statement: "I bought another canoe.".into(),
+            valid_from: owned.valid_from + chrono::Duration::days(30),
+            message_id: MessageId::mint(),
+            ..owned
+        };
+        FactStore::save(app.fakes.store.as_ref(), &later).unwrap();
+
+        let restarted = app.restarted();
+        restarted.replies.resume_pending_extractions().unwrap();
+        restarted.replies.idle(&id).await;
+        let known = restarted.fakes.model.last_extraction_prompt().instruction;
+        assert!(known.contains("I own a canoe.") && !known.contains("another canoe"), "{known}");
+    }
+
+    #[tokio::test]
+    async fn with_the_choice_switched_off_the_model_is_not_asked() {
+        let mut settings = Settings::default();
+        settings.recall.choose = false;
+        let app = App::with_settings(settings);
+        app.fakes.model.extraction(Ok(extraction("Boats", vec![says(0, "I own a canoe.")])));
+        app.send(None, "boats").await;
+        app.send(None, "Where is my canoe?").await;
+        assert!(app.last_input().contains("I own a canoe."));
+        assert!(app.fakes.model.choice_prompts.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

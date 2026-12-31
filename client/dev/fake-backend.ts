@@ -271,7 +271,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     calendar: 400,
     vault: 250,
     connectorResult: 1500,
-    recall: { limit: 50, minScore: 0, maxDistance: 0.55, windowTurns: 4 },
+    recall: { limit: 50, minScore: 0, maxDistance: 0.55, windowTurns: 4, choose: true, candidates: 20 },
     parts: {
       backstory: true,
       recalled: true,

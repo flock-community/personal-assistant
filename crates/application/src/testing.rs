@@ -24,6 +24,7 @@ use pa_domain::model::{
     Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
+use pa_domain::recall::ChoicePrompt;
 use pa_domain::round::{BriefReply, Round, RoundBrief, RoundPrompt, ScheduledTask, TaskRun};
 use pa_domain::tasks::{
     Completion, ExtensionSettings, Fields, Link, NewTask, Notice, PendingChange, Project, RemoteProject,
@@ -3782,6 +3783,9 @@ pub struct ScriptedModel {
     embedder: Mutex<Option<Embedder>>,
     pub contexts: Mutex<Vec<Context>>,
     pub extraction_prompts: Mutex<Vec<ExtractionPrompt>>,
+    choices: Mutex<VecDeque<String>>,
+    choice_hangs: Mutex<bool>,
+    pub choice_prompts: Mutex<Vec<ChoicePrompt>>,
     pub summary_prompts: Mutex<Vec<ThreadSummaryPrompt>>,
     summary_time: Mutex<std::time::Duration>,
     page_hold: Mutex<Option<PageHold>>,
@@ -3917,6 +3921,17 @@ impl ScriptedModel {
 
     pub fn extraction(&self, extraction: Result<ExtractionReply, ModelError>) {
         self.extractions.lock().unwrap().push_back(extraction);
+    }
+
+    /// The next answer on which Facts the reply needs. Without one the model gives no answer, and the reply gets every
+    /// match.
+    pub fn choice(&self, answer: &str) {
+        self.choices.lock().unwrap().push_back(answer.into());
+    }
+
+    /// From now on the model never finishes a choice.
+    pub fn hang_choices(&self) {
+        *self.choice_hangs.lock().unwrap() = true;
     }
 
     pub fn summary(&self, summary: Result<&str, ModelError>) {
@@ -4100,6 +4115,19 @@ impl ModelGateway for ScriptedModel {
     async fn extract(&self, prompt: &ExtractionPrompt) -> Result<ExtractionReply, ModelError> {
         self.extraction_prompts.lock().unwrap().push(prompt.clone());
         self.extractions.lock().unwrap().pop_front().unwrap_or_else(|| Ok(ExtractionReply::default()))
+    }
+
+    async fn choose_facts(&self, prompt: &ChoicePrompt) -> Result<String, ModelError> {
+        self.choice_prompts.lock().unwrap().push(prompt.clone());
+        let hangs = *self.choice_hangs.lock().unwrap();
+        if hangs {
+            std::future::pending::<()>().await;
+        }
+        self.choices
+            .lock()
+            .unwrap()
+            .pop_front()
+            .ok_or_else(|| ModelError::Failed("no choice scripted".into()))
     }
 
     async fn summarize(&self, prompt: &ThreadSummaryPrompt) -> Result<String, ModelError> {
