@@ -1523,6 +1523,15 @@ mod sessions {
     }
 
     #[test]
+    fn a_named_session_without_messages_is_listed_as_last_active_when_it_opened() {
+        let db = db();
+        let id = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();
+        db.store.update(&id, &mut |session| session.title = Some("Looked into".into())).unwrap();
+
+        assert_eq!(db.store.listed().unwrap()[0].last_activity_at, instant("2026-01-01T00:00:00Z"));
+    }
+
+    #[test]
     fn a_session_without_an_extraction_has_no_session_state_and_a_later_save_replaces_it() {
         let db = db();
         let id = db.store.open(&session("2026-01-01T00:00:00Z")).unwrap();

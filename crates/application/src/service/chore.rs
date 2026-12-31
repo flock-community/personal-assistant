@@ -234,6 +234,8 @@ impl ChoreService {
         if *self.turns.borrow() > 0 {
             return Ok(Worked::Waits(ChoreWait::Reply));
         }
+        // It works again, so the card no longer says what it waited for.
+        *self.waiting.lock().unwrap() = None;
         if chore.state == ChoreState::Waiting {
             chore.state = ChoreState::Working;
             self.store().save_chore(&chore)?;

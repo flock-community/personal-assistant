@@ -265,6 +265,15 @@ async fn it_waits_without_using_a_try_while_the_model_server_is_down_or_full() {
         let now = chore(&services, &view.chore.session_id).await;
         assert_eq!((now.waiting, now.steps[0].tries), (Some(wait), 0));
     }
+
+    let hold = fakes.model.hold_chore_step(ChoreAsk::Searches);
+    let worker = tokio::spawn({
+        let services = services.clone();
+        async move { services.chores.work().await }
+    });
+    hold.started.notified().await;
+    assert_eq!(chore(&services, &view.chore.session_id).await.waiting, None, "it works again");
+    worker.abort();
 }
 
 #[tokio::test]
