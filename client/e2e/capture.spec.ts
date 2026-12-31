@@ -157,9 +157,9 @@ test("the core spins up while the reply is owed and settles once it renders", as
   await expect(core.locator(".r-dash")).toHaveCSS("animation-play-state", "running");
   await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
   await expect(core).toHaveAttribute("data-state", "attending");
-  // At rest only the core moves: the state cue. The rings hold still.
-  await expect(core.locator(".r-dash")).toHaveCSS("animation-play-state", "paused");
-  await expect(core.locator(".r-ticks")).toHaveCSS("animation-play-state", "paused");
+  // At rest the rings drift on, slower (spinRate).
+  await expect(core.locator(".r-dash")).toHaveCSS("animation-play-state", "running");
+  await expect(core.locator(".r-ticks")).toHaveCSS("animation-play-state", "running");
   await expect(core.locator(".r-core")).toHaveCSS("animation-play-state", "running");
 });
 

@@ -54,7 +54,7 @@ export function spinRate(state: ReactorState, tokensPerSecond = 0): number {
       return 0.5;
     case "standby":
     case "attending":
-      return 1;
+      return 0.5;
     case "listening":
       return 1.8;
     case "thinking":

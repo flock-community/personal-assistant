@@ -68,6 +68,7 @@
   --color-swatch-jarvis: #4fd8ff;
   --color-swatch-gilded: #c9a227;
   --color-swatch-catppuccin-mocha: #cba6f7;
+  --color-swatch-charcoal: #b8c7d6;
 
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   /* Rajdhani: a squared, technical display face for labels, titles and buttons. Body text stays in the system face. */
@@ -164,6 +165,30 @@
     --color-line-soft: #cba6f726;
     --room-glow: 26%;
   }
+}
+
+/* Charcoal: neutral greys and one pale steel for the accent. The same HUD, without a hue of its own. */
+:root[data-theme="charcoal"] {
+  --color-page: #151618;
+  --color-panel: #1d1e21;
+  --color-crust: #292b2f;
+  --color-chrome: #1a1b1ee0;
+  --color-ink: #e6e8eb;
+  --color-muted: #a3a7ae;
+  --select-caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M0 2h8L4 7z' fill='%23a3a7ae'/%3E%3C/svg%3E");
+  --color-line: #c3c9d23d;
+  --color-line-soft: #c3c9d21c;
+  --color-accent: #b8c7d6;
+  --color-accent-strong: #dbe5ee;
+  --color-on-accent: #121315;
+  --color-core: #ffffff;
+  --color-glow: #b8c7d638;
+  --color-user: #c3c9d214;
+  --color-ok: #9fcfa8;
+  --color-vignette: #00000080;
+  --color-scrim: #0b0c0d99;
+  --color-shadow: #000000b3;
+  --color-field-edge: #7d828b;
 }
 
 /* Gilded: polished silver and white, with gold for the accent and the corner brackets. */
@@ -938,6 +963,10 @@ body {
     background: var(--color-swatch-catppuccin-mocha);
   }
 
+  .theme-swatch[data-theme-swatch="charcoal"] {
+    background: var(--color-swatch-charcoal);
+  }
+
   /* The theme button: the theme's accent and page, split in a ring. A picker, where a lone glowing dot read as a status light. */
   .theme-swatch-button {
     width: 16px;
@@ -1209,7 +1238,7 @@ body {
     right: 0;
     border-left-width: 1px;
     overflow-y: auto;
-    --drawer-from: 16px;
+    --drawer-from: 100%;
   }
 
   .drawer-scrim {
@@ -4660,12 +4689,38 @@ body {
 
   /* The Audit index: each line's link reads first, its date and counts after it, muted. */
   .audit-index li {
-    padding-block: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border-left: 2px solid var(--color-line);
     color: var(--color-muted);
   }
 
+  .audit-index li:hover {
+    border-left-color: var(--color-accent);
+    background: color-mix(in oklab, var(--color-accent) 4%, transparent);
+  }
+
   .audit-index li + li {
-    border-top: 1px solid var(--color-line-soft);
+    margin-top: 0.375rem;
+  }
+
+  .audit-index li a:not(:hover, :focus-visible) {
+    text-decoration-color: transparent;
+  }
+
+  /* A record view's head strip: what kind of record this is, ruled off like an instrument's plate. */
+  .record-strip {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0 0 1rem;
+    color: var(--color-muted);
+  }
+
+  .record-strip::after {
+    content: "";
+    flex: 1;
+    height: 0.375rem;
+    background: repeating-linear-gradient(to right, var(--color-line) 0 1px, transparent 1px 6px);
   }
 
   /* "open" after a Session still open: muted with the line, not italic. */
@@ -4874,15 +4929,21 @@ body {
   opacity: 0;
 }
 
-/*
- * The rings turn only while the assistant works or waits for an answer. At rest only the core breathes; the rings hold
- * still, paused rather than stopped, so they resume from where they stood.
- * Offline the core flickers. Behind an open view everything holds still.
- */
-.reactor:is([data-state="standby"], [data-state="attending"]) .r-ring,
-.reactor:is([data-state="listening"], [data-state="offline"]) .r-ring,
-.app[data-view-open] .reactor :is(.r-ring, .r-core, .r-halo) {
+/* The rings always turn: a faint drift at rest, faster with the work (spinRate). Offline they stop and the core flickers. */
+.reactor[data-state="offline"] .r-ring {
   animation-play-state: paused;
+}
+
+/* The header's reactor takes over from the large one of the cold open: it shrinks into place. */
+.reactor-arrive {
+  animation: reactor-arrive var(--dur-slow) var(--ease-out);
+}
+
+@keyframes reactor-arrive {
+  from {
+    transform: scale(1.8);
+    opacity: 0;
+  }
 }
 
 .reactor[data-state="approval"] .r-core {
@@ -4997,21 +5058,18 @@ body {
 
 @keyframes drawer-in {
   from {
-    opacity: 0;
-    transform: translateX(var(--drawer-from, -16px));
+    transform: translateX(var(--drawer-from, -100%));
   }
 }
 
 @keyframes drawer-out {
   to {
-    opacity: 0;
-    transform: translateX(var(--drawer-from, -16px));
+    transform: translateX(var(--drawer-from, -100%));
   }
 }
 
 @keyframes palette-in {
   from {
-    opacity: 0;
     transform: translateY(-8px) scale(0.98);
   }
 }

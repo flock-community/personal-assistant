@@ -78,6 +78,7 @@ export function AuditView({ pages }: { pages: [AuditPage, ...AuditPage[]] }) {
           </button>
         )}
       </div>
+      <p className="hud-label record-strip">{atIndex ? "Record · read only" : "Record · entry"}</p>
       <div className={`prose-hud leading-relaxed break-words text-ink ${atIndex ? "audit-index" : ""}`}>
         {/* The header's h1 already says Audit: the index's own "# Index" would be a second title. */}
         {pages.length === 1 ? (

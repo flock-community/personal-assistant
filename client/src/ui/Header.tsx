@@ -125,7 +125,7 @@ export function Header({
           icon={<path d="M2 3.5h12M2 8h12M2 12.5h8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />}
         />
         {showReactor ? (
-          <Reactor state={reactor} flow={flow} tokensPerSecond={tokensPerSecond} className="h-10 w-10 flex-none" />
+          <Reactor state={reactor} flow={flow} tokensPerSecond={tokensPerSecond} className="reactor-arrive h-10 w-10 flex-none" />
         ) : (
           <span aria-hidden="true" className="brand-mark h-10 w-10 flex-none" />
         )}

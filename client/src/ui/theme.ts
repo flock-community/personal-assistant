@@ -8,7 +8,7 @@
  * Amber (approval) and red (danger) keep their meaning in every theme.
  */
 
-export const THEMES = ["jarvis", "gilded", "catppuccin-mocha"] as const;
+export const THEMES = ["jarvis", "gilded", "catppuccin-mocha", "charcoal"] as const;
 
 export type Theme = (typeof THEMES)[number];
 
@@ -16,6 +16,7 @@ export const THEME_LABELS: Record<Theme, string> = {
   jarvis: "Jarvis",
   gilded: "Gilded",
   "catppuccin-mocha": "Catppuccin Mocha",
+  charcoal: "Charcoal",
 };
 
 const STORAGE_KEY = "theme";

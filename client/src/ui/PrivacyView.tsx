@@ -57,6 +57,7 @@ export function PrivacyView({
           Privacy
         </h2>
       </div>
+      <p className="hud-label record-strip">Record · this machine</p>
       {error && (
         <p role="alert" className="m-0 mb-4 break-words text-danger">
           {error}

@@ -8,6 +8,7 @@ const THEMES = [
   { value: "jarvis", label: "Jarvis" },
   { value: "gilded", label: "Gilded" },
   { value: "catppuccin-mocha", label: "Catppuccin Mocha" },
+  { value: "charcoal", label: "Charcoal" },
 ];
 
 async function backend(page: Page, state: "asleep" | "reachable") {
@@ -166,7 +167,7 @@ test("the Sessions view marks the current session by its title and says closed o
 
   const sessions = page.getByRole("navigation", { name: "Sessions" }).last();
   await expect(sessions.locator("[aria-current=true]")).toContainText("first capture");
-  await expect(sessions.getByText("Closed sessions are in the Audit.", { exact: false })).toBeVisible();
+  await expect(sessions.getByText("Deleted sessions stay in the Audit.", { exact: false })).toBeVisible();
 });
 
 test("nothing scrolls sideways on a phone, in the cold open or a conversation", async ({ page }) => {
