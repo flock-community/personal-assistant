@@ -538,7 +538,7 @@ test("Mail while it is off sends the user to Gmail on the Features page, where i
   await page.goto("/");
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: /^Mail/ }).click();
   const mail = page.getByRole("article", { name: "Mail" });
-  await expect(mail).toContainText("Mail is off. Connect Gmail, or add a mail account at another service, in Features.");
+  await expect(mail).toContainText("Mail is off. Connect Gmail, or add another mail account, in Features.");
 
   await mail.getByRole("button", { name: "Open Gmail in Features" }).click();
   const gmail = page.getByRole("article", { name: "Features" }).getByRole("region", { name: "Gmail" });

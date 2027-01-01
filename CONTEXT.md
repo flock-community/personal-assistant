@@ -218,7 +218,7 @@ An outside service the user has connected, which holds the user's data and can a
 _Avoid_: Integration, plugin, source, MCP server (only for the server behind a Connector the user added)
 
 **Mail account**:
-One mailbox of the user, connected as a Connector of its own: Gmail, or an account at another mail service under a short name the user chose. A mail belongs to one mail account, and every Approval, Disclosure and Blocked Call names it. The Mail tab shows one account at a time. Every mail account can be searched and read; labels, archive and Report spam exist only where the account has them. For an account other than Gmail the assistant makes no sender check, reads nothing in the background, and offers the model no Outward Act. A removed account's name is not used again (ADR 0096).
+One mailbox of the user, connected as a Connector of its own: Gmail, or an account the user added under a short name, at another mail service or at Gmail. A mail belongs to one mail account, and every Approval, Disclosure and Blocked Call names it. The Mail tab shows one account at a time. Every mail account can be searched and read; labels, archive and Report spam exist only where the account has them. For an account the user added, the assistant makes no sender check, reads nothing in the background, and offers the model no Outward Act. A removed account's name is not used again (ADR 0096, ADR 0101).
 _Avoid_: Mailbox (for the connected account), mail Extension, mail provider, inbox
 
 **Extension**:

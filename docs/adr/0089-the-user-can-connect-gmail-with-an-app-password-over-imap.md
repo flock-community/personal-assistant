@@ -2,6 +2,7 @@
 
 Amends ADR 0022, ADR 0051 and ADR 0088.
 Amended by ADR 0096: for a mail account the user added, the program reaches the IMAP server of that account.
+Amended by ADR 0101: such an account can also be at Gmail.
 
 ## Context
 

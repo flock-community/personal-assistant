@@ -69,8 +69,8 @@ fn started_with(environment: &[(&str, &str)]) -> (Option<i32>, String) {
     (output.status.code(), String::from_utf8_lossy(&output.stderr).to_string())
 }
 
-/// A process serves Gmail or one other mail account. The server of a mail account is a name on the internet, and never
-/// Gmail's, whose mail has labels and no archive folder.
+/// A process serves the Feature Gmail or one mail account the user added. The server of a mail account is a name on the
+/// internet.
 #[test]
 fn a_mail_account_does_not_start_next_to_gmail_credentials_or_with_a_server_it_must_not_reach() {
     let account = |host: &'static str| {
@@ -96,9 +96,6 @@ fn a_mail_account_does_not_start_next_to_gmail_credentials_or_with_a_server_it_m
         assert_eq!(started_with(&[("MAIL_IMAP_HOST", "imap.example.org"), (gmail, "x")]).0, Some(2));
     }
     for host in [
-        "imap.gmail.com",
-        "IMAP.gmail.com",
-        "imap.googlemail.com",
         "10.0.0.1",
         "0x7f.1",
         "[::1]",
@@ -111,6 +108,9 @@ fn a_mail_account_does_not_start_next_to_gmail_credentials_or_with_a_server_it_m
         let (code, stderr) = started_with(&account(host));
         assert_eq!(code, Some(2), "{host}");
         assert!(stderr.contains("MAIL_IMAP_HOST") && !stderr.contains("hidden-word"), "{stderr}");
+    }
+    for host in ["imap.gmail.com", "IMAP.gmail.com", "imap.googlemail.com"] {
+        assert_eq!(started_with(&account(host)).0, Some(0), "{host}");
     }
     for name in ["gmail", "mail-", "mail-Work", "mail-a_b", "mail-abcdefghijklm"] {
         let mut other = account("imap.example.org");

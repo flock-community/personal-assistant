@@ -994,13 +994,15 @@ is:unread, is:read, newer_than:7d, older_than:7d, OR, and in: with inbox, sent, 
 looks in the inbox, the archive and the sent mail.";
 
 /// Every text of a [`ConnectorError`] for a search a mail account does not do. Each says why, for the user and the model.
-pub const MAIL_SEARCH_REFUSALS: [&str; 6] = [
+pub const MAIL_SEARCH_REFUSALS: [&str; 8] = [
     MAIL_SEARCH_REFUSED,
     "The search took too long. Make it smaller, for example with from:, subject: or newer_than:7d.",
     "This mail account has no archive folder that the assistant knows, so in:archive does not work here.",
     "This mail account has no spam folder that the assistant knows, so in:spam does not work here.",
     "This mail account has no folder for sent mail that the assistant knows, so in:sent does not work here.",
     "This mail account has no trash folder that the assistant knows, so in:trash does not work here.",
+    "Gmail hides All Mail from this app; turn on \"Show in IMAP\" for All Mail in Gmail's label settings",
+    "Gmail hides Spam or Trash from this app; turn on \"Show in IMAP\" for it in Gmail's label settings",
 ];
 
 /// The text of a [`ConnectorError`] for a mail that is no longer in its account.

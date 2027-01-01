@@ -131,7 +131,7 @@ export function RelatedPagesBody({
             text={
               inGmail(mailId)
                 ? "A sender is matched to a person only when Gmail confirms the sender’s domain (DMARC). Gmail did not confirm the sender of this mail."
-                : "The sender check is done for Gmail only, so a sender in this account is matched to no person."
+                : "The sender check is not done for this account, so a sender is matched to no person."
             }
           />
         </div>

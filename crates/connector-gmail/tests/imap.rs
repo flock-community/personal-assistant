@@ -271,7 +271,6 @@ async fn the_login_of_a_mail_account_says_which_entry_was_refused_and_why() {
     assert!(unreachable.unwrap().starts_with("The server could not be reached."));
     let logins = imap.state().logins;
     for (host, why) in [
-        ("imap.gmail.com", "This is Gmail's server. Connect a Gmail account under the Feature Gmail."),
         ("10.0.0.1", "Enter the name of the server, such as imap.example.org, without a port."),
         ("mail", "Enter the name of the server, such as imap.example.org, without a port."),
         ("imap.example.org:993", "Enter the name of the server, such as imap.example.org, without a port."),
@@ -279,6 +278,34 @@ async fn the_login_of_a_mail_account_says_which_entry_was_refused_and_why() {
         assert_eq!(login(host, APP_PASSWORD, &url).await, ("server".into(), Some(why.into())), "{host}");
     }
     assert_eq!(imap.state().logins, logins, "a name that cannot be used is not asked");
+}
+
+/// Google shows the app password in groups of 4 letters.
+#[tokio::test]
+async fn the_login_of_a_second_gmail_account_takes_a_password_with_spaces_and_needs_all_mail() {
+    let imap = FakeImap::start().await;
+    let url = imap.url();
+    let login = async |host: &str, password: &str| {
+        let environment = [
+            ("MAIL_ACCOUNT", "mail-work"),
+            ("MAIL_ADDRESS", ADDRESS),
+            ("MAIL_PASSWORD", password),
+            ("MAIL_IMAP_HOST", host),
+            ("MAIL_IMAP_URL", url.as_str()),
+        ];
+        let answer: Value = serde_json::from_str(&run(&["login"], &environment).await.1).unwrap();
+        (answer["about"].as_str().unwrap_or("ok").to_string(), answer["error"].to_string())
+    };
+    for host in ["imap.gmail.com", "imap.googlemail.com"] {
+        assert_eq!(login(host, "abcd efgh ijkl mnop").await.0, "ok", "{host}");
+    }
+    let (about, why) = login("imap.gmail.com", "a-wrong-password").await;
+    assert!(about == "password" && why.contains("apppasswords"), "{why}");
+    let plain = FakeImap::start_plain().await;
+    let hidden = plain.state().plain.take();
+    imap.state().plain = hidden;
+    let (about, why) = login("imap.gmail.com", APP_PASSWORD).await;
+    assert!(about == "server" && why.contains("All Mail"), "{why}");
 }
 
 #[tokio::test]

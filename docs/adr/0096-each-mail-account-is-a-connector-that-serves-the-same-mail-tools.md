@@ -1,6 +1,7 @@
 # Each mail account is a Connector that serves the same mail tools
 
 Amends ADR 0022, ADR 0034, ADR 0046, ADR 0066 and ADR 0089.
+Amended by ADR 0101: an account can also be at Gmail's server, with an app password.
 
 Open: the user asked for mail that an Extension delivers, as for Tasks and Calendars. This decision makes a mail account
 a Connector and not an Extension. The user has not confirmed that yet.

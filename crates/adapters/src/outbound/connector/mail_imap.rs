@@ -14,10 +14,10 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use super::ConnectorProcess;
-use super::gmail::{LOOKUP, OUTWARD_ACT, SIGN_IN_REFUSED, SignIn, tool};
+use super::gmail::{HIDDEN_FOLDER, LOOKUP, OUTWARD_ACT, SIGN_IN_REFUSED, SignIn, tool};
 use super::gmail_sign_in::login_answer;
 
-/// Whose storage holds the mail accounts that are not Gmail.
+/// Whose storage holds the mail accounts the user added.
 pub const MAIL_ACCOUNTS: &str = "mail-accounts";
 /// The key of the accounts in that storage, a JSON list of [`MailAccountEntry`]. Every value in the storage is a secret.
 const ACCOUNTS_KEY: &str = "accounts";
@@ -182,10 +182,10 @@ impl Connector for ImapMailConnector {
                 ToolKind::Lookup,
                 &LOOKUP,
             ),
-            act("archive_message", "Move one mail from the inbox to the archive folder."),
-            act("unarchive_message", "Move one mail from the archive folder to the inbox."),
-            act("report_spam", "Move one mail to the spam folder."),
-            act("unreport_spam", "Move one mail from the spam folder to the inbox."),
+            act("archive_message", "Archive one mail: take it out of the inbox."),
+            act("unarchive_message", "Move one archived mail to the inbox."),
+            act("report_spam", "Move one mail to Spam."),
+            act("unreport_spam", "Move one mail from Spam to the inbox."),
         ]
     }
 
@@ -227,7 +227,7 @@ impl Connector for ImapMailConnector {
 /// The program's error texts for an act that changed nothing. Every other text, including one this list does not know,
 /// may follow a change. `tests/mail_imap_connector.rs` pins them.
 fn refused(text: &str) -> bool {
-    const TEXTS: [&str; 8] = [
+    const TEXTS: [&str; 9] = [
         MAIL_NOT_FOUND,
         "the mail server does not take a password",
         "This mail account does not offer that",
@@ -236,6 +236,9 @@ fn refused(text: &str) -> bool {
         "the mail account has no folder for that",
         "the mail is in a folder it is not moved from",
         "the mail is not in Spam",
+        "the mail is in Trash, Spam or Drafts, not archived",
     ];
-    TEXTS.contains(&text) || (text.starts_with("Tool ") && text.ends_with(" not found"))
+    TEXTS.contains(&text)
+        || text.starts_with(HIDDEN_FOLDER)
+        || (text.starts_with("Tool ") && text.ends_with(" not found"))
 }
