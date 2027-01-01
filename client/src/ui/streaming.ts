@@ -3,7 +3,7 @@
  * so it is testable without React.
  */
 
-import type { MessageId, ReplyStats, ReplyUpdate } from "../capture/port";
+import type { FailureReason, MemoryShortfall, MessageId, ReplyStats, ReplyUpdate } from "../capture/port";
 import type { LocalMessage } from "./messages";
 
 export interface Draft {
@@ -34,6 +34,30 @@ export function applyReplyUpdate(draft: Draft | undefined, update: ReplyUpdate):
     case "failed":
       return sameReply(draft, update.answers) ? undefined : draft;
   }
+}
+
+/** A reply that failed before it was stored, as the stream said it (ADR 0052). */
+export interface FailedTurn {
+  answers: MessageId[];
+  failure?: FailureReason;
+  shortfall?: MemoryShortfall;
+  /** Why the last retry or switch did not go through. */
+  problem?: string;
+}
+
+/** What a FAILED makes of the failure on screen. */
+export function failedTurn(current: FailedTurn | undefined, update: ReplyUpdate): FailedTurn {
+  // A reconnect tells of a lost reply again, without the reason: what the device knows of it stays.
+  if (current && update.failure === "OTHER" && update.answers.every((id) => current.answers.includes(id))) return current;
+  return {
+    // Stop on this device already left out every Message it found unanswered, the queued ones too.
+    answers:
+      update.failure === "CANCELLED" && current?.failure === "CANCELLED"
+        ? [...new Set([...current.answers, ...update.answers])]
+        : update.answers,
+    failure: update.failure,
+    shortfall: update.shortfall,
+  };
 }
 
 /**
