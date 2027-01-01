@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BackendRejected, ServerFailed, Unreachable } from "./port";
-import { httpTransport } from "./http-transport";
+import { httpTransport, onBackendAnswer } from "./http-transport";
 
 const batch = {
   messages: [{ messageId: "a", authoredAt: "2026-09-23T10:00:00Z", text: "hi" }],
@@ -48,6 +48,29 @@ describe("httpTransport", () => {
     const failure = httpTransport().listFeatures();
     await expect(failure).rejects.toBeInstanceOf(Unreachable);
     await expect(failure).rejects.not.toBeInstanceOf(ServerFailed);
+  });
+
+  it("tells the listener of an answer, a refusal too, and not of a proxy's 502 or a page that is not the backend's", async () => {
+    const heard = vi.fn();
+    const stop = onBackendAnswer(heard);
+    const answer = (body: string, status: number) => vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(body, { status })));
+
+    answer("Bad Gateway", 502);
+    await expect(httpTransport().getSession("s1")).rejects.toBeInstanceOf(Unreachable);
+    answer("<!doctype html>", 200);
+    await expect(httpTransport().listSessions()).rejects.toBeInstanceOf(BackendRejected);
+    expect(heard).not.toHaveBeenCalled();
+
+    answer("[]", 200);
+    await httpTransport().listSessions();
+    answer(JSON.stringify({ code: "session-not-found" }), 404);
+    await expect(httpTransport().getSession("s1")).rejects.toMatchObject({ code: "session-not-found" });
+    expect(heard).toHaveBeenCalledTimes(2);
+
+    stop();
+    answer("[]", 200);
+    await httpTransport().listSessions();
+    expect(heard).toHaveBeenCalledTimes(2);
   });
 
   it("throws BackendRejected on the model's 503 model-unavailable, and Unreachable on any other 503", async () => {

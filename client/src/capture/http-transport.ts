@@ -228,6 +228,14 @@ async function transport(request: Wirespec.RawRequest): Promise<Wirespec.RawResp
 
 const api = wirespecClient(serialization, { transport });
 
+const answerListeners = new Set<() => void>();
+
+/** Calls `listener` after each request the backend answered as the contract says; returns how to stop. */
+export function onBackendAnswer(listener: () => void): () => void {
+  answerListeners.add(listener);
+  return () => void answerListeners.delete(listener);
+}
+
 /**
  * The generated client throws a plain Error on a status the contract does not
  * declare, and JSON.parse throws on a body that is not JSON. Both mean the
@@ -236,7 +244,9 @@ const api = wirespecClient(serialization, { transport });
  */
 async function answered<T>(call: () => Promise<T>): Promise<T> {
   try {
-    return await call();
+    const response = await call();
+    answerListeners.forEach((listener) => listener());
+    return response;
   } catch (error) {
     if (error instanceof Unreachable || error instanceof BackendRejected) throw error;
     throw new BackendRejected("unexpected-response", error instanceof Error ? error.message : String(error));
