@@ -278,6 +278,7 @@ pub(super) fn matters_format() -> Value {
     ]);
     let matter = object(&[
         ("items", array(integer.clone())),
+        ("language", string.clone()),
         ("context", string.clone()),
         ("title", string.clone()),
         ("waiting_for", string.clone()),
@@ -695,6 +696,9 @@ struct MatterCheckDto {
 #[serde(deny_unknown_fields)]
 struct MatterDto {
     items: Vec<i64>,
+    /// Written before the texts, so they are in it (ADR 0005).
+    #[serde(rename = "language")]
+    _language: String,
     context: String,
     title: String,
     waiting_for: String,

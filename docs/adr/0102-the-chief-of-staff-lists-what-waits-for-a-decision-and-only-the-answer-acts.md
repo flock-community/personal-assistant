@@ -35,7 +35,11 @@ The sweep makes one model call with no tools and a reply schema. The model first
 then writes the list. The program checks the reply, and says so when nothing in it can be used. A Matter must name an
 item that was shown, and have a title and two options. An item belongs to one Matter. The model chooses the act of an
 option from a fixed list: record the answer, add a Task, complete the Task, or move its due day by 1 to 90 days. The last
-two need a Matter about exactly one Task. Every other act becomes "record the answer".
+two need a Matter about exactly one Task. Every other act becomes "record the answer". An option that leaves the user something to
+do adds it as a Task, unless the Matter is about a Task already.
+
+The user decides on what the Matter says, so a day in it has to be right. The program leaves out a sentence of the model
+that names a day its items do not hold, and the client shows the due day of the item itself.
 
 A sweep writes only its own list. An act happens when the user picks the option and presses Answer. The client says what
 the program will do in the program's own words, next to the consequence that the model wrote. An answer is also written

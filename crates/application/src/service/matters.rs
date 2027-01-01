@@ -206,7 +206,7 @@ impl MatterService {
         };
         let _changing = self.changing.lock().await;
         let drafted = drafts.len();
-        let matters = accepted(drafts, &items, room, now);
+        let matters = accepted(drafts, &items, room, now, self.today());
         tracing::info!(drafted, accepted = matters.len(), "the model answered a sweep for matters");
         if drafted > 0 && matters.is_empty() {
             return end(SweepOutcome::Unusable, items.len(), 0);

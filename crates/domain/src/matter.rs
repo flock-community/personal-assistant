@@ -2,6 +2,8 @@
 //! What a sweep offers the model, what it is told, what of its answer is kept, and when a Matter closes by itself is
 //! decided here; the service does the IO.
 
+mod days;
+
 use std::collections::HashSet;
 
 use chrono::{DateTime, NaiveDate, Utc};
@@ -12,6 +14,8 @@ use crate::model::{MatterId, TaskId};
 use crate::round::{NoteTask, RoundMail};
 use crate::tasks::Task;
 use crate::vault::{VaultNote, text};
+
+use days::Ground;
 
 const INSTRUCTION: &str = include_str!("../prompts/matter-instruction.md");
 const OPEN: &str = "<items>";
@@ -487,7 +491,15 @@ pub struct DraftOption {
 /// The Matters of the model's answer that hold up, at most `max`. One that names no item that was shown is left out, and
 /// so is one without a title or without two options. An item belongs to one Matter. An act on a Task stays only when the
 /// Matter is about exactly one Task.
-pub fn accepted(drafts: Vec<DraftMatter>, items: &[Item], max: usize, now: DateTime<Utc>) -> Vec<Matter> {
+///
+/// A sentence with a day that its items do not hold is left out, and so is an option in a script they do not use.
+pub fn accepted(
+    drafts: Vec<DraftMatter>,
+    items: &[Item],
+    max: usize,
+    now: DateTime<Utc>,
+    today: NaiveDate,
+) -> Vec<Matter> {
     let mut used = HashSet::new();
     let mut matters = Vec::new();
     for draft in drafts {
@@ -502,15 +514,29 @@ pub fn accepted(drafts: Vec<DraftMatter>, items: &[Item], max: usize, now: DateT
             .collect();
         own.sort_unstable();
         own.dedup();
-        let title = text(&draft.title, MAX_TITLE);
+        let source: Vec<String> = own
+            .iter()
+            .map(|index| &items[*index])
+            .map(|item| format!("{} {}", item.content, item.signal.as_deref().unwrap_or_default()))
+            .collect();
+        let ground = Ground::new(&source.join("\n"), today);
+        let mut title = text(&draft.title, MAX_TITLE);
+        if let (false, false, Some(first)) = (title.is_empty(), ground.holds(&title), own.first()) {
+            title = items[*first].source.label.clone();
+        }
+        let mut context = ground.keep(&text(&draft.context, MAX_CONTEXT));
+        if let (true, false, Some(first)) = (context.is_empty(), draft.context.trim().is_empty(), own.first())
+        {
+            context = text(&items[*first].content, MAX_CONTEXT);
+        }
         let mut matter = Matter {
             id: MatterId::mint(),
-            context: text(&draft.context, MAX_CONTEXT),
+            context,
             sources: own.iter().map(|index| items[*index].source.clone()).collect(),
             waiting_for: Some(text(&draft.waiting_for, MAX_NAME)).filter(|name| !name.is_empty()),
             options: Vec::new(),
             recommended: None,
-            reason: text(&draft.reason, MAX_CONSEQUENCE),
+            reason: ground.keep(&text(&draft.reason, MAX_CONSEQUENCE)),
             due: own.iter().filter_map(|index| items[*index].due).min(),
             // It settles with its event only when it is about nothing else.
             ends: own
@@ -530,6 +556,7 @@ pub fn accepted(drafts: Vec<DraftMatter>, items: &[Item], max: usize, now: DateT
         for (position, option) in draft.options.iter().enumerate() {
             let label = text(&option.label, MAX_LABEL);
             if label.is_empty()
+                || !ground.readable(&label)
                 || matter.options.len() == 3
                 || matter.options.iter().any(|known| known.label.eq_ignore_ascii_case(&label))
             {
@@ -540,10 +567,11 @@ pub fn accepted(drafts: Vec<DraftMatter>, items: &[Item], max: usize, now: DateT
             }
             let act = match MatterAct::from_name(&option.act, option.days) {
                 MatterAct::CompleteTask | MatterAct::PostponeTask(_) if !one_task => MatterAct::None,
-                MatterAct::CreateTask if about_task => MatterAct::None,
+                // A Task with a day that nobody named would mislead later.
+                MatterAct::CreateTask if about_task || !ground.holds(&label) => MatterAct::None,
                 act => act,
             };
-            let consequence = text(&option.consequence, MAX_CONSEQUENCE);
+            let consequence = ground.keep(&text(&option.consequence, MAX_CONSEQUENCE));
             matter.options.push(MatterOption { label, consequence, act });
         }
         if own.is_empty() || matter.title.is_empty() || matter.options.len() < 2 {
@@ -615,7 +643,7 @@ mod tests {
             draft(&[1], &["none", "none"]),
         ];
 
-        let matters = accepted(drafts, &items, 5, now());
+        let matters = accepted(drafts, &items, 5, now(), now().date_naive());
 
         assert_eq!(matters.len(), 1, "an item belongs to one matter");
         assert_eq!(matters[0].sources, [items[0].source.clone()]);
@@ -625,7 +653,7 @@ mod tests {
     fn an_act_on_a_task_needs_exactly_one_task_and_known_words() {
         let items = [task_item(), task_item(), item(ItemKind::Mail, "mail:1", "x")];
         let acts = |own: &[i64], names: &[&str]| -> Vec<MatterAct> {
-            let matter = accepted(vec![draft(own, names)], &items, 1, now()).remove(0);
+            let matter = accepted(vec![draft(own, names)], &items, 1, now(), now().date_naive()).remove(0);
             matter.options.iter().map(|option| option.act).collect()
         };
 
@@ -640,12 +668,30 @@ mod tests {
     }
 
     #[test]
+    fn a_day_the_items_do_not_hold_is_not_shown() {
+        let items = [item(ItemKind::Mail, "Quote", "The quote needs a yes before Monday.")];
+        let mut wrong = draft(&[1], &["create_task", "create_task"]);
+        wrong.title = "Accept the quote before 20 January?".into();
+        wrong.context = "The deadline is 20 January.".into();
+        wrong.reason = "It fits. It ends tomorrow.".into();
+        wrong.options[1].label = "Say yes before 20 January".into();
+
+        let matter = accepted(vec![wrong], &items, 1, now(), now().date_naive()).remove(0);
+
+        assert_eq!(matter.title, "Quote");
+        assert_eq!(matter.context, "The quote needs a yes before Monday.");
+        assert_eq!(matter.reason, "It fits.");
+        assert_eq!(matter.options[0].act, MatterAct::CreateTask);
+        assert_eq!(matter.options[1].act, MatterAct::None);
+    }
+
+    #[test]
     fn a_recommendation_outside_the_options_is_dropped() {
         let items = [task_item()];
         let with = |recommended| DraftMatter { recommended, ..draft(&[1], &["none", "none"]) };
-        assert_eq!(accepted(vec![with(1)], &items, 1, now())[0].recommended, Some(1));
-        assert_eq!(accepted(vec![with(9)], &items, 1, now())[0].recommended, None);
-        assert_eq!(accepted(vec![with(-1)], &items, 1, now())[0].recommended, None);
+        assert_eq!(accepted(vec![with(1)], &items, 1, now(), now().date_naive())[0].recommended, Some(1));
+        assert_eq!(accepted(vec![with(9)], &items, 1, now(), now().date_naive())[0].recommended, None);
+        assert_eq!(accepted(vec![with(-1)], &items, 1, now(), now().date_naive())[0].recommended, None);
     }
 
     #[test]
@@ -665,7 +711,7 @@ mod tests {
         let mut late = task_item();
         late.signal = Some("overdue by 1 day".into());
         let items = vec![item(ItemKind::Mail, "mail:1", "x"), item(ItemKind::Mail, "mail:2", "y"), late];
-        let open = accepted(vec![draft(&[1], &["none", "none"])], &items, 1, now());
+        let open = accepted(vec![draft(&[1], &["none", "none"])], &items, 1, now(), now().date_naive());
 
         let keys: Vec<String> =
             candidates(items.clone(), |_| None, &open).into_iter().map(|item| item.source.key).collect();
