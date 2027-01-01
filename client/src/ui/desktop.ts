@@ -11,6 +11,9 @@ export type DesktopState = {
   version?: { name: string; released: boolean } | null;
 };
 
+/** What this client started and has not seen end. */
+export type DesktopWork = "checking" | "updating" | "restarting";
+
 const CONFIRM = { "x-desktop-control": "1" };
 
 export function desktopPost(path: string): Promise<Response> {
@@ -18,6 +21,7 @@ export function desktopPost(path: string): Promise<Response> {
 }
 
 let held: DesktopState | null = null;
+let work: DesktopWork | null = null;
 const listeners = new Set<() => void>();
 // A poll that was under way when a channel was chosen may answer with the channel from before it.
 let choices = 0;
@@ -33,7 +37,29 @@ export const desktop = {
     held = next;
     for (const listener of listeners) listener();
   },
+  /** Shared, as Update is in the header and Restart in the settings: neither starts while the other runs. */
+  work: () => work,
+  setWork(next: DesktopWork | null) {
+    work = next;
+    for (const listener of listeners) listener();
+  },
+  /** The client restarts with the stack, so an update or relaunch is over once the app answered idle after going away. */
+  interrupted: false,
 };
+
+/** Starts an update or a restart. The header polls until it is over, and then reloads the client. */
+export function startWork(next: "updating" | "restarting", path: string) {
+  desktop.interrupted = false;
+  desktop.setWork(next);
+  desktopPost(path).then(
+    (response) => {
+      if (!response.ok) desktop.setWork(null);
+    },
+    () => {
+      desktop.interrupted = true;
+    },
+  );
+}
 
 /** Null when no desktop app answers. */
 export async function readDesktop(): Promise<DesktopState | null> {

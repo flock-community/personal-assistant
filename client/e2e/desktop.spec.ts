@@ -46,6 +46,15 @@ async function asDesktopApp(page: Page, options: Options = {}) {
   return fake;
 }
 
+const restartSection = (page: Page) => page.getByRole("region", { name: "Restart" });
+const restarting = (page: Page) => restartSection(page).getByRole("button", { name: "Restarting…" });
+
+async function openRestart(page: Page) {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" }).click();
+  return restartSection(page).getByRole("button", { name: "Restart" });
+}
+
 test("the browser without the desktop app shows neither Update nor Restart", async ({ page }) => {
   await page.goto("/");
   const banner = page.getByRole("banner");
@@ -55,21 +64,52 @@ test("the browser without the desktop app shows neither Update nor Restart", asy
 
 test("Restart restarts the stack when no rebuilt app is waiting", async ({ page }) => {
   const fake = await asDesktopApp(page);
-  await page.goto("/");
-  const restart = page.getByRole("banner").getByRole("button", { name: "Restart" });
+  const restart = await openRestart(page);
   await restart.click();
   await expect.poll(() => fake.calls).toContain("restart");
   expect(fake.calls).not.toContain("relaunch");
-  await expect(restart).toHaveAttribute("aria-busy", "true");
+  await expect(restarting(page)).toHaveAttribute("aria-busy", "true");
 });
 
 test("Restart relaunches the app when a rebuilt app is waiting", async ({ page }) => {
   const fake = await asDesktopApp(page, { relaunchPending: true });
-  await page.goto("/");
-  const restart = page.getByRole("banner").getByRole("button", { name: "Restart" });
+  const restart = await openRestart(page);
   await restart.click();
   await expect.poll(() => fake.calls).toContain("relaunch");
-  await expect(restart).toHaveAttribute("aria-busy", "true");
+  await expect(restarting(page)).toHaveAttribute("aria-busy", "true");
+});
+
+test("a phone restarts from the settings, and the header has no Restart", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const fake = await asDesktopApp(page);
+  await page.goto("/");
+  const banner = page.getByRole("banner");
+  await expect(banner.getByRole("button", { name: "Update" })).toBeVisible();
+  await expect(banner.getByRole("button", { name: "Restart" })).toHaveCount(0);
+  await banner.getByRole("button", { name: "Settings" }).click();
+  await restartSection(page).getByRole("button", { name: "Restart" }).click();
+  await expect.poll(() => fake.calls).toContain("restart");
+});
+
+test("Restart is there for an app built before the channels", async ({ page }) => {
+  await asDesktopApp(page, { channel: undefined, relaunchPending: true });
+  await expect(await openRestart(page)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Updates" })).toHaveCount(0);
+});
+
+test("a restart holds Update, and the client reloads once it is over, also after leaving the settings", async ({ page }) => {
+  const fake = await asDesktopApp(page);
+  await (await openRestart(page)).click();
+  await expect(restarting(page)).toBeVisible();
+  await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" }).click();
+  await expect(restartSection(page)).toHaveCount(0);
+  await expect(page.getByRole("banner").getByRole("button", { name: "Update" })).toHaveAttribute("aria-disabled", "true");
+  const polled = page.waitForResponse("**/desktop/state");
+  fake.busy = "Restarting";
+  await polled;
+  const reloaded = page.waitForEvent("load");
+  fake.busy = null;
+  await reloaded;
 });
 
 test("Update checks for updates when none is known, and updates once one is found", async ({ page }) => {
@@ -171,9 +211,10 @@ test("a channel that could not be saved says so and keeps the old one", async ({
   await expect(updates.getByRole("button", { name: "Stable", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
-test("Settings has no Updates without the desktop app", async ({ page }) => {
+test("Settings has no Updates or Restart without the desktop app", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Settings" }).click();
   await expect(page.getByRole("article", { name: "Settings" }).getByRole("form", { name: "Settings", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Updates" })).toHaveCount(0);
+  await expect(restartSection(page)).toHaveCount(0);
 });

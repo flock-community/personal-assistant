@@ -1,6 +1,7 @@
 # A browser updates and restarts the desktop app through a loopback endpoint
 
-Amends ADR 0029.
+Amends ADR 0029. Since 2027-01-01 Restart is on the settings page and only Update is in the header, which a phone has
+little room for.
 
 ## Context
 
