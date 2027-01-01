@@ -19,7 +19,7 @@ import {
   type PersistenceState,
 } from "../capture/buffer";
 import { drain, settled } from "../capture/drain";
-import { httpTransport } from "../capture/http-transport";
+import { httpTransport, onBackendAnswer } from "../capture/http-transport";
 import { followReplies } from "../capture/reply-stream";
 import {
   BackendRejected,
@@ -418,6 +418,15 @@ export function App() {
     else if (failed?.failure === "CANCELLED") announce("Reply stopped");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replyActive, streamedSession]);
+  // Any answer ends "unreachable", so a Retry that worked clears it whichever view it was in. It proves nothing new
+  // otherwise, and the state is left alone.
+  useEffect(
+    () =>
+      onBackendAnswer(() =>
+        setBackend((current) => (current.kind === "unreachable" ? { kind: "reachable", at: formatClock(new Date()) } : current)),
+      ),
+    [],
+  );
   // The header's ticker shows the backend's state; a screen reader hears when it is lost and when it is back.
   const backendWas = useRef(backend.kind);
   useEffect(() => {

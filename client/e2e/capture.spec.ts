@@ -62,6 +62,29 @@ test("shows the backend as unreachable and keeps the capture pending while it sl
   await expect(page.getByRole("main").getByText("Pending", { exact: true })).toBeVisible();
 });
 
+for (const name of ["Notebook", "Calendar", "Settings"] as const) {
+  test(`a Retry that loads the ${name} also ends Unreachable in the header`, async ({ page }) => {
+    await page.goto("/");
+    const banner = page.getByRole("banner");
+    await expect(banner.getByRole("img", { name: "Connected" })).toBeVisible();
+    await backend(page, "asleep");
+    // The Notebook's own failed read says the backend is gone, whichever view is then opened.
+    const sessions = page.getByRole("navigation", { name: "Sessions" });
+    await sessions.getByRole("button", { name: "Notebook", exact: true }).click();
+    await expect(banner.getByText("Unreachable")).toBeVisible();
+    if (name !== "Notebook") await sessions.getByRole("button", { name, exact: true }).click();
+    const retry = page.getByRole("main").getByRole("button", { name: "Retry" });
+    await expect(retry).toBeVisible();
+    await expect(banner.getByText("Unreachable")).toBeVisible();
+
+    await backend(page, "reachable");
+    await retry.click();
+    await expect(retry).toHaveCount(0);
+    await expect(banner.getByText("Unreachable")).toHaveCount(0);
+    await expect(banner.getByRole("img", { name: "Connected" })).toBeVisible();
+  });
+}
+
 test("after a reload, shows a leftover capture as pending and sends it", async ({ page }) => {
   await page.goto("/");
   await backend(page, "asleep");
