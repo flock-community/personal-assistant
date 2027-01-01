@@ -470,7 +470,9 @@ async fn reply_events(cx: &Cx) -> Result<Sse<impl Stream<Item = Result<Event, In
     let approvals = inbound(cx).approvals.pending().await?.iter().filter(|a| a.session_id == id).count();
     let state =
         Event::new().event("state").data(format!("{{\"messages\":{messages},\"approvals\":{approvals}}}"));
-    let first: Vec<Event> = std::iter::once(state).chain(subscription.snapshot.iter().map(event)).collect();
+    let lost = pa_adapters::inbound::stream::lost_event(&id, &inbound(cx).sessions.lost(&id)?);
+    let first: Vec<Event> =
+        std::iter::once(state).chain(subscription.snapshot.iter().chain(&lost).map(event)).collect();
     let rest = futures_util::stream::unfold(subscription.events, |mut events| async move {
         loop {
             match events.recv().await {

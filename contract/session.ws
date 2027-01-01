@@ -1958,7 +1958,8 @@ endpoint RunRound POST /rounds/run -> {
 
 /* Streaming (docs/spec/streaming.md). SNAPSHOT: the reply so far, sent when a client connects mid-reply. DELTA: the next
    piece of the reply, to append. DONE: the stored reply, whole, which GetSession returns from now on. FAILED: the reply
-   failed before it was stored, and what was streamed of it is void. answers names the user messages the reply answers.
+   failed before it was stored, and what was streamed of it is void; a client that connects later gets it too, for the
+   Messages no reply is queued or running for. answers names the user messages the reply answers.
    APPROVAL_NEEDED: the model asked for a call that leaves the machine and the turn ended without a reply (ADR 0020);
    what was streamed of the turn is void, and approval holds the request to show in full. The user answers it with
    AnswerApproval; the reply then streams as usual. With FAILED, failure says why and shortfall what did not fit. */
