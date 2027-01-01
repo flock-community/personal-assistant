@@ -83,7 +83,6 @@ export function dueText(due: string, now: Date): { text: string; pressing: boole
 }
 
 const OUTCOMES: Record<string, string> = {
-  raised: "Found something that needs you.",
   nothing: "Found nothing that needs a decision.",
   unchanged: "Nothing new or changed since the last look.",
   full: "The list is full. Answer one first.",
@@ -95,7 +94,8 @@ const OUTCOMES: Record<string, string> = {
 
 /** What a look came to, with how many things the model read: none means that it was not asked. */
 export function sweepText(sweep: MatterSweep): string {
-  const text = OUTCOMES[sweep.outcome] ?? "Looked.";
+  const found = `Found ${sweep.raised} ${sweep.raised === 1 ? "decision" : "decisions"}.`;
+  const text = sweep.outcome === "raised" ? found : (OUTCOMES[sweep.outcome] ?? "Looked.");
   if (sweep.outcome !== "raised" && sweep.outcome !== "nothing") return text;
   return `Read ${sweep.read} ${sweep.read === 1 ? "thing" : "things"}. ${text}`;
 }

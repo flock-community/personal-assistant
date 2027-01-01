@@ -331,7 +331,7 @@ impl MatterService {
             let created = self.tasks.create_task(None, &option.label, &line, None).await;
             return created_task(created);
         }
-        let Some(id) = matter.task() else { return Ok(Ok("Recorded.".into())) };
+        let Some(id) = matter.task() else { return Ok(Ok("Recorded here. Nothing else changed.".into())) };
         let Some(task) = self.tasks.all_tasks().await?.into_iter().find(|task| task.id == id) else {
             return Ok(Err("The task is gone.".into()));
         };

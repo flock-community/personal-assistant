@@ -51,6 +51,7 @@ describe("the decisions", () => {
   it("say how much a look read, and nothing of that when the model did not answer", () => {
     const sweep = (outcome: string, read: number) => sweepText({ at: "", outcome, read, raised: 0 });
 
+    expect(sweepText({ at: "", outcome: "raised", read: 24, raised: 3 })).toBe("Read 24 things. Found 3 decisions.");
     expect(sweep("nothing", 1)).toBe("Read 1 thing. Found nothing that needs a decision.");
     expect(sweep("failed", 24)).toBe("The model did not answer. It tries again later.");
   });
