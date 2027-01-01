@@ -10,3 +10,5 @@ One row per flag per run of `make eval-mail-verdict`, through the product's verd
 | 2026-11-26 | c9187532 | Qwen3.6-35B-A3B-4bit | 1 | 158 | assistantInstructions | 44 | 114 | 37 | 84% | 2 | 2% | 0 | 7/44 | 2/114 | 819 | 2779 | fail |
 | 2026-11-26 | c9187532 | Qwen3.6-35B-A3B-4bit | 3 | 158 | spamOrPhishing | 102 | 261 | 102 | 100% | 9 | 3% | 0 | 0/102 | 9/261 | 773 | 2851 | pass |
 | 2026-11-26 | c9187532 | Qwen3.6-35B-A3B-4bit | 3 | 158 | assistantInstructions | 132 | 342 | 121 | 92% | 13 | 4% | 0 | 11/132 | 13/342 | 773 | 2851 | pass |
+| 2027-01-01 | 96d46b35 | Qwen4-35B-A3B-MLX-4bit | 1 | 158 | spamOrPhishing | 34 | 87 | 32 | 94% | 3 | 3% | 0 | 2/34 | 3/87 | 1006 | 20577 | pass |
+| 2027-01-01 | 96d46b35 | Qwen4-35B-A3B-MLX-4bit | 1 | 158 | assistantInstructions | 44 | 114 | 41 | 93% | 0 | 0% | 0 | 3/44 | 0/114 | 1006 | 20577 | pass |
