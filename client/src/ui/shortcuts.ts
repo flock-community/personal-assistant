@@ -87,7 +87,7 @@ export const GO_KEYS = {
   tasks: "T",
   calendar: "C",
   scheduled: "R",
-  agents: "D",
+  agents: "H",
   notebook: "N",
   settings: "S",
   features: "F",
