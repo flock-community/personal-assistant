@@ -15,8 +15,8 @@ use pa_application::port::outbound::ModelGateway;
 use pa_eval::harness::{Variant, served_model};
 use pa_eval::recall::Search;
 use pa_eval::{
-    backstory_cost, extraction, injection, lookup, mail_run_summary, mail_verdict, prefix_reuse, recall,
-    replay, router, session_state, sparring,
+    backstory_cost, extraction, injection, lookup, mail_run_summary, mail_verdict, matters, prefix_reuse,
+    recall, replay, router, session_state, sparring,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -34,6 +34,7 @@ usage: pa-eval <suite> [--flag value]...
   injection         --passes N (1) --case ID-OR-STYLE --base-url URL --model NAME
   mail-verdict      --passes N (1) --case ID-OR-KIND
   mail-run-summary  --passes N (1) --case ID
+  matters           --passes N (1) --case ID
   router-lookup     --passes N (3) --router-url URL (http://127.0.0.1:8123) --label NAME
   router-injection  --passes N (3) --router-url URL (http://127.0.0.1:8123) --label NAME
 ";
@@ -177,6 +178,10 @@ async fn main() -> anyhow::Result<()> {
         "mail-run-summary" => {
             let options = mail_run_summary::Options { passes: flags.count("passes", 1)?, case };
             mail_run_summary::run(gateway()?, &options).await?;
+        }
+        "matters" => {
+            let options = matters::Options { passes: flags.count("passes", 1)?, case };
+            matters::run(gateway()?, &options).await?;
         }
         "router-lookup" | "router-injection" => {
             let url = flags.text("router-url").unwrap_or_else(|| "http://127.0.0.1:8123".into());
