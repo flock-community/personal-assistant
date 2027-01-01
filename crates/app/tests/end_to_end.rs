@@ -649,6 +649,90 @@ async fn a_merge_of_a_conflict_copy_is_asked_with_its_diff_and_changes_and_trash
     assert_eq!(disclosures[0]["destination"], ".trash/2026-11-20.sync-conflict-20261121-080000-ABCDEFG.md");
 }
 
+/// ADR 0104, on a real folder and the encrypted database: the safe conflict is merged, the other waits on a card.
+#[tokio::test]
+async fn a_scheduled_task_merges_the_safe_conflict_on_disk_and_asks_for_the_one_with_two_versions() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let vault = dir.path().join("vault");
+    std::fs::create_dir_all(vault.join("Journal")).unwrap();
+    let copy_of = |day: &str| format!("Journal/{day}.sync-conflict-20261121-080000-ABCDEFG.md");
+    let put = |name: &str, text: &str| std::fs::write(vault.join(name), text).unwrap();
+    let text = |name: &str| std::fs::read_to_string(vault.join(name)).unwrap();
+    put("Journal/2026-11-20.md", "# Fri\n- Slept badly\n");
+    put(&copy_of("2026-11-20"), "# Fri\n- Ran five km\n");
+    put("Journal/2026-11-21.md", "- [ ] Call the notary\n");
+    put(&copy_of("2026-11-21"), "- [x] Call the notary\n");
+    let version = |text: &str| pa_domain::vault::note_version(text.as_bytes());
+    let edit = json!({
+        "path": "Journal/2026-11-21.md",
+        "version": version("- [ ] Call the notary\n"),
+        "changes": [{ "old": "- [ ] Call", "new": "- [x] Call" }],
+        "trash": { "path": copy_of("2026-11-21"), "version": version("- [x] Call the notary\n") },
+    })
+    .to_string();
+    let model = MockServer::start().await;
+    Mock::given(path("/v1/chat/completions"))
+        .respond_with(move |request: &wiremock::Request| {
+            let body: Value = serde_json::from_slice(&request.body).unwrap();
+            let answered = body["messages"].as_array().unwrap().iter().any(|m| m["role"] == "tool");
+            let events = if answered {
+                vec![json!({ "choices": [{ "delta": { "content": "One conflict waits for you." }, "finish_reason": "stop" }] })]
+            } else {
+                vec![
+                    json!({ "choices": [{ "index": 0, "delta": { "role": "assistant", "tool_calls": [{ "index": 0, "id": "call_1", "type": "function", "function": { "name": "vault_edit", "arguments": edit } }] } }] }),
+                    json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": "tool_calls" }] }),
+                ]
+            };
+            let stream: String = events.iter().map(|e| format!("data: {e}\n\n")).collect::<String>() + "data: [DONE]\n\n";
+            ResponseTemplate::new(200).set_body_raw(stream, "text/event-stream")
+        })
+        .mount(&model)
+        .await;
+    let mut config = Config::default();
+    config.database.path = dir.path().join("e2e.db");
+    config.inference.base_url = model.uri();
+    config.inference.embedding_base_url = model.uri();
+    config.notebook.path = String::new();
+    let app = pa_app::compose(&config, &NoVars).unwrap();
+    call(&app.router, "PUT", "/vault", Some(json!({ "path": vault.to_string_lossy() }))).await;
+    let new = json!({ "values": [
+        { "key": "task.prompt", "value": "Solve my sync conflicts" },
+        { "key": "task.trigger", "value": "hourly" },
+        { "key": "task.acts", "value": "merge" },
+    ] });
+    let view = call(&app.router, "PUT", "/features/rounds/settings", Some(new)).await;
+    let acts = view["fields"].as_array().unwrap().iter().find(|f| {
+        let key = f["key"].as_str().unwrap();
+        key.starts_with("task-acts:")
+    });
+    let acts = acts.unwrap_or_else(|| panic!("{view}"));
+    assert_eq!(acts["value"], "merge");
+    let id = acts["key"].as_str().unwrap().strip_prefix("task-acts:").unwrap().to_string();
+
+    call(&app.router, "POST", "/features/rounds/actions/run-task", Some(json!({ "argument": id }))).await;
+
+    assert_eq!(text("Journal/2026-11-20.md"), "# Fri\n- Slept badly\n- Ran five km\n");
+    assert!(!vault.join(copy_of("2026-11-20")).exists());
+    assert_eq!(text(".trash/2026-11-20.sync-conflict-20261121-080000-ABCDEFG.md"), "# Fri\n- Ran five km\n");
+    assert_eq!(text("Journal/2026-11-21.md"), "- [ ] Call the notary\n", "it waits");
+    let pending = call(&app.router, "GET", "/approvals/pending", None).await;
+    assert_eq!(pending.as_array().unwrap().len(), 1);
+    let session = SessionId(pending[0]["sessionId"].as_str().unwrap().into());
+    let id = pending[0]["approvalId"].as_str().unwrap();
+
+    call(&app.router, "POST", &format!("/approvals/{id}/answer"), Some(json!({ "choice": "ONCE" }))).await;
+    app.services.replies.idle(&session).await;
+
+    assert_eq!(text("Journal/2026-11-21.md"), "- [x] Call the notary\n");
+    assert!(!vault.join(copy_of("2026-11-21")).exists());
+    let messages = call(&app.router, "GET", &format!("/sessions/{session}"), None).await["messages"].clone();
+    assert_eq!(messages.as_array().unwrap().len(), 2, "{messages}");
+    assert!(messages[0]["text"].as_str().unwrap().starts_with("I merged 1 copy of `Journal/2026-11-20.md`."));
+    assert!(messages[1]["text"].as_str().unwrap().starts_with("Changed Journal/2026-11-21.md."));
+    let disclosures = call(&app.router, "GET", "/disclosures", None).await;
+    assert_eq!(disclosures.as_array().unwrap().len(), 2);
+}
+
 struct GoogleAt(String);
 
 impl Environment for GoogleAt {

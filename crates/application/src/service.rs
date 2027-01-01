@@ -28,6 +28,7 @@ mod reply;
 mod round;
 mod sessions;
 mod sync;
+mod task_acts;
 mod tasks;
 mod tool_choice;
 mod transcription;

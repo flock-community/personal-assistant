@@ -83,6 +83,13 @@ describe("showsDraft", () => {
     expect(showsDraft(draft, [user, reply])).toBe(false);
   });
 
+  it("knows a stored reply that answers no Message by its text", () => {
+    const settled: Draft = { answers: [], text: "Changed a.md", done: true };
+    const message = { messageId: "a2", authoredAt: "2026-09-25T09:00:05Z", text: "Changed a.md", role: "assistant" as const, answers: [] };
+    expect(showsDraft(settled, [user, reply])).toBe(true);
+    expect(showsDraft(settled, [toLocalMessage(message, "answered")])).toBe(false);
+  });
+
   it("shows nothing before the first piece", () => {
     expect(showsDraft({ answers: ["u1"], text: "", done: false }, [user])).toBe(false);
     expect(showsDraft(undefined, [user])).toBe(false);

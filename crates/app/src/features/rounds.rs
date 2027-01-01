@@ -16,7 +16,7 @@ use pa_application::port::inbound::{
 };
 use pa_application::port::outbound::StoreError;
 use pa_domain::round::{
-    GMAIL, MAX_TASK_NAME, OFF_THE_LIST, RoundOutcome, Skip, TaskFailure, TaskRun, Trigger,
+    ASKS, GMAIL, MAX_TASK_NAME, MERGES, OFF_THE_LIST, RoundOutcome, Skip, TaskFailure, TaskRun, Trigger,
 };
 
 /// A part of a task: its key in the form for a new task, and the start of its key for a task that exists, which the
@@ -31,8 +31,16 @@ const AT: Part = Part("task.at", "task-at:");
 const QUERY: Part = Part("task.query", "task-query:");
 const WAIT: Part = Part("task.wait_for_idle", "task-wait:");
 const SCOPE: Part = Part("task.scope", "task-scope:");
+const ACTS: Part = Part("task.acts", "task-acts:");
 const SWITCH: &str = "task-on:";
-const PARTS: [Part; 7] = [NAME, PROMPT, TRIGGER, AT, QUERY, WAIT, SCOPE];
+const PARTS: [Part; 8] = [NAME, PROMPT, TRIGGER, AT, QUERY, WAIT, SCOPE, ACTS];
+
+/// What a task may do beside writing a message, as the choice offers it, and what its scope then holds (ADR 0104).
+const MAY_DO: [(&str, &str, &[&str]); 3] = [
+    ("nothing", "Only write me a message", &[]),
+    ("ask", "Ask me before each change", &[ASKS]),
+    ("merge", "Merge safe sync conflicts itself, ask for the rest", &[ASKS, MERGES]),
+];
 
 impl Part {
     /// Its key in the form for a new task (`id` None) or for the task `id`.
@@ -63,7 +71,7 @@ impl RoundsFeature {
             id: ID.into(),
             name: "Scheduled tasks".into(),
             summary: "While you are idle, the assistant writes itself a brief of what changed, and runs the tasks you \
-                      give it, such as a reminder. A task never acts."
+                      give it, such as a reminder. A task changes your notes or tasks only as far as you let it."
                 .into(),
             group: FeatureGroup::Local,
             overview: include_str!("rounds/overview.md").into(),
@@ -88,6 +96,11 @@ impl RoundsFeature {
                     "Your tasks",
                     "A task reads what Latest developments reads. It asks Gmail only when you let it read Gmail, and \
                      then only for the inbox or the query you wrote.",
+                ),
+                Reach::new(
+                    "Changes notes",
+                    "Only for a task you let act. Each change waits for your approval in its conversation, except a \
+                     merge of a Syncthing conflict in which no line is lost, when you let the task do that itself.",
                 ),
             ],
             crosses: false,
@@ -225,6 +238,13 @@ fn task_fields(id: Option<&str>, form: &TaskForm) -> Vec<Field> {
                 "The inbox, or the query you wrote: senders, subjects and snippets. Nothing else is sent to Gmail.",
             ),
         ]),
+        Field::new(&ACTS.key(id), "May change", FieldKind::Choice)
+            .value(&form.acts)
+            .options(MAY_DO.iter().map(|(value, label, _)| FieldOption::new(*value, *label)).collect())
+            .note(
+                "Your notes and tasks. A safe merge keeps every line of both versions and moves the copy to .trash; \
+                 a conflict with two versions of one line is not safe, so it asks.",
+            ),
     ]
 }
 
@@ -241,7 +261,10 @@ struct TaskForm {
     at: String,
     query: String,
     wait: bool,
+    /// The Connectors it may read.
     scope: Vec<String>,
+    /// One of [`MAY_DO`].
+    acts: String,
 }
 
 /// What a task form says, checked.
@@ -263,6 +286,7 @@ impl TaskForm {
             query: String::new(),
             wait: true,
             scope: Vec::new(),
+            acts: MAY_DO[0].0.into(),
         }
     }
 
@@ -278,7 +302,20 @@ impl TaskForm {
                 _ => String::new(),
             },
             wait: task.wait_for_idle,
-            scope: task.scope.clone(),
+            scope: task
+                .scope
+                .iter()
+                .filter(|held| ![ASKS, MERGES].contains(&held.as_str()))
+                .cloned()
+                .collect(),
+            acts: if task.merges() {
+                "merge"
+            } else if task.asks() {
+                "ask"
+            } else {
+                "nothing"
+            }
+            .into(),
         }
     }
 
@@ -293,6 +330,7 @@ impl TaskForm {
                 key if key == AT.key(id) => self.at = value,
                 key if key == QUERY.key(id) => self.query = value,
                 key if key == WAIT.key(id) => self.wait = value != "false",
+                key if key == ACTS.key(id) => self.acts = value,
                 key if key == SCOPE.key(id) => self.scope = input.values.clone().unwrap_or_default(),
                 _ => {}
             }
@@ -334,12 +372,15 @@ impl TaskForm {
         if self.scope.iter().any(|connector| connector != GMAIL) {
             return Err(invalid(&SCOPE.key(id), "A task may read Gmail only."));
         }
+        let Some((_, _, acts)) = MAY_DO.iter().find(|(value, _, _)| *value == self.acts) else {
+            return Err(invalid(&ACTS.key(id), "Not something a task may do."));
+        };
         Ok(Checked {
             name: Some(self.name.clone()).filter(|name| !name.is_empty()),
             prompt: self.prompt.clone(),
             schedule: TaskSchedule { trigger, at },
             wait_for_idle: self.wait,
-            scope: self.scope.clone(),
+            scope: self.scope.iter().cloned().chain(acts.iter().map(|part| part.to_string())).collect(),
         })
     }
 }
@@ -388,7 +429,7 @@ fn task_change(status: &TaskStatus, inputs: &[FieldInput]) -> Result<TaskChange,
     change.prompt = (after.prompt != before.prompt).then_some(checked.prompt);
     change.schedule = after.schedule_differs(&before).then_some(checked.schedule);
     change.wait_for_idle = (after.wait != before.wait).then_some(checked.wait_for_idle);
-    change.scope = (after.scope != before.scope).then_some(checked.scope);
+    change.scope = ((&after.scope, &after.acts) != (&before.scope, &before.acts)).then_some(checked.scope);
     Ok(change)
 }
 

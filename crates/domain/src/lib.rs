@@ -18,5 +18,6 @@ pub mod recall;
 pub mod round;
 pub mod tasks;
 pub mod vault;
+pub mod vault_merge;
 
 mod format;
