@@ -1,6 +1,5 @@
 //! The agents are scripts here, in a PATH of their own, and the folder is a real git repository.
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -35,8 +34,14 @@ impl Desk {
         let (bin, folder) = (dir.path().join("bin"), dir.path().join("code"));
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(bin.join(name), format!("#!/bin/sh\n{SAY}\n{script}\n")).unwrap();
-        std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Written by another process: a file this one still has open for writing, also in a program that a test beside
+        // this one starts, cannot be run ("Text file busy").
+        let written = Command::new("/bin/sh")
+            .args(["-c", r#"printf '%s' "$1" > "$0" && chmod 755 "$0""#])
+            .arg(bin.join(name))
+            .arg(format!("#!/bin/sh\n{SAY}\n{script}\n"))
+            .status();
+        assert!(written.unwrap().success());
         git(&folder, &["init", "--quiet", "--initial-branch", "main"]);
         std::fs::write(folder.join("readme.txt"), "one\n").unwrap();
         let who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
