@@ -17,6 +17,9 @@ pub(super) const OUTWARD_ACT: [ApprovalChoice; 2] = [ApprovalChoice::Once, Appro
 /// The Connector's error text when Google does not take the refresh token or the app password. Nothing was changed.
 pub(super) const SIGN_IN_REFUSED: &str = "Google refused the sign-in";
 
+/// Starts the Connector's texts for a folder the user hid from IMAP. It looks for the folder before any change.
+pub(super) const HIDDEN_FOLDER: &str = "Gmail hides ";
+
 /// Gmail (ADR 0022). The tool list is fixed here and not read from the process: the process cannot offer the model a
 /// tool this adapter does not name. Three tools are Lookups. Applying and removing labels, archive and its undo, and
 /// the label "Assistant" are the Outward Acts, and the model is never offered Always for them (ADR 0020, ADR 0066,
@@ -210,6 +213,7 @@ fn refused(text: &str) -> bool {
         Some(status) => status.starts_with('4'),
         None => {
             text == SIGN_IN_REFUSED
+                || text.starts_with(HIDDEN_FOLDER)
                 || text == "message_id is not a Gmail message id"
                 || text == "the mail is in Trash, Spam or Drafts, not archived"
                 || text == "the mail is not in Spam"

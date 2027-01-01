@@ -2,7 +2,7 @@
 //! argument `consent` it runs the consent flow instead and writes two JSON lines: `url`, then `refresh_token` or
 //! `error` (ADR 0088). With an app password in place of the OAuth credentials it uses IMAP (ADR 0089), and with the
 //! argument `login` it only tries that password and writes one JSON line: `ok` or `error`. With the variables of another
-//! mail account it serves that account over IMAP and nothing of Gmail, or with `login` only tries it: an `error` then says
+//! mail account it serves that account over IMAP and nothing of the Feature Gmail, or with `login` only tries it: an `error` then says
 //! in `about` whether it is about the `server` or the `password`.
 
 use std::collections::HashMap;
@@ -17,6 +17,7 @@ use pa_connector_gmail::consent::Consent;
 use pa_connector_gmail::gmail::GmailApi;
 use pa_connector_gmail::http::HttpTransport;
 use pa_connector_gmail::imap::ImapMailbox;
+use pa_connector_gmail::imap_account::GmailAccount;
 use pa_connector_gmail::imap_plain::PlainMailbox;
 use pa_connector_gmail::server::{self, Mailbox};
 use pa_connector_gmail::token::AccessTokenSource;
@@ -118,14 +119,26 @@ async fn for_mail_account(env: &HashMap<String, String>, login: bool) -> ExitCod
             return ExitCode::from(2);
         }
     };
+    let gmail = config.is_gmail();
     if !login {
-        return serve(&PlainMailbox::new(config)).await;
+        return if gmail {
+            serve(&GmailAccount::new(config)).await
+        } else {
+            serve(&PlainMailbox::new(config)).await
+        };
     }
-    let (about, error) = match ImapMailbox::new(config.imap).log_in().await {
+    let mailbox = ImapMailbox::new(config.imap);
+    let tried = if gmail { mailbox.check().await } else { mailbox.log_in().await };
+    let (about, error) = match tried {
         Ok(()) => {
             println!("{}", json!({ "ok": true }));
             return ExitCode::SUCCESS;
         }
+        Err(Failure::SignInRefused) if gmail => (
+            "password",
+            "Google refused the address or the app password. Make an app password at \
+             myaccount.google.com/apppasswords; the password of the Google account does not work.",
+        ),
         Err(Failure::SignInRefused) => (
             "password",
             "The server refused the address or the password. Many services want an app password here, not the password \
@@ -138,6 +151,10 @@ async fn for_mail_account(env: &HashMap<String, String>, login: bool) -> ExitCod
             "server",
             "This server does not take a password over IMAP. Some services, such as Microsoft, take only their own \
              sign-in, which the assistant does not have.",
+        ),
+        Err(Failure::InvalidArguments(_)) if gmail => (
+            "server",
+            "Gmail hides All Mail from this app. Turn on \"Show in IMAP\" for All Mail in Gmail's label settings.",
         ),
         Err(_) => ("server", "The server answered, but not in a way the assistant can use to log in."),
     };

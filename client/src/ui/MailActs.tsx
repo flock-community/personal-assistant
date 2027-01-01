@@ -48,8 +48,8 @@ const DONE: Record<MailAct, string> = {
 
 const DONE_ELSEWHERE: Record<MailAct, string> = {
   ...DONE,
-  archive: "Archived. The mail is in the archive folder.",
-  spam: "Moved to the spam folder.",
+  archive: "Archived. The mail is no longer in the inbox.",
+  spam: "Moved to Spam. The mail service can delete it there after some days.",
 };
 
 /** Why an act did not go through. A failed call after its Disclosure may still have changed the mail. */

@@ -56,7 +56,7 @@ describe("RelatedPagesBody", () => {
   it("does not say that Gmail checked the sender of a mail of another account", () => {
     const html = body({ sender: { unconfirmed: true }, pages: [] }, "mail-work_1-a");
 
-    expect(html).toContain("The sender check is done for Gmail only, so a sender in this account is matched to no person.");
+    expect(html).toContain("The sender check is not done for this account, so a sender is matched to no person.");
     expect(html).not.toContain("Gmail did not confirm");
   });
 

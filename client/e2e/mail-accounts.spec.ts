@@ -62,7 +62,7 @@ for (const [screen, viewport] of Object.entries({ wide: { width: 1600, height: 1
     await expect(list).toContainText("Planning for next week");
     await mail.getByRole("searchbox").fill("nothing-like-this");
     await mail.getByRole("searchbox").press("Enter");
-    await expect(mail.getByText("No mail matches this search. It looked in the inbox, the archive and the sent mail.")).toBeVisible();
+    await expect(mail.getByText("No mail matches this search. It did not look in every folder, such as Spam and Trash.")).toBeVisible();
     await mail.getByRole("searchbox").fill("has:attachment");
     await mail.getByRole("searchbox").press("Enter");
     await expect(mail.getByRole("alert")).toContainText("Without in:, it looks in the inbox, the archive and the sent mail.");
@@ -187,7 +187,7 @@ test("a password that was changed at the service is said in the Mail tab and rep
   await message.getByRole("button", { name: "Summarise and check" }).click();
   await expect(message).toContainText("Sender check: not done for this account");
   await message.getByRole("button", { name: "Why no person is shown" }).click();
-  await expect(message).toContainText("The sender check is done for Gmail only");
+  await expect(message).toContainText("The sender check is not done for this account");
 });
 
 // test.walk-archive: the acts of the account "work", each with an Approval that names it.
@@ -211,7 +211,7 @@ for (const [screen, viewport] of Object.entries({ wide: { width: 1600, height: 1
     await expect(approval).toContainText("Connector mail-work, tool archive_message.");
     await page.screenshot({ path: info.outputPath("approval.png") });
     await approval.getByRole("button", { name: "Allow once" }).click();
-    await said("Archived. The mail is in the archive folder.");
+    await said("Archived. The mail is no longer in the inbox.");
     await inInbox(0);
     await message.getByRole("button", { name: "Undo" }).click();
     await approval.getByRole("button", { name: "Allow once" }).click();
@@ -222,7 +222,7 @@ for (const [screen, viewport] of Object.entries({ wide: { width: 1600, height: 1
     await expect(approval).toContainText("Your mail server may delete mail there after a while.");
     await expect(approval).not.toContainText("Gmail");
     await approval.getByRole("button", { name: "Allow once" }).click();
-    await said("Moved to the spam folder.");
+    await said("Moved to Spam. The mail service can delete it there after some days.");
     await inInbox(0);
     await page.screenshot({ path: info.outputPath("spam.png") });
     await message.getByRole("button", { name: "Undo" }).click();

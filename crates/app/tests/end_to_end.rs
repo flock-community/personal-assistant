@@ -1069,7 +1069,7 @@ async fn a_mail_account_is_added_only_after_its_server_took_the_login_and_its_pa
     for name in ["", "Work", "a_b", "mail-x", "abcdefghijklm", "caf\u{e9}"] {
         assert_eq!(refusal(name, SERVER, fake_imap::APP_PASSWORD).await, "name", "{name}");
     }
-    for server in ["", "imap.gmail.com", "10.0.0.1", "mail", "imap.example.org:993"] {
+    for server in ["", "10.0.0.1", "mail", "imap.example.org:993"] {
         assert_eq!(refusal("work", server, fake_imap::APP_PASSWORD).await, "server", "{server}");
     }
     assert_eq!(refusal("work", SERVER, " ").await, "password");
