@@ -2,7 +2,8 @@ use chrono::{DateTime, Utc};
 use pa_domain::calendar::{CalendarEvent, calendar_block};
 use pa_domain::context::{
     Budget, ContextAssembler, MatchingThreads, ONBOARDING_STANCE, OnboardingLength, Place, Turn,
-    assistant_name, check_in_message, developments_lines, system_framing, time_line, todays_focus,
+    assistant_name, check_in_message, developments_lines, opening_message, system_framing, time_line,
+    todays_focus,
 };
 use pa_domain::model::{AssistantMessage, Message, MessageId, Mode, Session, SessionId, UserMessage};
 
@@ -26,7 +27,7 @@ fn opening() -> Message {
     Message::Assistant(AssistantMessage {
         id: MessageId::mint(),
         authored_at: at(),
-        text: "Hi, I'm Milo.".into(),
+        text: opening_message("Milo"),
         answers: vec![],
         recalled: vec![],
     })
@@ -325,6 +326,20 @@ fn check_in_session(opened_at: &str, answer: Option<&str>) -> Session {
         })
     });
     session(opened_at, [check_in].into_iter().chain(answer).collect())
+}
+
+#[test]
+fn a_session_opened_with_what_a_scheduled_task_wrote_is_not_onboarding() {
+    let Message::Assistant(said) = opening() else { unreachable!() };
+    let wrote = |text: &str| Message::Assistant(AssistantMessage { text: text.into(), ..said.clone() });
+    let run = session(at(), vec![wrote("Your note of today has a sync conflict."), question()]);
+
+    assert!(!run.is_onboarding());
+    assert!(
+        !system_framing(&run, "Milo", &place(), LENGTH, SPARRING)
+            .contains("This is the user's first session")
+    );
+    assert!(session(at(), vec![wrote(&opening_message("Nami"))]).is_onboarding(), "under another name");
 }
 
 #[test]

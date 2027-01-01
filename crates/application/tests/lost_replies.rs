@@ -123,3 +123,14 @@ async fn a_model_that_never_finishes_fails_the_reply() {
     assert_eq!(failures(&app), 1);
     assert_eq!(lost(&app, &id).len(), 1);
 }
+
+#[tokio::test]
+async fn a_turn_that_fails_before_the_model_is_asked_says_so_at_once() {
+    let mut settings = settings();
+    settings.budget.framing = 10;
+    let app = App::on(Fakes::new(), settings);
+    let id = app.send(None, "solve it").await;
+    assert!(app.fakes.model.turns.lock().unwrap().is_empty());
+    assert_eq!(failures(&app), 1);
+    assert_eq!(lost(&app, &id).len(), 1);
+}

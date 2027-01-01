@@ -641,7 +641,29 @@ impl Core {
         reply_id: MessageId,
         carried: Vec<ToolExchange>,
         resuming: Option<&[PendingApproval]>,
+        cancels: tokio::sync::watch::Receiver<u64>,
+    ) -> Result<(), Failure> {
+        let told = AtomicBool::new(false);
+        let ran = self.take_turn(session_id, batch, reply_id, carried, resuming, cancels, &told).await;
+        // A turn that fails before the model is asked says so too, or the user's Message waits for good.
+        if ran.is_err() && !told.load(Ordering::Relaxed) {
+            let answers: Vec<MessageId> = batch.iter().map(|m| m.id).collect();
+            self.ports.streams.failed(session_id, &answers, &ReplyFailure::Other);
+        }
+        ran
+    }
+
+    /// Sets `told` once the turn itself tells the stream how the reply ended.
+    #[allow(clippy::too_many_arguments)]
+    async fn take_turn(
+        &self,
+        session_id: &SessionId,
+        batch: &[UserMessage],
+        reply_id: MessageId,
+        carried: Vec<ToolExchange>,
+        resuming: Option<&[PendingApproval]>,
         mut cancels: tokio::sync::watch::Receiver<u64>,
+        told: &AtomicBool,
     ) -> Result<(), Failure> {
         let ports = &self.ports;
         let Some(session) = ports.sessions.find(session_id)? else { return Ok(()) };
@@ -805,6 +827,7 @@ impl Core {
             _ = cancels.changed() => Err(Failure::Cancelled),
             ended = ended => ended,
         };
+        told.store(true, Ordering::Relaxed);
         let (reply, stats) = match ended {
             Ok(Ending::Reply(reply, stats)) => (reply, stats),
             Ok(Ending::Approval(group)) => {
