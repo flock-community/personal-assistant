@@ -83,18 +83,19 @@ export function dueText(due: string, now: Date): { text: string; pressing: boole
 }
 
 const OUTCOMES: Record<string, string> = {
-  raised: "Found something that needs you.",
   nothing: "Found nothing that needs a decision.",
   unchanged: "Nothing new or changed since the last look.",
   full: "The list is full. Answer one first.",
   yielded: "Stopped for your conversation. It tries again later.",
   expired: "The model took too long. It tries again later.",
   failed: "The model did not answer. It tries again later.",
+  unusable: "The model found something, but its answer could not be used. Look again.",
 };
 
 /** What a look came to, with how many things the model read: none means that it was not asked. */
 export function sweepText(sweep: MatterSweep): string {
-  const text = OUTCOMES[sweep.outcome] ?? "Looked.";
+  const found = `Found ${sweep.raised} ${sweep.raised === 1 ? "decision" : "decisions"}.`;
+  const text = sweep.outcome === "raised" ? found : (OUTCOMES[sweep.outcome] ?? "Looked.");
   if (sweep.outcome !== "raised" && sweep.outcome !== "nothing") return text;
   return `Read ${sweep.read} ${sweep.read === 1 ? "thing" : "things"}. ${text}`;
 }
@@ -104,6 +105,13 @@ export function skippedText(skipped: string): string {
   if (skipped === "memory") return "It did not look: the model server is short of memory.";
   if (skipped === "running") return "It did not look: another background task is running.";
   return "It did not look.";
+}
+
+/** What "Look now" says of itself; nothing when the last look on the list says it. It reads again what it read before. */
+export function lookedText(result: MatterSweepResult): string | undefined {
+  if (!result.ran) return skippedText(result.skipped);
+  if (result.sweep?.outcome !== "unchanged") return undefined;
+  return "Nothing left to read: all of it is on the list, answered or dismissed.";
 }
 
 /** The sentence for a call that failed; anything unexpected is thrown on. */
@@ -191,7 +199,7 @@ export function useMatters(transport: MattersTransport, on: boolean, viewOpen: b
         return problemOf(error);
       }
       await refresh();
-      return result.ran ? undefined : skippedText(result.skipped);
+      return lookedText(result);
     },
   };
 }

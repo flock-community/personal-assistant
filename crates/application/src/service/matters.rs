@@ -5,9 +5,9 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use pa_domain::matter::{
     CLOSED_KEPT, DraftMatter, Item, ItemKind, MAX_ANSWER, Matter, MatterAct, MatterAnswer, MatterOption,
-    MatterPrompt, MatterSource, MatterState, SeenItem, TOP_TASKS, accepted, candidates, decision_line,
-    event_items, mail_items, matter_prompt, note_items, settled, source_key, task_content, task_items,
-    task_key,
+    MatterPrompt, MatterSource, MatterState, SeenItem, TOP_TASKS, accepted, candidates, candidates_again,
+    decision_line, event_items, mail_items, matter_prompt, note_items, settled, source_key, task_content,
+    task_items, task_key,
 };
 use pa_domain::model::{MatterId, TaskId};
 use pa_domain::round::{Gate, Skip, gate, is_due};
@@ -188,7 +188,7 @@ impl MatterService {
         let Some(read) = self.rounds.read(&reads, now).await? else {
             return end(SweepOutcome::Yielded, 0, 0);
         };
-        let items = self.new_items(&tasks, read, now)?;
+        let items = self.items(&tasks, read, now, manual)?;
         if items.is_empty() {
             return end(SweepOutcome::Unchanged, 0, 0);
         }
@@ -205,7 +205,12 @@ impl MatterService {
             Asked::Ended(outcome) => return end(outcome, items.len(), 0),
         };
         let _changing = self.changing.lock().await;
+        let drafted = drafts.len();
         let matters = accepted(drafts, &items, room, now);
+        tracing::info!(drafted, accepted = matters.len(), "the model answered a sweep for matters");
+        if drafted > 0 && matters.is_empty() {
+            return end(SweepOutcome::Unusable, items.len(), 0);
+        }
         in_transaction(&*self.transactions, || {
             for matter in &matters {
                 self.store.save_matter(matter, CLOSED_KEPT)?;
@@ -226,9 +231,15 @@ impl MatterService {
         Ok(self.store.seen_items()?.into_iter().map(|seen| (seen.key.clone(), seen)).collect())
     }
 
-    /// The items the model has not seen as they are now. Notes what every item and every open Task holds today, which is
+    /// The items the model has not seen as they are now, and with `again` also those it saw. Notes what every item and every open Task holds today, which is
     /// how a later sweep knows that one stands still.
-    fn new_items(&self, tasks: &[Task], read: Read, now: DateTime<Utc>) -> Result<Vec<Item>, StoreError> {
+    fn items(
+        &self,
+        tasks: &[Task],
+        read: Read,
+        now: DateTime<Utc>,
+        again: bool,
+    ) -> Result<Vec<Item>, StoreError> {
         let today = self.today();
         let place = self.settings.get().place;
         let seen = self.seen()?;
@@ -266,7 +277,12 @@ impl MatterService {
             }
             Ok(())
         })?;
-        Ok(candidates(items, |key| seen.get(key).cloned(), &self.open()?))
+        let seen = |key: &str| seen.get(key).cloned();
+        Ok(if again {
+            candidates_again(items, seen, &self.store.matters()?)
+        } else {
+            candidates(items, seen, &self.open()?)
+        })
     }
 
     /// Asks the model, until a turn starts or the time is up. A dropped call stores nothing.
@@ -315,7 +331,7 @@ impl MatterService {
             let created = self.tasks.create_task(None, &option.label, &line, None).await;
             return created_task(created);
         }
-        let Some(id) = matter.task() else { return Ok(Ok("Recorded.".into())) };
+        let Some(id) = matter.task() else { return Ok(Ok("Recorded here. Nothing else changed.".into())) };
         let Some(task) = self.tasks.all_tasks().await?.into_iter().find(|task| task.id == id) else {
             return Ok(Err("The task is gone.".into()));
         };

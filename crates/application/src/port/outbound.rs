@@ -953,10 +953,12 @@ pub enum SweepOutcome {
     Yielded,
     Expired,
     Failed,
+    /// The model wrote Matters, and none of them held up. The items are shown again.
+    Unusable,
 }
 
 impl SweepOutcome {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Raised,
         Self::Nothing,
         Self::Unchanged,
@@ -964,6 +966,7 @@ impl SweepOutcome {
         Self::Yielded,
         Self::Expired,
         Self::Failed,
+        Self::Unusable,
     ];
 
     pub fn name(self) -> &'static str {
@@ -975,6 +978,7 @@ impl SweepOutcome {
             Self::Yielded => "yielded",
             Self::Expired => "expired",
             Self::Failed => "failed",
+            Self::Unusable => "unusable",
         }
     }
 

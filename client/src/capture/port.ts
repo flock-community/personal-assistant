@@ -903,7 +903,7 @@ export interface Matter {
 
 export interface MatterSweep {
   at: string;
-  /** raised, nothing, unchanged, full, yielded, expired or failed. */
+  /** raised, nothing, unchanged, full, yielded, expired, failed or unusable. */
   outcome: string;
   read: number;
   raised: number;

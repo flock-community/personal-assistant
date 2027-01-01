@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Matter, MatterOption } from "../capture/port";
-import { actText, answerText, dueText, grouped, sourceHref, sweepText, toDecide } from "./matters";
+import { actText, answerText, dueText, grouped, lookedText, sourceHref, sweepText, toDecide } from "./matters";
 
 const option = (act: MatterOption["act"], days = 0): MatterOption => ({ label: "Call", consequence: "", act, days });
 
@@ -51,8 +51,17 @@ describe("the decisions", () => {
   it("say how much a look read, and nothing of that when the model did not answer", () => {
     const sweep = (outcome: string, read: number) => sweepText({ at: "", outcome, read, raised: 0 });
 
+    expect(sweepText({ at: "", outcome: "raised", read: 24, raised: 3 })).toBe("Read 24 things. Found 3 decisions.");
     expect(sweep("nothing", 1)).toBe("Read 1 thing. Found nothing that needs a decision.");
     expect(sweep("failed", 24)).toBe("The model did not answer. It tries again later.");
+  });
+
+  it("say after Look now why nothing was read", () => {
+    const sweep = { at: "", read: 0, raised: 0 };
+
+    expect(lookedText({ ran: true, sweep: { ...sweep, outcome: "unchanged" } })).toContain("answered or dismissed");
+    expect(lookedText({ ran: true, sweep: { ...sweep, outcome: "nothing" } })).toBeUndefined();
+    expect(lookedText({ ran: false, skipped: "turn" })).toContain("the assistant is replying");
   });
 
   it("show what was answered and how late one is", () => {

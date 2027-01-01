@@ -435,7 +435,9 @@ const MATTER: &str = r#"{"items":[1],"context":"It is late.","title":"Renew it?"
 async fn a_sweep_for_matters_is_asked_under_its_schema_with_no_tools() {
     let (mock, gateway) = llama().await;
     Mock::given(path("/v1/chat/completions"))
-        .respond_with(whole(&format!(r#"{{"matters":[{MATTER}]}}"#)))
+        .respond_with(whole(&format!(
+            r#"{{"checks":[{{"item":1,"open":"renew it or not","needs":"choice"}}],"matters":[{MATTER}]}}"#
+        )))
         .mount(&mock)
         .await;
 
@@ -445,13 +447,13 @@ async fn a_sweep_for_matters_is_asked_under_its_schema_with_no_tools() {
     assert_eq!((matters[0].options[1].act.as_str(), matters[0].options[1].days), ("postpone_task", 7));
     let request = body(&mock.received_requests().await.unwrap()[0]);
     assert_eq!(request["response_format"]["json_schema"]["strict"], true);
-    assert_eq!(request["response_format"]["json_schema"]["schema"]["required"], json!(["matters"]));
+    assert_eq!(request["response_format"]["json_schema"]["schema"]["required"], json!(["checks", "matters"]));
     assert!(request.get("tools").is_none());
 }
 
 #[tokio::test]
 async fn a_list_of_matters_that_is_off_schema_is_a_failure() {
-    for answer in ["not json", r#"{"matters":[{"title":"x"}]}"#, r#"{"matters":[],"extra":1}"#] {
+    for answer in ["not json", r#"{"checks":[],"matters":[{"title":"x"}]}"#, r#"{"matters":[]}"#] {
         let (mock, gateway) = llama().await;
         Mock::given(path("/v1/chat/completions")).respond_with(whole(answer)).mount(&mock).await;
 
