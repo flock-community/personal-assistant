@@ -45,6 +45,19 @@ describe("UpdatesSection", () => {
   });
 });
 
+describe("the test drive", () => {
+  it("is offered only by an app that knows it", () => {
+    expect(html(stable)).not.toContain("Test drive");
+    expect(html({ ...stable, restoresFrom: null })).toContain("Test drive");
+  });
+
+  it("says when Update puts the data back", () => {
+    const back: DesktopState = { ...stable, updateAvailable: true, restoresFrom: 1_798_821_600 };
+    expect(html(back)).toContain("Update puts your data back to 1 January");
+    expect(html({ ...back, restoresFrom: null })).not.toContain("puts your data back");
+  });
+});
+
 describe("chooseChannel", () => {
   it("confirms the choice and shares the app's answer", async () => {
     const answer = { ...stable, channel: "latest", updateAvailable: true };

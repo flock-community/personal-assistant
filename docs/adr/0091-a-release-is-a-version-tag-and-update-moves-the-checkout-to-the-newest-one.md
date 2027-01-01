@@ -79,3 +79,36 @@ Consequences:
 - `make stable-checkout` does not copy the channel, so a new stable checkout follows the releases.
 - Update does not rebuild the desktop app. An app from before this change has no channel, and Settings does not show
   the section until the user runs `make desktop-install` again.
+
+## Amendment: the user can test drive changes before they are merged (2027-01-01)
+
+The amendment of 2026-12-24 rejected a channel for a feature branch, because its migrations may never come to `main`.
+The user wants to live with a change on their own data before they merge it. A development checkout has other data, so
+it does not show that. We now add the channel **Test drive** and protect the database:
+
+- Test drive moves the checkout to the branch `test-drive` on `origin`: `main` with Pull Requests that are not merged.
+  A person makes the branch again from `main` when a Pull Request changes, is merged or is dropped, and force-pushes it.
+- `scripts/checkout-release.sh` writes `.test-drive` in the checkout: the commit of the test drive and the commit before
+  it. On a test drive, Update moves to the version of the channel also when the checkout contains it. The way back to
+  Stable is the newest release, or the commit before the test drive when that is newer.
+- `make assistant` runs `scripts/test-drive.sh prepare` before the backend starts. At the start of a test drive it copies
+  the database to `test-drive/before.db` beside it, still encrypted with the same key. It notes each migration that runs.
+- On the way back, the database stays when each of those migrations is in the next version with the same text. If not,
+  the copy goes back and the replaced database stays as `test-drive/left.db`. Settings says so, and Update asks first.
+- When the branch has another text for a migration that ran, the copy goes back too, and the test drive goes on with it.
+
+We rejected these options:
+
+- **A test drive on a copy of the data.** All that the user did in it is lost, so nobody uses it for more than a minute.
+- **Keep a database with a migration that `main` does not have.** The backend skips a migration number that it applied.
+  When `main` gets another migration with that number, it never runs and nothing says so.
+
+Consequences:
+
+- Only the database goes back. Notebook pages, Vault notes and changes sent to a Connector stay.
+- An Erase of one Fact does not reach the two copies. Erase Everything deletes both, and there is no way back after it
+  when the migrations do not fit: the database then stays as it is, with a warning in the log. `before.db` goes when the
+  test drive ends, and `left.db` when the next one starts.
+- The version a user goes back to must have `scripts/test-drive.sh`. An older one does not put the copy back.
+- Each person who can push to the repository can change what a test drive runs, as with a branch of their own.
+- An app from before this change does not offer Test drive until `make desktop-install` runs again.

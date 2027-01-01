@@ -18,7 +18,7 @@ use serde::Serialize;
 
 use crate::{
     login_env::login_env,
-    release::{self, Channel, Version},
+    release::{self, Channel, Newer, Version},
 };
 
 pub const BACKEND_PORT: u16 = 18080;
@@ -93,6 +93,8 @@ pub struct Stack {
     show: Box<dyn Fn(Screen) + Send + Sync>,
     state: Mutex<State>,
     update_available: AtomicBool,
+    /// When the copy of the database was made that Update would put back. None when Update keeps the user's data.
+    restores_from: Mutex<Option<u64>>,
     /// Held to read or write the channel together with what it makes available, so the two always agree.
     channel: Mutex<()>,
     /// The commit the running stack was started from. A failed update moves the checkout and not this.
@@ -131,6 +133,7 @@ impl Stack {
                 asking_to_quit: false,
             }),
             update_available: AtomicBool::new(false),
+            restores_from: Mutex::new(None),
             channel: Mutex::new(()),
             running: Mutex::new(None),
         }))
@@ -194,6 +197,10 @@ impl Stack {
         self.update_available.load(Ordering::Relaxed)
     }
 
+    pub fn restores_from(&self) -> Option<u64> {
+        *self.restores_from.lock().unwrap()
+    }
+
     /// Which versions Update moves to.
     pub fn channel(&self) -> Channel {
         Channel::read(&self.repo)
@@ -221,7 +228,39 @@ impl Stack {
     fn compare_with_channel(&self) -> Result<Option<String>, String> {
         let newer = release::newer(&self.repo, self.env(), self.channel());
         self.update_available.store(matches!(newer, Ok(Some(_))), Ordering::Relaxed);
-        newer
+        let restores_from = match &newer {
+            Ok(Some(newer)) if newer.from_test_drive => {
+                self.ask_what_update_restores(newer).unwrap_or_else(|reason| {
+                    self.log.line("desktop", &format!("could not tell if Update keeps the data: {reason}"));
+                    None
+                })
+            }
+            _ => None,
+        };
+        *self.restores_from.lock().unwrap() = restores_from;
+        newer.map(|newer| newer.map(|newer| newer.name))
+    }
+
+    /// The Makefile knows where the user's database is, and `scripts/test-drive.sh` what it went through.
+    fn ask_what_update_restores(&self, newer: &Newer) -> Result<Option<u64>, String> {
+        let how = if self.channel() == Channel::TestDrive { "stay" } else { "leave" };
+        let output = Command::new("make")
+            .args([
+                "--silent",
+                "test-drive-outlook",
+                &format!("TARGET={}", newer.target),
+                &format!("HOW={how}"),
+            ])
+            .current_dir(&self.repo)
+            .env_clear()
+            .envs(self.env().iter().cloned())
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("could not run make: {e}"))?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().parse().ok())
     }
 
     /// Looks for a new version now and then, so the client can offer Update when there is one.
@@ -299,6 +338,7 @@ impl Stack {
                 match channel {
                     Channel::Stable => "Getting the newest release and building it",
                     Channel::Latest => "Getting the newest changes and building them",
+                    Channel::TestDrive => "Getting the test drive and building it",
                 },
             );
             stack.run("update", "make", &["desktop-update", &format!("UPDATE_CHANNEL={channel}")])?;

@@ -1,3 +1,5 @@
+use std::{fs, io::ErrorKind, path::Path};
+
 use pa_application::port::outbound::{ErasedData, PersonalDataStore, StoreError};
 use rusqlite::Connection;
 
@@ -56,8 +58,29 @@ fn count(c: &Connection, table: &str) -> rusqlite::Result<usize> {
     c.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get::<_, i64>(0)).map(|n| n as usize)
 }
 
+/// The copies of the database that a test drive keeps beside it (ADR 0091, `scripts/test-drive.sh`).
+fn erase_test_drive_copies(database: &Path) -> Result<(), StoreError> {
+    let Some(dir) = database.parent().map(|parent| parent.join("test-drive")) else { return Ok(()) };
+    for copy in ["before.db", "left.db"] {
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            match fs::remove_file(dir.join(format!("{copy}{suffix}"))) {
+                Err(e) if e.kind() != ErrorKind::NotFound => {
+                    return Err(StoreError(format!("erase a copy of the database: {}", e.kind())));
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
 impl PersonalDataStore for SqliteStore {
     fn erase_personal_data(&self) -> Result<ErasedData, StoreError> {
+        // First, so a copy that cannot be deleted stops the erase while the user can still see what is held.
+        let database = self.with(|c| Ok(c.path().filter(|path| !path.is_empty()).map(str::to_owned)))?;
+        if let Some(database) = database {
+            erase_test_drive_copies(Path::new(&database))?;
+        }
         self.atomic(|c| {
             let erased = ErasedData {
                 sessions: count(c, "sessions")?,

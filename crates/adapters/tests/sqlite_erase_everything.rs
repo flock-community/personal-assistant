@@ -635,3 +635,17 @@ fn the_store_takes_new_personal_data_after_it() {
     assert_eq!(SessionRepository::all(&store).unwrap().len(), 1);
     assert_eq!(RelationStore::all(&store).unwrap().len(), 1);
 }
+
+#[test]
+fn the_copies_of_a_test_drive_go_too() {
+    let dir = TempDir::new().unwrap();
+    let store = SqliteStore::open(&dir.path().join("pa.db")).unwrap();
+    let copies = dir.path().join("test-drive");
+    std::fs::create_dir(&copies).unwrap();
+    for name in ["before.db", "before.db-journal", "left.db", "migrations"] {
+        std::fs::write(copies.join(name), "x").unwrap();
+    }
+    store.erase_personal_data().unwrap();
+    let left: Vec<_> = std::fs::read_dir(&copies).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(left, ["migrations"]);
+}

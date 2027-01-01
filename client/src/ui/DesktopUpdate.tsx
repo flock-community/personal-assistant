@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { desktop, desktopPost, readDesktop, startWork } from "./desktop";
+import { restoreText } from "./UpdatesSection";
 
 export type CheckOutcome = "available" | "current" | "failed" | "busy";
 
@@ -30,6 +32,7 @@ export function DesktopUpdate() {
   const state = useSyncExternalStore(desktop.subscribe, desktop.state, desktop.state);
   const work = useSyncExternalStore(desktop.subscribe, desktop.work, desktop.work);
   const [outcome, setOutcome] = useState<CheckOutcome | null>(null);
+  const [confirming, setConfirming] = useState(false);
 
   const restarting = work === "updating" || work === "restarting";
 
@@ -79,7 +82,14 @@ export function DesktopUpdate() {
 
   const running = work ?? (state.busy ? "updating" : null);
   const available = state.updateAvailable;
-  const availableTitle = channel === "latest" ? "Get the newest changes, build them and restart" : outcomeTitle.available;
+  const availableTitle =
+    channel === "latest"
+      ? "Get the newest changes, build them and restart"
+      : channel === "test-drive"
+        ? "Get the test drive, build it and restart"
+        : outcomeTitle.available;
+  const restoresFrom = state.restoresFrom ?? null;
+  const update = () => startWork("updating", "update");
   const updateTitle =
     running === "checking"
       ? "Checking for updates"
@@ -95,7 +105,7 @@ export function DesktopUpdate() {
     <>
       <button
         type="button"
-        onClick={running ? undefined : available ? () => startWork("updating", "update") : checkNow}
+        onClick={running ? undefined : available ? (restoresFrom === null ? update : () => setConfirming(true)) : checkNow}
         aria-disabled={running !== null}
         aria-busy={running === "checking" || running === "updating"}
         aria-describedby={outcome ? "desktop-update-outcome" : undefined}
@@ -111,6 +121,26 @@ export function DesktopUpdate() {
       <span id="desktop-update-outcome" role="status" className="sr-only">
         {outcome ? outcomeText[outcome] : ""}
       </span>
+      {confirming && restoresFrom !== null && (
+        <ConfirmDialog label="Put your data back?" onClose={() => setConfirming(false)}>
+          <p className="m-0 text-sm text-muted">{restoreText(restoresFrom)}</p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="hud-button hud-button-danger-solid"
+              onClick={() => {
+                setConfirming(false);
+                update();
+              }}
+            >
+              Update
+            </button>
+            <button type="button" className="hud-button" onClick={() => setConfirming(false)}>
+              Cancel
+            </button>
+          </div>
+        </ConfirmDialog>
+      )}
     </>
   );
 }
