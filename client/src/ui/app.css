@@ -4929,7 +4929,7 @@ body {
   opacity: 0;
 }
 
-/* The rings always turn: a faint drift at rest, faster with the work (spinRate). Offline they stop and the core flickers. */
+/* The rings always turn: a slow spin at rest, faster with the work (spinRate). Offline they stop and the core flickers. */
 .reactor[data-state="offline"] .r-ring {
   animation-play-state: paused;
 }
