@@ -82,6 +82,14 @@ impl Desk {
         self.services.matters.sweep().await.unwrap().expect("a sweep ran").outcome
     }
 
+    /// An hour later the assistant looks on its own: how often it asked the model.
+    async fn wakes_asked(&self) -> usize {
+        let before = self.prompts().len();
+        self.advance(60);
+        self.services.matters.wake().await;
+        self.prompts().len() - before
+    }
+
     async fn matters(&self) -> Vec<Matter> {
         self.services.matters.view().await.unwrap().matters
     }
@@ -166,13 +174,28 @@ async fn what_the_model_saw_is_not_shown_again_until_it_changes() {
     let desk = Desk::new();
     let id = desk.task("Renew the passport", Some("2026-11-10")).await;
     assert_eq!(desk.sweep().await, SweepOutcome::Nothing);
-    assert_eq!(desk.sweep().await, SweepOutcome::Unchanged);
-    assert_eq!(desk.prompts().len(), 1);
+    assert_eq!(desk.wakes_asked().await, 0);
 
     desk.services.tasks.edit_task(id, "Renew the passport", "The photo is ready", None).await.unwrap();
 
-    assert_eq!(desk.sweep().await, SweepOutcome::Nothing);
+    assert_eq!(desk.wakes_asked().await, 1);
     assert!(desk.prompts()[1].contains("The photo is ready"));
+}
+
+#[tokio::test]
+async fn a_look_the_user_asks_for_shows_everything_again_with_the_new_first() {
+    let desk = Desk::new();
+    desk.task("Renew the passport", Some("2026-11-10")).await;
+    desk.wakes_asked().await;
+    desk.task("Choose a hotel", None).await;
+
+    assert_eq!(desk.sweep().await, SweepOutcome::Nothing);
+    assert_eq!(desk.sweep().await, SweepOutcome::Nothing);
+
+    let prompts = desk.prompts();
+    assert!(prompts[1].contains("1. task · Choose a hotel"), "{}", prompts[1]);
+    assert!(prompts[1].contains("2. task · Renew the passport"), "{}", prompts[1]);
+    assert!(prompts[2].contains("1. task · Renew the passport"), "{}", prompts[2]);
 }
 
 #[tokio::test]
@@ -185,8 +208,7 @@ async fn a_task_that_stands_still_for_two_weeks_is_shown_again_once() {
 
     assert_eq!(desk.sweep().await, SweepOutcome::Nothing);
     assert!(desk.prompts()[1].contains("[not changed for 14 days]"));
-    desk.advance(24 * 60);
-    assert_eq!(desk.sweep().await, SweepOutcome::Unchanged);
+    assert_eq!(desk.wakes_asked().await, 0);
 }
 
 #[tokio::test]

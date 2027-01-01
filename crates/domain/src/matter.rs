@@ -255,6 +255,33 @@ pub fn candidates(items: Vec<Item>, seen: impl Fn(&str) -> Option<SeenItem>, ope
     new
 }
 
+/// The items for a Sweep the user asks for: the new ones, then what the model saw before as far as there is room. What
+/// an open or answered Matter is about, or the user dismissed, stays out until it changes.
+pub fn candidates_again(
+    items: Vec<Item>,
+    seen: impl Fn(&str) -> Option<SeenItem>,
+    matters: &[Matter],
+) -> Vec<Item> {
+    let (open, closed): (Vec<Matter>, Vec<Matter>) =
+        matters.iter().cloned().partition(|matter| matter.state == MatterState::Open);
+    let mut shown = candidates(items.clone(), &seen, &open);
+    let skipped: HashSet<String> = open
+        .iter()
+        .chain(closed.iter().filter(|matter| matter.state == MatterState::Answered))
+        .flat_map(|matter| matter.sources.iter().map(|source| source.key.clone()))
+        .chain(shown.iter().map(|item| item.source.key.clone()))
+        .collect();
+    let mut again: Vec<Item> = items
+        .into_iter()
+        .filter(|item| !skipped.contains(&item.source.key))
+        .filter(|item| seen(&item.source.key).is_none_or(|seen| !seen.muted))
+        .collect();
+    again.sort_by_key(|item| item.signal.is_none());
+    shown.extend(again);
+    shown.truncate(MAX_ITEMS);
+    shown
+}
+
 /// What the program does when the user picks an option. Each one changes only the user's own Tasks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MatterAct {

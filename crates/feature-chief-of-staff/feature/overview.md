@@ -7,6 +7,6 @@ Work gets stuck because a decision got buried. While you are idle, the assistant
 - **The list stays short.** With as many decisions open as you allow, it stops looking for more until you answered one.
 - **It closes what settles itself**: a decision about a task that is done, or about an event that is over.
 
-It reads on the model on this laptop, so it can miss something or ask about something that is clear to you. It looks at each thing once, and again when you change it or when a Task becomes due, late or two weeks old. What is late or due soon comes first.
+It reads on the model on this laptop, so it can miss something or ask about something that is clear to you. On its own it looks at each thing once, and again when you change it or when a Task becomes due, late or two weeks old. **Look now** reads everything again, except what you answered or dismissed. What is late or due soon comes first.
 
 It keeps the quiet hours and the idle time of Scheduled tasks, gives way as soon as you start a conversation, and works only while the laptop is awake.

@@ -106,6 +106,13 @@ export function skippedText(skipped: string): string {
   return "It did not look.";
 }
 
+/** What "Look now" says of itself; nothing when the last look on the list says it. It reads again what it read before. */
+export function lookedText(result: MatterSweepResult): string | undefined {
+  if (!result.ran) return skippedText(result.skipped);
+  if (result.sweep?.outcome !== "unchanged") return undefined;
+  return "Nothing left to read: all of it is on the list, answered or dismissed.";
+}
+
 /** The sentence for a call that failed; anything unexpected is thrown on. */
 function problemOf(error: unknown): string {
   if (error instanceof Unreachable) return "The backend is unreachable. Nothing was changed.";
@@ -191,7 +198,7 @@ export function useMatters(transport: MattersTransport, on: boolean, viewOpen: b
         return problemOf(error);
       }
       await refresh();
-      return result.ran ? undefined : skippedText(result.skipped);
+      return lookedText(result);
     },
   };
 }
