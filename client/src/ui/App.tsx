@@ -2609,7 +2609,6 @@ export function App() {
             view={viewKey && VIEW_NAMES[viewKey]}
             sessionsDrawerId={SESSIONS_DRAWER}
             telemetryDrawerId={TELEMETRY_DRAWER}
-            showReactor={!isColdOpen}
             reactor={reactor}
             flow={flow}
             tokensPerSecond={stats?.tokensPerSecond ?? 0}

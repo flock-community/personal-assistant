@@ -183,6 +183,12 @@
   --color-on-accent: #121315;
   --color-core: #ffffff;
   --color-glow: #b8c7d638;
+  /* The reactor alone keeps a touch of blue, with a sheen across it: grey rings read flat. */
+  --color-reactor: #7fb0ea;
+  --color-light: #6ea8fe;
+  --color-reactor-sheen: #e3efff;
+  --color-reactor-shade: #5f86b8;
+  --color-reactor-caption: #93bdee;
   --color-user: #c3c9d214;
   --color-ok: #9fcfa8;
   --color-vignette: #00000080;
@@ -464,16 +470,6 @@ body {
 
   .ticker {
     background: color-mix(in oklab, var(--color-page) 55%, transparent);
-  }
-
-  .brand-mark {
-    border-radius: 50%;
-    border: 1px solid var(--color-line);
-    background: radial-gradient(circle, var(--color-core) 0 14%, var(--color-light) 20%, transparent 46%);
-    box-shadow:
-      inset 0 0 0 5px var(--color-page),
-      inset 0 0 0 6px var(--color-line),
-      0 0 14px var(--color-glow);
   }
 
   .link-status {
@@ -4936,18 +4932,6 @@ body {
 /* The rings always turn: a faint drift at rest, faster with the work (spinRate). Offline they stop and the core flickers. */
 .reactor[data-state="offline"] .r-ring {
   animation-play-state: paused;
-}
-
-/* The header's reactor takes over from the large one of the cold open: it shrinks into place. */
-.reactor-arrive {
-  animation: reactor-arrive var(--dur-slow) var(--ease-out);
-}
-
-@keyframes reactor-arrive {
-  from {
-    transform: scale(1.8);
-    opacity: 0;
-  }
 }
 
 .reactor[data-state="approval"] .r-core {

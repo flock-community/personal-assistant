@@ -31,8 +31,6 @@ export interface HeaderProps {
   title: string;
   /** The open view's name ("Mail", "Settings"), which then takes the heading. */
   view?: string;
-  /** The small reactor is left out at the cold open, where the large one is the page. */
-  showReactor: boolean;
   reactor: ReactorState;
   flow: number;
   tokensPerSecond: number;
@@ -85,7 +83,6 @@ function DrawerToggle({
 export function Header({
   title,
   view,
-  showReactor,
   reactor,
   flow,
   tokensPerSecond,
@@ -124,11 +121,7 @@ export function Header({
           className="md:hidden"
           icon={<path d="M2 3.5h12M2 8h12M2 12.5h8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />}
         />
-        {showReactor ? (
-          <Reactor state={reactor} flow={flow} tokensPerSecond={tokensPerSecond} className="reactor-arrive h-10 w-10 flex-none" />
-        ) : (
-          <span aria-hidden="true" className="brand-mark h-10 w-10 flex-none" />
-        )}
+        <Reactor state={reactor} flow={flow} tokensPerSecond={tokensPerSecond} className="h-10 w-10 flex-none" />
         <div className="min-w-0 flex-1">
           {view ? (
             <>
