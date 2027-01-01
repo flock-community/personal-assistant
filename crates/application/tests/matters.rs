@@ -474,7 +474,10 @@ async fn a_later_look_knows_what_the_user_decided() {
     desk.fakes.model.matters_reply(Ok(vec![news]));
     assert_eq!(desk.sweep().await, SweepOutcome::Raised);
     let context = desk.matters().await.remove(0).context;
-    assert_eq!(context, "It is overdue. You decided this before on 2026-11-16: Option 1.");
+    assert_eq!(
+        context,
+        "It is overdue. You decided before on 2026-11-16: Renew the passport or let it lapse? Option 1."
+    );
 }
 
 #[tokio::test]

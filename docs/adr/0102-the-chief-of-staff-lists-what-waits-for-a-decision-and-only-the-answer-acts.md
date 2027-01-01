@@ -39,7 +39,7 @@ two need a Matter about exactly one Task. Every other act becomes "record the an
 do adds it as a Task, unless the Matter is about a Task already.
 
 The user decides on what the Matter says, so a day in it has to be right. The program leaves out a sentence of the model
-that names a day its items do not hold, and the client shows the due day of the item itself.
+that names a day or an amount its items do not hold, and the client shows the due day of the item itself.
 
 A sweep writes only its own list. An act happens when the user picks the option and presses Answer. The client says what
 the program will do in the program's own words, next to the consequence that the model wrote. An answer is also written
@@ -50,7 +50,8 @@ The user's decisions are read again in two places. A sweep shows the model up to
 reads first. The model says which one a question repeats and what is new since then. Without anything new the program
 drops the question, and with it the program writes the earlier choice under the new question. In a chat the model has a
 Lookup, `decisions_search`, that reads the Matters on this machine and changes nothing. Like a Lookup in the Vault it
-needs no Approval, and what it returns is marked as data, because it can hold the text of a mail.
+needs no Approval, and what it returns is marked as data, because it can hold the text of a mail. A note does not
+change when the user decides, so a Lookup that reads a note in a chat gets the decisions about that note above its text.
 
 A Matter closes when the user answers it or says that it needs no decision, when all its Tasks are done or gone, or when
 its event is over. One that needed no decision comes back only when its item changes.

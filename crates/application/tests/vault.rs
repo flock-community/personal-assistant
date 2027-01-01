@@ -13,6 +13,8 @@ use pa_application::settings::Settings;
 use pa_application::testing::Fakes;
 use pa_domain::connector::PendingApproval;
 use pa_domain::connector::{ApprovalChoice, ToolKind};
+use pa_domain::matter::{ItemKind, Matter, MatterAnswer, MatterSource, MatterState};
+use pa_domain::model::MatterId;
 use pa_domain::vault::{VaultChoice, note_version};
 use support::{App, settings};
 
@@ -675,4 +677,48 @@ async fn an_ampersand_read_escaped_is_changed_and_written_as_the_raw_character()
     let request = asked(&app, "write it").await;
     approve(&app, &request).await;
     assert_eq!(app.fakes.vault.get("Pairs.md").as_deref(), Some("Salt & pepper"));
+}
+
+#[tokio::test]
+async fn a_note_comes_with_what_the_user_decided_about_it_while_the_chief_of_staff_is_on() {
+    let mut on = configured();
+    on.chief_of_staff.enabled = true;
+    for (settings, shown) in [(on, true), (configured(), false)] {
+        let app = App::on(fakes(), settings);
+        let at = "2026-09-23T12:00:00Z".parse().unwrap();
+        let note = MatterSource {
+            kind: ItemKind::Note,
+            key: "note:Projects/House.md".into(),
+            label: "Projects/House.md".into(),
+            target: Some("Projects/House.md".into()),
+        };
+        let matter = Matter {
+            id: MatterId::mint(),
+            title: "Raise the offer on the flat?".into(),
+            context: String::new(),
+            sources: vec![note],
+            waiting_for: None,
+            options: Vec::new(),
+            recommended: None,
+            reason: String::new(),
+            due: None,
+            ends: None,
+            state: MatterState::Answered,
+            opened_at: at,
+            closed_at: Some(at),
+            answer: Some(MatterAnswer { option: None, text: Some("Keep it as it is".into()) }),
+            outcome: None,
+        };
+        app.fakes.ports().matters.save_matter(&matter, 10).unwrap();
+        app.fakes.model.call("vault_read", r#"{"path":"Projects/House.md"}"#);
+        app.fakes.model.reply(Ok("You keep the offer."));
+
+        app.send(None, "what did I choose for the flat?").await;
+
+        let line = "[The user decided on 2026-09-23: Raise the offer on the flat? Keep it as it is]";
+        let turn = app.fakes.model.last_turn();
+        assert_eq!(turn.exchanges[0].result.contains(line), shown, "{}", turn.exchanges[0].result);
+        let context = format!("{:?}", turn.context);
+        assert_eq!(context.contains(line), shown, "{context}");
+    }
 }

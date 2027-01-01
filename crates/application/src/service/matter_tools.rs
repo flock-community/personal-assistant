@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use pa_domain::connector::{ConnectorTool, ToolKind};
-use pa_domain::matter::{Matter, MatterState};
+use pa_domain::matter::{ItemKind, Matter, MatterState};
 use pa_domain::vault::text;
 use serde_json::Value;
 
-use crate::port::outbound::{Connector, ConnectorError, MatterStore};
+use crate::port::outbound::{Connector, ConnectorError, MatterStore, StoreError};
 use crate::settings::LiveSettings;
 
 const NAME: &str = "decisions";
@@ -28,6 +28,40 @@ impl MatterTools {
     pub fn new(store: Arc<dyn MatterStore>, settings: LiveSettings) -> Self {
         Self { store, settings }
     }
+}
+
+/// What the user decided about the notes that `reading` names, one line each, newest first. Empty while the chief of
+/// staff is off. A note does not change when the user decides, so what the model reads there can be out of date.
+pub(super) fn decided_about_notes(
+    store: &dyn MatterStore,
+    settings: &LiveSettings,
+    reading: &str,
+) -> Result<String, StoreError> {
+    let all = settings.get();
+    if !all.chief_of_staff.enabled {
+        return Ok(String::new());
+    }
+    let named = |matter: &Matter| {
+        matter.sources.iter().any(|source| {
+            source.kind == ItemKind::Note
+                && source.target.as_deref().is_some_and(|path| reading.contains(path))
+        })
+    };
+    let mut matters: Vec<Matter> = store
+        .matters()?
+        .into_iter()
+        .filter(|matter| matter.state == MatterState::Answered && named(matter))
+        .collect();
+    matters.sort_by_key(|matter| std::cmp::Reverse(matter.closed_at));
+    Ok(matters
+        .iter()
+        .take(MAX_RESULTS)
+        .filter_map(|matter| {
+            let day = matter.closed_at?.with_timezone(&all.place.zone).date_naive();
+            let choice = text(&matter.choice()?, MAX_TEXT);
+            Some(format!("[The user decided on {day}: {} {choice}]\n", matter.title))
+        })
+        .collect())
 }
 
 fn holds(matter: &Matter, words: &[String]) -> bool {
@@ -57,7 +91,7 @@ impl Connector for MatterTools {
     fn tools(&self) -> Vec<ConnectorTool> {
         vec![ConnectorTool {
             name: "search".into(),
-            description: "Look up what the user decided in Decisions, the list of the chief of staff, newest first: the question, the day, what they chose and what came of it. It also lists the questions that are still open. Use it when the user asks what they decided or chose, or what waits for a decision, and before you advise on something they may have decided already. It changes nothing: the user answers in Decisions.".into(),
+            description: "Look up what the user decided in Decisions, the list of the chief of staff, newest first: the question, the day, what they chose and what came of it. It also lists the questions that are still open. Use it first, before the notes, for every question about what the user decided, chose, picked or agreed to, and for what waits for a decision. A note can still hold the question after the user answered it here. Use it also before you advise on something they may have decided already. It changes nothing: the user answers in Decisions.".into(),
             parameters_schema: r#"{"type":"object","properties":{"query":{"type":"string","description":"One or two words the decision is about, such as a name. Leave it out for the newest decisions."}}}"#.into(),
             kind: ToolKind::Lookup,
             choices: Vec::new(),

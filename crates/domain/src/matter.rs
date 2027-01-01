@@ -37,6 +37,7 @@ pub const MAX_ANSWER: usize = 2_000;
 const MAX_POSTPONE_DAYS: i64 = 90;
 const MAX_TITLE: usize = 140;
 const MAX_CONTEXT: usize = 600;
+const SHORT_CONTEXT: usize = 60;
 const MAX_LABEL: usize = 80;
 const MAX_CONSEQUENCE: usize = 200;
 const MAX_NAME: usize = 80;
@@ -550,19 +551,22 @@ pub fn accepted(
             .collect();
         own.sort_unstable();
         own.dedup();
-        let source: Vec<String> = own
+        let mut source: Vec<String> = own
             .iter()
             .map(|index| &items[*index])
             .map(|item| format!("{} {}", item.content, item.signal.as_deref().unwrap_or_default()))
             .collect();
+        source.push(draft.earlier.clone());
         let ground = Ground::new(&source.join("\n"), today);
         let mut title = text(&draft.title, MAX_TITLE);
         if let (false, false, Some(first)) = (title.is_empty(), ground.holds(&title), own.first()) {
             title = items[*first].source.label.clone();
         }
-        let mut context = ground.keep(&text(&draft.context, MAX_CONTEXT));
-        if let (true, false, Some(first)) = (context.is_empty(), draft.context.trim().is_empty(), own.first())
-        {
+        let written = text(&draft.context, MAX_CONTEXT);
+        let mut context = ground.keep(&written);
+        // What is left of a context can say too little: the item itself says more.
+        let cut = context.len() < written.len() && context.chars().count() < SHORT_CONTEXT;
+        if let (true, Some(first)) = (cut, own.first()) {
             context = text(&items[*first].content, MAX_CONTEXT);
         }
         if !draft.earlier.is_empty() {
@@ -677,7 +681,7 @@ pub fn without_repeats(drafts: Vec<DraftMatter>, decided: &[Matter], zone: Tz) -
 fn earlier_line(matter: &Matter, zone: Tz) -> String {
     let choice = text(&matter.choice().unwrap_or_default(), MAX_CHOICE);
     let day = matter.closed_at.map(|at| format!(" on {}", at.with_timezone(&zone).date_naive()));
-    format!("You decided this before{}: {choice}.", day.unwrap_or_default())
+    format!("You decided before{}: {} {choice}.", day.unwrap_or_default(), text(&matter.title, MAX_TITLE))
 }
 
 #[cfg(test)]
@@ -803,8 +807,8 @@ mod tests {
         assert!(again("go?", 0, "").is_empty(), "the same question, which the model did not say");
         assert!(!again("Which lamp?", 0, "").is_empty());
         let changed = again("Accept it?", 1, "It costs more.").remove(0);
-        assert!(changed.context.contains("You decided this before on "), "{}", changed.context);
-        assert!(changed.context.ends_with(": Option 0. Call them."), "{}", changed.context);
+        assert!(changed.context.contains("You decided before on "), "{}", changed.context);
+        assert!(changed.context.ends_with(": Go? Option 0. Call them."), "{}", changed.context);
     }
 
     #[test]

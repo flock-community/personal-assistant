@@ -230,7 +230,9 @@ impl Services {
                 .switched(settings.clone()),
         );
         let mut connectors = ports.connectors.clone();
-        connectors.push(Arc::new(VaultTools::new(vault.clone())));
+        connectors.push(Arc::new(
+            VaultTools::new(vault.clone()).with_decisions(ports.matters.clone(), settings.clone()),
+        ));
         connectors.push(Arc::new(MatterTools::new(ports.matters.clone(), settings.clone())));
         let outbound = Arc::new(
             OutboundPort::new(

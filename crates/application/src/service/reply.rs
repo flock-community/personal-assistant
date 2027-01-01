@@ -26,6 +26,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::assistant::RENAME_TOOL;
 use super::calendar_tools::{CALENDAR_APPROVAL, CalendarTools};
+use super::matter_tools::decided_about_notes;
 use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress};
 use super::page_images::{PDFS_KEPT, PageImages, Pages};
 use super::tasks::TASKS_APPROVAL;
@@ -1097,7 +1098,12 @@ impl Core {
     /// The notes the user changed most recently, after the calendar block (ADR 0037), or None when no Vault is in
     /// use or it holds no notes.
     fn vault_block(&self) -> Option<String> {
-        let notes = self.vault.recent(RECENT_IN_CONTEXT)?;
+        let mut notes = self.vault.recent(RECENT_IN_CONTEXT)?;
+        for note in &mut notes {
+            // The turn goes on without them.
+            let decided = decided_about_notes(&*self.ports.matters, &self.settings, &note.path);
+            note.excerpt.insert_str(0, &decided.unwrap_or_default());
+        }
         vault_block(&notes, self.settings().place.zone, self.budget().vault, self.tokens.as_ref())
     }
 

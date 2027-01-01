@@ -1,5 +1,5 @@
-//! Which days a text of the model may name. The user decides on them, so a day stays only when the items the Matter is
-//! about hold it, in some form. The client shows the due day itself.
+//! Which days and amounts a text of the model may name. The user decides on them, so one stays only when the items the
+//! Matter is about hold it, in some form. The client shows the due day itself.
 
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -27,6 +27,13 @@ static AGO: LazyLock<Regex> =
 static ORDINAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(\d{1,2})(?:st|nd|rd|th)\b").expect("valid pattern"));
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}+").expect("valid pattern"));
+static AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)[€$£]\s?(\d[\d.,]*)|(\d[\d.,]*)\s?(?:[€$£]|(?:euros?|eur|dollars?|pounds?)\b)")
+        .expect("valid pattern")
+});
+static FIGURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d[\d.,]*").expect("valid pattern"));
+/// The number the prompt gives an item. The user never sees it.
+static ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bitems? \d").expect("valid pattern"));
 /// The end of a sentence, with the space after it.
 static END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[.!?]\s+").expect("valid pattern"));
 
@@ -124,10 +131,23 @@ fn named(text: &str) -> Named {
     found
 }
 
+/// "2,400", "2.400" and "2400.00" are one amount.
+fn figure(text: &str) -> String {
+    let text = text.trim_end_matches(['.', ',']);
+    let whole = match text.rfind(['.', ',']) {
+        Some(at) if text.len() - at == 3 => (&text[..at], text[at + 1..].trim_end_matches('0')),
+        _ => (text, ""),
+    };
+    let digits: String = whole.0.chars().filter(char::is_ascii_digit).collect();
+    if whole.1.is_empty() { digits } else { format!("{digits}.{}", whole.1) }
+}
+
 /// What the items of one Matter say, to hold the model's texts against.
 pub(super) struct Ground {
     days: Named,
+    figures: HashSet<String>,
     ago: bool,
+    numbered: bool,
     foreign: bool,
 }
 
@@ -160,10 +180,16 @@ impl Ground {
             days.relative.insert((*date - today).num_days());
         }
         days.full = full;
-        Self { days, ago: AGO.is_match(items), foreign: foreign(items) }
+        Self {
+            days,
+            figures: FIGURE.find_iter(items).map(|found| figure(found.as_str())).collect(),
+            ago: AGO.is_match(items),
+            numbered: ITEM.is_match(items),
+            foreign: foreign(items),
+        }
     }
 
-    /// The text names no day that the items do not hold, and is in no script they do not use.
+    /// The text names no day and no amount that the items do not hold, no number of an item, and is in no script they do not use.
     pub(super) fn holds(&self, text: &str) -> bool {
         let said = named(text);
         said.full.is_subset(&self.days.full)
@@ -172,6 +198,11 @@ impl Ground {
             && said.weekdays.is_subset(&self.days.weekdays)
             && said.relative.is_subset(&self.days.relative)
             && (self.ago || !AGO.is_match(text))
+            && (self.numbered || !ITEM.is_match(text))
+            && AMOUNT
+                .captures_iter(text)
+                .filter_map(|found| found.get(1).or(found.get(2)))
+                .all(|found| self.figures.contains(&figure(found.as_str())))
             && self.readable(text)
     }
 
@@ -205,7 +236,8 @@ mod tests {
 
     #[test]
     fn a_day_the_items_do_not_hold_takes_its_sentence_with_it() {
-        let quote = ground("from Vos Bouw · Fri · Asks whether the quote is approved, before Monday.");
+        let quote =
+            ground("from Vos Bouw · Fri · Asks whether the quote of 40,000 euro is approved, before Monday.");
 
         assert_eq!(
             quote.keep("Vos asks for a yes. It ends on maandag (20 januari). The price is 40.000 euro."),
@@ -249,6 +281,17 @@ mod tests {
         assert!(!ground(late).holds("Petra promised it four days ago."));
         assert!(ground(late).holds("It is four days late."));
         assert!(ground("Petra wrote two days ago").holds("Petra wrote two days ago."));
+    }
+
+    #[test]
+    fn an_amount_or_an_item_number_the_items_do_not_hold_is_left_out() {
+        let hotels = ground("Alfama is 140 euro a night, Graça 95,50 euro. The deposit is 2,400 euro.");
+        for right in ["€140", "140€ a night", "95.50 euro", "€ 2.400", "2400 EUR", "3 nights"] {
+            assert!(hotels.holds(right), "{right}");
+        }
+        for wrong in ["The 15 € nightly saving", "€45", "2,500 euro", "Item 14 asks the same"] {
+            assert!(!hotels.holds(wrong), "{wrong}");
+        }
     }
 
     #[test]
