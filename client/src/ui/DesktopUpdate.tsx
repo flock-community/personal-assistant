@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { desktop, desktopPost, readDesktop } from "./desktop";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { desktop, desktopPost, readDesktop, startWork } from "./desktop";
 
 export type CheckOutcome = "available" | "current" | "failed" | "busy";
-type Work = "checking" | "updating" | "restarting";
 
 const IDLE_POLL_MS = 60_000;
 const WORK_POLL_MS = 2_000;
@@ -23,28 +22,27 @@ const outcomeTitle: Record<CheckOutcome, string> = {
 };
 
 /**
- * Update and Restart for the stack the desktop app runs (ADR 0029, ADR 0035), in its window and in a browser. Hidden
- * when no desktop app answers. The outline runs only while a check, an update or a relaunch is under way.
+ * Update for the stack the desktop app runs (ADR 0029, ADR 0035), in its window and in a browser. Hidden when no desktop
+ * app answers. The outline runs only while a check or an update is under way. The header is always there, so this also
+ * polls for the Restart in the settings (RestartSection) and reloads the client once it is over.
  */
 export function DesktopUpdate() {
   const state = useSyncExternalStore(desktop.subscribe, desktop.state, desktop.state);
-  const [work, setWork] = useState<Work | null>(null);
+  const work = useSyncExternalStore(desktop.subscribe, desktop.work, desktop.work);
   const [outcome, setOutcome] = useState<CheckOutcome | null>(null);
-  // The client restarts with the stack, so an update or relaunch is over once the app answered idle after going away.
-  const interrupted = useRef(false);
 
   const restarting = work === "updating" || work === "restarting";
 
   const poll = useCallback(async () => {
     const next = await readDesktop();
     if (!next) {
-      if (restarting) interrupted.current = true;
+      if (restarting) desktop.interrupted = true;
       else desktop.set(null);
       return;
     }
     desktop.set(next);
-    if (next.busy) interrupted.current = true;
-    else if (restarting && interrupted.current) location.reload();
+    if (next.busy) desktop.interrupted = true;
+    else if (restarting && desktop.interrupted) location.reload();
   }, [restarting]);
 
   const fast = restarting || Boolean(state?.busy);
@@ -65,23 +63,9 @@ export function DesktopUpdate() {
 
   if (!state) return null;
 
-  const start = (next: Work, path: string) => {
-    interrupted.current = false;
-    setOutcome(null);
-    setWork(next);
-    desktopPost(path).then(
-      (response) => {
-        if (!response.ok) setWork(null);
-      },
-      () => {
-        interrupted.current = true;
-      },
-    );
-  };
-
   const checkNow = () => {
     setOutcome(null);
-    setWork("checking");
+    desktop.setWork("checking");
     desktopPost("check")
       .then((response) => (response.ok ? (response.json() as Promise<{ outcome: CheckOutcome }>) : { outcome: "failed" as const }))
       .catch(() => ({ outcome: "failed" as const }))
@@ -90,7 +74,7 @@ export function DesktopUpdate() {
         const current = desktop.state();
         if (outcome === "available" && current) desktop.set({ ...current, updateAvailable: true });
       })
-      .finally(() => setWork(null));
+      .finally(() => desktop.setWork(null));
   };
 
   const running = work ?? (state.busy ? "updating" : null);
@@ -111,7 +95,7 @@ export function DesktopUpdate() {
     <>
       <button
         type="button"
-        onClick={running ? undefined : available ? () => start("updating", "update") : checkNow}
+        onClick={running ? undefined : available ? () => startWork("updating", "update") : checkNow}
         aria-disabled={running !== null}
         aria-busy={running === "checking" || running === "updating"}
         aria-describedby={outcome ? "desktop-update-outcome" : undefined}
@@ -127,20 +111,6 @@ export function DesktopUpdate() {
       <span id="desktop-update-outcome" role="status" className="sr-only">
         {outcome ? outcomeText[outcome] : ""}
       </span>
-      <button
-        type="button"
-        onClick={running ? undefined : () => start("restarting", state.relaunchPending ? "relaunch" : "restart")}
-        aria-disabled={running !== null}
-        aria-busy={running === "restarting"}
-        className="hud-button hud-button-quiet min-w-11 flex-none"
-        title={running === "restarting" ? "Restarting" : state.relaunchPending ? "Quit and open the rebuilt app" : "Restart the backend, the model server and the client"}
-      >
-        {running === "restarting" && <span aria-hidden="true" className="progress-edge" />}
-        <svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4 flex-none">
-          <path d="M13 8a5 5 0 1 1-1.5-3.5M12 1.5V5H8.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="square" />
-        </svg>
-        <span className="sr-only sm:not-sr-only">Restart</span>
-      </button>
     </>
   );
 }

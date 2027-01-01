@@ -173,6 +173,7 @@ import {
   subscribeClientUpdate,
 } from "./update";
 import { PhoneSettingsSection } from "./PhoneSettingsSection";
+import { RestartSection } from "./RestartSection";
 import { UpdatesSection } from "./UpdatesSection";
 import { ready as laptopReady } from "./transcription";
 import { canRecord } from "../capture/recorder";
@@ -2689,7 +2690,12 @@ export function App() {
                         />
                       )
                     }
-                    updates={<UpdatesSection />}
+                    updates={
+                      <>
+                        <UpdatesSection />
+                        <RestartSection />
+                      </>
+                    }
                     sync={syncActions}
                   />
                 ) : open?.kind === "mail" ? (

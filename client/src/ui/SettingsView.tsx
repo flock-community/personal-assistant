@@ -236,7 +236,7 @@ export function SettingsView({
   modes?: ModeActions;
   /** The settings of the phone, in the Android app (ADR 0044): they do not need the backend. */
   phone?: ReactNode;
-  /** The update channel, which the app that runs the stack keeps (ADR 0091): it does not need the backend. */
+  /** The update channel (ADR 0091) and Restart, both of the app that runs the stack: they do not need the backend. */
   updates?: ReactNode;
   /**
    * The task Extensions that are not a Feature, such as one the build no longer ships (ADR 0046). The others, and Whisper
