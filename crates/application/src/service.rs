@@ -253,7 +253,8 @@ impl Services {
             tokens.clone(),
         ));
         let consolidation = ConsolidationService::new(ports.clone());
-        let tasks = Arc::new(TaskService::new(ports.clone()));
+        let sync = Arc::new(Syncs::new(&ports));
+        let tasks = Arc::new(TaskService::new(ports.clone(), sync.clone()));
         let mail_informs = Arc::new(MailInformService::new(
             outbound.clone(),
             vault.clone(),
@@ -338,7 +339,6 @@ impl Services {
             modes.clone(),
             settings.clone(),
         ));
-        let sync = Arc::new(Syncs::new(&ports));
         let transcription = Arc::new(TranscriptionService::new(
             ports.transcriber.clone(),
             ports.speech.clone(),

@@ -808,9 +808,6 @@ async fn create_task(cx: &Cx, request: api::create_task::Request) -> Result<api:
         .tasks
         .create_task(project, &body.title, body.description.as_deref().unwrap_or_default(), due)
         .await;
-    if let Ok(TaskCreation::Created(task)) = &created {
-        sync_soon(cx, task.waiting_for()).await;
-    }
     answer(created, |created| match created {
         TaskCreation::Created(task) => Ok(api::create_task::Response200::new(dto::task(&task)).into()),
         TaskCreation::UnknownProject => project_not_found(),
@@ -844,25 +841,11 @@ async fn edit_task(cx: &Cx, request: api::edit_task::Request) -> Result<api::edi
     let Some(id) = uuid(&request.path.id).map(TaskId) else { return task_not_found() };
     let description = body.description.as_deref().unwrap_or_default();
     let edit = inbound(cx).tasks.edit_task_with_base(id, &body.title, description, due, base.as_ref()).await;
-    if let Ok(TaskEdit::Edited(task)) = &edit {
-        sync_soon(cx, task.waiting_for()).await;
-    }
     answer(edit, |edit| match edit {
         TaskEdit::Edited(task) => Ok(api::edit_task::Response200::new(dto::task(&task)).into()),
         TaskEdit::Unknown => task_not_found(),
         TaskEdit::Blank => blank_title(),
     })
-}
-
-/// A change waits for the next Sync of its Extension, which would be minutes away: ask for one now (it runs in the background, so
-/// nothing here waits on the Connector). The time in which both sides can change one task shrinks to seconds. The change
-/// is stored already, so a Sync view that cannot be read is no reason to fail the request: the next Sync sends it.
-async fn sync_soon(cx: &Cx, extension: Option<&str>) {
-    if let Some(extension) = extension
-        && let Err(error) = inbound(cx).sync.run_now(extension).await
-    {
-        tracing::warn!(error = ?error, "a Sync could not be requested after a change");
-    }
 }
 
 async fn dismiss_replaced(
@@ -883,9 +866,6 @@ async fn set_task_done(
 ) -> Result<api::set_task_done::Response> {
     let Some(id) = uuid(&request.path.id).map(TaskId) else { return task_not_found() };
     let done = inbound(cx).tasks.set_task_done(id, request.body.done).await;
-    if let Ok(Some(task)) = &done {
-        sync_soon(cx, task.waiting_for()).await;
-    }
     answer(done, |done| match done {
         Some(task) => Ok(api::set_task_done::Response200::new(dto::task(&task)).into()),
         None => task_not_found(),
@@ -895,9 +875,6 @@ async fn set_task_done(
 async fn delete_task(cx: &Cx, request: api::delete_task::Request) -> Result<api::delete_task::Response> {
     let Some(id) = uuid(&request.path.id).map(TaskId) else { return task_not_found() };
     let deleted = inbound(cx).tasks.delete_task(id).await;
-    if let Ok(Some(task)) = &deleted {
-        sync_soon(cx, task.waiting_for()).await;
-    }
     answer(deleted, |deleted| match deleted {
         Some(task) => Ok(api::delete_task::Response200::new(dto::task(&task)).into()),
         None => task_not_found(),
@@ -925,9 +902,6 @@ async fn create_subtask(
         .tasks
         .create_subtask(task, &body.title, body.description.as_deref().unwrap_or_default(), due)
         .await;
-    if let Ok(SubtaskCreation::Created(subtask)) = &created {
-        sync_soon(cx, subtask.waiting_for()).await;
-    }
     answer(created, |created| match created {
         SubtaskCreation::Created(subtask) => {
             Ok(api::create_subtask::Response200::new(dto::subtask(&subtask)).into())
@@ -956,9 +930,6 @@ async fn edit_subtask(cx: &Cx, request: api::edit_subtask::Request) -> Result<ap
     let description = body.description.as_deref().unwrap_or_default();
     let edit =
         inbound(cx).tasks.edit_subtask_with_base(id, &body.title, description, due, base.as_ref()).await;
-    if let Ok(TaskEdit::Edited(subtask)) = &edit {
-        sync_soon(cx, subtask.waiting_for()).await;
-    }
     answer(edit, |edit| match edit {
         TaskEdit::Edited(subtask) => Ok(api::edit_subtask::Response200::new(dto::subtask(&subtask)).into()),
         TaskEdit::Unknown => subtask_not_found(),
@@ -983,9 +954,6 @@ async fn set_subtask_done(
 ) -> Result<api::set_subtask_done::Response> {
     let Some(id) = uuid(&request.path.id).map(SubtaskId) else { return subtask_not_found() };
     let done = inbound(cx).tasks.set_subtask_done(id, request.body.done).await;
-    if let Ok(Some(subtask)) = &done {
-        sync_soon(cx, subtask.waiting_for()).await;
-    }
     answer(done, |done| match done {
         Some(subtask) => Ok(api::set_subtask_done::Response200::new(dto::subtask(&subtask)).into()),
         None => subtask_not_found(),
@@ -998,9 +966,6 @@ async fn delete_subtask(
 ) -> Result<api::delete_subtask::Response> {
     let Some(id) = uuid(&request.path.id).map(SubtaskId) else { return subtask_not_found() };
     let deleted = inbound(cx).tasks.delete_subtask(id).await;
-    if let Ok(Some(subtask)) = &deleted {
-        sync_soon(cx, subtask.waiting_for()).await;
-    }
     answer(deleted, |deleted| match deleted {
         Some(subtask) => Ok(api::delete_subtask::Response200::new(dto::subtask(&subtask)).into()),
         None => subtask_not_found(),

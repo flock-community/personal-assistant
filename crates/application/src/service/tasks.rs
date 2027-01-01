@@ -7,11 +7,12 @@ use pa_domain::model::{ApprovalId, ProjectId, SubtaskId, TaskId};
 use pa_domain::tasks::{Author, Change, Fields, Link, PendingChange, Project, Replaced, Subtask, Task};
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use super::Ports;
 use super::local_writes;
 use super::outbound::TurnInProgress;
-use super::sync::below_of;
+use super::sync::{Syncs, below_of};
 use crate::port::inbound::{
     Linked, SubtaskCreation, TaskAssignment, TaskCreation, TaskEdit, TaskError, Tasks,
 };
@@ -22,11 +23,12 @@ use serde_json::{Value, json};
 /// Subtasks; the model reaches them through the task tools' optional `subtask` and `subtask_of` arguments.
 pub struct TaskService {
     ports: Ports,
+    syncs: Arc<Syncs>,
 }
 
 impl TaskService {
-    pub fn new(ports: Ports) -> Self {
-        Self { ports }
+    pub fn new(ports: Ports, syncs: Arc<Syncs>) -> Self {
+        Self { ports, syncs }
     }
 
     /// What the user calls the Connector with this id: its Extension's display name, else the id.
@@ -865,15 +867,28 @@ impl TaskService {
         }
     }
 
-    fn mark_task(&self, task: &mut Task) -> Result<(), StoreError> {
+    /// Asks for a Sync now when something of the changed item waits for it: the next one on the interval can be minutes
+    /// away, and until it runs both sides can change the same task. It runs in the background, and it reads the store
+    /// only after the transaction this is called in, which holds the store.
+    fn sync_soon(&self, waiting_for: Option<&str>) {
+        if let Some(sync) = waiting_for.and_then(|connector| self.syncs.get(connector)) {
+            sync.notice();
+        }
+    }
+
+    /// Ends each change of a Task: marks what of it waits to be sent, and asks for the Sync that sends it.
+    fn changed_task(&self, task: &mut Task) -> Result<(), StoreError> {
         let changes = self.ports.sync.pending_changes()?;
         mark(&mut task.link, &mut task.unsent, &task.id.to_string(), &changes);
+        self.sync_soon(task.waiting_for());
         Ok(())
     }
 
-    fn mark_subtask(&self, subtask: &mut Subtask) -> Result<(), StoreError> {
+    /// As `changed_task`, for a Subtask.
+    fn changed_subtask(&self, subtask: &mut Subtask) -> Result<(), StoreError> {
         let changes = self.ports.sync.pending_changes()?;
         mark(&mut subtask.link, &mut subtask.unsent, &subtask.id.to_string(), &changes);
+        self.sync_soon(subtask.waiting_for());
         let all = self.ports.tasks.all_subtasks()?;
         subtask.below = self.below(&all)?.remove(&subtask.id).unwrap_or_default();
         Ok(())
@@ -1190,7 +1205,7 @@ impl TaskService {
             if let (Some(link), Some(before)) = (&task.link, &found) {
                 self.record_change(link, before.done, done, author)?;
             }
-            self.mark_task(&mut task)?;
+            self.changed_task(&mut task)?;
             Ok(Some(task))
         })
     }
@@ -1218,7 +1233,7 @@ impl TaskService {
             if let (Some(link), Some(before)) = (&subtask.link, &found) {
                 self.record_change(link, before.done, done, author)?;
             }
-            self.mark_subtask(&mut subtask)?;
+            self.changed_subtask(&mut subtask)?;
             Ok(Some(subtask))
         })
     }
@@ -1265,7 +1280,7 @@ impl TaskService {
                 && self.connected(&link)?
             {
                 self.record_create(&link.connector, task.id.to_string(), author)?;
-                task.unsent = Some(link.connector);
+                self.changed_task(&mut task)?;
             }
             Ok(TaskCreation::Created(task.clone()))
         })
@@ -1323,7 +1338,7 @@ impl TaskService {
             };
             if let (Some(connector), Author::User) = (connector, author) {
                 self.record_create(&connector, subtask.id.to_string(), author)?;
-                subtask.unsent = Some(connector);
+                self.changed_subtask(&mut subtask)?;
             }
             Ok(SubtaskCreation::Created(Box::new(subtask.clone())))
         })
@@ -1370,7 +1385,7 @@ impl TaskService {
                     self.drop_creates(&local_ids)?;
                     self.record_delete(&link.connector, &link.external_id, author)?;
                     let mut task = task;
-                    self.mark_task(&mut task)?;
+                    self.changed_task(&mut task)?;
                     Ok(Some(task))
                 }
                 (None, Some(create)) => {
@@ -1382,7 +1397,7 @@ impl TaskService {
                     self.drop_creates(&local_ids)?;
                     self.record_delete(&connector, &local_id, author)?;
                     let mut task = task;
-                    self.mark_task(&mut task)?;
+                    self.changed_task(&mut task)?;
                     Ok(Some(task))
                 }
                 _ => {
@@ -1417,7 +1432,7 @@ impl TaskService {
                     // The Connector deletes the sub-tasks below it, which are Subtasks here: they go with it.
                     self.record_delete(&link.connector, &link.external_id, author)?;
                     let mut subtask = subtask;
-                    self.mark_subtask(&mut subtask)?;
+                    self.changed_subtask(&mut subtask)?;
                     Ok(Some(subtask))
                 }
                 (None, Some(create)) => {
@@ -1427,7 +1442,7 @@ impl TaskService {
                     let connector = create.connector.clone();
                     self.record_delete(&connector, &local_id, author)?;
                     let mut subtask = subtask;
-                    self.mark_subtask(&mut subtask)?;
+                    self.changed_subtask(&mut subtask)?;
                     Ok(Some(subtask))
                 }
                 _ => {
@@ -1773,7 +1788,7 @@ impl Tasks for TaskService {
                 };
                 self.record_edit(link, &fields(before), &fields(&task), Author::User)?;
             }
-            self.mark_task(&mut task)?;
+            self.changed_task(&mut task)?;
             Ok(TaskEdit::Edited(task))
         })
     }
@@ -1862,7 +1877,7 @@ impl Tasks for TaskService {
                 };
                 self.record_edit(link, &fields(before), &fields(&subtask), Author::User)?;
             }
-            self.mark_subtask(&mut subtask)?;
+            self.changed_subtask(&mut subtask)?;
             Ok(TaskEdit::Edited(subtask))
         })
     }

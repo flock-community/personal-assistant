@@ -141,13 +141,9 @@ async fn a_change_to_an_item_of_one_extension_asks_only_that_extension_to_sync_a
     let id_of = |title: &str| tasks.iter().find(|t| t.title == title).unwrap().id;
 
     let milk = two.services.tasks.set_task_done(id_of("Milk"), true).await.unwrap().unwrap();
-    two.services.tasks.set_task_done(id_of("Report"), true).await.unwrap();
 
-    // Each change waits for its own Extension, under the same external id.
-    assert_eq!(milk.waiting_for(), Some("acme"));
-    assert_eq!(waiting(&two), [("acme".into(), "t1".into()), ("bolt".into(), "t1".into())]);
     // The request a change makes goes to the Extension of the item: the other one is not asked.
-    two.services.sync.run_now("acme").await.unwrap();
+    assert_eq!(milk.waiting_for(), Some("acme"));
     let running: Vec<_> = two
         .services
         .sync
@@ -158,6 +154,10 @@ async fn a_change_to_an_item_of_one_extension_asks_only_that_extension_to_sync_a
         .map(|v| (v.extension.id.clone(), v.status.running))
         .collect();
     assert_eq!(running, [("acme".to_string(), true), ("bolt".to_string(), false)]);
+
+    // Each change waits for its own Extension, under the same external id.
+    two.services.tasks.set_task_done(id_of("Report"), true).await.unwrap();
+    assert_eq!(waiting(&two), [("acme".into(), "t1".into()), ("bolt".into(), "t1".into())]);
 
     two.acme.complete_with(Ok(Some(done("Milk"))));
     two.acme.read(nothing("token-a2"));

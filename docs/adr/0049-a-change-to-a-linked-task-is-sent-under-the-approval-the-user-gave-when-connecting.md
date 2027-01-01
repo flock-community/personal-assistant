@@ -68,6 +68,8 @@ the client shows that a local change was replaced. A change on one side and a de
 - A Disclosure no longer needs a Session and a reply. Privacy Status and the Audit Export must show one without.
 - The service passes who made the change to the store. A request with no `Origin` header counts as the user today;
   that holds only while the backend listens on loopback.
+- A change to an item that has something to send asks for a Sync at once, so the time in which both sides can change
+  one task is seconds, not the interval. The Task service asks, so no caller has to remember it.
 - The Rank and a Task in no linked Project are never sent.
 - A user who wants to keep one kind of change on this machine cannot. The choice is the projects that are kept.
 - Completing a Linked Task that repeats follows ADR 0050.
