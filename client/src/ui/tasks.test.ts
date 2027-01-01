@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Project, Subtask, Task } from "../capture/port";
-import { close, failed, globalMove, origin, overdue, today, visible, replaced, initialTasksState, linkTarget, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, shownProjects, moveTo, open, showTab, taskProblem, tasksOf, changeable, completedNotice, completedWith, answerIsStale, mayRefetch, notSent, deleteTaskQuestion, deleteSubtaskQuestion, subtasksBelow, withoutDeleted, noticeNote, replacedSubtask, subtasksOf, withSubtasksOf, replacedNote } from "./tasks";
+import { close, failed, globalMove, origin, overdue, today, visible, replaced, initialTasksState, linkTarget, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, shownProjects, moveTo, open, showTab, taskProblem, tasksOf, changeable, completedNotice, completedWith, undoable, answerIsStale, mayRefetch, notSent, deleteTaskQuestion, deleteSubtaskQuestion, subtasksBelow, withoutDeleted, noticeNote, replacedSubtask, subtasksOf, withSubtasksOf, replacedNote } from "./tasks";
 
 const names = { acme: "Acme" };
 
@@ -104,6 +104,19 @@ describe("done Tasks", () => {
     expect(visible([a, b, c], true)).toEqual([a, b, c]);
   });
 
+  it("keep a Task just completed in the list until it has left", () => {
+    expect(visible([a, b, c], false, { [b.taskId]: "held" })).toEqual([a, b, c]);
+    expect(visible([a, b, c], false, { [b.taskId]: "leaving" })).toEqual([a, b, c]);
+    expect(visible([a, b, c], false, {})).toEqual([a, c]);
+  });
+
+  it("can be undone, except one that repeats at its Connector, which has moved to its next day there", () => {
+    const linked: Task = { ...a, linked: "acme" };
+    expect(undoable({ task: a, subtaskIds: [] })).toBe(true);
+    expect(undoable({ task: linked, subtaskIds: [] })).toBe(true);
+    expect(undoable({ task: { ...linked, repeats: "every day" }, subtaskIds: [] })).toBe(false);
+  });
+
   it("keep their place when a Task is moved past them in a list that hides them", () => {
     const ranked = [a, b, c];
     const move = globalMove(ranked, visible(ranked, false), 1, 0)!;
@@ -175,9 +188,9 @@ describe("Subtasks", () => {
   });
 
   it("says how many open Subtasks a completed Task took with it, and how many a deleted Task loses", () => {
-    expect(completedNotice(task("t1"), 0)).toBe("");
-    expect(completedNotice(task("t1"), 1)).toBe("Marked t1 done, and its 1 open subtask with it.");
-    expect(completedNotice(task("t1"), 2)).toBe("Marked t1 done, and its 2 open subtasks with it.");
+    expect(completedNotice({ task: task("t1"), subtaskIds: [] })).toBe("Marked t1 done.");
+    expect(completedNotice({ task: task("t1"), subtaskIds: ["s1"] })).toBe("Marked t1 done, and its 1 open subtask with it.");
+    expect(completedNotice({ task: task("t1"), subtaskIds: ["s1", "s2"] })).toBe("Marked t1 done, and its 2 open subtasks with it.");
     const subs = (n: number): Subtask[] => Array.from({ length: n }, (_, i) => ({ subtaskId: `s${i}`, taskId: "t1", title: `sub ${i}`, description: "", done: false }));
     expect(deleteTaskQuestion(task("t1"), subs(0))).toBe("Delete t1?");
     expect(deleteTaskQuestion(task("t1"), subs(1))).toBe("Delete t1? Its 1 subtask is deleted with it.");
@@ -286,10 +299,10 @@ describe("what is linked", () => {
   });
 
   it("the lists are read again only while nothing is in progress", () => {
-    const idle = { visible: true, busy: false, editing: false, confirming: false, drafting: false, dragging: false };
+    const idle = { visible: true, busy: false, editing: false, confirming: false, drafting: false, dragging: false, completing: false };
 
     expect(mayRefetch(idle)).toBe(true);
-    for (const flag of ["busy", "editing", "confirming", "drafting", "dragging"] as const) {
+    for (const flag of ["busy", "editing", "confirming", "drafting", "dragging", "completing"] as const) {
       expect(mayRefetch({ ...idle, [flag]: true }), flag).toBe(false);
     }
     expect(mayRefetch({ ...idle, visible: false })).toBe(false);

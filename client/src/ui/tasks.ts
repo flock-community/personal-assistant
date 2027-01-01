@@ -91,9 +91,22 @@ export function completedWith(subtasks: Subtask[], taskId: string): Subtask[] {
   return subtasks.map((subtask) => (subtask.taskId === taskId ? { ...subtask, done: true } : subtask));
 }
 
-/** What the user is told when a Task is completed with open Subtasks; empty when it has none. */
-export function completedNotice(task: Task, open: number): string {
-  return open === 0 ? "" : `Marked ${task.title} done, and its ${open} open ${open === 1 ? "subtask" : "subtasks"} with it.`;
+/** A Task the user just completed: as it was before, and the ids of the Subtasks that were completed with it. */
+export interface Completion {
+  task: Task;
+  subtaskIds: string[];
+}
+
+/** Completing a Task that repeats at its Connector moves it to its next day there at once (ADR 0050): marking it not
+ * done again does not bring that day back, so no Undo is offered. */
+export function undoable({ task }: Completion): boolean {
+  return !(task.linked && task.repeats);
+}
+
+/** What the user is told when a Task is completed, with how many open Subtasks went with it. */
+export function completedNotice({ task, subtaskIds }: Completion): string {
+  const open = subtaskIds.length;
+  return open === 0 ? `Marked ${task.title} done.` : `Marked ${task.title} done, and its ${open} open ${open === 1 ? "subtask" : "subtasks"} with it.`;
 }
 
 /** What the user calls each task Extension, by the id a link holds: the names the settings list. */
@@ -169,9 +182,15 @@ export function shownProjects(projects: Project[], showArchived: boolean): Proje
   return showArchived ? projects : projects.filter((project) => !project.archived);
 }
 
-/** The Tasks a list shows: done ones only when asked for; one the user deleted that the Connector has not answered is in no list. */
-export function visible(tasks: Task[], showDone: boolean): Task[] {
-  return tasks.filter((task) => !task.deleting && (showDone || !task.done));
+/** How long a Task the user just completed stays in its list, checked and crossed off, before it leaves. */
+export const COMPLETED_HOLD_MS = 2000;
+
+/** The Tasks the user just completed: each is held in its list, then leaves it. */
+export type Completing = Record<string, "held" | "leaving">;
+
+/** The Tasks a list shows: done ones only when asked for or while `completing`; one the user deleted that the Connector has not answered is in no list. */
+export function visible(tasks: Task[], showDone: boolean, completing: Completing = {}): Task[] {
+  return tasks.filter((task) => !task.deleting && (showDone || !task.done || task.taskId in completing));
 }
 
 /** A drag in a list that shows part of the global rank (a Project's backlog, or the Tasks not done) lands next to the
@@ -244,10 +263,12 @@ export interface Progress {
   confirming: boolean;
   drafting: boolean;
   dragging: boolean;
+  /** A Task just completed is still in its list. */
+  completing: boolean;
 }
 
 export function mayRefetch(progress: Progress): boolean {
-  return progress.visible && !progress.busy && !progress.editing && !progress.confirming && !progress.drafting && !progress.dragging;
+  return progress.visible && !progress.busy && !progress.editing && !progress.confirming && !progress.drafting && !progress.dragging && !progress.completing;
 }
 
 /** The answer to a background read is dropped when the user changed something after it was sent (`sent` and `now` count the user's actions). */
