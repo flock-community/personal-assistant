@@ -79,6 +79,34 @@ test("switching to a model that fits retries the reply on it", async ({ page }) 
   expect(await (await page.request.get("/models")).json()).toMatchObject({ current: GEMMA });
 });
 
+test("a reply lost before the page loaded shows as failed, not as Thinking", async ({ page }) => {
+  await page.goto("/");
+  await failForMemory(page);
+  const [listed] = (await (await page.request.get("/sessions")).json()) as { sessionId: string }[];
+  const session = (await (await page.request.get(`/sessions/${listed!.sessionId}`)).json()) as { messages: { messageId: string }[] };
+  // What the backend tells a client that connects after the reply was lost.
+  await page.routeWebSocket(/\/sessions\/[^/]+\/stream$/, (socket) => {
+    socket.send(
+      JSON.stringify({
+        kind: "FAILED",
+        sessionId: listed!.sessionId,
+        answers: session.messages.map((m) => m.messageId),
+        text: "",
+        stats: { promptTokens: 0, completionTokens: 0, window: 0, tokensPerSecond: 0 },
+        failure: "OTHER",
+      }),
+    );
+  });
+  await page.reload();
+
+  const alert = page.getByRole("region", { name: "Reply failed" });
+  await expect(alert).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("[data-reply-indicator]")).toHaveCount(0);
+
+  await alert.getByRole("button", { name: "Retry" }).click();
+  await expect(page.getByText("Stored.")).toBeVisible({ timeout: 10_000 });
+});
+
 test("the header light shows while memory is short and clears once a reply is written", async ({ page }) => {
   await page.goto("/");
   await failForMemory(page);

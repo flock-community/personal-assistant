@@ -1,10 +1,29 @@
 import { describe, expect, it } from "vitest";
 import type { ReplyStats, ReplyUpdate } from "../capture/port";
 import { toLocalMessage } from "./messages";
-import { applyReplyUpdate, contextLevel, filledCells, meters, onReconnect, showsDraft, type Draft } from "./streaming";
+import { applyReplyUpdate, contextLevel, failedTurn, filledCells, meters, onReconnect, showsDraft, type Draft } from "./streaming";
 
 const stats: ReplyStats = { promptTokens: 4000, completionTokens: 3, window: 16000, tokensPerSecond: 21.6 };
 const update = (kind: ReplyUpdate["kind"], text: string, answers = ["u1"]): ReplyUpdate => ({ kind, answers, text, stats });
+
+describe("failedTurn", () => {
+  const failed = (failure: ReplyUpdate["failure"], answers = ["u1"]): ReplyUpdate => ({ ...update("failed", "", answers), failure });
+
+  it("keeps the reason the device knows when a reconnect tells of the lost reply again", () => {
+    const known = failedTurn(undefined, failed("OUT_OF_MEMORY"));
+    expect(failedTurn(known, failed("OTHER"))).toBe(known);
+  });
+
+  it("takes the failure of another reply", () => {
+    const known = failedTurn(undefined, failed("OUT_OF_MEMORY"));
+    expect(failedTurn(known, failed("OTHER", ["u2"]))).toMatchObject({ answers: ["u2"], failure: "OTHER" });
+  });
+
+  it("adds what Stop ended to what it ended before", () => {
+    const known = failedTurn(undefined, failed("CANCELLED"));
+    expect(failedTurn(known, failed("CANCELLED", ["u2"])).answers).toEqual(["u1", "u2"]);
+  });
+});
 
 describe("applyReplyUpdate", () => {
   it("appends each delta of one reply", () => {

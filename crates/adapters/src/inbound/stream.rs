@@ -40,6 +40,15 @@ fn reply_event(
     }
 }
 
+/// What a client that connects is told about Messages whose reply was lost: FAILED, as when the reply failed while it
+/// was connected. Why it was lost is not kept.
+pub fn lost_event(session_id: &SessionId, lost: &[MessageId]) -> Option<ReplyEvent> {
+    (!lost.is_empty()).then(|| ReplyEvent {
+        failure: Some(FailureReason::OTHER),
+        ..reply_event(ReplyEventKind::FAILED, session_id, lost, "", ReplyStats::default())
+    })
+}
+
 struct Stream {
     sender: broadcast::Sender<ReplyEvent>,
     in_flight: Option<ReplyEvent>,
