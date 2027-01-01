@@ -25,9 +25,10 @@ items it comes from. The client calls it a decision and shows the list under Dec
 
 A sweep fills the list. It uses the gate of a Round and its lock, so the two never run at the same time, and it gives
 way to a turn. It reads the open Tasks, and what a Round reads: changed notes, their open checkboxes, the events of the
-next 24 hours and, with a switch of its own, the newest inbox mails. The program selects the Tasks: late, due within 2
-days, unchanged for 14 or 28 days, or in the top 10 of the Rank. It shows the model only items that it did not show
-before in their current form, at most 24. With nothing new, or with as many open Matters as the user allows (5 by
+next 24 hours and, with a switch of its own, the newest inbox mails. The program marks the Tasks that are late, due
+within 2 days, or unchanged for 14 or 28 days, and shows those first. The Tasks below the top 10 of the Rank come last.
+It shows the model only items that it did not show before in their current form, at most 24. The rest waits for the next
+sweep. With nothing new, or with as many open Matters as the user allows (5 by
 default), it makes no model call.
 
 The sweep makes one model call with no tools and a reply schema. The program checks the reply. A Matter must name an

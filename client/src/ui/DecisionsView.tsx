@@ -4,7 +4,7 @@ import { FeatureOff, TurnOnFeature, type OptionalFeature } from "./FeatureOff";
 import { LoadError, type FeatureOutcome } from "./FeaturesView";
 import { Icon } from "./Icon";
 import { LoadingRows } from "./LoadingRows";
-import { actText, answerText, dueText, grouped, outcomeText, sourceHref, type MattersState } from "./matters";
+import { actText, answerText, dueText, grouped, sourceHref, sweepText, type MattersState } from "./matters";
 
 const OFF = "The chief of staff is off";
 /** How many closed decisions show before Show all. */
@@ -87,7 +87,7 @@ function Head({ matters, onOpenFeature }: { matters: MattersState; onOpenFeature
 
   const status = looking
     ? "Looking through your tasks, notes and calendar…"
-    : (said ?? (last ? `${new Date(last.at).toLocaleString()}: ${outcomeText(last.outcome)}` : "It has not looked yet."));
+    : (said ?? (last ? `${new Date(last.at).toLocaleString()}: ${sweepText(last)}` : "It has not looked yet."));
   return (
     <>
       <button type="button" disabled={looking} onClick={() => void look()} className="hud-button">

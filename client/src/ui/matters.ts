@@ -7,6 +7,7 @@ import {
   type MatterList,
   type MatterOption,
   type MatterSource,
+  type MatterSweep,
   type MatterSweepResult,
   type Transport,
 } from "../capture/port";
@@ -84,15 +85,18 @@ export function dueText(due: string, now: Date): { text: string; pressing: boole
 const OUTCOMES: Record<string, string> = {
   raised: "Found something that needs you.",
   nothing: "Found nothing that needs a decision.",
-  unchanged: "Nothing changed since the last look.",
+  unchanged: "Nothing new or changed since the last look.",
   full: "The list is full. Answer one first.",
   yielded: "Stopped for your conversation. It tries again later.",
   expired: "The model took too long. It tries again later.",
   failed: "The model did not answer. It tries again later.",
 };
 
-export function outcomeText(outcome: string): string {
-  return OUTCOMES[outcome] ?? "Looked.";
+/** What a look came to, with how many things the model read: none means that it was not asked. */
+export function sweepText(sweep: MatterSweep): string {
+  const text = OUTCOMES[sweep.outcome] ?? "Looked.";
+  if (sweep.outcome !== "raised" && sweep.outcome !== "nothing") return text;
+  return `Read ${sweep.read} ${sweep.read === 1 ? "thing" : "things"}. ${text}`;
 }
 
 export function skippedText(skipped: string): string {
@@ -121,8 +125,8 @@ export interface MattersState {
   answer: (id: string, answer: MatterAnswer) => Promise<string | undefined>;
   dismiss: (id: string) => Promise<string | undefined>;
   reopen: (id: string) => Promise<string | undefined>;
-  /** What the look came to, in words. */
-  look: () => Promise<string>;
+  /** Why it did not look, or nothing when it did: the list then holds what it came to. */
+  look: () => Promise<string | undefined>;
 }
 
 type MattersTransport = Pick<Transport, "listMatters" | "answerMatter" | "dismissMatter" | "reopenMatter" | "sweepMatters">;
@@ -187,7 +191,7 @@ export function useMatters(transport: MattersTransport, on: boolean, viewOpen: b
         return problemOf(error);
       }
       await refresh();
-      return result.ran ? outcomeText(result.sweep.outcome) : skippedText(result.skipped);
+      return result.ran ? undefined : skippedText(result.skipped);
     },
   };
 }

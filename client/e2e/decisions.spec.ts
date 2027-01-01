@@ -68,5 +68,5 @@ test("One that needs no decision can be put back, and an answer can be the user'
 
   await expect(view.getByRole("region", { name: "Recently closed" })).toContainText("Answered: Visit both first");
   await view.getByRole("button", { name: "Look now" }).click();
-  await expect(view.getByRole("status")).toContainText("Nothing changed since the last look.");
+  await expect(view.getByRole("status")).toContainText("Nothing new or changed since the last look.");
 });

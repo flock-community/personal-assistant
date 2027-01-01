@@ -5,8 +5,9 @@ use async_trait::async_trait;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use pa_domain::matter::{
     CLOSED_KEPT, DraftMatter, Item, ItemKind, MAX_ANSWER, Matter, MatterAct, MatterAnswer, MatterOption,
-    MatterPrompt, MatterSource, MatterState, SeenItem, accepted, candidates, decision_line, event_items,
-    mail_items, matter_prompt, note_items, settled, source_key, task_content, task_items, task_key,
+    MatterPrompt, MatterSource, MatterState, SeenItem, TOP_TASKS, accepted, candidates, decision_line,
+    event_items, mail_items, matter_prompt, note_items, settled, source_key, task_content, task_items,
+    task_key,
 };
 use pa_domain::model::{MatterId, TaskId};
 use pa_domain::round::{Gate, Skip, gate, is_due};
@@ -235,9 +236,11 @@ impl MatterService {
             seen.get(key).filter(|seen| seen.content == content).map(|seen| (now - seen.since).num_days())
         };
         let mut items = task_items(tasks, today, still);
+        let lower = items.split_off(items.len().min(TOP_TASKS));
         items.extend(note_items(&read.notes, &read.tasks, today));
         items.extend(event_items(&read.events, &place));
         items.extend(mail_items(&read.mails));
+        items.extend(lower);
         let contents: HashMap<String, String> = tasks
             .iter()
             .map(|task| (task_key(task.id), task_content(task)))

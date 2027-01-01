@@ -190,6 +190,19 @@ async fn a_task_that_stands_still_for_two_weeks_is_shown_again_once() {
 }
 
 #[tokio::test]
+async fn a_new_task_at_the_bottom_of_a_long_list_is_shown_too() {
+    let desk = Desk::new();
+    for number in 0..12 {
+        desk.task(&format!("Old task {number}"), None).await;
+    }
+    desk.sweep().await;
+    desk.task("Choose a hotel", None).await;
+
+    assert_eq!(desk.sweep().await, SweepOutcome::Nothing);
+    assert!(desk.prompts()[1].contains("1. task · Choose a hotel"), "{}", desk.prompts()[1]);
+}
+
+#[tokio::test]
 async fn a_failed_call_shows_the_same_items_again() {
     let desk = Desk::new();
     desk.task("Renew the passport", Some("2026-11-10")).await;

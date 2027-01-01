@@ -19,7 +19,7 @@ const CLOSE: &str = "</items>";
 
 /// How many items one sweep shows the model at most. What is left waits for the next sweep.
 pub const MAX_ITEMS: usize = 24;
-/// How many Tasks without a date that presses are read, from the top of the Rank.
+/// How many Tasks from the top of the Rank come before the notes, events and mails. The others come after them.
 pub const TOP_TASKS: usize = 10;
 /// A Task that stayed the same this long counts as standing still, and again each time as long.
 pub const STILL_DAYS: i64 = 14;
@@ -122,14 +122,13 @@ pub fn task_content(task: &Task) -> String {
     format!("{}{due}{}", task.title, description.map(|d| format!(" · {d}")).unwrap_or_default())
 }
 
-/// The Tasks worth a look, in the Rank's order: those that are late, due soon or standing still, and the top of the Rank.
+/// The open Tasks in the Rank's order, each with what the program worked out: late, due soon or standing still.
 /// `since` says since when a Task's content is the same.
 pub fn task_items(tasks: &[Task], today: NaiveDate, still: impl Fn(&str, &str) -> Option<i64>) -> Vec<Item> {
     tasks
         .iter()
         .filter(|task| !task.done)
-        .enumerate()
-        .filter_map(|(rank, task)| {
+        .map(|task| {
             let key = task_key(task.id);
             let content = task_content(task);
             let days = still(&key, &content).unwrap_or(0);
@@ -143,10 +142,7 @@ pub fn task_items(tasks: &[Task], today: NaiveDate, still: impl Fn(&str, &str) -
                 }
                 None => ("", None),
             };
-            if signal.is_none() && rank >= TOP_TASKS {
-                return None;
-            }
-            Some(Item {
+            Item {
                 source: MatterSource {
                     kind: ItemKind::Task,
                     key,
@@ -158,7 +154,7 @@ pub fn task_items(tasks: &[Task], today: NaiveDate, still: impl Fn(&str, &str) -
                 stage,
                 due: task.due,
                 ends: None,
-            })
+            }
         })
         .collect()
 }
