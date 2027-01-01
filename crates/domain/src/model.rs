@@ -27,6 +27,7 @@ macro_rules! uuid_id {
     };
 }
 
+uuid_id!(DelegationId);
 uuid_id!(FactId);
 uuid_id!(RelationId);
 uuid_id!(MessageId);

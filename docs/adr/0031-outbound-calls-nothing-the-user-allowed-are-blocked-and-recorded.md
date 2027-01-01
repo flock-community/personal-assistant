@@ -2,6 +2,7 @@
 
 Amends ADR 0002 and ADR 0020.
 Amended by ADR 0094: the client of an MCP server the user added reaches the origin of that server.
+Amended by ADR 0103: the coding agents the user hands work to are programs whose connections the assistant cannot limit.
 
 ## Context
 

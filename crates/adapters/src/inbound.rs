@@ -8,9 +8,10 @@ use std::sync::Arc;
 
 use pa_application::feature::{FeatureRegistry, Features};
 use pa_application::port::inbound::{
-    Approvals, Assistant, Attachments, CalendarAddresses, CalendarEvents, CalendarRefusal, Calendars, Erase,
-    HarnessSettings, Mail, MailActs, MailAssist, MailInboxRuns, MailInforms, MailRunActs, Models, Modes,
-    Notebook, Relations, Rounds, Sessions, TaskSync, Tasks, Transcription, VaultSettings, VoiceNotes,
+    Approvals, Assistant, Attachments, CalendarAddresses, CalendarEvents, CalendarRefusal, Calendars,
+    Delegations, Erase, HarnessSettings, Mail, MailActs, MailAssist, MailInboxRuns, MailInforms, MailRunActs,
+    Models, Modes, Notebook, Relations, Rounds, Sessions, TaskSync, Tasks, Transcription, VaultSettings,
+    VoiceNotes,
 };
 
 pub use stream::ReplyStreamHub;
@@ -46,6 +47,8 @@ pub struct Inbound {
     pub harness: Arc<dyn HarnessSettings>,
     pub vault: Arc<dyn VaultSettings>,
     pub rounds: Arc<dyn Rounds>,
+    /// Work handed to external agents (ADR 0103).
+    pub delegations: Arc<dyn Delegations>,
     pub attachments: Arc<dyn Attachments>,
     pub sync: Arc<dyn TaskSync>,
     /// The Features page (ADR 0069). None are listed until the composition root gives them.
@@ -80,6 +83,7 @@ impl Inbound {
             harness: services.harness.clone(),
             vault: services.vault.clone(),
             rounds: services.rounds.clone(),
+            delegations: services.delegations.clone(),
             attachments: services.attachments.clone(),
             sync: services.sync.clone(),
             features: Arc::new(FeatureRegistry::new(Vec::new())),

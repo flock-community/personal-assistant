@@ -2358,6 +2358,7 @@ dependencies = [
  "pa-extension-jira",
  "pa-extension-things",
  "pa-extension-todoist",
+ "pa-feature-agents",
  "pa-feature-mcp",
  "pa-web",
  "regex",
@@ -2500,6 +2501,22 @@ dependencies = [
  "tokio",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "pa-feature-agents"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "libc",
+ "pa-application",
+ "pa-domain",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

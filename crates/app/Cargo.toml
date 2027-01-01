@@ -18,6 +18,7 @@ pa-adapters.workspace = true
 pa-extension-jira.workspace = true
 pa-extension-todoist.workspace = true
 pa-extension-things.workspace = true
+pa-feature-agents.workspace = true
 pa-feature-mcp.workspace = true
 pa-web.workspace = true
 anyhow.workspace = true

@@ -105,6 +105,8 @@ import {
   type FeatureListOutcome,
   type FeatureOutcome,
 } from "./FeaturesView";
+import { AgentsView, type AgentActions } from "./AgentsView";
+import { AGENTS, delegationRefusal, useDelegations } from "./delegations";
 import { ScheduledView, type ScheduledFeature } from "./ScheduledView";
 import { SCHEDULED_TASKS } from "./scheduled";
 import { Composer } from "./Composer";
@@ -246,6 +248,7 @@ const VIEW_NAMES = {
   tasks: "Tasks",
   calendar: "Calendar",
   scheduled: "Scheduled tasks",
+  agents: "Agents",
   erase: "Erase",
   privacy: "Privacy",
   audit: "Audit",
@@ -325,6 +328,12 @@ export function App() {
   const routeShown = useRef(false);
   /** The Scheduled tasks view (ADR 0080), in the menu while its Feature is on. */
   const [scheduledFeature, setScheduledFeature] = useState<ScheduledFeature>({ read: false });
+  /** The work handed to agents (ADR 0103): in the menu while the Feature is on, and read on while an agent works. */
+  const { listing: delegations, refresh: refreshDelegations } = useDelegations(transportRef.current, (ended) => {
+    void refreshSessions();
+    if (ended.some(({ sessionId }) => sessionId !== undefined && sessionId === sessionIdRef.current)) void pollOnce();
+  });
+  const agentsOn = delegations?.enabled === true;
   const eraseOpenings = useRef(0);
   const scheduledOn = scheduledFeature.read && scheduledFeature.view?.on === true;
   /** Whether the laptop can transcribe speech recorded in the composer now (ADR 0061). Never inside the Android app. */
@@ -649,6 +658,8 @@ export function App() {
         withOutcome(current, id, { kind: "decided", ...result }, replies),
       );
       void refreshDisclosures();
+      // The call the user allowed can have started an agent.
+      void refreshDelegations();
       // The reply streams over the socket and is stored; the poll is the durable path to it.
       startPolling();
     } catch (error) {
@@ -705,6 +716,7 @@ export function App() {
     else if (view === "tasks") setOpen({ kind: "tasks" });
     else if (view === "calendar") setOpen({ kind: "calendar" });
     else if (view === "scheduled") setOpen({ kind: "scheduled" });
+    else if (view === "agents") setOpen({ kind: "agents" });
     else if (view === "features") setOpen({ kind: "features" });
     else if (view === "settings") void onToggleSettings();
     else if (view === "audit") void onToggleAudit();
@@ -1026,9 +1038,11 @@ export function App() {
   useEffect(() => {
     refreshCalendar().catch(() => undefined);
     void featureActions.onList();
+    void refreshDelegations();
     const handle = setInterval(() => {
       if (document.visibilityState !== "visible") return;
       void refreshSessions();
+      void refreshDelegations();
       refreshCalendar().catch(() => undefined);
       void featureActions.onList();
     }, SESSION_LIST_INTERVAL_MS);
@@ -1255,6 +1269,17 @@ export function App() {
     setOpen({ kind: "scheduled" });
   }
 
+  function onToggleAgents() {
+    setViewError(undefined);
+    if (open?.kind === "agents") {
+      setOpen(undefined);
+      return;
+    }
+    setSessionsOpen(false);
+    setTelemetryOpen(false);
+    setOpen({ kind: "agents" });
+  }
+
   /** The Feature on the Features page, as Mail sends the user to Gmail. */
   function openFeature(id: string) {
     setViewError(undefined);
@@ -1317,6 +1342,7 @@ export function App() {
       try {
         const value = await work();
         if (value.id === SCHEDULED_TASKS) setScheduledFeature({ read: true, view: value });
+        if (value.id === AGENTS) void refreshDelegations();
         // A Feature can change what the composer offers, such as its microphone.
         void transportRef.current
           .getTranscription()
@@ -1415,6 +1441,30 @@ export function App() {
     }, SCHEDULED_READ_MS);
     return () => clearInterval(handle);
   }, [open?.kind === "scheduled", featureActions]);
+  const agentActions = useMemo<AgentActions>(() => {
+    const change = async <T,>(work: () => Promise<T>): Promise<Outcome<T>> => {
+      const outcome = await call(work, "Backend unreachable. Nothing was changed.", delegationRefusal);
+      await refreshDelegations();
+      return outcome;
+    };
+    const transport = transportRef.current;
+    return {
+      onStart: (work, draft) =>
+        change(async () => transport.startDelegation(draft ?? (await transport.draftDelegation(work.brief)).id, work)),
+      onSaveDraft: (brief) => change(() => transport.draftDelegation(brief)),
+      onStop: (id) => change(() => transport.stopDelegation(id)),
+      onDelete: (id) => change(() => transport.deleteDelegation(id)),
+    };
+  }, [call, refreshDelegations]);
+  // A draft can come from another part of the assistant, so the open view reads on while nothing is under way too.
+  useEffect(() => {
+    if (open?.kind !== "agents") return;
+    void refreshDelegations();
+    const handle = setInterval(() => {
+      if (document.visibilityState === "visible") void refreshDelegations();
+    }, SCHEDULED_READ_MS);
+    return () => clearInterval(handle);
+  }, [open?.kind === "agents", refreshDelegations]);
   const listSyncs = useCallback(
     (): Promise<Outcome<SyncView[]>> =>
       call(() => transportRef.current.listSyncs(), "Backend unreachable. Nothing was saved."),
@@ -2227,6 +2277,7 @@ export function App() {
       calendar: [open?.kind === "calendar", onToggleCalendar],
       // Off, the Feature has no row in the menu, and its keys open nothing.
       scheduled: [open?.kind === "scheduled" || !scheduledOn, onToggleScheduled],
+      agents: [open?.kind === "agents" || !agentsOn, onToggleAgents],
       notebook: [open?.kind === "notebook", onToggleNotebook],
       settings: [open?.kind === "settings", onToggleSettings],
       features: [open?.kind === "features", onToggleFeatures],
@@ -2280,6 +2331,8 @@ export function App() {
         calendarOpen={open?.kind === "calendar"}
         onToggleScheduled={scheduledOn ? navigate(onToggleScheduled) : undefined}
         scheduledOpen={open?.kind === "scheduled"}
+        onToggleAgents={agentsOn ? navigate(onToggleAgents) : undefined}
+        agentsOpen={open?.kind === "agents"}
         onToggleNotebook={navigate(onToggleNotebook)}
         notebookOpen={open?.kind === "notebook"}
         onToggleAudit={navigate(onToggleAudit)}
@@ -2433,6 +2486,17 @@ export function App() {
               label: "Scheduled tasks",
               shortcut: goLabel("scheduled"),
               run: onToggleScheduled,
+            },
+          ]
+        : []),
+      ...(agentsOn
+        ? [
+            {
+              id: "agents",
+              group: "Views",
+              label: "Agents",
+              shortcut: goLabel("agents"),
+              run: onToggleAgents,
             },
           ]
         : []),
@@ -2668,6 +2732,8 @@ export function App() {
                     onTurnOn={() => featureActions.onSwitch(SCHEDULED_TASKS, true, false)}
                     onOpenFeature={() => openFeature(SCHEDULED_TASKS)}
                   />
+                ) : open?.kind === "agents" ? (
+                  <AgentsView listing={delegations} actions={agentActions} onOpenFeature={() => openFeature(AGENTS)} />
                 ) : open?.kind === "features" ? (
                   <FeaturesView actions={featureActions} openId={open.shown} sections={{ calendar: <CalendarAddresses actions={calendarAddressActions} /> }} />
                 ) : open?.kind === "settings" ? (

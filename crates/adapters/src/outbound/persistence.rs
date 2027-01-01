@@ -8,6 +8,7 @@ mod attachments;
 mod blocked;
 mod calendars;
 mod codec;
+mod delegations;
 mod encryption;
 mod extension_storage;
 mod facts;

@@ -36,6 +36,7 @@ use pa_application::port::outbound::{
 };
 use pa_application::port::outbound::{ExtensionStore, HarnessStore};
 use pa_application::service::{CalendarSync, HarnessStart, Ports, Services, StoredCalendars};
+use pa_feature_agents::AgentsFeature;
 use pa_feature_mcp::McpServers;
 use topcoat::router::Router;
 
@@ -177,6 +178,18 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         blocked.clone(),
         config.database.encryption != Encryption::Off,
     )?);
+    // The working copies are kept apart from the database and the user's folders, and are removed when an agent is done.
+    let copies = match environment.var("HOME") {
+        _ if config.demo.enabled => std::path::absolute(config.demo.folder.join("agents"))?,
+        Some(home) => Path::new(&home).join(".cache/personal-assistant/agents"),
+        None => std::env::temp_dir().join("personal-assistant-agents"),
+    };
+    let agents = Arc::new(AgentsFeature::new(
+        ExtensionStorage::new(extension_storage.clone(), pa_feature_agents::ID),
+        search_path(environment),
+        |name| environment.var(name),
+        copies,
+    )?);
     let ports = Ports {
         sessions: Arc::new(store.clone()),
         session_states: Arc::new(store.clone()),
@@ -210,6 +223,8 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         model_downloads,
         connectors,
         added_connectors: mcp_servers.clone(),
+        delegations: Arc::new(store.clone()),
+        agents: agents.clone(),
         notebook,
         vault: Arc::new(vault),
         vault_settings: Arc::new(store.clone()),
@@ -231,7 +246,8 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     services.harness.on_thinking_changed(Arc::new(move |on| model.set_thinking(on)));
     let trusted = TrustedOrigins::new(&config.server.trusted_origins)?;
     let mail_accounts = mail_accounts.map(|accounts| accounts as Arc<dyn MailAccountSetup>);
-    let features = Arc::new(features::registry(config, &services, gmail_sign_in, mail_accounts, mcp_servers));
+    let features =
+        Arc::new(features::registry(config, &services, gmail_sign_in, mail_accounts, mcp_servers, agents));
     let addresses = Arc::new(calendars::IcsAddresses::new(ics_storage, calendar_sync.clone()));
     let builder = trusted
         .guard(Router::builder())
@@ -301,6 +317,7 @@ fn open_with_keychain(_: &Path) -> anyhow::Result<SqliteStore> {
 pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
     let pending = services.replies.resume_pending_extractions()?;
     tracing::info!(pending, "queued pending extractions");
+    let services_for_agents = services.clone();
     let services_for_watch = services.clone();
     let services_for_mail = services.clone();
     let services_for_rounds = services.clone();
@@ -312,6 +329,11 @@ pub fn start_background_work(services: &Arc<Services>) -> anyhow::Result<()> {
         let embedded = services.backfill.embed_missing().await;
         services.notebook.update().await;
         tracing::info!(embedded, "start-up work done");
+    });
+    tokio::spawn(async move {
+        if let Err(error) = services_for_agents.delegations.recover().await {
+            tracing::warn!(%error, "the work an agent had under way could not be closed");
+        }
     });
     watch_memory(services_for_watch);
     watch_mail(services_for_mail);

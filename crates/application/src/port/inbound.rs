@@ -9,14 +9,15 @@ use pa_domain::attachment::Attachment;
 use pa_domain::audit::AuditPage;
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{ApprovalChoice, Disclosure, Link, PendingApproval, StandingApproval};
+use pa_domain::delegation::{Agent, Delegation};
 use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{
     InboxRowClosed, InboxRowState, InboxRun, MailAssistFailure, MailFailureCause, MailProposal, MailVerdict,
     ProposedAct,
 };
 use pa_domain::model::{
-    ApprovalId, AttachmentId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation,
-    RelationId, ScheduledTaskId, Session, SessionId, SubtaskId, TaskId, UserMessage,
+    ApprovalId, AttachmentId, ClientGroupRef, DelegationId, DisclosureId, Fact, FactId, MessageId, ProjectId,
+    Relation, RelationId, ScheduledTaskId, Session, SessionId, SubtaskId, TaskId, UserMessage,
 };
 use pa_domain::notebook::{PageKind, ReadingPage};
 use pa_domain::round::{Round, RoundBrief, ScheduledTask, Skip, TaskRun, Trigger};
@@ -1560,4 +1561,63 @@ pub trait TaskSync: Send + Sync {
     /// user's own in a linked Project stays, in no Project. The token, the kept projects and the interval stay.
     /// Connected while connected: the next Sync would bring the copy back.
     async fn remove_local(&self, extension: &str) -> Result<SyncChange, StoreError>;
+}
+
+/// The Delegations and what a new one can choose from (ADR 0103).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DelegationsView {
+    /// The Feature's switch.
+    pub on: bool,
+    pub agents: Vec<Agent>,
+    pub folders: Vec<String>,
+    /// Newest first.
+    pub delegations: Vec<Delegation>,
+}
+
+/// Why nothing was started, stored or deleted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DelegationRefusal {
+    /// The Feature is off.
+    Off,
+    /// The agent is not known or not on this machine.
+    Agent,
+    /// The folder is not one the user listed.
+    Folder,
+    /// The Brief is blank or too long.
+    Brief,
+    NotFound,
+    /// It was started already.
+    NotADraft,
+    /// It waits or works: stop it first.
+    Active,
+}
+
+/// The work the user hands to external agents (ADR 0103).
+#[async_trait]
+pub trait Delegations: Send + Sync {
+    async fn view(&self) -> Result<DelegationsView, StoreError>;
+
+    /// Stores a draft. Nothing leaves the machine: the user reads it in the Agents view, chooses the agent and the folder
+    /// there, and starts it. `source` says what proposed it, such as the name of a Matter.
+    async fn propose(
+        &self,
+        brief: &str,
+        source: Option<&str>,
+    ) -> Result<Result<Delegation, DelegationRefusal>, StoreError>;
+
+    /// The user's Approval, Once, of this draft with exactly this agent, folder and Brief. Only a control the user presses
+    /// may call it, never the model.
+    async fn start(
+        &self,
+        id: DelegationId,
+        agent: &str,
+        folder: &str,
+        brief: &str,
+    ) -> Result<Result<Delegation, DelegationRefusal>, StoreError>;
+
+    /// Stops one that waits or works. What the agent changed stays on its branch. One that ended stays as it is.
+    async fn stop(&self, id: DelegationId) -> Result<Result<Delegation, DelegationRefusal>, StoreError>;
+
+    /// Deletes a draft or one that ended. Its branch stays.
+    async fn delete(&self, id: DelegationId) -> Result<Result<(), DelegationRefusal>, StoreError>;
 }

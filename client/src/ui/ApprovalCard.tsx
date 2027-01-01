@@ -10,6 +10,7 @@ import {
   unanswered,
   type ApprovalCardState,
 } from "./approvals";
+import { AGENTS, handOver } from "./delegations";
 
 const CHOICE_CLASS: Record<ApprovalChoice, string> = {
   ONCE: "hud-button hud-button-warn-solid",
@@ -36,6 +37,21 @@ function ChangeDiff({ diff }: { diff: string }) {
       <p className="hud-label m-0 mb-1 text-warn">What changes</p>
       <pre tabIndex={0} aria-label="What changes" className="code-block code-block-warn mb-3">
         <DiffLines diff={diff} />
+      </pre>
+    </>
+  );
+}
+
+/** Work for an agent (ADR 0103): its Brief as the agent reads it, which is what the user approves. */
+function AgentBrief({ work }: { work: NonNullable<ReturnType<typeof handOver>> }) {
+  return (
+    <>
+      <p className="m-0 mb-3 text-sm break-words">
+        Agent <strong>{work.agent}</strong>, folder <strong>{work.folder}</strong>
+      </p>
+      <p className="hud-label m-0 mb-1 text-warn">The brief it gets</p>
+      <pre tabIndex={0} aria-label="The brief it gets" className="code-block code-block-warn mb-3 whitespace-pre-wrap">
+        {work.brief}
       </pre>
     </>
   );
@@ -71,6 +87,7 @@ export function ApprovalCard({
   const [reason, setReason] = useState("");
   const [sending, setSending] = useState(false);
   const reasonId = useId();
+  const work = request.connector === AGENTS ? handOver(request.arguments) : undefined;
   const title = outcome ? "Approval answered" : "Approval needed";
 
   async function answer(choice: ApprovalChoice, withReason?: string) {
@@ -102,7 +119,8 @@ export function ApprovalCard({
       {/* The slot for the injection warning (ADR 0021): not wired yet. */}
       <div data-injection-warning-slot />
       {request.diff && <ChangeDiff diff={request.diff} />}
-      {request.diff ? (
+      {work && <AgentBrief work={work} />}
+      {request.diff || work ? (
         <ArgumentsDetails args={request.arguments} className="mb-3" />
       ) : (
         <>
