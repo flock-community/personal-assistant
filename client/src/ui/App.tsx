@@ -133,6 +133,7 @@ import {
 } from "./sessions";
 import { Telemetry } from "./Telemetry";
 import {
+  desktopLook,
   loadTheme,
   saveTheme,
   tellDesktop,
@@ -369,7 +370,7 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     saveTheme(theme);
-    tellDesktop(theme);
+    tellDesktop(theme, desktopLook());
     // After the theme is on the page: the app draws its Voice notes view in the colours the page now has.
     const look = pageLook(theme);
     android?.call("setLook", look);
