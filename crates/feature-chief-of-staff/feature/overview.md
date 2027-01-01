@@ -4,6 +4,7 @@ Work gets stuck because a decision got buried. While you are idle, the assistant
 - **You answer with a click or in your own words.** An option can add a Task, complete the Task it is about or move its due day, and says so before you pick it. Any other answer is recorded, and written in the Task too, unless that Task is kept in another app.
 - **Needs no decision** takes one away. It comes back only when the task, note or mail behind it changes.
 - **It changes nothing by itself** and sends nothing to anyone. Everything it does, you picked.
+- **It remembers what you decided.** A later look asks again only when something new came up, and then says what you chose before. In a chat you can ask what you decided.
 - **The list stays short.** With as many decisions open as you allow, it stops looking for more until you answered one.
 - **It closes what settles itself**: a decision about a task that is done, or about an event that is over.
 

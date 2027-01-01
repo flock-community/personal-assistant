@@ -89,7 +89,7 @@ One thing that is stuck on a decision of the user, on the list the chief of staf
 _Avoid_: Suggestion, Proposal (that is for a mail), to-do, issue
 
 **Sweep**:
-The background pass that finds Matters. It reads the open Tasks and what a Round reads, under the rules of a Round, and asks the model once, only about what is new since the last Sweep. It changes nothing but the list. The user starts one with "Look now", which also shows the model again what it saw before, except what the user answered or dismissed.
+The background pass that finds Matters. It reads the open Tasks and what a Round reads, under the rules of a Round, and asks the model once, only about what is new since the last Sweep. It changes nothing but the list. The user starts one with "Look now", which also shows the model again what it saw before, except what the user answered or dismissed. It also reads what the user decided before, so it asks the same again only when something new came up, and then says what the user chose.
 _Avoid_: Scan, check, Round
 
 ### Recall and the Notebook

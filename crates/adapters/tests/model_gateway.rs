@@ -426,7 +426,7 @@ fn matter_prompt() -> MatterPrompt {
     MatterPrompt { instruction: "Find decisions.".into(), input: "1. task · Renew the passport".into() }
 }
 
-const MATTER: &str = r#"{"items":[1],"language":"English","context":"It is late.","title":"Renew it?","waiting_for":"",
+const MATTER: &str = r#"{"items":[1],"language":"English","repeats":0,"news":"","context":"It is late.","title":"Renew it?","waiting_for":"",
     "options":[{"label":"Yes","consequence":"It is done.","act":"complete_task","days":0},
                {"label":"Later","consequence":"It waits.","act":"postpone_task","days":7}],
     "recommended":1,"reason":"No trip is planned."}"#;

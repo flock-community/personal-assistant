@@ -19,13 +19,16 @@ pub fn feature(harness: Arc<dyn HarnessSettings>) -> HarnessFeature {
             .into(),
         group: FeatureGroup::Local,
         overview: include_str!("../feature/overview.md").into(),
-        surfaces: vec!["Decisions in the menu, while it is on".into()],
+        surfaces: vec![
+            "Decisions in the menu, while it is on".into(),
+            "Chat can look up what you decided, while it is on".into(),
+        ],
         requires: Vec::new(),
         reach: vec![
             Reach::new(
                 "Local only",
                 "Your Tasks, changed Vault notes, their open checkboxes and the next day's calendar go to the model on \
-                 this laptop, in the background.",
+                 this laptop, in the background. What you decided goes to it too, also when you chat.",
             ),
             Reach::new(
                 "Reads mail",

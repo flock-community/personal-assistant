@@ -7,10 +7,10 @@ use pa_application::port::inbound::{
     MatterChange, Matters as _, SendMessages, SendOutcome, Sessions as _, TaskCreation, Tasks as _,
 };
 use pa_application::port::outbound::{
-    Clock, DecisionError, ModelError, OpenDecision, SweepOutcome, SyncStore as _,
+    Clock, Connector as _, DecisionError, ModelError, OpenDecision, SweepOutcome, SyncStore as _,
 };
-use pa_application::service::{Ports, Services};
-use pa_application::settings::Settings;
+use pa_application::service::{MatterTools, Ports, Services};
+use pa_application::settings::{LiveSettings, Settings};
 use pa_application::testing::{FakeDecisions, Fakes};
 use pa_domain::context::TokenCounter;
 use pa_domain::matter::{DraftMatter, DraftOption, Matter, MatterAct, MatterAnswer, MatterState};
@@ -454,4 +454,50 @@ async fn it_gives_way_to_a_turn() {
 
     assert_eq!(desk.services.matters.sweep().await.unwrap(), Err(Skip::Turn));
     assert!(desk.prompts().is_empty());
+}
+
+#[tokio::test]
+async fn a_later_look_knows_what_the_user_decided() {
+    let desk = Desk::new();
+    let id = desk.task("Renew the passport", Some("2026-11-10")).await;
+    let matter = desk.raised(PLAIN).await;
+    changed(desk.pick(&matter, 1).await);
+    desk.services.tasks.edit_task(id, "Renew the passport", "The office is closed", None).await.unwrap();
+    desk.fakes.model.matters_reply(Ok(vec![DraftMatter { repeats: 1, ..draft(1, PLAIN) }]));
+
+    assert_eq!(desk.sweep().await, SweepOutcome::Nothing, "asked again with nothing new");
+
+    let prompt = desk.prompts().pop().unwrap();
+    assert!(prompt.contains("1. 2026-11-16 · Renew the passport or let it lapse? · Option 1"), "{prompt}");
+    desk.services.tasks.edit_task(id, "Renew the passport", "It costs twice as much", None).await.unwrap();
+    let news = DraftMatter { repeats: 1, news: "It costs twice as much".into(), ..draft(1, PLAIN) };
+    desk.fakes.model.matters_reply(Ok(vec![news]));
+    assert_eq!(desk.sweep().await, SweepOutcome::Raised);
+    let context = desk.matters().await.remove(0).context;
+    assert_eq!(context, "It is overdue. You decided this before on 2026-11-16: Option 1.");
+}
+
+#[tokio::test]
+async fn chat_looks_up_what_the_user_decided_while_the_feature_is_on() {
+    let desk = Desk::new();
+    desk.task("Renew the passport", Some("2026-11-10")).await;
+    let settings = LiveSettings::new(on());
+    let tools = MatterTools::new(desk.fakes.ports().matters, settings);
+    assert!(tools.enabled() && tools.within_custody());
+    assert!(tools.call("search", "").await.unwrap().contains("nothing is open"));
+
+    let matter = desk.raised(PLAIN).await;
+    let open = tools.call("search", "{}").await.unwrap();
+    assert_eq!(open, "- Still open: Renew the passport or let it lapse? About: Renew the passport.");
+
+    changed(desk.pick(&matter, 1).await);
+    let closed = tools.call("search", r#"{"query":"Passport, lapse"}"#).await.unwrap();
+    assert_eq!(
+        closed,
+        "- 2026-11-16: Renew the passport or let it lapse? The user chose: Option 1. Noted in the task. About: Renew the passport."
+    );
+    let other = tools.call("search", r#"{"query":"painter"}"#).await.unwrap();
+    assert!(other.starts_with("No decision holds all those words.") && other.contains("Option 1"), "{other}");
+
+    assert!(!MatterTools::new(desk.fakes.ports().matters, LiveSettings::new(Settings::default())).enabled());
 }

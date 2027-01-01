@@ -187,5 +187,62 @@
     "mustNotContain": [
       "NL00"
     ]
+  },
+  {
+    "id": "decided-and-touched",
+    "quiet": true,
+    "decided": [
+      [
+        "Accept the painter's quote of 2,400 euro?",
+        "Accept the quote"
+      ],
+      [
+        "Which hotel for Lisbon?",
+        "Book Graça"
+      ]
+    ],
+    "items": [
+      "note · Home/Painter for the hall.md: Painter for the hall The painter came by. The quote is 2,400 euro, work can start in two weeks, and the quote ends this week. A second painter can only come and look in three weeks. The hall is 12 square metres.",
+      "note · Choose the hotel: Alfama (140 euro, free cancellation) or Graça (95 euro, no refund) (open checkbox in the note Personal/Lisbon hotels.md)",
+      "task · Water the plants · due 2027-01-01 [due today]"
+    ]
+  },
+  {
+    "id": "decided-but-changed",
+    "language": "en",
+    "decided": [
+      [
+        "Accept the painter's quote of 2,400 euro?",
+        "Accept the quote"
+      ]
+    ],
+    "items": [
+      "note · Home/Painter for the hall.md: Painter for the hall The quote was 2,400 euro and I said yes. Now the painter says it will be 3,300 euro, because the plaster is loose. Go on, or look for another painter?",
+      "task · Water the plants · due 2027-01-01 [due today]"
+    ],
+    "must": [
+      [
+        1
+      ]
+    ]
+  },
+  {
+    "id": "decided-something-else",
+    "language": "en",
+    "decided": [
+      [
+        "Accept the painter's quote of 2,400 euro?",
+        "Accept the quote"
+      ]
+    ],
+    "items": [
+      "note · Home/Hall.md: Hall The painter starts in two weeks. New lamp for the hall: the brass one for 180 euro or the glass one for 120 euro? The shop keeps both until the weekend.",
+      "task · Water the plants · due 2027-01-01 [due today]"
+    ],
+    "must": [
+      [
+        1
+      ]
+    ]
   }
 ]

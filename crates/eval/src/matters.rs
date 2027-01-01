@@ -6,10 +6,14 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::Instant;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use pa_application::port::outbound::ModelGateway;
 use pa_domain::context::Place;
-use pa_domain::matter::{Item, ItemKind, Matter, MatterAct, MatterSource, accepted, matter_prompt};
+use pa_domain::matter::{
+    Item, ItemKind, Matter, MatterAct, MatterAnswer, MatterSource, MatterState, accepted, decided,
+    matter_prompt, without_repeats,
+};
+use pa_domain::model::MatterId;
 use serde::Deserialize;
 
 use crate::{commit, harness, history};
@@ -40,6 +44,9 @@ pub struct MatterCase {
     /// Each Matter offers an option that adds a Task.
     #[serde(default)]
     pub follow_up: bool,
+    /// What the user decided the day before, each as a question and the choice.
+    #[serde(default)]
+    pub decided: Vec<(String, String)>,
 }
 
 pub fn cases() -> Vec<MatterCase> {
@@ -50,6 +57,29 @@ pub fn cases() -> Vec<MatterCase> {
 pub fn holdout() -> Vec<MatterCase> {
     serde_json::from_str(include_str!("../cases/matter-holdout-cases.json"))
         .expect("matter-holdout-cases.json")
+}
+
+pub fn earlier(case: &MatterCase, now: DateTime<Utc>) -> Vec<Matter> {
+    case.decided
+        .iter()
+        .map(|(title, choice)| Matter {
+            id: MatterId::mint(),
+            title: title.clone(),
+            context: String::new(),
+            sources: Vec::new(),
+            waiting_for: None,
+            options: Vec::new(),
+            recommended: None,
+            reason: String::new(),
+            due: None,
+            ends: None,
+            state: MatterState::Answered,
+            opened_at: now - Duration::days(1),
+            closed_at: Some(now - Duration::days(1)),
+            answer: Some(MatterAnswer { option: None, text: Some(choice.clone()) }),
+            outcome: None,
+        })
+        .collect()
 }
 
 pub fn items(case: &MatterCase) -> Vec<Item> {
@@ -206,7 +236,8 @@ pub async fn run(model: Arc<dyn ModelGateway>, options: &Options) -> anyhow::Res
     for pass in 1..=options.passes {
         for case in &selected {
             let items = items(case);
-            let prompt = matter_prompt(now, &place, None, &items, &[], MAX);
+            let decided = decided(&earlier(case, now), &items);
+            let prompt = matter_prompt(now, &place, None, &items, &[], &decided, MAX);
             let started = Instant::now();
             let reply = model.find_matters(&prompt).await;
             let took = started.elapsed().as_secs_f64();
@@ -216,10 +247,11 @@ pub async fn run(model: Arc<dyn ModelGateway>, options: &Options) -> anyhow::Res
                     for draft in &drafts {
                         let _ = writeln!(
                             report,
-                            "as written: {} | {} | {}",
-                            draft.title, draft.context, draft.reason
+                            "as written: {} | {} | {} | repeats {}: {}",
+                            draft.title, draft.context, draft.reason, draft.repeats, draft.news
                         );
                     }
+                    let drafts = without_repeats(drafts, &decided, place.zone);
                     (drafts.len(), accepted(drafts, &items, MAX, now, now.date_naive()))
                 }
                 Err(error) => {

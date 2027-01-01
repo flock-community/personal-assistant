@@ -46,6 +46,12 @@ the program will do in the program's own words, next to the consequence that the
 in the description of the Task, but not for a Linked Task: a Sync would send that text to its Connector. When an act is
 refused, the Matter stays open.
 
+The user's decisions are read again in two places. A sweep shows the model up to 12 of them, those about the items it
+reads first. The model says which one a question repeats and what is new since then. Without anything new the program
+drops the question, and with it the program writes the earlier choice under the new question. In a chat the model has a
+Lookup, `decisions_search`, that reads the Matters on this machine and changes nothing. Like a Lookup in the Vault it
+needs no Approval, and what it returns is marked as data, because it can hold the text of a mail.
+
 A Matter closes when the user answers it or says that it needs no decision, when all its Tasks are done or gone, or when
 its event is over. One that needed no decision comes back only when its item changes.
 

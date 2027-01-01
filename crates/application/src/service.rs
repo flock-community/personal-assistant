@@ -17,6 +17,7 @@ mod mail_assist;
 mod mail_inbox_run;
 mod mail_run_acts;
 mod mail_run_inform;
+mod matter_tools;
 mod matters;
 mod memory;
 mod models;
@@ -53,6 +54,7 @@ pub use mail_assist::{ChatModelDetector, MailAssistService};
 pub use mail_inbox_run::{MailInboxRunService, RunHold};
 pub use mail_run_acts::MailRunActService;
 pub use mail_run_inform::MailInformService;
+pub use matter_tools::MatterTools;
 pub use matters::MatterService;
 pub use memory::{Backlog, MemoryWatch};
 pub use models::ModelService;
@@ -229,6 +231,7 @@ impl Services {
         );
         let mut connectors = ports.connectors.clone();
         connectors.push(Arc::new(VaultTools::new(vault.clone())));
+        connectors.push(Arc::new(MatterTools::new(ports.matters.clone(), settings.clone())));
         let outbound = Arc::new(
             OutboundPort::new(
                 &connectors,

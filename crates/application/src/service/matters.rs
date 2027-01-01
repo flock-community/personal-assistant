@@ -6,8 +6,8 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use pa_domain::matter::{
     CLOSED_KEPT, DraftMatter, Item, ItemKind, MAX_ANSWER, Matter, MatterAct, MatterAnswer, MatterOption,
     MatterPrompt, MatterSource, MatterState, SeenItem, TOP_TASKS, accepted, candidates, candidates_again,
-    decision_line, event_items, mail_items, matter_prompt, note_items, settled, source_key, task_content,
-    task_items, task_key,
+    decided, decision_line, event_items, mail_items, matter_prompt, note_items, settled, source_key,
+    task_content, task_items, task_key, without_repeats,
 };
 use pa_domain::model::{MatterId, TaskId};
 use pa_domain::round::{Gate, Skip, gate, is_due};
@@ -199,12 +199,14 @@ impl MatterService {
             return end(SweepOutcome::Full, 0, 0);
         }
         let focus = self.replies.todays_focus()?;
-        let prompt = matter_prompt(now, &all.place, focus.as_deref(), &items, &self.open()?, room);
+        let decided = decided(&self.store.matters()?, &items);
+        let prompt = matter_prompt(now, &all.place, focus.as_deref(), &items, &self.open()?, &decided, room);
         let drafts = match self.ask(&prompt, &rounds).await {
             Asked::Replied(drafts) => drafts,
             Asked::Ended(outcome) => return end(outcome, items.len(), 0),
         };
         let _changing = self.changing.lock().await;
+        let drafts = without_repeats(drafts, &decided, all.place.zone);
         let drafted = drafts.len();
         let matters = accepted(drafts, &items, room, now, self.today());
         tracing::info!(drafted, accepted = matters.len(), "the model answered a sweep for matters");

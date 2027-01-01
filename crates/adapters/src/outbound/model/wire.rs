@@ -279,6 +279,8 @@ pub(super) fn matters_format() -> Value {
     let matter = object(&[
         ("items", array(integer.clone())),
         ("language", string.clone()),
+        ("repeats", integer.clone()),
+        ("news", string.clone()),
         ("context", string.clone()),
         ("title", string.clone()),
         ("waiting_for", string.clone()),
@@ -699,6 +701,8 @@ struct MatterDto {
     /// Written before the texts, so they are in it (ADR 0005).
     #[serde(rename = "language")]
     _language: String,
+    repeats: i64,
+    news: String,
     context: String,
     title: String,
     waiting_for: String,
@@ -737,6 +741,9 @@ pub(super) fn parse_matters(content: &str) -> Result<Vec<DraftMatter>, ModelErro
             options: m.options.into_iter().map(option).collect(),
             recommended: m.recommended,
             reason: m.reason,
+            repeats: m.repeats,
+            news: m.news,
+            earlier: String::new(),
         })
         .collect())
 }
