@@ -16,13 +16,14 @@ use pa_domain::connector::{
 };
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState};
+use pa_domain::delegation::{Agent, Delegation};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::matter::{DraftMatter, Matter, MatterAnswer, MatterPrompt, SeenItem};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
-    FactId, Message, MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId, ScheduledTaskId,
-    Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
+    ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DelegationId,
+    DisclosureId, Fact, FactId, Message, MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId,
+    ScheduledTaskId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::{PagePrompt, is_owned};
 use pa_domain::recall::ChoicePrompt;
@@ -39,18 +40,18 @@ use pa_domain::vault::{
 
 use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
-    AccountField, AddedConnectors, AddressAdd, ApprovalStore, AssistantNameStore, AttachmentStore,
-    BlockedCallLog, BriefStore, CONNECTOR_REFUSED, Calendar, CalendarStore, Clock, Connector, ConnectorError,
-    DecisionError, DecisionSource, DisclosureStore, DocumentReader, ErasedData, EventChanges, EventFields,
-    EventWindow, ExtensionDescription, ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem,
-    LinkedProject, ListedEvent, ListedSession, MailAssistStore, MailInboxRunStore, MatterStore, MatterSweep,
-    ModeStore, ModelError, ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NOTE_CHANGED, NOTE_CUT,
-    NotebookFolder, OpenDecision, PageSources, PendingExtraction, PersonalDataStore, RegisteredExtension,
-    RelationRename, RelationStore, RemoteCalendar, ReplyFailure, ReplyStats, ReplyStreams, RoundStore,
-    ServedModels, SessionRepository, SessionStateStore, StoreError, StoredCalendar, StreamedReply,
-    SyncConflict, SyncStore, TOKEN_KEY, TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore,
-    Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder, VaultSettingStore, VaultText, WholeNote,
-    WrittenNote, WrittenPage,
+    AccountField, AddedConnectors, AddressAdd, Agents, ApprovalStore, AssistantNameStore, AttachmentStore,
+    BlockedCallLog, BriefStore, CONNECTOR_REFUSED, Calendar, CalendarStore, Changes, Clock, Connector,
+    ConnectorError, DecisionError, DecisionSource, DelegationStore, DisclosureStore, DocumentReader,
+    ErasedData, EventChanges, EventFields, EventWindow, ExtensionDescription, ExtensionError, ExtensionStore,
+    FactStore, HarnessStore, LinkedItem, LinkedProject, ListedEvent, ListedSession, MailAssistStore,
+    MailInboxRunStore, MatterStore, MatterSweep, ModeStore, ModelError, ModelGateway, ModelSizes,
+    ModelSwitch, ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, OpenDecision, PageSources,
+    PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore, RemoteCalendar,
+    ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore,
+    StoreError, StoredCalendar, StreamedReply, SyncConflict, SyncStore, TOKEN_KEY, TaskExtension, TaskStore,
+    ThreadStore, ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder,
+    VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{
     AppliedAct, AppliedDraft, AppliedInform, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin,
@@ -105,6 +106,7 @@ struct State {
     inbox_drafts: Vec<AppliedDraft>,
     inbox_informs: Vec<AppliedInform>,
     rounds: Vec<Round>,
+    delegations: Vec<Delegation>,
     watermarks: HashMap<String, DateTime<Utc>>,
     briefs: Vec<RoundBrief>,
     matters: Vec<Matter>,
@@ -2535,6 +2537,73 @@ impl MailAssistStore for InMemoryStore {
     }
 }
 
+impl DelegationStore for InMemoryStore {
+    fn save_delegation(&self, delegation: &Delegation) -> Result<(), StoreError> {
+        self.with(|s| match s.delegations.iter_mut().find(|d| d.id == delegation.id) {
+            Some(stored) => *stored = delegation.clone(),
+            None => s.delegations.push(delegation.clone()),
+        });
+        Ok(())
+    }
+
+    fn delegations(&self) -> Result<Vec<Delegation>, StoreError> {
+        Ok(self.with(|s| s.delegations.clone()))
+    }
+
+    fn delete_delegation(&self, id: DelegationId) -> Result<(), StoreError> {
+        self.with(|s| s.delegations.retain(|d| d.id != id));
+        Ok(())
+    }
+}
+
+/// Pi alone, in one folder, switched off. It works until `answer` is given and leaves one branch.
+#[derive(Default)]
+pub struct FakeAgents {
+    pub on: std::sync::atomic::AtomicBool,
+    /// The Briefs it was started on.
+    pub briefs: Mutex<Vec<String>>,
+    pub collected: Mutex<Vec<DelegationId>>,
+    answers: tokio::sync::Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<Result<String, String>>>>,
+}
+
+pub const AGENT_FOLDER: &str = "/code/app";
+
+impl FakeAgents {
+    pub async fn answers(&self) -> tokio::sync::mpsc::UnboundedSender<Result<String, String>> {
+        let (send, receive) = tokio::sync::mpsc::unbounded_channel();
+        *self.answers.lock().await = Some(receive);
+        self.on.store(true, std::sync::atomic::Ordering::SeqCst);
+        send
+    }
+}
+
+#[async_trait]
+impl Agents for FakeAgents {
+    fn on(&self) -> bool {
+        self.on.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn installed(&self) -> Vec<Agent> {
+        vec![Agent::Pi]
+    }
+
+    fn folders(&self) -> Vec<String> {
+        vec![AGENT_FOLDER.into()]
+    }
+
+    async fn work(&self, delegation: &Delegation) -> Result<String, String> {
+        self.briefs.lock().unwrap().push(delegation.brief.clone());
+        let mut answers = self.answers.lock().await;
+        answers.as_mut().expect("switched on with `answers`").recv().await.expect("an answer")
+    }
+
+    async fn collect(&self, delegation: &Delegation) -> Changes {
+        self.collected.lock().unwrap().push(delegation.id);
+        let branch = delegation.work_branch();
+        Changes { note: format!("Its changes are on the branch {branch}."), branch: Some(branch) }
+    }
+}
+
 impl RoundStore for InMemoryStore {
     fn record(&self, round: &Round, keep: usize) -> Result<(), StoreError> {
         self.with(|s| {
@@ -4516,6 +4585,7 @@ pub struct Fakes {
     pub streams: Arc<RecordingStreams>,
     pub connectors: Vec<Arc<StubConnector>>,
     pub added: Arc<StubAdded>,
+    pub agents: Arc<FakeAgents>,
     pub calendar: Option<Arc<FakeCalendar>>,
     pub folder: Option<Arc<InMemoryFolder>>,
     pub transcriber: Option<Arc<ScriptedTranscriber>>,
@@ -4538,6 +4608,7 @@ impl Fakes {
             streams: Arc::new(RecordingStreams::default()),
             connectors: Vec::new(),
             added: Arc::new(StubAdded::default()),
+            agents: Arc::new(FakeAgents::default()),
             calendar: None,
             folder: None,
             transcriber: None,
@@ -4652,6 +4723,8 @@ impl Fakes {
                 .chain(self.gmail.iter().map(|g| g.clone() as Arc<dyn Connector>))
                 .collect(),
             added_connectors: self.added.clone(),
+            delegations: self.store.clone(),
+            agents: self.agents.clone(),
             notebook: self.folder.as_ref().map(|f| f.clone() as Arc<dyn NotebookFolder>),
             vault: self.vault.clone(),
             vault_settings: self.store.clone(),

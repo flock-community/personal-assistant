@@ -8,6 +8,7 @@ mod calendar_edit;
 mod calendar_sync;
 mod calendar_tools;
 mod consolidation;
+mod delegations;
 mod erase;
 mod harness;
 mod local_writes;
@@ -44,6 +45,7 @@ pub use calendar_edit::CalendarEditor;
 pub use calendar_sync::{CalendarSync, StoredCalendars};
 pub use calendar_tools::CalendarTools;
 pub use consolidation::ConsolidationService;
+pub use delegations::{AgentsConnector, DelegationService, Delegator};
 pub use erase::EraseService;
 pub use harness::{HarnessService, HarnessStart};
 pub use mail::MailService;
@@ -74,12 +76,13 @@ use pa_domain::context::TokenCounter;
 
 use crate::harness::Harness;
 use crate::port::outbound::{
-    AddedConnectors, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
-    Calendar, CalendarStore, Clock, Connector, DecisionSource, DisclosureStore, DocumentReader,
-    ExtensionStore, FactStore, HarnessStore, MailAssistStore, MailInboxRunStore, MatterStore, ModeStore,
-    ModelDownloads, ModelGateway, NotebookFolder, PageSources, PersonalDataStore, RegisteredExtension,
-    RelationStore, ReplyStreams, RoundStore, SessionRepository, SessionStateStore, SpeechServer, SyncStore,
-    TaskStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
+    AddedConnectors, Agents, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
+    Calendar, CalendarStore, Clock, Connector, DecisionSource, DelegationStore, DisclosureStore,
+    DocumentReader, ExtensionStore, FactStore, HarnessStore, MailAssistStore, MailInboxRunStore, MatterStore,
+    ModeStore, ModelDownloads, ModelGateway, NotebookFolder, PageSources, PersonalDataStore,
+    RegisteredExtension, RelationStore, ReplyStreams, RoundStore, SessionRepository, SessionStateStore,
+    SpeechServer, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber,
+    VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -130,6 +133,9 @@ pub struct Ports {
     pub connectors: Vec<Arc<dyn Connector>>,
     /// The Connectors the user adds while the backend runs (ADR 0094).
     pub added_connectors: Arc<dyn AddedConnectors>,
+    /// The work handed to external agents, and the agents on this machine (ADR 0103).
+    pub delegations: Arc<dyn DelegationStore>,
+    pub agents: Arc<dyn Agents>,
     /// None turns the Notebook off.
     pub notebook: Option<Arc<dyn NotebookFolder>>,
     /// The user's Vault on this machine (ADR 0037).
@@ -190,6 +196,7 @@ pub struct Services {
     pub vault: Arc<VaultService>,
     pub attachments: Arc<AttachmentService>,
     pub sync: Arc<Syncs>,
+    pub delegations: Arc<DelegationService>,
 }
 
 impl Services {
@@ -228,6 +235,8 @@ impl Services {
         );
         let mut connectors = ports.connectors.clone();
         connectors.push(Arc::new(VaultTools::new(vault.clone())));
+        let delegator = Arc::new(Delegator::new(&ports));
+        connectors.push(Arc::new(AgentsConnector(delegator.clone())));
         let outbound = Arc::new(
             OutboundPort::new(
                 &connectors,
@@ -238,6 +247,7 @@ impl Services {
             )?
             .with_added(ports.added_connectors.clone()),
         );
+        let delegations = Arc::new(DelegationService::new(delegator.clone(), outbound.clone()));
         let calendar =
             Arc::new(CalendarService::new(addressed_calendar, ports.clock.clone(), settings.clone()));
         let mail = Arc::new(MailService::new(&ports.connectors));
@@ -384,10 +394,12 @@ impl Services {
                 sync.clone(),
                 vault.clone(),
                 mail_inbox_runs.clone(),
+                delegator,
                 settings,
             )),
             relations: Arc::new(RelationService::new(ports.clone(), notebook.clone())),
             sync,
+            delegations,
             tasks,
             approvals: Arc::new(ApprovalService::new(ports.clone(), replies.clone())),
             models: Arc::new(ModelService::new(memory.clone(), ports.clone())),

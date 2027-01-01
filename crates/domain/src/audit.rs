@@ -10,6 +10,7 @@ use regex::Regex;
 
 use crate::connector::Disclosure;
 use crate::context::{DayFocus, Place, SessionState, focus_by_day};
+use crate::delegation::Delegation;
 use crate::format::{day, minute};
 use crate::mail::{InboxRun, InboxRunMail, MailAssistEntry, MailAssistFailure, MailAssistRun};
 use crate::matter::Matter;
@@ -26,6 +27,7 @@ const INBOX_RUNS: &str = "Mail inbox runs";
 const DEVELOPMENTS: &str = "Latest developments";
 const TASKS: &str = "Scheduled tasks";
 const MATTERS: &str = "Decisions";
+const DELEGATIONS: &str = "Delegations";
 const FOCUS: &str = "Focus by day";
 
 /// One page of the Audit Export. Other pages link to it as `[[title]]`; `path` places it in an Obsidian vault.
@@ -66,6 +68,8 @@ pub struct AuditRecords<'a> {
     pub task_runs: &'a [TaskRun],
     /// The Matters that are kept, open and closed, oldest first (ADR 0102).
     pub matters: &'a [Matter],
+    /// The work handed to external agents (ADR 0103).
+    pub delegations: &'a [Delegation],
     /// Where the user is: a day's focus is the check-in of that day in the user's zone.
     pub place: &'a Place,
 }
@@ -83,7 +87,32 @@ pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
     result.extend(pages.developments_page());
     result.extend(pages.tasks_page(records));
     result.extend(matters_page(records.matters));
+    result.extend(delegations_page(records.delegations));
     result
+}
+
+fn delegations_page(delegations: &[Delegation]) -> Option<AuditPage> {
+    if delegations.is_empty() {
+        return None;
+    }
+    let blocks: Vec<String> = delegations
+        .iter()
+        .map(|d| {
+            let mut block = format!(
+                "## {} · {}\n\n{} in {}\n\n{}\n",
+                minute(d.created_at),
+                d.state.name(),
+                d.agent_name(),
+                d.folder.as_deref().unwrap_or("no folder yet"),
+                quote(&d.brief)
+            );
+            for text in [&d.changes, &d.result].into_iter().flatten() {
+                let _ = write!(block, "\n{}\n", quote(text));
+            }
+            block
+        })
+        .collect();
+    Some(page(DELEGATIONS.into(), format!("{DELEGATIONS}.md"), blocks.join("\n")))
 }
 
 struct Pages<'a> {
@@ -107,6 +136,7 @@ struct Pages<'a> {
     briefs: Vec<&'a RoundBrief>,
     tasks: usize,
     matters: usize,
+    delegations: usize,
     session_by_message: HashMap<MessageId, &'a Session>,
     facts_by_message: HashMap<MessageId, Vec<&'a Fact>>,
     fact_by_id: HashMap<FactId, &'a Fact>,
@@ -169,6 +199,7 @@ impl<'a> Pages<'a> {
             briefs,
             tasks: records.tasks.len(),
             matters: records.matters.len(),
+            delegations: records.delegations.len(),
             session_by_message,
             facts_by_message,
             fact_by_id,
@@ -246,6 +277,9 @@ impl<'a> Pages<'a> {
         }
         if self.matters > 0 {
             let _ = write!(body, "\n## {MATTERS} ({})\n\n- {}\n", self.matters, link(MATTERS));
+        }
+        if self.delegations > 0 {
+            let _ = write!(body, "\n## {DELEGATIONS} ({})\n\n- {}\n", self.delegations, link(DELEGATIONS));
         }
         page("Index".into(), "Index.md".into(), body)
     }

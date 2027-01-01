@@ -368,6 +368,7 @@ impl Sessions for SessionService {
             tasks: &self.ports.rounds.scheduled_tasks()?,
             task_runs: &self.ports.rounds.task_runs()?,
             matters: &self.ports.matters.matters()?,
+            delegations: &self.ports.delegations.delegations()?,
             place: &self.replies.place(),
         });
         tracing::debug!(

@@ -135,6 +135,8 @@ export function SessionsPanel({
   onToggleDecisions,
   decisionsOpen = false,
   decisionsWaiting = 0,
+  onToggleAgents,
+  agentsOpen = false,
   onToggleNotebook,
   notebookOpen,
   onToggleAudit,
@@ -188,6 +190,9 @@ export function SessionsPanel({
   decisionsOpen?: boolean;
   /** How many decisions wait for the user. */
   decisionsWaiting?: number;
+  /** Only while the Agents Feature is on (ADR 0103). */
+  onToggleAgents?: () => void;
+  agentsOpen?: boolean;
   onToggleNotebook: () => void;
   notebookOpen: boolean;
   onToggleAudit: () => void;
@@ -360,6 +365,7 @@ export function SessionsPanel({
         {onToggleScheduled && (
           <NavRow icon="alarm" label="Scheduled tasks" current={scheduledOpen} go="scheduled" onClick={onToggleScheduled} />
         )}
+        {onToggleAgents && <NavRow icon="agents" label="Agents" current={agentsOpen} go="agents" onClick={onToggleAgents} />}
         <NavRow icon="notebook" label="Notebook" current={notebookOpen} keys={desktop ? { key: "N", shift: true } : undefined} go="notebook" onClick={onToggleNotebook} />
         <button type="button" aria-expanded={recordsShown} aria-controls={recordsId} onClick={toggleRecords} className="nav-row">
           <Icon name="records" />

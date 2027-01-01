@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
-    AlwaysWithheld, HarnessView, InboxReport, MailAccount, MailActRequest, MailDraft, MailLabel, MailMessage,
-    MailSearch, MattersView, ModelHealth, NotebookReading, RelatedPages, RelatedReason, RelationListing,
-    RoundRun, RoundStatus, SendMessages, SessionListItem, SessionView, StoredAssist, SyncView,
-    TranscriptionView, VaultSource, VaultView,
+    AlwaysWithheld, DelegationsView, HarnessView, InboxReport, MailAccount, MailActRequest, MailDraft,
+    MailLabel, MailMessage, MailSearch, MattersView, ModelHealth, NotebookReading, RelatedPages,
+    RelatedReason, RelationListing, RoundRun, RoundStatus, SendMessages, SessionListItem, SessionView,
+    StoredAssist, SyncView, TranscriptionView, VaultSource, VaultView,
 };
 use pa_application::port::outbound::{
     DownloadableModels, HubLogin, InstallState, MatterSweep, MemoryShortfall, ModelDownload, ModelOnDisk,
@@ -27,6 +27,7 @@ use pa_domain::connector::{
     ApprovalChoice, ApprovalOrigin, ApprovalStatus, Disclosure, LinkKind, PendingApproval, StandingApproval,
     ToolKind,
 };
+use pa_domain::delegation::{Agent, Delegation, DelegationState};
 use pa_domain::egress::{BlockedCall, BlockedKind};
 use pa_domain::mail::{
     AuthResult, InboxRowClosed, InboxRowState, MailAssistFailure, MailFailureCause, MailProposal,
@@ -1123,6 +1124,52 @@ fn wire_round(r: &Round) -> wire::round::Round {
         events: r.events as i64,
         mails: r.mails as i64,
         model: r.model.clone(),
+    }
+}
+
+pub(super) fn delegations(view: &DelegationsView) -> wire::delegations::Delegations {
+    wire::delegations::Delegations {
+        enabled: view.on,
+        agents: view
+            .agents
+            .iter()
+            .map(|agent| wire::delegation_agent::DelegationAgent {
+                id: agent.id().into(),
+                name: agent.name().into(),
+            })
+            .collect(),
+        folders: view.folders.clone(),
+        delegations: view.delegations.iter().map(delegation).collect(),
+    }
+}
+
+pub(super) fn delegation(delegation: &Delegation) -> wire::delegation::Delegation {
+    use wire::delegation_state::DelegationState as State;
+    wire::delegation::Delegation {
+        id: delegation.id.to_string(),
+        session_id: delegation
+            .session_id
+            .as_ref()
+            .map(|id| wire::session_id::SessionId { value: id.0.clone() }),
+        source: delegation.source.clone(),
+        agent: delegation.agent.map(|agent: Agent| agent.id().into()),
+        folder: delegation.folder.clone(),
+        brief: delegation.brief.clone(),
+        state: match delegation.state {
+            DelegationState::Draft => State::DRAFT,
+            DelegationState::Waiting => State::WAITING,
+            DelegationState::Working => State::WORKING,
+            DelegationState::Finished => State::FINISHED,
+            DelegationState::Failed => State::FAILED,
+            DelegationState::Stopped => State::STOPPED,
+            DelegationState::Interrupted => State::INTERRUPTED,
+        },
+        branch: delegation.branch.clone(),
+        changes: delegation.changes.clone(),
+        result: delegation.result.clone(),
+        created_at: wire_instant(delegation.created_at),
+        started_at: delegation.started_at.map(wire_instant),
+        ended_at: delegation.ended_at.map(wire_instant),
     }
 }
 

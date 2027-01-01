@@ -14,6 +14,7 @@ export const ROUTED_VIEWS = [
   "calendar",
   "scheduled",
   "decisions",
+  "agents",
   "settings",
   "features",
   "audit",

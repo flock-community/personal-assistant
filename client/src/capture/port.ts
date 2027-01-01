@@ -924,6 +924,36 @@ export interface MatterAnswer {
 
 export type MatterSweepResult = { ran: true; sweep: MatterSweep } | { ran: false; skipped: string };
 
+export type DelegationState = "DRAFT" | "WAITING" | "WORKING" | "FINISHED" | "FAILED" | "STOPPED" | "INTERRUPTED";
+
+/**
+ * Work for an external agent (ADR 0103). `agent` and `folder` are absent while a draft has none, `branch` when the agent
+ * changed nothing. `result` is its answer, or why it failed: text written by someone else.
+ */
+export interface Delegation {
+  id: string;
+  sessionId?: SessionId;
+  source?: string;
+  agent?: string;
+  folder?: string;
+  brief: string;
+  state: DelegationState;
+  branch?: string;
+  changes?: string;
+  result?: string;
+  createdAt: string;
+  startedAt?: string;
+  endedAt?: string;
+}
+
+/** The agents installed here, the folders the user listed for them, and the work, newest first. */
+export interface Delegations {
+  enabled: boolean;
+  agents: { id: string; name: string }[];
+  folders: string[];
+  delegations: Delegation[];
+}
+
 /** Where the Features page lists a Feature (ADR 0069). */
 export type FeatureGroup = "CONNECTORS" | "VOICE" | "LOCAL";
 
@@ -1320,6 +1350,18 @@ export interface Transport {
   setSyncToken(extension: string, token: string): Promise<SyncView>;
   /** Removes the Extension's token. Rejects with "connected" while connected. */
   removeSyncToken(extension: string): Promise<SyncView>;
+  /** The work handed to external agents (ADR 0103). */
+  listDelegations(): Promise<Delegations>;
+  /** Stores a draft; nothing is sent. Rejects with BackendRejected "invalid-brief" or "delegations-off". */
+  draftDelegation(brief: string): Promise<Delegation>;
+  /**
+   * The user's Approval of this draft with exactly this agent, folder and brief. Rejects with BackendRejected
+   * "invalid-brief", "unknown-agent", "unknown-folder", "delegation-not-found", "delegations-off" or "delegation-started".
+   */
+  startDelegation(id: string, work: { agent: string; folder: string; brief: string }): Promise<Delegation>;
+  stopDelegation(id: string): Promise<Delegation>;
+  /** Its git branch stays. Rejects with BackendRejected "delegation-active" while it is under way. */
+  deleteDelegation(id: string): Promise<void>;
   /** Where Rounds stand, with the newest Latest developments (ADR 0040). */
   getRounds(): Promise<RoundStatus>;
   /** Runs a Round now, also while Rounds are off. It gives way to a turn. */

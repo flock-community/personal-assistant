@@ -61,6 +61,8 @@ import {
   type MessageId,
   type ModeCatalog,
   type ModelHealth,
+  type Delegation,
+  type Delegations,
   type DownloadableModels,
   type ModelList,
   type Project,
@@ -770,6 +772,27 @@ export function httpTransport(): Transport {
 
     async removeSyncToken(extension: string): Promise<SyncView> {
       return ok(() => api.removeSyncToken({ extension }));
+    },
+
+    async listDelegations(): Promise<Delegations> {
+      return (await answered(() => api.listDelegations())).body;
+    },
+
+    async draftDelegation(brief: string): Promise<Delegation> {
+      return ok(() => api.draftDelegation({ body: { brief } }));
+    },
+
+    async startDelegation(id: string, work: { agent: string; folder: string; brief: string }): Promise<Delegation> {
+      return ok(() => api.startDelegation({ id, body: work }));
+    },
+
+    async stopDelegation(id: string): Promise<Delegation> {
+      return ok(() => api.stopDelegation({ id }));
+    },
+
+    async deleteDelegation(id: string): Promise<void> {
+      const response = await answered(() => api.deleteDelegation({ id }));
+      if (response.status !== 204) throw new BackendRejected(response.body.code, response.body.description);
     },
 
     async getRounds(): Promise<RoundStatus> {

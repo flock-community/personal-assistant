@@ -2773,3 +2773,92 @@ endpoint MoveSubtask PUT Position /subtasks/{id: String}/position -> {
   404 -> Problem
   409 -> Problem
 }
+
+enum DelegationState {
+  DRAFT,
+  WAITING,
+  WORKING,
+  FINISHED,
+  FAILED,
+  STOPPED,
+  INTERRUPTED
+}
+
+/* Work for an external agent (ADR 0103). agent is the id of a DelegationAgent; it and folder are absent while a draft
+   has none. sessionId is the Session it was asked in, source what proposed the draft. branch holds what the agent
+   changed, absent when it changed nothing; changes says where that is in one sentence. result is the agent's answer, or
+   why it failed. */
+type Delegation {
+  id: String,
+  sessionId: SessionId?,
+  source: String?,
+  agent: String?,
+  folder: String?,
+  brief: String,
+  state: DelegationState,
+  branch: String?,
+  changes: String?,
+  result: String?,
+  createdAt: Instant,
+  startedAt: Instant?,
+  endedAt: Instant?
+}
+
+type DelegationAgent {
+  id: String,
+  name: String
+}
+
+/* enabled is the switch of the Agents Feature. agents are the ones installed here, folders the ones the user listed.
+   delegations are newest first. */
+type Delegations {
+  enabled: Boolean,
+  agents: DelegationAgent[],
+  folders: String[],
+  delegations: Delegation[]
+}
+
+type DelegationBrief {
+  brief: String
+}
+
+type DelegationStart {
+  agent: String,
+  folder: String,
+  brief: String
+}
+
+endpoint ListDelegations GET /delegations -> {
+  200 -> Delegations
+}
+
+/* Stores a draft. Nothing is sent. 409 delegations-off. 400 invalid-brief: blank or longer than 20000 characters. */
+endpoint DraftDelegation POST DelegationBrief /delegations -> {
+  200 -> Delegation
+  400 -> Problem
+  409 -> Problem
+}
+
+/* The user's Approval of this draft with exactly this agent, folder and brief: the agent starts, or waits for the one
+   that works. 400 invalid-brief, unknown-agent or unknown-folder. 404 delegation-not-found. 409 delegations-off or
+   delegation-started. */
+endpoint StartDelegation POST DelegationStart /delegations/{id: String}/start -> {
+  200 -> Delegation
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* Stops one that waits or works. The answer can still say WORKING: poll ListDelegations until it is STOPPED. One that
+   ended stays as it is. */
+endpoint StopDelegation POST /delegations/{id: String}/stop -> {
+  200 -> Delegation
+  404 -> Problem
+}
+
+/* Deletes a draft or one that ended. Its git branch stays. 409 delegation-active: stop it first. */
+endpoint DeleteDelegation DELETE /delegations/{id: String} -> {
+  204 -> Unit
+  404 -> Problem
+  409 -> Problem
+}

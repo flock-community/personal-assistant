@@ -1333,3 +1333,71 @@ async fn a_tool_of_an_mcp_server_the_user_added_is_called_after_an_approval_with
     let stored = call(&app.router, "GET", &format!("/sessions/{}", session.0), None).await;
     assert_eq!(stored["messages"][1]["text"], "Yes, the hall is on.", "{stored}");
 }
+
+struct WithAgent(std::path::PathBuf);
+
+impl Environment for WithAgent {
+    fn var(&self, name: &str) -> Option<String> {
+        match name {
+            "HOME" => Some(self.0.to_str().unwrap().into()),
+            "PATH" => Some(format!("{}:{}", self.0.join("bin").display(), std::env::var("PATH").unwrap())),
+            _ => None,
+        }
+    }
+}
+
+#[tokio::test]
+async fn work_drafted_in_the_agents_view_runs_in_a_copy_of_the_folder_and_ends_on_a_branch() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::TempDir::new().unwrap();
+    let (bin, code) = (dir.path().join("bin"), dir.path().join("code"));
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&code).unwrap();
+    std::fs::write(bin.join("pi"), "#!/bin/sh\ncat > brief.txt\necho 'The file is there.'\n").unwrap();
+    std::fs::set_permissions(bin.join("pi"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let git = |args: &[&str]| {
+        let who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+        let done =
+            std::process::Command::new("git").arg("-C").arg(&code).args(who).args(args).output().unwrap();
+        assert!(done.status.success(), "git {args:?}");
+        String::from_utf8(done.stdout).unwrap()
+    };
+    git(&["init", "--quiet"]);
+    git(&["commit", "--quiet", "--allow-empty", "-m", "start"]);
+    let mut config = Config::default();
+    config.database.path = dir.path().join("e2e.db");
+    config.inference.base_url = "http://127.0.0.1:9".into();
+    config.inference.embedding_base_url = "http://127.0.0.1:9".into();
+    let app = pa_app::compose(&config, &WithAgent(dir.path().into())).unwrap();
+
+    let off = call(&app.router, "GET", "/delegations", None).await;
+    assert_eq!(off["enabled"], false, "{off}");
+    let folder = json!({ "values": [{ "key": "folder", "value": code.to_str().unwrap() }] });
+    let saved = call(&app.router, "PUT", "/features/agents/settings", Some(folder)).await;
+    assert_eq!(saved["stage"], "READY", "{saved}");
+    let on = json!({ "on": true, "confirmed": true });
+    call(&app.router, "POST", "/features/agents/switch", Some(on)).await;
+    let listed = call(&app.router, "GET", "/delegations", None).await;
+    assert_eq!(listed["agents"][0], json!({ "id": "pi", "name": "Pi" }), "{listed}");
+
+    let draft = call(&app.router, "POST", "/delegations", Some(json!({ "brief": "Write it down." }))).await;
+    assert_eq!(draft["state"], "DRAFT", "{draft}");
+    let start = json!({ "agent": "pi", "folder": listed["folders"][0], "brief": "Write it down." });
+    let uri = format!("/delegations/{}/start", draft["id"].as_str().unwrap());
+    call(&app.router, "POST", &uri, Some(start)).await;
+
+    let mut ended = Value::Null;
+    for _ in 0..400 {
+        ended = call(&app.router, "GET", "/delegations", None).await["delegations"][0].clone();
+        if !matches!(ended["state"].as_str(), Some("WAITING" | "WORKING")) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(ended["state"], "FINISHED", "{ended}");
+    assert_eq!(ended["result"], "The file is there.");
+    let file = format!("{}:brief.txt", ended["branch"].as_str().unwrap());
+    assert_eq!(git(&["show", &file]), "Write it down.");
+    let disclosures = call(&app.router, "GET", "/disclosures", None).await;
+    assert_eq!(disclosures[0]["connector"], "agents", "{disclosures}");
+}

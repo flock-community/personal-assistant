@@ -9,12 +9,12 @@ use chrono::NaiveDate;
 pub(crate) use dto::{approval_request, disclosure, memory_shortfall};
 use pa_application::harness::{InvalidSetting, MAX_UPLOAD_MB};
 use pa_application::port::inbound::{
-    AddressChange, AnswerOutcome, ApplyOutcome, CalendarRefusal, ERASE_EVERYTHING_CONFIRMATION, EventInput,
-    EverythingErasure, HarnessSave, InstallOutcome, Linked, MailAct, MailActOutcome, MailAssistError,
-    MailAssistUnavailable, MailListRefused, MatterChange, ProposedTask, Rename, RetryOutcome, RunRefusal,
-    SendOutcome, SubjectErasure, SubtaskCreation, SyncChange, SyncView, TaskAssignment, TaskCreation,
-    TaskEdit, TaskError, UndoOutcome, Upload, UploadOutcome, VaultChange, VaultRefusal, VoiceNote,
-    VoiceNoteContent, VoiceNoteOutcome,
+    AddressChange, AnswerOutcome, ApplyOutcome, CalendarRefusal, DelegationRefusal,
+    ERASE_EVERYTHING_CONFIRMATION, EventInput, EverythingErasure, HarnessSave, InstallOutcome, Linked,
+    MailAct, MailActOutcome, MailAssistError, MailAssistUnavailable, MailListRefused, MatterChange,
+    ProposedTask, Rename, RetryOutcome, RunRefusal, SendOutcome, SubjectErasure, SubtaskCreation, SyncChange,
+    SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError, UndoOutcome, Upload, UploadOutcome,
+    VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::{DownloadRefusal, InstallRefusal, ModelSwitch, TranscriptionError};
 use pa_contract::Wire;
@@ -51,8 +51,8 @@ use pa_domain::attachment::SENT_TYPES;
 use pa_domain::mail::{InboxRowClosed, ProposedAct};
 use pa_domain::matter::MatterAnswer;
 use pa_domain::model::{
-    ApprovalId, AttachmentId, DisclosureId, MatterId, MessageId, ProjectId, RelationId, SessionId, SubtaskId,
-    TaskId,
+    ApprovalId, AttachmentId, DelegationId, DisclosureId, MatterId, MessageId, ProjectId, RelationId,
+    SessionId, SubtaskId, TaskId,
 };
 use pa_domain::tasks::Fields;
 use tokio::sync::broadcast::error::RecvError;
@@ -165,6 +165,11 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         dismiss_matter::DismissMatter,
         reopen_matter::ReopenMatter,
         sweep_matters::SweepMatters,
+        list_delegations::ListDelegations,
+        draft_delegation::DraftDelegation,
+        start_delegation::StartDelegation,
+        stop_delegation::StopDelegation,
+        delete_delegation::DeleteDelegation,
         answer_approval::AnswerApproval,
         list_pending_approvals::ListPendingApprovals,
         list_standing_approvals::ListStandingApprovals,
@@ -1921,6 +1926,78 @@ async fn choose_vault(cx: &Cx, request: api::choose_vault::Request) -> Result<ap
 async fn forget_vault(cx: &Cx, _: api::forget_vault::Request) -> Result<api::forget_vault::Response> {
     let view = inbound(cx).vault.forget().await?;
     Ok(api::forget_vault::Response200::new(dto::vault(&view)).into())
+}
+
+/// The work handed to external agents (ADR 0103).
+async fn list_delegations(
+    cx: &Cx,
+    _: api::list_delegations::Request,
+) -> Result<api::list_delegations::Response> {
+    let view = inbound(cx).delegations.view().await?;
+    Ok(api::list_delegations::Response200::new(dto::delegations(&view)).into())
+}
+
+fn refused_delegation<T>(refusal: DelegationRefusal) -> Result<T> {
+    let (status, code) = match refusal {
+        DelegationRefusal::Off => (StatusCode::CONFLICT, "delegations-off"),
+        DelegationRefusal::Agent => (StatusCode::BAD_REQUEST, "unknown-agent"),
+        DelegationRefusal::Folder => (StatusCode::BAD_REQUEST, "unknown-folder"),
+        DelegationRefusal::Brief => (StatusCode::BAD_REQUEST, "invalid-brief"),
+        DelegationRefusal::NotFound => (StatusCode::NOT_FOUND, "delegation-not-found"),
+        DelegationRefusal::NotADraft => (StatusCode::CONFLICT, "delegation-started"),
+        DelegationRefusal::Active => (StatusCode::CONFLICT, "delegation-active"),
+    };
+    problem(status, code, None)
+}
+
+async fn draft_delegation(
+    cx: &Cx,
+    request: api::draft_delegation::Request,
+) -> Result<api::draft_delegation::Response> {
+    match inbound(cx).delegations.propose(&request.body.brief, None).await? {
+        Ok(draft) => Ok(api::draft_delegation::Response200::new(dto::delegation(&draft)).into()),
+        Err(refusal) => refused_delegation(refusal),
+    }
+}
+
+async fn start_delegation(
+    cx: &Cx,
+    request: api::start_delegation::Request,
+) -> Result<api::start_delegation::Response> {
+    let Some(id) = uuid(&request.path.id).map(DelegationId) else {
+        return refused_delegation(DelegationRefusal::NotFound);
+    };
+    let body = request.body;
+    match inbound(cx).delegations.start(id, &body.agent, &body.folder, &body.brief).await? {
+        Ok(started) => Ok(api::start_delegation::Response200::new(dto::delegation(&started)).into()),
+        Err(refusal) => refused_delegation(refusal),
+    }
+}
+
+async fn stop_delegation(
+    cx: &Cx,
+    request: api::stop_delegation::Request,
+) -> Result<api::stop_delegation::Response> {
+    let Some(id) = uuid(&request.path.id).map(DelegationId) else {
+        return refused_delegation(DelegationRefusal::NotFound);
+    };
+    match inbound(cx).delegations.stop(id).await? {
+        Ok(stopped) => Ok(api::stop_delegation::Response200::new(dto::delegation(&stopped)).into()),
+        Err(refusal) => refused_delegation(refusal),
+    }
+}
+
+async fn delete_delegation(
+    cx: &Cx,
+    request: api::delete_delegation::Request,
+) -> Result<api::delete_delegation::Response> {
+    let Some(id) = uuid(&request.path.id).map(DelegationId) else {
+        return refused_delegation(DelegationRefusal::NotFound);
+    };
+    match inbound(cx).delegations.delete(id).await? {
+        Ok(()) => Ok(api::delete_delegation::Response204::new().into()),
+        Err(refusal) => refused_delegation(refusal),
+    }
 }
 
 /// Where Rounds stand, with the newest Latest developments (ADR 0040).
