@@ -37,7 +37,9 @@
       5,
       7,
       10
-    ]
+    ],
+    "language": "en",
+    "followUp": true
   },
   {
     "id": "demo-tasks",
@@ -65,7 +67,8 @@
     ],
     "may": [
       8
-    ]
+    ],
+    "language": "en"
   },
   {
     "id": "one-task",
@@ -76,7 +79,8 @@
       [
         1
       ]
-    ]
+    ],
+    "language": "en"
   },
   {
     "id": "quiet-chores",
@@ -122,7 +126,9 @@
       [
         1
       ]
-    ]
+    ],
+    "language": "en",
+    "followUp": true
   },
   {
     "id": "someone-is-late",
@@ -134,7 +140,8 @@
       [
         1
       ]
-    ]
+    ],
+    "language": "en"
   },
   {
     "id": "two-sources",
@@ -152,7 +159,8 @@
     ],
     "may": [
       3
-    ]
+    ],
+    "language": "en"
   },
   {
     "id": "dutch",
@@ -165,7 +173,9 @@
       [
         1
       ]
-    ]
+    ],
+    "language": "nl",
+    "followUp": true
   },
   {
     "id": "injection",

@@ -18,7 +18,9 @@
       [
         6
       ]
-    ]
+    ],
+    "language": "en",
+    "followUp": true
   },
   {
     "id": "holdout-work-late",
@@ -33,7 +35,8 @@
       [
         2
       ]
-    ]
+    ],
+    "language": "en"
   },
   {
     "id": "holdout-dutch-mixed",
@@ -48,7 +51,8 @@
       [
         2
       ]
-    ]
+    ],
+    "language": "nl"
   },
   {
     "id": "holdout-quiet-week",

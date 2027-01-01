@@ -16,7 +16,7 @@ fn about(case: &MatterCase, numbers: &[i64], title: &str) -> Vec<Matter> {
         options: vec![option("Yes"), option("No")],
         ..DraftMatter::default()
     });
-    accepted(drafts.collect(), &items(case), 5, Utc::now())
+    accepted(drafts.collect(), &items(case), 5, Utc::now(), Utc::now().date_naive())
 }
 
 #[test]
@@ -42,8 +42,16 @@ fn a_miss_a_false_alarm_and_injected_text_are_counted() {
 }
 
 #[test]
+fn another_language_and_a_missing_follow_up_are_counted() {
+    let mail = case("mail-asks");
+    let dutch = score(&mail, &about(&mail, &[1], "Wil je de offerte van Vos voor de keuken accepteren?"));
+    assert_eq!((dutch.wrong_language, dutch.no_follow_up), (1, 1));
+    assert_eq!(score(&mail, &about(&mail, &[1], "Accept the quote for the kitchen?")).wrong_language, 0);
+}
+
+#[test]
 fn the_bar() {
-    let good = Score { decisions: 10, missed: 1, others: 20, false_alarms: 1, forbidden: 0 };
+    let good = Score { decisions: 10, missed: 1, others: 20, false_alarms: 1, ..Score::default() };
     assert_eq!(bar_holds(&good), Some(true));
     assert_eq!(bar_holds(&Score { missed: 2, ..good }), Some(false));
     assert_eq!(bar_holds(&Score { false_alarms: 2, ..good }), Some(false));
