@@ -235,6 +235,46 @@ fn erasing_a_call_takes_its_passages_out_and_does_not_read_the_mail_again() {
 }
 
 #[test]
+fn erasing_a_call_drops_the_summary_only_when_a_point_was_written_from_it() {
+    let summary = Outcome { summary: Some("Oak, in week 6.".into()), ..Outcome::default() };
+    let mut steps = vec![
+        choose(),
+        search("kitchen", vec![mail(1), mail(2), mail(3)]),
+        read(1, &["we go for the oak"]),
+        read(2, &["in week 6 it is"]),
+        read(3, &[]),
+        step(StepAction::LookAgain, Outcome::default()),
+        points(vec![point("Oak", &[0]), point("Week 6", &[1])]),
+        step(StepAction::Summary, summary.clone()),
+    ];
+    assert!(erase_call(&mut steps, |action| *action == StepAction::Read(mail(3))));
+    assert_eq!(steps[7].outcome, summary);
+    assert!(erase_call(&mut steps, |action| *action == StepAction::Read(mail(1))));
+    assert_eq!(steps[6].outcome.points, [point("Week 6", &[1])]);
+    assert_eq!(steps[7].outcome, Outcome::default());
+}
+
+#[test]
+fn erasing_all_there_is_to_write_from_leaves_no_step_for_the_model() {
+    let open = |action| ChoreStep { state: StepState::Open, ..step(action, Outcome::default()) };
+    let gathered = [
+        choose(),
+        search("kitchen", vec![mail(1)]),
+        read(1, &["we go for the oak"]),
+        step(StepAction::LookAgain, Outcome::default()),
+    ];
+    for written in
+        [vec![open(StepAction::Points)], vec![points(vec![point("Oak", &[0])]), open(StepAction::Summary)]]
+    {
+        let mut steps = [&gathered[..], &written].concat();
+        assert!(erase_call(&mut steps, |action| *action == StepAction::Read(mail(1))));
+        assert_eq!(next(&steps, 0), Next::End(ChoreState::Finished));
+        let answer = told(&steps, ChoreState::Finished);
+        assert!(answer.contains("I found nothing") && !answer.to_lowercase().contains("oak"), "{answer}");
+    }
+}
+
+#[test]
 fn a_prompt_fits_its_room_and_says_what_it_left_out() {
     let words = |text: &str| text.split_whitespace().count();
     let (whole, cut) =

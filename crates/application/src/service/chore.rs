@@ -9,8 +9,8 @@ use async_trait::async_trait;
 use chrono::DateTime;
 use pa_domain::chore::{
     Chore, ChorePrompt, ChoreReply, ChoreState, ChoreStep, HITS, MAX_QUESTION, NOTES, Next, Outcome, Room,
-    Source, StepAction, StepState, answer, checked_points, erase_call, next, passages, points_prompt, quoted,
-    read_prompt, search_steps, searches_prompt, summary_prompt, verified,
+    Source, StepAction, StepState, answer, checked_points, erase_call, next, passages, points, points_prompt,
+    quoted, read_prompt, search_steps, searches_prompt, summary_prompt, verified,
 };
 use pa_domain::connector::{Disclosure, ToolCall, ToolExchange, wrap_connector_content};
 use pa_domain::context::TokenCounter;
@@ -80,7 +80,7 @@ enum Done {
     Failed,
     /// It was dropped or could not start; that is no try.
     Waits(ChoreWait),
-    /// The user stopped the Chore, or Erase Everything runs.
+    /// The user stopped the Chore or erased what the step was made from, or Erase Everything runs.
     Dropped,
 }
 
@@ -238,7 +238,17 @@ impl ChoreService {
         *self.waiting.lock().unwrap() = None;
         if chore.state == ChoreState::Waiting {
             chore.state = ChoreState::Working;
-            self.store().save_chore(&chore)?;
+            // Read again: a Chore that waits is stopped without the `working` lock.
+            let waits = in_transaction(self.ports.transactions.as_ref(), || {
+                let waits = self.find(chore.id)?.is_some_and(|stored| stored.state == ChoreState::Waiting);
+                if waits {
+                    self.store().save_chore(&chore)?;
+                }
+                Ok(waits)
+            })?;
+            if !waits {
+                return Ok(Worked::Step);
+            }
         }
         let mut steps = self.store().chore_steps(chore.id)?;
         match next(&steps, chore.worked_ms) {
@@ -266,11 +276,14 @@ impl ChoreService {
         let started = Instant::now();
         let done = self.outcome(&chore, &steps, at).await?;
         let ports = &self.ports;
-        in_transaction(ports.transactions.as_ref(), || {
-            // Read again: the user may have erased the Disclosure of this step meanwhile, which closed it.
+        let done = in_transaction(ports.transactions.as_ref(), || {
+            // Read again: the user may have erased a Disclosure meanwhile. That closed the step that made its call, and
+            // what the model wrote from its passages is dropped and written again without them.
             let stored = self.store().chore_steps(chore.id)?;
+            let writes = lookup(&steps[at].action).is_none();
+            let done = if writes && passages(&stored) != passages(&steps) { Done::Dropped } else { done };
             let Some(mut step) = stored.get(at).filter(|step| step.state == StepState::Open).cloned() else {
-                return Ok(());
+                return Ok(done);
             };
             let mut changed = Vec::new();
             match &done {
@@ -292,7 +305,7 @@ impl ChoreService {
                 chore.worked_ms += u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
                 self.store().save_chore(&chore)?;
             }
-            Ok(())
+            Ok(done)
         })?;
         if !matches!(done, Done::Waits(_) | Done::Dropped) {
             self.fetched.lock().unwrap().take();
@@ -358,15 +371,12 @@ impl ChoreService {
                     other => Ok(not_done(other)),
                 }
             }
-            StepAction::Summary => {
-                let points: Vec<_> = steps.iter().flat_map(|step| step.outcome.points.clone()).collect();
-                match self.ask(&summary_prompt(&chore.question, &points)).await {
-                    Ok(ChoreReply::Summary(text)) if !text.trim().is_empty() => {
-                        with(Outcome { summary: Some(text.trim().into()), ..Outcome::default() })
-                    }
-                    other => Ok(not_done(other)),
+            StepAction::Summary => match self.ask(&summary_prompt(&chore.question, &points(steps))).await {
+                Ok(ChoreReply::Summary(text)) if !text.trim().is_empty() => {
+                    with(Outcome { summary: Some(text.trim().into()), ..Outcome::default() })
                 }
-            }
+                other => Ok(not_done(other)),
+            },
         }
     }
 
@@ -474,7 +484,7 @@ impl ChoreService {
             chore.ended_at = Some(now);
             self.store().save_chore(&chore)
         })?;
-        self.fetched.lock().unwrap().take();
+        self.fetched.lock().unwrap().take_if(|fetched| fetched.step.0 == chore.id);
         tracing::info!(chore = %chore.id, state = state.name(), "a chore ended");
         Ok(())
     }
@@ -619,16 +629,22 @@ impl Chores for ChoreService {
     }
 
     async fn stop(&self, id: ChoreId) -> Result<Option<ChoreView>, StoreError> {
-        let Some(chore) = self.find(id)? else { return Ok(None) };
-        if chore.state.is_active() {
-            // Only the Chore that works has a step to drop.
-            let _interrupt = (chore.state == ChoreState::Working).then(|| Interrupt::new(&self.interrupts));
+        // Only the Chore that works has a step to drop. One that waits ends at once, and not after the other's step.
+        let works = in_transaction(self.ports.transactions.as_ref(), || match self.find(id)? {
+            Some(chore) if chore.state == ChoreState::Waiting => {
+                self.end(chore, ChoreState::Stopped)?;
+                Ok(false)
+            }
+            found => Ok(found.is_some_and(|chore| chore.state == ChoreState::Working)),
+        })?;
+        if works {
+            let _interrupt = Interrupt::new(&self.interrupts);
             let _working = self.working.lock().await;
             if let Some(chore) = self.find(id)?.filter(|chore| chore.state.is_active()) {
                 self.end(chore, ChoreState::Stopped)?;
             }
-            self.changed.notify_one();
         }
+        self.changed.notify_one();
         self.find(id)?.map(|chore| self.view(chore)).transpose()
     }
 }

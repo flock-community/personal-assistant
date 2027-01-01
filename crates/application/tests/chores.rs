@@ -418,3 +418,95 @@ async fn no_round_starts_while_a_chore_waits() {
     services.rounds.wake().await;
     assert_eq!(fakes.store.latest(9).unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn erasing_a_read_while_the_summary_is_written_keeps_the_erased_mail_out_of_the_answer() {
+    let Setup { fakes, services, .. } = setup().await;
+    script_reading(&fakes);
+    script_answer(&fakes);
+    let hold = fakes.model.hold_chore_step(ChoreAsk::Summary);
+    let view = start(&services).await;
+    let worker = tokio::spawn({
+        let services = services.clone();
+        async move { work(&services).await }
+    });
+    hold.started.notified().await;
+    let read =
+        DisclosureStore::all(&*fakes.store).unwrap().into_iter().find(|d| d.tool == "get_message").unwrap();
+    services.approvals.erase_disclosure(read.id).await.unwrap();
+    hold.released.notify_one();
+    worker.await.unwrap();
+
+    let answer = answer(&services, &view.chore.session_id).await;
+    assert!(answer.contains(WEEK) && !answer.contains("Oak"), "{answer}");
+    let kept = format!("{:?}", fakes.store.chore_steps(view.chore.id).unwrap());
+    assert!(!kept.contains("Oak"), "{kept}");
+}
+
+#[tokio::test]
+async fn stopping_a_chore_that_waits_its_turn_does_not_wait_for_the_step_of_the_other() {
+    let Setup { fakes, services, .. } = setup().await;
+    start(&services).await;
+    let second = start(&services).await;
+    let hold = fakes.model.hold_chore_step(ChoreAsk::Searches);
+    let worker = tokio::spawn({
+        let services = services.clone();
+        async move { services.chores.work().await }
+    });
+    hold.started.notified().await;
+    let stopped =
+        tokio::time::timeout(std::time::Duration::from_secs(2), services.chores.stop(second.chore.id)).await;
+    worker.abort();
+    let stopped = stopped.expect("the stop waits for the other chore").unwrap().unwrap();
+    assert_eq!(stopped.chore.state, ChoreState::Stopped);
+}
+
+#[tokio::test]
+async fn erasing_a_read_while_the_points_are_written_has_them_written_again_without_it() {
+    let Setup { fakes, services, .. } = setup().await;
+    script_reading(&fakes);
+    fakes.model.chore_reply(Ok(ChoreReply::Searches(Vec::new())));
+    let point = |text: &str, n| Point { text: text.into(), passages: vec![n] };
+    let week = point("Delivery in week 6", 1);
+    fakes.model.chore_reply(Ok(ChoreReply::Points(vec![week.clone(), point("Oak worktops", 2)])));
+    fakes.model.chore_reply(Ok(ChoreReply::Points(vec![week])));
+    let hold = fakes.model.hold_chore_step(ChoreAsk::Points);
+    let view = start(&services).await;
+    let worker = tokio::spawn({
+        let services = services.clone();
+        async move { work(&services).await }
+    });
+    hold.started.notified().await;
+    let under_way = fakes.model.chore_prompts.lock().unwrap().len();
+    let read =
+        DisclosureStore::all(&*fakes.store).unwrap().into_iter().find(|d| d.tool == "get_message").unwrap();
+    services.approvals.erase_disclosure(read.id).await.unwrap();
+    hold.released.notify_one();
+    worker.await.unwrap();
+
+    let later = fakes.model.chore_prompts.lock().unwrap()[under_way..].to_vec();
+    assert_eq!(later.iter().map(|p| p.ask).collect::<Vec<_>>(), [ChoreAsk::Points, ChoreAsk::Summary]);
+    assert!(later.iter().all(|prompt| !prompt.input.to_lowercase().contains("oak")), "{later:?}");
+    let answer = answer(&services, &view.chore.session_id).await;
+    assert!(answer.contains(WEEK) && !answer.contains("Oak"), "{answer}");
+    let kept = format!("{:?}", fakes.store.chore_steps(view.chore.id).unwrap());
+    assert!(!kept.contains("Oak"), "{kept}");
+}
+
+#[tokio::test]
+async fn stopping_a_chore_that_waits_its_turn_keeps_the_mail_the_other_has_fetched() {
+    let Setup { fakes, mailbox, services } = setup().await;
+    let only_mail = || NewChore { notes: false, ..asked() };
+    services.chores.start(only_mail()).await.unwrap().unwrap();
+    let second = services.chores.start(only_mail()).await.unwrap().unwrap();
+    fakes.model.chore_reply(Ok(ChoreReply::Searches(texts(&["kitchen"]))));
+    let full = ModelError::OutOfMemory { model: None, model_gb: None, ceiling_gb: None };
+    fakes.model.chore_reply(Err(full));
+    assert_eq!(work(&services).await, Some(ChoreWait::Memory));
+
+    services.chores.stop(second.chore.id).await.unwrap();
+    assert_eq!(work(&services).await, None);
+    assert_eq!(mailbox.made("get_message"), 1);
+    let session = services.sessions.get(&second.chore.session_id).await.unwrap().unwrap().session;
+    assert_eq!(session.messages.len(), 1);
+}

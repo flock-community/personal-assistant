@@ -95,7 +95,8 @@ waiting for the answer.
 
 Both are Personal Data. Erase Everything stops a working Chore and deletes the rows. A Chore is deleted with its
 Session. The Audit Export lists the Chores with their steps. Erase of a Disclosure also blanks the passages that came
-from that call. The answer itself is a Message and keeps the quotes, as every reply does.
+from that call and removes the points and the summary written from them. The answer itself is a Message and keeps the
+quotes, as every reply does.
 
 The answer is stored as a Message of the assistant, with the passages attached as Connector content. No Extraction
 runs over it, so nothing another person wrote becomes a Fact about the user. A later turn in the Session follows the

@@ -570,8 +570,8 @@ pub fn checked_points(steps: &[ChoreStep], written: &[Point]) -> Vec<Point> {
     points
 }
 
-/// Takes what a call returned out of the steps, after the user erased its Disclosure. `call` says whether a step made
-/// that call. A step that was still open is not tried again.
+/// Takes what a call returned out of the steps, after the user erased its Disclosure, with the points and the summary
+/// written from it. `call` says whether a step made that call. A call that was still open is not tried again.
 pub fn erase_call(steps: &mut [ChoreStep], call: impl Fn(&StepAction) -> bool) -> bool {
     let mut read = Vec::new();
     let mut erased = false;
@@ -595,6 +595,27 @@ pub fn erase_call(steps: &mut [ChoreStep], call: impl Fn(&StepAction) -> bool) -
     for step in steps.iter_mut() {
         step.outcome.hits.retain(|hit| !read.contains(&(hit.place.clone(), hit.id.clone())));
     }
+    let readable = passages(steps).iter().any(|(_, passage)| !passage.is_empty());
+    let kept = points(steps);
+    let dropped = steps.iter().map(|step| step.outcome.points.len()).sum::<usize>() > kept.len();
+    for step in steps.iter_mut() {
+        let has_input = match step.action {
+            StepAction::Points => {
+                step.outcome.points.clone_from(&kept);
+                readable
+            }
+            StepAction::Summary => {
+                if dropped {
+                    step.outcome.summary = None;
+                }
+                !kept.is_empty()
+            }
+            _ => continue,
+        };
+        if !has_input && step.state == StepState::Open {
+            step.state = StepState::Done;
+        }
+    }
     erased
 }
 
@@ -617,7 +638,7 @@ pub fn quoted(steps: &[ChoreStep], state: ChoreState) -> Vec<usize> {
 }
 
 /// The points whose passages were not erased since.
-fn points(steps: &[ChoreStep]) -> Vec<Point> {
+pub fn points(steps: &[ChoreStep]) -> Vec<Point> {
     let saved = passages(steps);
     let written = steps.iter().filter(|step| step.action == StepAction::Points);
     written
