@@ -11,12 +11,19 @@ static ISO: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(\d{4})-(\d{2})-(\d{2})\b").expect("valid pattern"));
 const MONTH: &str = "(jan(?:uary|uari)?|feb(?:ruary|ruari)?|mar(?:ch)?|maart|mrt|apr(?:il)?|may|mei|june?|juni|july?|juli|\
 aug(?:ust|ustus)?|sept?(?:ember)?|oct(?:ober)?|okt(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
-static DAY_MONTH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"(?i)\b(\d{{1,2}})(?:st|nd|rd|th|e)?(?: of)? {MONTH}\b")).expect("valid pattern")
+/// One day of a month, or several: "13", "13, 14 or 15", "13-15".
+const DAYS: &str = r"(\d{1,2}(?:st|nd|rd|th|e)?(?:(?:, ?| ?[-–/&] ?| (?:or|and|to|of|en|tot|t/m) )\d{1,2}(?:st|nd|rd|th|e)?)*)";
+static DAY_MONTH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"(?i)\b{DAYS}(?: of)? {MONTH}\b")).expect("valid pattern"));
+static MONTH_DAY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"(?i)\b{MONTH}\.? {DAYS}\b")).expect("valid pattern"));
+static RANGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(\d{1,2})[a-z]{0,2}(?: ?[-–] ?| (?:to|tot|t/m) )(\d{1,2})").expect("valid pattern")
 });
-static MONTH_DAY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"(?i)\b{MONTH}\.? (\d{{1,2}})(?:st|nd|rd|th)?\b")).expect("valid pattern")
-});
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{1,2}").expect("valid pattern"));
+/// How long ago something was. The items hold since when a Task is late, not when someone said something.
+static AGO: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:ago|geleden)\b").expect("valid pattern"));
 static ORDINAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(\d{1,2})(?:st|nd|rd|th)\b").expect("valid pattern"));
 static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}+").expect("valid pattern"));
@@ -33,6 +40,13 @@ struct Named {
     weekdays: HashSet<Weekday>,
     /// Days from today.
     relative: HashSet<i64>,
+}
+
+/// Each day of a list, and all days of a range.
+fn listed(days: &str) -> Vec<u32> {
+    let number = |text: &str| text.parse::<u32>().unwrap_or(0);
+    let named = NUMBER.find_iter(days).map(|day| number(day.as_str()));
+    named.chain(RANGE.captures_iter(days).flat_map(|c| number(&c[1])..=number(&c[2]))).collect()
 }
 
 fn month(name: &str) -> Option<u32> {
@@ -97,9 +111,11 @@ fn named(text: &str) -> Named {
             number(&iso[3]),
         ));
     }
-    let day_month = DAY_MONTH.captures_iter(text).map(|c| (number(&c[1]), month(&c[2])));
-    let month_day = MONTH_DAY.captures_iter(text).map(|c| (number(&c[2]), month(&c[1])));
-    found.dates.extend(day_month.chain(month_day).filter_map(|(day, month)| Some((day, month?))));
+    let day_month = DAY_MONTH.captures_iter(text).map(|c| (listed(&c[1]), month(&c[2])));
+    let month_day = MONTH_DAY.captures_iter(text).map(|c| (listed(&c[2]), month(&c[1])));
+    for (days, month) in day_month.chain(month_day) {
+        found.dates.extend(days.into_iter().filter_map(|day| Some((day, month?))));
+    }
     found.ordinals.extend(ORDINAL.captures_iter(text).map(|c| number(&c[1])));
     for word in WORD.find_iter(text) {
         found.weekdays.extend(weekday(word.as_str()));
@@ -111,6 +127,7 @@ fn named(text: &str) -> Named {
 /// What the items of one Matter say, to hold the model's texts against.
 pub(super) struct Ground {
     days: Named,
+    ago: bool,
     foreign: bool,
 }
 
@@ -143,7 +160,7 @@ impl Ground {
             days.relative.insert((*date - today).num_days());
         }
         days.full = full;
-        Self { days, foreign: foreign(items) }
+        Self { days, ago: AGO.is_match(items), foreign: foreign(items) }
     }
 
     /// The text names no day that the items do not hold, and is in no script they do not use.
@@ -154,6 +171,7 @@ impl Ground {
             && said.ordinals.is_subset(&self.days.ordinals)
             && said.weekdays.is_subset(&self.days.weekdays)
             && said.relative.is_subset(&self.days.relative)
+            && (self.ago || !AGO.is_match(text))
             && self.readable(text)
     }
 
@@ -210,6 +228,27 @@ mod tests {
             assert!(!task.holds(wrong), "{wrong}");
         }
         assert!(task.holds("He sat down in the sun for 3 weeks"));
+    }
+
+    #[test]
+    fn every_day_of_a_list_or_a_range_counts() {
+        let list = ground("Which evening suits you, 13 or 14 January?");
+        assert!(
+            list.holds("13 January is earlier") && list.holds("the 14th") && list.holds("13 or 14 January")
+        );
+        assert!(!list.holds("15 January"));
+
+        let range = ground("Away from 3 to 6 March, or April 10-12");
+        assert!(range.holds("5 March") && range.holds("11 april"));
+        assert!(!range.holds("7 March") && !range.holds("5 April"));
+    }
+
+    #[test]
+    fn how_long_ago_something_was_has_to_be_in_the_items() {
+        let late = "Petra promised the contract · due 2026-12-28 overdue by 4 days";
+        assert!(!ground(late).holds("Petra promised it four days ago."));
+        assert!(ground(late).holds("It is four days late."));
+        assert!(ground("Petra wrote two days ago").holds("Petra wrote two days ago."));
     }
 
     #[test]
