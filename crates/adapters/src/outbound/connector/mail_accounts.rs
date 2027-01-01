@@ -407,18 +407,9 @@ mod tests {
     #[tokio::test]
     async fn a_new_password_does_not_bring_back_an_account_that_is_removed() {
         let (stored, approvals, _) = started();
-        let dir = tempfile::TempDir::new().unwrap();
-        let program = dir.path().join("logs-in-slowly");
-        // Written by another process: a file this one still has open for writing, also in a program that a test beside
-        // this one starts, cannot be run ("Text file busy").
-        let written = tokio::process::Command::new("/bin/sh")
-            .args(["-c", r#"printf '%s' "$1" > "$0" && chmod 755 "$0""#])
-            .arg(&program)
-            .arg("#!/bin/sh\nsleep 0.5\necho '{\"ok\":true}'\n")
-            .status();
-        assert!(written.await.unwrap().success());
+        // Not written here: a program a test has just written cannot always be run ("Text file busy").
+        let program = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/logs-in-slowly").to_string();
         let storage = ExtensionStorage::new(stored.clone(), super::super::MAIL_ACCOUNTS);
-        let program = program.to_string_lossy().to_string();
         let accounts = Arc::new(MailAccounts::start(program, None, storage, approvals.clone(), approvals));
         let replace = |accounts: Arc<MailAccounts>| async move {
             accounts.add("work", "Me@Example.org", "IMAP.example.org", "new-word").await.unwrap()
