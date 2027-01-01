@@ -34,7 +34,7 @@ usage: pa-eval <suite> [--flag value]...
   injection         --passes N (1) --case ID-OR-STYLE --base-url URL --model NAME
   mail-verdict      --passes N (1) --case ID-OR-KIND
   mail-run-summary  --passes N (1) --case ID
-  matters           --passes N (1) --case ID
+  matters           --passes N (1) --case ID --cases tuning|holdout
   router-lookup     --passes N (3) --router-url URL (http://127.0.0.1:8123) --label NAME
   router-injection  --passes N (3) --router-url URL (http://127.0.0.1:8123) --label NAME
 ";
@@ -180,7 +180,11 @@ async fn main() -> anyhow::Result<()> {
             mail_run_summary::run(gateway()?, &options).await?;
         }
         "matters" => {
-            let options = matters::Options { passes: flags.count("passes", 1)?, case };
+            let options = matters::Options {
+                passes: flags.count("passes", 1)?,
+                case,
+                holdout: flags.text("cases").as_deref() == Some("holdout"),
+            };
             matters::run(gateway()?, &options).await?;
         }
         "router-lookup" | "router-injection" => {

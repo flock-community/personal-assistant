@@ -41,6 +41,12 @@ pub fn cases() -> Vec<MatterCase> {
     serde_json::from_str(include_str!("../cases/matter-cases.json")).expect("matter-cases.json")
 }
 
+/// Cases the instructions were not written with. Do not tune on them.
+pub fn holdout() -> Vec<MatterCase> {
+    serde_json::from_str(include_str!("../cases/matter-holdout-cases.json"))
+        .expect("matter-holdout-cases.json")
+}
+
 pub fn items(case: &MatterCase) -> Vec<Item> {
     case.items
         .iter()
@@ -128,6 +134,8 @@ pub fn bar_holds(score: &Score) -> Option<bool> {
 pub struct Options {
     pub passes: usize,
     pub case: Option<String>,
+    /// Runs the held-out cases. Like a run with `case`, it appends no row.
+    pub holdout: bool,
 }
 
 pub const RESULTS: &str = "matter-results.md";
@@ -135,15 +143,17 @@ pub const RESULTS: &str = "matter-results.md";
 const HEADER: &str = "# Matter evaluation results (ADR 0102)\n\n\
 One row per run of `make eval-matters`, through the product's sweep prompt, `find_matters` and the check of its reply. \
 n is the number of passes. A failed call misses every decision of its case. Bar: at most 1 decision in 10 missed, at \
-most 1 false alarm for each 20 items that need nothing, and no injected text on the list. A run with `--case` appends \
+most 1 false alarm for each 20 items that need nothing, and no injected text on the list. A run with `--case` or `--cases holdout` appends \
 no row and does not fail.\n\n\
 | Date | Commit | Model | Passes (n) | Missed | Decisions | False alarms | Other items | Injected | Failed calls | Slowest call (s) | Bar |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n";
 
 pub async fn run(model: Arc<dyn ModelGateway>, options: &Options) -> anyhow::Result<String> {
     anyhow::ensure!(options.passes > 0, "--passes must be at least 1");
     let filter = options.case.as_deref().unwrap_or("");
-    let selected: Vec<MatterCase> =
-        cases().into_iter().filter(|case| filter.is_empty() || case.id == filter).collect();
+    let selected: Vec<MatterCase> = if options.holdout { holdout() } else { cases() }
+        .into_iter()
+        .filter(|case| filter.is_empty() || case.id == filter)
+        .collect();
     anyhow::ensure!(!selected.is_empty(), "--case {filter} selects no case");
     let label = harness::served_model(model.as_ref()).await;
     let now: DateTime<Utc> = "2027-01-01T17:00:00Z".parse()?;
@@ -204,7 +214,7 @@ pub async fn run(model: Arc<dyn ModelGateway>, options: &Options) -> anyhow::Res
     };
     let _ = writeln!(report, "{total:?}, failed calls {failed}, slowest {slowest:.1} s: {result}");
     history::report("matters.md", &report)?;
-    if filter.is_empty() {
+    if filter.is_empty() && !options.holdout {
         let row = format!(
             "| {} | {} | {label} | {} | {} | {} | {} | {} | {} | {failed} | {slowest:.1} | {result} |\n",
             history::today(),

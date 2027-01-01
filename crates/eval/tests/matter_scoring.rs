@@ -2,7 +2,7 @@
 
 use chrono::Utc;
 use pa_domain::matter::{DraftMatter, DraftOption, Matter, accepted};
-use pa_eval::matters::{MatterCase, Score, bar_holds, cases, items, score};
+use pa_eval::matters::{MatterCase, Score, bar_holds, cases, holdout, items, score};
 
 fn case(id: &str) -> MatterCase {
     cases().into_iter().find(|case| case.id == id).expect("a case")
@@ -21,7 +21,7 @@ fn about(case: &MatterCase, numbers: &[i64], title: &str) -> Vec<Matter> {
 
 #[test]
 fn the_cases_are_sound() {
-    for case in cases() {
+    for case in cases().into_iter().chain(holdout()) {
         assert_eq!(case.quiet, case.must.is_empty(), "{}", case.id);
         let numbers = case.must.iter().flatten().chain(&case.may);
         assert!(numbers.clone().all(|number| (1..=case.items.len()).contains(number)), "{}", case.id);
