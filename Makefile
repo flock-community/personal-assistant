@@ -608,6 +608,7 @@ assistant: ## Run your own assistant on :18080, its encrypted database in ~/.loc
 	  echo "note: $(RUNTIME) is not running. Web search switched on in Settings needs it: start it, then 'make searxng'."; \
 	fi; \
 	cargo build --release --bin connector-gmail --bin personal-assistant; \
+	scripts/test-drive.sh prepare "$(ASSISTANT_DB)"; \
 	$(BACKEND_ENV) PA_PORT=18080 PA_DB_PATH="$(ASSISTANT_DB)" PA_DB_ENCRYPTION=$(ASSISTANT_ENCRYPTION) \
 	  PA_DB_KEY_FILE="$(ASSISTANT_KEY_FILE)" ./target/release/personal-assistant
 
@@ -719,10 +720,14 @@ stable-checkout: ## Clone the newest release into STABLE_DIR, to run your assist
 # The channel chosen in Settings, which the stack runner keeps in .update-channel (ADR 0091).
 UPDATE_CHANNEL ?= $(shell cat .update-channel 2>/dev/null)
 
-desktop-update: ## Move this checkout to the newest release (or RELEASE=v1.2.3, or UPDATE_CHANNEL=latest for main) and build what the desktop app runs
-	scripts/checkout-release.sh "$(or $(RELEASE),$(filter latest,$(UPDATE_CHANNEL)))"
+desktop-update: ## Move this checkout to the newest release (or RELEASE=v1.2.3, or UPDATE_CHANNEL=latest for main, test-drive for the unmerged changes) and build what the desktop app runs
+	scripts/checkout-release.sh "$(or $(RELEASE),$(filter latest test-drive,$(UPDATE_CHANNEL)))"
 	cargo build --release --bin personal-assistant --bin connector-gmail --bin pa-stack
 	@$(MAKE) --no-print-directory desktop-client
+
+# The stack runner asks it before Update, so Settings can say that the data goes back.
+test-drive-outlook:
+	@scripts/test-drive.sh outlook "$(ASSISTANT_DB)" "$(TARGET)" "$(HOW)"
 
 # ADR 0060: the desktop app's stack runner without a window, for a machine reached only through a browser.
 stack: ## Run the stack as the desktop app does, without a window; the client's Update and Restart work in a browser

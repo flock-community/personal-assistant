@@ -48,7 +48,7 @@ make assistant             # your own assistant on :18080, encrypted database
 
 ### Updates
 
-**Settings → Updates** shows the version you run and chooses what Update installs. *Stable*, the default, is the newest release. *Latest* is the newest commit on `main`, before it is released: it may break. Update never goes back to an older version, so after a switch from Latest to Stable you keep what you have until the next release. Without the client, use `make desktop-update UPDATE_CHANNEL=latest`. ([ADR-0091](docs/adr/0091-a-release-is-a-version-tag-and-update-moves-the-checkout-to-the-newest-one.md))
+**Settings → Updates** shows the version you run and chooses what Update installs. *Stable*, the default, is the newest release. *Latest* is the newest commit on `main`, before it is released: it may break. *Test drive* is `main` with changes that are still under review. Update never goes back to an older version, so after a switch from Latest to Stable you keep what you have until the next release. A test drive is the exception: your database is copied before it starts, and Update goes back to the version you choose. When the test drive changed the database in a way that version does not have, Update asks first and then puts the copy back. Without the client, use `make desktop-update UPDATE_CHANNEL=latest`. When a test drive does not start, leave it with `echo latest > .update-channel && make desktop-update` in the checkout, and choose Restart. ([ADR-0091](docs/adr/0091-a-release-is-a-version-tag-and-update-moves-the-checkout-to-the-newest-one.md))
 
 ## 🏗️ Architecture
 

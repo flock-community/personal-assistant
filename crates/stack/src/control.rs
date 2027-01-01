@@ -33,6 +33,8 @@ const CONFIRM_HEADER: &str = "x-desktop-control";
 #[serde(rename_all = "camelCase")]
 struct DesktopState {
     update_available: bool,
+    /// Epoch seconds of the copy of the database that Update puts back, on the way from a test drive.
+    restores_from: Option<u64>,
     relaunch_pending: bool,
     /// The step running now, while a start, restart or update holds the stack.
     busy: Option<String>,
@@ -43,6 +45,7 @@ struct DesktopState {
 fn state(stack: &Stack, host: &dyn Host) -> DesktopState {
     DesktopState {
         update_available: stack.update_available(),
+        restores_from: stack.restores_from(),
         relaunch_pending: host.relaunch_pending(),
         busy: stack.busy(),
         channel: stack.channel(),
@@ -157,6 +160,7 @@ fn route(method: &str, path: &str, confirmed: bool) -> Route {
             "/desktop/check"
             | "/desktop/channel/stable"
             | "/desktop/channel/latest"
+            | "/desktop/channel/test-drive"
             | "/desktop/update"
             | "/desktop/relaunch"
             | "/desktop/restart",
@@ -164,6 +168,7 @@ fn route(method: &str, path: &str, confirmed: bool) -> Route {
         ("POST", "/desktop/check") => Route::Check,
         ("POST", "/desktop/channel/stable") => Route::Follow(Channel::Stable),
         ("POST", "/desktop/channel/latest") => Route::Follow(Channel::Latest),
+        ("POST", "/desktop/channel/test-drive") => Route::Follow(Channel::TestDrive),
         ("POST", "/desktop/update") => Route::Update,
         ("POST", "/desktop/relaunch") => Route::Relaunch,
         ("POST", "/desktop/restart") => Route::Restart,
@@ -192,6 +197,8 @@ mod tests {
         assert_eq!(route("POST", "/desktop/restart", true), Route::Restart);
         assert_eq!(route("POST", "/desktop/channel/latest", true), Route::Follow(Channel::Latest));
         assert_eq!(route("POST", "/desktop/channel/nightly", true), Route::NotFound);
+        assert_eq!(route("POST", "/desktop/channel/test-drive", false), Route::Forbidden);
+        assert_eq!(route("POST", "/desktop/channel/test-drive", true), Route::Follow(Channel::TestDrive));
         assert_eq!(route("POST", "/desktop/update", true), Route::Update);
     }
 
@@ -238,7 +245,7 @@ mod tests {
         let body = state.split_once("\r\n\r\n").unwrap().1;
         assert_eq!(
             body,
-            r#"{"updateAvailable":false,"relaunchPending":true,"busy":null,"channel":"stable","version":null}"#
+            r#"{"updateAvailable":false,"restoresFrom":null,"relaunchPending":true,"busy":null,"channel":"stable","version":null}"#
         );
 
         let refused = request(port, "POST /desktop/channel/latest HTTP/1.1\r\n\r\n");

@@ -11,15 +11,19 @@ use serde::Serialize;
 /// Beside `.model`, so `make desktop-update` reads it too.
 const CHANNEL_FILE: &str = ".update-channel";
 const MAIN: &str = "refs/remotes/origin/main";
+const TEST_DRIVE: &str = "refs/remotes/origin/test-drive";
+/// `scripts/checkout-release.sh` writes it: the commit it checked out for a test drive, and the commit it left.
+const TEST_DRIVE_FILE: &str = ".test-drive";
 
 type Env = [(String, String)];
 
-/// Which versions Update moves to: the releases, or each commit on main.
+/// Which versions Update moves to: the releases, each commit on main, or main with Pull Requests that are not merged.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum Channel {
     Stable,
     Latest,
+    TestDrive,
 }
 
 impl Channel {
@@ -27,6 +31,7 @@ impl Channel {
     pub fn read(repo: &Path) -> Self {
         match fs::read_to_string(repo.join(CHANNEL_FILE)) {
             Ok(saved) if saved.trim() == "latest" => Self::Latest,
+            Ok(saved) if saved.trim() == "test-drive" => Self::TestDrive,
             _ => Self::Stable,
         }
     }
@@ -41,6 +46,7 @@ impl fmt::Display for Channel {
         f.write_str(match self {
             Self::Stable => "stable",
             Self::Latest => "latest",
+            Self::TestDrive => "test-drive",
         })
     }
 }
@@ -87,21 +93,56 @@ pub fn head(repo: &Path, env: &Env) -> Result<String, String> {
     git(repo, env, &["rev-parse", "HEAD"])
 }
 
+/// The commit the checkout was on before its test drive. None when it is not on one.
+fn left_for_test_drive(repo: &Path, env: &Env) -> Option<String> {
+    let saved = fs::read_to_string(repo.join(TEST_DRIVE_FILE)).ok()?;
+    let (on, left) = saved.trim().split_once('\n')?;
+    (head(repo, env).ok()? == on).then(|| left.to_owned())
+}
+
+/// What Update would move the checkout to.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Newer {
+    pub name: String,
+    pub target: String,
+    /// The checkout is on a test drive, so the move may put the user's database back.
+    pub from_test_drive: bool,
+}
+
 /// The version of the channel, when the checkout does not contain it, from what was fetched last. The branch that is
-/// checked out plays no part, and a version the checkout is ahead of is never offered.
-pub fn newer(repo: &Path, env: &Env, channel: Channel) -> Result<Option<String>, String> {
+/// checked out plays no part, and a version the checkout is ahead of is never offered, except on the way back from a test
+/// drive. `scripts/checkout-release.sh` makes the same choice.
+pub fn newer(repo: &Path, env: &Env, channel: Channel) -> Result<Option<Newer>, String> {
+    let left = left_for_test_drive(repo, env);
     let (target, name) = match channel {
         Channel::Stable => {
             let tags = git(repo, env, &["tag", "--list", "v*", "--sort=-v:refname"])?;
             let Some(newest) = tags.lines().find(|tag| is_release(tag)) else {
                 return Ok(None);
             };
-            (format!("refs/tags/{newest}"), newest.to_owned())
+            let release = format!("refs/tags/{newest}");
+            match &left {
+                Some(left) if git(repo, env, &["merge-base", "--is-ancestor", left, &release]).is_err() => {
+                    (left.clone(), "the version from before the test drive".to_owned())
+                }
+                _ => (release, newest.to_owned()),
+            }
         }
         Channel::Latest => (MAIN.to_owned(), "a newer main".to_owned()),
+        Channel::TestDrive => {
+            if git(repo, env, &["rev-parse", "--quiet", "--verify", TEST_DRIVE]).is_err() {
+                return Ok(None);
+            }
+            (TEST_DRIVE.to_owned(), "a newer test drive".to_owned())
+        }
     };
-    let missing = git(repo, env, &["rev-list", "--count", &format!("HEAD..{target}")])?;
-    Ok((missing != "0").then_some(name))
+    let from_test_drive = left.is_some();
+    let moves = if from_test_drive {
+        git(repo, env, &["rev-parse", &format!("{target}^{{commit}}")])? != head(repo, env)?
+    } else {
+        git(repo, env, &["rev-list", "--count", &format!("HEAD..{target}")])? != "0"
+    };
+    Ok(moves.then_some(Newer { name, target, from_test_drive }))
 }
 
 pub fn version(repo: &Path, env: &Env, commit: &str) -> Result<Version, String> {
@@ -168,7 +209,7 @@ mod tests {
 
         fn newer(&self, channel: Channel) -> Option<String> {
             fetch(&self.checkout, &self.env).unwrap();
-            newer(&self.checkout, &self.env, channel).unwrap()
+            newer(&self.checkout, &self.env, channel).unwrap().map(|newer| newer.name)
         }
 
         fn version(&self) -> Version {
@@ -232,6 +273,41 @@ mod tests {
         assert_eq!(repos.newer(Channel::Stable).as_deref(), Some("v0.3.0"));
     }
 
+    /// What `scripts/checkout-release.sh` writes when it checks the test drive out.
+    fn start_test_drive(repos: &Repos) {
+        let left = head(&repos.checkout, &repos.env).unwrap();
+        repos.check_out("origin/test-drive");
+        let on = head(&repos.checkout, &repos.env).unwrap();
+        fs::write(repos.checkout.join(TEST_DRIVE_FILE), format!("{on}\n{left}\n")).unwrap();
+    }
+
+    #[test]
+    fn a_test_drive_is_offered_each_time_its_branch_moves_and_has_a_way_back() {
+        let repos = Repos::new("test-drive");
+        repos.tag("v0.1.0");
+        repos.commit();
+        assert_eq!(repos.newer(Channel::TestDrive), None, "there is no such branch");
+        repos.check_out("origin/main");
+
+        repos.git(&repos.origin, &["switch", "--quiet", "-c", "test-drive"]);
+        repos.commit();
+        assert!(repos.newer(Channel::TestDrive).is_some());
+        start_test_drive(&repos);
+        assert_eq!(repos.newer(Channel::TestDrive), None);
+        assert!(repos.newer(Channel::Latest).is_some(), "main is behind, and still the way back");
+        assert_eq!(
+            repos.newer(Channel::Stable).as_deref(),
+            Some("the version from before the test drive"),
+            "the release is older than what ran before"
+        );
+
+        repos.git(&repos.origin, &["reset", "--quiet", "--hard", "v0.1.0"]);
+        assert!(repos.newer(Channel::TestDrive).is_some(), "the branch was made again");
+
+        repos.check_out("origin/main");
+        assert_eq!(repos.newer(Channel::Latest), None, "the note of a test drive that ended says nothing");
+    }
+
     #[test]
     fn a_checkout_ahead_of_main_is_offered_nothing() {
         let repos = Repos::new("ahead");
@@ -265,6 +341,8 @@ mod tests {
         assert_eq!(Channel::read(&repos.checkout), Channel::Stable);
         Channel::Latest.write(&repos.checkout).unwrap();
         assert_eq!(Channel::read(&repos.checkout), Channel::Latest);
+        Channel::TestDrive.write(&repos.checkout).unwrap();
+        assert_eq!(Channel::read(&repos.checkout), Channel::TestDrive);
         Channel::Stable.write(&repos.checkout).unwrap();
         assert_eq!(Channel::read(&repos.checkout), Channel::Stable);
         fs::write(repos.checkout.join(CHANNEL_FILE), "nightly").unwrap();

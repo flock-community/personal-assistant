@@ -24,8 +24,8 @@ async function asDesktopApp(page: Page, options: Options = {}) {
   await page.route("**/desktop/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace("/desktop/", "");
-    const { updateAvailable, relaunchPending, busy, channel, version } = fake;
-    if (request.method() === "GET") return json(route, { updateAvailable, relaunchPending, busy, channel, version });
+    const { updateAvailable, restoresFrom, relaunchPending, busy, channel, version } = fake;
+    if (request.method() === "GET") return json(route, { updateAvailable, restoresFrom, relaunchPending, busy, channel, version });
     fake.calls.push(path);
     if (request.headers()["x-desktop-control"] !== "1") return route.fulfill({ status: 403 });
     if (path === "check") {
@@ -199,6 +199,22 @@ test("Settings switches the update channel, and the Update button follows at onc
   await stable.click();
   await expect(stable).toHaveAttribute("aria-pressed", "true");
   await expect(update).toHaveAttribute("title", "Check for updates now");
+});
+
+test("Update asks first when it puts the data from before a test drive back", async ({ page }) => {
+  const fake = await asDesktopApp(page, { updateAvailable: true, restoresFrom: 1_798_821_600 });
+  await page.goto("/");
+  const update = page.getByRole("banner").getByRole("button", { name: "Update" });
+  await update.click();
+  const dialog = page.getByRole("dialog", { name: "Put your data back?" });
+  await expect(dialog).toContainText("1 January");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(fake.calls).toEqual([]);
+
+  await update.click();
+  await dialog.getByRole("button", { name: "Update" }).click();
+  await expect.poll(() => fake.calls).toEqual(["update"]);
 });
 
 test("a channel that could not be saved says so and keeps the old one", async ({ page }) => {

@@ -1,8 +1,13 @@
-export type UpdateChannel = "stable" | "latest";
+export type UpdateChannel = "stable" | "latest" | "test-drive";
 
 /** The desktop app's control endpoint (ADR 0035), which `vite preview` proxies at /desktop. */
 export type DesktopState = {
   updateAvailable: boolean;
+  /**
+   * Epoch seconds of the copy of the user's data that Update puts back after a test drive; null when it keeps the data.
+   * Absent from an app built before the test drive.
+   */
+  restoresFrom?: number | null;
   relaunchPending: boolean;
   busy: string | null;
   /** Absent from an app built before the channels: Update rebuilds the client and not the app (ADR 0029). */
