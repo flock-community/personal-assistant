@@ -2358,6 +2358,7 @@ dependencies = [
  "pa-extension-jira",
  "pa-extension-things",
  "pa-extension-todoist",
+ "pa-feature-chief-of-staff",
  "pa-feature-mcp",
  "pa-web",
  "regex",
@@ -2500,6 +2501,13 @@ dependencies = [
  "tokio",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "pa-feature-chief-of-staff"
+version = "0.1.0"
+dependencies = [
+ "pa-application",
 ]
 
 [[package]]

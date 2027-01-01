@@ -44,11 +44,11 @@ const CALENDAR_HOURS: i64 = 24;
 
 /// What a Round read before it asked the model.
 #[derive(Default)]
-struct Read {
-    notes: Vec<VaultNote>,
-    tasks: Vec<NoteTask>,
-    events: Vec<CalendarEvent>,
-    mails: Vec<RoundMail>,
+pub(super) struct Read {
+    pub notes: Vec<VaultNote>,
+    pub tasks: Vec<NoteTask>,
+    pub events: Vec<CalendarEvent>,
+    pub mails: Vec<RoundMail>,
 }
 
 /// The scheduler (ADR 0080). Its built-in task is the Round (ADR 0040): a background pass, outside any Session, over
@@ -114,6 +114,12 @@ impl RoundService {
         self.running.lock().await
     }
 
+    /// The hold, or None while a Round or a Scheduled Task runs. The chief of staff sweeps under it (ADR 0102), so one
+    /// background pass asks the model at a time and Erase Everything waits for it too.
+    pub(super) fn try_hold(&self) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        self.running.try_lock().ok()
+    }
+
     /// One wake of the background task: a Round, then each Scheduled Task, when the gate lets one start.
     pub async fn wake(&self) {
         let missed = {
@@ -165,7 +171,7 @@ impl RoundService {
         }
     }
 
-    fn is_quiet(&self, settings: &RoundSettings, now: DateTime<Utc>) -> bool {
+    pub(super) fn is_quiet(&self, settings: &RoundSettings, now: DateTime<Utc>) -> bool {
         let hour = now.with_timezone(&self.settings.get().place.zone).hour();
         is_quiet(hour, settings.quiet_start, settings.quiet_end)
     }
@@ -177,7 +183,7 @@ impl RoundService {
             .map(|last| last.started_at + Duration::minutes(i64::from(settings.interval_minutes))))
     }
 
-    fn is_idle(&self, settings: &RoundSettings, now: DateTime<Utc>) -> Result<bool, StoreError> {
+    pub(super) fn is_idle(&self, settings: &RoundSettings, now: DateTime<Utc>) -> Result<bool, StoreError> {
         self.idle_for(i64::from(settings.idle_minutes), now)
     }
 
@@ -243,7 +249,11 @@ impl RoundService {
 
     /// What each source holds now, or None when a turn started in between. A source that cannot be read adds
     /// nothing. Mail goes no further than the headers, the snippet and a stored summary.
-    async fn read(&self, settings: &RoundSettings, now: DateTime<Utc>) -> Result<Option<Read>, StoreError> {
+    pub(super) async fn read(
+        &self,
+        settings: &RoundSettings,
+        now: DateTime<Utc>,
+    ) -> Result<Option<Read>, StoreError> {
         let since = now - Duration::hours(i64::from(settings.lookback_hours));
         let mut read = Read::default();
         if self.reads_vault(settings)

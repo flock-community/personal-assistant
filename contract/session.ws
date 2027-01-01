@@ -667,6 +667,15 @@ type ApprovalSettings {
   autoMode: Boolean?
 }
 
+/* The chief of staff (ADR 0102), off by default. maxOpen: how many decisions it found are open at once. mail: it reads the
+   newest inbox mails, with a fixed query. */
+type ChiefOfStaffSettings {
+  enabled: Boolean?,
+  intervalMinutes: Integer?,
+  maxOpen: Integer?,
+  mail: Boolean?
+}
+
 type HarnessSettings {
   inference: InferenceSettings?,
   place: PlaceSettings?,
@@ -680,6 +689,7 @@ type HarnessSettings {
   attachments: AttachmentSettings?,
   transcription: TranscriptionSettings?,
   approvals: ApprovalSettings?,
+  chiefOfStaff: ChiefOfStaffSettings?,
   connectors: ConnectorSettings?
 }
 
@@ -1954,6 +1964,127 @@ endpoint GetRounds GET /rounds -> {
 /* Runs a Round now, also while Rounds are off or in the quiet hours. It gives way to a turn. */
 endpoint RunRound POST /rounds/run -> {
   200 -> RoundRunResult
+}
+
+/* Matters (ADR 0102): what is stuck on a decision of the user. The client calls them decisions. */
+enum MatterSourceKind {
+  TASK,
+  NOTE,
+  EVENT,
+  MAIL,
+  SOURCE
+}
+
+/* target is what to open: the id of a Task or a mail, the path of a note, or an address in the client for a SOURCE, a part
+   of the assistant that waits for the answer. */
+type MatterSource {
+  kind: MatterSourceKind,
+  label: String,
+  target: String?
+}
+
+/* What the program does when the user picks the option. NONE: it records the answer. */
+enum MatterAct {
+  NONE,
+  CREATE_TASK,
+  COMPLETE_TASK,
+  POSTPONE_TASK
+}
+
+/* days: how many days after today POSTPONE_TASK moves the due day to; 0 for any other act. */
+type MatterOption {
+  label: String,
+  consequence: String,
+  act: MatterAct,
+  days: Integer
+}
+
+enum MatterState {
+  OPEN,
+  ANSWERED,
+  DISMISSED,
+  SETTLED
+}
+
+/* waitingFor: who has to act, absent when it is the user. recommended: the position of an option. due: a day,
+   YYYY-MM-DD. answerOption, answerText and outcome are there once it is closed, as far as they apply. */
+type Matter {
+  id: String,
+  title: String,
+  context: String,
+  sources: MatterSource[],
+  waitingFor: String?,
+  options: MatterOption[],
+  recommended: Integer?,
+  reason: String,
+  due: String?,
+  state: MatterState,
+  openedAt: Instant,
+  closedAt: Instant?,
+  answerOption: Integer?,
+  answerText: String?,
+  outcome: String?
+}
+
+/* outcome: raised, nothing, unchanged, full, yielded, expired or failed. */
+type MatterSweep {
+  at: Instant,
+  outcome: String,
+  read: Integer,
+  raised: Integer
+}
+
+/* on: the switch of the Feature. The open Matters come first, the most pressing first, then the closed ones, the last
+   closed first. */
+type MatterList {
+  on: Boolean,
+  matters: Matter[],
+  last: MatterSweep?
+}
+
+/* option is a position in the options. One of the two is needed. */
+type MatterAnswer {
+  option: Integer?,
+  text: String?
+}
+
+/* skipped says why no sweep ran: turn, memory or running. */
+type MatterSweepResult {
+  ran: Boolean,
+  sweep: MatterSweep?,
+  skipped: String?
+}
+
+endpoint ListMatters GET /matters -> {
+  200 -> MatterList
+}
+
+/* 400 invalid-fields: no option and no text, no such option, or a text over 2000 characters. 409 matter-closed: it is not
+   open any more. 409 matter-refused: the act could not be done; description says why, and it stays open. */
+endpoint AnswerMatter POST MatterAnswer /matters/{id: String}/answer -> {
+  200 -> Matter
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* It needs no decision. */
+endpoint DismissMatter POST /matters/{id: String}/dismiss -> {
+  200 -> Matter
+  404 -> Problem
+  409 -> Problem
+}
+
+/* Puts a DISMISSED one back. */
+endpoint ReopenMatter POST /matters/{id: String}/reopen -> {
+  200 -> Matter
+  404 -> Problem
+  409 -> Problem
+}
+
+/* Looks for Matters now, also while the Feature is off or in the quiet hours. It gives way to a turn. */
+endpoint SweepMatters POST /matters/sweep -> {
+  200 -> MatterSweepResult
 }
 
 /* Streaming (docs/spec/streaming.md). SNAPSHOT: the reply so far, sent when a client connects mid-reply. DELTA: the next

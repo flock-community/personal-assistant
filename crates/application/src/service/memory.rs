@@ -13,6 +13,7 @@ use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::Context;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{MailPrompt, MailProposal, VerdictReply};
+use pa_domain::matter::{DraftMatter, MatterPrompt};
 use pa_domain::notebook::PagePrompt;
 use pa_domain::recall::ChoicePrompt;
 use pa_domain::round::{BriefReply, RoundPrompt};
@@ -204,6 +205,10 @@ impl ModelGateway for MemoryWatch {
 
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError> {
         self.observe(self.inner.summarize_round(prompt).await, true)
+    }
+
+    async fn find_matters(&self, prompt: &MatterPrompt) -> Result<Vec<DraftMatter>, ModelError> {
+        self.observe(self.inner.find_matters(prompt).await, true)
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {
