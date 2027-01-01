@@ -285,9 +285,16 @@ pub(super) fn matters_format() -> Value {
         ("recommended", integer),
         ("reason", string),
     ]);
+    // A word on every item comes before the list. A model that starts with the list tends to answer that it is empty.
+    let check = object(&[
+        ("item", json!({ "type": "integer" })),
+        ("open", json!({ "type": "string" })),
+        ("needs", json!({ "type": "string", "enum": ["choice", "someone", "nothing"] })),
+    ]);
+    let answer = object(&[("checks", array(check)), ("matters", array(matter))]);
     json!({
         "type": "json_schema",
-        "json_schema": { "name": "matters", "strict": true, "schema": object(&[("matters", array(matter))]) },
+        "json_schema": { "name": "matters", "strict": true, "schema": answer },
     })
 }
 
@@ -667,7 +674,21 @@ pub(super) fn parse_proposal(content: &str) -> Result<MailProposal, ModelError> 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MattersDto {
+    /// Only there to make the model look at each item before it writes the list.
+    #[serde(rename = "checks")]
+    _checks: Vec<MatterCheckDto>,
     matters: Vec<MatterDto>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MatterCheckDto {
+    #[serde(rename = "item")]
+    _item: i64,
+    #[serde(rename = "open")]
+    _open: String,
+    #[serde(rename = "needs")]
+    _needs: String,
 }
 
 #[derive(Deserialize)]

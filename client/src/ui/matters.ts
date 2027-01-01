@@ -90,6 +90,7 @@ const OUTCOMES: Record<string, string> = {
   yielded: "Stopped for your conversation. It tries again later.",
   expired: "The model took too long. It tries again later.",
   failed: "The model did not answer. It tries again later.",
+  unusable: "The model found something, but its answer could not be used. Look again.",
 };
 
 /** What a look came to, with how many things the model read: none means that it was not asked. */

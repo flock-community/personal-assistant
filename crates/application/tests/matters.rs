@@ -235,6 +235,16 @@ async fn a_failed_call_shows_the_same_items_again() {
 }
 
 #[tokio::test]
+async fn an_answer_with_nothing_usable_says_so_and_shows_the_items_again() {
+    let desk = Desk::new();
+    desk.task("Renew the passport", Some("2026-11-10")).await;
+    desk.fakes.model.matters_reply(Ok(vec![draft(7, PLAIN)]));
+
+    assert_eq!(desk.sweep().await, SweepOutcome::Unusable);
+    assert_eq!(desk.wakes_asked().await, 1);
+}
+
+#[tokio::test]
 async fn a_full_list_asks_the_model_nothing() {
     let mut settings = on();
     settings.chief_of_staff.max_open = 1;

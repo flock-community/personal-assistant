@@ -2026,7 +2026,7 @@ type Matter {
   outcome: String?
 }
 
-/* outcome: raised, nothing, unchanged, full, yielded, expired or failed. */
+/* outcome: raised, nothing, unchanged, full, yielded, expired, failed or unusable. */
 type MatterSweep {
   at: Instant,
   outcome: String,

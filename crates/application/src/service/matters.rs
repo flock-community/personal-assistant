@@ -205,7 +205,12 @@ impl MatterService {
             Asked::Ended(outcome) => return end(outcome, items.len(), 0),
         };
         let _changing = self.changing.lock().await;
+        let drafted = drafts.len();
         let matters = accepted(drafts, &items, room, now);
+        tracing::info!(drafted, accepted = matters.len(), "the model answered a sweep for matters");
+        if drafted > 0 && matters.is_empty() {
+            return end(SweepOutcome::Unusable, items.len(), 0);
+        }
         in_transaction(&*self.transactions, || {
             for matter in &matters {
                 self.store.save_matter(matter, CLOSED_KEPT)?;

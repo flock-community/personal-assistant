@@ -31,7 +31,8 @@ It shows the model only items that it did not show before in their current form,
 sweep. With nothing new, or with as many open Matters as the user allows (5 by
 default), it makes no model call.
 
-The sweep makes one model call with no tools and a reply schema. The program checks the reply. A Matter must name an
+The sweep makes one model call with no tools and a reply schema. The model first says of every item what is undecided,
+then writes the list. The program checks the reply, and says so when nothing in it can be used. A Matter must name an
 item that was shown, and have a title and two options. An item belongs to one Matter. The model chooses the act of an
 option from a fixed list: record the answer, add a Task, complete the Task, or move its due day by 1 to 90 days. The last
 two need a Matter about exactly one Task. Every other act becomes "record the answer".
@@ -78,6 +79,6 @@ not count toward the limit.
 - The Mail Inbox Run Report stays as it is. A mail can be in both.
 - A Matter about a note or a mail does not close by itself when the user settles it elsewhere.
 - An act has no undo in this view. The user changes the Task in Tasks.
-- The quality of the model's questions is not measured yet. Measure it before the Feature is on by default: how many
-  stuck decisions it misses, and how many questions need no decision.
+- `make eval-matters` measures the model's questions on invented lists: how many stuck decisions it misses, and how many
+  questions need no decision. Its bar holds before the Feature is on by default.
 - Open this decision again when a sweep should act without an answer, or read a source outside the Custody Boundary.
