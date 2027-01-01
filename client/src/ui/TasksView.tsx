@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type PointerEvent, type ReactNode } from "react";
 import {
   closestCenter,
   DndContext,
@@ -21,11 +21,15 @@ import { RowMenu } from "./RowMenu";
 import { LoadError } from "./FeaturesView";
 import { LoadingRows } from "./LoadingRows";
 import { SegmentedTabs, tabId } from "./SegmentedTabs";
+import { motionToken, prefersReducedMotion } from "./motion";
 import { mailHref } from "./route";
-import { answerIsStale, close, completedNotice, completedWith, deleteSubtaskQuestion, deleteTaskQuestion, subtasksBelow, withoutDeleted, failed, globalMove, initialTasksState, linkTarget, replaced, replacedSubtask, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, changeable, mayRefetch, moveTo, notSent, open, nameOf, noticeNote, origin, replacedNote, shownProjects, showTab, overdue, subtasksOf, tasksOf, today, unsentTo, visible, withSubtasksOf, type ExtensionNames, type TasksState, type TasksTab } from "./tasks";
+import { answerIsStale, close, COMPLETED_HOLD_MS, completedNotice, completedWith, deleteSubtaskQuestion, deleteTaskQuestion, subtasksBelow, withoutDeleted, failed, globalMove, initialTasksState, linkTarget, replaced, replacedSubtask, listedArchivedTasks, listedProjects, listedSubtasks, listedTasks, changeable, mayRefetch, moveTo, notSent, open, nameOf, noticeNote, origin, replacedNote, shownProjects, showTab, overdue, subtasksOf, tasksOf, today, undoable, unsentTo, visible, withSubtasksOf, type Completing, type Completion, type ExtensionNames, type TasksState, type TasksTab } from "./tasks";
 
 // The Sync runs in the background and changes the lists: they are read again this often (as App.tsx reads the Sessions).
 const TASKS_READ_INTERVAL_MS = 15_000;
+
+/** How long the note with Undo stays after a Task is completed; it waits while the pointer or the focus is on it. */
+const UNDO_MS = 10_000;
 
 export interface TasksActions {
   /** The Task of the address (#/tasks/<id>): shown on the All tasks tab and focused. */
@@ -70,19 +74,53 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
   const [showArchived, setShowArchived] = useState(false);
   const [addingSubtaskTo, setAddingSubtaskTo] = useState<string | undefined>(undefined);
   const [expanded, setExpanded] = useState<string | undefined>(undefined);
-  const [notice, setNotice] = useState("");
+  /** The Task completed last, while its note with Undo shows. */
+  const [completion, setCompletion] = useState<Completion | undefined>(undefined);
+  const [completing, setCompleting] = useState<Completing>({});
+  const completingTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const undoRef = useRef<HTMLDivElement>(null);
   const returnTo = useRef<string | undefined>(undefined);
   const dragging = useRef(false);
   const actions = useRef(0);
-  const inProgress = useRef({ busy: false, editing: false, confirming: false, drafting: false });
-  inProgress.current = { busy, editing: editing !== undefined, confirming: confirming !== undefined, drafting: drafting || addingSubtaskTo !== undefined };
+  const inProgress = useRef({ busy: false, editing: false, confirming: false, drafting: false, completing: false });
+  inProgress.current = { busy, editing: editing !== undefined, confirming: confirming !== undefined, drafting: drafting || addingSubtaskTo !== undefined, completing: Object.keys(completing).length > 0 };
 
   /** Every action but reading starts here: the notice of the last one is gone, as `problem` is. */
   function begin() {
     actions.current += 1;
     setBusy(true);
-    setNotice("");
+    setCompletion(undefined);
   }
+
+  /** Holds a completed Task in its list, then lets its row leave. Timers, not the animation's end: the row can unmount. */
+  function hold(taskId: string) {
+    setCompleting((current) => ({ ...current, [taskId]: "held" }));
+    const leave = () => {
+      setCompleting((current) => ({ ...current, [taskId]: "leaving" }));
+      completingTimers.current.set(taskId, setTimeout(() => release(taskId), prefersReducedMotion() ? 0 : motionToken("--dur-slow")));
+    };
+    clearTimeout(completingTimers.current.get(taskId));
+    completingTimers.current.set(taskId, setTimeout(leave, COMPLETED_HOLD_MS));
+  }
+
+  function release(taskId: string) {
+    clearTimeout(completingTimers.current.get(taskId));
+    completingTimers.current.delete(taskId);
+    setCompleting(({ [taskId]: _gone, ...others }) => others);
+  }
+
+  useEffect(() => {
+    const timers = completingTimers.current;
+    return () => timers.forEach(clearTimeout);
+  }, []);
+
+  useEffect(() => {
+    if (!completion) return;
+    const handle = setInterval(() => {
+      if (!undoRef.current?.matches(":hover, :focus-within")) setCompletion(undefined);
+    }, UNDO_MS);
+    return () => clearInterval(handle);
+  }, [completion]);
 
   async function readProjects(sent?: number) {
     const outcome = await onListProjects();
@@ -273,17 +311,48 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     });
   }
 
-  async function setDone(task: Task, done: boolean) {
-    const open = done ? subtasksOf(state.subtasks ?? [], task.taskId).filter((each) => !each.done).length : 0;
+  async function completeTask(task: Task) {
+    const subtaskIds = subtasksOf(state.subtasks ?? [], task.taskId).filter((each) => !each.done).map((each) => each.subtaskId);
     begin();
-    const outcome = await onSetTaskDone(task.taskId, done);
+    // The check answers the click, not the backend.
+    setState((current) => listedTasks(current, replaced(current.tasks ?? [], { ...task, done: true })));
+    hold(task.taskId);
+    const outcome = await onSetTaskDone(task.taskId, true);
     setBusy(false);
-    setNotice(outcome.ok ? completedNotice(task, open) : "");
+    if (!outcome.ok) {
+      release(task.taskId);
+      setState((current) => failed(listedTasks(current, replaced(current.tasks ?? [], task)), outcome.problem));
+      return;
+    }
+    setCompletion({ task, subtaskIds });
     setState((current) => {
-      if (!outcome.ok) return failed(current, outcome.problem);
-      const completed = done && current.subtasks ? listedSubtasks(current, completedWith(current.subtasks, task.taskId)) : current;
+      const completed = current.subtasks ? listedSubtasks(current, completedWith(current.subtasks, task.taskId)) : current;
       return listedTasks(completed, replaced(current.tasks ?? [], outcome.value));
     });
+  }
+
+  /** Marks a Task not done. As the Undo of its completion it also reopens the Subtasks that were completed with it. */
+  async function reopenTask(taskId: string, subtaskIds: string[] = []) {
+    begin();
+    const outcome = await onSetTaskDone(taskId, false);
+    if (!outcome.ok) {
+      setBusy(false);
+      setState((current) => failed(current, outcome.problem));
+      return;
+    }
+    release(taskId);
+    setState((current) => listedTasks(current, replaced(current.tasks ?? [], outcome.value)));
+    for (const subtaskId of subtaskIds) {
+      const reopened = await onSetSubtaskDone(subtaskId, false);
+      setState((current) => (reopened.ok ? listedSubtasks(current, replacedSubtask(current.subtasks ?? [], reopened.value)) : failed(current, reopened.problem)));
+      if (!reopened.ok) break;
+    }
+    setBusy(false);
+  }
+
+  function setDone(task: Task, done: boolean) {
+    if (done) return completeTask(task);
+    return reopenTask(task.taskId, completion?.task.taskId === task.taskId ? completion.subtaskIds : []);
   }
 
   async function dismissTask(taskId: string) {
@@ -519,18 +588,25 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
     );
   const archivedCount = projects?.filter((project) => project.archived).length ?? 0;
   const shownInList = projects && shownProjects(projects, showArchived);
-  const shownAll = tasks && visible(tasks, showDone);
+  const shownAll = tasks && visible(tasks, showDone, completing);
   const opened = projects?.find((project) => project.projectId === state.opened);
   const problem = state.problem ? (
     <p role="alert" className="m-0 mb-4 break-words text-danger">
       {state.problem}
     </p>
-  ) : (
-    notice && (
-      <p role="status" className="m-0 mb-4 break-words text-muted">
-        {notice}
-      </p>
-    )
+  ) : null;
+  // The status stays mounted, so a screen reader hears what is put in it.
+  const undoNote = (
+    <div ref={undoRef} className="task-undo" data-shown={completion ? "" : undefined}>
+      <span role="status" className="min-w-0 break-words">
+        {completion && completedNotice(completion)}
+      </span>
+      {completion && undoable(completion) && (
+        <button type="button" disabled={busy} onClick={() => void reopenTask(completion.task.taskId, completion.subtaskIds)} className="hud-button">
+          Undo
+        </button>
+      )}
+    </div>
   );
 
   if (opened?.archived) {
@@ -577,7 +653,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
 
   if (opened) {
     const own = tasks && tasksOf(tasks, opened.projectId);
-    const shown = own && visible(own, showDone);
+    const shown = own && visible(own, showDone, completing);
     return (
       <article aria-label={`Project ${opened.title}`} className="page text-ink">
         <p className="m-0 mb-4">
@@ -618,10 +694,12 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                 const move = globalMove(tasks, shown, from, to);
                 if (move) void moveTask(tasks, taskId, move.from, move.to);
               }}
+              phaseOf={(task) => (showDone && completing[task.taskId] === "leaving" ? undefined : completing[task.taskId])}
               render={taskRow}
             />
           )}
         </section>
+        {undoNote}
       </article>
     );
   }
@@ -677,6 +755,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
                 const move = globalMove(tasks, shownAll, from, to);
                 if (move) void moveTask(tasks, taskId, move.from, move.to);
               }}
+              phaseOf={(task) => (showDone && completing[task.taskId] === "leaving" ? undefined : completing[task.taskId])}
               render={taskRow}
             />
           )}
@@ -767,6 +846,7 @@ export function TasksView({ onListProjects, onCreateProject, onMoveProject, onLi
         </section>
       )}
       </div>
+      {undoNote}
     </article>
   );
 }
@@ -956,6 +1036,7 @@ function RankedList<T>({
   disabled,
   onMove,
   onDragging,
+  phaseOf,
   render,
 }: {
   label: string;
@@ -966,6 +1047,8 @@ function RankedList<T>({
   onMove: (id: string, from: number, to: number) => void;
   /** Tells the list that a drag is under way, so a read of the lists in the background waits. */
   onDragging: (active: boolean) => void;
+  /** Whether an item was just completed, and is held or leaves. */
+  phaseOf?: (item: T) => Completing[string] | undefined;
   render: (item: T) => ReactNode;
 }) {
   const [active, setActive] = useState<UniqueIdentifier | undefined>(undefined);
@@ -1012,7 +1095,7 @@ function RankedList<T>({
       <SortableContext items={ids} strategy={verticalListSortingStrategy} disabled={disabled}>
         <ol aria-label={label} className="m-0 list-none p-0">
           {items.map((item) => (
-            <RankedRow key={idOf(item)} id={idOf(item)} title={titleOf(item)}>
+            <RankedRow key={idOf(item)} id={idOf(item)} title={titleOf(item)} phase={phaseOf?.(item)}>
               {render(item)}
             </RankedRow>
           ))}
@@ -1034,11 +1117,38 @@ function RankedList<T>({
   );
 }
 
-function RankedRow({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+function RankedRow({ id, title, phase, children }: { id: string; title: string; phase?: Completing[string]; children: ReactNode }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({ id });
+  const row = useRef<HTMLLIElement | null>(null);
+
+  // From the row's own height, which a wrapped title or an open Task makes any height, so the rows below move up.
+  useLayoutEffect(() => {
+    const leaving = row.current;
+    if (phase !== "leaving" || !leaving) return;
+    if (leaving.contains(document.activeElement)) {
+      const next = leaving.nextElementSibling ?? leaving.previousElementSibling;
+      next?.querySelector<HTMLElement>(".task-done")?.focus({ preventScroll: true });
+    }
+    if (prefersReducedMotion()) return;
+    const { height, paddingBlock, marginBlock } = getComputedStyle(leaving);
+    const fold = leaving.animate(
+      [
+        { height, paddingBlock, marginBlock, opacity: 1 },
+        { height, paddingBlock, marginBlock, opacity: 0, offset: 0.4 },
+        { height: "0px", paddingBlock: "0px", marginBlock: "0px", opacity: 0 },
+      ],
+      { duration: motionToken("--dur-slow"), easing: motionToken("--ease-out"), fill: "forwards" },
+    );
+    return () => fold.cancel();
+  }, [phase]);
+
   return (
     <li
-      ref={setNodeRef}
+      ref={(element) => {
+        row.current = element;
+        setNodeRef(element);
+      }}
+      data-completing={phase}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       {...listeners}
       data-dragging={isDragging || undefined}
