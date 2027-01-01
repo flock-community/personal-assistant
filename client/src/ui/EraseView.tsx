@@ -69,6 +69,7 @@ export function EraseView({
           Erase Facts
         </h2>
       </div>
+      <p className="hud-label record-strip text-danger">Permanent</p>
       <form aria-label="Find Facts to erase" onSubmit={onSubmit} className="mb-4 flex flex-wrap items-end gap-2">
         <label htmlFor={fieldId} className="w-full text-sm text-muted">
           What should be gone? Say it in your own words, for example “what I said about Mary”.

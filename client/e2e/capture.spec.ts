@@ -157,9 +157,9 @@ test("the core spins up while the reply is owed and settles once it renders", as
   await expect(core.locator(".r-dash")).toHaveCSS("animation-play-state", "running");
   await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
   await expect(core).toHaveAttribute("data-state", "attending");
-  // At rest only the core moves: the state cue. The rings hold still.
-  await expect(core.locator(".r-dash")).toHaveCSS("animation-play-state", "paused");
-  await expect(core.locator(".r-ticks")).toHaveCSS("animation-play-state", "paused");
+  // At rest the rings drift on, slower (spinRate).
+  await expect(core.locator(".r-dash")).toHaveCSS("animation-play-state", "running");
+  await expect(core.locator(".r-ticks")).toHaveCSS("animation-play-state", "running");
   await expect(core.locator(".r-core")).toHaveCSS("animation-play-state", "running");
 });
 
@@ -209,12 +209,14 @@ for (const name of ["Notebook", "Audit"] as const) {
     await expect(page.getByRole("main").getByText("in this session")).toBeVisible();
   });
 
-  test(`after Close session, the New session entry leaves the ${name}, and the next message starts a new session`, async ({ page }) => {
+  test(`after deleting the session, the New session entry leaves the ${name}, and the next message starts a new session`, async ({ page }) => {
     await page.goto("/");
     await send(page, "in the closed session");
     await expect(page.getByText("Stored.")).toHaveCount(1, { timeout: 15_000 });
     const sessions = page.getByRole("navigation", { name: "Sessions" });
-    await sessions.getByRole("button", { name: "Close session" }).click();
+    await sessions.locator("[aria-current=true]").getByRole("button", { name: /^Move to Settled/ }).click();
+    await sessions.locator("[aria-current=true]").getByRole("button", { name: /^Delete/ }).click();
+    await sessions.locator("[aria-current=true]").getByRole("button", { name: /^Confirm delete/ }).click();
     await expect(sessions.locator("[aria-current=true]")).toContainText("New session");
     await showRecords(page, name);
     await sessions.getByRole("button", { name, exact: true }).click();

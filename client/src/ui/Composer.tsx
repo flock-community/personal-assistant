@@ -426,11 +426,10 @@ export function Composer({
                 onCancel();
                 fieldRef.current?.focus();
               }}
-              className="stop-button flex-none self-center"
+              className="stop-button hud-button send-button flex-none"
             >
-              <svg aria-hidden="true" viewBox="0 0 32 32" width="32" height="32">
-                <circle cx="16" cy="16" r="16" fill="currentColor" />
-                <rect x="11" y="11" width="10" height="10" rx="1.5" className="stop-square" />
+              <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16">
+                <rect x="3" y="3" width="10" height="10" fill="currentColor" />
               </svg>
             </button>
           ) : (

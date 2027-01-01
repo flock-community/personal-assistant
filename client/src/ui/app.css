@@ -15,9 +15,9 @@
   --color-page: #03070d; /* The void behind the HUD. */
   --color-panel: #071423; /* Panels: replies, rails, popovers. */
   /* An off switch: its track in the field edge (3:1 or more), its knob near white. A theme may warm both. */
-  --color-switch-off: var(--color-field-edge);
-  --color-switch-knob: color-mix(in oklab, var(--color-field-edge) 12%, white);
-  --color-switch-off-edge: var(--color-switch-off);
+  --color-switch-off: transparent;
+  --color-switch-knob: var(--color-field-edge);
+  --color-switch-off-edge: var(--color-field-edge);
   /* A card or a dialog on a panel: the panel, warmed by the accent, in every theme. */
   --color-surface: color-mix(in oklab, var(--color-accent) 3%, var(--color-panel));
   --color-crust: #0a1b2e; /* Raised or inset fields. */
@@ -68,6 +68,7 @@
   --color-swatch-jarvis: #4fd8ff;
   --color-swatch-gilded: #c9a227;
   --color-swatch-catppuccin-mocha: #cba6f7;
+  --color-swatch-charcoal: #b8c7d6;
 
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   /* Rajdhani: a squared, technical display face for labels, titles and buttons. Body text stays in the system face. */
@@ -166,6 +167,36 @@
   }
 }
 
+/* Charcoal: neutral greys and one pale steel for the accent. The same HUD, without a hue of its own. */
+:root[data-theme="charcoal"] {
+  --color-page: #151618;
+  --color-panel: #1d1e21;
+  --color-crust: #292b2f;
+  --color-chrome: #1a1b1ee0;
+  --color-ink: #e6e8eb;
+  --color-muted: #a3a7ae;
+  --select-caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Cpath d='M0 2h8L4 7z' fill='%23a3a7ae'/%3E%3C/svg%3E");
+  --color-line: #c3c9d23d;
+  --color-line-soft: #c3c9d21c;
+  --color-accent: #b8c7d6;
+  --color-accent-strong: #dbe5ee;
+  --color-on-accent: #121315;
+  --color-core: #ffffff;
+  --color-glow: #b8c7d638;
+  /* The reactor alone keeps a touch of blue, with a sheen across it: grey rings read flat. */
+  --color-reactor: #7fb0ea;
+  --color-light: #6ea8fe;
+  --color-reactor-sheen: #e3efff;
+  --color-reactor-shade: #5f86b8;
+  --color-reactor-caption: #93bdee;
+  --color-user: #c3c9d214;
+  --color-ok: #9fcfa8;
+  --color-vignette: #00000080;
+  --color-scrim: #0b0c0d99;
+  --color-shadow: #000000b3;
+  --color-field-edge: #7d828b;
+}
+
 /* Gilded: polished silver and white, with gold for the accent and the corner brackets. */
 :root[data-theme="gilded"] {
   color-scheme: light;
@@ -197,8 +228,8 @@
   --color-shadow: #1f243026;
   --color-scrim: #1f243066;
   --color-field-edge: #7a8393; /* 3.3:1 or more on every surface. */
-  --color-switch-off: #857a68; /* Warm taupe, as the gold page: 3.6:1 or more on every surface. */
-  --color-switch-knob: #fbf8f1;
+  --color-switch-off: transparent;
+  --color-switch-knob: #857a68; /* Warm taupe, as the gold page: 3.6:1 or more on every surface. */
   --color-switch-off-edge: #6b6153; /* A darker rim: 5.8:1 on a card, 5.2:1 on a selected row. */
 }
 
@@ -439,16 +470,6 @@ body {
 
   .ticker {
     background: color-mix(in oklab, var(--color-page) 55%, transparent);
-  }
-
-  .brand-mark {
-    border-radius: 50%;
-    border: 1px solid var(--color-line);
-    background: radial-gradient(circle, var(--color-core) 0 14%, var(--color-light) 20%, transparent 46%);
-    box-shadow:
-      inset 0 0 0 5px var(--color-page),
-      inset 0 0 0 6px var(--color-line),
-      0 0 14px var(--color-glow);
   }
 
   .link-status {
@@ -938,6 +959,10 @@ body {
     background: var(--color-swatch-catppuccin-mocha);
   }
 
+  .theme-swatch[data-theme-swatch="charcoal"] {
+    background: var(--color-swatch-charcoal);
+  }
+
   /* The theme button: the theme's accent and page, split in a ring. A picker, where a lone glowing dot read as a status light. */
   .theme-swatch-button {
     width: 16px;
@@ -1209,7 +1234,7 @@ body {
     right: 0;
     border-left-width: 1px;
     overflow-y: auto;
-    --drawer-from: 16px;
+    --drawer-from: 100%;
   }
 
   .drawer-scrim {
@@ -1389,6 +1414,15 @@ body {
       color: var(--color-ink);
       background: color-mix(in oklab, var(--color-accent) 12%, transparent);
     }
+  }
+
+  .session-close[data-armed] {
+    width: auto;
+    padding-inline: 0.5rem;
+    background: var(--color-panel);
+    color: var(--color-danger);
+    font-size: 0.75rem;
+    font-weight: 600;
   }
 
   .session-close:disabled {
@@ -2098,31 +2132,14 @@ body {
     }
   }
 
-  /* Stands where Send was while a reply is under way: a red disc with a filled square (PER-192). */
+  /* Stands where Send was while a reply is under way: Send's shape with a square (PER-192). Stopping is routine, not danger. */
   .stop-button {
     display: flex;
     align-items: center;
     justify-content: center;
     min-width: 4.5rem;
-    min-height: 2.75rem;
-    color: var(--color-danger);
-    background: transparent;
   }
 
-  @media (hover: hover) {
-    .stop-button:hover {
-      filter: brightness(1.15);
-    }
-  }
-
-  .stop-button:focus-visible {
-    outline: 2px solid var(--color-focus);
-    outline-offset: 2px;
-  }
-
-  .stop-square {
-    fill: var(--color-page);
-  }
 
   /* Attachments (ADR 0059): the paperclip, the files waiting in the composer, and the files of a sent Message. */
   .attach-button {
@@ -2511,6 +2528,14 @@ body {
     margin: 1rem; /* All round: the frame's corners stay clear of the header and the window's edge. */
   }
 
+  /* A reading view's frame hugs its measure, centred, so it never ends two thirds across a wide window. */
+  @media (min-width: 640px) {
+    .page:not(.page-wide) {
+      width: min(calc(100% - 2rem), calc(var(--measure-view) + 2 * var(--gutter) + 2px));
+      margin-inline: auto;
+    }
+  }
+
   /* A frame holds its content. An empty view keeps a floor, so its centred empty state does not sit in a sliver. */
   .page:has(.empty-list) {
     min-height: min(calc(100% - 2rem), 36rem);
@@ -2707,53 +2732,26 @@ body {
     mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent);
   }
 
-  /* An open mail: Archive and the assist buttons. Below @3xl one row scrolling sideways like the folder chips, with
-     the same fades, so the mail's first lines stay high up. From @3xl the row wraps (MailAssist), so no button is cut
-     off for a mouse, which has no swipe; a mouse also gets tighter padding, so the four buttons fit on one line. */
-  .mail-assist-row::after {
-    content: "";
-    flex: none;
-    width: 1.5rem;
-  }
-
-  .mail-assist-row > * {
-    flex: none;
-  }
-
-  .mail-assist-row[data-more-end] {
-    mask-image: linear-gradient(to right, #000 calc(100% - 1.5rem), transparent);
-  }
-
-  .mail-assist-row[data-more-start] {
-    mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent);
-  }
-
-  .mail-assist-row[data-more-start][data-more-end] {
-    mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent);
-  }
-
-  /* On a phone the buttons take the folder chips' border, and the row no bar: a finger scrolls it. Below @3xl,
-     MailView's breakpoint for the two panes. */
+  /* An open mail on a phone (below @3xl, MailView's breakpoint for the two panes): the assist actions wait behind
+     More, so the mail's first lines stay high up. A chief-of-staff card shows them all. */
   @container (width < 48rem) {
-    .mail-assist-row {
-      scrollbar-width: none;
-    }
-
-    .mail-assist-row::-webkit-scrollbar {
+    .mail-assist-row:not([data-open]) .mail-extra {
       display: none;
     }
 
-    .mail-assist-row > .hud-button {
-      padding: 0 0.75rem;
-      border-color: var(--color-line);
-      --edge: var(--color-line);
+    .run-mail .mail-assist-row .mail-extra {
+      display: inline-flex;
+    }
+
+    .run-mail .mail-more {
+      display: none;
     }
   }
 
   /* Placeholder rows while a list loads: the shape of the real rows, pulsing; still under reduced motion. */
   .skeleton {
     display: block;
-    background: var(--color-line-soft);
+    background: var(--color-line);
     animation: skeleton-pulse var(--dur-ambient-skeleton) var(--ease-out) infinite alternate;
   }
 
@@ -3854,17 +3852,6 @@ body {
     flex: 1 0 100%;
   }
 
-  /* The assist buttons of an opened mail wrap in a card, on a phone too, instead of scrolling sideways. */
-  .run-mail .mail-assist-row {
-    flex-wrap: wrap;
-    overflow: visible !important;
-    mask-image: none !important;
-  }
-
-  .run-mail .mail-assist-row::after {
-    display: none;
-  }
-
   @media (max-width: 640px) {
     .run-card {
       padding: 0.875rem;
@@ -3964,7 +3951,14 @@ body {
     font-size: 0.8125rem;
   }
 
+  /* Fixed columns, so dates and projects line up down the list. */
+  .task-line-due {
+    width: 5.5rem;
+    text-align: right;
+  }
+
   .task-line-project {
+    width: 10rem;
     max-width: 10rem;
     overflow: hidden;
     color: var(--color-muted);
@@ -4084,8 +4078,18 @@ body {
       display: block;
     }
 
+    /* A title wraps rather than lose words to the date. */
+    .task-toggle {
+      white-space: normal;
+    }
+
+    .task-line-due {
+      width: auto;
+    }
+
     .task-line-project {
       grid-column: 1 / -1;
+      width: auto;
       max-width: none;
       font-size: 0.75rem;
     }
@@ -4168,19 +4172,19 @@ body {
 
   /* A thin outline, so a list of open Tasks reads as its titles. */
   @media not (forced-colors: active) {
-    .ranked-row .task-done {
+    .task-done {
       appearance: none;
       border: 1.5px solid var(--color-muted);
-      border-radius: 0.25rem;
+      border-radius: 0;
       background: transparent;
     }
 
-    .ranked-row .task-done:checked {
-      border-color: var(--color-accent);
-      background: var(--color-accent);
+    .task-done:checked {
+      border-color: var(--check, var(--color-accent));
+      background: var(--check, var(--color-accent));
     }
 
-    .ranked-row .task-done:checked::after {
+    .task-done:checked::after {
       content: "";
       display: block;
       width: 0.3125rem;
@@ -4458,8 +4462,8 @@ body {
   }
 
   .settings-badge-restart {
-    color: var(--color-warn);
-    border-color: color-mix(in oklab, var(--color-warn) 60%, transparent);
+    color: var(--color-muted);
+    border-color: var(--color-line);
   }
 
   .settings-badge-changed {
@@ -4518,6 +4522,10 @@ body {
       border: 0;
       background:
         linear-gradient(var(--switch-knob), var(--switch-knob)) no-repeat 4px 50% / 1rem 1rem,
+        linear-gradient(var(--color-switch-off-edge), var(--color-switch-off-edge)) no-repeat 0 0.625rem / 100% 1px,
+        linear-gradient(var(--color-switch-off-edge), var(--color-switch-off-edge)) no-repeat 0 calc(100% - 0.625rem) / 100% 1px,
+        linear-gradient(var(--color-switch-off-edge), var(--color-switch-off-edge)) no-repeat 0 50% / 1px 1.5rem,
+        linear-gradient(var(--color-switch-off-edge), var(--color-switch-off-edge)) no-repeat 100% 50% / 1px 1.5rem,
         linear-gradient(var(--color-switch-off), var(--color-switch-off)) no-repeat 50% 50% / 100% 1.5rem;
     }
 
@@ -4681,12 +4689,38 @@ body {
 
   /* The Audit index: each line's link reads first, its date and counts after it, muted. */
   .audit-index li {
-    padding-block: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border-left: 2px solid var(--color-line);
     color: var(--color-muted);
   }
 
+  .audit-index li:hover {
+    border-left-color: var(--color-accent);
+    background: color-mix(in oklab, var(--color-accent) 4%, transparent);
+  }
+
   .audit-index li + li {
-    border-top: 1px solid var(--color-line-soft);
+    margin-top: 0.375rem;
+  }
+
+  .audit-index li a:not(:hover, :focus-visible) {
+    text-decoration-color: transparent;
+  }
+
+  /* A record view's head strip: what kind of record this is, ruled off like an instrument's plate. */
+  .record-strip {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 0 0 1rem;
+    color: var(--color-muted);
+  }
+
+  .record-strip::after {
+    content: "";
+    flex: 1;
+    height: 0.375rem;
+    background: repeating-linear-gradient(to right, var(--color-line) 0 1px, transparent 1px 6px);
   }
 
   /* "open" after a Session still open: muted with the line, not italic. */
@@ -4895,14 +4929,8 @@ body {
   opacity: 0;
 }
 
-/*
- * The rings turn only while the assistant works or waits for an answer. At rest only the core breathes; the rings hold
- * still, paused rather than stopped, so they resume from where they stood.
- * Offline the core flickers. Behind an open view everything holds still.
- */
-.reactor:is([data-state="standby"], [data-state="attending"]) .r-ring,
-.reactor:is([data-state="listening"], [data-state="offline"]) .r-ring,
-.app[data-view-open] .reactor :is(.r-ring, .r-core, .r-halo) {
+/* The rings always turn: a faint drift at rest, faster with the work (spinRate). Offline they stop and the core flickers. */
+.reactor[data-state="offline"] .r-ring {
   animation-play-state: paused;
 }
 
@@ -5018,21 +5046,18 @@ body {
 
 @keyframes drawer-in {
   from {
-    opacity: 0;
-    transform: translateX(var(--drawer-from, -16px));
+    transform: translateX(var(--drawer-from, -100%));
   }
 }
 
 @keyframes drawer-out {
   to {
-    opacity: 0;
-    transform: translateX(var(--drawer-from, -16px));
+    transform: translateX(var(--drawer-from, -100%));
   }
 }
 
 @keyframes palette-in {
   from {
-    opacity: 0;
     transform: translateY(-8px) scale(0.98);
   }
 }
@@ -5193,6 +5218,11 @@ body {
  * Outside the layers, as FullCalendar's stylesheet is. It names its classes by hash, so an event is found by the colour
  * it is given, and a dot event (Month, List) by its empty first child, the dot.
  */
+/* The List's and Month's dot, square like the rest. */
+.calendar [style*="--fc-event-color"] > :first-child:empty {
+  border-radius: 0;
+}
+
 .calendar [style*="--fc-event-color"]:not(:has(> :first-child:empty)) {
   border-left: 2px solid var(--fc-event-color); /* A block event's edge, in its Calendar's colour. */
   font-size: 0.75rem; /* The app's smallest text, not FullCalendar's 11px. */
@@ -5232,4 +5262,9 @@ body {
 
 .calendar .fc-list-empty > * {
   padding: 0.75rem; /* In line with the times of a List with events. */
+}
+
+/* Events take the app's square corners. */
+.calendar [style*="--fc-event-color"] {
+  border-radius: 0;
 }

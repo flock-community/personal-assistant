@@ -7,7 +7,7 @@
     <script>
       // The client sends its theme through `status`; the last one is kept here, so the next start shows in it before
       // the client has loaded.
-      const THEMES = ["jarvis", "gilded", "catppuccin-mocha"];
+      const THEMES = ["jarvis", "gilded", "catppuccin-mocha", "charcoal"];
       function applyTheme(theme) {
         if (!THEMES.includes(theme)) return;
         document.documentElement.dataset.theme = theme;
@@ -43,6 +43,17 @@
         --core: #f5e0dc;
         --warn: #fab387;
         --danger: #f38ba8;
+      }
+      :root[data-theme="charcoal"] {
+        --page: #151618;
+        --panel: #1d1e21;
+        --ink: #e6e8eb;
+        --muted: #a3a7ae;
+        --line: #c3c9d23d;
+        --accent: #b8c7d6;
+        --core: #ffffff;
+        --warn: #ffb547;
+        --danger: #ff5b6b;
       }
       :root[data-theme="gilded"] {
         --page: #f4f5f7;

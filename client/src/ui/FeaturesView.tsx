@@ -649,7 +649,7 @@ function FeatureIcon({
 export function LoadError({ text, onRetry }: { text: string; onRetry: () => Promise<void> }) {
   const [trying, setTrying] = useState(false);
   return (
-    <div role="alert" className="load-error hud-frame">
+    <div className="load-error hud-frame">
       <svg aria-hidden="true" viewBox="0 0 96 96" className="load-error-glyph">
         <circle cx="48" cy="48" r="45" className="load-error-ticks" />
         <circle cx="48" cy="48" r="36" className="load-error-ring" />
@@ -657,7 +657,7 @@ export function LoadError({ text, onRetry }: { text: string; onRetry: () => Prom
         <path d="M48 40v10M48 55v1" className="load-error-mark" />
       </svg>
       <span className="hud-label load-error-caption">Read failed</span>
-      <p className="m-0 max-w-[40ch] text-center break-words">{text}</p>
+      <p role="alert" className="m-0 max-w-[40ch] text-center break-words">{text}</p>
       <button
         type="button"
         disabled={trying}
@@ -751,11 +751,11 @@ function FeatureDetail({
                 {stateWord(view)}
               </span>
             )}
-            <span className={`hud-chip ${view.crosses ? "hud-chip-warn" : ""}`}>
+            <span className="hud-chip">
               {view.crosses ? "Sends data off this machine" : "Local only"}
             </span>
             {/* As on the settings page: only a change that waits for a restart is marked. */}
-            {view.appliesAtRestart && <span className="hud-chip hud-chip-warn">Restart</span>}
+            {view.appliesAtRestart && <span className="hud-chip">Restart</span>}
           </div>
           {status && (
             <p role="status" className={`m-0 mt-2 text-xs ${view.busy ? "text-pending" : "text-muted"}`}>

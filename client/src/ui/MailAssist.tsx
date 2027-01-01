@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { BackendRejected, type HarnessValues, type MailAssist, type MailDraft, type MailProposal, type MailVerdict } from "../capture/port";
 import { Icon } from "./Icon";
 import { NOT_PROPOSED, assistFailure, dayDate, draftsFullText, flagsMail, onOpen, senderCheck, storedFailures, warningHeadings, type AssistPart } from "./mail";
@@ -296,22 +296,7 @@ export function MailAssistPane({
     return () => clearTimeout(timer);
   }, [added]);
 
-  // The act buttons are one sideways-scrolling row: an end with more buttons past it fades out.
-  const rowRef = useRef<HTMLDivElement>(null);
-  const [rowMore, setRowMore] = useState({ start: false, end: false });
-  const measureRow = useCallback(() => {
-    const row = rowRef.current;
-    if (!row) return;
-    const start = row.scrollLeft > 1;
-    const end = row.scrollLeft + row.clientWidth < row.scrollWidth - 1;
-    setRowMore((now) => (now.start === start && now.end === end ? now : { start, end }));
-  }, []);
-  useEffect(measureRow);
-  useEffect(() => {
-    window.addEventListener("resize", measureRow);
-    return () => window.removeEventListener("resize", measureRow);
-  }, [measureRow]);
-
+  const [moreOpen, setMoreOpen] = useState(false);
   const running = pending.length > 0;
   const proposalPanel = (
     <ProposalPanel
@@ -355,11 +340,8 @@ export function MailAssistPane({
           {failures.summary && <FailureLine failure={failures.summary} />}
         </div>
         <div
-          ref={rowRef}
-          onScroll={measureRow}
-          data-more-start={rowMore.start || undefined}
-          data-more-end={rowMore.end || undefined}
-          className="mail-assist-row flex gap-2 overflow-x-auto @3xl:flex-wrap @3xl:overflow-visible @3xl:after:hidden @3xl:pointer-fine:[&_.hud-button]:px-2.5"
+          data-open={moreOpen || undefined}
+          className="mail-assist-row flex flex-wrap gap-2 @3xl:pointer-fine:[&_.hud-button]:px-2.5"
         >
           {/* The open mail's Archive is in this row, next to the other things to do with it. */}
           {onArchive && (
@@ -368,15 +350,18 @@ export function MailAssistPane({
             </BusyButton>
           )}
           {button && (
-            <BusyButton ref={buttonRef} busy={running} running={running} onClick={() => void summariseAndCheck()} className="hud-button">
+            <BusyButton ref={buttonRef} busy={running} running={running} onClick={() => void summariseAndCheck()} className="hud-button mail-extra">
               Summarise and check
             </BusyButton>
           )}
-          <BusyButton busy={discussing} running={discussing} onClick={() => void discuss()} className="hud-button">
+          <BusyButton busy={discussing} running={discussing} onClick={() => void discuss()} className="hud-button mail-extra">
             Discuss in chat
           </BusyButton>
           {/* Before there is a proposal, the panel is its Propose button, in this row. */}
           {!assist.proposal && !flagged && proposalPanel}
+          <button type="button" aria-expanded={moreOpen} onClick={() => setMoreOpen(!moreOpen)} className="mail-more hud-button @3xl:hidden">
+            {moreOpen ? "Less" : "More"}
+          </button>
         </div>
         {discussFailure && <FailureLine failure={discussFailure} />}
         {(assist.proposal || flagged) && proposalPanel}
@@ -470,7 +455,7 @@ export function ProposalPanel({
   }
   if (!proposal) {
     return (
-      <BusyButton ref={proposeRef} busy={busy} running={busy} onClick={onPropose} className="hud-button">
+      <BusyButton ref={proposeRef} busy={busy} running={busy} onClick={onPropose} className="hud-button mail-extra">
         Propose an act
       </BusyButton>
     );
@@ -614,7 +599,7 @@ export function DraftPanel({
         </div>
       )}
       <div className="flex flex-wrap gap-2">
-        <BusyButton busy={busy !== undefined} running={busy === "revise"} onClick={onRevise} className="hud-button">
+        <BusyButton busy={busy !== undefined} running={busy === "revise"} onClick={onRevise} className={empty ? "hud-button hud-button-primary" : "hud-button"}>
           {empty ? "Draft reply" : "Amend"}
         </BusyButton>
         {!empty && (

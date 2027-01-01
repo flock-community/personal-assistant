@@ -118,7 +118,7 @@ export function SessionsPanel({
   onRecordVoiceNote,
   voiceNotesNeedUser = 0,
   onOpenPalette,
-  onCloseSession,
+  onDeleteSession,
   onSettleSession,
   onToggleMail,
   mailOpen,
@@ -164,7 +164,7 @@ export function SessionsPanel({
   /** Opens the ⌘K palette, which searches the Sessions and the actions. */
   onOpenPalette: () => void;
   /** Absent while the session cannot be closed: nothing sent yet, or captures still pending. */
-  onCloseSession?: () => void;
+  onDeleteSession?: (sessionId: SessionId) => void;
   /** Moves a Session into the Settled group, or back out of it. */
   onSettleSession: (sessionId: SessionId, settled: boolean) => void;
   onToggleMail: () => void;
@@ -202,6 +202,8 @@ export function SessionsPanel({
   const recordsId = useId();
   // An open Audit, Privacy or Erase keeps the group expanded, so its toggle stays in reach.
   const recordsShown = recordsOpen || auditOpen || privacyOpen || eraseOpen;
+  /** The settled row whose Delete was pressed once and waits for the second press. */
+  const [deleting, setDeleting] = useState<SessionId | undefined>(undefined);
   const [settledOpen, setSettledOpen] = useState(() => loadOpen(SETTLED_OPEN_KEY));
   const [allSettledShown, setAllSettledShown] = useState(false);
   const settledId = useId();
@@ -252,6 +254,31 @@ export function SessionsPanel({
         </span>
       </button>
     );
+    // Only a settled Session is deleted, and only on a second press.
+    const armed = sessionId !== undefined && sessionId === deleting;
+    const remove = settle && settled && (
+      <button
+        type="button"
+        aria-label={`${armed ? "Confirm delete" : "Delete"}: ${label}`}
+        title={armed ? "Press again to delete" : "Delete"}
+        disabled={!onDeleteSession}
+        data-armed={armed || undefined}
+        onBlur={() => setDeleting(undefined)}
+        onClick={() => {
+          if (!armed) return setDeleting(sessionId);
+          setDeleting(undefined);
+          onDeleteSession?.(sessionId);
+        }}
+        className="session-close"
+      >
+        {armed ? "Delete?" : <Icon name="trash" />}
+        {!armed && (
+          <span aria-hidden="true" className="session-action-label">
+            Delete
+          </span>
+        )}
+      </button>
+    );
     return current || !sessionId ? (
       <li key={sessionId ?? "new"} aria-current="true" data-behind={chatShown ? undefined : ""} className="relative">
         <button type="button" aria-keyshortcuts={keys && desktop ? ariaKeys(keys) : undefined} onClick={onShowSession} className="session-item w-full">
@@ -260,20 +287,7 @@ export function SessionsPanel({
           {hint}
         </button>
         {settle}
-        <button
-          type="button"
-          aria-label="Close session"
-          title="Close session"
-          disabled={!onCloseSession}
-          onClick={onCloseSession}
-          className="session-close"
-        >
-          <Icon name="close" />
-          {/* On touch, where the ✓ beside the × would read as accept and reject, each says what it does (app.css). */}
-          <span aria-hidden="true" className="session-action-label">
-            Close
-          </span>
-        </button>
+        {remove}
       </li>
     ) : (
       <li
@@ -294,6 +308,7 @@ export function SessionsPanel({
           {hint}
         </button>
         {settle}
+        {remove}
       </li>
     );
   }
@@ -375,7 +390,7 @@ export function SessionsPanel({
           )}
         </div>
       )}
-      <p className="m-0 flex-none px-2.5 pt-3 pb-3 text-xs text-muted">Closed sessions are in the Audit.</p>
+      <p className="m-0 flex-none px-2.5 pt-3 pb-3 text-xs text-muted">Deleted sessions stay in the Audit.</p>
       <div className="flex flex-none flex-col border-t border-line py-1">
         <NavRow icon="features" label="Features" current={featuresOpen} go="features" onClick={onToggleFeatures} />
         <NavRow

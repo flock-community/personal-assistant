@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BackendRejected, type ApprovalChoice, type HarnessValues, type MailAccount, type MailActOutcome, type MailLabel, type MailLabelListing, type MailListing, type MailMessage, type MailSummary } from "../capture/port";
+import { BackendRejected, ServerFailed, Unreachable, type ApprovalChoice, type HarnessValues, type MailAccount, type MailActOutcome, type MailLabel, type MailLabelListing, type MailListing, type MailMessage, type MailSummary } from "../capture/port";
 import { BusyButton, MailAssistPane, type MailAssistActions } from "./MailAssist";
 import { GMAIL, MailActsPanel, useMailActs, type MailAct, type MailActsView } from "./MailActs";
 import { RelatedPagesPanel, type RelatedPagesActions } from "./RelatedPages";
@@ -7,6 +7,7 @@ import { MailRun, type MailRunActions, type RunMailProps } from "./MailRun";
 import { LoadingRows } from "./LoadingRows";
 import { SegmentedTabs } from "./SegmentedTabs";
 import { useMediaQuery } from "./motion";
+import { LoadError } from "./FeaturesView";
 import { DRAFT_REPLIES, INBOX_RUN, PLAIN_FOLDERS, fullDate, folders, inGmail, initials, listDate, paragraphs, parseSender, stepSelection, summaryOf, unchanged, withMail, withoutMail } from "./mail";
 
 export interface MailViewProps {
@@ -186,7 +187,9 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
   );
   const failure = useCallback(
     (error: unknown) =>
-      error instanceof BackendRejected && ["mail-search-refused", SIGN_IN_REFUSED].includes(error.code)
+      error instanceof Unreachable && !(error instanceof ServerFailed)
+        ? { text: "The backend is unreachable, so no mail could be read.", retry: true }
+        : error instanceof BackendRejected && ["mail-search-refused", SIGN_IN_REFUSED].includes(error.code)
         ? { text: error.message, retry: error.code === SIGN_IN_REFUSED }
         : {
             text: accountId === GMAIL ? "Gmail did not answer. Check the Connector and try again." : `The mail account ${account?.name} did not answer. Try again.`,
@@ -661,25 +664,23 @@ export function MailView({ onAccounts, onLabels, onList, onDrafts, onGet, assist
           ) : (
             <>
           {loading && <LoadingRows label="Loading mail." row={<MailRowSkeleton />} />}
-          {failed && (
-            <div className="flex flex-col items-start gap-3 p-4">
-              <p role="alert" className="m-0 text-sm text-danger">
+          {failed &&
+            (failed.retry ? (
+              <LoadError text={failed.text} onRetry={async () => setAttempt((count) => count + 1)} />
+            ) : (
+              <p role="alert" className="m-0 p-4 text-sm text-danger">
                 {failed.text}
               </p>
-              {failed.retry && (
-                <button type="button" onClick={() => setAttempt((count) => count + 1)} className="hud-button">
-                  Retry
-                </button>
-              )}
-            </div>
-          )}
+            ))}
           {!loading && !failed && messages.length === 0 && (
             <p ref={emptyRef} tabIndex={-1} className="m-0 p-4 text-sm text-muted">
               {query === DRAFT_REPLIES.query
                 ? "No draft replies. A reply you save under a mail is listed here."
                 : folderName
                   ? `Nothing in ${folderName}.`
-                  : `No mail matches this search. ${accountId === GMAIL || /(^|\s)in:/i.test(query) ? "" : "It did not look in every folder, such as Spam and Trash. "}Try fewer words, or pick a folder.`}
+                  : query === INBOX
+                    ? "Your inbox is empty."
+                    : `No mail matches this search. ${accountId === GMAIL || /(^|\s)in:/i.test(query) ? "" : "It did not look in every folder, such as Spam and Trash. "}Try fewer words, or pick a folder.`}
             </p>
           )}
           {/* Out of the flow while empty, but kept in the tree, so the first announcement is read out. */}

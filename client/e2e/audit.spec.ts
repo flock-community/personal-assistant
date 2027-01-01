@@ -37,5 +37,6 @@ test("says so when the backend does not return the Audit", async ({ page }) => {
   await page.getByRole("navigation", { name: "Sessions" }).getByRole("button", { name: "Audit", exact: true }).click();
 
   await expect(page.getByRole("alert")).toContainText("The backend did not return the Audit");
-  await expect(page.getByRole("article", { name: "Audit" })).toHaveCount(0);
+  // The view opens at once and says so in its own frame, with Retry (PER-239).
+  await expect(page.getByRole("article", { name: "Audit" }).getByRole("button", { name: "Retry" })).toBeVisible();
 });

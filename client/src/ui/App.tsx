@@ -113,6 +113,8 @@ import { Announce } from "./announce";
 import { AssistantName } from "./assistantName";
 import { backendStatusText, Header, type BackendStatus } from "./Header";
 import { NotebookPages } from "./NotebookPages";
+import { LoadingRows } from "./LoadingRows";
+import { LoadError } from "./FeaturesView";
 import { SessionsPanel } from "./SessionsPanel";
 import { derivePosture } from "./posture";
 import { deriveReactorState } from "./reactorState";
@@ -235,7 +237,6 @@ const TELEMETRY_DRAWER = "telemetry-drawer";
 /** localStorage: set once the user opened a view, which ends the phone's first-run hint (ColdOpen). */
 const VIEW_SEEN_KEY = "view-seen";
 /** How long a closed Session can be brought back before the backend closes it. */
-const CLOSE_UNDO_MS = 5000;
 /** The heading of each view. */
 const VIEW_NAMES = {
   features: "Features",
@@ -335,9 +336,6 @@ export function App() {
     [android],
   );
   const [viewError, setViewError] = useState<string | undefined>(undefined);
-  /** The settle choices from before the last settle, while its Undo stands (settleSession). */
-  const [settling, setSettling] = useState<ReturnType<typeof loadSettleChoices> | undefined>(undefined);
-  const settleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /** The text of the app's one status region (Announce), such as "Copied". */
   const [announcement, setAnnouncement] = useState("");
   const announce = useCallback((text: string) => {
@@ -345,16 +343,8 @@ export function App() {
     setAnnouncement("");
     requestAnimationFrame(() => setAnnouncement(text));
   }, []);
-  /** The Session the user closed while its Undo stands (onCloseSession). */
+  /** The Session being deleted from Settled, while the backend closes it. */
   const [closingSession, setClosingSession] = useState<SessionId | undefined>(undefined);
-  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // Leaving the page while the Undo stands closes the Session now; the request may not finish as the page goes.
-  useEffect(() => {
-    if (!closingSession) return;
-    const flush = () => void transportRef.current.closeSession(closingSession).catch(() => undefined);
-    window.addEventListener("pagehide", flush);
-    return () => window.removeEventListener("pagehide", flush);
-  }, [closingSession]);
   // The reply the model is still writing, and the meters of the last reply of this Session.
   const [draft, setDraft] = useState<Draft | undefined>(undefined);
   const [stats, setStats] = useState<ReplyStats | undefined>(undefined);
@@ -755,13 +745,16 @@ export function App() {
   // A view that opens (a row, a G sequence, the palette, an address) enters with a short rise, and takes the focus
   // unless something in it took it already, so the keys and a screen reader go on from the view and not the row.
   const shownView = useRef(viewKey);
+  // A read view is drawn anew when its data arrives, which drops the focus: it takes it again.
+  const viewRead = (open?.kind === "audit" || open?.kind === "notebook") ? !!open.data : open?.kind === "privacy" && !!open.disclosures;
   useEffect(() => {
-    if (shownView.current === viewKey) return;
+    const arrived = shownView.current === viewKey;
+    if (arrived && !(viewRead && document.activeElement === document.body)) return;
     shownView.current = viewKey;
     const main = transcriptRef.current;
     const root = main?.firstElementChild;
     if (!viewKey || !main || !(root instanceof HTMLElement)) return;
-    if (!prefersReducedMotion()) {
+    if (!arrived && !prefersReducedMotion()) {
       // The motion tokens (app.css) set its pace, so the rise matches every other arrival.
       root.animate?.([{ opacity: 0, transform: "translateY(4px)" }, {}], {
         duration: motionToken("--dur-base"),
@@ -772,12 +765,12 @@ export function App() {
     if (focus && focus !== main && main.contains(focus)) return;
     if (!root.hasAttribute("tabindex")) root.tabIndex = -1;
     root.focus({ preventScroll: true });
-  }, [viewKey]);
+  }, [viewKey, viewRead]);
 
   // A page of the address: the heading that reads as the page's title takes the focus (the model writes the heading).
   // With none, the view itself does, so the user stays in the view.
   useEffect(() => {
-    if (open?.kind !== "notebook" || notebookAt === undefined) return;
+    if (open?.kind !== "notebook" || !open.data || notebookAt === undefined) return;
     setNotebookAt(undefined);
     const wanted = notebookAt.page.toLowerCase();
     // The kind is one of PAGE_KINDS (parseRoute), so it is safe in the selector.
@@ -790,7 +783,7 @@ export function App() {
     heading.tabIndex = -1;
     heading.focus();
     heading.scrollIntoView({ block: "start" });
-  }, [open?.kind, notebookAt]);
+  }, [open?.kind, open?.kind === "notebook" && open.data, notebookAt]);
 
   /** The Mail tab opened or closed a mail: the address follows, without a step in the browser's history. */
   const onMailOpenId = useCallback((id: string | undefined) => {
@@ -1144,25 +1137,15 @@ export function App() {
   }
 
   /**
-   * ADR 0011: only the user closes a session. The next capture opens a new one. The Session leaves the screen and the
-   * list at once; the backend closes it CLOSE_UNDO_MS later, until when Undo brings it back.
+   * ADR 0011: only the user closes a session. The user deletes it from Settled, which closes it: it leaves the list,
+   * and the Audit keeps it.
    */
-  function onCloseSession() {
-    const sessionId = sessionIdRef.current;
-    if (!sessionId) return;
-    // One Undo at a time: an earlier close goes through now.
-    if (closingSession) void finishClose(closingSession);
-    clearSession();
+  async function onDeleteSession(sessionId: SessionId) {
+    if (sessionId === sessionIdRef.current) clearSession();
     setClosingSession(sessionId);
-    announce("Session closed.");
-    closeTimer.current = setTimeout(() => void finishClose(sessionId), CLOSE_UNDO_MS);
-  }
-
-  async function finishClose(sessionId: SessionId) {
-    clearTimeout(closeTimer.current);
-    closeTimer.current = undefined;
     try {
       await transportRef.current.closeSession(sessionId);
+      announce("Session deleted.");
     } catch (error) {
       // The Session stays open, and its row comes back.
       if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
@@ -1173,51 +1156,51 @@ export function App() {
     void refreshSessions();
   }
 
-  function undoClose() {
-    clearTimeout(closeTimer.current);
-    closeTimer.current = undefined;
-    const sessionId = closingSession;
-    setClosingSession(undefined);
-    if (sessionId && pendingCount === 0) void selectSession(sessionId);
-  }
-
   function onShowSession() {
     closeViews();
     setViewError(undefined);
     setSessionsOpen(false);
   }
 
-  /** The Notebook view, at the page of the address when there is one (a link in the Mail tab). */
-  async function showNotebook(at?: { page: string; kind?: NotebookPageKind }) {
+  /** Opens a view that is only a read at once, so it shows its own loading and failure. */
+  async function readView(kind: "notebook" | "audit" | "privacy") {
+    setViewError(undefined);
+    setOpen({ kind });
+    const name = { notebook: "Notebook", audit: "Audit", privacy: "Privacy" }[kind];
+    const settle = (next: OpenView) => setOpen((current) => (current?.kind === kind ? next : current));
     try {
-      const data = await transportRef.current.getNotebook();
-      setOpen({ kind: "notebook", data });
-      if (at) setNotebookAt(at);
+      if (kind === "notebook") settle({ kind, data: await transportRef.current.getNotebook() });
+      else if (kind === "audit") settle({ kind, data: await transportRef.current.getAudit() });
+      else {
+        const [disclosures, standing] = await Promise.all([
+          transportRef.current.listDisclosures(),
+          transportRef.current.listStandingApprovals(),
+        ]);
+        settle({ kind, disclosures, standing });
+      }
     } catch (error) {
-      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
-      else if (error instanceof BackendRejected)
-        setViewError(`The backend did not return the Notebook: ${error.message}`);
+      if (error instanceof Unreachable) {
+        setBackend({ kind: "unreachable" });
+        const cause = error instanceof ServerFailed ? "ran into an error" : "is unreachable";
+        settle({ kind, loadError: `Couldn't read ${name}. The backend ${cause}.` });
+      } else if (error instanceof BackendRejected)
+        settle({ kind, loadError: `The backend did not return ${kind === "privacy" ? "" : "the "}${name}: ${error.message}` });
       else throw error;
     }
   }
 
+  /** The Notebook view, at the page of the address when there is one (a link in the Mail tab). */
+  async function showNotebook(at?: { page: string; kind?: NotebookPageKind }) {
+    if (at) setNotebookAt(at);
+    await readView("notebook");
+  }
+
   async function onToggleNotebook() {
-    setViewError(undefined);
     if (open?.kind === "notebook") {
       setOpen(undefined);
       return;
     }
-    try {
-      const data = await transportRef.current.getNotebook();
-      setOpen({ kind: "notebook", data });
-    } catch (error) {
-      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
-      else if (error instanceof BackendRejected)
-        setViewError(
-          `The backend did not return the Notebook: ${error.message}`,
-        );
-      else throw error;
-    }
+    await readView("notebook");
   }
 
   function onToggleMail() {
@@ -1278,6 +1261,10 @@ export function App() {
     }
     setSessionsOpen(false);
     setTelemetryOpen(false);
+    await readSettings();
+  }
+
+  async function readSettings() {
     setOpen({ kind: "settings" });
     try {
       const view = await transportRef.current.getHarness();
@@ -1378,7 +1365,7 @@ export function App() {
         ? { read: true, view: outcome.value.find((view) => view.id === SCHEDULED_TASKS) }
         : current.read
           ? current
-          : { read: false, error: outcome.problem },
+          : { read: false, error: outcome.problem.replace("the Features", "the scheduled tasks") },
     );
     return outcome;
   }
@@ -1654,42 +1641,19 @@ export function App() {
   }, []);
 
   async function onToggleAudit() {
-    setViewError(undefined);
     if (open?.kind === "audit") {
       setOpen(undefined);
       return;
     }
-    try {
-      const data = await transportRef.current.getAudit();
-      setOpen({ kind: "audit", data });
-    } catch (error) {
-      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
-      else if (error instanceof BackendRejected)
-        setViewError(`The backend did not return the Audit: ${error.message}`);
-      else throw error;
-    }
+    await readView("audit");
   }
 
   async function onTogglePrivacy() {
-    setViewError(undefined);
     if (open?.kind === "privacy") {
       setOpen(undefined);
       return;
     }
-    try {
-      const [sent, standing] = await Promise.all([
-        transportRef.current.listDisclosures(),
-        transportRef.current.listStandingApprovals(),
-      ]);
-      setOpen({ kind: "privacy", disclosures: sent, standing });
-    } catch (error) {
-      if (error instanceof Unreachable) setBackend({ kind: "unreachable" });
-      else if (error instanceof BackendRejected)
-        setViewError(
-          `The backend did not return Privacy: ${error.message}`,
-        );
-      else throw error;
-    }
+    await readView("privacy");
   }
 
   async function onEraseDisclosure(disclosureId: string) {
@@ -1711,7 +1675,7 @@ export function App() {
     setOpen(
       (current) =>
         current?.kind === "privacy"
-          ? { ...current, disclosures: gone(current.disclosures), error: undefined }
+          ? { ...current, disclosures: gone(current.disclosures ?? []), error: undefined }
           : current,
     );
   }
@@ -1818,7 +1782,7 @@ export function App() {
       setDisclosures([]);
       // A page still open stays on its result: the lists it showed are empty now, the tools always allowed are not.
       if (wasOpen?.kind === "privacy")
-        setOpen({ kind: "privacy", disclosures: [], standing: wasOpen.standing, error: undefined });
+        setOpen({ kind: "privacy", disclosures: [], standing: wasOpen.standing ?? [], error: undefined });
       // Erase stays on its result too, with its people list asked again, now empty.
       else if (wasOpen?.kind === "erase") {
         eraseOpenings.current += 1;
@@ -1840,7 +1804,7 @@ export function App() {
       setOpen(
         (current) =>
           current?.kind === "privacy"
-            ? { ...current, standing: current.standing.filter((a) => a.standingId !== standingId), error: undefined }
+            ? { ...current, standing: (current.standing ?? []).filter((a) => a.standingId !== standingId), error: undefined }
             : current,
       );
     } catch (error) {
@@ -2234,21 +2198,7 @@ export function App() {
     const next = { ...settleChoices, [sessionId]: { lastActivityAt, settled } };
     setSettleChoices(next);
     saveSettleChoices(next);
-    // As a close: a settle has an Undo for CLOSE_UNDO_MS, which puts back the choices as they were.
-    clearTimeout(settleTimer.current);
-    setSettling(settled ? settleChoices : undefined);
-    if (settled) {
-      announce("Session settled.");
-      settleTimer.current = setTimeout(() => setSettling(undefined), CLOSE_UNDO_MS);
-    }
-  }
-
-  function undoSettle() {
-    if (!settling) return;
-    clearTimeout(settleTimer.current);
-    setSettleChoices(settling);
-    saveSettleChoices(settling);
-    setSettling(undefined);
+    if (settled) announce("Session settled.");
   }
 
   /** A view row or G sequence: whatever opens, the Sessions drawer closes, as a phone would otherwise keep it over the view. */
@@ -2311,11 +2261,7 @@ export function App() {
           setSessionsOpen(false);
           setPaletteOpen(true);
         }}
-        onCloseSession={
-          sessionIdRef.current && pendingCount === 0
-            ? onCloseSession
-            : undefined
-        }
+        onDeleteSession={pendingCount === 0 ? (sessionId) => void onDeleteSession(sessionId) : undefined}
         onToggleMail={navigate(onToggleMail)}
         mailOpen={open?.kind === "mail"}
         onToggleTasks={navigate(onToggleTasks)}
@@ -2436,11 +2382,11 @@ export function App() {
         run: () => void startSession(false),
       },
       {
-        id: "close-session",
+        id: "settle-session",
         group: "Session",
-        label: "Close session",
-        disabled: !sessionIdRef.current || pendingCount > 0,
-        run: onCloseSession,
+        label: "Move session to Settled",
+        disabled: !sessionItems.some((item) => item.current && !item.fresh && !item.settled) || replyActive,
+        run: () => sessionIdRef.current && settleSession(sessionIdRef.current, true),
       },
       {
         id: "onboarding",
@@ -2663,7 +2609,6 @@ export function App() {
             view={viewKey && VIEW_NAMES[viewKey]}
             sessionsDrawerId={SESSIONS_DRAWER}
             telemetryDrawerId={TELEMETRY_DRAWER}
-            showReactor={!isColdOpen}
             reactor={reactor}
             flow={flow}
             tokensPerSecond={stats?.tokensPerSecond ?? 0}
@@ -2719,6 +2664,7 @@ export function App() {
                   <SettingsView
                     view={open.view}
                     loadError={open.error}
+                    onRetry={readSettings}
                     onSave={(values) =>
                       harnessCall(() => transportRef.current.saveHarness(values))
                     }
@@ -2960,10 +2906,12 @@ export function App() {
                     {/* No key: a new erase.key after Erase everything renews the lists above, and its result stays. */}
                     <EraseEverything onErase={eraseEverything} />
                   </>
+                ) : (open?.kind === "privacy" && !open.disclosures) || ((open?.kind === "audit" || open?.kind === "notebook") && !open.data) ? (
+                  <PendingView key={open.kind} kind={open.kind} error={open.loadError} onRetry={() => readView(open.kind)} />
                 ) : open?.kind === "privacy" ? (
                   <PrivacyView
-                    disclosures={open.disclosures}
-                    standing={open.standing}
+                    disclosures={open.disclosures!}
+                    standing={open.standing!}
                     error={open.error}
                     onRevoke={(id) => void onRevokeStanding(id)}
                     onErase={(id) => void onEraseDisclosure(id)}
@@ -2971,7 +2919,7 @@ export function App() {
                     onListFeatures={featureActions.onList}
                   />
                 ) : open?.kind === "audit" ? (
-                  <AuditView pages={open.data} />
+                  <AuditView pages={open.data!} />
                 ) : open?.kind === "notebook" ? (
                   <article ref={notebookRef} aria-labelledby="view-title-notebook" className="page">
                     <div className="view-head">
@@ -2980,7 +2928,7 @@ export function App() {
                       </h2>
                     </div>
                     <div className="prose-hud leading-relaxed break-words text-ink">
-                      <NotebookPages notebook={open.data} />
+                      <NotebookPages notebook={open.data!} />
                     </div>
                   </article>
                 ) : isColdOpen ? (
@@ -3088,22 +3036,9 @@ export function App() {
                   </button>
                 )}
                 <div className="notices space-y-1 px-4 pb-1 empty:hidden">
-                  {/* Said through the app's status region (announce), which a toast that mounts with its text is not. */}
-                  {closingSession && (
-                    <p className="m-0 flex items-center gap-3 text-ink">
-                      Session closed.
-                      <button type="button" className="hud-button" onClick={undoClose}>
-                        Undo
-                      </button>
-                    </p>
-                  )}
-                  {settling && (
-                    <p className="m-0 flex items-center gap-3 text-ink">
-                      Session settled.
-                      <button type="button" className="hud-button" onClick={undoSettle}>
-                        Undo
-                      </button>
-                    </p>
+                  {/* A view says it itself, where its data is. */}
+                  {backend.kind === "unreachable" && !pageOpen && (
+                    <p className="notice-danger m-0 font-sans">Backend unreachable. What you send is kept on this device and goes when it is back.</p>
                   )}
                   {stats && !pageOpen && (
                     <div className="lg:hidden">
@@ -3235,5 +3170,20 @@ export function App() {
         </div>
       </Announce.Provider>
     </AssistantName.Provider>
+  );
+}
+
+/** A read view before its data: loading rows, or why the read failed and Retry. */
+function PendingView({ kind, error, onRetry }: { kind: "notebook" | "audit" | "privacy"; error?: string; onRetry: () => Promise<void> }) {
+  const name = { notebook: "Notebook", audit: "Audit", privacy: "Privacy" }[kind];
+  return (
+    <article aria-labelledby={`view-title-${kind}`} className="page">
+      <div className="view-head">
+        <h2 id={`view-title-${kind}`} className="page-heading page-heading-repeat">
+          {name}
+        </h2>
+      </div>
+      {error ? <LoadError text={error} onRetry={onRetry} /> : <LoadingRows label={`Loading ${name}.`} row={<span className="skeleton mb-3 h-10 w-full" />} />}
+    </article>
   );
 }
