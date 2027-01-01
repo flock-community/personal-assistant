@@ -86,6 +86,13 @@ pub fn opening_message(name: &str) -> String {
     OPENING_MESSAGE.trim_end().replace("{assistant name}", name)
 }
 
+/// Whether `text` is the opening Message of an Onboarding Session, whatever the assistant was called then.
+pub fn is_opening_message(text: &str) -> bool {
+    let (before, after) =
+        OPENING_MESSAGE.trim_end().split_once("{assistant name}").expect("it names the assistant");
+    text.starts_with(before) && text.ends_with(after)
+}
+
 /// Opens the first Session the user opens on a day; no model writes it.
 pub fn check_in_message() -> &'static str {
     CHECK_IN_MESSAGE.trim_end()

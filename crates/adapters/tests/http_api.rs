@@ -273,6 +273,26 @@ async fn a_client_that_connects_mid_reply_gets_the_reply_so_far_then_the_rest_ov
 }
 
 #[tokio::test]
+async fn a_client_that_connects_after_its_reply_failed_is_told_so() {
+    let api = api();
+    let address = serve(&api).await;
+    api.fakes.model.reply(Err(pa_application::port::outbound::ModelError::Failed("gone".into())));
+    let (_, receipt) = api.send(None, "hi").await;
+    let id = receipt["sessionId"].as_str().unwrap().to_string();
+    api.services.replies.idle(&SessionId(id.clone())).await;
+
+    let (mut socket, _) =
+        tokio_tungstenite::connect_async(format!("ws://{address}/sessions/{id}/stream")).await.unwrap();
+    let told = tokio::time::timeout(std::time::Duration::from_secs(5), socket.next()).await;
+    let told = told.expect("told at once").unwrap().unwrap();
+    let event: Value = serde_json::from_str(told.to_text().unwrap()).unwrap();
+
+    assert_eq!((event["kind"].as_str(), event["failure"].as_str()), (Some("FAILED"), Some("OTHER")));
+    assert_eq!(event["answers"], receipt["accepted"]);
+    socket.close(None).await.unwrap();
+}
+
+#[tokio::test]
 async fn the_stream_of_a_session_that_does_not_exist_is_refused_as_the_contract_says() {
     let api = api();
     let address = serve(&api).await;

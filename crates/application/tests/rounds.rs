@@ -676,6 +676,22 @@ async fn a_task_run_that_read_gmail_attaches_no_mail_and_still_taints_a_turn_in_
 }
 
 #[tokio::test]
+async fn a_turn_in_the_session_of_a_task_run_is_an_ordinary_one_and_not_onboarding() {
+    let round = tasks_only();
+    round.add(new_task(Trigger::Daily, NOW, true)).await;
+    round.fakes.model.round_reply(brief("Your note of today has a sync conflict."));
+    round.wake().await;
+    let session = round.runs()[0].session_id.clone().unwrap();
+
+    round.send(Some(session.clone()), "solve it").await;
+    round.services.replies.idle(&session).await;
+
+    let system = round.fakes.model.last_context().system;
+    assert!(system.contains("**Focus of the day.**"));
+    assert!(!system.contains("This is the user's first session"));
+}
+
+#[tokio::test]
 async fn a_mail_trigger_remembers_the_newest_mail_and_runs_only_on_a_newer_one() {
     let round = tasks_only();
     let task = round.add(new_task(Trigger::Mail("from:school".into()), None, true)).await;

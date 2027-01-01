@@ -123,6 +123,10 @@ pub trait Sessions: Send + Sync {
     /// unanswered and wait on no Approval are answered.
     async fn retry(&self, id: &SessionId, answers: &[MessageId]) -> Result<RetryOutcome, StoreError>;
 
+    /// The user Messages of the Session whose reply was lost: it failed, or the backend stopped before it was stored,
+    /// and nothing works on it now. `retry` asks for it again.
+    fn lost(&self, id: &SessionId) -> Result<Vec<MessageId>, StoreError>;
+
     /// Stops the reply being written in the Session, and the batches queued behind it: none of them is answered.
     fn cancel(&self, id: &SessionId);
 

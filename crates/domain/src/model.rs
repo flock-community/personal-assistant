@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::attachment::Attachment;
 use crate::connector::ToolExchange;
-use crate::context::check_in_message;
+use crate::context::{check_in_message, is_opening_message};
 pub use crate::modes::{Mode, ModeId};
 
 macro_rules! uuid_id {
@@ -291,9 +291,10 @@ impl Session {
         self.closed_at.is_some()
     }
 
-    /// The Onboarding Session is the one the assistant opened with the opening Message rather than the check-in.
+    /// The Onboarding Session is the one the assistant opened with the opening Message. The assistant opens others too:
+    /// with the check-in, with what a Scheduled Task wrote (ADR 0080) and with a mail to discuss (ADR 0058).
     pub fn is_onboarding(&self) -> bool {
-        matches!(self.messages.first(), Some(Message::Assistant(_))) && !self.is_check_in()
+        matches!(self.messages.first(), Some(Message::Assistant(m)) if is_opening_message(&m.text))
     }
 
     /// The Session the assistant opened with the check-in, asking for the day's focus.
