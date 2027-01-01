@@ -353,6 +353,11 @@ impl Sessions for SessionService {
             exchanges.extend(self.ports.sessions.exchanges(&session.id)?);
         }
         let disclosures = self.ports.disclosures.all()?;
+        let delegations = self.ports.delegations.delegations()?;
+        let mut steps = HashMap::new();
+        for delegation in &delegations {
+            steps.insert(delegation.id, self.ports.delegations.steps(delegation.id)?);
+        }
         let pages = audit_export(&AuditRecords {
             sessions: &all,
             facts: &facts,
@@ -371,7 +376,8 @@ impl Sessions for SessionService {
             briefs: &self.ports.briefs.briefs()?,
             tasks: &self.ports.rounds.scheduled_tasks()?,
             task_runs: &self.ports.rounds.task_runs()?,
-            delegations: &self.ports.delegations.delegations()?,
+            delegations: &delegations,
+            delegation_steps: &steps,
             place: &self.replies.place(),
         });
         tracing::debug!(

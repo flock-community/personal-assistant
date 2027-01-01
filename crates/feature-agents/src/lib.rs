@@ -1,6 +1,7 @@
 //! Agents as a Feature (ADR 0103): the folders the user listed for them and the model of Pi, kept in the Feature's own
 //! storage, and the programs themselves in `work`. The model reaches none of the controls.
 
+mod stream;
 mod work;
 
 use std::collections::HashMap;
@@ -12,7 +13,7 @@ use pa_application::feature::{
     Action, ActionPlace, Applies, Feature, FeatureDescription, FeatureDetail, FeatureGroup, FeatureState,
     Field, FieldInput, FieldKind, Media, Outcome, Reach, Refusal, Stage,
 };
-use pa_application::port::outbound::{Agents, Changes, ExtensionStorage, StoreError};
+use pa_application::port::outbound::{Agents, Changes, ExtensionStorage, OnStep, StoreError};
 use pa_domain::delegation::{Agent, Delegation};
 use serde::{Deserialize, Serialize};
 
@@ -45,6 +46,17 @@ const PASSED_ON: [&str; 14] = [
     "CLAUDE_CONFIG_DIR",
     "PI_CODING_AGENT_DIR",
     "NODE_EXTRA_CA_CERTS",
+];
+
+/// Under the home folder: where the installers of the agents and of Node put programs.
+const INSTALLERS: [&str; 7] = [
+    ".local/bin",
+    ".claude/local",
+    ".bun/bin",
+    ".npm-global/bin",
+    ".volta/bin",
+    "Library/pnpm",
+    ".local/share/mise/shims",
 ];
 
 /// What is stored, as one JSON value.
@@ -85,7 +97,10 @@ impl AgentsFeature {
         let home: Option<PathBuf> = environment.get("HOME").map(Into::into);
         // Where their own installers put them, which the PATH of a program that launchd started leaves out.
         if let Some(home) = &home {
-            search_path.extend([".local/bin", ".bun/bin"].map(|dir| home.join(dir)));
+            search_path.extend(INSTALLERS.map(|dir| home.join(dir)));
+            // Each version of Node has a folder of its own under nvm.
+            let versions = std::fs::read_dir(home.join(".nvm/versions/node")).into_iter().flatten().flatten();
+            search_path.extend(versions.map(|version| version.path().join("bin")));
         }
         Ok(Self {
             description: description(),
@@ -193,7 +208,9 @@ impl Feature for AgentsFeature {
             let here = if installed.contains(&agent) { "installed" } else { "not found" };
             format!("{}: {here}", agent.name())
         });
-        let mut fields = vec![Field::new("found", "Agents", FieldKind::Fixed).value(found.join(" · "))];
+        let mut fields = vec![Field::new("found", "Agents", FieldKind::Fixed).value(found.join(" · ")).note(
+            "You choose one for each piece of work: in the Agents view, or by its name in a conversation.",
+        )];
         fields.push(
             Field::new(FOLDER, "Add a folder", FieldKind::Path)
                 .note("The top folder of a git repository, such as ~/repos/my-project.")
@@ -290,12 +307,12 @@ impl Agents for AgentsFeature {
         self.settings().folders
     }
 
-    async fn work(&self, delegation: &Delegation) -> Result<String, String> {
+    async fn work(&self, delegation: &Delegation, on_step: OnStep<'_>) -> Result<String, String> {
         let (Some(agent), Some(folder)) = (delegation.agent, &delegation.folder) else {
             return Err("It had no agent or no folder.".into());
         };
         let model = self.settings().pi_model;
-        self.workshop.work(delegation, agent, Path::new(folder), model.as_deref()).await
+        self.workshop.work(delegation, agent, Path::new(folder), model.as_deref(), on_step).await
     }
 
     async fn collect(&self, delegation: &Delegation) -> Changes {

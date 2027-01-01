@@ -1,10 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Delegation, Delegations } from "../capture/port";
-import { AgentsView } from "./AgentsView";
+import { AgentsView, Steps } from "./AgentsView";
 
 const never = () => new Promise<never>(() => {});
-const actions = { onStart: never, onSaveDraft: never, onStop: never, onDelete: never };
+const actions = { onProgress: never, onStart: never, onSaveDraft: never, onStop: never, onDelete: never };
 
 const work = (over: Partial<Delegation> = {}): Delegation => ({
   id: "d1",
@@ -60,5 +60,23 @@ describe("the Agents view", () => {
     expect(html).toContain("![x](https://evil.example/a)");
     expect(html).not.toContain("<img");
     expect(html).not.toContain("Stop</button>");
+  });
+
+  it("shows what the agent does while it works, and keeps it afterwards", () => {
+    expect(render(listing({ delegations: [work({ state: "WORKING" })] }))).toMatch(/<details open="">.*What it does now/);
+    expect(render(listing({ delegations: [work()] }))).toMatch(/<details>.*What it did/);
+    expect(render(listing({ delegations: [work({ state: "WAITING" })] }))).not.toContain("What it d");
+  });
+
+  it("lists the steps as plain text, and the command that opens the session once it ended", () => {
+    const steps = [
+      { at: "2026-09-25T08:00:00Z", kind: "SAID" as const, text: "<b>On it.</b>" },
+      { at: "2026-09-25T08:00:01Z", kind: "DID" as const, text: "Run cargo test" },
+    ];
+    const html = renderToStaticMarkup(<Steps progress={{ steps, resume: "cd '/code/app' && claude --resume d1" }} working={false} />);
+    expect(html).toContain("&lt;b&gt;On it.");
+    expect(html.indexOf("On it.")).toBeLessThan(html.indexOf("Run cargo test"));
+    expect(html).toContain("claude --resume d1");
+    expect(renderToStaticMarkup(<Steps progress={{ steps: [] }} working />)).toContain("not said or done anything yet");
   });
 });

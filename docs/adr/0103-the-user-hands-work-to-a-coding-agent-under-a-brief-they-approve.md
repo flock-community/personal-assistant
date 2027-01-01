@@ -26,6 +26,11 @@ that the assistant sends. The user reads the full Brief and approves it each tim
   assistant commits what is left and removes the worktree. The branch stays when it has changes. Nothing is merged.
 - **Result.** The answer of the agent is a Message in the Session the work was asked in. It counts as Connector content,
   so the next calls ask for an Approval again. No Extraction reads it.
+- **Progress.** The assistant keeps each step that the agent reports: what it says, and each tool it uses with the file or
+  the command. The Agents view shows them while the agent works and afterwards, and the Audit has them. They are plain
+  text without terminal codes. The model does not get them.
+- **Session.** The agent keeps its own session, under the id of the Delegation. When the work has ended, the Agents view
+  gives the command that opens it in a terminal. The user cannot send a message to an agent while it works.
 - **Limits.** One agent works at a time, for one hour at most. The user can stop it. Work that was under way when the
   backend stopped is Interrupted, and is not started again.
 - **Environment.** The agent gets a short list of environment variables. It does not get the secrets of the Connectors or
@@ -48,6 +53,8 @@ that the assistant sends. The user reads the full Brief and approves it each tim
 - **Work in the folder of the user.** Rejected. The changes of the agent and of the user would mix.
 - **Claude Code without permission checks.** Rejected. Its auto mode refuses dangerous commands, and it runs without
   questions.
+- **Messages to an agent while it works.** Rejected for now. Each message is a text that leaves, so each one needs an
+  Approval and a Disclosure. The agent must then also run in a mode that keeps its input open.
 - **Cloud agents.** Rejected for now. They need an account and a repository at a service.
 
 ## Consequences
@@ -57,6 +64,8 @@ that the assistant sends. The user reads the full Brief and approves it each tim
 - The refusal of a push and the short list of variables are guards against mistakes. An agent can go around them.
 - The Disclosure says what the assistant sent. It does not say what the agent sent.
 - `crates/feature-agents` starts programs and is on the list in the egress test.
-- Erase Everything stops the agent and deletes each Delegation. The branches, and what a provider kept, stay.
+- Erase Everything stops the agent and deletes each Delegation. The branches, what a provider kept, and the
+  session in the storage of the agent (`~/.claude`, `~/.pi`) stay.
+- The steps are what the agent reports. They are not proof of everything that it did.
 - Files that are not committed or that git ignores are not in the worktree. An agent can need to install packages first.
 - We open this decision again when a sandbox is available, or when the user wants an agent that is not on this computer.

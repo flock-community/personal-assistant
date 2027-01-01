@@ -2688,6 +2688,25 @@ type Delegations {
   delegations: Delegation[]
 }
 
+enum DelegationStepKind {
+  SAID,
+  DID
+}
+
+/* One thing the agent said, or a tool it used with its file or command. text is plain text, written by the agent. */
+type DelegationStep {
+  at: Instant,
+  kind: DelegationStepKind,
+  text: String
+}
+
+/* resume is the command that opens the agent's own session in a terminal, absent while it works and when it took no
+   step. */
+type DelegationProgress {
+  steps: DelegationStep[],
+  resume: String?
+}
+
 type DelegationBrief {
   brief: String
 }
@@ -2700,6 +2719,12 @@ type DelegationStart {
 
 endpoint ListDelegations GET /delegations -> {
   200 -> Delegations
+}
+
+/* The steps so far, oldest first. Poll it while the agent works. 404 delegation-not-found. */
+endpoint GetDelegationProgress GET /delegations/{id: String}/progress -> {
+  200 -> DelegationProgress
+  404 -> Problem
 }
 
 /* Stores a draft. Nothing is sent. 409 delegations-off. 400 invalid-brief: blank or longer than 20000 characters. */

@@ -10,12 +10,12 @@ use regex::Regex;
 
 use crate::connector::Disclosure;
 use crate::context::{DayFocus, Place, SessionState, focus_by_day};
-use crate::delegation::Delegation;
+use crate::delegation::{Delegation, Step};
 use crate::format::{day, minute};
 use crate::mail::{InboxRun, InboxRunMail, MailAssistEntry, MailAssistFailure, MailAssistRun};
 use crate::model::{
-    ConnectorExchange, Fact, FactId, Message, MessageId, ModelPart, Provenance, Relation, RelationId,
-    Session, SessionId, Subject, Thread, ThreadId, ThreadSummary,
+    ConnectorExchange, DelegationId, Fact, FactId, Message, MessageId, ModelPart, Provenance, Relation,
+    RelationId, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary,
 };
 use crate::round::{RoundBrief, ScheduledTask, TaskRun};
 
@@ -66,6 +66,8 @@ pub struct AuditRecords<'a> {
     pub task_runs: &'a [TaskRun],
     /// The work handed to external agents (ADR 0103).
     pub delegations: &'a [Delegation],
+    /// What the agents said and did in them.
+    pub delegation_steps: &'a HashMap<DelegationId, Vec<Step>>,
     /// Where the user is: a day's focus is the check-in of that day in the user's zone.
     pub place: &'a Place,
 }
@@ -82,11 +84,14 @@ pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
     result.extend(pages.inbox_runs_page());
     result.extend(pages.developments_page());
     result.extend(pages.tasks_page(records));
-    result.extend(delegations_page(records.delegations));
+    result.extend(delegations_page(records.delegations, records.delegation_steps));
     result
 }
 
-fn delegations_page(delegations: &[Delegation]) -> Option<AuditPage> {
+fn delegations_page(
+    delegations: &[Delegation],
+    steps: &HashMap<DelegationId, Vec<Step>>,
+) -> Option<AuditPage> {
     if delegations.is_empty() {
         return None;
     }
@@ -103,6 +108,16 @@ fn delegations_page(delegations: &[Delegation]) -> Option<AuditPage> {
             );
             for text in [&d.changes, &d.result].into_iter().flatten() {
                 let _ = write!(block, "\n{}\n", quote(text));
+            }
+            for (at, step) in steps.get(&d.id).into_iter().flatten().enumerate() {
+                let gap = if at == 0 { "\nSteps:\n\n" } else { "" };
+                let _ = writeln!(
+                    block,
+                    "{gap}- {} {}: {}",
+                    minute(step.at),
+                    step.kind.name(),
+                    step.text.replace('\n', " ")
+                );
             }
             block
         })

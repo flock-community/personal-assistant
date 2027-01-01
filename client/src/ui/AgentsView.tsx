@@ -1,9 +1,10 @@
-import { useId, useState } from "react";
-import type { Delegation, Delegations } from "../capture/port";
+import { useEffect, useId, useState } from "react";
+import type { Delegation, DelegationProgress, Delegations } from "../capture/port";
 import { AGENT_REACH, MAX_BRIEF, STATE_LABEL, folderName, isActive } from "./delegations";
 import { Icon } from "./Icon";
 import { LoadingRows } from "./LoadingRows";
 import type { Outcome } from "./outcome";
+import { pollWhile } from "./runView";
 
 export interface HandOver {
   agent: string;
@@ -12,6 +13,8 @@ export interface HandOver {
 }
 
 export interface AgentActions {
+  /** What the agent said and did so far. */
+  onProgress: (id: string) => Promise<Outcome<DelegationProgress>>;
   /** Starts the work: a draft by its id, or a new one. The press is the user's Approval of exactly this text. */
   onStart: (work: HandOver, draft?: string) => Promise<Outcome<unknown>>;
   onSaveDraft: (brief: string) => Promise<Outcome<unknown>>;
@@ -240,6 +243,82 @@ function when(instant: string): string {
   return new Date(instant).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
+/** Open while the agent works, and then read again every few seconds. Closed afterwards, and read when it is opened. */
+function Progress({ work, onProgress }: { work: Delegation; onProgress: AgentActions["onProgress"] }) {
+  const working = work.state === "WORKING";
+  const [open, setOpen] = useState(working);
+  const [progress, setProgress] = useState<DelegationProgress>();
+  const [problem, setProblem] = useState<string>();
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    const read = async () => {
+      const outcome = await onProgress(work.id);
+      if (!current) return;
+      setProblem(outcome.ok ? undefined : outcome.problem);
+      if (outcome.ok) setProgress(outcome.value);
+    };
+    void read();
+    const stop = working
+      ? pollWhile(async () => {
+          if (document.visibilityState === "visible") await read();
+          return true;
+        })
+      : undefined;
+    return () => {
+      current = false;
+      stop?.();
+    };
+  }, [open, working, work.id, onProgress]);
+
+  if (work.state === "WAITING") return null;
+  return (
+    <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="hud-label text-accent">{working ? "What it does now" : "What it did"}</summary>
+      <Problem text={problem} />
+      {progress && <Steps progress={progress} working={working} branch={work.branch} />}
+    </details>
+  );
+}
+
+/** The steps, the newest in view while the agent works, and how to go on with its session in a terminal. */
+export function Steps({ progress, working, branch }: { progress: DelegationProgress; working: boolean; branch?: string }) {
+  const { steps, resume } = progress;
+  return (
+    <>
+      {steps.length === 0 ? (
+        <p className="m-0 mt-1 text-sm text-muted">{working ? "It has not said or done anything yet." : "No steps were kept."}</p>
+      ) : (
+        <div tabIndex={0} role="log" aria-label="Steps of the agent" className="mt-1 flex max-h-80 flex-col-reverse overflow-y-auto">
+          {/* Reversed, the box stays at its end as steps come in; the list itself is in order. */}
+          <ol className="m-0 flex list-none flex-col gap-1 p-0">
+            {steps.map((step, index) => (
+              <li key={index} className={`text-sm break-words whitespace-pre-wrap ${step.kind === "DID" ? "font-mono text-xs text-muted" : ""}`}>
+                {step.text}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+      {resume && (
+        <div className="mt-2">
+          <p className="m-0 mb-1 text-sm text-muted">Go on with this session yourself: run this in a terminal.
+            {branch && (
+              <>
+                {" "}
+                Switch to <code className="font-mono">{branch}</code> first to have its changes.
+              </>
+            )}
+          </p>
+          <pre tabIndex={0} aria-label="Command to open the session" className="code-block m-0">
+            {resume}
+          </pre>
+        </div>
+      )}
+    </>
+  );
+}
+
 /** One that was handed over: where it stands, where its changes are, and the agent's answer as plain text. */
 function Work({ work, listing, actions }: { work: Delegation; listing: Delegations; actions: AgentActions }) {
   const { busy, problem, act } = useAct();
@@ -266,6 +345,7 @@ function Work({ work, listing, actions }: { work: Delegation; listing: Delegatio
       ) : (
         work.changes && <p className="m-0 text-sm break-words">{work.changes}</p>
       )}
+      <Progress work={work} onProgress={actions.onProgress} />
       {work.result && (
         <details open={work.state === "FAILED"}>
           <summary className="hud-label text-accent">{work.state === "FAILED" ? "Why it failed" : "Its answer"}</summary>

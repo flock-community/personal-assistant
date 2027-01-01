@@ -1433,6 +1433,7 @@ export function App() {
     };
     const transport = transportRef.current;
     return {
+      onProgress: (id) => call(() => transport.getDelegationProgress(id), "Backend unreachable.", delegationRefusal),
       onStart: (work, draft) =>
         change(async () => transport.startDelegation(draft ?? (await transport.draftDelegation(work.brief)).id, work)),
       onSaveDraft: (brief) => change(() => transport.draftDelegation(brief)),

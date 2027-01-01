@@ -14,7 +14,7 @@ use pa_domain::connector::{
 };
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState};
-use pa_domain::delegation::{Agent, Delegation};
+use pa_domain::delegation::{Agent, Delegation, Step, StepKind};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{
@@ -1132,8 +1132,17 @@ pub trait DelegationStore: Send + Sync {
     /// In the order they were created.
     fn delegations(&self) -> Result<Vec<Delegation>, StoreError>;
 
+    /// Deletes it with its steps.
     fn delete_delegation(&self, id: DelegationId) -> Result<(), StoreError>;
+
+    fn add_step(&self, id: DelegationId, step: &Step) -> Result<(), StoreError>;
+
+    /// In the order they were added.
+    fn steps(&self, id: DelegationId) -> Result<Vec<Step>, StoreError>;
 }
+
+/// Told of each step of an agent while it works.
+pub type OnStep<'a> = &'a (dyn Fn(StepKind, &str) + Send + Sync);
 
 /// What became of the files an agent changed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1159,7 +1168,7 @@ pub trait Agents: Send + Sync {
 
     /// Runs the agent on the Brief, in a working copy of the folder on a branch of its own, and returns what it answered,
     /// or why it failed as a sentence for the user. Dropping the call stops the agent.
-    async fn work(&self, delegation: &Delegation) -> Result<String, String>;
+    async fn work(&self, delegation: &Delegation, on_step: OnStep<'_>) -> Result<String, String>;
 
     /// Puts what the agent changed on its branch and removes its working copy. Called once the agent is gone, also after
     /// a restart.
@@ -1183,7 +1192,7 @@ impl Agents for NoAgents {
         Vec::new()
     }
 
-    async fn work(&self, _: &Delegation) -> Result<String, String> {
+    async fn work(&self, _: &Delegation, _: OnStep<'_>) -> Result<String, String> {
         Err("There are no agents here.".into())
     }
 

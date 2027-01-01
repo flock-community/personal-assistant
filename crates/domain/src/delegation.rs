@@ -90,6 +90,71 @@ impl DelegationState {
     }
 }
 
+/// How many steps of a Delegation are kept, and how many characters of each.
+pub const MAX_STEPS: usize = 2_000;
+pub const MAX_STEP: usize = 2_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepKind {
+    /// Text the agent wrote.
+    Said,
+    /// A tool it used, with the file or the command.
+    Did,
+}
+
+impl StepKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            StepKind::Said => "said",
+            StepKind::Did => "did",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [StepKind::Said, StepKind::Did].into_iter().find(|kind| kind.name() == name)
+    }
+}
+
+/// One thing the agent said or did while it worked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub at: DateTime<Utc>,
+    pub kind: StepKind,
+    pub text: String,
+}
+
+/// `text` without the codes a program writes for a terminal, such as colours and notifications.
+pub fn plain_text(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
+                // A colour or a movement: ends with a letter or one of @[\]^_`{|}~.
+                Some('[') => while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
+                // A command for the terminal, such as its title: ends with BEL or ESC \. One that does not end is cut at
+                // the end of its line.
+                Some(']' | 'P' | '_' | '^' | 'X') => {
+                    while let Some(&c) = chars.peek() {
+                        if c == '\n' {
+                            break;
+                        }
+                        chars.next();
+                        if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\n' | '\t' => plain.push(c),
+            c if c.is_control() => {}
+            c => plain.push(c),
+        }
+    }
+    plain
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Delegation {
     pub id: DelegationId,
@@ -116,6 +181,18 @@ pub struct Delegation {
 impl Delegation {
     pub fn agent_name(&self) -> &'static str {
         self.agent.map_or("The agent", Agent::name)
+    }
+
+    /// The command that opens the agent's own session in a terminal, to go on there. The session has the id of the
+    /// Delegation.
+    pub fn resume_command(&self) -> Option<String> {
+        let folder = self.folder.as_ref()?.replace('\'', r"'\''");
+        let open = match self.agent? {
+            // The session belongs to the working copy, which is gone, so Pi copies it to this folder.
+            Agent::Pi => "pi --fork",
+            Agent::Claude => "claude --resume",
+        };
+        Some(format!("cd '{folder}' && {open} {}", self.id))
     }
 
     /// The branch the agent works on.
@@ -187,5 +264,42 @@ mod tests {
         for agent in Agent::ALL {
             assert_eq!(Agent::from_id(agent.id()), Some(agent));
         }
+    }
+
+    #[test]
+    fn codes_for_a_terminal_are_taken_out_of_a_text() {
+        assert_eq!(plain_text("\u{1b}]777;notify;Ready for input;\u{7}oMLX says no"), "oMLX says no");
+        assert_eq!(plain_text("\u{1b}]0;title\u{1b}\\a\u{1b}[1;31mred\u{1b}[0m\r\n\tb"), "ared\n\tb");
+        assert_eq!(plain_text("\u{1b}]777;no end\nnext"), "\nnext");
+        assert_eq!(plain_text("é ok \u{1b}"), "é ok ");
+    }
+
+    #[test]
+    fn a_session_is_opened_in_its_folder_whatever_the_name_of_the_folder() {
+        let mut work = Delegation {
+            id: DelegationId::mint(),
+            session_id: None,
+            source: None,
+            agent: None,
+            folder: None,
+            brief: "Fix it".into(),
+            state: DelegationState::Finished,
+            branch: None,
+            changes: None,
+            result: None,
+            created_at: Utc::now(),
+            started_at: None,
+            ended_at: None,
+        };
+        work.agent = Some(Agent::Claude);
+        work.folder = Some("/code/it's".into());
+        assert_eq!(
+            work.resume_command().unwrap(),
+            format!(r"cd '/code/it'\''s' && claude --resume {}", work.id)
+        );
+        work.agent = Some(Agent::Pi);
+        assert!(work.resume_command().unwrap().contains("pi --fork"));
+        work.agent = None;
+        assert_eq!(work.resume_command(), None);
     }
 }

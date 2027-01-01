@@ -2,6 +2,7 @@
 //! view, the OutboundPort writes its Disclosure and calls the Connector here, and the agent works in the background. Its
 //! answer is posted in the Session it was asked in.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -10,7 +11,8 @@ use pa_domain::connector::{
     ApprovalChoice, ConnectorTool, ToolCall, ToolExchange, ToolKind, wrap_connector_content,
 };
 use pa_domain::delegation::{
-    AGENTS, Agent, Delegation, DelegationState, HAND_OVER, checked_brief, kept_result,
+    AGENTS, Agent, Delegation, DelegationState, HAND_OVER, MAX_STEP, MAX_STEPS, Step, StepKind,
+    checked_brief, kept_result, plain_text,
 };
 use pa_domain::model::{ApprovalId, AssistantMessage, DelegationId, MessageId, SessionId};
 use serde::Deserialize;
@@ -18,8 +20,8 @@ use serde_json::json;
 use tokio::sync::{MutexGuard, Notify};
 
 use super::outbound::ButtonAct;
-use super::{OutboundPort, Ports, kind};
-use crate::port::inbound::{DelegationRefusal, Delegations, DelegationsView};
+use super::{OutboundPort, Ports, kind as kind_of};
+use crate::port::inbound::{DelegationProgress, DelegationRefusal, Delegations, DelegationsView};
 use crate::port::outbound::{Acted, Agents, Connector, ConnectorError, StoreError, in_transaction};
 
 /// How long an agent may work.
@@ -94,7 +96,7 @@ impl Delegator {
         let delegator = self.clone();
         tokio::spawn(async move {
             if let Err(error) = delegator.run(delegation.id).await {
-                tracing::warn!(error = kind(&error), "a delegation could not be kept");
+                tracing::warn!(error = kind_of(&error), "a delegation could not be kept");
             }
         });
         Ok(())
@@ -115,10 +117,12 @@ impl Delegator {
             *current = Some((id, stop.clone()));
             found
         };
+        let taken = AtomicUsize::new(0);
+        let on_step = |kind: StepKind, text: &str| self.note(id, kind, text, &taken);
         let (state, result) = tokio::select! {
-            worked = tokio::time::timeout(LIMIT, self.agents().work(&found)) => match worked {
-                Ok(Ok(answer)) => (DelegationState::Finished, kept_result(&answer)),
-                Ok(Err(reason)) => (DelegationState::Failed, kept_result(&reason)),
+            worked = tokio::time::timeout(LIMIT, self.agents().work(&found, &on_step)) => match worked {
+                Ok(Ok(answer)) => (DelegationState::Finished, kept_result(&plain_text(&answer))),
+                Ok(Err(reason)) => (DelegationState::Failed, kept_result(&plain_text(&reason))),
                 Err(_) => (DelegationState::Failed, Some("It worked for an hour and was stopped.".into())),
             },
             () = stop.notified() => (DelegationState::Stopped, None),
@@ -126,6 +130,23 @@ impl Delegator {
         let ended = self.end(found, state, result).await;
         *self.current.lock().expect("the lock is not poisoned") = None;
         ended
+    }
+
+    /// Keeps a step, up to the limit. One that cannot be kept does not stop the work.
+    fn note(&self, id: DelegationId, kind: StepKind, text: &str, taken: &AtomicUsize) {
+        let text: String = plain_text(text).trim().chars().take(MAX_STEP).collect();
+        if text.is_empty() {
+            return;
+        }
+        let text = match taken.fetch_add(1, Ordering::Relaxed) + 1 {
+            number if number < MAX_STEPS => text,
+            MAX_STEPS => "It took more steps, which are not kept.".into(),
+            _ => return,
+        };
+        let step = Step { at: self.ports.clock.now(), kind, text };
+        if let Err(error) = self.ports.delegations.add_step(id, &step) {
+            tracing::warn!(error = kind_of(&error), "a step of an agent could not be kept");
+        }
     }
 
     /// Keeps how it ended, and posts it in the Session it was asked in. The answer is text the user did not write, so an
@@ -333,7 +354,7 @@ impl AgentsConnector {
         Ok(Acted {
             content: format!(
                 "{} got the brief and works in the background. Its answer comes in this Session later, as a Message of \
-                 its own. Tell the user that it started, not what it found.",
+                 its own. The user can follow it in the Agents view. Tell the user that it started, not what it found.",
                 agent.name()
             ),
             destination: None,
@@ -368,6 +389,13 @@ impl Delegations for DelegationService {
             folders: agents.folders(),
             delegations,
         })
+    }
+
+    async fn progress(&self, id: DelegationId) -> Result<Option<DelegationProgress>, StoreError> {
+        let Some(found) = self.delegator.find(id)? else { return Ok(None) };
+        let steps = self.delegator.ports.delegations.steps(id)?;
+        let ended = !steps.is_empty() && !found.state.is_active();
+        Ok(Some(DelegationProgress { resume: found.resume_command().filter(|_| ended), steps }))
     }
 
     async fn propose(

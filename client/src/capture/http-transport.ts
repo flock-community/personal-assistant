@@ -62,6 +62,7 @@ import {
   type ModeCatalog,
   type ModelHealth,
   type Delegation,
+  type DelegationProgress,
   type Delegations,
   type DownloadableModels,
   type ModelList,
@@ -772,6 +773,10 @@ export function httpTransport(): Transport {
 
     async listDelegations(): Promise<Delegations> {
       return (await answered(() => api.listDelegations())).body;
+    },
+
+    async getDelegationProgress(id: string): Promise<DelegationProgress> {
+      return ok(() => api.getDelegationProgress({ id }));
     },
 
     async draftDelegation(brief: string): Promise<Delegation> {

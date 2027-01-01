@@ -1437,7 +1437,7 @@ async fn work_drafted_in_the_agents_view_runs_in_a_copy_of_the_folder_and_ends_o
     let (bin, code) = (dir.path().join("bin"), dir.path().join("code"));
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(&code).unwrap();
-    std::fs::write(bin.join("pi"), "#!/bin/sh\ncat > brief.txt\necho 'The file is there.'\n").unwrap();
+    std::fs::write(bin.join("pi"), "#!/bin/sh\ncat > brief.txt\necho '{\"type\":\"tool_execution_start\",\"toolName\":\"write\",\"args\":{\"path\":\"brief.txt\"}}'\necho '{\"type\":\"message_end\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"The file is there.\"}]}}'\n").unwrap();
     std::fs::set_permissions(bin.join("pi"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let git = |args: &[&str]| {
         let who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
@@ -1480,6 +1480,10 @@ async fn work_drafted_in_the_agents_view_runs_in_a_copy_of_the_folder_and_ends_o
     }
     assert_eq!(ended["state"], "FINISHED", "{ended}");
     assert_eq!(ended["result"], "The file is there.");
+    let uri = format!("/delegations/{}/progress", ended["id"].as_str().unwrap());
+    let progress = call(&app.router, "GET", &uri, None).await;
+    assert_eq!(progress["steps"][0]["text"], "Write brief.txt", "{progress}");
+    assert!(progress["resume"].as_str().unwrap().contains("pi --fork"), "{progress}");
     let file = format!("{}:brief.txt", ended["branch"].as_str().unwrap());
     assert_eq!(git(&["show", &file]), "Write it down.");
     let disclosures = call(&app.router, "GET", "/disclosures", None).await;

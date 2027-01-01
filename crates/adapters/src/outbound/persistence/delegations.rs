@@ -1,5 +1,5 @@
 use pa_application::port::outbound::{DelegationStore, StoreError};
-use pa_domain::delegation::{Agent, Delegation, DelegationState};
+use pa_domain::delegation::{Agent, Delegation, DelegationState, Step, StepKind};
 use pa_domain::model::{DelegationId, SessionId};
 use rusqlite::types::Type;
 use rusqlite::{Row, params};
@@ -74,6 +74,35 @@ impl DelegationStore for SqliteStore {
     }
 
     fn delete_delegation(&self, id: DelegationId) -> Result<(), StoreError> {
-        self.with(|c| c.execute("DELETE FROM delegations WHERE id = ?1", [Id(id.0)])).map(drop)
+        self.with(|c| {
+            c.execute("DELETE FROM delegation_steps WHERE delegation_id = ?1", [Id(id.0)])?;
+            c.execute("DELETE FROM delegations WHERE id = ?1", [Id(id.0)])
+        })
+        .map(drop)
+    }
+
+    fn add_step(&self, id: DelegationId, step: &Step) -> Result<(), StoreError> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO delegation_steps (delegation_id, at, kind, text) VALUES (?1, ?2, ?3, ?4)",
+                params![Id(id.0), encode_instant(step.at), step.kind.name(), step.text],
+            )
+        })
+        .map(drop)
+    }
+
+    fn steps(&self, id: DelegationId) -> Result<Vec<Step>, StoreError> {
+        self.with(|c| {
+            c.prepare("SELECT at, kind, text FROM delegation_steps WHERE delegation_id = ?1 ORDER BY rowid")?
+                .query_map([Id(id.0)], |row| {
+                    let kind: String = row.get(1)?;
+                    Ok(Step {
+                        at: decode_instant(row.get(0)?),
+                        kind: StepKind::from_name(&kind).ok_or_else(|| invalid(1, "kind"))?,
+                        text: row.get(2)?,
+                    })
+                })?
+                .collect()
+        })
     }
 }

@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
-    AlwaysWithheld, DelegationsView, HarnessView, InboxReport, MailAccount, MailActRequest, MailDraft,
-    MailLabel, MailMessage, MailSearch, ModelHealth, NotebookReading, RelatedPages, RelatedReason,
-    RelationListing, RoundRun, RoundStatus, SendMessages, SessionListItem, SessionView, StoredAssist,
-    SyncView, TranscriptionView, VaultSource, VaultView,
+    AlwaysWithheld, DelegationProgress, DelegationsView, HarnessView, InboxReport, MailAccount,
+    MailActRequest, MailDraft, MailLabel, MailMessage, MailSearch, ModelHealth, NotebookReading,
+    RelatedPages, RelatedReason, RelationListing, RoundRun, RoundStatus, SendMessages, SessionListItem,
+    SessionView, StoredAssist, SyncView, TranscriptionView, VaultSource, VaultView,
 };
 use pa_application::port::outbound::{
     DownloadableModels, HubLogin, InstallState, MemoryShortfall, ModelDownload, ModelOnDisk, ServedModels,
@@ -27,7 +27,7 @@ use pa_domain::connector::{
     ApprovalChoice, ApprovalOrigin, ApprovalStatus, Disclosure, LinkKind, PendingApproval, StandingApproval,
     ToolKind,
 };
-use pa_domain::delegation::{Agent, Delegation, DelegationState};
+use pa_domain::delegation::{Agent, Delegation, DelegationState, StepKind};
 use pa_domain::egress::{BlockedCall, BlockedKind};
 use pa_domain::mail::{
     AuthResult, InboxRowClosed, InboxRowState, MailAssistFailure, MailFailureCause, MailProposal,
@@ -1139,6 +1139,25 @@ pub(super) fn delegations(view: &DelegationsView) -> wire::delegations::Delegati
             .collect(),
         folders: view.folders.clone(),
         delegations: view.delegations.iter().map(delegation).collect(),
+    }
+}
+
+pub(super) fn progress(progress: DelegationProgress) -> wire::delegation_progress::DelegationProgress {
+    use wire::delegation_step_kind::DelegationStepKind as Kind;
+    wire::delegation_progress::DelegationProgress {
+        steps: progress
+            .steps
+            .into_iter()
+            .map(|step| wire::delegation_step::DelegationStep {
+                at: wire_instant(step.at),
+                kind: match step.kind {
+                    StepKind::Said => Kind::SAID,
+                    StepKind::Did => Kind::DID,
+                },
+                text: step.text,
+            })
+            .collect(),
+        resume: progress.resume,
     }
 }
 

@@ -16,7 +16,7 @@ use pa_domain::connector::{
     ToolKind,
 };
 use pa_domain::context::SessionState;
-use pa_domain::delegation::{Agent, Delegation, DelegationState};
+use pa_domain::delegation::{Agent, Delegation, DelegationState, Step, StepKind};
 use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{
     InboxRowState, InboxRunMail, InboxRunOrigin, MailAssistEntry, MailAssistKind, MailAssistOrigin,
@@ -550,9 +550,12 @@ fn fill(store: &SqliteStore) -> SessionId {
         },
     )
     .unwrap();
+    let delegation = DelegationId::mint();
+    let step = Step { at: at("2026-11-19T08:00:01Z"), kind: StepKind::Said, text: format!("Adds {TOKEN}") };
+    store.add_step(delegation, &step).unwrap();
     store
         .save_delegation(&Delegation {
-            id: DelegationId::mint(),
+            id: delegation,
             session_id: Some(session.clone()),
             source: Some(TOKEN.into()),
             agent: Some(Agent::Pi),

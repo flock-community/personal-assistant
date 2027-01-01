@@ -9,7 +9,7 @@ use pa_domain::attachment::Attachment;
 use pa_domain::audit::AuditPage;
 use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{ApprovalChoice, Disclosure, Link, PendingApproval, StandingApproval};
-use pa_domain::delegation::{Agent, Delegation};
+use pa_domain::delegation::{Agent, Delegation, Step};
 use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{
     InboxRowClosed, InboxRowState, InboxRun, MailAssistFailure, MailFailureCause, MailProposal, MailVerdict,
@@ -1578,6 +1578,14 @@ pub struct DelegationsView {
     pub delegations: Vec<Delegation>,
 }
 
+/// What the agent said and did so far.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DelegationProgress {
+    pub steps: Vec<Step>,
+    /// The command that opens the agent's own session, once it ended and has one.
+    pub resume: Option<String>,
+}
+
 /// Why nothing was started, stored or deleted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DelegationRefusal {
@@ -1600,6 +1608,9 @@ pub enum DelegationRefusal {
 #[async_trait]
 pub trait Delegations: Send + Sync {
     async fn view(&self) -> Result<DelegationsView, StoreError>;
+
+    /// None for an unknown one.
+    async fn progress(&self, id: DelegationId) -> Result<Option<DelegationProgress>, StoreError>;
 
     /// Stores a draft. Nothing leaves the machine: the user reads it in the Agents view, chooses the agent and the folder
     /// there, and starts it. `source` says what proposed it, such as the name of a Matter.

@@ -83,10 +83,17 @@ async fn work_the_model_hands_over_waits_for_the_approval_of_its_brief_and_its_r
     assert_eq!((disclosures[0].connector.as_str(), disclosures.len()), ("agents", 1));
     assert_eq!(briefs(&app), [BRIEF]);
 
+    let progress = app.delegations.progress(all(&app).await[0].id).await.unwrap().unwrap();
+    let steps: Vec<_> = progress.steps.iter().map(|step| step.text.as_str()).collect();
+    assert_eq!(steps, ["I read the code first.", "Read src/main.rs"]);
+    assert_eq!(progress.resume, None, "its session is still in use");
+
     answers.send(Ok("The theme is there.".into())).unwrap();
     let done = reaches(&app, DelegationState::Finished).await;
     assert_eq!(done.result.as_deref(), Some("The theme is there."));
     assert_eq!(done.session_id.as_ref(), Some(&session));
+    let progress = app.delegations.progress(done.id).await.unwrap().unwrap();
+    assert_eq!(progress.resume, done.resume_command());
     let text = support::replies(&app.session(&session).await).last().unwrap().text.clone();
     assert!(text.contains("The theme is there.") && text.contains(&done.branch.unwrap()), "{text}");
 }
@@ -241,5 +248,6 @@ async fn erase_everything_stops_the_agent_and_deletes_every_brief_and_answer() {
 
     app.erase.erase_everything("ERASE", false).await.unwrap();
 
+    assert_eq!(app.delegations.progress(id).await.unwrap(), None);
     assert!(all(&app).await.is_empty());
 }

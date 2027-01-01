@@ -885,6 +885,19 @@ export interface Delegation {
   endedAt?: string;
 }
 
+/** What an agent said, or a tool it used. `text` is plain text written by someone else. */
+export interface DelegationStep {
+  at: string;
+  kind: "SAID" | "DID";
+  text: string;
+}
+
+/** `resume` opens the agent's own session in a terminal; absent while it works and when it took no step. */
+export interface DelegationProgress {
+  steps: DelegationStep[];
+  resume?: string;
+}
+
 /** The agents installed here, the folders the user listed for them, and the work, newest first. */
 export interface Delegations {
   enabled: boolean;
@@ -1291,6 +1304,8 @@ export interface Transport {
   removeSyncToken(extension: string): Promise<SyncView>;
   /** The work handed to external agents (ADR 0103). */
   listDelegations(): Promise<Delegations>;
+  /** The steps so far, oldest first. Rejects with BackendRejected "delegation-not-found". */
+  getDelegationProgress(id: string): Promise<DelegationProgress>;
   /** Stores a draft; nothing is sent. Rejects with BackendRejected "invalid-brief" or "delegations-off". */
   draftDelegation(brief: string): Promise<Delegation>;
   /**

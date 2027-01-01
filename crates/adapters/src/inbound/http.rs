@@ -160,6 +160,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         get_rounds::GetRounds,
         run_round::RunRound,
         list_delegations::ListDelegations,
+        get_delegation_progress::GetDelegationProgress,
         draft_delegation::DraftDelegation,
         start_delegation::StartDelegation,
         stop_delegation::StopDelegation,
@@ -1944,6 +1945,20 @@ fn refused_delegation<T>(refusal: DelegationRefusal) -> Result<T> {
         DelegationRefusal::Active => (StatusCode::CONFLICT, "delegation-active"),
     };
     problem(status, code, None)
+}
+
+async fn get_delegation_progress(
+    cx: &Cx,
+    request: api::get_delegation_progress::Request,
+) -> Result<api::get_delegation_progress::Response> {
+    let progress = match uuid(&request.path.id).map(DelegationId) {
+        Some(id) => inbound(cx).delegations.progress(id).await?,
+        None => None,
+    };
+    match progress {
+        Some(progress) => Ok(api::get_delegation_progress::Response200::new(dto::progress(progress)).into()),
+        None => refused_delegation(DelegationRefusal::NotFound),
+    }
 }
 
 async fn draft_delegation(

@@ -2,7 +2,7 @@
 
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{DelegationStore, SessionRepository};
-use pa_domain::delegation::{Agent, Delegation, DelegationState};
+use pa_domain::delegation::{Agent, Delegation, DelegationState, Step, StepKind};
 use pa_domain::model::{DelegationId, Session, SessionId};
 
 #[test]
@@ -52,6 +52,14 @@ fn a_delegation_round_trips_is_changed_in_place_and_deleted() {
     let changed = Delegation { state: DelegationState::Waiting, agent: Some(Agent::Pi), ..draft.clone() };
     store.save_delegation(&changed).unwrap();
     assert_eq!(store.delegations().unwrap(), [changed, done.clone()]);
+    let step = |kind, text: &str| Step { at: at("2026-09-25T08:01:30Z"), kind, text: text.into() };
+    let steps = [step(StepKind::Said, "On it."), step(StepKind::Did, "Read a.rs")];
+    for step in &steps {
+        store.add_step(draft.id, step).unwrap();
+    }
+    assert_eq!(store.steps(draft.id).unwrap(), steps);
+    assert!(store.steps(done.id).unwrap().is_empty());
     store.delete_delegation(draft.id).unwrap();
+    assert!(store.steps(draft.id).unwrap().is_empty());
     assert_eq!(store.delegations().unwrap(), [done]);
 }

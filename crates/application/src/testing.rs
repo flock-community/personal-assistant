@@ -16,7 +16,7 @@ use pa_domain::connector::{
 };
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState};
-use pa_domain::delegation::{Agent, Delegation};
+use pa_domain::delegation::{Agent, Delegation, Step, StepKind};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::model::{
@@ -44,12 +44,12 @@ use crate::port::outbound::{
     ConnectorError, DelegationStore, DisclosureStore, DocumentReader, ErasedData, EventChanges, EventFields,
     EventWindow, ExtensionDescription, ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem,
     LinkedProject, ListedEvent, ListedSession, MailAssistStore, MailInboxRunStore, ModeStore, ModelError,
-    ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, PageSources,
-    PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore, RemoteCalendar,
-    ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore,
-    StoreError, StoredCalendar, StreamedReply, SyncConflict, SyncStore, TOKEN_KEY, TaskExtension, TaskStore,
-    ThreadStore, ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder,
-    VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
+    ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, OnStep,
+    PageSources, PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore,
+    RemoteCalendar, ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository,
+    SessionStateStore, StoreError, StoredCalendar, StreamedReply, SyncConflict, SyncStore, TOKEN_KEY,
+    TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, UnsentItem, VaultEntry,
+    VaultError, VaultFolder, VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{
     AppliedAct, AppliedDraft, AppliedInform, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin,
@@ -105,6 +105,7 @@ struct State {
     inbox_informs: Vec<AppliedInform>,
     rounds: Vec<Round>,
     delegations: Vec<Delegation>,
+    delegation_steps: Vec<(DelegationId, Step)>,
     watermarks: HashMap<String, DateTime<Utc>>,
     briefs: Vec<RoundBrief>,
     scheduled_tasks: Vec<ScheduledTask>,
@@ -2546,8 +2547,22 @@ impl DelegationStore for InMemoryStore {
     }
 
     fn delete_delegation(&self, id: DelegationId) -> Result<(), StoreError> {
-        self.with(|s| s.delegations.retain(|d| d.id != id));
+        self.with(|s| {
+            s.delegations.retain(|d| d.id != id);
+            s.delegation_steps.retain(|(of, _)| *of != id);
+        });
         Ok(())
+    }
+
+    fn add_step(&self, id: DelegationId, step: &Step) -> Result<(), StoreError> {
+        self.with(|s| s.delegation_steps.push((id, step.clone())));
+        Ok(())
+    }
+
+    fn steps(&self, id: DelegationId) -> Result<Vec<Step>, StoreError> {
+        Ok(self.with(|s| {
+            s.delegation_steps.iter().filter(|(of, _)| *of == id).map(|(_, step)| step.clone()).collect()
+        }))
     }
 }
 
@@ -2586,7 +2601,9 @@ impl Agents for FakeAgents {
         vec![AGENT_FOLDER.into()]
     }
 
-    async fn work(&self, delegation: &Delegation) -> Result<String, String> {
+    async fn work(&self, delegation: &Delegation, on_step: OnStep<'_>) -> Result<String, String> {
+        on_step(StepKind::Said, "\u{1b}]777;notify;Ready;\u{7}I read the code first.");
+        on_step(StepKind::Did, "Read src/main.rs");
         self.briefs.lock().unwrap().push(delegation.brief.clone());
         let mut answers = self.answers.lock().await;
         answers.as_mut().expect("switched on with `answers`").recv().await.expect("an answer")

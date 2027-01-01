@@ -5,12 +5,14 @@ use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Mutex;
 
-use pa_application::port::outbound::Changes;
-use pa_domain::delegation::{Agent, Delegation};
-use serde_json::Value;
+use pa_application::port::outbound::{Changes, OnStep};
+use pa_domain::delegation::{Agent, Delegation, StepKind, plain_text};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::process::Command;
+
+use crate::stream::Follower;
 
 /// How much of what a program writes is kept.
 const MAX_OUTPUT: usize = 4 * 1024 * 1024;
@@ -44,15 +46,35 @@ impl Drop for Group {
     }
 }
 
-async fn read(stream: Option<impl AsyncRead + Unpin>) -> String {
+/// Reads the stream to its end. With `on_line` each line goes there, and what is kept is the line that is not complete.
+async fn read(stream: Option<impl AsyncRead + Unpin>, on_line: Option<OnLine<'_>>) -> String {
     let Some(mut stream) = stream else { return String::new() };
     let (mut kept, mut buffer) = (Vec::new(), vec![0u8; 64 * 1024]);
     while let Ok(read @ 1..) = stream.read(&mut buffer).await {
-        // Read on after the limit, or the program would wait for a reader.
-        kept.extend_from_slice(&buffer[..read.min(MAX_OUTPUT.saturating_sub(kept.len()))]);
+        let mut rest = &buffer[..read];
+        if let Some(on_line) = on_line {
+            while let Some(end) = rest.iter().position(|byte| *byte == b'\n') {
+                keep(&mut kept, &rest[..end]);
+                on_line(&String::from_utf8_lossy(&kept));
+                kept.clear();
+                rest = &rest[end + 1..];
+            }
+        }
+        keep(&mut kept, rest);
     }
-    String::from_utf8_lossy(&kept).into_owned()
+    let last = String::from_utf8_lossy(&kept).into_owned();
+    if let Some(on_line) = on_line {
+        on_line(&last);
+    }
+    last
 }
+
+/// Up to the limit. What comes after it is read and dropped, or the program would wait for a reader.
+fn keep(kept: &mut Vec<u8>, more: &[u8]) {
+    kept.extend_from_slice(&more[..more.len().min(MAX_OUTPUT.saturating_sub(kept.len()))]);
+}
+
+type OnLine<'a> = &'a (dyn Fn(&str) + Send + Sync);
 
 impl Workshop {
     pub fn new(search_path: Vec<PathBuf>, environment: HashMap<String, String>, copies: PathBuf) -> Self {
@@ -68,7 +90,14 @@ impl Workshop {
 
     /// Runs `program` in `folder` with only the variables an agent may have, in a process group of its own. Dropping the
     /// call stops the group.
-    async fn run(&self, program: &str, args: &[&str], folder: &Path, input: &str) -> Result<Ran, String> {
+    async fn run(
+        &self,
+        program: &str,
+        args: &[&str],
+        folder: &Path,
+        input: &str,
+        on_line: Option<OnLine<'_>>,
+    ) -> Result<Ran, String> {
         let path =
             self.program(program).ok_or_else(|| format!("{program} was not found on this computer."))?;
         let search_path = std::env::join_paths(&self.search_path).map_err(|_| "The PATH cannot be used.")?;
@@ -100,7 +129,7 @@ impl Workshop {
             }
         };
         // Ends with the program, not with its output: a server it left running keeps the output open.
-        let reads = async { tokio::join!(read(out), read(err), write) };
+        let reads = async { tokio::join!(read(out, on_line), read(err, None), write) };
         tokio::pin!(reads);
         let mut texts = None;
         let status = tokio::select! {
@@ -125,7 +154,7 @@ impl Workshop {
     /// Runs git without the hooks of the repository. None when it failed.
     async fn git(&self, folder: &Path, args: &[&str]) -> Option<String> {
         let args = [&["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"], args].concat();
-        let ran = self.run("git", &args, folder, "").await.ok()?;
+        let ran = self.run("git", &args, folder, "", None).await.ok()?;
         ran.ok.then(|| ran.out.trim().to_string())
     }
 
@@ -146,6 +175,7 @@ impl Workshop {
         agent: Agent,
         folder: &Path,
         pi_model: Option<&str>,
+        on_step: OnStep<'_>,
     ) -> Result<String, String> {
         std::fs::create_dir_all(&self.copies).map_err(|_| "A working copy could not be made.")?;
         let copy = self.copy(delegation);
@@ -154,38 +184,41 @@ impl Workshop {
             .await
             .ok_or("A working copy could not be made. Is the folder still a git repository?")?;
         tracing::debug!(delegation = %delegation.id, agent = agent.id(), "an agent starts");
-        // The Brief goes in over stdin: the list of processes shows arguments.
+        // The Brief goes in over stdin: the list of processes shows arguments. The agent keeps its own session under the
+        // id of the Delegation, so the user can go on with it.
+        let id = delegation.id.to_string();
+        let mut args = vec!["--session-id", &id];
         match agent {
             Agent::Pi => {
-                // No session file and no settings of the project: the agent gets the Brief and the folder.
-                let mut args = vec!["--print", "--no-session", "--no-approve"];
+                // The settings of the project are not read: the agent gets the Brief and the folder.
+                args.extend(["--mode", "json", "--no-approve"]);
                 args.extend(pi_model.into_iter().flat_map(|model| ["--model", model]));
-                let ran = self.run("pi", &args, &copy, &delegation.brief).await?;
-                if ran.ok { Ok(ran.out) } else { Err(failure("Pi", &ran)) }
             }
-            Agent::Claude => {
-                // Auto mode: Claude Code itself judges each command, and what it would ask the user is refused.
-                let args = [
-                    "--print",
-                    "--output-format",
-                    "json",
-                    "--no-session-persistence",
-                    "--permission-mode",
-                    "auto",
-                    "--permission-prompts",
-                    "none",
-                    "--disallowedTools",
-                    "Bash(git push *)",
-                ];
-                let ran = self.run("claude", &args, &copy, &delegation.brief).await?;
-                let answer: Value = serde_json::from_str(ran.out.trim()).unwrap_or_default();
-                match (answer["result"].as_str(), answer["is_error"].as_bool().unwrap_or(!ran.ok)) {
-                    (Some(text), false) if ran.ok => Ok(text.into()),
-                    (Some(text), _) => Err(format!("Claude Code stopped: {text}")),
-                    (None, _) => Err(failure("Claude Code", &ran)),
-                }
-            }
+            // Auto mode: Claude Code itself judges each command, and what it would ask the user is refused.
+            Agent::Claude => args.extend([
+                "--print",
+                "--verbose",
+                "--output-format",
+                "stream-json",
+                "--permission-mode",
+                "auto",
+                "--permission-prompts",
+                "none",
+                "--disallowedTools",
+                "Bash(git push *)",
+            ]),
         }
+        // As the program names it, which for a folder behind a link is another path.
+        let real = copy.canonicalize().unwrap_or(copy.clone());
+        let follower = Mutex::new(Follower::new(agent, vec![real, copy.clone()]));
+        let on_line = |line: &str| follower.lock().expect("the lock is not poisoned").line(line, on_step);
+        let ran = self.run(agent.id(), &args, &copy, &delegation.brief, Some(&on_line)).await?;
+        let answer = follower.into_inner().expect("the lock is not poisoned").answer(ran.ok);
+        answer.map_err(|said| {
+            let said = said
+                .unwrap_or_else(|| plain_text(if ran.err.trim().is_empty() { &ran.out } else { &ran.err }));
+            failure(agent, &said, on_step)
+        })
     }
 
     pub async fn collect(&self, delegation: &Delegation, folder: &Path) -> Changes {
@@ -247,14 +280,28 @@ impl Workshop {
     }
 }
 
-/// Why a program failed, from the end of what it wrote.
-fn failure(name: &str, ran: &Ran) -> String {
-    let text = if ran.err.trim().is_empty() { &ran.out } else { &ran.err };
-    let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
+/// What the server of a local model says when the model and the work do not fit in memory together.
+const NO_ROOM: [&str; 5] =
+    ["memory guard", "prefill would require", "out of memory", "insufficient memory", "failed to allocate"];
+
+/// Why an agent failed, from what it said. A cause the user can do something about is told in short, and the full text
+/// is kept as a step.
+fn failure(agent: Agent, said: &str, on_step: OnStep<'_>) -> String {
+    let name = agent.name();
+    // Pi says this of every session that is new.
+    let told = |line: &&str| !line.trim().is_empty() && !line.contains("No project session found");
+    let lines: Vec<&str> = said.lines().filter(told).collect();
     let last = lines[lines.len().saturating_sub(5)..].join("\n");
     if last.is_empty() {
-        format!("{name} stopped without saying why.")
-    } else {
-        format!("{name} stopped: {}", last.chars().take(1000).collect::<String>())
+        return format!("{name} stopped without saying why.");
     }
+    let lower = last.to_lowercase();
+    if agent == Agent::Pi && NO_ROOM.iter().any(|words| lower.contains(words)) {
+        on_step(StepKind::Said, &last);
+        return "The local model has too little free memory for this work. Close other apps or unload models you do not \
+                use, and hand it over again. You can also choose another model for Pi, or Claude Code. The full message \
+                is in the Agents view, under What it did."
+            .into();
+    }
+    format!("{name} stopped: {}", last.chars().take(1000).collect::<String>())
 }
