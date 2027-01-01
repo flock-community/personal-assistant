@@ -11,10 +11,10 @@ use pa_application::harness::{InvalidSetting, MAX_UPLOAD_MB};
 use pa_application::port::inbound::{
     AddressChange, AnswerOutcome, ApplyOutcome, CalendarRefusal, ERASE_EVERYTHING_CONFIRMATION, EventInput,
     EverythingErasure, HarnessSave, InstallOutcome, Linked, MailAct, MailActOutcome, MailAssistError,
-    MailAssistUnavailable, MailListRefused, ProposedTask, Rename, RetryOutcome, RunRefusal, SendOutcome,
-    SubjectErasure, SubtaskCreation, SyncChange, SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError,
-    UndoOutcome, Upload, UploadOutcome, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent,
-    VoiceNoteOutcome,
+    MailAssistUnavailable, MailListRefused, MatterChange, ProposedTask, Rename, RetryOutcome, RunRefusal,
+    SendOutcome, SubjectErasure, SubtaskCreation, SyncChange, SyncView, TaskAssignment, TaskCreation,
+    TaskEdit, TaskError, UndoOutcome, Upload, UploadOutcome, VaultChange, VaultRefusal, VoiceNote,
+    VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::{DownloadRefusal, InstallRefusal, ModelSwitch, TranscriptionError};
 use pa_contract::Wire;
@@ -49,8 +49,10 @@ use pa_contract::model::transcript::Transcript;
 use pa_contract::model::voice_note_receipt::VoiceNoteReceipt;
 use pa_domain::attachment::SENT_TYPES;
 use pa_domain::mail::{InboxRowClosed, ProposedAct};
+use pa_domain::matter::MatterAnswer;
 use pa_domain::model::{
-    ApprovalId, AttachmentId, DisclosureId, MessageId, ProjectId, RelationId, SessionId, SubtaskId, TaskId,
+    ApprovalId, AttachmentId, DisclosureId, MatterId, MessageId, ProjectId, RelationId, SessionId, SubtaskId,
+    TaskId,
 };
 use pa_domain::tasks::Fields;
 use tokio::sync::broadcast::error::RecvError;
@@ -158,6 +160,11 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         get_feature_media::GetFeatureMedia,
         get_rounds::GetRounds,
         run_round::RunRound,
+        list_matters::ListMatters,
+        answer_matter::AnswerMatter,
+        dismiss_matter::DismissMatter,
+        reopen_matter::ReopenMatter,
+        sweep_matters::SweepMatters,
         answer_approval::AnswerApproval,
         list_pending_approvals::ListPendingApprovals,
         list_standing_approvals::ListStandingApprovals,
@@ -1926,6 +1933,73 @@ async fn get_rounds(cx: &Cx, _: api::get_rounds::Request) -> Result<api::get_rou
 async fn run_round(cx: &Cx, _: api::run_round::Request) -> Result<api::run_round::Response> {
     let run = inbound(cx).rounds.run().await?;
     Ok(api::run_round::Response200::new(dto::round_run(&run)).into())
+}
+
+/// The decisions the user has to make (ADR 0102).
+async fn list_matters(cx: &Cx, _: api::list_matters::Request) -> Result<api::list_matters::Response> {
+    let view = inbound(cx).matters.view().await?;
+    Ok(api::list_matters::Response200::new(dto::matters(&view)).into())
+}
+
+/// What a change that did not happen answers.
+fn matter_problem<A>(change: MatterChange) -> Result<A> {
+    match change {
+        MatterChange::Invalid => problem(StatusCode::BAD_REQUEST, "invalid-fields", None),
+        MatterChange::WrongState => problem(StatusCode::CONFLICT, "matter-closed", None),
+        MatterChange::Refused(why) => problem(StatusCode::CONFLICT, "matter-refused", Some(why)),
+        MatterChange::Unknown | MatterChange::Changed(_) => {
+            problem(StatusCode::NOT_FOUND, "matter-not-found", None)
+        }
+    }
+}
+
+async fn answer_matter(
+    cx: &Cx,
+    request: api::answer_matter::Request,
+) -> Result<api::answer_matter::Response> {
+    let Some(id) = uuid(&request.path.id).map(MatterId) else { return matter_problem(MatterChange::Unknown) };
+    let Ok(option) = request.body.option.map(usize::try_from).transpose() else {
+        return matter_problem(MatterChange::Invalid);
+    };
+    let answer = MatterAnswer { option, text: request.body.text };
+    match inbound(cx).matters.answer(id, answer).await? {
+        MatterChange::Changed(matter) => {
+            Ok(api::answer_matter::Response200::new(dto::matter(&matter)).into())
+        }
+        refused => matter_problem(refused),
+    }
+}
+
+async fn dismiss_matter(
+    cx: &Cx,
+    request: api::dismiss_matter::Request,
+) -> Result<api::dismiss_matter::Response> {
+    let Some(id) = uuid(&request.path.id).map(MatterId) else { return matter_problem(MatterChange::Unknown) };
+    match inbound(cx).matters.dismiss(id).await? {
+        MatterChange::Changed(matter) => {
+            Ok(api::dismiss_matter::Response200::new(dto::matter(&matter)).into())
+        }
+        refused => matter_problem(refused),
+    }
+}
+
+async fn reopen_matter(
+    cx: &Cx,
+    request: api::reopen_matter::Request,
+) -> Result<api::reopen_matter::Response> {
+    let Some(id) = uuid(&request.path.id).map(MatterId) else { return matter_problem(MatterChange::Unknown) };
+    match inbound(cx).matters.reopen(id).await? {
+        MatterChange::Changed(matter) => {
+            Ok(api::reopen_matter::Response200::new(dto::matter(&matter)).into())
+        }
+        refused => matter_problem(refused),
+    }
+}
+
+/// Looks for decisions now. It ignores the switch, the interval and the quiet hours, and gives way to a turn.
+async fn sweep_matters(cx: &Cx, _: api::sweep_matters::Request) -> Result<api::sweep_matters::Response> {
+    let run = inbound(cx).matters.sweep().await?;
+    Ok(api::sweep_matters::Response200::new(dto::matter_sweep_result(&run)).into())
 }
 
 fn approval_not_found<A>() -> Result<A> {

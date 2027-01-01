@@ -77,6 +77,10 @@ import {
   type Message,
   type Subtask,
   type Task,
+  type Matter,
+  type MatterAnswer,
+  type MatterList,
+  type MatterSweepResult,
   type RoundRunResult,
   type RoundStatus,
   type Transport,
@@ -770,6 +774,27 @@ export function httpTransport(): Transport {
 
     async getRounds(): Promise<RoundStatus> {
       return (await answered(() => api.getRounds())).body;
+    },
+
+    async listMatters(): Promise<MatterList> {
+      return (await answered(() => api.listMatters())).body;
+    },
+
+    async answerMatter(id: string, answer: MatterAnswer): Promise<Matter> {
+      return ok(() => api.answerMatter({ id, body: { option: answer.option, text: answer.text } }));
+    },
+
+    async dismissMatter(id: string): Promise<Matter> {
+      return ok(() => api.dismissMatter({ id }));
+    },
+
+    async reopenMatter(id: string): Promise<Matter> {
+      return ok(() => api.reopenMatter({ id }));
+    },
+
+    async sweepMatters(): Promise<MatterSweepResult> {
+      const { body } = await answered(() => api.sweepMatters());
+      return body.ran && body.sweep ? { ran: true, sweep: body.sweep } : { ran: false, skipped: body.skipped ?? "unknown" };
     },
 
     async runRound(): Promise<RoundRunResult> {

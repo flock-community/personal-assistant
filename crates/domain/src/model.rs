@@ -38,6 +38,7 @@ uuid_id!(TaskId);
 uuid_id!(SubtaskId);
 uuid_id!(RoundId);
 uuid_id!(ScheduledTaskId);
+uuid_id!(MatterId);
 uuid_id!(AttachmentId);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

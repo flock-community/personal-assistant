@@ -148,6 +148,7 @@ fn render(records: &Records) -> Vec<AuditPage> {
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        matters: &[],
         place: &place(),
     })
 }
@@ -328,6 +329,7 @@ fn a_thread_page_without_a_thread_summary_says_so() {
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        matters: &[],
         place: &place(),
     });
     assert!(
@@ -401,6 +403,7 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        matters: &[],
         place: &place(),
     });
 
@@ -464,6 +467,7 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        matters: &[],
         place: &place(),
     });
 
@@ -515,6 +519,7 @@ fn a_disclosure_of_a_sync_has_no_session_and_no_reply_and_shows_on_the_disclosur
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        matters: &[],
         place: &place(),
     });
 
@@ -555,6 +560,7 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        matters: &[],
         place: &place(),
     });
 
@@ -598,6 +604,7 @@ fn a_relations_page_lists_the_mail_addresses_the_user_gave_it_also_without_facts
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        matters: &[],
         place: &place(),
     });
 
@@ -643,6 +650,7 @@ fn render_mail_assist(rows: &[MailAssistEntry], runs: &[MailAssistRun]) -> Vec<A
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        matters: &[],
         place: &place(),
     })
 }
@@ -731,6 +739,7 @@ fn render_scheduled(briefs: &[RoundBrief], tasks: &[ScheduledTask], task_runs: &
         briefs,
         tasks,
         task_runs,
+        matters: &[],
         place: &place(),
     })
 }
@@ -860,6 +869,7 @@ fn render_sessions(
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        matters: &[],
         place: &place(),
     })
 }
@@ -1005,6 +1015,7 @@ fn the_mail_inbox_runs_page_lists_each_run_with_its_summary_and_the_mails_it_too
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        matters: &[],
         place: &place(),
     });
 

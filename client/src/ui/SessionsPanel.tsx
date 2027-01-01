@@ -60,6 +60,7 @@ function saveOpen(key: string, open: boolean) {
 function NavRow({
   icon,
   label,
+  count = 0,
   current,
   keys,
   go,
@@ -69,6 +70,8 @@ function NavRow({
 }: {
   icon?: IconName;
   label: string;
+  /** How many things wait in the view, shown after its name. */
+  count?: number;
   current?: boolean;
   keys?: { key: string; shift?: boolean };
   go?: GoView;
@@ -88,6 +91,7 @@ function NavRow({
     >
       {icon && <Icon name={icon} />}
       <span className="min-w-0 flex-1 truncate">{label}</span>
+      {count > 0 && <span className="session-meta text-accent">{count} open</span>}
       {shown && <NavKeys keys={shown} />}
     </button>
   );
@@ -128,6 +132,9 @@ export function SessionsPanel({
   calendarOpen,
   onToggleScheduled,
   scheduledOpen = false,
+  onToggleDecisions,
+  decisionsOpen = false,
+  decisionsWaiting = 0,
   onToggleNotebook,
   notebookOpen,
   onToggleAudit,
@@ -176,6 +183,11 @@ export function SessionsPanel({
   /** Only while the Scheduled tasks Feature is on (ADR 0080): off, the menu has no row for it. */
   onToggleScheduled?: () => void;
   scheduledOpen?: boolean;
+  /** Only while the chief of staff is on (ADR 0102): off, the menu has no row for it. */
+  onToggleDecisions?: () => void;
+  decisionsOpen?: boolean;
+  /** How many decisions wait for the user. */
+  decisionsWaiting?: number;
   onToggleNotebook: () => void;
   notebookOpen: boolean;
   onToggleAudit: () => void;
@@ -342,6 +354,9 @@ export function SessionsPanel({
         <NavRow icon="mail" label="Mail" current={mailOpen} keys={desktop ? { key: "M", shift: true } : undefined} go="mail" onClick={onToggleMail} />
         <NavRow icon="tasks" label="Tasks" current={tasksOpen} keys={desktop ? { key: "T", shift: true } : undefined} go="tasks" onClick={onToggleTasks} />
         <NavRow icon="calendar" label="Calendar" current={calendarOpen} keys={desktop ? { key: "C", shift: true } : undefined} go="calendar" onClick={onToggleCalendar} />
+        {onToggleDecisions && (
+          <NavRow icon="decide" label="Decisions" count={decisionsWaiting} current={decisionsOpen} go="decisions" onClick={onToggleDecisions} />
+        )}
         {onToggleScheduled && (
           <NavRow icon="alarm" label="Scheduled tasks" current={scheduledOpen} go="scheduled" onClick={onToggleScheduled} />
         )}

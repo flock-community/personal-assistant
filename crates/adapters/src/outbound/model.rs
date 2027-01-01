@@ -19,6 +19,7 @@ use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, TokenCounter};
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{MailPrompt, MailProposal, VerdictReply};
+use pa_domain::matter::{DraftMatter, MatterPrompt};
 use pa_domain::model::Message;
 use pa_domain::notebook::PagePrompt;
 use pa_domain::recall::ChoicePrompt;
@@ -525,6 +526,13 @@ impl ModelGateway for ModelServerGateway {
             vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.input)];
         let body = self.request(messages, false).with_round_format();
         wire::parse_round(&self.complete(&body, "round").await?)
+    }
+
+    async fn find_matters(&self, prompt: &MatterPrompt) -> Result<Vec<DraftMatter>, ModelError> {
+        let messages =
+            vec![ChatMessage::text("system", &prompt.instruction), ChatMessage::text("user", &prompt.input)];
+        let body = self.request(messages, false).with_matters_format();
+        wire::parse_matters(&self.complete(&body, "matters").await?)
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {

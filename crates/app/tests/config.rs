@@ -90,6 +90,12 @@ fn rounds_are_off_by_default_with_the_defaults_of_the_decision() {
 }
 
 #[test]
+fn the_chief_of_staff_is_off_by_default_and_then_reads_no_mail() {
+    let c = Config::parse(EXAMPLE).unwrap().settings().unwrap().chief_of_staff;
+    assert_eq!((c.enabled, c.interval_minutes, c.max_open, c.mail), (false, 60, 5, false));
+}
+
+#[test]
 fn the_backend_listens_on_loopback_by_default() {
     assert!(Config::default().server.host.is_loopback());
 }

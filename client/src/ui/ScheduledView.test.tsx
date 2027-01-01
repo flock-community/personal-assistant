@@ -1,11 +1,12 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { ScheduledView, type ScheduledFeature } from "./ScheduledView";
+import type { OptionalFeature } from "./FeatureOff";
+import { ScheduledView } from "./ScheduledView";
 import { rounds } from "./scheduled.fixture";
 
 const never = () => new Promise<never>(() => {});
 
-function render(feature: ScheduledFeature): string {
+function render(feature: OptionalFeature): string {
   return renderToStaticMarkup(
     <ScheduledView
       feature={feature}

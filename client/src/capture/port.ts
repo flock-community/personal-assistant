@@ -863,6 +863,67 @@ export interface RoundStatus {
   brief?: RoundBrief;
 }
 
+/** Where a decision comes from. `target` is the id of the Task or mail, the path of the note, or an address in the client. */
+export interface MatterSource {
+  kind: "TASK" | "NOTE" | "EVENT" | "MAIL" | "SOURCE";
+  label: string;
+  target?: string | null;
+}
+
+/** `act` is what the backend does when the user picks it; `days` belongs to POSTPONE_TASK. */
+export interface MatterOption {
+  label: string;
+  consequence: string;
+  act: "NONE" | "CREATE_TASK" | "COMPLETE_TASK" | "POSTPONE_TASK";
+  days: number;
+}
+
+/** Something that is stuck on a decision of the user (ADR 0102). The client calls it a decision. */
+export interface Matter {
+  id: string;
+  title: string;
+  context: string;
+  sources: MatterSource[];
+  /** Who has to act, when it is not the user. */
+  waitingFor?: string | null;
+  options: MatterOption[];
+  /** The position of an option. */
+  recommended?: number | null;
+  reason: string;
+  /** YYYY-MM-DD. */
+  due?: string | null;
+  state: "OPEN" | "ANSWERED" | "DISMISSED" | "SETTLED";
+  openedAt: string;
+  closedAt?: string | null;
+  answerOption?: number | null;
+  answerText?: string | null;
+  /** What came of it, in the backend's words. */
+  outcome?: string | null;
+}
+
+export interface MatterSweep {
+  at: string;
+  /** raised, nothing, unchanged, full, yielded, expired or failed. */
+  outcome: string;
+  read: number;
+  raised: number;
+}
+
+/** The open ones first, the most pressing first, then the closed ones, the last closed first. */
+export interface MatterList {
+  on: boolean;
+  matters: Matter[];
+  last?: MatterSweep | null;
+}
+
+/** One of the two at least. `option` is a position in the options. */
+export interface MatterAnswer {
+  option?: number;
+  text?: string;
+}
+
+export type MatterSweepResult = { ran: true; sweep: MatterSweep } | { ran: false; skipped: string };
+
 /** Where the Features page lists a Feature (ADR 0069). */
 export type FeatureGroup = "CONNECTORS" | "VOICE" | "LOCAL";
 
@@ -1263,6 +1324,16 @@ export interface Transport {
   getRounds(): Promise<RoundStatus>;
   /** Runs a Round now, also while Rounds are off. It gives way to a turn. */
   runRound(): Promise<RoundRunResult>;
+  /** The decisions the chief of staff keeps (ADR 0102). */
+  listMatters(): Promise<MatterList>;
+  /** Rejects with "matter-closed", or "matter-refused", whose message says why; the decision then stays open. */
+  answerMatter(id: string, answer: MatterAnswer): Promise<Matter>;
+  /** It needs no decision. */
+  dismissMatter(id: string): Promise<Matter>;
+  /** Puts a dismissed one back. */
+  reopenMatter(id: string): Promise<Matter>;
+  /** Looks for decisions now. It gives way to a turn. */
+  sweepMatters(): Promise<MatterSweepResult>;
   /** Every Feature of the build (ADR 0069). */
   listFeatures(): Promise<FeatureView[]>;
   /**

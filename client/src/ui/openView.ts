@@ -5,6 +5,7 @@ export type OpenView =
   | { kind: "tasks" }
   | { kind: "calendar" }
   | { kind: "scheduled" }
+  | { kind: "decisions" }
   | { kind: "features"; shown?: string }
   | { kind: "settings"; view?: HarnessView; error?: string }
   // loadError: the read behind the view failed; without it and without data the view is still loading.
