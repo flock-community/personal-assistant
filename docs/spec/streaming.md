@@ -30,7 +30,7 @@ In `session.ws`: `ReplyEvent`, `ReplyEventKind`, `ReplyStats` and `channel Reply
 | `SNAPSHOT` | The reply so far | A client connects while a reply is being written |
 | `DELTA` | The next piece, to append | The model wrote a piece |
 | `DONE` | The stored reply, whole | The reply is stored; `GetSession` returns it from now on |
-| `FAILED` | Empty | The reply failed before it was stored. What was streamed is void |
+| `FAILED` | Empty | The reply failed before it was stored. What was streamed is void. Also sent to a client that connects when a Message has no reply and none is queued or running: the reply failed earlier, or the backend stopped before it was stored |
 | `APPROVAL_NEEDED` | Empty, with `approval` set | The model asked for a call that leaves the machine, and the turn ended without a reply (ADR 0020). What was streamed is void. The user answers with `AnswerApproval`; the reply then streams as usual |
 
 `answers` names the user Messages the reply answers, as on `AssistantMessage`. `stats` carries `promptTokens`, `completionTokens`, `window` and `tokensPerSecond`. Until `DONE`, `promptTokens` is the backend's estimate, each piece counts as one token, and `tokensPerSecond` is the pieces over the time since the first. At `DONE` the model's own `usage` counts replace them when it reports them, and `tokensPerSecond` becomes the decode speed of the model turn that wrote the reply, thinking and calls included: llama-server's `timings` (`predicted_n` over `predicted_ms`), or else the generated tokens after the first over the time from the first generated event (text, thinking or a piece of a call) to the last, as the backend clocks them.
@@ -43,7 +43,7 @@ In `session.ws`: `ReplyEvent`, `ReplyEventKind`, `ReplyStats` and `channel Reply
 
 The stored reply is still the one `GetSession` returns, and the poll stays: it is how a reply reaches a client that was asleep (ADR 0011). A socket that never opens, whether from an older backend or a proxy without WebSocket support, costs the live text and the meters, nothing else. On `DONE` the client polls at once rather than at the next tick.
 
-A dropped socket reconnects with a backoff (1, 2, 5, then every 15 seconds). The server then sends a `SNAPSHOT` of a reply still being written, and nothing when there is none. On each (re)connect the client drops a draft still being written, since a `SNAPSHOT` restores it if the reply still is, and polls once. So a `FAILED` or `DONE` missed while the socket was down leaves no stale draft.
+A dropped socket reconnects with a backoff (1, 2, 5, then every 15 seconds). The server then sends a `SNAPSHOT` of a reply still being written, `FAILED` for Messages whose reply was lost (its `failure` is `OTHER`: the reason is not kept), and nothing otherwise. On each (re)connect the client drops a draft still being written, since a `SNAPSHOT` restores it if the reply still is, and polls once. So a `FAILED` or `DONE` missed while the socket was down leaves no stale draft.
 
 Each client sends on its own thread, in order. The reply thread only queues an event, so a stalled phone never holds back the model's output or the other clients. A client that falls 2,000 events behind is closed; it reconnects and gets a `SNAPSHOT`.
 
@@ -51,7 +51,7 @@ Extraction, Consolidation and summaries do not stream: nobody watches them.
 
 ## Model side
 
-The reply asks the engine for `stream: true` with `stream_options.include_usage`, and reads the server-sent events. llama-server and oMLX send one token per event. A server that ignores `stream` and answers with one JSON body gives one piece, so it still works, without the live text. A stream that ends without `[DONE]` or a `finish_reason`, or that carries an error event, is a failed reply: `FAILED` goes out and nothing is stored, as when the model is unreachable. The same holds when storing the reply fails. The oMLX `Warning` header check (ADR 0005) runs on the streamed response too.
+The reply asks the engine for `stream: true` with `stream_options.include_usage`, and reads the server-sent events. llama-server and oMLX send one token per event. A server that ignores `stream` and answers with one JSON body gives one piece, so it still works, without the live text. A stream that ends without `[DONE]` or a `finish_reason`, or that carries an error event, is a failed reply: `FAILED` goes out and nothing is stored, as when the model is unreachable. So is a model call that runs longer than 10 minutes, and a turn in which the model wrote nothing and made no call. A turn that made calls and then wrote nothing stores a line that says so, because a Retry would make the calls again. The same holds when storing the reply fails. The oMLX `Warning` header check (ADR 0005) runs on the streamed response too.
 
 The single egress chokepoint (ADR 0002) is unchanged: the streamed reply goes through the same `ModelGateway`.
 

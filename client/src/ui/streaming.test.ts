@@ -1,10 +1,29 @@
 import { describe, expect, it } from "vitest";
 import type { ReplyStats, ReplyUpdate } from "../capture/port";
 import { toLocalMessage } from "./messages";
-import { applyReplyUpdate, contextLevel, filledCells, meters, onReconnect, showsDraft, type Draft } from "./streaming";
+import { applyReplyUpdate, contextLevel, failedTurn, filledCells, meters, onReconnect, showsDraft, type Draft } from "./streaming";
 
 const stats: ReplyStats = { promptTokens: 4000, completionTokens: 3, window: 16000, tokensPerSecond: 21.6 };
 const update = (kind: ReplyUpdate["kind"], text: string, answers = ["u1"]): ReplyUpdate => ({ kind, answers, text, stats });
+
+describe("failedTurn", () => {
+  const failed = (failure: ReplyUpdate["failure"], answers = ["u1"]): ReplyUpdate => ({ ...update("failed", "", answers), failure });
+
+  it("keeps the reason the device knows when a reconnect tells of the lost reply again", () => {
+    const known = failedTurn(undefined, failed("OUT_OF_MEMORY"));
+    expect(failedTurn(known, failed("OTHER"))).toBe(known);
+  });
+
+  it("takes the failure of another reply", () => {
+    const known = failedTurn(undefined, failed("OUT_OF_MEMORY"));
+    expect(failedTurn(known, failed("OTHER", ["u2"]))).toMatchObject({ answers: ["u2"], failure: "OTHER" });
+  });
+
+  it("adds what Stop ended to what it ended before", () => {
+    const known = failedTurn(undefined, failed("CANCELLED"));
+    expect(failedTurn(known, failed("CANCELLED", ["u2"])).answers).toEqual(["u1", "u2"]);
+  });
+});
 
 describe("applyReplyUpdate", () => {
   it("appends each delta of one reply", () => {
@@ -62,6 +81,13 @@ describe("showsDraft", () => {
   it("shows the draft until the stored reply to the same messages is on screen", () => {
     expect(showsDraft(draft, [user])).toBe(true);
     expect(showsDraft(draft, [user, reply])).toBe(false);
+  });
+
+  it("knows a stored reply that answers no Message by its text", () => {
+    const settled: Draft = { answers: [], text: "Changed a.md", done: true };
+    const message = { messageId: "a2", authoredAt: "2026-09-25T09:00:05Z", text: "Changed a.md", role: "assistant" as const, answers: [] };
+    expect(showsDraft(settled, [user, reply])).toBe(true);
+    expect(showsDraft(settled, [toLocalMessage(message, "answered")])).toBe(false);
   });
 
   it("shows nothing before the first piece", () => {

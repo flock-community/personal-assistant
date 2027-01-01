@@ -45,7 +45,10 @@ export const REACTOR_LABEL: Record<ReactorState, string> = {
   offline: "Link lost",
 };
 
-/** How fast the rings turn relative to standby. Speaking adds the model's own pace on top. */
+/**
+ * How fast the rings turn, relative to their durations in app.css: at rest a slow spin the user can see, and while
+ * speaking the model's own pace on top. ReactorView.kt in the Android app keeps the same rates.
+ */
 export function spinRate(state: ReactorState, tokensPerSecond = 0): number {
   switch (state) {
     case "offline":
@@ -54,12 +57,17 @@ export function spinRate(state: ReactorState, tokensPerSecond = 0): number {
       return 0.5;
     case "standby":
     case "attending":
-      return 0.5;
+      return 2;
     case "listening":
-      return 1.8;
+      return 2.6;
     case "thinking":
       return 4;
     case "speaking":
       return 2.5 + Math.min(3, Math.max(0, tokensPerSecond) / 20);
   }
+}
+
+/** How fast the core and halo breathe. At rest they stay calm while the rings spin; otherwise they keep the rings' pace. */
+export function breathRate(state: ReactorState, tokensPerSecond = 0): number {
+  return state === "standby" || state === "attending" ? 0.5 : spinRate(state, tokensPerSecond);
 }

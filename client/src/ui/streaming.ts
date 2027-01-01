@@ -3,7 +3,7 @@
  * so it is testable without React.
  */
 
-import type { MessageId, ReplyStats, ReplyUpdate } from "../capture/port";
+import type { FailureReason, MemoryShortfall, MessageId, ReplyStats, ReplyUpdate } from "../capture/port";
 import type { LocalMessage } from "./messages";
 
 export interface Draft {
@@ -36,6 +36,30 @@ export function applyReplyUpdate(draft: Draft | undefined, update: ReplyUpdate):
   }
 }
 
+/** A reply that failed before it was stored, as the stream said it (ADR 0052). */
+export interface FailedTurn {
+  answers: MessageId[];
+  failure?: FailureReason;
+  shortfall?: MemoryShortfall;
+  /** Why the last retry or switch did not go through. */
+  problem?: string;
+}
+
+/** What a FAILED makes of the failure on screen. */
+export function failedTurn(current: FailedTurn | undefined, update: ReplyUpdate): FailedTurn {
+  // A reconnect tells of a lost reply again, without the reason: what the device knows of it stays.
+  if (current && update.failure === "OTHER" && update.answers.every((id) => current.answers.includes(id))) return current;
+  return {
+    // Stop on this device already left out every Message it found unanswered, the queued ones too.
+    answers:
+      update.failure === "CANCELLED" && current?.failure === "CANCELLED"
+        ? [...new Set([...current.answers, ...update.answers])]
+        : update.answers,
+    failure: update.failure,
+    shortfall: update.shortfall,
+  };
+}
+
 /**
  * On (re)connecting, a draft still being written is dropped: a snapshot follows if the reply is still being written,
  * and none if it failed or was stored while the socket was down. A stored one then arrives through the poll.
@@ -47,9 +71,12 @@ export function onReconnect(draft: Draft | undefined): Draft | undefined {
 /** The draft shows until a reply to the same messages is on screen, so the text never blinks out in between. */
 export function showsDraft(draft: Draft | undefined, visible: LocalMessage[]): draft is Draft {
   if (!draft || draft.text === "") return false;
-  return !visible.some(
-    (message) => message.role === "assistant" && (message.answers ?? []).some((id) => draft.answers.includes(id)),
-  );
+  // What came of a change a Scheduled Task asked for answers no Message (ADR 0104), so its text tells it is there.
+  const stored = (message: LocalMessage) =>
+    draft.answers.length === 0
+      ? (message.answers ?? []).length === 0 && message.text === draft.text
+      : (message.answers ?? []).some((id) => draft.answers.includes(id));
+  return !visible.some((message) => message.role === "assistant" && stored(message));
 }
 
 /** The meters: how full the context window is, and how fast the model writes. */

@@ -979,7 +979,7 @@ async fn delete_subtask(
 }
 
 /// The ReplyStream channel, over the socket that OpenReplyStream opens. A client that connects mid-reply gets a
-/// SNAPSHOT first; one that falls behind is closed and reconnects. The router's origin policy refuses a handshake from
+/// SNAPSHOT first, and one that connects after a reply was lost gets FAILED; one that falls behind is closed and reconnects. The router's origin policy refuses a handshake from
 /// a page of another origin. The upgrade takes the body, so the request is read without one.
 #[route(GET "/sessions/{id}/stream")]
 async fn reply_stream(cx: &Cx, upgrade: WebSocketUpgrade) -> Result<Response> {
@@ -989,12 +989,14 @@ async fn reply_stream(cx: &Cx, upgrade: WebSocketUpgrade) -> Result<Response> {
     if inbound(cx).sessions.get(&id).await?.is_none() {
         return session_not_found();
     }
+    // Subscribed before the lost replies are read: one that fails after this point arrives on the stream.
     let mut subscription = inbound(cx).streams.subscribe(&id);
+    let lost = super::stream::lost_event(&id, &inbound(cx).sessions.lost(&id)?);
     upgrade.on_upgrade(move |mut socket| async move {
-        if let Some(snapshot) = subscription.snapshot.take()
-            && socket.send(frame(&snapshot)).await.is_err()
-        {
-            return;
+        for first in subscription.snapshot.take().into_iter().chain(lost) {
+            if socket.send(frame(&first)).await.is_err() {
+                return;
+            }
         }
         loop {
             tokio::select! {

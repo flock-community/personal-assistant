@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     env, fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -172,16 +173,31 @@ fn own_quit(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
 }
 
 /// The client's theme, which the client sends on every change so the status view, on another origin with its own
-/// storage, shows in the same colours. `None` until the client has loaded in this run.
+/// storage, shows in the same colours. Empty until the client has loaded in this run.
 #[derive(Default)]
-struct ClientTheme(Mutex<Option<String>>);
+struct ClientTheme(Mutex<ThemeView>);
+
+#[derive(Serialize, Clone, Default)]
+struct ThemeView {
+    theme: Option<String>,
+    /// Absent from a client built before it sent its colours.
+    look: Option<Look>,
+}
+
+/// The colours of the theme, by token. An update can bring the client a theme this build of the app does not know.
+#[derive(Serialize, Deserialize, Clone)]
+struct Look {
+    scheme: String,
+    colors: BTreeMap<String, String>,
+}
 
 /// The status view's state, with the client's theme beside the stack's status.
 #[derive(Serialize)]
 struct StatusView {
     #[serde(flatten)]
     status: Status,
-    theme: Option<String>,
+    #[serde(flatten)]
+    theme: ThemeView,
 }
 
 #[tauri::command]
@@ -189,11 +205,11 @@ fn status(stack: State<Arc<Stack>>, theme: State<ClientTheme>) -> StatusView {
     StatusView { status: stack.status(), theme: theme.0.lock().unwrap().clone() }
 }
 
-/// Called by the client (capabilities/client.json). The status view applies only the themes it knows.
+/// Called by the client (capabilities/client.json). The status view applies only the themes and the colours it knows.
 #[tauri::command]
-fn set_theme(theme: String, state: State<ClientTheme>) {
+fn set_theme(theme: String, look: Option<Look>, state: State<ClientTheme>) {
     if theme.len() <= 64 {
-        *state.0.lock().unwrap() = Some(theme);
+        *state.0.lock().unwrap() = ThemeView { theme: Some(theme), look };
     }
 }
 

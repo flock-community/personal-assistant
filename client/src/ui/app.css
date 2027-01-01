@@ -4196,6 +4196,54 @@ body {
     }
   }
 
+  /*
+   * A Task just completed (TasksView): the check is drawn first, then the title is crossed off and greyed; the row
+   * stays a moment, then TasksView folds it away.
+   */
+  .ranked-row[data-completing="leaving"] {
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    .ranked-row[data-completing] > .task-done-hit > .task-done {
+      animation: task-check-pop var(--dur-slow) var(--ease-out);
+    }
+
+    .ranked-row[data-completing] > .task-done-hit > .task-done::after {
+      animation: task-check-draw var(--dur-slow) var(--ease-out) backwards;
+    }
+
+    /* A background, as a text-decoration cannot be drawn from left to right. */
+    .ranked-row[data-completing] .task-toggle > s {
+      text-decoration-color: transparent;
+      background: linear-gradient(currentColor, currentColor) 0 55% / 100% 1px no-repeat;
+      animation: task-strike var(--dur-slow) var(--ease-out) var(--dur-slow) backwards;
+    }
+  }
+
+  /* What was just completed, with its Undo: at the foot of the list, or of the screen when the list is longer. */
+  .task-undo {
+    position: sticky;
+    z-index: 5;
+    bottom: 1rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    width: fit-content;
+    max-width: 100%;
+  }
+
+  .task-undo[data-shown] {
+    margin: 1rem auto 0;
+    padding: 0.5rem 0.5rem 0.5rem 1rem;
+    border: 1px solid var(--color-line);
+    background: var(--color-panel);
+    box-shadow: 0 8px 24px -8px var(--color-shadow);
+    animation: arrive var(--dur-slow) var(--ease-out);
+  }
+
   /* The box stays small; the label around it is the 24px target (44px on a touch screen). */
   .task-done-hit {
     display: grid;
@@ -4929,7 +4977,7 @@ body {
   opacity: 0;
 }
 
-/* The rings always turn: a faint drift at rest, faster with the work (spinRate). Offline they stop and the core flickers. */
+/* The rings always turn: a slow spin at rest, faster with the work (spinRate). Offline they stop and the core flickers. */
 .reactor[data-state="offline"] .r-ring {
   animation-play-state: paused;
 }
@@ -5092,6 +5140,32 @@ body {
   /* No slide: the row of a closed Session is gone at once. */
   li[data-closing] {
     display: none;
+  }
+}
+
+@keyframes task-check-pop {
+  40% {
+    transform: scale(1.2);
+  }
+}
+
+/* The short stroke, then the long one: the mark is the lower and right edge of a turned box. */
+@keyframes task-check-draw {
+  from {
+    clip-path: inset(calc(100% - 2px) 100% 0 0);
+  }
+  35% {
+    clip-path: inset(calc(100% - 2px) 0 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+
+@keyframes task-strike {
+  from {
+    color: var(--color-ink);
+    background-size: 0 1px;
   }
 }
 
