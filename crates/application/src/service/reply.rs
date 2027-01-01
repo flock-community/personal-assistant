@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 use pa_domain::attachment::{AttachmentKind, Media, PDF, noted, shown};
 use pa_domain::calendar::calendar_block;
-use pa_domain::connector::{ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content};
+use pa_domain::connector::{
+    ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content, connector_text,
+};
 use pa_domain::context::{
     Budget, Context, ContextAssembler, MatchingThreads, SessionState, TokenCounter, Turn,
     contains_connector_content, developments_lines, focus_line, system_framing, time_line, todays_focus,
@@ -234,6 +236,11 @@ impl ReplyService {
     /// The number of turns running now, as a value that changes when one starts or ends.
     pub fn turns(&self) -> tokio::sync::watch::Receiver<usize> {
         self.core.turns.subscribe()
+    }
+
+    /// The ports the model of a Scheduled Task that may ask works through (ADR 0104).
+    pub(super) fn acts(&self) -> (Arc<OutboundPort>, Arc<TaskService>) {
+        (self.core.outbound.clone(), self.core.tasks.clone())
     }
 
     /// Drops the drawn pages of the user's PDFs. The caller holds the replies, so no turn draws them again meanwhile.
@@ -616,6 +623,9 @@ impl Core {
             return Ok(());
         }
         let Some(session) = self.ports.sessions.find(&approval.session_id)? else { return Ok(()) };
+        if approval.answers.is_empty() {
+            return self.settle(&approval).await;
+        }
         let batch: Vec<UserMessage> =
             session.user_messages().filter(|m| approval.answers.contains(&m.id)).cloned().collect();
         self.run_turn(
@@ -627,6 +637,35 @@ impl Core {
             self.cancels(&approval.session_id),
         )
         .await
+    }
+
+    /// A request of a Scheduled Task's run, which answers no Message (ADR 0104): the change is made or refused, and a
+    /// Message that no model writes says which. No Extraction follows it.
+    async fn settle(&self, approval: &PendingApproval) -> Result<(), Failure> {
+        let ports = &self.ports;
+        let done = if approval.connector == TASKS_APPROVAL && TaskService::offers(&approval.call.name) {
+            self.tasks.resolve(approval).await?
+        } else {
+            self.outbound.resolve(approval).await?
+        };
+        let text = if approval.status == ApprovalStatus::Denied {
+            "Left as it was: you declined this change.".to_string()
+        } else {
+            connector_text(&done.result)
+        };
+        let reply = AssistantMessage {
+            id: approval.reply_id,
+            authored_at: ports.clock.now(),
+            text,
+            answers: Vec::new(),
+            recalled: Vec::new(),
+        };
+        in_transaction(ports.transactions.as_ref(), || {
+            ports.sessions.append(&approval.session_id, &[Message::Assistant(reply.clone())])?;
+            ports.approvals.mark_resumed(approval.id)
+        })?;
+        ports.streams.done(&approval.session_id, &reply, ReplyStats::default());
+        Ok(())
     }
 
     /// One turn: the Recall, then the model, which may ask for Connector calls before it replies. A call that needs

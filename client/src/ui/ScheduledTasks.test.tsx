@@ -38,6 +38,7 @@ describe("the tasks of Scheduled tasks", () => {
       "task-query:7",
       "task-wait:7",
       "task-scope:7",
+      "task-acts:7",
     ]);
     expect(builtIn?.fields.map((each) => each.key)).toEqual(["task:1"]);
     expect(model.round.fields.map((each) => each.key)).toEqual([
@@ -51,7 +52,7 @@ describe("the tasks of Scheduled tasks", () => {
 
   it("are created with only the values their trigger uses, a time as the backend reads it", () => {
     const form = rounds().fields;
-    const values = { name: "", prompt: "Bins", trigger: "weekly", at: "2026-12-20T19:00", query: "x", waitForIdle: true, scope: [] };
+    const values = { name: "", prompt: "Bins", trigger: "weekly", at: "2026-12-20T19:00", query: "x", waitForIdle: true, scope: [], acts: "merge" };
     expect(taskInputs(form, keysOf(), values)).toEqual([
       { key: "task.name", value: "" },
       { key: "task.prompt", value: "Bins" },
@@ -59,6 +60,7 @@ describe("the tasks of Scheduled tasks", () => {
       { key: "task.at", value: "2026-12-20 19:00" },
       { key: "task.wait_for_idle", value: "true" },
       { key: "task.scope", values: [] },
+      { key: "task.acts", value: "merge" },
     ]);
     expect(
       taskInputs(form, keysOf(), { ...values, name: "School", trigger: "mail", query: "from:school.nl", scope: ["gmail"] }),
@@ -77,6 +79,7 @@ describe("the tasks of Scheduled tasks", () => {
       query: "",
       waitForIdle: true,
       scope: [],
+      acts: "merge",
     });
     expect(taskInputs(fields, keys, { ...values, trigger: "mail", query: "from:club" })).toEqual([
       { key: "task-name:7", value: "" },
@@ -85,6 +88,7 @@ describe("the tasks of Scheduled tasks", () => {
       { key: "task-query:7", value: "from:club" },
       { key: "task-wait:7", value: "true" },
       { key: "task-scope:7", values: [] },
+      { key: "task-acts:7", value: "merge" },
     ]);
     expect(taskInputs(fields, keysOf("1"), valuesOf(fields, keysOf("1")))).toEqual([
       { key: "task:1", value: "As a private, personal assistant, pick one thing." },

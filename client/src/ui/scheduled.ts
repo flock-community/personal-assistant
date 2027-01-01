@@ -162,7 +162,7 @@ export function backendTime(local: string): string {
 }
 
 /** The parts of a task its form edits. */
-export type Part = "name" | "prompt" | "trigger" | "at" | "query" | "wait" | "scope";
+export type Part = "name" | "prompt" | "trigger" | "at" | "query" | "wait" | "scope" | "acts";
 
 /** The keys of a task's parts: of the form for a new task, or, with its id, of a task that exists. */
 export function keysOf(id?: string): Record<Part, string> {
@@ -175,6 +175,7 @@ export function keysOf(id?: string): Record<Part, string> {
         query: "task.query",
         wait: "task.wait_for_idle",
         scope: "task.scope",
+        acts: "task.acts",
       }
     : {
         name: `task-name:${id}`,
@@ -184,6 +185,7 @@ export function keysOf(id?: string): Record<Part, string> {
         query: `task-query:${id}`,
         wait: `task-wait:${id}`,
         scope: `task-scope:${id}`,
+        acts: `task-acts:${id}`,
       };
 }
 
@@ -196,6 +198,8 @@ export interface TaskValues {
   query: string;
   waitForIdle: boolean;
   scope: string[];
+  /** What it may change: one of the options of the backend. */
+  acts: string;
 }
 
 /** The values a task's fields hold: empty for the form for a new task. */
@@ -209,6 +213,7 @@ export function valuesOf(fields: FeatureField[], keys: Record<Part, string>): Ta
     query: field("query")?.value ?? "",
     waitForIdle: field("wait")?.value !== "false",
     scope: field("scope")?.values ?? [],
+    acts: field("acts")?.value ?? "",
   };
 }
 
@@ -239,6 +244,7 @@ export function taskInputs(
     ...(shown("query") ? [{ key: keys.query, value: task.query }] : []),
     ...(has("wait") ? [{ key: keys.wait, value: String(task.waitForIdle) }] : []),
     ...(has("scope") ? [{ key: keys.scope, values: task.scope }] : []),
+    ...(has("acts") ? [{ key: keys.acts, value: task.acts }] : []),
   ];
 }
 

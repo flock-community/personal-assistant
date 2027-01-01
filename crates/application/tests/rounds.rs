@@ -14,12 +14,13 @@ use pa_application::port::outbound::{
 use pa_application::service::{Ports, Services};
 use pa_application::settings::{RoundSources, Settings};
 use pa_application::testing::{Answer, FakeCalendar, Fakes};
+use pa_domain::connector::ApprovalChoice;
 use pa_domain::context::TokenCounter;
 use pa_domain::mail::{MailAssistEntry, MailAssistKind};
 use pa_domain::model::{MessageId, ScheduledTaskId, SessionId, UserMessage};
 use pa_domain::round::{
-    BriefReply, GMAIL, MAX_ATTEMPTS, MAX_BRIEF_WORDS, NOTE_TASKS_WATERMARK, OFF_THE_LIST, RoundBrief,
-    RoundOutcome, ScheduledTask, Skip, TaskFailure, TaskRun, Trigger, VAULT_WATERMARK,
+    ASKS, BriefReply, GMAIL, MAX_ATTEMPTS, MAX_BRIEF_WORDS, MERGES, NOTE_TASKS_WATERMARK, OFF_THE_LIST,
+    RoundBrief, RoundOutcome, ScheduledTask, Skip, TaskFailure, TaskRun, Trigger, VAULT_WATERMARK,
 };
 use pa_domain::vault::VaultChoice;
 
@@ -993,4 +994,165 @@ async fn a_task_moved_to_a_time_that_has_passed_keeps_its_schedule() {
 
     assert_eq!(changed, TaskChanged::Passed);
     assert_eq!(round.task(task.id).await, task, "nothing changed");
+}
+
+const NOTE: &str = "Journal/2026-11-14.md";
+const COPY: &str = "Journal/2026-11-14.sync-conflict-20261114-201500-ABCDEFG.md";
+const TRASHED: &str = ".trash/2026-11-14.sync-conflict-20261114-201500-ABCDEFG.md";
+
+/// A task that runs at the first wake with `scope`, and a note with one sync conflict copy.
+async fn conflicted(scope: &[&str], note: &str, copy: &str) -> Round {
+    let round = tasks_only();
+    round.fakes.vault.put(NOTE, note, "2026-11-14T20:00:00Z");
+    round.fakes.vault.put(COPY, copy, "2026-11-14T20:15:00Z");
+    let scope = scope.iter().map(|part| part.to_string()).collect();
+    let task = NewScheduledTask {
+        prompt: "Solve my sync conflicts".into(),
+        scope,
+        ..new_task(Trigger::Hourly, NOW, true)
+    };
+    round.add(task).await;
+    round
+}
+
+impl Round {
+    /// The texts of the Session the last run posted in.
+    fn posted(&self) -> Vec<String> {
+        let id = self.runs()[0].session_id.clone().expect("the run posted");
+        let session = SessionRepository::find(&*self.fakes.store, &id).unwrap().unwrap();
+        session.messages.iter().map(|m| m.text().to_string()).collect()
+    }
+
+    fn model_edit(&self, note: &str, copy: &str) {
+        let version = |text: &str| pa_domain::vault::note_version(text.as_bytes());
+        let arguments = serde_json::json!({
+            "path": NOTE,
+            "version": version(note),
+            "changes": [{ "old": note, "new": copy }],
+            "trash": { "path": COPY, "version": version(copy) },
+        });
+        self.fakes.model.answer(Answer::Call("vault_edit".into(), arguments.to_string()));
+    }
+}
+
+#[tokio::test]
+async fn a_task_that_may_merge_solves_a_conflict_without_asking_when_no_line_is_lost() {
+    let round = conflicted(&[ASKS, MERGES], "# Sat\n- Called the garage\n", "# Sat\n- Ran five km\n").await;
+    round.fakes.model.answer(Answer::Text("NOTHING".into()));
+
+    round.wake().await;
+
+    let vault = &round.fakes.vault;
+    assert_eq!(vault.get(NOTE).as_deref(), Some("# Sat\n- Called the garage\n- Ran five km\n"));
+    assert_eq!(vault.get(COPY), None);
+    assert_eq!(vault.get(TRASHED).as_deref(), Some("# Sat\n- Ran five km\n"));
+    assert_eq!(
+        round.posted(),
+        [format!("I merged 1 copy of `{NOTE}`. No line was lost, and the copy is in `.trash`.")]
+    );
+    assert!(round.services.approvals.pending().await.unwrap().is_empty());
+    let disclosures = round.services.approvals.disclosures().await.unwrap();
+    assert_eq!(disclosures.len(), 1);
+    assert!(disclosures[0].arguments.contains("Called the garage"), "the old text is kept");
+
+    round.fakes.model.answer(Answer::Text("**nothing.**".into()));
+    round.clock.advance(61);
+    round.wake().await;
+    assert_eq!(round.runs()[0].outcome, RoundOutcome::Nothing, "no conflict is left, so no Message");
+}
+
+#[tokio::test]
+async fn a_conflict_with_two_versions_of_a_line_waits_for_the_user_who_settles_it_without_the_model() {
+    let (note, copy) = ("- [ ] Call the notary\n", "- [x] Call the notary\n");
+    let round = conflicted(&[ASKS, MERGES], note, copy).await;
+    round.model_edit(note, copy);
+    round.fakes.model.answer(Answer::Text("One conflict waits for you.".into()));
+
+    round.wake().await;
+
+    assert_eq!(round.fakes.vault.get(NOTE).as_deref(), Some(note), "nothing changes before the answer");
+    assert_eq!(round.posted(), ["One conflict waits for you."]);
+    let request = round.services.approvals.pending().await.unwrap().remove(0);
+    assert_eq!(Some(&request.session_id), round.runs()[0].session_id.as_ref());
+    let turns = round.fakes.model.turns.lock().unwrap().len();
+
+    round.services.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
+    round.services.replies.idle(&request.session_id).await;
+
+    assert_eq!(round.fakes.vault.get(NOTE).as_deref(), Some(copy));
+    assert_eq!(round.posted()[1], format!("Changed {NOTE}. Moved {COPY} to {TRASHED}"));
+    assert_eq!(round.fakes.model.turns.lock().unwrap().len(), turns, "no model call");
+    assert!(round.fakes.store.pending_extractions().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_declined_change_leaves_the_note_and_a_change_that_waits_is_not_asked_twice() {
+    let (note, copy) = ("- [ ] Call the notary\n", "- [x] Call the notary\n");
+    let round = conflicted(&[ASKS], note, copy).await;
+    round.model_edit(note, copy);
+    round.fakes.model.answer(Answer::Text("It waits.".into()));
+    round.wake().await;
+    round.model_edit(note, copy);
+    round.fakes.model.answer(Answer::Text("NOTHING".into()));
+    round.clock.advance(61);
+    round.wake().await;
+
+    assert_eq!(round.runs()[0].outcome, RoundOutcome::Nothing);
+    let pending = round.services.approvals.pending().await.unwrap();
+    assert_eq!(pending.len(), 1);
+    assert!(round.fakes.model.last_told().contains("still waits"));
+
+    round.services.approvals.answer(pending[0].id, ApprovalChoice::Deny, None).await.unwrap();
+    round.services.replies.idle(&pending[0].session_id).await;
+    assert_eq!(round.fakes.vault.get(NOTE).as_deref(), Some(note));
+    assert!(round.fakes.vault.get(COPY).is_some());
+}
+
+#[tokio::test]
+async fn without_the_switch_a_safe_merge_is_not_made_and_a_task_that_may_not_act_gets_no_tools() {
+    let (note, copy) = ("# Sat\n- Called the garage\n", "# Sat\n- Ran five km\n");
+    for scope in [&[ASKS][..], &[]] {
+        let round = conflicted(scope, note, copy).await;
+        round.fakes.model.round_reply(brief("Two versions."));
+        round.wake().await;
+        assert_eq!(round.fakes.vault.get(NOTE).as_deref(), Some(note));
+        assert!(round.fakes.vault.get(COPY).is_some());
+        assert_eq!(round.fakes.model.turns.lock().unwrap().is_empty(), scope.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_task_that_may_act_asks_before_a_task_write_and_gets_no_tool_that_leaves_the_machine() {
+    let round = conflicted(&[ASKS], "same\n", "same\n").await;
+    round.fakes.model.answer(Answer::Call("gmail_search_messages".into(), r#"{"query":"x"}"#.into()));
+    round.fakes.model.answer(Answer::Call("create_task".into(), r#"{"title":"Call Anna"}"#.into()));
+    round.fakes.model.answer(Answer::Text(String::new()));
+
+    round.wake().await;
+
+    let turns = round.fakes.model.turns.lock().unwrap().clone();
+    assert!(
+        turns[0]
+            .tools
+            .iter()
+            .all(|t| t.name.starts_with("vault_") || t.name.contains("task") || t.name.contains("project"))
+    );
+    assert!(round.fakes.gmail.as_ref().unwrap().calls().is_empty());
+    assert_eq!(round.posted(), ["I need your approval below."]);
+    let request = round.services.approvals.pending().await.unwrap().remove(0);
+    assert_eq!(request.tool, "create_task");
+    round.services.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
+    round.services.replies.idle(&request.session_id).await;
+    assert!(round.posted()[1].contains("Call Anna"), "{:?}", round.posted());
+}
+
+#[tokio::test]
+async fn a_merge_is_told_also_when_the_model_fails_after_it() {
+    let round = conflicted(&[ASKS, MERGES], "# Sat\n- Called the garage\n", "# Sat\n- Ran five km\n").await;
+    round.fakes.model.reply(Err(ModelError::Failed("down".into())));
+
+    round.wake().await;
+
+    assert_eq!(round.runs()[0].outcome, RoundOutcome::Failed);
+    assert!(round.posted()[0].starts_with("I merged 1 copy"));
 }

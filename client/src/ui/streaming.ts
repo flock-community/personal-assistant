@@ -71,9 +71,12 @@ export function onReconnect(draft: Draft | undefined): Draft | undefined {
 /** The draft shows until a reply to the same messages is on screen, so the text never blinks out in between. */
 export function showsDraft(draft: Draft | undefined, visible: LocalMessage[]): draft is Draft {
   if (!draft || draft.text === "") return false;
-  return !visible.some(
-    (message) => message.role === "assistant" && (message.answers ?? []).some((id) => draft.answers.includes(id)),
-  );
+  // What came of a change a Scheduled Task asked for answers no Message (ADR 0104), so its text tells it is there.
+  const stored = (message: LocalMessage) =>
+    draft.answers.length === 0
+      ? (message.answers ?? []).length === 0 && message.text === draft.text
+      : (message.answers ?? []).some((id) => draft.answers.includes(id));
+  return !visible.some((message) => message.role === "assistant" && stored(message));
 }
 
 /** The meters: how full the context window is, and how fast the model writes. */
