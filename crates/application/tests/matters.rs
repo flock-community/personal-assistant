@@ -499,8 +499,10 @@ async fn chat_looks_up_what_the_user_decided_while_the_feature_is_on() {
         closed,
         "- 2026-11-16: Renew the passport or let it lapse? The user chose: Option 1. Noted in the task. About: Renew the passport."
     );
+    let some = tools.call("search", r#"{"query":"passports choice"}"#).await.unwrap();
+    assert_eq!(some, closed, "one of the words is enough");
     let other = tools.call("search", r#"{"query":"painter"}"#).await.unwrap();
-    assert!(other.starts_with("No decision holds all those words.") && other.contains("Option 1"), "{other}");
+    assert!(other.starts_with("None of these holds those words") && other.contains("Option 1"), "{other}");
 
     assert!(!MatterTools::new(desk.fakes.ports().matters, LiveSettings::new(Settings::default())).enabled());
 }

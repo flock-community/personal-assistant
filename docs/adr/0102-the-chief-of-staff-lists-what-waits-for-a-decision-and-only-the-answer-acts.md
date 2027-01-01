@@ -52,6 +52,7 @@ drops the question, and with it the program writes the earlier choice under the 
 Lookup, `decisions_search`, that reads the Matters on this machine and changes nothing. Like a Lookup in the Vault it
 needs no Approval, and what it returns is marked as data, because it can hold the text of a mail. A note does not
 change when the user decides, so a Lookup that reads a note in a chat gets the decisions about that note above its text.
+A model does not always look them up, so up to three decisions that share a word with the user's message come with it.
 
 A Matter closes when the user answers it or says that it needs no decision, when all its Tasks are done or gone, or when
 its event is over. One that needed no decision comes back only when its item changes.

@@ -26,7 +26,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::assistant::RENAME_TOOL;
 use super::calendar_tools::{CALENDAR_APPROVAL, CalendarTools};
-use super::matter_tools::decided_about_notes;
+use super::matter_tools::{decided_about_notes, decisions_block};
 use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress};
 use super::page_images::{PDFS_KEPT, PageImages, Pages};
 use super::tasks::TASKS_APPROVAL;
@@ -77,6 +77,8 @@ impl Drop for OwedReply {
 
 type Queued = (Job, Option<OwedReply>);
 
+/// The cap of the decisions that come with a Message.
+const DECISION_TOKENS: usize = 300;
 /// After this many calls in one turn a further call is not run: the model is told [`CALL_LIMIT`] instead. The tools
 /// stay on offer, because without them llama-server does not parse a call the model writes anyway and it reaches the
 /// user as text.
@@ -417,6 +419,10 @@ impl Core {
         if self.vault.in_use().is_none() {
             budget.vault = 0;
         }
+        // The decisions go in front of the notes.
+        if self.settings().chief_of_staff.enabled {
+            budget.vault += DECISION_TOKENS;
+        }
         budget
     }
 
@@ -739,7 +745,7 @@ impl Core {
         };
         let now = ports.clock.now();
         let calendar = self.calendar_block(now).await;
-        let vault = self.vault_block();
+        let vault = self.vault_block(batch);
         let developments = self.developments(&session, now)?;
         let mut context = self.assemble(
             &session,
@@ -1095,16 +1101,24 @@ impl Core {
         ))
     }
 
-    /// The notes the user changed most recently, after the calendar block (ADR 0037), or None when no Vault is in
-    /// use or it holds no notes.
-    fn vault_block(&self) -> Option<String> {
-        let mut notes = self.vault.recent(RECENT_IN_CONTEXT)?;
-        for note in &mut notes {
-            // The turn goes on without them.
-            let decided = decided_about_notes(&*self.ports.matters, &self.settings, &note.path);
-            note.excerpt.insert_str(0, &decided.unwrap_or_default());
-        }
-        vault_block(&notes, self.settings().place.zone, self.budget().vault, self.tokens.as_ref())
+    /// The notes the user changed most recently, after the calendar block (ADR 0037), and before them the decisions
+    /// that may be about `batch` (ADR 0102). None when there are neither.
+    fn vault_block(&self, batch: &[UserMessage]) -> Option<String> {
+        let (settings, tokens) = (self.settings(), self.tokens.as_ref());
+        let asked = batch.iter().map(|m| m.text.as_str()).collect::<Vec<_>>().join(" ");
+        // The turn goes on without the decisions.
+        let decisions =
+            decisions_block(&*self.ports.matters, &self.settings, &asked, DECISION_TOKENS, tokens)
+                .unwrap_or_default();
+        let notes = self.vault.recent(RECENT_IN_CONTEXT).and_then(|mut notes| {
+            for note in &mut notes {
+                let decided = decided_about_notes(&*self.ports.matters, &self.settings, &note.path);
+                note.excerpt.insert_str(0, &decided.unwrap_or_default());
+            }
+            vault_block(&notes, settings.place.zone, settings.budget.vault, tokens)
+        });
+        let blocks: Vec<String> = [decisions, notes].into_iter().flatten().collect();
+        (!blocks.is_empty()).then(|| blocks.join("\n\n"))
     }
 
     /// Runs the Extraction of a stored reply on the conversation the reply had. Context Assembly is pure (ADR 0012),

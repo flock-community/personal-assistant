@@ -679,37 +679,62 @@ async fn an_ampersand_read_escaped_is_changed_and_written_as_the_raw_character()
     assert_eq!(app.fakes.vault.get("Pairs.md").as_deref(), Some("Salt & pepper"));
 }
 
+/// A question the user answered, whose title does not say what it is about: the note does.
+fn kept_the_offer() -> Matter {
+    let at = "2026-09-23T12:00:00Z".parse().unwrap();
+    let note = MatterSource {
+        kind: ItemKind::Note,
+        key: "note:Projects/House.md".into(),
+        label: "House".into(),
+        target: Some("Projects/House.md".into()),
+    };
+    Matter {
+        id: MatterId::mint(),
+        title: "Raise the offer on the flat?".into(),
+        context: String::new(),
+        sources: vec![note],
+        waiting_for: None,
+        options: Vec::new(),
+        recommended: None,
+        reason: String::new(),
+        due: None,
+        ends: None,
+        state: MatterState::Answered,
+        opened_at: at,
+        closed_at: Some(at),
+        answer: Some(MatterAnswer { option: None, text: Some("Keep it as it is".into()) }),
+        outcome: None,
+    }
+}
+
+#[tokio::test]
+async fn a_message_comes_with_the_decisions_that_share_a_word_with_it() {
+    let mut on = settings();
+    on.chief_of_staff.enabled = true;
+    let line = "- 2026-09-23: Raise the offer on the flat? The user chose: Keep it as it is.";
+    for (settings, asked, shown) in [
+        (on.clone(), "Are the houses still open?", true),
+        (on, "Shall I bake bread?", false),
+        (settings(), "Are the houses still open?", false),
+    ] {
+        let app = App::on(fakes(), settings);
+        app.fakes.ports().matters.save_matter(&kept_the_offer(), 10).unwrap();
+
+        app.send(None, asked).await;
+
+        let context = format!("{:?}", app.fakes.model.last_turn().context);
+        assert_eq!(context.contains(line), shown, "{asked}: {context}");
+        assert_eq!(context.contains("<decisions>"), shown);
+    }
+}
+
 #[tokio::test]
 async fn a_note_comes_with_what_the_user_decided_about_it_while_the_chief_of_staff_is_on() {
     let mut on = configured();
     on.chief_of_staff.enabled = true;
     for (settings, shown) in [(on, true), (configured(), false)] {
         let app = App::on(fakes(), settings);
-        let at = "2026-09-23T12:00:00Z".parse().unwrap();
-        let note = MatterSource {
-            kind: ItemKind::Note,
-            key: "note:Projects/House.md".into(),
-            label: "Projects/House.md".into(),
-            target: Some("Projects/House.md".into()),
-        };
-        let matter = Matter {
-            id: MatterId::mint(),
-            title: "Raise the offer on the flat?".into(),
-            context: String::new(),
-            sources: vec![note],
-            waiting_for: None,
-            options: Vec::new(),
-            recommended: None,
-            reason: String::new(),
-            due: None,
-            ends: None,
-            state: MatterState::Answered,
-            opened_at: at,
-            closed_at: Some(at),
-            answer: Some(MatterAnswer { option: None, text: Some("Keep it as it is".into()) }),
-            outcome: None,
-        };
-        app.fakes.ports().matters.save_matter(&matter, 10).unwrap();
+        app.fakes.ports().matters.save_matter(&kept_the_offer(), 10).unwrap();
         app.fakes.model.call("vault_read", r#"{"path":"Projects/House.md"}"#);
         app.fakes.model.reply(Ok("You keep the offer."));
 
