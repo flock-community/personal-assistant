@@ -19,6 +19,12 @@ worktree, follow `docs/agents/manual-e2e.md`. Every change must still be support
 automated tests (`make check`, and `npm run check` in `client/`), a manual test, or a dry run. Say in the report which
 one you ran and what it showed.
 
+## Pull requests to try
+
+When a pull request adds a feature, touches the user's data or depends on the real model, put a `## Try it` section in
+its description, above the other sections: `make try PR=<number>`, then the two or three things worth checking by hand.
+Say what to switch on first when the feature is off by default.
+
 ## The user's data
 
 The user's own assistant (`make assistant`) liste ns on 18080 and keeps its database in

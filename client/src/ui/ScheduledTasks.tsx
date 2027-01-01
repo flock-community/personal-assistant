@@ -899,6 +899,7 @@ function TaskForm({
   const queryField = field("query");
   const waitField = field("wait");
   const scopeField = field("scope");
+  const actsField = field("acts");
   const gmail = scopeField?.options[0];
   const existing = keys.prompt !== keysOf().prompt;
 
@@ -910,6 +911,7 @@ function TaskForm({
   const [query, setQuery] = useState(initial.query);
   const [waitForIdle, setWaitForIdle] = useState(initial.waitForIdle);
   const [readsGmail, setReadsGmail] = useState(gmail !== undefined && initial.scope.includes(gmail.value));
+  const [acts, setActs] = useState(initial.acts);
   const [refused, setRefused] = useState<Refusal | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const ids: Record<Part | "error", string> = {
@@ -920,6 +922,7 @@ function TaskForm({
     query: useId(),
     wait: useId(),
     scope: useId(),
+    acts: useId(),
     error: useId(),
   };
   const partOf = (key?: string) => (Object.keys(keys) as Part[]).find((part) => keys[part] === key);
@@ -937,7 +940,7 @@ function TaskForm({
     setSaving(true);
     const scope = readsGmail && gmail ? [gmail.value] : [];
     const outcome = await onSave(
-      taskInputs(fields, keys, { name: name.trim(), prompt, trigger, at, query, waitForIdle, scope }),
+      taskInputs(fields, keys, { name: name.trim(), prompt, trigger, at, query, waitForIdle, scope, acts }),
     );
     setSaving(false);
     if (outcome.ok) return;
@@ -1051,6 +1054,29 @@ function TaskForm({
               <p className="task-hint m-0">A Gmail query, as you would type it in Gmail.</p>
             </div>
           )}
+        </div>
+      )}
+
+      {actsField && (
+        <div className="task-field">
+          <label htmlFor={ids.acts} className="task-field-label">
+            {actsField.label}
+          </label>
+          <select
+            id={ids.acts}
+            value={acts}
+            onChange={(event) => setActs(event.target.value)}
+            className="hud-input task-select"
+            {...invalidProps("acts")}
+          >
+            {actsField.options.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          <FieldError id={`${ids.acts}-error`} text={problemAt("acts")} />
+          {actsField.note && <p className="task-hint m-0">{actsField.note}</p>}
         </div>
       )}
 

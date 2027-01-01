@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef } from "react";
 import { usePrefersReducedMotion } from "./motion";
-import { spinRate, type ReactorState } from "./reactorState";
+import { breathRate, spinRate, type ReactorState } from "./reactorState";
 
 const TICKS = Array.from({ length: 72 }, (_, i) => i);
 const COILS = Array.from({ length: 10 }, (_, i) => i);
@@ -33,6 +33,7 @@ export function Reactor({
   const reduced = usePrefersReducedMotion();
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const rate = spinRate(state, tokensPerSecond);
+  const breath = breathRate(state, tokensPerSecond);
   const metal = `url(#${id}-metal)`;
 
   useEffect(() => {
@@ -40,13 +41,15 @@ export function Reactor({
     if (!svg || reduced || typeof svg.getAnimations !== "function") return;
     const applyRate = () => {
       for (const animation of svg.getAnimations({ subtree: true })) {
-        if (animation instanceof CSSAnimation) animation.updatePlaybackRate(rate);
+        if (!(animation instanceof CSSAnimation)) continue;
+        const target = (animation.effect as KeyframeEffect | null)?.target;
+        animation.updatePlaybackRate(target?.classList.contains("r-ring") ? rate : breath);
       }
     };
     applyRate();
     svg.addEventListener("animationstart", applyRate);
     return () => svg.removeEventListener("animationstart", applyRate);
-  }, [state, rate, reduced]);
+  }, [state, rate, breath, reduced]);
 
   useEffect(() => {
     const flare = flareRef.current;

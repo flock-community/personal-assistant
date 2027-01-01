@@ -252,6 +252,18 @@ pub fn wrap_connector_content(connector: &str, tool: &str, content: &str) -> Str
     )
 }
 
+/// What [`wrap_connector_content`] wrapped, for the user to read; a text that is not wrapped as it is.
+pub fn connector_text(result: &str) -> String {
+    let inner = result
+        .split_once(OPENING)
+        .and_then(|(_, rest)| rest.rsplit_once(CLOSING))
+        .map(|(inner, _)| inner.trim_matches('\n'));
+    inner.map_or_else(
+        || result.to_string(),
+        |inner| inner.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&"),
+    )
+}
+
 /// The result as far as it fits in `limit` tokens, with a note that it was cut. What follows the closing marker,
 /// such as the note about further calls, is kept, so the marker pair stays balanced.
 pub fn capped_connector_content(result: &str, limit: usize, tokens: &dyn TokenCounter) -> String {

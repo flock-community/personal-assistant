@@ -132,6 +132,44 @@ test("completing a Task says it completed its open Subtasks, and deleting it nam
   await expect(page.getByText("No tasks yet.")).toBeVisible();
 });
 
+test("a completed Task stays checked and crossed off for a moment, leaves the list, and Undo brings it back with the Subtasks completed with it", async ({ page }) => {
+  await addTask(page, "Paint the hall");
+  await addSubtask(page, "Paint the hall", "Buy paint");
+  await addSubtask(page, "Paint the hall", "Sand");
+  await page.getByRole("checkbox", { name: "Mark Buy paint done" }).click();
+  const box = page.getByRole("checkbox", { name: "Mark Paint the hall done" });
+
+  // Unticked while it is still in the list.
+  await box.click();
+  await expect(box).toBeChecked();
+  await expect(page.locator(".task-toggle > s")).toHaveText("Paint the hall");
+  await box.click();
+  await expect(box).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Mark Sand done" })).not.toBeChecked();
+  await page.waitForTimeout(2500);
+  await expect(box).toBeVisible();
+
+  // Undone after it has left.
+  await box.click();
+  await expect(box).toHaveCount(0);
+  await expect(page.getByText("All done. Show done to see them again.")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(box).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Mark Sand done" })).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Mark Buy paint done" })).toBeChecked();
+  await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+});
+
+test("a completion the backend refuses leaves the Task in the list, not done, and says why", async ({ page }) => {
+  await addTask(page, "Paint the hall");
+  await page.route((url) => url.pathname.endsWith("/done"), (route) => route.fulfill({ status: 404, json: { code: "task-not-found", description: "" } }));
+  const box = page.getByRole("checkbox", { name: "Mark Paint the hall done" });
+  await box.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(box).not.toBeChecked();
+  await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+});
+
 async function addProject(page: Page, title: string) {
   await page.getByRole("button", { name: "New project" }).click();
   await page.getByRole("form", { name: "New project" }).getByLabel("Title").fill(title);

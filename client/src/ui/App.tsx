@@ -34,10 +34,7 @@ import {
   type Disclosure,
   type ErasableFact,
   type ErasedEverything,
-  type FailureReason,
   type HarnessView,
-  type MemoryShortfall,
-  type MessageId,
   type Mode,
   type ModeCatalog,
   type ModelHealth,
@@ -136,6 +133,7 @@ import {
 } from "./sessions";
 import { Telemetry } from "./Telemetry";
 import {
+  desktopLook,
   loadTheme,
   saveTheme,
   tellDesktop,
@@ -193,9 +191,11 @@ import {
 import { Meters } from "./Meters";
 import {
   applyReplyUpdate,
+  failedTurn,
   onReconnect,
   showsDraft,
   type Draft,
+  type FailedTurn,
 } from "./streaming";
 import { localInfo } from "./attachments";
 import {
@@ -221,14 +221,6 @@ const FEATURE_READ_MS = 10_000;
 // The model server's memory (ADR 0052): the header light follows it.
 const MODEL_HEALTH_INTERVAL_MS = 15_000;
 
-/** A reply that failed before it was stored, as the stream said it (ADR 0052). */
-interface FailedTurn {
-  answers: MessageId[];
-  failure?: FailureReason;
-  shortfall?: MemoryShortfall;
-  /** Why the last retry or switch did not go through. */
-  problem?: string;
-}
 
 type DevWindow = Window & { __seedLongSession?: () => void };
 
@@ -387,7 +379,7 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     saveTheme(theme);
-    tellDesktop(theme);
+    tellDesktop(theme, desktopLook());
     // After the theme is on the page: the app draws its Voice notes view in the colours the page now has.
     const look = pageLook(theme);
     android?.call("setLook", look);
@@ -994,15 +986,7 @@ export function App() {
           return;
         }
         if (update.kind === "failed") {
-          // Stop on this device already left out every Message it found unanswered, the queued ones too.
-          setFailed((current) => ({
-            answers:
-              update.failure === "CANCELLED" && current?.failure === "CANCELLED"
-                ? [...new Set([...current.answers, ...update.answers])]
-                : update.answers,
-            failure: update.failure,
-            shortfall: update.shortfall,
-          }));
+          setFailed((current) => failedTurn(current, update));
           void refreshHealth();
           return;
         }

@@ -61,6 +61,7 @@ export function rounds(patch: Partial<FeatureView> = {}): FeatureView {
       field("task.query", "Mail query", "TEXT", { value: "", shownWhen: { key: "task.trigger", values: ["mail"] } }),
       field("task.wait_for_idle", "Wait until you are idle", "SWITCH", { value: "true" }),
       field("task.scope", "May read", "MULTI", { options: [{ value: "gmail", label: "Gmail", note: "The inbox." }] }),
+      field("task.acts", "May change", "CHOICE", { value: "nothing", options: [{ value: "nothing", label: "Only write me a message" }, { value: "merge", label: "Merge safe sync conflicts itself, ask for the rest" }] }),
       field("task-on:1", "On", "SWITCH", {
         value: "false",
         note: "Every day · off · waits until you are idle",
@@ -88,6 +89,7 @@ export function rounds(patch: Partial<FeatureView> = {}): FeatureView {
       field("task-query:7", "Mail query", "TEXT", { value: "", shownWhen: { key: "task-trigger:7", values: ["mail"] } }),
       field("task-wait:7", "Wait until you are idle", "SWITCH", { value: "true" }),
       field("task-scope:7", "May read", "MULTI", { values: [], options: [{ value: "gmail", label: "Gmail" }] }),
+      field("task-acts:7", "May change", "CHOICE", { value: "merge", options: [{ value: "nothing", label: "Only write me a message" }, { value: "merge", label: "Merge safe sync conflicts itself, ask for the rest" }] }),
       field("task-on:8", "On", "SWITCH", {
         value: "true",
         note: 'On a new mail for "from:school.nl" · looks next Mon 14 Dec 01:15 · reads Gmail',

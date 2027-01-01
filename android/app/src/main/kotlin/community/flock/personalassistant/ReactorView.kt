@@ -24,10 +24,10 @@ import kotlin.math.sin
 class ReactorView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) : View(context, attrs) {
     enum class State(val rate: Float) {
         /** Ready, or a voice note just saved. */
-        Standby(1f),
+        Standby(2f),
 
         /** Recording: the scan turns, and the rings turn faster, as the web's "listening". */
-        Listening(1.8f),
+        Listening(2.6f),
 
         /** The phone transcribes: the web's "thinking", the fastest the rings turn. */
         Thinking(4f),
@@ -65,7 +65,7 @@ class ReactorView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         close()
     }
 
-    /** Seconds of standby turning: each frame adds its time at the state's rate. */
+    /** Seconds of turning at rate 1: each frame adds its time at the state's rate. */
     private var phase = 0.0
     private var last = 0L
 
@@ -182,7 +182,7 @@ class ReactorView @JvmOverloads constructor(context: Context, attrs: AttributeSe
         stroke.strokeWidth = width
     }
 
-    /** One turn in [period] seconds at standby; a negative period turns the other way. */
+    /** One turn in [period] seconds at rate 1; a negative period turns the other way. */
     private inline fun turned(canvas: Canvas, t: Double, period: Double, draw: () -> Unit) {
         canvas.save()
         canvas.rotate((t / period * 360 % 360).toFloat())

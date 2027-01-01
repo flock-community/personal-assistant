@@ -1,6 +1,7 @@
 # The Round becomes the scheduler and the user writes Scheduled Tasks
 
 Amends ADR 0040, ADR 0049 and ADR 0062.
+Amended by ADR 0104: a task may merge safe sync conflicts and ask for other changes, when the user lets it.
 
 ## Context
 

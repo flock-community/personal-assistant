@@ -276,6 +276,10 @@ impl Sessions for SessionService {
         Ok(RetryOutcome::Queued(queued))
     }
 
+    fn lost(&self, id: &SessionId) -> Result<Vec<MessageId>, StoreError> {
+        self.replies.lost(id)
+    }
+
     fn cancel(&self, id: &SessionId) {
         self.replies.cancel(id);
     }

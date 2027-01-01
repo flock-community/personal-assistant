@@ -201,7 +201,7 @@ LLAMA_THREADS   ?= 8
 PRESENT_NAMES = { { find "$(MODEL_DIR)" -mindepth 2 -maxdepth 2 -name '$(MODEL_MARKER)' 2>/dev/null || true; } \
                   | sed 's|/[^/]*$$||; s|.*/||'; printf '%s\n' $(CACHED_NAMES); } | sed '/^$$/d; /^$(EMBED_MODEL)$$/d' | sort -u
 
-.PHONY: wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-metal check-kernels check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
+.PHONY: try try-clean wire-samples whisper searxng demo demo-backend demo-reset android android-bundle android-install android-test android-device-test android-contract download fetch llama-server embed-model help setup deps deps-omlx deps-llama-cpp check-platform check-metal check-kernels check-grammar serve choose run forget-model models clean dev backend assistant build release test lint fmt check gmail-consent tui eval-prefix-reuse \
         desktop desktop-install desktop-dev desktop-client desktop-update tauri-cli stack tag-release stable-checkout
 
 help: ## Show this help
@@ -500,6 +500,14 @@ demo-backend: ## Run only the demo backend on :8095 (fixture mail, calendar, tas
 
 demo-reset: ## Delete the demo's database, Notebook and Vault copy (.demo/), so the next demo starts from the fixtures
 	rm -rf .demo
+
+# Each pull request gets a worktree and a .demo/ of its own, because their database migrations differ.
+try: ## Run the demo of a pull request in a folder of its own, at its newest version: make try PR=376
+	@DEMO_PORT=$(DEMO_PORT) DEMO_CLIENT_PORT=$(DEMO_CLIENT_PORT) MODEL_API_KEY_VAR=$(MODEL_API_KEY_VAR) \
+	  scripts/try-pr.sh demo "$(PR)"
+
+try-clean: ## Remove the folder and demo data of `make try PR=376`; without PR, list them
+	@scripts/try-pr.sh clean "$(PR)"
 
 # ADR 0056: speech to text for the voice notes of the Android app, by whisper.cpp's whisper-server on loopback. The
 # backend starts and stops one itself (ADR 0068), installed from the client's Settings; this target runs one in a

@@ -41,6 +41,7 @@ From a checkout:
 make setup && make serve   # install the model server, pick and serve a model on :8000
 make dev                   # dev backend on :8090 and client on :5173
 make demo                  # real inference over fixture mail, calendar and tasks
+make try PR=376            # the demo of a pull request, in a folder of its own; make try-clean PR=376 removes it
 make assistant             # your own assistant on :18080, encrypted database
 ```
 

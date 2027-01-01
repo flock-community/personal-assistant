@@ -220,9 +220,16 @@ fn the_mail_tabs_and_the_runs_only_writes_are_the_button_act_of_the_port_for_exa
             "crates/application/src/service/mail_acts.rs",
             "crates/application/src/service/mail_inbox_run.rs",
             "crates/application/src/service/mail_run_inform.rs",
-            "crates/application/src/service/outbound.rs"
+            "crates/application/src/service/outbound.rs",
+            "crates/application/src/service/task_acts.rs"
         ]
     );
+    // A Scheduled Task's safe merge (ADR 0104): one call, for the Vault only, so nothing of it leaves the machine.
+    let merges = std::fs::read_to_string(root.join("crates/application/src/service/task_acts.rs")).unwrap();
+    assert!(!calls_a_connector(&merges), "the merge never calls a Connector itself");
+    assert_eq!(merges.matches("send_button_act(").count(), 1);
+    assert!(Regex::new(r"send_button_act\(\s*VAULT,").unwrap().is_match(&merges));
+    assert!(merges.contains(r#"const VAULT: &str = "vault";"#));
     let acts = std::fs::read_to_string(root.join("crates/application/src/service/mail_acts.rs")).unwrap();
     assert!(!calls_a_connector(&acts), "the acts never call a Connector themselves");
     assert_eq!(acts.matches("send_button_act(").count(), 1);

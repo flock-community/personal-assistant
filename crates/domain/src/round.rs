@@ -410,6 +410,15 @@ const MAX_TITLE: usize = 60;
 /// The longest name the user may give a task.
 pub const MAX_TASK_NAME: usize = 60;
 const TASK_INSTRUCTION: &str = include_str!("../prompts/task-instruction.md");
+const ACT_INSTRUCTION: &str = include_str!("../prompts/task-act-instruction.md");
+
+/// In a task's scope: it may ask for changes to the user's notes and Tasks, each of which waits for an Approval in the
+/// Session of the run (ADR 0104).
+pub const ASKS: &str = "ask";
+/// In a task's scope: it merges the sync conflicts of the Vault in which no line is lost, without asking (ADR 0104).
+pub const MERGES: &str = "merge-conflicts";
+/// What the model of a task that may ask replies when there is nothing to do or to tell: the run posts no Message.
+const NOTHING: &str = "NOTHING";
 
 /// What makes a Scheduled Task due (ADR 0080): a time, once or again each hour, day or week, a new mail that matches
 /// a Gmail query, or new Latest developments.
@@ -465,7 +474,8 @@ impl Trigger {
 }
 
 /// A task the user wrote, which the scheduler runs as it runs a Round (ADR 0080). `scope` holds the Connectors outside
-/// the Custody Boundary it may read: the user set it when creating the task, and it is the task's standing Approval.
+/// the Custody Boundary it may read, and [`ASKS`] and [`MERGES`] when it may act: the user set it when creating the
+/// task, and it is the task's standing Approval.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScheduledTask {
     pub id: ScheduledTaskId,
@@ -522,7 +532,19 @@ impl ScheduledTask {
     }
 
     pub fn reads_mail(&self) -> bool {
-        self.scope.iter().any(|c| c == GMAIL)
+        self.holds(GMAIL)
+    }
+
+    pub fn asks(&self) -> bool {
+        self.holds(ASKS)
+    }
+
+    pub fn merges(&self) -> bool {
+        self.holds(MERGES)
+    }
+
+    fn holds(&self, part: &str) -> bool {
+        self.scope.iter().any(|held| held == part)
     }
 
     /// Whether a scheduled run is due at `now`, and whether it was missed: due within `gap`, the latest stretch in
@@ -557,6 +579,12 @@ impl ScheduledTask {
         }
         if self.reads_mail() {
             parts.push("reads Gmail".into());
+        }
+        if self.merges() {
+            parts.push("merges sync conflicts".into());
+        }
+        if self.asks() {
+            parts.push("asks before other changes".into());
         }
         parts.join(" · ")
     }
@@ -673,6 +701,52 @@ pub fn task_prompt(task: &ScheduledTask, input: &RoundInput<'_>, developments: O
     RoundPrompt {
         instruction: TASK_INSTRUCTION.trim_end().replace("{words}", &BRIEF_WORDS.to_string()),
         input: lines.join("\n"),
+    }
+}
+
+/// What a run tells the model of a task that may ask (ADR 0104): the same input, and how to use the tools. `merged` is
+/// what the run did itself before, as the user is told it.
+pub fn act_prompt(prompt: RoundPrompt, merged: Option<&str>) -> RoundPrompt {
+    let input = match merged {
+        Some(merged) => {
+            format!("{}\n\nDone already in this run, and told to the user:\n{merged}", prompt.input)
+        }
+        None => prompt.input,
+    };
+    RoundPrompt {
+        instruction: ACT_INSTRUCTION.trim_end().replace("{words}", &BRIEF_WORDS.to_string()),
+        input,
+    }
+}
+
+/// What the model of a task that may ask wrote, capped as a brief. None when it wrote nothing or [`NOTHING`].
+pub fn told_by(text: String) -> Option<String> {
+    capped_brief(&BriefReply { brief: text })
+        .filter(|text| !text.trim_matches(|c: char| !c.is_alphanumeric()).eq_ignore_ascii_case(NOTHING))
+}
+
+/// The sync conflict copies a run merged itself: the note and how many of its copies.
+pub type Merged = (String, usize);
+
+/// What the user is told of the sync conflicts a run merged. None when it merged none.
+pub fn merged_line(merged: &[Merged]) -> Option<String> {
+    let code = |path: &str| format!("`{}`", text(path, MAX_PATH).replace('`', "'"));
+    let count = |n: usize| if n == 1 { "1 copy".to_string() } else { format!("{n} copies") };
+    let copies: usize = merged.iter().map(|(_, copies)| copies).sum();
+    let moved = if copies == 1 { "copy is" } else { "copies are" };
+    let tail = format!("No line was lost, and the {moved} in `.trash`.");
+    match merged {
+        [] => None,
+        [(note, copies)] => Some(format!("I merged {} of {}. {tail}", count(*copies), code(note))),
+        many => {
+            let lines: Vec<String> =
+                many.iter().map(|(note, copies)| format!("- {} ({})", code(note), count(*copies))).collect();
+            Some(format!(
+                "I merged the sync conflicts of {} notes. {tail}\n\n{}",
+                many.len(),
+                lines.join("\n")
+            ))
+        }
     }
 }
 

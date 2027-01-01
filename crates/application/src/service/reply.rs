@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 use pa_domain::attachment::{AttachmentKind, Media, PDF, noted, shown};
 use pa_domain::calendar::calendar_block;
-use pa_domain::connector::{ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content};
+use pa_domain::connector::{
+    ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content, connector_text,
+};
 use pa_domain::context::{
     Budget, Context, ContextAssembler, MatchingThreads, SessionState, TokenCounter, Turn,
     contains_connector_content, developments_lines, focus_line, system_framing, time_line, todays_focus,
@@ -43,8 +45,36 @@ pub struct ReplyService {
     core: Arc<Core>,
     /// Each piece of queued work holds it to read while it runs; Erase Everything holds it to write (ADR 0041).
     gate: Arc<tokio::sync::RwLock<()>>,
-    queues: Mutex<HashMap<SessionId, mpsc::UnboundedSender<Job>>>,
+    queues: Mutex<HashMap<SessionId, mpsc::UnboundedSender<Queued>>>,
+    owed: Arc<Owed>,
 }
+
+/// How many replies each Session still has queued or running, so a Message no one works on can be told from one that waits.
+type Owed = Mutex<HashMap<SessionId, usize>>;
+
+/// Counts one queued or running reply for as long as it lives, also when its turn panics or its queue is dropped.
+struct OwedReply(Arc<Owed>, SessionId);
+
+impl OwedReply {
+    fn start(owed: &Arc<Owed>, session_id: &SessionId) -> Self {
+        *owed.lock().expect("owed lock").entry(session_id.clone()).or_default() += 1;
+        Self(owed.clone(), session_id.clone())
+    }
+}
+
+impl Drop for OwedReply {
+    fn drop(&mut self) {
+        let mut owed = self.0.lock().expect("owed lock");
+        if let Some(count) = owed.get_mut(&self.1) {
+            *count -= 1;
+            if *count == 0 {
+                owed.remove(&self.1);
+            }
+        }
+    }
+}
+
+type Queued = (Job, Option<OwedReply>);
 
 /// After this many calls in one turn a further call is not run: the model is told [`CALL_LIMIT`] instead. The tools
 /// stay on offer, because without them llama-server does not parse a call the model writes anyway and it reaches the
@@ -63,6 +93,12 @@ const STILL_WAITS: &str = "Not made yet: you asked for this earlier, and it stil
 /// nothing happened.
 const INTERRUPTED_NOTE: &str = "[The user stopped your reply to this message before it finished.]";
 const CALL_LIMIT: &str = "That is more calls than one turn allows. Nothing was run. Reply now with what you have, without calling a tool.";
+
+/// How long one call to the chat model may run. Its read timeout only ends a server that is silent, so without this a
+/// model that never stops writing, or a server that only keeps the connection open, holds the Session for good.
+const MODEL_CALL_TIMEOUT: Duration = Duration::from_secs(600);
+/// The reply of a turn that made calls and then wrote nothing. Failing it would offer a Retry that makes the calls again.
+const WROTE_NOTHING: &str = "(The model wrote no reply after its tool calls.)";
 
 /// How long the reply waits for the model to choose Facts, before it takes every match (ADR 0097).
 const CHOICE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -192,6 +228,7 @@ impl ReplyService {
                 cancels: Mutex::new(HashMap::new()),
             }),
             queues: Mutex::new(HashMap::new()),
+            owed: Arc::default(),
             gate: Arc::new(tokio::sync::RwLock::new(())),
         }
     }
@@ -199,6 +236,11 @@ impl ReplyService {
     /// The number of turns running now, as a value that changes when one starts or ends.
     pub fn turns(&self) -> tokio::sync::watch::Receiver<usize> {
         self.core.turns.subscribe()
+    }
+
+    /// The ports the model of a Scheduled Task that may ask works through (ADR 0104).
+    pub(super) fn acts(&self) -> (Arc<OutboundPort>, Arc<TaskService>) {
+        (self.core.outbound.clone(), self.core.tasks.clone())
     }
 
     /// Drops the drawn pages of the user's PDFs. The caller holds the replies, so no turn draws them again meanwhile.
@@ -249,6 +291,40 @@ impl ReplyService {
         Ok(count)
     }
 
+    /// The user Messages of the Session that get no reply unless the user asks again: their reply failed, or the
+    /// backend stopped before it was stored. Empty while a reply is queued or runs. A Message the user stopped, one
+    /// that waits on an Approval, and one from before the last answered Message are left out.
+    pub fn lost(&self, session_id: &SessionId) -> Result<Vec<MessageId>, StoreError> {
+        let owed = || self.owed.lock().expect("owed lock").contains_key(session_id);
+        if owed() {
+            return Ok(Vec::new());
+        }
+        let ports = &self.core.ports;
+        let Some(session) = ports.sessions.find(session_id)? else { return Ok(Vec::new()) };
+        let mut settled: HashSet<MessageId> = session.interrupted.iter().copied().collect();
+        for approval in ports.approvals.pending()?.into_iter().filter(|a| &a.session_id == session_id) {
+            settled.extend(approval.answers);
+        }
+        let answered: HashSet<MessageId> = session
+            .messages
+            .iter()
+            .filter_map(|m| match m {
+                Message::Assistant(reply) => Some(&reply.answers),
+                _ => None,
+            })
+            .flatten()
+            .copied()
+            .collect();
+        let last = session.user_messages().filter(|m| answered.contains(&m.id)).map(|m| m.authored_at).max();
+        let lost = session
+            .user_messages()
+            .filter(|m| !settled.contains(&m.id) && last.is_none_or(|last| m.authored_at > last))
+            .map(|m| m.id)
+            .collect();
+        // A Message stored since the first look has its reply queued by now.
+        Ok(if owed() { Vec::new() } else { lost })
+    }
+
     /// Returns when the work queued for the Session before this call is done.
     pub async fn idle(&self, session_id: &SessionId) {
         let (done, wait) = oneshot::channel();
@@ -273,6 +349,7 @@ impl ReplyService {
 
     /// Runs the Recall, reply and Extraction of the batch now, outside the Session's queue.
     pub async fn reply_now(&self, session_id: &SessionId, batch: &[UserMessage]) {
+        let _owed = OwedReply::start(&self.owed, session_id);
         let _open = self.gate.read().await;
         let cancels = *self.core.cancels(session_id).borrow();
         self.core.run(session_id, &Job::Reply(batch.to_vec(), cancels)).await;
@@ -288,23 +365,25 @@ impl ReplyService {
     }
 
     fn enqueue(&self, session_id: &SessionId, job: Job) {
+        let owed =
+            matches!(job, Job::Reply(..) | Job::Resume(_)).then(|| OwedReply::start(&self.owed, session_id));
         let mut queues = self.queues.lock().expect("queues lock");
         let sender =
             queues.entry(session_id.clone()).or_insert_with(|| self.spawn_worker(session_id.clone()));
-        if let Err(mpsc::error::SendError(job)) = sender.send(job) {
+        if let Err(mpsc::error::SendError(queued)) = sender.send((job, owed)) {
             let sender = self.spawn_worker(session_id.clone());
-            let _ = sender.send(job);
+            let _ = sender.send(queued);
             queues.insert(session_id.clone(), sender);
         }
     }
 
     // A failure is logged and the next work of the Session still runs.
-    fn spawn_worker(&self, session_id: SessionId) -> mpsc::UnboundedSender<Job> {
-        let (sender, mut receiver) = mpsc::unbounded_channel::<Job>();
+    fn spawn_worker(&self, session_id: SessionId) -> mpsc::UnboundedSender<Queued> {
+        let (sender, mut receiver) = mpsc::unbounded_channel::<Queued>();
         let core = self.core.clone();
         let gate = self.gate.clone();
         tokio::spawn(async move {
-            while let Some(job) = receiver.recv().await {
+            while let Some((job, _owed)) = receiver.recv().await {
                 {
                     let _open = gate.read().await;
                     core.run(&session_id, &job).await;
@@ -544,6 +623,9 @@ impl Core {
             return Ok(());
         }
         let Some(session) = self.ports.sessions.find(&approval.session_id)? else { return Ok(()) };
+        if approval.answers.is_empty() {
+            return self.settle(&approval).await;
+        }
         let batch: Vec<UserMessage> =
             session.user_messages().filter(|m| approval.answers.contains(&m.id)).cloned().collect();
         self.run_turn(
@@ -555,6 +637,35 @@ impl Core {
             self.cancels(&approval.session_id),
         )
         .await
+    }
+
+    /// A request of a Scheduled Task's run, which answers no Message (ADR 0104): the change is made or refused, and a
+    /// Message that no model writes says which. No Extraction follows it.
+    async fn settle(&self, approval: &PendingApproval) -> Result<(), Failure> {
+        let ports = &self.ports;
+        let done = if approval.connector == TASKS_APPROVAL && TaskService::offers(&approval.call.name) {
+            self.tasks.resolve(approval).await?
+        } else {
+            self.outbound.resolve(approval).await?
+        };
+        let text = if approval.status == ApprovalStatus::Denied {
+            "Left as it was: you declined this change.".to_string()
+        } else {
+            connector_text(&done.result)
+        };
+        let reply = AssistantMessage {
+            id: approval.reply_id,
+            authored_at: ports.clock.now(),
+            text,
+            answers: Vec::new(),
+            recalled: Vec::new(),
+        };
+        in_transaction(ports.transactions.as_ref(), || {
+            ports.sessions.append(&approval.session_id, &[Message::Assistant(reply.clone())])?;
+            ports.approvals.mark_resumed(approval.id)
+        })?;
+        ports.streams.done(&approval.session_id, &reply, ReplyStats::default());
+        Ok(())
     }
 
     /// One turn: the Recall, then the model, which may ask for Connector calls before it replies. A call that needs
@@ -569,7 +680,29 @@ impl Core {
         reply_id: MessageId,
         carried: Vec<ToolExchange>,
         resuming: Option<&[PendingApproval]>,
+        cancels: tokio::sync::watch::Receiver<u64>,
+    ) -> Result<(), Failure> {
+        let told = AtomicBool::new(false);
+        let ran = self.take_turn(session_id, batch, reply_id, carried, resuming, cancels, &told).await;
+        // A turn that fails before the model is asked says so too, or the user's Message waits for good.
+        if ran.is_err() && !told.load(Ordering::Relaxed) {
+            let answers: Vec<MessageId> = batch.iter().map(|m| m.id).collect();
+            self.ports.streams.failed(session_id, &answers, &ReplyFailure::Other);
+        }
+        ran
+    }
+
+    /// Sets `told` once the turn itself tells the stream how the reply ended.
+    #[allow(clippy::too_many_arguments)]
+    async fn take_turn(
+        &self,
+        session_id: &SessionId,
+        batch: &[UserMessage],
+        reply_id: MessageId,
+        carried: Vec<ToolExchange>,
+        resuming: Option<&[PendingApproval]>,
         mut cancels: tokio::sync::watch::Receiver<u64>,
+        told: &AtomicBool,
     ) -> Result<(), Failure> {
         let ports = &self.ports;
         let Some(session) = ports.sessions.find(session_id)? else { return Ok(()) };
@@ -733,6 +866,7 @@ impl Core {
             _ = cancels.changed() => Err(Failure::Cancelled),
             ended = ended => ended,
         };
+        told.store(true, Ordering::Relaxed);
         let (reply, stats) = match ended {
             Ok(Ending::Reply(reply, stats)) => (reply, stats),
             Ok(Ending::Approval(group)) => {
@@ -816,12 +950,23 @@ impl Core {
         };
         loop {
             let told = [turn.still_waiting, &exchanges].concat();
-            let asked = self.ports.model.stream_turn(context, &tools, &told, &streamed).await?;
+            let asking = self.ports.model.stream_turn(context, &tools, &told, &streamed);
+            let asked = tokio::time::timeout(MODEL_CALL_TIMEOUT, asking)
+                .await
+                .map_err(|_| ModelError::Failed("the model took too long to finish its turn".into()))??;
             let next_waits = matches!(&asked, ModelTurn::ToolRequest { call, .. } if writes_here(&call.name));
             if !waiting.is_empty() && !next_waits {
                 return Ok(Conversation::NeedsApproval(waiting));
             }
             match asked {
+                // An empty reply on screen looks like an assistant that does nothing.
+                ModelTurn::Reply(streamed) if streamed.text.trim().is_empty() => {
+                    if exchanges.is_empty() {
+                        return Err(ModelError::Failed("the model wrote an empty reply".into()).into());
+                    }
+                    let said = StreamedReply { text: WROTE_NOTHING.into(), ..streamed };
+                    return Ok(Conversation::Replied(said, exchanges));
+                }
                 ModelTurn::Reply(streamed) => return Ok(Conversation::Replied(streamed, exchanges)),
                 ModelTurn::ToolRequest { call, ignored_calls } => {
                     let in_turn = TurnInProgress {

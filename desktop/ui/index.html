@@ -5,18 +5,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Personal Assistant</title>
     <script>
-      // The client sends its theme through `status`; the last one is kept here, so the next start shows in it before
-      // the client has loaded.
+      // The client sends its theme and its colours through `status`; the last ones are kept here, so the next start
+      // shows in them before the client has loaded. An update can bring the client a theme this build of the app does
+      // not know, so the colours the client sent win over the ones below.
       const THEMES = ["jarvis", "gilded", "catppuccin-mocha", "charcoal"];
-      function applyTheme(theme) {
-        if (!THEMES.includes(theme)) return;
-        document.documentElement.dataset.theme = theme;
+      const COLORS = ["page", "panel", "ink", "muted", "line", "accent", "core", "warn", "danger", "light", "reactor", "reactor-sheen", "reactor-shade"];
+      const root = document.documentElement;
+      let applied = "";
+      function applyTheme(theme, look) {
+        const next = JSON.stringify({ theme, look });
+        if (!theme || next === applied) return;
+        applied = next;
+        if (look || THEMES.includes(theme)) root.dataset.theme = theme;
+        for (const name of COLORS) {
+          const color = look?.colors?.[name];
+          if (/^#[0-9a-f]{3,8}$/i.test(color ?? "")) root.style.setProperty(`--${name}`, color);
+          else root.style.removeProperty(`--${name}`);
+        }
+        root.style.colorScheme = ["light", "dark"].includes(look?.scheme) ? look.scheme : "";
         try {
-          localStorage.setItem("theme", theme);
+          localStorage.setItem("look", next);
         } catch (error) {}
       }
       try {
-        applyTheme(localStorage.getItem("theme"));
+        // `theme` is what a build before the colours kept.
+        const kept = JSON.parse(localStorage.getItem("look")) ?? { theme: localStorage.getItem("theme") };
+        applyTheme(kept.theme, kept.look);
       } catch (error) {}
     </script>
     <style>
@@ -30,9 +44,13 @@
         --core: #effcff;
         --warn: #ffb547;
         --danger: #ff5b6b;
+        --light: var(--accent);
+        --reactor: var(--accent);
+        --reactor-sheen: var(--reactor);
+        --reactor-shade: var(--reactor);
         color-scheme: dark;
       }
-      /* The client's themes (client/src/ui/app.css), so quitting or restarting keeps the colours the user chose. */
+      /* The client's themes (client/src/ui/app.css), for a start before the client has sent its colours. */
       :root[data-theme="catppuccin-mocha"] {
         --page: #1c1c20;
         --panel: #161619;
@@ -43,6 +61,8 @@
         --core: #f5e0dc;
         --warn: #fab387;
         --danger: #f38ba8;
+        --light: #89b4fa;
+        --reactor: #89b4fa;
       }
       :root[data-theme="charcoal"] {
         --page: #151618;
@@ -54,6 +74,10 @@
         --core: #ffffff;
         --warn: #ffb547;
         --danger: #ff5b6b;
+        --light: #6ea8fe;
+        --reactor: #7fb0ea;
+        --reactor-sheen: #e3efff;
+        --reactor-shade: #5f86b8;
       }
       :root[data-theme="gilded"] {
         --page: #f4f5f7;
@@ -65,6 +89,10 @@
         --core: #fff6d8;
         --warn: #a8430a;
         --danger: #b4232c;
+        --light: #f0cd5c;
+        --reactor: #c99a1e;
+        --reactor-sheen: #fbe7a1;
+        --reactor-shade: #94700f;
         color-scheme: light;
       }
       * {
@@ -90,14 +118,24 @@
       svg {
         width: 160px;
         height: 160px;
-        color: var(--accent);
+        --ring: var(--reactor);
+        --ring-light: var(--light);
+        --ring-sheen: var(--reactor-sheen);
+        --ring-shade: var(--reactor-shade);
+        color: var(--ring);
         overflow: visible;
       }
       body[data-phase="failed"] svg {
-        color: var(--danger);
+        --ring: var(--danger);
+        --ring-light: var(--danger);
+        --ring-sheen: var(--danger);
+        --ring-shade: var(--danger);
       }
       body[data-phase="updating"] svg {
-        color: var(--warn);
+        --ring: var(--warn);
+        --ring-light: var(--warn);
+        --ring-sheen: var(--warn);
+        --ring-shade: var(--warn);
       }
       .ring {
         transform-box: fill-box;
@@ -204,13 +242,20 @@
     <header>
       <svg viewBox="-100 -100 200 200" aria-hidden="true">
         <defs>
+          <linearGradient id="metal" gradientUnits="userSpaceOnUse" x1="-100" y1="-100" x2="100" y2="100">
+            <stop offset="8%" stop-color="currentColor" />
+            <stop offset="24%" style="stop-color: var(--ring-sheen)" />
+            <stop offset="30%" style="stop-color: var(--ring-sheen)" />
+            <stop offset="46%" stop-color="currentColor" />
+            <stop offset="100%" style="stop-color: var(--ring-shade)" />
+          </linearGradient>
           <radialGradient id="core">
             <stop offset="0%" style="stop-color: var(--core)" />
-            <stop offset="38%" stop-color="currentColor" stop-opacity="0.95" />
-            <stop offset="100%" stop-color="currentColor" stop-opacity="0" />
+            <stop offset="38%" style="stop-color: var(--ring-light)" stop-opacity="0.95" />
+            <stop offset="100%" style="stop-color: var(--ring-light)" stop-opacity="0" />
           </radialGradient>
         </defs>
-        <g fill="none" stroke="currentColor">
+        <g fill="none" stroke="url(#metal)">
           <circle r="93" stroke-opacity="0.35" stroke-width="0.6" />
           <g class="ring" id="ticks"><circle r="99" stroke="none" /></g>
           <g class="ring back">
@@ -222,7 +267,7 @@
             <circle r="84" stroke-opacity="0.3" stroke-width="9" pathLength="360" stroke-dasharray="34 326" />
           </g>
           <circle r="61" stroke-opacity="0.6" stroke-width="3" pathLength="360" stroke-dasharray="2 4" />
-          <g class="ring" id="coils" fill="currentColor" fill-opacity="0.2" stroke-opacity="0.75" stroke-width="0.9">
+          <g class="ring" id="coils" fill="url(#metal)" fill-opacity="0.2" stroke-opacity="0.75" stroke-width="0.9">
             <circle r="99" stroke="none" fill="none" />
           </g>
           <circle r="38" stroke-opacity="0.9" stroke-width="1.5" />
@@ -292,7 +337,7 @@
       async function refresh() {
         try {
           const status = await invoke("status");
-          applyTheme(status.theme);
+          applyTheme(status.theme, status.look);
           document.body.dataset.phase = status.phase;
           document.getElementById("phase").textContent = titles[status.phase];
           document.getElementById("detail").textContent = status.detail;

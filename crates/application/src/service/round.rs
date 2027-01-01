@@ -3,15 +3,18 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Timelike, Utc};
 use pa_domain::calendar::CalendarEvent;
-use pa_domain::connector::{ToolCall, ToolExchange, wrap_connector_content};
+use pa_domain::connector::{PendingApproval, ToolCall, ToolExchange, wrap_connector_content};
+use pa_domain::context::Context;
 use pa_domain::mail::MailAssistKind;
-use pa_domain::model::{AssistantMessage, Message, MessageId, RoundId, ScheduledTaskId, Session, SessionId};
+use pa_domain::model::{
+    AssistantMessage, Message, MessageId, RoundId, ScheduledTaskId, Session, SessionId, UserMessage,
+};
 use pa_domain::round::{
     BriefReply, CATCH_UP_IDLE_MINUTES, GMAIL, Gate, MAX_ATTEMPTS, MAX_EVENTS, MAX_MAILS, MAX_TASKS,
     MISSED_AFTER_MINUTES, NOTE_TASKS_WATERMARK, NoteTask, OFF_THE_LIST, Round, RoundBrief, RoundInput,
     RoundMail, RoundOutcome, RoundPrompt, ScheduledTask, Skip, TaskFailure, TaskRun, Trigger,
-    VAULT_WATERMARK, capped_brief, changed_notes, first_after, gate, is_due, is_quiet, mail_content,
-    next_after, on_clock, round_prompt, task_prompt,
+    VAULT_WATERMARK, act_prompt, capped_brief, changed_notes, first_after, gate, is_due, is_quiet,
+    mail_content, merged_line, next_after, on_clock, round_prompt, task_prompt, told_by,
 };
 use pa_domain::vault::VaultNote;
 use serde_json::json;
@@ -21,10 +24,11 @@ use crate::port::inbound::{
     Mail, NewScheduledTask, RoundRun, RoundStatus, Rounds, TaskChange, TaskChanged, TaskSchedule, TaskStatus,
 };
 use crate::port::outbound::{
-    BriefStore, Calendar, Clock, MailAssistStore, ModelGateway, NoteTaskSource, RoundStore,
+    ApprovalStore, BriefStore, Calendar, Clock, MailAssistStore, ModelGateway, NoteTaskSource, RoundStore,
     SessionRepository, StoreError, Transactions, in_transaction,
 };
 use crate::service::background::until_turn;
+use crate::service::task_acts::{TaskWorker, WorkError, Worked, merge_conflicts};
 use crate::service::{MailService, MemoryWatch, Ports, ReplyService, VaultService, kind};
 use crate::settings::{LiveSettings, RoundSettings, RoundSources};
 
@@ -39,6 +43,8 @@ const TASK_RUNS_KEPT: usize = 200;
 type Gap = (DateTime<Utc>, DateTime<Utc>);
 /// The fixed query of the mail source: the inbox, newest first.
 const INBOX: &str = "in:inbox";
+/// The Message of a run whose model asked for changes and wrote nothing.
+const ASKS_BELOW: &str = "I need your approval below.";
 /// How far ahead the calendar source reads.
 const CALENDAR_HOURS: i64 = 24;
 
@@ -54,13 +60,16 @@ pub(super) struct Read {
 /// The scheduler (ADR 0080). Its built-in task is the Round (ADR 0040): a background pass, outside any Session, over
 /// the user's notes, Tasks, calendar and, when switched on, inbox, which keeps the Latest developments up to date. The
 /// user's own Scheduled Tasks run under the same gate and give way to a turn the same way; each posts a Message in a
-/// new Session. No run offers the model a tool, so none asks for an Approval and none acts.
+/// new Session. A task acts only when its scope says so (ADR 0104): it merges the sync conflicts in which no line is
+/// lost, and its model may ask for changes, which wait for the user's Approval in that Session.
 pub struct RoundService {
     vault: Arc<VaultService>,
     tasks: Arc<dyn NoteTaskSource>,
     mail: Arc<MailService>,
     replies: Arc<ReplyService>,
     model: Arc<dyn ModelGateway>,
+    worker: TaskWorker,
+    approvals: Arc<dyn ApprovalStore>,
     rounds: Arc<dyn RoundStore>,
     briefs: Arc<dyn BriefStore>,
     calendar: Arc<dyn Calendar>,
@@ -87,7 +96,15 @@ impl RoundService {
         settings: LiveSettings,
         memory: Arc<MemoryWatch>,
     ) -> Self {
+        let (outbound, task_list) = replies.acts();
         Self {
+            worker: TaskWorker {
+                model: ports.model.clone(),
+                outbound,
+                tasks: task_list,
+                approvals: ports.approvals.clone(),
+            },
+            approvals: ports.approvals.clone(),
             vault,
             tasks,
             mail,
@@ -519,30 +536,99 @@ impl RoundService {
             events: &read.events,
             mails: &read.mails,
         };
+        let merged = if task.merges() {
+            merge_conflicts(&self.vault, &self.worker.outbound, task.id).await?
+        } else {
+            Vec::new()
+        };
+        let merged = merged_line(&merged);
         let prompt = task_prompt(task, &input, brief.as_ref().map(|b| b.text.as_str()));
-        let reply = match self.ask(&prompt, settings).await {
-            Asked::Replied(reply) => reply,
-            Asked::Yielded => return self.finish(task, run, RoundOutcome::Yielded, manual, None),
-            Asked::Expired => return self.finish(task, run, RoundOutcome::Expired, manual, None),
-            Asked::Failed => {
-                let run = TaskRun { failure: Some(TaskFailure::Model), ..run };
-                return self.finish(task, run, RoundOutcome::Failed, manual, None);
+        let session_id = SessionId::mint();
+        let (told, asked, looked) = if task.asks() {
+            let prompt = act_prompt(prompt, merged.as_deref());
+            match self.work(&prompt, settings, &session_id).await? {
+                Asked::Replied(worked) => (told_by(worked.text), worked.asked, worked.read),
+                unanswered => return self.unanswered(task, run, &unanswered, manual, merged),
+            }
+        } else {
+            match self.ask(&prompt, settings).await {
+                Asked::Replied(reply) => (capped_brief(&reply), Vec::new(), None),
+                unanswered => return self.unanswered(task, run, &unanswered, manual, merged),
             }
         };
         task.mark = mark;
         let model = self.model.models().await.ok().and_then(|served| served.current);
         let run = TaskRun { model, ..run };
-        let Some(text) = capped_brief(&reply) else {
+        let told = told.or_else(|| (!asked.is_empty()).then(|| ASKS_BELOW.to_string()));
+        let text: Vec<String> = merged.into_iter().chain(told).collect();
+        if text.is_empty() {
             return self.finish(task, run, RoundOutcome::Nothing, manual, None);
-        };
+        }
         let connector = match (&query, &brief) {
-            (Some(query), _) if !read.mails.is_empty() => Some((query.as_str(), mail_content(&read.mails))),
+            (Some(query), _) if !read.mails.is_empty() => Some(searched(query, mail_content(&read.mails))),
             (_, Some(brief)) if brief.from_mail => {
-                Some((INBOX, wrap_connector_content(GMAIL, "search_messages", &brief.text)))
+                Some(searched(INBOX, wrap_connector_content(GMAIL, "search_messages", &brief.text)))
             }
-            _ => None,
+            _ => looked,
         };
-        self.finish(task, run, RoundOutcome::Briefed, manual, Some((text, connector)))
+        let post = Post { session_id, text: text.join("\n\n"), connector, asked };
+        self.finish(task, run, RoundOutcome::Briefed, manual, Some(post))
+    }
+
+    /// Ends a run whose model call gave no answer. What the run merged before is done, so the user is told of it.
+    fn unanswered<T>(
+        &self,
+        task: &mut ScheduledTask,
+        run: TaskRun,
+        asked: &Asked<T>,
+        manual: bool,
+        merged: Option<String>,
+    ) -> Result<TaskRun, StoreError> {
+        let (outcome, failure) = match asked {
+            Asked::Yielded => (RoundOutcome::Yielded, None),
+            Asked::Expired => (RoundOutcome::Expired, None),
+            Asked::Replied(_) | Asked::Failed => (RoundOutcome::Failed, Some(TaskFailure::Model)),
+        };
+        let post = merged.map(|text| Post {
+            session_id: SessionId::mint(),
+            text,
+            connector: None,
+            asked: Vec::new(),
+        });
+        self.finish(task, TaskRun { failure, ..run }, outcome, manual, post)
+    }
+
+    /// Lets the model of a task that may ask work with its tools, until a turn starts. A dropped run stores no request.
+    async fn work(
+        &self,
+        prompt: &RoundPrompt,
+        settings: &RoundSettings,
+        session_id: &SessionId,
+    ) -> Result<Asked<Worked>, StoreError> {
+        let context = Context {
+            system: prompt.instruction.clone(),
+            messages: vec![Message::User(UserMessage::new(
+                MessageId::mint(),
+                self.clock.now(),
+                prompt.input.as_str(),
+            ))],
+            ..Context::default()
+        };
+        let mut turns = self.turns.clone();
+        if *turns.borrow() > 0 {
+            return Ok(Asked::Yielded);
+        }
+        let worked = self.worker.work(&context, session_id, time_limit(settings));
+        Ok(match until_turn(&mut turns, worked).await {
+            None => Asked::Yielded,
+            Some(Ok(None)) => Asked::Expired,
+            Some(Ok(Some(worked))) => Asked::Replied(worked),
+            Some(Err(WorkError::Store(error))) => return Err(error),
+            Some(Err(WorkError::Model(error))) => {
+                tracing::warn!(error = kind(&error), "the model call of a scheduled task failed");
+                Asked::Failed
+            }
+        })
     }
 
     /// Stores the run and the task's new state, and the Message it wrote in a new Session, in one transaction. A
@@ -554,7 +640,7 @@ impl RoundService {
         mut run: TaskRun,
         outcome: RoundOutcome,
         manual: bool,
-        message: Option<(String, Option<(&str, String)>)>,
+        post: Option<Post>,
     ) -> Result<TaskRun, StoreError> {
         run.ended_at = self.clock.now();
         run.outcome = outcome;
@@ -570,14 +656,12 @@ impl RoundService {
                 task.next_at = task.next_at.and_then(|at| next_after(&task.trigger, at, run.ended_at, zone));
             }
         }
-        if message.is_some() {
-            run.session_id = Some(SessionId::mint());
-        }
+        run.session_id = post.as_ref().map(|post| post.session_id.clone());
         // A mail trigger that found no new mail keeps no run: its polls would push out the runs of every other task.
         let poll = matches!(task.trigger, Trigger::Mail(_)) && run.outcome == RoundOutcome::Unchanged;
         in_transaction(&*self.transactions, || {
-            if let (Some((text, connector)), Some(id)) = (message, &run.session_id) {
-                self.post(task, id, text, connector, run.ended_at)?;
+            if let Some(post) = post {
+                self.post(task, post, run.ended_at)?;
             }
             self.rounds.save_task(task)?;
             if poll { Ok(()) } else { self.rounds.record_task_run(&run, TASK_RUNS_KEPT) }
@@ -587,15 +671,10 @@ impl RoundService {
 
     /// Opens a Session named after the task with the run's Message. What the run read from a Connector is stored as
     /// one exchange on that Message, as a mail attached with Discuss in chat is (ADR 0058), so a turn in the Session
-    /// reads it as Connector content and is tainted (ADR 0048). No Extraction is recorded.
-    fn post(
-        &self,
-        task: &ScheduledTask,
-        id: &SessionId,
-        text: String,
-        connector: Option<(&str, String)>,
-        at: DateTime<Utc>,
-    ) -> Result<(), StoreError> {
+    /// reads it as Connector content and is tainted (ADR 0048). No Extraction is recorded. The changes the run asked for
+    /// wait in the Session.
+    fn post(&self, task: &ScheduledTask, post: Post, at: DateTime<Utc>) -> Result<(), StoreError> {
+        let Post { session_id: id, text, connector, asked } = post;
         let session = Session::new(id.clone(), at, None);
         let message = AssistantMessage {
             id: MessageId::mint(),
@@ -605,33 +684,35 @@ impl RoundService {
             recalled: Vec::new(),
         };
         match connector {
-            Some((query, result)) => {
-                let call = ToolCall {
-                    id: format!("call_{}", message.id),
-                    name: "gmail_search_messages".into(),
-                    arguments: json!({ "query": query }).to_string(),
-                };
-                let exchange = ToolExchange { connector_content: true, ..ToolExchange::told(call, result) };
+            Some(mut exchange) => {
+                exchange.call.id = format!("call_{}", message.id);
                 self.sessions.open_with_exchange(&session, &message, &exchange)?;
             }
             None => {
                 self.sessions.open(&session)?;
-                self.sessions.append(id, &[Message::Assistant(message)])?;
+                self.sessions.append(&id, &[Message::Assistant(message)])?;
             }
         }
+        for request in &asked {
+            self.approvals.save(request)?;
+        }
         let title = task.title();
-        self.sessions.update(id, &mut |session| session.title = Some(title.clone()))?;
+        self.sessions.update(&id, &mut |session| session.title = Some(title.clone()))?;
         Ok(())
     }
 
     /// Asks the model, until a turn starts or the time is up. A dropped call stores nothing.
-    async fn ask(&self, prompt: &RoundPrompt, settings: &RoundSettings) -> Asked {
+    async fn ask(&self, prompt: &RoundPrompt, settings: &RoundSettings) -> Asked<BriefReply> {
         let mut turns = self.turns.clone();
         if *turns.borrow() > 0 {
             return Asked::Yielded;
         }
-        let limit = std::time::Duration::from_secs(u64::from(settings.max_round_seconds.max(1)));
-        match tokio::time::timeout(limit, until_turn(&mut turns, self.model.summarize_round(prompt))).await {
+        match tokio::time::timeout(
+            time_limit(settings),
+            until_turn(&mut turns, self.model.summarize_round(prompt)),
+        )
+        .await
+        {
             Err(_) => Asked::Expired,
             Ok(None) => Asked::Yielded,
             Ok(Some(Ok(reply))) => Asked::Replied(reply),
@@ -651,8 +732,32 @@ fn with_mail(trigger: &Trigger, mut scope: Vec<String>) -> Vec<String> {
     scope
 }
 
-enum Asked {
-    Replied(BriefReply),
+/// How long one model call of a run may take.
+fn time_limit(settings: &RoundSettings) -> std::time::Duration {
+    std::time::Duration::from_secs(u64::from(settings.max_round_seconds.max(1)))
+}
+
+/// The mail a run read for `query`, as the search that read it.
+fn searched(query: &str, result: String) -> ToolExchange {
+    let call = ToolCall {
+        id: String::new(),
+        name: "gmail_search_messages".into(),
+        arguments: json!({ "query": query }).to_string(),
+    };
+    ToolExchange { connector_content: true, ..ToolExchange::told(call, result) }
+}
+
+/// What a run leaves the user: a new Session with its Message, what it read from a Connector, and the changes it asked
+/// for.
+struct Post {
+    session_id: SessionId,
+    text: String,
+    connector: Option<ToolExchange>,
+    asked: Vec<PendingApproval>,
+}
+
+enum Asked<T> {
+    Replied(T),
     Yielded,
     Expired,
     Failed,

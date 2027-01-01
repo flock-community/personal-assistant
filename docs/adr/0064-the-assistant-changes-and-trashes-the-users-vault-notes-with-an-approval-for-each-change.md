@@ -1,6 +1,7 @@
 # The assistant changes and trashes the user's Vault notes, with an Approval for each change
 
 Amends ADR 0037 and ADR 0063.
+Amended by ADR 0104: a Scheduled Task may merge a sync conflict in which no line is lost under a standing Approval.
 
 ## Context
 
