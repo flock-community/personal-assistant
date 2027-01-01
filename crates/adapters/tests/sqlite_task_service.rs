@@ -8,7 +8,7 @@ use chrono::NaiveDate;
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::inbound::{TaskAssignment, TaskEdit, Tasks};
 use pa_application::port::outbound::{StoreError, TaskStore, Transactions};
-use pa_application::service::{Ports, TaskService};
+use pa_application::service::{Ports, Syncs, TaskService};
 use pa_application::testing::Fakes;
 use pa_domain::model::{ProjectId, SubtaskId, TaskId};
 use pa_domain::tasks::{Project, Subtask, Task};
@@ -133,7 +133,7 @@ async fn an_archive_from_the_background_waits_for_a_user_write_that_has_passed_i
     };
     let gate = Arc::new(Gate { inner: store.clone(), before_edit: Mutex::new(Some(Box::new(hook))) });
     let ports = Ports { tasks: gate, transactions: Arc::new(store.clone()), ..Fakes::new().ports() };
-    let service = TaskService::new(ports);
+    let service = TaskService::new(ports.clone(), Arc::new(Syncs::new(&ports)));
 
     let edited = service.edit_task(task.id, "Q3 report", "", None).await.unwrap();
 

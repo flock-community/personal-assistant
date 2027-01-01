@@ -6,7 +6,7 @@ use std::sync::Arc;
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::inbound::{TaskEdit, Tasks};
 use pa_application::port::outbound::{SyncStore, TaskStore};
-use pa_application::service::{Ports, TaskService};
+use pa_application::service::{Ports, Syncs, TaskService};
 use pa_application::testing::Fakes;
 use pa_domain::model::ApprovalId;
 use pa_domain::model::TaskId;
@@ -75,7 +75,8 @@ fn seeded() -> (TempDir, SqliteStore, TaskService) {
         transactions: Arc::new(store.clone()),
         ..Fakes::new().ports()
     };
-    (dir, store, TaskService::new(ports))
+    let syncs = Arc::new(Syncs::new(&ports));
+    (dir, store, TaskService::new(ports, syncs))
 }
 
 #[test]
@@ -532,7 +533,6 @@ fn two_connectors_with_the_same_ids_keep_their_rows_points_settings_and_changes_
 async fn a_create_answered_after_the_user_ticked_both_the_copy_and_the_original_links_the_original() {
     use pa_application::port::inbound::TaskCreation;
     use pa_application::port::outbound::ExtensionError;
-    use pa_application::service::Syncs;
     use pa_domain::tasks::TaskChanges;
 
     let (_dir, store, service) = seeded();

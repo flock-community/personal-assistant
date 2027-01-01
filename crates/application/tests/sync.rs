@@ -1593,6 +1593,41 @@ async fn ticking_a_linked_task_stores_a_change_with_a_key_who_made_it_and_when_i
 }
 
 #[tokio::test]
+async fn a_change_to_an_item_with_something_to_send_asks_for_a_sync_now_and_another_change_does_not() {
+    let sync = with_milk_and_bread().await;
+    let tasks = &sync.services.tasks;
+    let acme = sync.services.sync.get("acme").unwrap();
+    let asked = async || {
+        let asked = acme.status().running;
+        sync.fake.read(changes("next"));
+        acme.run().await;
+        asked
+    };
+    let (milk, bread) = (sync.id_of("Buy milk"), sync.id_of("Buy bread"));
+    let shopping = sync.task("Buy milk").project;
+    let oat = sync.fakes.store.all_subtasks().unwrap().remove(0).id;
+    assert!(!asked().await);
+
+    tasks.set_subtask_done(oat, true).await.unwrap();
+    assert!(asked().await, "a Subtask is ticked");
+    tasks.edit_task(bread, "Buy rye bread", "", None).await.unwrap();
+    assert!(asked().await, "a Task is edited");
+    sync.fake.create_with(Err(ExtensionError("timed out".into())));
+    tasks.create_task(shopping, "Buy eggs", "", None).await.unwrap();
+    assert!(asked().await, "a Task is created in a linked Project");
+    // Its create was not sent. The edit is part of that create, so it stores no change of its own.
+    sync.fake.create_with(Err(ExtensionError("timed out".into())));
+    tasks.edit_task(sync.id_of("Buy eggs"), "Buy six eggs", "", None).await.unwrap();
+    assert!(asked().await, "a Task whose create still waits is edited");
+    tasks.delete_task(milk).await.unwrap();
+    assert!(asked().await, "a Linked Task is deleted");
+
+    tasks.create_task(None, "Mine", "", None).await.unwrap();
+    tasks.set_task_done(sync.id_of("Mine"), true).await.unwrap();
+    assert!(!asked().await, "a Task that is not linked");
+}
+
+#[tokio::test]
 async fn ticking_a_linked_subtask_stores_one_change_for_it_and_a_task_that_is_not_linked_stores_none() {
     let sync = with_milk_and_bread().await;
     let oat = sync.fakes.store.all_subtasks().unwrap().remove(0);
