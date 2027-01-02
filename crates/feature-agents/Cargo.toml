@@ -10,6 +10,7 @@ publish.workspace = true
 pa-domain.workspace = true
 pa-application.workspace = true
 async-trait.workspace = true
+chrono.workspace = true
 # Signals to the process group of an agent, so the programs it started stop with it.
 libc = "0.2"
 serde.workspace = true
@@ -19,7 +20,6 @@ tracing.workspace = true
 
 [dev-dependencies]
 pa-application = { workspace = true, features = ["testing"] }
-chrono.workspace = true
 tempfile.workspace = true
 
 [lints]

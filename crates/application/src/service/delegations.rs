@@ -105,18 +105,33 @@ impl Delegator {
     async fn run(&self, id: DelegationId) -> Result<(), StoreError> {
         let _working = self.working.lock().await;
         let stop = Arc::new(Notify::new());
-        let found = {
+        let (found, refused) = {
             // Under the lock `stop` takes, so a stop finds it waiting or working, and never in between.
             let mut current = self.current.lock().expect("the lock is not poisoned");
             let Some(mut found) = self.find(id)?.filter(|d| d.state == DelegationState::Waiting) else {
                 return Ok(());
             };
-            found.state = DelegationState::Working;
-            found.started_at = Some(self.ports.clock.now());
-            self.ports.delegations.save_delegation(&found)?;
-            *current = Some((id, stop.clone()));
-            found
+            // The user can have changed the settings since they approved it: the work before it takes up to an hour.
+            let agent = found.agent.map(Agent::id).unwrap_or_default();
+            let refused =
+                self.checked(agent, found.folder.as_deref().unwrap_or_default(), &found.brief).err();
+            if refused.is_none() {
+                found.state = DelegationState::Working;
+                found.started_at = Some(self.ports.clock.now());
+                self.ports.delegations.save_delegation(&found)?;
+                *current = Some((id, stop.clone()));
+            }
+            (found, refused)
         };
+        if let Some(refused) = refused {
+            let why = match refused {
+                DelegationRefusal::Off => "The agents were switched off before its turn came.",
+                DelegationRefusal::Folder => "The folder was removed from the list before its turn came.",
+                DelegationRefusal::Agent => "The agent was no longer on this computer when its turn came.",
+                _ => "It could not start when its turn came.",
+            };
+            return self.end(found, DelegationState::Stopped, Some(why.into())).await;
+        }
         let taken = AtomicUsize::new(0);
         let on_step = |kind: StepKind, text: &str| self.note(id, kind, text, &taken);
         let (state, result) = tokio::select! {

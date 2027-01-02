@@ -185,29 +185,142 @@ async fn a_push_to_a_remote_is_turned_away() {
     assert!(said.contains("assistant-does-not-push") && said.contains("refused"), "{said}");
 }
 
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn stopping_stops_the_commands_the_agent_started_too() {
-    let desk = Desk::with("pi", "sleep 300 & echo $! > \"$HOME/child\"; wait").await;
+/// What an agent can leave behind, on the script's `commit NAME`, which commits a file of that name.
+async fn leaves(script: &str) -> (Desk, Delegation, pa_application::port::outbound::Changes) {
+    let commit = "commit() { echo \"$1\" > \"$1\"; git add .; \
+                  git -c user.name=P -c user.email=p@example.com commit --quiet -m \"$1\"; }";
+    let desk = Desk::with("pi", &format!("{commit}\n{script}\nsay ok")).await;
+    git(&desk.folder(), &["branch", "mine"]);
     let work = desk.work(Agent::Pi);
-    let child = desk.dir.path().join("child");
-    let started = async {
-        while std::fs::read_to_string(&child).unwrap_or_default().trim().is_empty() {
+    desk.work_on(&work).await.unwrap();
+    let changes = desk.feature.collect(&work).await;
+    assert_eq!(git(&desk.folder(), &["worktree", "list"]).lines().count(), 1);
+    assert_eq!(std::fs::read_dir(desk.dir.path().join("copies")).unwrap().count(), 0);
+    (desk, work, changes)
+}
+
+fn files(desk: &Desk, branch: &str) -> Vec<String> {
+    let listed = git(&desk.folder(), &["ls-tree", "--name-only", branch]);
+    listed.lines().filter(|name| *name != "readme.txt").map(Into::into).collect()
+}
+
+#[tokio::test]
+async fn commits_are_kept_when_the_agent_ends_on_an_older_commit() {
+    let (desk, work, changes) = leaves("commit a; git checkout --quiet HEAD~1").await;
+    assert_eq!(changes.branch, Some(work.work_branch()));
+    assert_eq!(files(&desk, &work.work_branch()), ["a"]);
+
+    // What is not committed there goes on a branch of its own, and both are named.
+    let (desk, work, changes) = leaves("commit a; git checkout --quiet HEAD~1; echo b > b").await;
+    let second = format!("{}-2", work.work_branch());
+    assert_eq!(changes.branch.as_ref(), Some(&second));
+    assert!(changes.note.contains(&format!("`{}`", work.work_branch())), "{}", changes.note);
+    assert_eq!(
+        (files(&desk, &work.work_branch()), files(&desk, &second)),
+        (vec!["a".into()], vec!["b".into()])
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_committed_to_a_branch_of_the_user_for_the_agent() {
+    let (desk, work, changes) = leaves("commit a; git checkout --quiet mine; echo b > b").await;
+    assert_eq!(files(&desk, "mine"), [""; 0]);
+    assert_eq!(files(&desk, &work.work_branch()), ["a"]);
+    assert_eq!(files(&desk, &changes.branch.unwrap()), ["b"]);
+
+    let (desk, work, changes) = leaves("git checkout --quiet mine; echo b > b").await;
+    assert_eq!(files(&desk, "mine"), [""; 0]);
+    assert_eq!(changes.branch, Some(work.work_branch()));
+
+    let (desk, _, changes) = leaves("git checkout --quiet mine").await;
+    assert_eq!((changes.branch, changes.note.as_str()), (None, "It changed no files."));
+    assert_eq!(git(&desk.folder(), &["branch", "--format=%(refname:short)"]), "main\nmine");
+}
+
+#[tokio::test]
+async fn commits_on_no_branch_get_one_and_a_branch_of_the_agent_is_found() {
+    let (desk, work, changes) = leaves("git checkout --quiet --detach; commit a").await;
+    assert_eq!(changes.branch, Some(work.work_branch()));
+    assert_eq!(files(&desk, &work.work_branch()), ["a"]);
+
+    let (_, _, changes) =
+        leaves("git checkout --quiet -b theme; commit a; git checkout --quiet --detach").await;
+    assert_eq!(changes.branch.as_deref(), Some("theme"));
+}
+
+/// Waits until the script wrote `name` in its home, while `work` goes on.
+#[cfg(target_os = "linux")]
+async fn written(desk: &Desk, name: &str, work: impl Future<Output = Result<String, String>>) -> String {
+    let path = desk.dir.path().join(name);
+    let text = async {
+        loop {
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            if text.ends_with('\n') {
+                return text.trim().to_string();
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     };
     tokio::select! {
-        ended = desk.work_on(&work) => panic!("it ended: {ended:?}"),
-        () = started => {}
+        ended = work => panic!("it ended: {ended:?}"),
+        text = text => text
     }
-    let pid = std::fs::read_to_string(&child).unwrap().trim().to_string();
-    for _ in 0..200 {
-        if !is_running(&pid) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
+}
+
+/// Pi starts each command in a group of its own, as `setsid` does.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn stopping_stops_the_commands_the_agent_started_too() {
+    for (script, asked) in [
+        ("sleep 300 & echo $! > \"$HOME/child\"; wait", false),
+        (
+            "trap 'echo asked > \"$HOME/asked\"; exit' TERM; setsid sleep 300 & echo $! > \"$HOME/child\"; wait",
+            true,
+        ),
+    ] {
+        let desk = Desk::with("pi", script).await;
+        let pid = written(&desk, "child", desk.work_on(&desk.work(Agent::Pi))).await;
+        assert!(!is_running(&pid), "it is gone once the work is dropped: {script}");
+        assert_eq!(desk.dir.path().join("asked").exists(), asked, "it may end by itself");
     }
-    panic!("the command of the agent still runs");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_agent_that_does_not_listen_is_stopped_with_its_commands() {
+    let desk = Desk::with(
+        "pi",
+        "trap '' TERM; setsid sleep 300 & echo $! > \"$HOME/child\"; while :; do sleep 1; done",
+    )
+    .await;
+    let pid = written(&desk, "child", desk.work_on(&desk.work(Agent::Pi))).await;
+    assert!(!is_running(&pid));
+}
+
+/// The backend was killed, so nothing was dropped.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_agent_that_works_on_after_a_crash_is_stopped_before_its_work_is_collected() {
+    let script = "echo $$ > \"$HOME/agent\"; while :; do echo more >> log.txt; sleep 0.05; done";
+    let desk = Desk::with("pi", script).await;
+    let work = desk.work(Agent::Pi);
+    let mut working = Box::pin(desk.work_on(&work));
+    let pid = written(&desk, "agent", &mut working).await;
+    std::mem::forget(working);
+    assert!(is_running(&pid));
+
+    let changes = desk.feature.collect(&work).await;
+    assert!(!is_running(&pid));
+    assert_eq!(files(&desk, &changes.branch.unwrap()), ["log.txt"]);
+
+    // The number now belongs to another process.
+    let mut other = Command::new("sleep").arg("300").spawn().unwrap();
+    let mark = desk.dir.path().join("copies").join(format!("{}.process", work.id));
+    std::fs::write(&mark, format!("{} 2020-01-01T00:00:00", other.id())).unwrap();
+    desk.feature.collect(&work).await;
+    assert!(is_running(&other.id().to_string()) && !mark.exists());
+    other.kill().unwrap();
+    other.wait().unwrap();
 }
 
 #[tokio::test]

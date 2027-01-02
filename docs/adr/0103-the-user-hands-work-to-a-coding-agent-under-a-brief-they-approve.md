@@ -23,7 +23,9 @@ that the assistant sends. The user reads the full Brief and approves it each tim
   the user starts it. The model cannot start a draft.
 - **Folder.** The user lists the folders on the Features page. Each one is the top folder of a git repository.
 - **Work.** The agent works in a git worktree, on a branch `assistant/<id>` made from the last commit. When it ends, the
-  assistant commits what is left and removes the worktree. The branch stays when it has changes. Nothing is merged.
+  assistant commits what is left and removes the worktree. The branch stays when it has changes. What the agent left is
+  never committed to a branch of the user, and a branch that holds commits of the agent is never moved back or removed.
+  Nothing is merged.
 - **Result.** The answer of the agent is a Message in the Session the work was asked in. It counts as Connector content,
   so the next calls ask for an Approval again. No Extraction reads it.
 - **Progress.** The assistant keeps each step that the agent reports: what it says, and each tool it uses with the file or
@@ -31,8 +33,10 @@ that the assistant sends. The user reads the full Brief and approves it each tim
   text without terminal codes. The model does not get them.
 - **Session.** The agent keeps its own session, under the id of the Delegation. When the work has ended, the Agents view
   gives the command that opens it in a terminal. The user cannot send a message to an agent while it works.
-- **Limits.** One agent works at a time, for one hour at most. The user can stop it. Work that was under way when the
-  backend stopped is Interrupted, and is not started again.
+- **Limits.** One agent works at a time, for one hour at most. The user can stop it. Then the agent has five seconds to
+  end its own commands, and after that all of them are killed. An agent that works on after the backend was killed is
+  stopped at the next start. Work that waits starts only when the agents and the folder are still allowed at that
+  moment. Work that was under way when the backend stopped is Interrupted, and is not started again.
 - **Environment.** The agent gets a short list of environment variables. It does not get the secrets of the Connectors or
   the SSH agent. Git refuses a push in this environment.
 

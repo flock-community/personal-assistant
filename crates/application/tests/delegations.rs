@@ -251,3 +251,24 @@ async fn erase_everything_stops_the_agent_and_deletes_every_brief_and_answer() {
     assert_eq!(app.delegations.progress(id).await.unwrap(), None);
     assert!(all(&app).await.is_empty());
 }
+
+#[tokio::test]
+async fn work_that_waits_does_not_start_once_the_agents_are_switched_off() {
+    let (app, answers) = app().await;
+    let session = asked(&app, &arguments("pi", AGENT_FOLDER, BRIEF)).await;
+    approve(&app).await;
+    reaches(&app, DelegationState::Working).await;
+    app.fakes.model.call(TOOL, &arguments("pi", AGENT_FOLDER, "The second."));
+    app.send(Some(&session), "and another").await;
+    approve(&app).await;
+    reaches(&app, DelegationState::Waiting).await;
+
+    app.fakes.agents.on.store(false, std::sync::atomic::Ordering::SeqCst);
+    answers.send(Ok("Done.".into())).unwrap();
+
+    let stopped = reaches(&app, DelegationState::Stopped).await;
+    assert_eq!((stopped.brief.as_str(), stopped.started_at), ("The second.", None));
+    assert_eq!(briefs(&app), [BRIEF]);
+    let text = support::replies(&app.session(&session).await).last().unwrap().text.clone();
+    assert!(text.contains("did not start") && text.contains("switched off"), "{text}");
+}

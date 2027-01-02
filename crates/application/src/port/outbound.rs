@@ -1170,8 +1170,8 @@ pub trait Agents: Send + Sync {
     /// or why it failed as a sentence for the user. Dropping the call stops the agent.
     async fn work(&self, delegation: &Delegation, on_step: OnStep<'_>) -> Result<String, String>;
 
-    /// Puts what the agent changed on its branch and removes its working copy. Called once the agent is gone, also after
-    /// a restart.
+    /// Puts what the agent changed on its branch and removes its working copy. After a restart the agent can still work,
+    /// when the backend was killed: it is stopped first.
     async fn collect(&self, delegation: &Delegation) -> Changes;
 }
 

@@ -206,6 +206,9 @@ impl Delegation {
         let folder = self.folder.as_deref().and_then(|f| f.rsplit('/').next()).unwrap_or("the folder");
         let ended = match self.state {
             DelegationState::Finished => format!("{name} finished its work in {folder}."),
+            DelegationState::Stopped if self.started_at.is_none() => {
+                format!("{name} did not start its work in {folder}.")
+            }
             DelegationState::Stopped => format!("{name} was stopped while it worked in {folder}."),
             DelegationState::Interrupted => {
                 format!("The assistant restarted while {name} worked in {folder}, so that work stopped.")
