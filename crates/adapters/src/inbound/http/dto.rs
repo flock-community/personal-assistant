@@ -611,15 +611,15 @@ pub(super) fn model_health(health: &ModelHealth) -> wire::model_health::ModelHea
     }
 }
 
-/// The Events of the Calendars (ADR 0077), in `zone`. `configured` stays for the clients of ADR 0023: the Local
-/// Calendar Personal always exists.
+/// The Events of the Calendars (ADR 0077), in `zone`. `configured` stays for an installed `pa-tui` that is older than the
+/// backend.
 pub(super) fn listed_calendar(
     events: &[pa_application::port::outbound::ListedEvent],
     zone: chrono_tz::Tz,
 ) -> wire::calendar::Calendar {
     wire::calendar::Calendar {
         configured: true,
-        events: Some(events.iter().map(|e| calendar_event(e, zone)).collect()),
+        events: events.iter().map(|e| calendar_event(e, zone)).collect(),
     }
 }
 

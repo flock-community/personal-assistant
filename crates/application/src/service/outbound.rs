@@ -18,6 +18,17 @@ use crate::port::outbound::{
 };
 
 pub const MAY_HAVE_BEEN_MADE: &str = "The call may have been made; check before asking again.";
+
+/// What follows a call's result when the model asked for `ignored` more in the same message; empty for none.
+pub(super) fn ignored_note(ignored: usize) -> String {
+    if ignored == 0 {
+        return String::new();
+    }
+    format!(
+        "\nYou asked for {ignored} more call(s) in the same message. Only this one was handled. Ask again for the rest."
+    )
+}
+
 pub const NOT_ON_OFFER: &str =
     "That is not a tool on offer, or its arguments are not a JSON object. Nothing was sent.";
 

@@ -16,9 +16,8 @@ describe("agenda rows", () => {
 
   it("says why there are no rows", () => {
     expect(agendaNotice(undefined)).toBe("(not read yet)");
-    expect(agendaNotice({ configured: true })).toBe("(not read yet)");
-    expect(agendaNotice({ configured: true, events: [] })).toBe("(nothing planned)");
-    expect(agendaNotice({ configured: true, events: [{ ...base, title: "x", start: "2026-10-26T09:30:00+01:00", end: "2026-10-26T09:30:00+01:00", allDay: false }] })).toBeUndefined();
+    expect(agendaNotice({ events: [] })).toBe("(nothing planned)");
+    expect(agendaNotice({ events: [{ ...base, title: "x", start: "2026-10-26T09:30:00+01:00", end: "2026-10-26T09:30:00+01:00", allDay: false }] })).toBeUndefined();
   });
 
   it("shows twice as many rows when expanded", () => {

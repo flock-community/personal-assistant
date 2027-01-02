@@ -40,7 +40,7 @@ pub use approvals::ApprovalService;
 pub use assistant::AssistantService;
 pub use attachments::{AttachmentService, MAX_STORED_TEXT};
 pub use backfill::EmbeddingBackfill;
-pub use calendar::{CalendarService, SwitchedCalendar};
+pub use calendar::SwitchedCalendar;
 pub use calendar_edit::CalendarEditor;
 pub use calendar_sync::{CalendarSync, StoredCalendars};
 pub use calendar_tools::CalendarTools;
@@ -174,7 +174,6 @@ pub struct Services {
     pub memory: Arc<MemoryWatch>,
     /// The background work a refusal for memory leaves waiting.
     pub backlog: Arc<Backlog>,
-    pub calendar: Arc<CalendarService>,
     pub calendar_editor: Arc<CalendarEditor>,
     pub voice_notes: Arc<VoiceNoteService>,
     pub transcription: Arc<TranscriptionService>,
@@ -217,8 +216,6 @@ impl Services {
         let memory = Arc::new(MemoryWatch::new(ports.model.clone(), ports.clock.clone()));
         let calendar_editor =
             Arc::new(CalendarEditor::new(ports.calendars.clone(), settings.clone(), ports.clock.clone()));
-        // The Calendar tab says whether the address is set, also while the switch is off (ADR 0023, ADR 0069).
-        let addressed_calendar = ports.calendar.clone();
         let calendar_port: Arc<dyn crate::port::outbound::Calendar> =
             Arc::new(SwitchedCalendar::new(ports.calendar.clone(), settings.clone()));
         let ports = Ports { model: memory.clone(), calendar: calendar_port, ..ports };
@@ -241,8 +238,6 @@ impl Services {
             .with_added(ports.added_connectors.clone()),
         );
         let delegations = Arc::new(DelegationService::new(delegator.clone(), outbound.clone()));
-        let calendar =
-            Arc::new(CalendarService::new(addressed_calendar, ports.clock.clone(), settings.clone()));
         let mail = Arc::new(MailService::new(&ports.connectors));
         let mail_acts = Arc::new(MailActService::new(
             outbound.clone(),
@@ -388,7 +383,6 @@ impl Services {
             tasks,
             approvals: Arc::new(ApprovalService::new(ports.clone(), replies.clone())),
             models: Arc::new(ModelService::new(memory.clone(), ports.clone())),
-            calendar,
             calendar_editor,
             mail,
             mail_acts,

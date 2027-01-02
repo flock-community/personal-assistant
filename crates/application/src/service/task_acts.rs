@@ -11,11 +11,11 @@ use pa_domain::round::Merged;
 use pa_domain::vault_merge::merge_copy;
 use serde_json::{Value, json};
 
-use super::outbound::{Assessment, ButtonAct, NOT_ON_OFFER, OutboundPort, TurnInProgress};
-use super::{TaskService, VaultService};
+use super::outbound::{Assessment, ButtonAct, NOT_ON_OFFER, OutboundPort, TurnInProgress, ignored_note};
+use super::{ReplyService, TaskService, VaultService};
 use crate::port::outbound::{ApprovalStore, ModelError, ModelGateway, ModelTurn, StoreError};
 
-/// How many conflicted notes one run merges. The next run takes the rest.
+/// How many notes one run merges. The next run takes the rest.
 const MAX_MERGED_NOTES: usize = 20;
 /// After this many calls in one run, the model is told [`CALL_LIMIT`] instead.
 const MAX_CALLS: usize = 12;
@@ -37,10 +37,17 @@ pub(super) async fn merge_conflicts(
     task: ScheduledTaskId,
 ) -> Result<Vec<Merged>, StoreError> {
     let mut merged = Vec::new();
-    for (note, copies) in vault.conflicts(MAX_MERGED_NOTES) {
+    for (note, copies) in vault.conflicts() {
+        if merged.len() == MAX_MERGED_NOTES {
+            break;
+        }
         let mut count = 0;
         for copy in copies {
             let (Some(whole), Some(other)) = (vault.whole(&note), vault.whole(&copy)) else { continue };
+            // An edit replaces text, so the Vault refuses one of an empty note.
+            if whole.text.is_empty() && !other.text.is_empty() {
+                continue;
+            }
             let Some(text) = merge_copy(&whole.text, &other.text) else { continue };
             let trash = json!({ "path": copy, "version": other.version });
             let (tool, arguments) = if text == whole.text {
@@ -96,6 +103,7 @@ pub(super) struct TaskWorker {
     pub model: Arc<dyn ModelGateway>,
     pub outbound: Arc<OutboundPort>,
     pub tasks: Arc<TaskService>,
+    pub replies: Arc<ReplyService>,
     pub approvals: Arc<dyn ApprovalStore>,
 }
 
@@ -116,12 +124,13 @@ impl TaskWorker {
         loop {
             let asking = self.model.stream_turn(context, &tools, &exchanges, &|_| {});
             let Ok(turn) = tokio::time::timeout(limit, asking).await else { return Ok(None) };
-            let call = match turn? {
+            let (call, ignored) = match turn? {
                 ModelTurn::Reply(reply) => {
-                    let read = exchanges.into_iter().find(|e| e.connector_content);
+                    let read =
+                        exchanges.into_iter().find(|e| e.connector_content).map(|e| self.replies.capped(e));
                     return Ok(Some(Worked { text: reply.text, asked, read }));
                 }
-                ModelTurn::ToolRequest { call, .. } => call,
+                ModelTurn::ToolRequest { call, ignored_calls } => (call, ignored_calls),
             };
             if exchanges.len() >= MAX_CALLS + MAX_CALLS_PAST_LIMIT {
                 return Err(
@@ -144,7 +153,7 @@ impl TaskWorker {
                     }
                 }
             };
-            exchanges.push(exchange);
+            exchanges.push(ToolExchange { result: exchange.result + &ignored_note(ignored), ..exchange });
         }
     }
 
@@ -164,7 +173,7 @@ impl TaskWorker {
             });
         }
         if TaskService::offers(&call.name) {
-            return Ok(Handled::Told(self.tasks.answer(call).await?));
+            return Ok(Handled::Told(self.replies.answer_about_tasks(call).await?));
         }
         if !call.name.starts_with(VAULT_TOOLS) {
             return Ok(Handled::Told(ToolExchange::told(call, NOT_ON_OFFER)));

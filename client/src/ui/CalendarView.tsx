@@ -55,7 +55,6 @@ export function CalendarView({ calendars, actions }: { calendars: CalendarInfo[]
   const [hidden, setHidden] = useState(hiddenCalendars);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [unread, setUnread] = useState(false);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   const [editing, setEditing] = useState<Editing | undefined>(undefined);
   const writable = calendars.filter((calendar) => calendar.writable);
@@ -83,8 +82,7 @@ export function CalendarView({ calendars, actions }: { calendars: CalendarInfo[]
         if (!mounted.current) return [];
         setLoaded(true);
         setFailed(false);
-        setUnread(listing.events === undefined);
-        return (listing.events ?? [])
+        return listing.events
           .filter((event) => !hidden.has(event.calendarId))
           .map((event) => calendarInput(event, calendarColour(calendars.find((calendar) => calendar.id === event.calendarId))));
       } catch {
@@ -194,11 +192,6 @@ export function CalendarView({ calendars, actions }: { calendars: CalendarInfo[]
           {problem && (
             <p role="alert" className="m-0 text-sm break-words text-danger">
               {problem}
-            </p>
-          )}
-          {unread && !failed && (
-            <p role="status" className="m-0 text-sm text-muted">
-              The calendar has not been read yet. Its events show here once the backend has fetched it.
             </p>
           )}
           <div
