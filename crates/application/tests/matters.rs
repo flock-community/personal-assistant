@@ -4,15 +4,17 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use pa_application::port::inbound::{
-    MatterChange, Matters as _, SendMessages, SendOutcome, Sessions as _, TaskCreation, Tasks as _,
+    Delegations as _, MatterChange, Matters as _, SendMessages, SendOutcome, Sessions as _, TaskCreation,
+    Tasks as _,
 };
 use pa_application::port::outbound::{
     Clock, Connector as _, DecisionError, ModelError, OpenDecision, SweepOutcome, SyncStore as _,
 };
 use pa_application::service::{MatterTools, Ports, Services};
 use pa_application::settings::{LiveSettings, Settings};
-use pa_application::testing::{FakeDecisions, Fakes};
+use pa_application::testing::{AGENT_FOLDER, FakeDecisions, Fakes};
 use pa_domain::context::TokenCounter;
+use pa_domain::delegation::{Delegation, DelegationState};
 use pa_domain::matter::{DraftMatter, DraftOption, Matter, MatterAct, MatterAnswer, MatterState};
 use pa_domain::model::{MessageId, ProjectId, TaskId, UserMessage};
 use pa_domain::round::Skip;
@@ -434,6 +436,7 @@ fn question(key: &str) -> OpenDecision {
         recommended: Some(1),
         reason: "The tests did not run.".into(),
         link: Some("#/delegations/1".into()),
+        since: "2026-11-16T08:00:00Z".parse().unwrap(),
     }
 }
 
@@ -452,7 +455,7 @@ async fn what_a_source_waits_for_is_listed_as_it_is_and_gets_the_answer() {
 
     let closed = changed(desk.pick(&matters[0], 0).await);
 
-    assert_eq!(closed.outcome.as_deref(), Some("Passed on to Fake agent."));
+    assert_eq!(closed.outcome.as_deref(), Some("The agent goes on."));
     let given = source.answers.lock().unwrap().clone();
     assert_eq!(given, [("run:1".to_string(), MatterAnswer { option: Some(0), text: None })]);
 }
@@ -546,4 +549,138 @@ async fn chat_looks_up_what_the_user_decided_while_the_feature_is_on() {
     assert!(other.starts_with("None of these holds those words") && other.contains("Option 1"), "{other}");
 
     assert!(!MatterTools::new(desk.fakes.ports().matters, LiveSettings::new(Settings::default())).enabled());
+}
+
+impl Desk {
+    /// Hands the Brief to the fake agent and waits until it works.
+    async fn hand_over(&self, brief: &str) -> Delegation {
+        let draft = self.services.delegations.propose(brief, None).await.unwrap().unwrap();
+        self.services.delegations.start(draft.id, "pi", AGENT_FOLDER, brief).await.unwrap().unwrap();
+        self.reaches(&draft, DelegationState::Working).await;
+        // Its two steps are kept as soon as it has the Brief.
+        while self.services.delegations.progress(draft.id).await.unwrap().unwrap().steps.len() < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        draft
+    }
+
+    async fn delegations(&self) -> Vec<Delegation> {
+        self.services.delegations.view().await.unwrap().delegations
+    }
+
+    async fn reaches(&self, work: &Delegation, state: DelegationState) {
+        for _ in 0..500 {
+            if self.delegations().await.iter().any(|d| d.id == work.id && d.state == state) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("the work did not become {}", state.name());
+    }
+
+    async fn chat(&self, text: &str) {
+        let message = UserMessage::new(MessageId::mint(), self.clock.now(), text);
+        let sent = SendMessages {
+            attached: Default::default(),
+            session_id: None,
+            client_group_ref: None,
+            messages: vec![message],
+        };
+        self.services.sessions.send(sent).await.unwrap();
+        self.services.replies.all_idle().await;
+    }
+
+    async fn say(&self, matter: &Matter, option: Option<usize>, text: &str) -> MatterChange {
+        let answer = MatterAnswer { option, text: Some(text.into()) };
+        self.services.matters.answer(matter.id, answer).await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn the_question_of_an_agent_is_answered_with_a_draft_that_goes_on_with_the_work() {
+    let desk = Desk::new();
+    let answers = desk.fakes.agents.answers().await;
+    let work = desk.hand_over("Add a dark theme").await;
+    desk.services.matters.wake().await;
+    assert!(desk.matters().await.is_empty(), "nothing to decide while it works");
+
+    answers.send(Ok("The theme is there. Should the menu be dark too?".into())).unwrap();
+    desk.reaches(&work, DelegationState::Finished).await;
+    desk.services.matters.wake().await;
+    let matter = desk.matters().await.remove(0);
+    assert_eq!(matter.title, "Pi finished with a question: Add a dark theme");
+    assert!(desk.prompts().is_empty(), "no model call");
+
+    let refused = desk.pick(&matter, 0).await;
+    assert_eq!(refused, MatterChange::Refused("Write what the agent must do next.".into()));
+    let closed = changed(desk.say(&matter, Some(0), "Yes, the menu too.").await);
+    assert!(closed.outcome.unwrap().contains("nothing was sent yet"));
+
+    let draft = desk.delegations().await.remove(0);
+    assert_eq!((draft.state, draft.source.as_deref()), (DelegationState::Draft, Some("the chief of staff")));
+    assert_eq!(draft.folder.as_deref(), Some(AGENT_FOLDER));
+    assert!(draft.brief.starts_with("Yes, the menu too.") && draft.brief.contains(&work.work_branch()));
+    assert_eq!(desk.fakes.agents.briefs.lock().unwrap().len(), 1, "only the user starts an agent");
+
+    desk.services.matters.wake().await;
+    assert!(desk.matters().await.iter().all(|m| m.state != MatterState::Open), "it is not asked again");
+}
+
+#[tokio::test]
+async fn a_silent_agent_is_raised_and_can_be_stopped_and_one_that_ends_settles_it() {
+    let desk = Desk::new();
+    let answers = desk.fakes.agents.answers().await;
+    let work = desk.hand_over("Add a dark theme").await;
+    desk.advance(20);
+    desk.services.matters.wake().await;
+    let matter = desk.matters().await.remove(0);
+    assert!(matter.title.contains("may be stuck"), "{}", matter.title);
+    assert!(matches!(desk.say(&matter, None, "hurry up").await, MatterChange::Refused(_)));
+    assert_eq!(changed(desk.pick(&matter, 1).await).outcome.as_deref(), Some("Stopped Pi."));
+    desk.reaches(&work, DelegationState::Stopped).await;
+
+    let other = desk.hand_over("Fix the login").await;
+    desk.advance(20);
+    desk.services.matters.wake().await;
+    answers.send(Err("The model has no memory left.".into())).unwrap();
+    desk.reaches(&other, DelegationState::Failed).await;
+    desk.services.matters.wake().await;
+    let matters = desk.matters().await;
+    let open: Vec<_> = matters.iter().filter(|m| m.state == MatterState::Open).collect();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].title, "Pi could not finish: Fix the login");
+    assert!(matters.iter().any(|m| m.state == MatterState::Settled));
+
+    changed(desk.pick(open[0], 0).await);
+    let draft = desk.delegations().await.remove(0);
+    assert!(draft.state == DelegationState::Draft && draft.brief.starts_with("Fix the login"));
+}
+
+#[tokio::test]
+async fn work_that_ended_long_ago_is_not_raised_any_more() {
+    let (desk, source) = Desk::with_source();
+    source.waiting.lock().unwrap().push(question("run:1"));
+    desk.advance(15 * 24 * 60);
+    desk.services.matters.wake().await;
+    assert!(desk.matters().await.is_empty());
+}
+
+#[tokio::test]
+async fn chat_can_look_up_how_the_agents_are_doing() {
+    let desk = Desk::new();
+    let _answers = desk.fakes.agents.answers().await;
+    let offered =
+        || desk.fakes.model.last_turn().tools.iter().any(|tool| tool.name == "delegations_progress");
+    desk.chat("How is the agent doing?").await;
+    assert!(!offered(), "no Lookup without work");
+
+    desk.hand_over("Add a dark theme").await;
+    desk.advance(3);
+    desk.fakes.model.call("delegations_progress", "{}");
+    desk.chat("How is the agent doing?").await;
+    assert!(offered());
+    let read = desk.fakes.model.last_turn().exchanges.remove(0);
+    let line =
+        "- Pi in app, \"Add a dark theme\": works for 3 minutes, last step 3 minutes ago: Read src/main.rs";
+    assert!(read.result.contains(line) && read.connector_content, "{}", read.result);
 }

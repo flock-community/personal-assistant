@@ -2744,12 +2744,12 @@ impl DecisionSource for FakeDecisions {
         Ok(self.waiting.lock().unwrap().clone())
     }
 
-    async fn answer(&self, key: &str, answer: &MatterAnswer) -> Result<(), DecisionError> {
+    async fn answer(&self, key: &str, answer: &MatterAnswer) -> Result<String, DecisionError> {
         if let Some(failure) = self.failure.lock().unwrap().take() {
             return Err(failure);
         }
         self.answers.lock().unwrap().push((key.into(), answer.clone()));
-        Ok(())
+        Ok("The agent goes on.".into())
     }
 }
 

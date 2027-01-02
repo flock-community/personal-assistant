@@ -1,5 +1,7 @@
-import { useId, useRef, useState, type KeyboardEvent } from "react";
-import type { Matter } from "../capture/port";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { Delegations, Matter } from "../capture/port";
+import { AgentsAtWork } from "./AgentsAtWork";
+import type { AgentActions } from "./AgentsView";
 import { FeatureOff, TurnOnFeature, type OptionalFeature } from "./FeatureOff";
 import { LoadError, type FeatureOutcome } from "./FeaturesView";
 import { Icon } from "./Icon";
@@ -17,12 +19,17 @@ const CLOSED_SHOWN = 5;
 export function DecisionsView({
   feature,
   matters,
+  agents,
+  onProgress,
   onRetry,
   onTurnOn,
   onOpenFeature,
 }: {
   feature: OptionalFeature;
   matters: MattersState;
+  /** The work handed to agents, when the Agents Feature is on. */
+  agents?: Delegations;
+  onProgress: AgentActions["onProgress"];
   onRetry: () => Promise<void>;
   onTurnOn: () => Promise<FeatureOutcome>;
   /** The Feature on the Features page: its Settings, Privacy and switch. */
@@ -46,7 +53,9 @@ export function DecisionsView({
       ) : !view.on ? (
         <TurnOnFeature icon="decide" title={OFF} view={view} onTurnOn={onTurnOn} onOpenFeature={onOpenFeature} />
       ) : matters.list ? (
-        <Decisions matters={matters} list={matters.list.matters} />
+        <Decisions matters={matters} list={matters.list.matters}>
+          {agents && <AgentsAtWork listing={agents} onProgress={onProgress} />}
+        </Decisions>
       ) : matters.problem ? (
         <LoadError text={matters.problem} onRetry={matters.refresh} />
       ) : (
@@ -104,7 +113,7 @@ function Head({ matters, onOpenFeature }: { matters: MattersState; onOpenFeature
   );
 }
 
-function Decisions({ matters, list }: { matters: MattersState; list: Matter[] }) {
+function Decisions({ matters, list, children }: { matters: MattersState; list: Matter[]; children?: ReactNode }) {
   const { decide, waiting, closed } = grouped(list);
   const [all, setAll] = useState(false);
   const shown = all ? closed : closed.slice(0, CLOSED_SHOWN);
@@ -123,6 +132,7 @@ function Decisions({ matters, list }: { matters: MattersState; list: Matter[] })
       )}
       {decide.length > 0 && <Group title="Decide" matters={decide} actions={matters} />}
       {waiting.length > 0 && <Group title="Waiting for others" matters={waiting} actions={matters} />}
+      {children}
       {closed.length > 0 && (
         <section aria-labelledby="decisions-closed">
           <h3 id="decisions-closed" className="hud-label m-0 mb-3">
@@ -302,6 +312,8 @@ const STATES = { OPEN: "", ANSWERED: "Answered", DISMISSED: "No decision needed"
 function Closed({ matter, onReopen }: { matter: Matter; onReopen: () => Promise<string | undefined> }) {
   const [problem, setProblem] = useState<string>();
   const answer = answerText(matter);
+  const source = matter.sources.find(({ kind }) => kind === "SOURCE");
+  const href = source && sourceHref(source);
   return (
     <li>
       <div className="min-w-0 flex-1">
@@ -310,6 +322,12 @@ function Closed({ matter, onReopen }: { matter: Matter; onReopen: () => Promise<
           {STATES[matter.state]}
           {answer && `: ${answer}`}
           {matter.state !== "DISMISSED" && matter.outcome && ` · ${matter.outcome}`}
+          {href && (
+            <>
+              {" "}
+              <a href={href}>Open {source.label}</a>
+            </>
+          )}
         </p>
         {problem && (
           <p role="alert" className="m-0 text-sm text-danger">

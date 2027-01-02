@@ -3801,7 +3801,8 @@ body {
     overflow-wrap: anywhere;
   }
 
-  .decision-sources a {
+  .decision-sources a,
+  .decisions-closed p a {
     color: var(--color-link);
   }
 

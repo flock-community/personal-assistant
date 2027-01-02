@@ -152,8 +152,8 @@ function BriefForm({
   canStart?: boolean;
 }) {
   const [brief, setBrief] = useState(draft?.brief ?? "");
-  const [chosenAgent, setAgent] = useState<string>();
-  const [chosenFolder, setFolder] = useState<string>();
+  const [chosenAgent, setAgent] = useState(draft?.agent);
+  const [chosenFolder, setFolder] = useState(draft?.folder);
   const { busy, problem, act } = useAct();
   const id = useId();
   // A choice that left the list falls back to the first one on it, which is the one shown.

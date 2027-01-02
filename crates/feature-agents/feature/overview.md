@@ -8,6 +8,8 @@ The assistant can hand a piece of work to a coding agent on this computer: **Pi*
 
 **You can follow along.** The Agents view shows what the agent says, and which files and commands it uses, while it works and afterwards. When it is done, you also find a command there that opens its session in Pi or Claude Code, so you can go on with it yourself. The agent keeps that session in its own storage, and erasing the data of the assistant does not remove it.
 
+With the **chief of staff** on, what an agent finished or could not do also comes on your list of decisions.
+
 One agent works at a time, for at most an hour. You can stop it at any moment, and what it changed stays on its branch.
 
 **What you need:** `pi` or `claude` installed on this computer and signed in, and one folder.

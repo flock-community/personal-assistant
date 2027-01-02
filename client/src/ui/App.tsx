@@ -2761,6 +2761,8 @@ export function App() {
                   <DecisionsView
                     feature={chiefFeature}
                     matters={decisions}
+                    agents={agentsOn ? delegations : undefined}
+                    onProgress={agentActions.onProgress}
                     onRetry={async () => void (await featureActions.onList())}
                     onTurnOn={() => featureActions.onSwitch(CHIEF_OF_STAFF, true, false)}
                     onOpenFeature={() => openFeature(CHIEF_OF_STAFF)}

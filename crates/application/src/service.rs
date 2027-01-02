@@ -10,6 +10,7 @@ mod calendar_tools;
 mod consolidation;
 mod delegations;
 mod erase;
+mod follow;
 mod harness;
 mod local_writes;
 mod mail;
@@ -49,6 +50,7 @@ pub use calendar_tools::CalendarTools;
 pub use consolidation::ConsolidationService;
 pub use delegations::{AgentsConnector, DelegationService, Delegator};
 pub use erase::EraseService;
+pub use follow::{AgentProgress, FollowedAgents};
 pub use harness::{HarnessService, HarnessStart};
 pub use mail::MailService;
 pub use mail_acts::MailActService;
@@ -228,7 +230,7 @@ impl Services {
             Arc::new(CalendarEditor::new(ports.calendars.clone(), settings.clone(), ports.clock.clone()));
         let calendar_port: Arc<dyn crate::port::outbound::Calendar> =
             Arc::new(SwitchedCalendar::new(ports.calendar.clone(), settings.clone()));
-        let ports = Ports { model: memory.clone(), calendar: calendar_port, ..ports };
+        let mut ports = Ports { model: memory.clone(), calendar: calendar_port, ..ports };
         let vault = Arc::new(
             VaultService::new(ports.vault.clone(), ports.vault_settings.clone(), settings.get().vault)
                 .switched(settings.clone()),
@@ -236,10 +238,13 @@ impl Services {
         let mut connectors = ports.connectors.clone();
         let delegator = Arc::new(Delegator::new(&ports));
         connectors.push(Arc::new(AgentsConnector(delegator.clone())));
+        let followed = Arc::new(FollowedAgents(delegator.clone()));
+        ports.decision_sources.push(followed.clone());
         connectors.push(Arc::new(
             VaultTools::new(vault.clone()).with_decisions(ports.matters.clone(), settings.clone()),
         ));
         connectors.push(Arc::new(MatterTools::new(ports.matters.clone(), settings.clone())));
+        connectors.push(Arc::new(AgentProgress::new(followed, settings.clone())));
         let outbound = Arc::new(
             OutboundPort::new(
                 &connectors,

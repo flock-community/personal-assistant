@@ -1032,6 +1032,8 @@ pub struct OpenDecision {
     pub reason: String,
     /// An address in the client, such as `#/agents/…`, where the work is.
     pub link: Option<String>,
+    /// Since when it waits. One that waits long already is not put on the list any more.
+    pub since: DateTime<Utc>,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -1056,8 +1058,8 @@ pub trait DecisionSource: Send + Sync {
     /// What it waits for now. One that is left out no longer waits. An error leaves its Matters as they are.
     async fn open(&self) -> Result<Vec<OpenDecision>, DecisionError>;
 
-    /// The user's answer: the option picked, words of their own, or both.
-    async fn answer(&self, key: &str, answer: &MatterAnswer) -> Result<(), DecisionError>;
+    /// The user's answer: the option picked, words of their own, or both. Returns what came of it, in words for the user.
+    async fn answer(&self, key: &str, answer: &MatterAnswer) -> Result<String, DecisionError>;
 }
 
 /// The open note tasks a Round reads (ADR 0040): unchecked `- [ ]` lines in Vault notes.

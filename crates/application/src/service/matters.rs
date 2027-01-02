@@ -26,6 +26,9 @@ use crate::settings::{LiveSettings, RoundSettings, RoundSources};
 
 /// How long what was seen of a note, an event or a mail is remembered.
 const SEEN_DAYS: i64 = 90;
+/// What waits longer than this is not put on the list. Only the newest closed Matters are kept, so without a limit an
+/// old question the user answered could come back.
+const SOURCE_DAYS: i64 = 14;
 
 /// The chief of staff (ADR 0102). A sweep reads what a Round reads and the Tasks, and asks the model once which of it is
 /// stuck on a decision of the user. It writes only its own list. What an option does happens when the user picks it.
@@ -125,7 +128,8 @@ impl MatterService {
             let known = self.store.matters()?;
             let about = |matter: &Matter, key: &str| matter.from_source() == Some((source.id(), key));
             for decision in &waiting {
-                if !known.iter().any(|matter| about(matter, &decision.key)) {
+                let old = self.clock.now() - decision.since > Duration::days(SOURCE_DAYS);
+                if !old && !known.iter().any(|matter| about(matter, &decision.key)) {
                     let matter = from_source(&**source, decision, self.clock.now());
                     self.store.save_matter(&matter, CLOSED_KEPT)?;
                 }
@@ -330,7 +334,7 @@ impl MatterService {
                 return Ok(Err("What asked this is switched off.".into()));
             };
             return Ok(match source.answer(key, answer).await {
-                Ok(()) => Ok(format!("Passed on to {}.", source.name())),
+                Ok(outcome) => Ok(outcome),
                 Err(DecisionError::Gone) => Err("It is not waiting for an answer any more.".into()),
                 Err(DecisionError::Failed(why)) => Err(why),
             });

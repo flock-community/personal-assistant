@@ -38,7 +38,7 @@ struct HandOver {
 
 /// Starts the approved Delegations, one at a time, and keeps what comes of them.
 pub struct Delegator {
-    ports: Ports,
+    pub(super) ports: Ports,
     /// Held while an agent works, so one works at a time and Erase Everything can wait for it.
     working: tokio::sync::Mutex<()>,
     /// The one that works now, and how it is told to stop.
@@ -50,7 +50,7 @@ impl Delegator {
         Self { ports: ports.clone(), working: tokio::sync::Mutex::new(()), current: Mutex::new(None) }
     }
 
-    fn agents(&self) -> &dyn Agents {
+    pub(super) fn agents(&self) -> &dyn Agents {
         &*self.ports.agents
     }
 
@@ -71,7 +71,7 @@ impl Delegator {
         Ok((agent, brief))
     }
 
-    fn draft(&self, brief: String, source: Option<&str>) -> Delegation {
+    pub(super) fn draft(&self, brief: String, source: Option<&str>) -> Delegation {
         Delegation {
             id: DelegationId::mint(),
             session_id: None,
@@ -224,7 +224,7 @@ impl Delegator {
         Ok(())
     }
 
-    fn stop(&self, id: DelegationId) -> Result<Option<Delegation>, StoreError> {
+    pub(super) fn stop(&self, id: DelegationId) -> Result<Option<Delegation>, StoreError> {
         let current = self.current.lock().expect("the lock is not poisoned");
         let Some(mut found) = self.find(id)? else { return Ok(None) };
         match (&*current, found.state) {

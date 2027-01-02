@@ -3,6 +3,7 @@ Work gets stuck because a decision got buried. While you are idle, the assistant
 - **Decisions** is a row in the menu while this is on. It holds what you have to decide, what waits for someone else, and what was closed.
 - **You answer with a click or in your own words.** An option can add a Task, complete the Task it is about or move its due day, and says so before you pick it. Any other answer is recorded, and written in the Task too, unless that Task is kept in another app.
 - **Needs no decision** takes one away. It comes back only when the task, note or mail behind it changes.
+- **It follows your agents.** Work you handed to Pi or Claude Code comes on the list when it is finished, when it failed, and when the agent was silent for 15 minutes. Your answer can stop the agent, or become a draft for more work that you hand over in Agents. While an agent works, you see its last step here, and in a chat you can ask how it is going.
 - **It changes nothing by itself** and sends nothing to anyone. Everything it does, you picked.
 - **It remembers what you decided.** A later look asks again only when something new came up, and then says what you chose before. In a chat you can ask what you decided.
 - **The list stays short.** With as many decisions open as you allow, it stops looking for more until you answered one.
