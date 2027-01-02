@@ -76,4 +76,4 @@ createServer((req, res) => {
     };
     next();
   });
-}).listen(18000, "127.0.0.1");
+}).listen(Number(process.env.STUB_PORT ?? 18000), "127.0.0.1");

@@ -17,7 +17,8 @@ CI runs `make check` (`.github/workflows/rust.yml`) and the client's `npm run ch
 every pull request. It does not run the browser tests (`npm run e2e` in `client/`). To run the real backend from a
 worktree, follow `docs/agents/manual-e2e.md`. Every change must still be supported by some form of local verification:
 automated tests (`make check`, and `npm run check` in `client/`), a manual test, or a dry run. Say in the report which
-one you ran and what it showed.
+one you ran and what it showed. For a change to what the app does, use the `verify` skill: it runs the real app apart
+from the user's own and tries to break the change.
 
 ## Pull requests to try
 
