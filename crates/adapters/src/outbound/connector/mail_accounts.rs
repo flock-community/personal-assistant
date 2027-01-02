@@ -406,15 +406,13 @@ mod tests {
     /// removal failed halfway is not brought back by it.
     #[tokio::test]
     async fn a_new_password_does_not_bring_back_an_account_that_is_removed() {
-        use std::os::unix::fs::PermissionsExt as _;
         let (stored, approvals, _) = started();
-        let dir = tempfile::TempDir::new().unwrap();
-        let program = dir.path().join("logs-in-slowly");
-        std::fs::write(&program, "#!/bin/sh\nsleep 0.5\necho '{\"ok\":true}'\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Not written here: a program another test starts at that moment can still hold the file open for writing, and
+        // Linux then refuses to run it ("Text file busy").
+        let program = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/slow-login.sh");
         let storage = ExtensionStorage::new(stored.clone(), super::super::MAIL_ACCOUNTS);
-        let program = program.to_string_lossy().to_string();
-        let accounts = Arc::new(MailAccounts::start(program, None, storage, approvals.clone(), approvals));
+        let accounts =
+            Arc::new(MailAccounts::start(program.into(), None, storage, approvals.clone(), approvals));
         let replace = |accounts: Arc<MailAccounts>| async move {
             accounts.add("work", "Me@Example.org", "IMAP.example.org", "new-word").await.unwrap()
         };
