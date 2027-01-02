@@ -1240,7 +1240,7 @@ const MAX_CALENDAR_DAYS: i64 = 42;
 async fn get_calendar(cx: &Cx, request: api::get_calendar::Request) -> Result<api::get_calendar::Response> {
     let day = |text: Option<String>| text.map(|t| NaiveDate::parse_from_str(&t, "%Y-%m-%d").ok());
     let calendars = &inbound(cx).calendars;
-    let zone = calendars.zone().await;
+    let zone = calendars.zone();
     let span = match (day(request.queries.from), day(request.queries.to)) {
         (None, None) => None,
         (Some(Some(from)), Some(Some(to))) if from < to && (to - from).num_days() <= MAX_CALENDAR_DAYS => {
@@ -1254,7 +1254,7 @@ async fn get_calendar(cx: &Cx, request: api::get_calendar::Request) -> Result<ap
             );
         }
     };
-    let events = calendars.events(span).await?;
+    let events = calendars.events(span)?;
     Ok(api::get_calendar::Response200::new(dto::listed_calendar(&events, zone)).into())
 }
 
@@ -1325,22 +1325,22 @@ async fn delete_calendar(
 
 async fn create_event(cx: &Cx, request: api::create_event::Request) -> Result<api::create_event::Response> {
     let calendars = &inbound(cx).calendars;
-    let zone = calendars.zone().await;
-    calendar_answer(calendars.create_event(&event_input(request.body)).await, |e| {
+    let zone = calendars.zone();
+    calendar_answer(calendars.create_event(&event_input(request.body)), |e| {
         api::create_event::Response200::new(dto::calendar_event(&e, zone)).into()
     })
 }
 
 async fn edit_event(cx: &Cx, request: api::edit_event::Request) -> Result<api::edit_event::Response> {
     let calendars = &inbound(cx).calendars;
-    let zone = calendars.zone().await;
-    let edited = calendars.edit_event(&request.path.id, &event_input(request.body)).await;
+    let zone = calendars.zone();
+    let edited = calendars.edit_event(&request.path.id, &event_input(request.body));
     calendar_answer(edited, |e| api::edit_event::Response200::new(dto::calendar_event(&e, zone)).into())
 }
 
 async fn delete_event(cx: &Cx, request: api::delete_event::Request) -> Result<api::delete_event::Response> {
     let calendars = &inbound(cx).calendars;
-    let zone = calendars.zone().await;
+    let zone = calendars.zone();
     calendar_answer(calendars.delete_event(&request.path.id), |e| {
         api::delete_event::Response200::new(dto::calendar_event(&e, zone)).into()
     })
