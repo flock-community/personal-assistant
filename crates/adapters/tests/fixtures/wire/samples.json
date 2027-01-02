@@ -12,7 +12,8 @@
   {
    "endpoint": "AnswerApproval",
    "json": {
-    "choice": "ALWAYS"
+    "arguments": "{\"query\":\"visa\"}",
+    "choice": "ONCE"
    },
    "status": 200,
    "type": "ApprovalAnswer"
@@ -780,8 +781,8 @@
   {
    "endpoint": "AnswerApproval",
    "json": {
-    "code": "approval-choice-not-offered",
-    "description": "The tool does not offer ALWAYS"
+    "code": "approval-arguments-refused",
+    "description": "This request cannot be changed."
    },
    "status": 400,
    "type": "Problem"
@@ -3594,17 +3595,17 @@
      "approvalId": "00000000-0000-4000-8000-00000000003e",
      "arguments": "{\"limit\":3,\"query\":\"visa\"}",
      "connector": "stub",
+     "diff": "+ {\"limit\":3,\"query\":\"visa\"}",
+     "editable": true,
      "group": "00000000-0000-4000-8000-00000000003e",
-     "kind": "LOOKUP",
+     "kind": "OUTWARD_ACT",
      "offered": [
       "ONCE",
-      "SESSION",
-      "ALWAYS",
       "DENY"
      ],
      "requestedAt": "2026-09-24T10:00:03Z",
      "sessionId": "00000000-0000-4000-8000-00000000003f",
-     "tool": "search"
+     "tool": "plan"
     }
    ],
    "status": 200,
@@ -5737,6 +5738,22 @@
     "description": "Nothing was changed: the mail is not in Spam"
    },
    "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "GetApprovalEditor",
+   "json": {
+    "data": "{\"kind\":\"stub\"}"
+   },
+   "status": 200,
+   "type": "ApprovalEditor"
+  },
+  {
+   "endpoint": "GetApprovalEditor",
+   "json": {
+    "code": "approval-editor-not-found"
+   },
+   "status": 404,
    "type": "Problem"
   }
  ]

@@ -1,3 +1,4 @@
+pub mod ableton;
 pub mod calendar;
 pub mod connector;
 pub mod demo;

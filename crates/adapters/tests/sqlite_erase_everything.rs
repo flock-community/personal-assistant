@@ -188,6 +188,8 @@ fn fill(store: &SqliteStore) -> SessionId {
             call: exchange.call.clone(),
             arguments_hash: "hash".into(),
             diff: None,
+            editable: false,
+            edited: false,
             answers: vec![question.id],
             reply_id: reply.id,
             exchanges: vec![exchange.clone()],

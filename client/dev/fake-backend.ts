@@ -1080,6 +1080,7 @@ function requestApproval(
       group,
       sessionId,
       diff: undefined,
+      editable: false,
       ...template,
       requestedAt: new Date().toISOString(),
     };

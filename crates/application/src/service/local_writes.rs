@@ -35,6 +35,8 @@ pub(super) fn request(
         offered: vec![ApprovalChoice::Once, ApprovalChoice::Deny],
         arguments_hash: hash(&call.arguments),
         diff: Some(described(&call)),
+        editable: false,
+        edited: false,
         answers: turn.answers.to_vec(),
         reply_id: turn.reply_id,
         exchanges: turn.exchanges.to_vec(),

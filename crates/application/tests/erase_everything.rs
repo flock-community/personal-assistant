@@ -199,7 +199,7 @@ async fn wrote_in_the_vault(notes: &[(&str, &str)]) -> App {
         app.fakes.model.call("vault_write", &arguments);
         app.send(None, "write it down").await;
         let request = app.approvals.pending().await.unwrap().remove(0);
-        app.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
+        app.approvals.answer(request.id, ApprovalChoice::Once, None, None).await.unwrap();
         app.replies.all_idle().await;
     }
     app
@@ -441,7 +441,7 @@ async fn a_write_that_failed_over_the_users_own_note_leaves_no_destination_and_t
     app.fakes.model.call("vault_write", r##"{"path":"Journal/Plan","content":"# Plan"}"##);
     app.send(None, "write it down").await;
     let request = app.approvals.pending().await.unwrap().remove(0);
-    app.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
+    app.approvals.answer(request.id, ApprovalChoice::Once, None, None).await.unwrap();
     app.replies.all_idle().await;
     assert_eq!(DisclosureStore::all(app.fakes.store.as_ref()).unwrap()[0].destination, None);
 

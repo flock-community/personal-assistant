@@ -131,7 +131,7 @@ async fn a_write_is_an_outward_act_asked_once_and_lands_where_the_model_named_af
     assert_eq!(request.offered, [ApprovalChoice::Once, ApprovalChoice::Deny]);
     assert_eq!(app.fakes.vault.get("Assistant/Research/Heat pumps.md"), None);
 
-    app.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
+    app.approvals.answer(request.id, ApprovalChoice::Once, None, None).await.unwrap();
     app.replies.all_idle().await;
 
     assert_eq!(app.fakes.vault.get("Assistant/Research/Heat pumps.md").as_deref(), Some("# Heat pumps"));
@@ -163,7 +163,7 @@ async fn a_write_over_an_existing_note_is_refused_and_the_model_is_told_why() {
     app.send(None, "write the plan").await;
     let request = app.approvals.pending().await.unwrap().remove(0);
 
-    app.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
+    app.approvals.answer(request.id, ApprovalChoice::Once, None, None).await.unwrap();
     app.replies.all_idle().await;
 
     assert_eq!(app.fakes.vault.get("Assistant/Plan.md").as_deref(), Some("mine"));
@@ -448,7 +448,7 @@ async fn asked(app: &App, message: &str) -> PendingApproval {
 }
 
 async fn approve(app: &App, request: &PendingApproval) {
-    app.approvals.answer(request.id, ApprovalChoice::Once, None).await.unwrap();
+    app.approvals.answer(request.id, ApprovalChoice::Once, None, None).await.unwrap();
     app.replies.all_idle().await;
 }
 

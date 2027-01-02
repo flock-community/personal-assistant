@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use pa_domain::connector::{ApprovalChoice, ApprovalOrigin, Disclosure, PendingApproval, StandingApproval};
+use pa_domain::connector::{
+    ApprovalChoice, ApprovalOrigin, ApprovalStatus, Disclosure, PendingApproval, StandingApproval,
+};
 use pa_domain::egress::BlockedCall;
 use pa_domain::model::{ApprovalId, DisclosureId};
 
@@ -29,16 +31,39 @@ impl Approvals for ApprovalService {
         id: ApprovalId,
         choice: ApprovalChoice,
         reason: Option<String>,
+        arguments: Option<String>,
     ) -> Result<AnswerOutcome, StoreError> {
         let ports = &self.ports;
         let Some(request) = ports.approvals.find(id)? else { return Ok(AnswerOutcome::Unknown) };
         if !request.offered.contains(&choice) {
             return Ok(AnswerOutcome::NotOffered);
         }
+        // A refusal sends nothing, so a change to what it would have sent means nothing.
+        let arguments = arguments.filter(|_| choice != ApprovalChoice::Deny);
+        let revision = match &arguments {
+            Some(arguments) if request.status == ApprovalStatus::Pending => {
+                match self.replies.outbound().revise(&request, arguments) {
+                    Ok(revision) => Some(revision),
+                    Err(why) => return Ok(AnswerOutcome::Invalid(why)),
+                }
+            }
+            _ => None,
+        };
         let now = ports.clock.now();
         let reason =
             reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty() && choice == ApprovalChoice::Deny);
         let first = in_transaction(ports.transactions.as_ref(), || {
+            // Unchanged arguments are no change: the request stays as the model wrote it.
+            if let Some(revision) = revision.as_ref().filter(|r| r.arguments_hash != request.arguments_hash)
+                && !ports.approvals.revise(
+                    id,
+                    &revision.arguments,
+                    &revision.arguments_hash,
+                    revision.diff.as_deref(),
+                )?
+            {
+                return Ok(false);
+            }
             let first = ports.approvals.answer(id, choice, reason.as_deref(), now)?;
             // A closed Session has ended its Session Approvals: this answer allows the one call.
             let open = ports.sessions.find(&request.session_id)?.is_some_and(|s| !s.is_closed());
@@ -66,6 +91,14 @@ impl Approvals for ApprovalService {
         tracing::debug!(approval = %id, session = %request.session_id, choice = choice.name(), "answered");
         self.replies.resume(&request.session_id, id);
         Ok(AnswerOutcome::Recorded(recorded))
+    }
+
+    async fn editor(&self, id: ApprovalId) -> Result<Option<String>, StoreError> {
+        let Some(request) = self.ports.approvals.find(id)? else { return Ok(None) };
+        if request.status != ApprovalStatus::Pending || !request.editable {
+            return Ok(None);
+        }
+        Ok(self.replies.outbound().editor(&request).await)
     }
 
     async fn pending(&self) -> Result<Vec<PendingApproval>, StoreError> {

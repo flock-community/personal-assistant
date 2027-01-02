@@ -82,7 +82,7 @@ impl App {
 
     async fn answer(&self, choice: ApprovalChoice) {
         for request in self.pending().await {
-            self.approvals.answer(request.id, choice, None).await.unwrap();
+            self.approvals.answer(request.id, choice, None, None).await.unwrap();
         }
         self.replies.all_idle().await;
     }

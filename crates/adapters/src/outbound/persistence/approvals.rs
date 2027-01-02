@@ -106,7 +106,7 @@ fn choice(text: &str, column: usize) -> rusqlite::Result<ApprovalChoice> {
     ApprovalChoice::parse(text).ok_or_else(|| invalid(column, "unknown choice"))
 }
 
-const APPROVAL_COLUMNS: &str = "id, session_id, connector, tool, kind, offered, call_id, model_tool, arguments, arguments_hash, answers, reply_id, exchanges, requested_at, status, choice, reason, result, resumed, progress, diff, group_id";
+const APPROVAL_COLUMNS: &str = "id, session_id, connector, tool, kind, offered, call_id, model_tool, arguments, arguments_hash, answers, reply_id, exchanges, requested_at, status, choice, reason, result, resumed, progress, diff, group_id, editable, edited";
 
 fn to_approval(row: &Row<'_>) -> rusqlite::Result<PendingApproval> {
     let offered: String = row.get(5)?;
@@ -126,6 +126,8 @@ fn to_approval(row: &Row<'_>) -> rusqlite::Result<PendingApproval> {
         call: ToolCall { id: row.get(6)?, name: row.get(7)?, arguments: row.get(8)? },
         arguments_hash: row.get(9)?,
         diff: row.get(20)?,
+        editable: row.get::<_, i64>(22)? == 1,
+        edited: row.get::<_, i64>(23)? == 1,
         answers: split_ids(&row.get::<_, String>(10)?).into_iter().map(MessageId).collect(),
         reply_id: message_id(row.get(11)?),
         exchanges: from_json(&row.get::<_, String>(12)?)?,
@@ -217,8 +219,8 @@ impl ApprovalStore for SqliteStore {
         self.with(|c| {
             c.execute(
                 "INSERT INTO approvals (id, session_id, connector, tool, kind, offered, call_id, model_tool, arguments,
-                   arguments_hash, answers, reply_id, exchanges, requested_at, status, diff, group_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+                   arguments_hash, answers, reply_id, exchanges, requested_at, status, diff, group_id, editable, edited)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
                 params![
                     Id(a.id.0),
                     a.session_id.0,
@@ -237,6 +239,8 @@ impl ApprovalStore for SqliteStore {
                     a.status.name(),
                     a.diff,
                     Id(a.group.0),
+                    a.editable,
+                    a.edited,
                 ],
             )
         })
@@ -265,6 +269,23 @@ impl ApprovalStore for SqliteStore {
                 "UPDATE approvals SET status = ?1, choice = ?2, reason = ?3, answered_at = ?4
                  WHERE id = ?5 AND status = 'PENDING'",
                 params![status.name(), choice.name(), reason, encode_instant(at), Id(id.0)],
+            )
+        })
+        .map(|updated| updated == 1)
+    }
+
+    fn revise(
+        &self,
+        id: ApprovalId,
+        arguments: &str,
+        arguments_hash: &str,
+        diff: Option<&str>,
+    ) -> Result<bool, StoreError> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE approvals SET arguments = ?1, arguments_hash = ?2, diff = ?3, edited = 1
+                 WHERE id = ?4 AND status = 'PENDING'",
+                params![arguments, arguments_hash, diff, Id(id.0)],
             )
         })
         .map(|updated| updated == 1)

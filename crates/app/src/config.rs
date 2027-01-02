@@ -4,6 +4,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
+use pa_adapters::outbound::ableton::{AbletonSetup, Places};
 use pa_adapters::outbound::model::{Engine, ModelServer};
 use pa_adapters::outbound::model_download::HubToken;
 use pa_application::harness::{ConnectorSwitches, Harness};
@@ -39,6 +40,7 @@ pub struct Config {
     pub attachments: AttachmentSettings,
     pub approvals: ApprovalSettings,
     pub demo: DemoConfig,
+    pub ableton: AbletonConfig,
 }
 
 /// Demo mode (ADR 0073): real inference over fixture data. Gmail, the calendar and the Todoist Extension answer from the
@@ -55,6 +57,15 @@ impl Default for DemoConfig {
     fn default() -> Self {
         Self { enabled: false, fixtures: "demo".into(), folder: ".demo".into() }
     }
+}
+
+/// Ableton Live on this machine (ADR 0098). Both are trusted local configuration: the backend starts the program
+/// `program` names and writes its Remote Script into `user_library`. Blank, each is the place Live's installer uses.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct AbletonConfig {
+    pub program: String,
+    pub user_library: String,
 }
 
 /// The user's Vault (ADR 0037): their own folder of notes, off while `path` is blank. A Vault the user saves in the
@@ -724,6 +735,17 @@ impl Config {
     /// without a home folder.
     pub fn speech_models_dir(&self, environment: &dyn Environment) -> Option<PathBuf> {
         expand_home(&self.transcription.models_dir, environment)
+    }
+
+    /// Where Live is on this machine: the configured paths, or the ones Live's installer uses, when they exist.
+    pub fn ableton_setup(&self, environment: &dyn Environment) -> AbletonSetup {
+        let folder = |name: &str| environment.var(name).map(PathBuf::from);
+        let places = Places {
+            home: folder("USERPROFILE").or_else(|| folder("HOME")),
+            program_data: folder("ProgramData"),
+            applications: cfg!(target_os = "macos").then(|| PathBuf::from("/Applications")),
+        };
+        AbletonSetup::find(&self.ableton.program, &self.ableton.user_library, &places)
     }
 
     /// The folder of the chat models and the ones the user can download into it (ADR 0092), as the Makefile hands them

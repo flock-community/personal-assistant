@@ -626,6 +626,7 @@ export function App() {
     id: ApprovalId,
     choice: ApprovalChoice,
     reason?: string,
+    changed?: string,
   ) {
     setAnswering((current) => new Set(current).add(id));
     try {
@@ -633,6 +634,7 @@ export function App() {
         id,
         choice,
         reason,
+        changed,
       );
       const replies = messages.filter(
         (message) => message.role === "assistant",
@@ -2998,12 +3000,21 @@ export function App() {
                         <ApprovalCard
                           key={card!.request.approvalId}
                           card={card!}
-                          onAnswer={(choice, reason) =>
+                          onAnswer={(choice, reason, changed) =>
                             onAnswerApproval(
                               card!.request.approvalId,
                               choice,
                               reason,
+                              changed,
                             )
+                          }
+                          loadEditor={() =>
+                            transportRef.current.getApprovalEditor(
+                              card!.request.approvalId,
+                            )
+                          }
+                          onTalk={() =>
+                            setOffered({ key: Date.now(), text: "About this plan: " })
                           }
                         />
                       ) : (

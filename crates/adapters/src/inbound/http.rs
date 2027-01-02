@@ -21,6 +21,7 @@ use pa_contract::Wire;
 use pa_contract::endpoint as api;
 use pa_contract::endpoint::open_reply_stream::OpenReplyStream;
 use pa_contract::model::approval_answer::ApprovalAnswer;
+use pa_contract::model::approval_editor::ApprovalEditor;
 use pa_contract::model::assistant_name::AssistantName;
 use pa_contract::model::attachment_id::AttachmentId as WireAttachmentId;
 use pa_contract::model::audit_export::AuditExport;
@@ -160,6 +161,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         run_round::RunRound,
         answer_approval::AnswerApproval,
         list_pending_approvals::ListPendingApprovals,
+        get_approval_editor::GetApprovalEditor,
         list_standing_approvals::ListStandingApprovals,
         revoke_standing_approval::RevokeStandingApproval,
         list_disclosures::ListDisclosures,
@@ -1940,21 +1942,40 @@ async fn answer_approval(
     request: api::answer_approval::Request,
 ) -> Result<api::answer_approval::Response> {
     let Some(id) = uuid(&request.path.id.value).map(ApprovalId) else { return approval_not_found() };
-    let ApprovalAnswer { choice, reason } = request.body;
+    let ApprovalAnswer { choice, reason, arguments } = request.body;
     let choice = dto::approval_choice(choice);
-    Ok(match inbound(cx).approvals.answer(id, choice, reason).await? {
+    Ok(match inbound(cx).approvals.answer(id, choice, reason, arguments).await? {
         AnswerOutcome::Unknown => approval_not_found()?,
         AnswerOutcome::NotOffered => problem(
             StatusCode::BAD_REQUEST,
             "approval-choice-not-offered",
             Some(format!("The tool does not offer {}", choice.name())),
         )?,
+        AnswerOutcome::Invalid(why) => {
+            problem(StatusCode::BAD_REQUEST, "approval-arguments-refused", Some(why))?
+        }
         AnswerOutcome::Recorded(approval) => {
             api::answer_approval::Response200::new(dto::approval_decision(&approval)).into()
         }
         AnswerOutcome::Conflict(approval) => {
             api::answer_approval::Response409::new(dto::approval_decision(&approval)).into()
         }
+    })
+}
+
+/// What the editor of a pending request offers to choose from (ADR 0099). 404 when the request is not pending or its
+/// tool has no editor.
+async fn get_approval_editor(
+    cx: &Cx,
+    request: api::get_approval_editor::Request,
+) -> Result<api::get_approval_editor::Response> {
+    let editor = match uuid(&request.path.id.value) {
+        Some(id) => inbound(cx).approvals.editor(ApprovalId(id)).await?,
+        None => None,
+    };
+    Ok(match editor {
+        Some(data) => api::get_approval_editor::Response200::new(ApprovalEditor { data }).into(),
+        None => problem(StatusCode::NOT_FOUND, "approval-editor-not-found", None)?,
     })
 }
 

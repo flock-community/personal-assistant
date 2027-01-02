@@ -2010,6 +2010,7 @@ type ApprovalRequest {
   kind: ToolKind,
   arguments: String,
   diff: String?,
+  editable: Boolean,
   offered: ApprovalChoice[],
   requestedAt: Instant
 }
@@ -2058,10 +2059,13 @@ endpoint OpenReplyStream GET /sessions/{id: SessionId}/stream -> {
   404 -> Problem
 }
 
-/* The user's answer to an ApprovalRequest. reason is only kept with DENY and goes to the model with the refusal. */
+/* The user's answer to an ApprovalRequest. reason is only kept with DENY and goes to the model with the refusal.
+   arguments is what the user changed the request to before allowing it, for an ApprovalRequest that is editable
+   (ADR 0099); the backend checks it as it checks the model's call, and ignores it with DENY. */
 type ApprovalAnswer {
   choice: ApprovalChoice,
-  reason: String?
+  reason: String?,
+  arguments: String?
 }
 
 /* The recorded answer. choice is absent for WITHDRAWN: a new Message from the user withdrew the request. */
@@ -2072,7 +2076,8 @@ type ApprovalDecision {
   reason: String?
 }
 
-/* Only the first answer counts. 400 approval-choice-not-offered: the tool does not offer that choice. 409: the request
+/* Only the first answer counts. 400 approval-choice-not-offered: the tool does not offer that choice. 400
+   approval-arguments-refused: the changed arguments are refused, with the reason; the request still waits. 409: the request
    was answered or withdrawn already; the body is the recorded decision, to show instead of the second answer. The
    reply to an ALLOWED or DENIED answer is not in this response: it streams over the ReplyStream and is stored. */
 endpoint AnswerApproval POST ApprovalAnswer /approvals/{id: ApprovalId}/answer -> {
@@ -2080,6 +2085,19 @@ endpoint AnswerApproval POST ApprovalAnswer /approvals/{id: ApprovalId}/answer -
   400 -> Problem
   404 -> Problem
   409 -> ApprovalDecision
+}
+
+/* What the editor of an editable ApprovalRequest offers to choose from (ADR 0099). data is JSON whose kind says which
+   editor it is for, such as ableton-set: the instruments, drum kits and audio effects of Live's library and the limits
+   of a plan. */
+type ApprovalEditor {
+  data: String
+}
+
+/* 404 approval-editor-not-found: the request is not pending, or its tool has no editor. */
+endpoint GetApprovalEditor GET /approvals/{id: ApprovalId}/editor -> {
+  200 -> ApprovalEditor
+  404 -> Problem
 }
 
 /* Requests waiting for an answer, oldest first, for a device that missed the APPROVAL_NEEDED event. They never expire. */

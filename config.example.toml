@@ -218,6 +218,13 @@ url = "http://127.0.0.1:8888"
 [connectors.todoist]
 url = "https://api.todoist.com"
 
+# Ableton Live (ADR 0098): the assistant prepares a set in the Live on this machine, after an Approval that shows the
+# plan. You install its Remote Script and switch it on in the client's Features page. Blank, program is the newest Live
+# its installer put on this machine and user_library is Live's own User Library; set them when yours are elsewhere.
+[ableton]
+program = ""
+user_library = ""
+
 # The Things 3 Extension (ADR 0090), one of the task Extensions the backend ships. It reads and writes your Things 3
 # tasks through JXA/osascript. No token is needed: the assistant connects to Things 3 on this machine directly.
 # Connect it in the client's Features page, and choose there which projects are kept as Linked Tasks. macOS only.

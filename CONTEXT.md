@@ -257,6 +257,10 @@ _Avoid_: Synced calendar, imported calendar, subscription, remote calendar
 One entry in a Calendar: a title, a start and an end or a whole day, a place and notes. An Event of a Local Calendar does not repeat and may name the mail or Task it came from. An Event of a Linked Calendar can be one occurrence of a series at the Connector; a change acts on that occurrence only. Attendees are shown and never written.
 _Avoid_: Appointment, meeting, item
 
+**Set plan**:
+What the assistant proposes to add to the set that is open in Ableton Live: a tempo and a few tracks, each with a name, one instrument and effects, by the names Live's library lists, and for each device a few settings, such as the Attack of an envelope. The user sees the whole plan in one Approval. A plan only adds: it names nothing to remove or change, writes no notes, and does not save the set. Live is on this machine, so the model reaches it through tools offered like a Connector's, as it does the Vault (ADR 0098).
+_Avoid_: Template, starter kit (the build carries no fixed plan; the model designs each one), project, session (a Session is a conversation), arrangement
+
 **Lookup**:
 Reading from a Connector. What the request carries, such as search words, leaves the Custody Boundary; what comes back is text written by someone other than the user.
 _Avoid_: Fetch, sourcing, retrieval

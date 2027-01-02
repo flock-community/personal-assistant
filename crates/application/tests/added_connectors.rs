@@ -19,6 +19,7 @@ fn tool(name: &str, description: &str, kind: ToolKind) -> ConnectorTool {
         parameters_schema: "{}".into(),
         kind,
         choices: vec![ApprovalChoice::Once, ApprovalChoice::Session],
+        editable: false,
     }
 }
 
@@ -51,7 +52,7 @@ async fn the_pending(app: &App) -> PendingApproval {
 
 async fn answer(app: &App, choice: ApprovalChoice) {
     let id = the_pending(app).await.id;
-    app.approvals.answer(id, choice, None).await.unwrap();
+    app.approvals.answer(id, choice, None, None).await.unwrap();
     app.replies.all_idle().await;
 }
 

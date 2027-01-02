@@ -1408,7 +1408,7 @@ async fn a_tool_of_an_mcp_server_the_user_added_is_called_after_an_approval_with
     let pending = pa_application::port::inbound::Approvals::pending(approvals.as_ref()).await.unwrap();
     assert_eq!((pending[0].connector.as_str(), pending[0].tool.as_str()), ("mcp-home", "lights"));
     let once = pa_domain::connector::ApprovalChoice::Once;
-    pa_application::port::inbound::Approvals::answer(approvals.as_ref(), pending[0].id, once, None)
+    pa_application::port::inbound::Approvals::answer(approvals.as_ref(), pending[0].id, once, None, None)
         .await
         .unwrap();
     app.services.replies.all_idle().await;

@@ -425,6 +425,7 @@ fn tool(
         parameters_schema: schema.into(),
         kind,
         choices: choices.to_vec(),
+        editable: false,
     }
 }
 

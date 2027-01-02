@@ -11,6 +11,7 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use pa_adapters::inbound::origin::TrustedOrigins;
 use pa_adapters::inbound::{Inbound, ReplyStreamHub, http};
+use pa_adapters::outbound::ableton::{AbletonConnector, AbletonLive};
 use pa_adapters::outbound::calendar::{self as ics, GuardedGet, IcsExtension};
 use pa_adapters::outbound::connector::{
     ConnectorProcess, GmailConnector, GmailCredentials, GmailSignIn, MAIL_ACCOUNTS, MailAccounts,
@@ -158,6 +159,13 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         let search = WebSearchConnector::new(url, Arc::new(store.clone())).map_err(anyhow::Error::msg)?;
         connectors.push(Arc::new(search));
     }
+    let extension_storage: Arc<dyn ExtensionStore> = Arc::new(store.clone());
+    // Ableton Live (ADR 0098): always listed, and off until the user switches it on in the Features page.
+    let live = Arc::new(AbletonLive::new(
+        config.ableton_setup(environment),
+        features::ableton::switched_on(&extension_storage)?,
+    ));
+    connectors.push(Arc::new(AbletonConnector::new(live.clone())));
     let notebook_path = config.notebook_folder(environment);
     let notebook: Option<Arc<dyn NotebookFolder>> = notebook_path.clone().map(|path| {
         let dir = NotebookDirectory::new(path);
@@ -169,7 +177,6 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     // The Notebook may lie inside the Vault; its pages reach the model through Recall only (ADR 0008).
     let vault = VaultDirectory::new(notebook_path, environment.var("HOME").map(Into::into));
     let blocked: Arc<dyn BlockedCallLog> = Arc::new(store.clone());
-    let extension_storage: Arc<dyn ExtensionStore> = Arc::new(store.clone());
     let task_extensions = extensions::registered(config, &extension_storage, &blocked, demo_tasks)?;
     let mcp_servers = Arc::new(McpServers::new(
         ExtensionStorage::new(extension_storage.clone(), pa_feature_mcp::ID),
@@ -215,7 +222,7 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         vault_settings: Arc::new(store.clone()),
         task_extensions,
         sync: Arc::new(store.clone()),
-        extension_storage,
+        extension_storage: extension_storage.clone(),
     };
     let calendar_store = ports.calendars.clone();
     let start = HarnessStart {
@@ -231,7 +238,15 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
     services.harness.on_thinking_changed(Arc::new(move |on| model.set_thinking(on)));
     let trusted = TrustedOrigins::new(&config.server.trusted_origins)?;
     let mail_accounts = mail_accounts.map(|accounts| accounts as Arc<dyn MailAccountSetup>);
-    let features = Arc::new(features::registry(config, &services, gmail_sign_in, mail_accounts, mcp_servers));
+    let features = Arc::new(features::registry(
+        config,
+        &services,
+        gmail_sign_in,
+        mail_accounts,
+        mcp_servers,
+        live,
+        extension_storage,
+    ));
     let addresses = Arc::new(calendars::IcsAddresses::new(ics_storage, calendar_sync.clone()));
     let builder = trusted
         .guard(Router::builder())

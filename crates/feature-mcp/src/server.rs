@@ -165,6 +165,7 @@ impl Connector for Server {
             parameters_schema: tool.schema.clone(),
             kind: if tool.used == Use::Lookup { ToolKind::Lookup } else { ToolKind::OutwardAct },
             choices: vec![ApprovalChoice::Once, ApprovalChoice::Session],
+            editable: false,
         })
         .collect()
     }

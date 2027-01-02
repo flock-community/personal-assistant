@@ -158,6 +158,7 @@ fn two_accounts() -> (Fakes, Arc<StubConnector>) {
         parameters_schema: "{}".into(),
         kind: ToolKind::Lookup,
         choices: vec![ApprovalChoice::Once],
+        editable: false,
     };
     let work = StubConnector::with_tools("mail-work", vec![tool("search_messages"), tool("get_message")]);
     let mut fakes = Fakes::new().with_gmail();

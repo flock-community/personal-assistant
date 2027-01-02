@@ -452,6 +452,7 @@ fn work(acts: &[MailAct]) -> StubConnector {
         parameters_schema: "{}".into(),
         kind: ToolKind::OutwardAct,
         choices: vec![ApprovalChoice::Once, ApprovalChoice::Session],
+        editable: false,
     });
     let work = StubConnector::with_tools("mail-work", tools.collect());
     *work.result.lock().unwrap() = Some(r#"{"id":"mail-work_1-a","in_spam":true}"#.into());
