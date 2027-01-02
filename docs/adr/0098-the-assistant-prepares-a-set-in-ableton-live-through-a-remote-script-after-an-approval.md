@@ -34,8 +34,8 @@ parameters of each device it loaded, as one undo step where Live has those for a
 is already in the set, so none can load a device over the user's own. It has no command that removes, renames or saves
 anything, and none that reads a clip, audio or a file.
 
-**The version of the script.** The script carries a number, raised with every change to its commands. A Live that
-started before the user updated the script still runs the older one. The backend compares the number `ping` answers
+**The version of the script.** The script carries a number, raised with every change to its commands or its link. A Live
+that started before the user updated the script still runs the older one. The backend compares the number `ping` answers
 with the one it ships: when Live's is older, `library` and `prepare` change nothing and say that Live must be started
 again, and the Feature says so too.
 
@@ -126,7 +126,8 @@ start it again; a Live the user closed can be started again.
 
 - **The link has no authentication.** While Live runs with the script chosen, any program on this machine can ask it
   for the names above, set the tempo and add tracks to the open set. It cannot remove anything through it, and cannot
-  load a device onto a track that is already there. This is an accepted risk,
+  load a device onto a track that is already there. A web page cannot ask it anything: the script closes a
+  connection at the first line that is not a JSON object, such as an HTTP request line. This is an accepted risk,
   as the backend's own API has none either (ADR 0036). We open it again when the server gets authentication.
 - **The egress test** names `crates/adapters/src/outbound/ableton.rs` as a place that opens a connection and starts a
   process, and a new test pins its one connection to loopback (amends ADR 0020 and ADR 0068).
@@ -146,8 +147,8 @@ start it again; a Live the user closed can be started again.
 - **Rounds** (ADR 0040) get neither tool.
 - **The backend in WSL** reaches a Live on Windows when `ableton.program` and `ableton.user_library` name the Windows
   paths under `/mnt/c` and WSL shares loopback with Windows. Nothing finds them on its own there.
-- **The script is tested outside Live** for how it finds a parameter and a value, with stand-ins for Live's
-  parameters: `python -m unittest discover -s crates/adapters/src/outbound/ableton`. CI does not run it. A number
+- **The script is tested outside Live** for its link and for how it finds a parameter and a value, with stand-ins for
+  Live's parameters: `python -m unittest discover -s crates/adapters/src/outbound/ableton`. CI does not run it. A number
   without a unit is read in the base unit of what the parameter shows, so `2` on an envelope time is 2 s.
 - **Packaging.** The Feature lives in `features/` of the composition root and is named as not yet in a crate
   (ADR 0069).

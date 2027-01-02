@@ -26,8 +26,8 @@ except ImportError:
 HOST = "127.0.0.1"
 PORT = 19745
 # The backend compares this with the VERSION of the script it ships: a Live that still runs an older one is told to
-# start again. Raise it with every change to the commands.
-VERSION = 3
+# start again. Raise it with every change to the commands or the link.
+VERSION = 4
 # A request is one short line; a connection that sends more than this without ending a line is dropped.
 MAX_REQUEST_BYTES = 1000000
 
@@ -117,7 +117,12 @@ class PersonalAssistant(ControlSurface):
                 line, buffer = buffer.split(b"\n", 1)
                 if not line.strip():
                     continue
-                reply = json.dumps(self._handle(line)).encode("utf-8") + b"\n"
+                request = _request(line)
+                if request is None:
+                    self._drop(conn)
+                    buffer = b""
+                    break
+                reply = json.dumps(self._handle(request)).encode("utf-8") + b"\n"
                 try:
                     conn.settimeout(5.0)
                     conn.sendall(reply)
@@ -131,9 +136,8 @@ class PersonalAssistant(ControlSurface):
             elif conn in self._clients:
                 self._clients[conn] = buffer
 
-    def _handle(self, line):
+    def _handle(self, request):
         try:
-            request = json.loads(line.decode("utf-8"))
             command = getattr(self, "_cmd_" + str(request.get("cmd", "")), None)
             if command is None:
                 return {"ok": False, "error": "unknown"}
@@ -250,6 +254,15 @@ class PersonalAssistant(ControlSurface):
             else:
                 raise LookupError(name)
         return item
+
+
+def _request(line):
+    """The JSON object of the line, else None: a web page can reach the port too, but its HTTP request line is none."""
+    try:
+        request = json.loads(line.decode("utf-8"))
+    except Exception:
+        return None
+    return request if isinstance(request, dict) else None
 
 
 def _words(name):

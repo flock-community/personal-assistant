@@ -1,11 +1,14 @@
-# Tests of how the Remote Script finds a parameter and a value (ADR 0098), against stand-ins for Live's parameters.
+# Tests of the Remote Script's link and of how it finds a parameter and a value (ADR 0098), against stand-ins for
+# Live's parameters.
 # Live is not needed:
 #
 #   python -m unittest discover -s crates/adapters/src/outbound/ableton
+import json
+import socket
 import unittest
 
 import remote_script
-from remote_script import _number, _parameter, _value
+from remote_script import PersonalAssistant, _number, _parameter, _value
 
 
 class Parameter(object):
@@ -110,6 +113,44 @@ class FindingAValue(unittest.TestCase):
         kind = Parameter("Filter Type", low=0, high=2, items=["Lowpass", "Highpass", "Bandpass"])
         self.assertIsNone(_value(kind, "Notch"))
         self.assertIsNone(_value(Parameter("Attack", shows=time_shown), "long"))
+
+
+class Script(PersonalAssistant):
+    def __init__(self, server):
+        self._server = server
+        self._clients = {}
+        self.ran = []
+
+    def log_message(self, message):
+        pass
+
+    def _cmd_run(self, request):
+        self.ran.append(request["name"])
+
+
+class TheLink(unittest.TestCase):
+    def test_a_line_that_is_no_json_object_ends_the_connection_and_a_failing_command_does_not(self):
+        server = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(server.close)
+        server.setblocking(False)
+        script = Script(server)
+        run = b'{"cmd": "run", "name": "page"}\n'
+        for foreign in (b"POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", b"[]\n", b"\xff\n"):
+            with self.subTest(foreign), socket.create_connection(server.getsockname(), timeout=5) as client:
+                client.sendall(b'{"cmd": "zzz"}\n\n{"cmd": "run"}\n{"cmd": "run", "name": "ours"}\n' + foreign + run)
+                script.ran = []
+                script._poll()
+                self.assertEqual(script.ran, ["ours"])
+                self.assertEqual(script._clients, {})
+                with client.makefile() as replies:
+                    self.assertEqual(
+                        [json.loads(reply) for reply in replies],
+                        [
+                            {"ok": False, "error": "unknown"},
+                            {"ok": False, "error": "not-found"},
+                            {"ok": True, "result": None},
+                        ],
+                    )
 
 
 class OutsideLive(unittest.TestCase):
