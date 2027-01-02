@@ -258,6 +258,47 @@ async fn a_full_list_asks_the_model_nothing() {
 }
 
 #[tokio::test]
+async fn what_did_not_fit_on_the_list_is_looked_at_again_once_there_is_room() {
+    let mut settings = on();
+    settings.chief_of_staff.max_open = 1;
+    let desk = Desk::with(Fakes::new(), settings);
+    desk.task("Renew the passport", Some("2026-11-10")).await;
+    desk.task("Choose a school", Some("2026-11-11")).await;
+    let matter = desk.raised(PLAIN).await;
+    assert_eq!(desk.wakes_asked().await, 0, "the list is full");
+
+    changed(desk.pick(&matter, 0).await);
+
+    assert_eq!(desk.wakes_asked().await, 1);
+    let prompt = desk.prompts().pop().unwrap();
+    assert!(prompt.contains("Choose a school"), "{prompt}");
+    assert_eq!(desk.wakes_asked().await, 0, "the model found nothing in it");
+}
+
+#[tokio::test]
+async fn an_answered_linked_task_that_stands_still_does_not_come_back() {
+    let desk = Desk::new();
+    let remote = RemoteTask {
+        id: "r1".into(),
+        project_id: "p1".into(),
+        parent: None,
+        title: "Renew the passport".into(),
+        description: "As it was".into(),
+        done: false,
+        due: None,
+        repeats: None,
+    };
+    desk.fakes.store.put_linked_task("acme", ProjectId::mint(), &remote).unwrap();
+    assert_eq!(desk.sweep().await, SweepOutcome::Nothing);
+    desk.advance(15 * 24 * 60);
+    let matter = desk.raised(PLAIN).await;
+
+    changed(desk.pick(&matter, 0).await);
+
+    assert_eq!(desk.wakes_asked().await, 0);
+}
+
+#[tokio::test]
 async fn a_recorded_answer_goes_into_the_task_and_does_not_raise_it_again() {
     let desk = Desk::new();
     desk.task("Renew the passport", Some("2026-11-10")).await;

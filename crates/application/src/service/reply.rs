@@ -26,7 +26,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::assistant::RENAME_TOOL;
 use super::calendar_tools::{CALENDAR_APPROVAL, CalendarTools};
-use super::matter_tools::{decided_about_notes, decisions_block};
+use super::matter_tools::decisions_block;
 use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress};
 use super::page_images::{PDFS_KEPT, PageImages, Pages};
 use super::tasks::TASKS_APPROVAL;
@@ -745,7 +745,12 @@ impl Core {
         };
         let now = ports.clock.now();
         let calendar = self.calendar_block(now).await;
-        let vault = self.vault_block(batch);
+        let vault = self.vault_block();
+        // Only the model reads these: they can hold what a mail says, and an Extraction would make Facts of it.
+        let decisions = self.decisions_block(batch);
+        let before_message =
+            [decisions.as_deref(), vault.as_deref()].into_iter().flatten().collect::<Vec<_>>();
+        let before_message = (!before_message.is_empty()).then(|| before_message.join("\n\n"));
         let developments = self.developments(&session, now)?;
         let mut context = self.assemble(
             &session,
@@ -757,7 +762,7 @@ impl Core {
             &recalled,
             now,
             calendar.as_deref(),
-            vault.as_deref(),
+            before_message.as_deref(),
             Reader::Model { developments: developments.as_ref().map(|brief| brief.text.as_str()) },
         )?;
         context.media = self.media_of(&context, &pages)?;
@@ -782,7 +787,9 @@ impl Core {
             streams.delta(session_id, &answers, piece, stats);
         };
         // Latest developments written from mail carry Connector content into the Context (ADR 0040).
+        // So can a decision, like what `decisions_search` returns (ADR 0102).
         let tainted = contains_connector_content(&context)
+            || decisions.is_some()
             || developments.as_ref().is_some_and(|brief| brief.from_mail);
         // Until the reply is stored, a failure voids what was streamed of it.
         let ended = async {
@@ -1101,24 +1108,20 @@ impl Core {
         ))
     }
 
-    /// The notes the user changed most recently, after the calendar block (ADR 0037), and before them the decisions
-    /// that may be about `batch` (ADR 0102). None when there are neither.
-    fn vault_block(&self, batch: &[UserMessage]) -> Option<String> {
-        let (settings, tokens) = (self.settings(), self.tokens.as_ref());
+    /// The notes the user changed most recently, after the calendar block (ADR 0037), or None when no Vault is in
+    /// use or it holds no notes.
+    fn vault_block(&self) -> Option<String> {
+        let notes = self.vault.recent(RECENT_IN_CONTEXT)?;
+        let settings = self.settings();
+        vault_block(&notes, settings.place.zone, settings.budget.vault, self.tokens.as_ref())
+    }
+
+    /// The decisions that may be about `batch` (ADR 0102).
+    fn decisions_block(&self, batch: &[UserMessage]) -> Option<String> {
         let asked = batch.iter().map(|m| m.text.as_str()).collect::<Vec<_>>().join(" ");
-        // The turn goes on without the decisions.
-        let decisions =
-            decisions_block(&*self.ports.matters, &self.settings, &asked, DECISION_TOKENS, tokens)
-                .unwrap_or_default();
-        let notes = self.vault.recent(RECENT_IN_CONTEXT).and_then(|mut notes| {
-            for note in &mut notes {
-                let decided = decided_about_notes(&*self.ports.matters, &self.settings, &note.path);
-                note.excerpt.insert_str(0, &decided.unwrap_or_default());
-            }
-            vault_block(&notes, settings.place.zone, settings.budget.vault, tokens)
-        });
-        let blocks: Vec<String> = [decisions, notes].into_iter().flatten().collect();
-        (!blocks.is_empty()).then(|| blocks.join("\n\n"))
+        // The turn goes on without them.
+        decisions_block(&*self.ports.matters, &self.settings, &asked, DECISION_TOKENS, self.tokens.as_ref())
+            .unwrap_or_default()
     }
 
     /// Runs the Extraction of a stored reply on the conversation the reply had. Context Assembly is pure (ADR 0012),

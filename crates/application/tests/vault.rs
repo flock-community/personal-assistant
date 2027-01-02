@@ -725,6 +725,25 @@ async fn a_message_comes_with_the_decisions_that_share_a_word_with_it() {
         let context = format!("{:?}", app.fakes.model.last_turn().context);
         assert_eq!(context.contains(line), shown, "{asked}: {context}");
         assert_eq!(context.contains("<decisions>"), shown);
+        let extraction = format!("{:?}", app.fakes.model.last_extraction_prompt());
+        assert!(!extraction.contains("Raise the offer"), "a mail's text would become a Fact: {extraction}");
+    }
+}
+
+/// A decision can hold what a mail says, like what `decisions_search` returns.
+#[tokio::test]
+async fn a_task_change_asks_first_in_a_turn_that_a_decision_came_with() {
+    let mut on = settings();
+    on.chief_of_staff.enabled = true;
+    on.approvals.auto_mode = false;
+    for (asked, asks) in [("Are the houses still open?", true), ("Shall I bake bread?", false)] {
+        let app = App::on(fakes(), on.clone());
+        app.fakes.ports().matters.save_matter(&kept_the_offer(), 10).unwrap();
+        app.fakes.model.call("create_task", r#"{"title":"Call the bank"}"#);
+
+        app.send(None, asked).await;
+
+        assert_eq!(app.approvals.pending().await.unwrap().len(), usize::from(asks), "{asked}");
     }
 }
 
@@ -743,7 +762,5 @@ async fn a_note_comes_with_what_the_user_decided_about_it_while_the_chief_of_sta
         let line = "[The user decided on 2026-09-23: Raise the offer on the flat? Keep it as it is]";
         let turn = app.fakes.model.last_turn();
         assert_eq!(turn.exchanges[0].result.contains(line), shown, "{}", turn.exchanges[0].result);
-        let context = format!("{:?}", turn.context);
-        assert_eq!(context.contains(line), shown, "{context}");
     }
 }

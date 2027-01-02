@@ -206,7 +206,11 @@ impl MatterService {
             Asked::Ended(outcome) => return end(outcome, items.len(), 0),
         };
         let _changing = self.changing.lock().await;
+        let named = named_items(&drafts);
+        // The model lists no more than there is room for, so with a full answer it may have left some out.
+        let full = drafts.len() >= room;
         let drafts = without_repeats(drafts, &decided, all.place.zone);
+        let kept = named_items(&drafts);
         let drafted = drafts.len();
         let matters = accepted(drafts, &items, room, now, self.today());
         tracing::info!(drafted, accepted = matters.len(), "the model answered a sweep for matters");
@@ -218,7 +222,13 @@ impl MatterService {
                 self.store.save_matter(matter, CLOSED_KEPT)?;
             }
             let known = self.seen()?;
-            for item in &items {
+            for (number, item) in (1..).zip(&items) {
+                let raised = matters.iter().any(|matter| matter.sources.contains(&item.source));
+                // Left out for room, or not judged at all: a later sweep shows it again.
+                let waits = !named.contains(&number) || (kept.contains(&number) && matters.len() == room);
+                if full && !raised && waits {
+                    continue;
+                }
                 if let Some(seen) = known.get(&item.source.key) {
                     self.store.save_seen(&SeenItem { asked: Some(item.print()), ..seen.clone() })?;
                 }
@@ -374,7 +384,12 @@ impl MatterService {
         for source in matter.sources.iter().filter(|source| source.kind == ItemKind::Task) {
             let tasks: Vec<Task> =
                 self.tasks.all_tasks().await?.into_iter().filter(|t| task_key(t.id) == source.key).collect();
-            for item in task_items(&tasks, today, |_, _| None) {
+            let still = |key: &str, content: &str| {
+                seen.get(key)
+                    .filter(|seen| seen.content == content)
+                    .map(|seen| (self.clock.now() - seen.since).num_days())
+            };
+            for item in task_items(&tasks, today, still) {
                 let since = seen
                     .get(&source.key)
                     .filter(|seen| seen.content == item.content)
@@ -398,6 +413,11 @@ impl MatterService {
         }
         Ok(())
     }
+}
+
+/// The numbers of the items these are about, as the model saw them.
+fn named_items(drafts: &[DraftMatter]) -> HashSet<i64> {
+    drafts.iter().flat_map(|draft| draft.items.iter().copied()).collect()
 }
 
 fn from_source(source: &dyn DecisionSource, decision: &OpenDecision, now: DateTime<Utc>) -> Matter {
