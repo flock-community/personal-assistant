@@ -407,10 +407,12 @@ mod tests {
     #[tokio::test]
     async fn a_new_password_does_not_bring_back_an_account_that_is_removed() {
         let (stored, approvals, _) = started();
-        // Not written here: a program a test has just written cannot always be run ("Text file busy").
-        let program = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/logs-in-slowly").to_string();
+        // Not written here: a program another test starts at that moment can still hold the file open for writing, and
+        // Linux then refuses to run it ("Text file busy").
+        let program = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/slow-login.sh");
         let storage = ExtensionStorage::new(stored.clone(), super::super::MAIL_ACCOUNTS);
-        let accounts = Arc::new(MailAccounts::start(program, None, storage, approvals.clone(), approvals));
+        let accounts =
+            Arc::new(MailAccounts::start(program.into(), None, storage, approvals.clone(), approvals));
         let replace = |accounts: Arc<MailAccounts>| async move {
             accounts.add("work", "Me@Example.org", "IMAP.example.org", "new-word").await.unwrap()
         };

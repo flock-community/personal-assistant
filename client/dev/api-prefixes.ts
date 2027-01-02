@@ -15,6 +15,7 @@ export const apiPrefixes = [
   "/features",
   "/harness",
   "/mail",
+  "/matters",
   "/messages",
   "/models",
   "/modes",

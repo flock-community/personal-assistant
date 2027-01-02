@@ -15,6 +15,7 @@ use pa_contract::Wire;
 use pa_contract::endpoint::open_reply_stream::{self, OpenReplyStream};
 use pa_contract::wirespec::RawResponse;
 use pa_domain::mail::{MailAssistEntry, MailAssistKind};
+use pa_domain::matter::{DraftMatter, DraftOption};
 use pa_domain::model::{ApprovalId, MessageId, SessionId};
 use pa_domain::round::BriefReply;
 use pa_domain::tasks::{CONSENT_VERSION, Consent, ExtensionSettings, Kept, RemoteTask};
@@ -3064,6 +3065,51 @@ async fn a_round_run_from_the_client_writes_the_latest_developments_that_the_sta
     let (_, again) = api.call("POST", "/rounds/run", None).await;
     assert_eq!(again["round"]["outcome"], "UNCHANGED");
     assert_eq!(api.call("GET", "/suggestions", None).await.0, 404);
+}
+
+#[tokio::test]
+async fn a_matter_is_raised_answered_and_listed_as_closed() {
+    let fakes = Fakes::new();
+    let option = |label: &str, act: &str, days| DraftOption {
+        label: label.into(),
+        consequence: "So it goes.".into(),
+        act: act.into(),
+        days,
+    };
+    fakes.model.matters_reply(Ok(vec![DraftMatter {
+        items: vec![1],
+        title: "Renew the passport?".into(),
+        options: vec![option("Done already", "complete_task", 0), option("Next week", "postpone_task", 7)],
+        recommended: 1,
+        ..DraftMatter::default()
+    }]));
+    let api = api_on(fakes);
+    api.call("POST", "/tasks", Some(json!({ "title": "Renew the passport", "description": "" }))).await;
+    let (_, empty) = api.call("GET", "/matters", None).await;
+    assert_eq!(empty, json!({ "on": false, "matters": [] }));
+
+    let (status, run) = api.call("POST", "/matters/sweep", None).await;
+    assert_eq!((status, run["sweep"]["outcome"].as_str()), (200, Some("raised")));
+    let (_, list) = api.call("GET", "/matters", None).await;
+    let matter = &list["matters"][0];
+    assert_eq!((matter["state"].as_str(), matter["recommended"].as_u64()), (Some("OPEN"), Some(1)));
+    assert_eq!(matter["sources"][0]["kind"], "TASK");
+    assert_eq!(
+        (matter["options"][1]["act"].as_str(), matter["options"][1]["days"].as_u64()),
+        (Some("POSTPONE_TASK"), Some(7))
+    );
+    let answer = format!("/matters/{}/answer", matter["id"].as_str().unwrap());
+
+    let (status, problem) = api.call("POST", &answer, Some(json!({}))).await;
+    assert_eq!((status, problem["code"].as_str()), (400, Some("invalid-fields")));
+    let (status, _) = api.call("POST", &answer, Some(json!({ "option": -1 }))).await;
+    assert_eq!(status, 400);
+    let (status, closed) = api.call("POST", &answer, Some(json!({ "option": 0 }))).await;
+    assert_eq!((status, closed["state"].as_str()), (200, Some("ANSWERED")));
+    assert_eq!(closed["outcome"], "Marked the task as done.");
+    let (status, problem) = api.call("POST", &answer, Some(json!({ "option": 0 }))).await;
+    assert_eq!((status, problem["code"].as_str()), (409, Some("matter-closed")));
+    assert_eq!(api.call("POST", "/matters/nonsense/dismiss", None).await.0, 404);
 }
 
 #[tokio::test]

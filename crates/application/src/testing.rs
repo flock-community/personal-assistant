@@ -19,6 +19,7 @@ use pa_domain::context::{Context, SessionState};
 use pa_domain::delegation::{Agent, Delegation, Step, StepKind};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
+use pa_domain::matter::{DraftMatter, Matter, MatterAnswer, MatterPrompt, SeenItem};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DelegationId,
     DisclosureId, Fact, FactId, Message, MessageId, ModelPart, ProjectId, Provenance, Relation, RelationId,
@@ -41,15 +42,16 @@ use crate::port::inbound::TaskAssignment;
 use crate::port::outbound::{
     AccountField, AddedConnectors, AddressAdd, Agents, ApprovalStore, AssistantNameStore, AttachmentStore,
     BlockedCallLog, BriefStore, CONNECTOR_REFUSED, Calendar, CalendarStore, Changes, Clock, Connector,
-    ConnectorError, DelegationStore, DisclosureStore, DocumentReader, ErasedData, EventChanges, EventFields,
-    EventWindow, ExtensionDescription, ExtensionError, ExtensionStore, FactStore, HarnessStore, LinkedItem,
-    LinkedProject, ListedEvent, ListedSession, MailAssistStore, MailInboxRunStore, ModeStore, ModelError,
-    ModelGateway, ModelSizes, ModelSwitch, ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, OnStep,
-    PageSources, PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore,
-    RemoteCalendar, ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository,
-    SessionStateStore, StoreError, StoredCalendar, StreamedReply, SyncConflict, SyncStore, TOKEN_KEY,
-    TaskExtension, TaskStore, ThreadStore, ThreadSummaryStore, Transactions, UnsentItem, VaultEntry,
-    VaultError, VaultFolder, VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
+    ConnectorError, DecisionError, DecisionSource, DelegationStore, DisclosureStore, DocumentReader,
+    ErasedData, EventChanges, EventFields, EventWindow, ExtensionDescription, ExtensionError, ExtensionStore,
+    FactStore, HarnessStore, LinkedItem, LinkedProject, ListedEvent, ListedSession, MailAssistStore,
+    MailInboxRunStore, MatterStore, MatterSweep, ModeStore, ModelError, ModelGateway, ModelSizes,
+    ModelSwitch, ModelTurn, NOTE_CHANGED, NOTE_CUT, NotebookFolder, OnStep, OpenDecision, PageSources,
+    PendingExtraction, PersonalDataStore, RegisteredExtension, RelationRename, RelationStore, RemoteCalendar,
+    ReplyFailure, ReplyStats, ReplyStreams, RoundStore, ServedModels, SessionRepository, SessionStateStore,
+    StoreError, StoredCalendar, StreamedReply, SyncConflict, SyncStore, TOKEN_KEY, TaskExtension, TaskStore,
+    ThreadStore, ThreadSummaryStore, Transactions, UnsentItem, VaultEntry, VaultError, VaultFolder,
+    VaultSettingStore, VaultText, WholeNote, WrittenNote, WrittenPage,
 };
 use pa_domain::mail::{
     AppliedAct, AppliedDraft, AppliedInform, InboxRowClosed, InboxRun, InboxRunMail, InboxRunOrigin,
@@ -108,6 +110,9 @@ struct State {
     delegation_steps: Vec<(DelegationId, Step)>,
     watermarks: HashMap<String, DateTime<Utc>>,
     briefs: Vec<RoundBrief>,
+    matters: Vec<Matter>,
+    seen_items: Vec<SeenItem>,
+    sweep: Option<MatterSweep>,
     scheduled_tasks: Vec<ScheduledTask>,
     task_runs: Vec<TaskRun>,
     pages: Vec<WrittenPage>,
@@ -2677,6 +2682,77 @@ impl RoundStore for InMemoryStore {
     }
 }
 
+impl MatterStore for InMemoryStore {
+    fn matters(&self) -> Result<Vec<Matter>, StoreError> {
+        Ok(self.with(|s| s.matters.clone()))
+    }
+
+    fn save_matter(&self, matter: &Matter, _: usize) -> Result<(), StoreError> {
+        self.with(|s| match s.matters.iter_mut().find(|m| m.id == matter.id) {
+            Some(stored) => *stored = matter.clone(),
+            None => s.matters.push(matter.clone()),
+        });
+        Ok(())
+    }
+
+    fn seen_items(&self) -> Result<Vec<SeenItem>, StoreError> {
+        Ok(self.with(|s| s.seen_items.clone()))
+    }
+
+    fn save_seen(&self, item: &SeenItem) -> Result<(), StoreError> {
+        self.with(|s| {
+            s.seen_items.retain(|seen| seen.key != item.key);
+            s.seen_items.push(item.clone());
+        });
+        Ok(())
+    }
+
+    fn forget_seen(&self, key: &str) -> Result<(), StoreError> {
+        self.with(|s| s.seen_items.retain(|seen| seen.key != key));
+        Ok(())
+    }
+
+    fn record_sweep(&self, sweep: &MatterSweep) -> Result<(), StoreError> {
+        self.with(|s| s.sweep = Some(*sweep));
+        Ok(())
+    }
+
+    fn last_sweep(&self) -> Result<Option<MatterSweep>, StoreError> {
+        Ok(self.with(|s| s.sweep))
+    }
+}
+
+/// A part of the assistant that waits for decisions. It keeps what it was answered.
+#[derive(Default)]
+pub struct FakeDecisions {
+    pub waiting: Mutex<Vec<OpenDecision>>,
+    pub answers: Mutex<Vec<(String, MatterAnswer)>>,
+    pub failure: Mutex<Option<DecisionError>>,
+}
+
+#[async_trait]
+impl DecisionSource for FakeDecisions {
+    fn id(&self) -> &str {
+        "fake"
+    }
+
+    fn name(&self) -> &str {
+        "Fake agent"
+    }
+
+    async fn open(&self) -> Result<Vec<OpenDecision>, DecisionError> {
+        Ok(self.waiting.lock().unwrap().clone())
+    }
+
+    async fn answer(&self, key: &str, answer: &MatterAnswer) -> Result<(), DecisionError> {
+        if let Some(failure) = self.failure.lock().unwrap().take() {
+            return Err(failure);
+        }
+        self.answers.lock().unwrap().push((key.into(), answer.clone()));
+        Ok(())
+    }
+}
+
 impl BriefStore for InMemoryStore {
     fn save_brief(&self, brief: &RoundBrief, keep: usize) -> Result<(), StoreError> {
         self.with(|s| {
@@ -3884,6 +3960,9 @@ pub struct ScriptedModel {
     turn_hold: Mutex<Option<PageHold>>,
     round_replies: Mutex<VecDeque<Result<BriefReply, ModelError>>>,
     round_hold: Mutex<Option<PageHold>>,
+    matter_replies: Mutex<VecDeque<Result<Vec<DraftMatter>, ModelError>>>,
+    /// Every prompt of a sweep for Matters the model was given, in order.
+    pub matter_prompts: Mutex<Vec<MatterPrompt>>,
     /// Every prompt of a Round the model was given, in order.
     pub round_prompts: Mutex<Vec<RoundPrompt>>,
     /// Every prompt the model was given about a mail, summary, verdict or reply, in order.
@@ -3967,6 +4046,11 @@ impl ScriptedModel {
     /// The next answer to a Round. Without one the model writes an empty brief.
     pub fn round_reply(&self, reply: Result<BriefReply, ModelError>) {
         self.round_replies.lock().unwrap().push_back(reply);
+    }
+
+    /// The next answer to a sweep for Matters. Without one the model finds none.
+    pub fn matters_reply(&self, reply: Result<Vec<DraftMatter>, ModelError>) {
+        self.matter_replies.lock().unwrap().push_back(reply);
     }
 
     /// The next Round's model call waits until the hold is released.
@@ -4163,6 +4247,11 @@ impl ModelGateway for ScriptedModel {
             hold.released.notified().await;
         }
         self.round_replies.lock().unwrap().pop_front().unwrap_or_else(|| Ok(BriefReply::default()))
+    }
+
+    async fn find_matters(&self, prompt: &MatterPrompt) -> Result<Vec<DraftMatter>, ModelError> {
+        self.matter_prompts.lock().unwrap().push(prompt.clone());
+        self.matter_replies.lock().unwrap().pop_front().unwrap_or_else(|| Ok(Vec::new()))
     }
 
     async fn models(&self) -> Result<ServedModels, ModelError> {
@@ -4525,6 +4614,7 @@ pub struct Fakes {
     pub task_extension: Option<Arc<FakeTaskExtension>>,
     /// A second task Extension next to the first, with another id and name.
     pub second_task_extension: Option<Arc<FakeTaskExtension>>,
+    pub decisions: Option<Arc<FakeDecisions>>,
 }
 
 impl Fakes {
@@ -4545,6 +4635,7 @@ impl Fakes {
             vault: Arc::new(InMemoryVault::default()),
             task_extension: None,
             second_task_extension: None,
+            decisions: None,
         }
     }
 
@@ -4617,6 +4708,8 @@ impl Fakes {
             mail_inbox_runs: self.store.clone(),
             rounds: self.store.clone(),
             briefs: self.store.clone(),
+            matters: self.store.clone(),
+            decision_sources: self.decisions.iter().map(|d| d.clone() as Arc<dyn DecisionSource>).collect(),
             assistant_name: self.store.clone(),
             modes: self.store.clone(),
             harness: self.store.clone(),

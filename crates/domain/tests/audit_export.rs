@@ -151,6 +151,7 @@ fn render(records: &Records) -> Vec<AuditPage> {
         task_runs: &[],
         delegations: &[],
         delegation_steps: &HashMap::new(),
+        matters: &[],
         place: &place(),
     })
 }
@@ -333,6 +334,7 @@ fn a_thread_page_without_a_thread_summary_says_so() {
         task_runs: &[],
         delegations: &[],
         delegation_steps: &HashMap::new(),
+        matters: &[],
         place: &place(),
     });
     assert!(
@@ -408,6 +410,7 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
         task_runs: &[],
         delegations: &[],
         delegation_steps: &HashMap::new(),
+        matters: &[],
         place: &place(),
     });
 
@@ -473,6 +476,7 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
         task_runs: &[],
         delegations: &[],
         delegation_steps: &HashMap::new(),
+        matters: &[],
         place: &place(),
     });
 
@@ -526,6 +530,7 @@ fn a_disclosure_of_a_sync_has_no_session_and_no_reply_and_shows_on_the_disclosur
         task_runs: &[],
         delegations: &[],
         delegation_steps: &HashMap::new(),
+        matters: &[],
         place: &place(),
     });
 
@@ -568,6 +573,7 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         task_runs: &[],
         delegations: &[],
         delegation_steps: &HashMap::new(),
+        matters: &[],
         place: &place(),
     });
 
@@ -613,6 +619,7 @@ fn a_relations_page_lists_the_mail_addresses_the_user_gave_it_also_without_facts
         task_runs: &[],
         delegations: &[],
         delegation_steps: &HashMap::new(),
+        matters: &[],
         place: &place(),
     });
 
@@ -660,6 +667,7 @@ fn render_mail_assist(rows: &[MailAssistEntry], runs: &[MailAssistRun]) -> Vec<A
         task_runs: &[],
         delegations: &[],
         delegation_steps: &HashMap::new(),
+        matters: &[],
         place: &place(),
     })
 }
@@ -748,6 +756,7 @@ fn render_scheduled(briefs: &[RoundBrief], tasks: &[ScheduledTask], task_runs: &
         briefs,
         tasks,
         task_runs,
+        matters: &[],
         place: &place(),
         delegations: &[],
         delegation_steps: &HashMap::new(),
@@ -881,6 +890,7 @@ fn render_sessions(
         task_runs: &[],
         delegations: &[],
         delegation_steps: &HashMap::new(),
+        matters: &[],
         place: &place(),
     })
 }
@@ -1028,6 +1038,7 @@ fn the_mail_inbox_runs_page_lists_each_run_with_its_summary_and_the_mails_it_too
         task_runs: &[],
         delegations: &[],
         delegation_steps: &HashMap::new(),
+        matters: &[],
         place: &place(),
     });
 
@@ -1078,6 +1089,7 @@ fn work_handed_to_an_agent_is_exported_with_its_brief_and_its_answer() {
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        matters: &[],
         delegations: &[work],
         delegation_steps: &steps,
         place: &place(),

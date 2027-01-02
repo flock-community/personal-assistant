@@ -206,6 +206,8 @@ pub fn compose(configured: &Config, environment: &dyn Environment) -> anyhow::Re
         mail_inbox_runs: Arc::new(store.clone()),
         rounds: Arc::new(store.clone()),
         briefs: Arc::new(store.clone()),
+        matters: Arc::new(store.clone()),
+        decision_sources: Vec::new(),
         assistant_name: Arc::new(store.clone()),
         modes: Arc::new(store.clone()),
         harness: Arc::new(store.clone()),
@@ -375,6 +377,8 @@ fn watch_rounds(services: Arc<Services>) {
         loop {
             tick.tick().await;
             services.rounds.wake().await;
+            // After the Rounds, one after the other, so the two never ask the model at once (ADR 0102).
+            services.matters.wake().await;
         }
     });
 }

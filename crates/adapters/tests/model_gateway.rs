@@ -9,6 +9,7 @@ use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::Context;
 use pa_domain::extraction::ExtractionPrompt;
 use pa_domain::mail::MailPrompt;
+use pa_domain::matter::MatterPrompt;
 use pa_domain::model::{AssistantMessage, Message, MessageId, Mode, UserMessage};
 use pa_domain::round::RoundPrompt;
 use serde_json::{Value, json};
@@ -418,6 +419,48 @@ async fn a_round_reply_that_is_off_schema_or_not_json_is_a_failure() {
             panic!("not a failure: {answer}")
         };
         assert_eq!(reason, "the model's round reply does not parse");
+    }
+}
+
+fn matter_prompt() -> MatterPrompt {
+    MatterPrompt { instruction: "Find decisions.".into(), input: "1. task · Renew the passport".into() }
+}
+
+const MATTER: &str = r#"{"items":[1],"language":"English","repeats":0,"news":"","context":"It is late.","title":"Renew it?","waiting_for":"",
+    "options":[{"label":"Yes","consequence":"It is done.","act":"complete_task","days":0},
+               {"label":"Later","consequence":"It waits.","act":"postpone_task","days":7}],
+    "recommended":1,"reason":"No trip is planned."}"#;
+
+#[tokio::test]
+async fn a_sweep_for_matters_is_asked_under_its_schema_with_no_tools() {
+    let (mock, gateway) = llama().await;
+    Mock::given(path("/v1/chat/completions"))
+        .respond_with(whole(&format!(
+            r#"{{"checks":[{{"item":1,"open":"renew it or not","needs":"choice"}}],"matters":[{MATTER}]}}"#
+        )))
+        .mount(&mock)
+        .await;
+
+    let matters = gateway.find_matters(&matter_prompt()).await.unwrap();
+
+    assert_eq!((matters[0].items.as_slice(), matters[0].recommended), ([1].as_slice(), 1));
+    assert_eq!((matters[0].options[1].act.as_str(), matters[0].options[1].days), ("postpone_task", 7));
+    let request = body(&mock.received_requests().await.unwrap()[0]);
+    assert_eq!(request["response_format"]["json_schema"]["strict"], true);
+    assert_eq!(request["response_format"]["json_schema"]["schema"]["required"], json!(["checks", "matters"]));
+    assert!(request.get("tools").is_none());
+}
+
+#[tokio::test]
+async fn a_list_of_matters_that_is_off_schema_is_a_failure() {
+    for answer in ["not json", r#"{"checks":[],"matters":[{"title":"x"}]}"#, r#"{"matters":[]}"#] {
+        let (mock, gateway) = llama().await;
+        Mock::given(path("/v1/chat/completions")).respond_with(whole(answer)).mount(&mock).await;
+
+        let Err(ModelError::Failed(reason)) = gateway.find_matters(&matter_prompt()).await else {
+            panic!("not a failure: {answer}")
+        };
+        assert_eq!(reason, "the model's list of matters does not parse");
     }
 }
 

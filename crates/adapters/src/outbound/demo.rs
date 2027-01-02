@@ -10,6 +10,7 @@ mod mail;
 mod tasks;
 
 use std::path::Path;
+use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
@@ -63,7 +64,9 @@ fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
         if entry.file_type()?.is_dir() {
             copy_folder(&entry.path(), &target)?;
         } else {
-            std::fs::copy(entry.path(), target)?;
+            std::fs::copy(entry.path(), &target)?;
+            // On macOS a copy keeps the time of the original, and a Round reads only notes that changed lately.
+            std::fs::File::options().write(true).open(&target)?.set_modified(SystemTime::now())?;
         }
     }
     Ok(())
@@ -85,11 +88,20 @@ mod tests {
     fn the_vault_is_copied_once() {
         let fixtures = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(fixtures.path().join("vault/Inbox")).unwrap();
-        std::fs::write(fixtures.path().join("vault/Inbox/a.md"), "first").unwrap();
+        let note = fixtures.path().join("vault/Inbox/a.md");
+        std::fs::write(&note, "first").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&note)
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH)
+            .unwrap();
         let folder = tempfile::tempdir().unwrap();
         let run = folder.path().join("run");
         prepare_folder(fixtures.path(), &run).unwrap();
         assert_eq!(std::fs::read_to_string(run.join("vault/Inbox/a.md")).unwrap(), "first");
+        let changed = std::fs::metadata(run.join("vault/Inbox/a.md")).unwrap().modified().unwrap();
+        assert!(changed.elapsed().unwrap().as_secs() < 3_600, "a copied note counts as changed now");
         std::fs::write(run.join("vault/Inbox/a.md"), "changed in the demo").unwrap();
         prepare_folder(fixtures.path(), &run).unwrap();
         assert_eq!(std::fs::read_to_string(run.join("vault/Inbox/a.md")).unwrap(), "changed in the demo");

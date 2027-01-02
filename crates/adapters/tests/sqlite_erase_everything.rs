@@ -6,9 +6,10 @@ use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, CalendarStore,
     DelegationStore, DisclosureStore, ErasedData, EventChanges, EventWindow, ExtensionStore, FactStore,
-    HarnessStore, MailAssistStore, MailInboxRunStore, PageSources, PersonalDataStore, RelationStore,
-    RemoteCalendar, RemoteEvent, RoundStore, SessionRepository, SessionStateStore, SyncStore, TaskStore,
-    ThreadStore, ThreadSummaryStore, VaultSettingStore, WrittenPage,
+    HarnessStore, MailAssistStore, MailInboxRunStore, MatterStore, MatterSweep, PageSources,
+    PersonalDataStore, RelationStore, RemoteCalendar, RemoteEvent, RoundStore, SessionRepository,
+    SessionStateStore, SweepOutcome, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore,
+    VaultSettingStore, WrittenPage,
 };
 use pa_domain::attachment::{Attachment, AttachmentKind};
 use pa_domain::connector::{
@@ -22,10 +23,11 @@ use pa_domain::mail::{
     InboxRowState, InboxRunMail, InboxRunOrigin, MailAssistEntry, MailAssistKind, MailAssistOrigin,
     MailAssistRun, MailFailureCause, MailRunOutcome,
 };
+use pa_domain::matter::{ItemKind, Matter, MatterAnswer, MatterSource, MatterState, SeenItem};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, AttachmentId, DelegationId, DisclosureId, Fact, FactId, Message, MessageId,
-    ProjectId, Provenance, RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId,
-    ThreadSummary, UserMessage,
+    ApprovalId, AssistantMessage, AttachmentId, DelegationId, DisclosureId, Fact, FactId, MatterId, Message,
+    MessageId, ProjectId, Provenance, RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread,
+    ThreadId, ThreadSummary, UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief, RoundOutcome, ScheduledTask, TaskRun};
 use pa_domain::tasks::{
@@ -367,6 +369,51 @@ fn fill(store: &SqliteStore) -> SessionId {
             },
             10,
         )
+        .unwrap();
+    let source = MatterSource {
+        kind: ItemKind::Mail,
+        key: format!("mail:{TOKEN}"),
+        label: TOKEN.into(),
+        target: None,
+    };
+    store
+        .save_seen(&SeenItem {
+            key: source.key.clone(),
+            content: TOKEN.into(),
+            since: at("2026-09-25T06:05:00Z"),
+            asked: Some(TOKEN.into()),
+            muted: false,
+        })
+        .unwrap();
+    store
+        .save_matter(
+            &Matter {
+                id: MatterId::mint(),
+                title: format!("Move to {TOKEN}?"),
+                context: TOKEN.into(),
+                sources: vec![source],
+                waiting_for: Some(TOKEN.into()),
+                options: Vec::new(),
+                recommended: None,
+                reason: TOKEN.into(),
+                due: None,
+                ends: None,
+                state: MatterState::Answered,
+                opened_at: at("2026-09-25T06:05:00Z"),
+                closed_at: Some(at("2026-09-25T06:06:00Z")),
+                answer: Some(MatterAnswer { option: None, text: Some(TOKEN.into()) }),
+                outcome: Some(TOKEN.into()),
+            },
+            10,
+        )
+        .unwrap();
+    store
+        .record_sweep(&MatterSweep {
+            at: at("2026-09-25T06:05:00Z"),
+            outcome: SweepOutcome::Raised,
+            read: 1,
+            raised: 1,
+        })
         .unwrap();
     let project = Project {
         id: ProjectId::mint(),

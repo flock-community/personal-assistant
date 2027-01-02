@@ -20,6 +20,7 @@ use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState, TokenCounter};
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{MailPrompt, VerdictReply};
+use pa_domain::matter::{DraftMatter, MatterPrompt};
 use pa_domain::model::{AssistantMessage, Fact, Message, MessageId, Mode, Session, SessionId, UserMessage};
 use pa_domain::notebook::PagePrompt;
 use pa_domain::recall::ChoicePrompt;
@@ -191,6 +192,10 @@ impl ModelGateway for RecordingModel {
         self.inner.summarize_round(prompt).await
     }
 
+    async fn find_matters(&self, prompt: &MatterPrompt) -> Result<Vec<DraftMatter>, ModelError> {
+        self.inner.find_matters(prompt).await
+    }
+
     async fn models(&self) -> Result<ServedModels, ModelError> {
         self.inner.models().await
     }
@@ -303,6 +308,8 @@ impl Backend {
             mail_assist: Arc::new(store.clone()),
             mail_inbox_runs: Arc::new(store.clone()),
             rounds: Arc::new(store.clone()),
+            matters: Arc::new(store.clone()),
+            decision_sources: Vec::new(),
             briefs: Arc::new(store.clone()),
             assistant_name: Arc::new(store.clone()),
             modes: Arc::new(store.clone()),

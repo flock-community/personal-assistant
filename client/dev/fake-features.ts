@@ -574,6 +574,31 @@ const HARNESS_BACKED: HarnessBacked[] = [
     fixed: [],
   },
   {
+    id: "chief-of-staff",
+    name: "Chief of staff",
+    summary: "Finds what is stuck on a decision of yours and puts it on one list, with options and a recommendation.",
+    group: "LOCAL",
+    overview: "While you are idle, it reads your Tasks, notes and calendar and lists what waits for a decision of yours.",
+    surfaces: ["Decisions in the menu, while it is on"],
+    requires: [],
+    reach: [
+      {
+        kind: "Local only",
+        text: "Your Tasks, changed Vault notes, their open checkboxes and the next day's calendar go to the model on this laptop, in the background.",
+      },
+    ],
+    crosses: false,
+    appliesAtRestart: false,
+    switch: "chief_of_staff.enabled",
+    settings: [
+      { key: "chief_of_staff.interval_minutes", label: "Look every", min: 5, max: 1440, unit: "minutes" },
+      { key: "chief_of_staff.max_open", label: "Open decisions at most", min: 1, max: 20 },
+      { key: "chief_of_staff.mail", label: "Read the newest inbox mails" },
+    ],
+    secrets: [],
+    fixed: [],
+  },
+  {
     id: "rounds",
     name: "Scheduled tasks",
     summary:

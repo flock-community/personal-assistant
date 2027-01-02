@@ -1,4 +1,0 @@
-#!/bin/sh
-# A mail program whose login takes a while and then succeeds.
-sleep 0.5
-echo '{"ok":true}'

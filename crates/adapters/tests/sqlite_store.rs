@@ -2157,6 +2157,107 @@ mod rounds {
     }
 }
 
+mod matters {
+    use pa_application::port::outbound::{MatterStore, MatterSweep, SweepOutcome};
+    use pa_domain::matter::{
+        ItemKind, Matter, MatterAct, MatterAnswer, MatterOption, MatterSource, MatterState, SeenItem,
+    };
+    use pa_domain::model::MatterId;
+
+    use super::*;
+
+    fn at(minutes: i64) -> DateTime<Utc> {
+        DateTime::from_timestamp(1_800_000_000 + minutes * 60, 0).unwrap()
+    }
+
+    fn matter(opened: i64) -> Matter {
+        let option = |label: &str, act| MatterOption { label: label.into(), consequence: "x".into(), act };
+        Matter {
+            id: MatterId::mint(),
+            title: "Renew it?".into(),
+            context: "It is late.".into(),
+            sources: vec![MatterSource {
+                kind: ItemKind::Task,
+                key: "task:1".into(),
+                label: "Passport".into(),
+                target: Some("1".into()),
+            }],
+            waiting_for: Some("The town hall".into()),
+            options: vec![
+                option("Yes", MatterAct::CompleteTask),
+                option("Later", MatterAct::PostponeTask(7)),
+            ],
+            recommended: Some(1),
+            reason: "No trip.".into(),
+            due: NaiveDate::from_ymd_opt(2026, 11, 20),
+            ends: Some(at(30)),
+            state: MatterState::Open,
+            opened_at: at(opened),
+            closed_at: None,
+            answer: None,
+            outcome: None,
+        }
+    }
+
+    #[test]
+    fn a_matter_round_trips_open_and_answered() {
+        let db = db();
+        let store: &dyn MatterStore = &db.store;
+        let mut one = matter(1);
+        store.save_matter(&one, 10).unwrap();
+        assert_eq!(store.matters().unwrap(), [one.clone()]);
+
+        one.state = MatterState::Answered;
+        one.closed_at = Some(at(2));
+        one.answer = Some(MatterAnswer { option: Some(1), text: Some("In May".into()) });
+        one.outcome = Some("Moved.".into());
+        store.save_matter(&one, 10).unwrap();
+        assert_eq!(store.matters().unwrap(), [one]);
+    }
+
+    #[test]
+    fn only_the_oldest_closed_matters_are_dropped() {
+        let db = db();
+        let store: &dyn MatterStore = &db.store;
+        let open = matter(0);
+        store.save_matter(&open, 1).unwrap();
+        let closed =
+            |minute| Matter { state: MatterState::Dismissed, closed_at: Some(at(minute)), ..matter(minute) };
+        let (old, new) = (closed(1), closed(2));
+        store.save_matter(&old, 1).unwrap();
+        store.save_matter(&new, 1).unwrap();
+
+        assert_eq!(store.matters().unwrap(), [open, new]);
+    }
+
+    #[test]
+    fn what_was_seen_and_the_last_sweep_are_replaced() {
+        let db = db();
+        let store: &dyn MatterStore = &db.store;
+        let mut seen = SeenItem {
+            key: "task:1".into(),
+            content: "Passport".into(),
+            since: at(1),
+            asked: None,
+            muted: false,
+        };
+        store.save_seen(&seen).unwrap();
+        seen.asked = Some("due".into());
+        seen.muted = true;
+        store.save_seen(&seen).unwrap();
+        assert_eq!(store.seen_items().unwrap(), [seen]);
+        store.forget_seen("task:1").unwrap();
+        assert!(store.seen_items().unwrap().is_empty());
+
+        assert_eq!(store.last_sweep().unwrap(), None);
+        for (minute, outcome) in [(1, SweepOutcome::Failed), (2, SweepOutcome::Raised)] {
+            store.record_sweep(&MatterSweep { at: at(minute), outcome, read: 3, raised: 1 }).unwrap();
+        }
+        let last = store.last_sweep().unwrap().unwrap();
+        assert_eq!((last.at, last.outcome, last.read), (at(2), SweepOutcome::Raised, 3));
+    }
+}
+
 mod modes {
     use super::*;
     use pa_application::port::outbound::ModeStore;
@@ -2209,7 +2310,7 @@ mod migrations {
         assert_eq!(reopened.find_by_id(saved.id).unwrap(), Some(saved));
         let versions: i64 =
             db.raw().query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        assert_eq!(versions, 49);
+        assert_eq!(versions, 50);
     }
 
     #[test]
@@ -2227,8 +2328,8 @@ mod migrations {
         );
         assert!(store.addresses().unwrap().is_empty());
         let after: i64 = raw.query_row("SELECT count(*) FROM schema_history", [], |r| r.get(0)).unwrap();
-        // V38 to V47, V50 and V51.
-        assert_eq!(after, before + 12);
+        // V38 to V47, and V49 to V51.
+        assert_eq!(after, before + 13);
     }
 
     #[test]

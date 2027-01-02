@@ -13,6 +13,7 @@ use crate::context::{DayFocus, Place, SessionState, focus_by_day};
 use crate::delegation::{Delegation, Step};
 use crate::format::{day, minute};
 use crate::mail::{InboxRun, InboxRunMail, MailAssistEntry, MailAssistFailure, MailAssistRun};
+use crate::matter::Matter;
 use crate::model::{
     ConnectorExchange, DelegationId, Fact, FactId, Message, MessageId, ModelPart, Provenance, Relation,
     RelationId, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary,
@@ -26,6 +27,7 @@ const INBOX_RUNS: &str = "Mail inbox runs";
 const DEVELOPMENTS: &str = "Latest developments";
 const TASKS: &str = "Scheduled tasks";
 const DELEGATIONS: &str = "Delegations";
+const MATTERS: &str = "Decisions";
 const FOCUS: &str = "Focus by day";
 
 /// One page of the Audit Export. Other pages link to it as `[[title]]`; `path` places it in an Obsidian vault.
@@ -68,6 +70,8 @@ pub struct AuditRecords<'a> {
     pub delegations: &'a [Delegation],
     /// What the agents said and did in them.
     pub delegation_steps: &'a HashMap<DelegationId, Vec<Step>>,
+    /// The Matters that are kept, open and closed, oldest first (ADR 0102).
+    pub matters: &'a [Matter],
     /// Where the user is: a day's focus is the check-in of that day in the user's zone.
     pub place: &'a Place,
 }
@@ -85,6 +89,7 @@ pub fn audit_export(records: &AuditRecords<'_>) -> Vec<AuditPage> {
     result.extend(pages.developments_page());
     result.extend(pages.tasks_page(records));
     result.extend(delegations_page(records.delegations, records.delegation_steps));
+    result.extend(matters_page(records.matters));
     result
 }
 
@@ -146,6 +151,7 @@ struct Pages<'a> {
     briefs: Vec<&'a RoundBrief>,
     tasks: usize,
     delegations: usize,
+    matters: usize,
     session_by_message: HashMap<MessageId, &'a Session>,
     facts_by_message: HashMap<MessageId, Vec<&'a Fact>>,
     fact_by_id: HashMap<FactId, &'a Fact>,
@@ -208,6 +214,7 @@ impl<'a> Pages<'a> {
             briefs,
             tasks: records.tasks.len(),
             delegations: records.delegations.len(),
+            matters: records.matters.len(),
             session_by_message,
             facts_by_message,
             fact_by_id,
@@ -285,6 +292,9 @@ impl<'a> Pages<'a> {
         }
         if self.delegations > 0 {
             let _ = write!(body, "\n## {DELEGATIONS} ({})\n\n- {}\n", self.delegations, link(DELEGATIONS));
+        }
+        if self.matters > 0 {
+            let _ = write!(body, "\n## {MATTERS} ({})\n\n- {}\n", self.matters, link(MATTERS));
         }
         page("Index".into(), "Index.md".into(), body)
     }
@@ -729,6 +739,43 @@ fn part_name(part: ModelPart) -> &'static str {
         ModelPart::Backstory => "Backstory",
         ModelPart::Term => "Term",
     }
+}
+
+/// Every kept Matter as the user saw it, where it came from, and the answer with what came of it.
+fn matters_page(matters: &[Matter]) -> Option<AuditPage> {
+    let blocks: Vec<String> = matters
+        .iter()
+        .map(|matter| {
+            let sources: Vec<String> =
+                matter.sources.iter().map(|s| format!("{} \"{}\"", s.kind.name(), s.label)).collect();
+            let mut block = format!(
+                "## {}\n\n{} · {} · from {}\n\n{}\n\n",
+                matter.title,
+                minute(matter.opened_at),
+                matter.state.name(),
+                sources.join(", "),
+                quote(&matter.context)
+            );
+            if let Some(name) = &matter.waiting_for {
+                let _ = writeln!(block, "- waiting for {name}");
+            }
+            for (index, option) in matter.options.iter().enumerate() {
+                let advice = if matter.recommended == Some(index) { " (recommended)" } else { "" };
+                let _ = writeln!(block, "- option: {}{advice} · {}", option.label, option.consequence);
+            }
+            if let Some(answer) = &matter.answer {
+                let label =
+                    answer.option.and_then(|index| matter.options.get(index)).map(|o| o.label.as_str());
+                let said: Vec<&str> = label.into_iter().chain(answer.text.as_deref()).collect();
+                let _ = writeln!(block, "- answer: {}", said.join(" · "));
+            }
+            if let Some(outcome) = &matter.outcome {
+                let _ = writeln!(block, "- outcome: {outcome}");
+            }
+            block
+        })
+        .collect();
+    (!blocks.is_empty()).then(|| page(MATTERS.into(), format!("{MATTERS}.md"), blocks.join("\n")))
 }
 
 fn page(title: String, path: String, body: String) -> AuditPage {

@@ -2359,6 +2359,7 @@ dependencies = [
  "pa-extension-things",
  "pa-extension-todoist",
  "pa-feature-agents",
+ "pa-feature-chief-of-staff",
  "pa-feature-mcp",
  "pa-web",
  "regex",
@@ -2517,6 +2518,13 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "pa-feature-chief-of-staff"
+version = "0.1.0"
+dependencies = [
+ "pa-application",
 ]
 
 [[package]]

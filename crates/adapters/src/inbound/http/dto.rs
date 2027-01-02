@@ -6,13 +6,13 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use pa_application::harness::{Applies, Harness, Kind, SPECS, spec_of};
 use pa_application::port::inbound::{
     AlwaysWithheld, DelegationProgress, DelegationsView, HarnessView, InboxReport, MailAccount,
-    MailActRequest, MailDraft, MailLabel, MailMessage, MailSearch, ModelHealth, NotebookReading,
+    MailActRequest, MailDraft, MailLabel, MailMessage, MailSearch, MattersView, ModelHealth, NotebookReading,
     RelatedPages, RelatedReason, RelationListing, RoundRun, RoundStatus, SendMessages, SessionListItem,
     SessionView, StoredAssist, SyncView, TranscriptionView, VaultSource, VaultView,
 };
 use pa_application::port::outbound::{
-    DownloadableModels, HubLogin, InstallState, MemoryShortfall, ModelDownload, ModelOnDisk, ServedModels,
-    SpeechServerState,
+    DownloadableModels, HubLogin, InstallState, MatterSweep, MemoryShortfall, ModelDownload, ModelOnDisk,
+    ServedModels, SpeechServerState,
 };
 use pa_application::transcription::SPEECH_MODELS;
 use pa_contract::Wire;
@@ -33,12 +33,13 @@ use pa_domain::mail::{
     AuthResult, InboxRowClosed, InboxRowState, MailAssistFailure, MailFailureCause, MailProposal,
     MailRunOutcome, MailVerdict, ProposedAct,
 };
+use pa_domain::matter::{ItemKind, Matter, MatterAct, MatterState};
 use pa_domain::model::{
     AttachmentId, ClientGroupRef, Fact, FactId, Message, MessageId, ModeId, Provenance, Relation, SessionId,
     UserMessage,
 };
 use pa_domain::notebook::PageKind;
-use pa_domain::round::{Round, RoundOutcome};
+use pa_domain::round::{Round, RoundOutcome, Skip};
 use pa_domain::tasks::{Kept, Project, Subtask, Task, Unkept};
 use serde_json::{Map, Value};
 
@@ -1216,6 +1217,90 @@ pub(super) fn round_run(run: &RoundRun) -> wire::round_run_result::RoundRunResul
             round: None,
             skipped: Some(skip.name().to_string()),
         },
+    }
+}
+
+pub(super) fn matters(view: &MattersView) -> wire::matter_list::MatterList {
+    wire::matter_list::MatterList {
+        on: view.on,
+        matters: view.matters.iter().map(matter).collect(),
+        last: view.last.as_ref().map(matter_sweep),
+    }
+}
+
+pub(super) fn matter(matter: &Matter) -> wire::matter::Matter {
+    use wire::matter_act::MatterAct as Act;
+    use wire::matter_source_kind::MatterSourceKind as Kind;
+    use wire::matter_state::MatterState as State;
+    let position = |index: usize| index as i64;
+    wire::matter::Matter {
+        id: matter.id.to_string(),
+        title: matter.title.clone(),
+        context: matter.context.clone(),
+        sources: matter
+            .sources
+            .iter()
+            .map(|source| wire::matter_source::MatterSource {
+                kind: match source.kind {
+                    ItemKind::Task => Kind::TASK,
+                    ItemKind::Note => Kind::NOTE,
+                    ItemKind::Event => Kind::EVENT,
+                    ItemKind::Mail => Kind::MAIL,
+                    ItemKind::Source => Kind::SOURCE,
+                },
+                label: source.label.clone(),
+                target: source.target.clone(),
+            })
+            .collect(),
+        waiting_for: matter.waiting_for.clone(),
+        options: matter
+            .options
+            .iter()
+            .map(|option| wire::matter_option::MatterOption {
+                label: option.label.clone(),
+                consequence: option.consequence.clone(),
+                act: match option.act {
+                    MatterAct::None => Act::NONE,
+                    MatterAct::CreateTask => Act::CREATETASK,
+                    MatterAct::CompleteTask => Act::COMPLETETASK,
+                    MatterAct::PostponeTask(_) => Act::POSTPONETASK,
+                },
+                days: option.act.days(),
+            })
+            .collect(),
+        recommended: matter.recommended.map(position),
+        reason: matter.reason.clone(),
+        due: matter.due.map(|day| day.to_string()),
+        state: match matter.state {
+            MatterState::Open => State::OPEN,
+            MatterState::Answered => State::ANSWERED,
+            MatterState::Dismissed => State::DISMISSED,
+            MatterState::Settled => State::SETTLED,
+        },
+        opened_at: wire_instant(matter.opened_at),
+        closed_at: matter.closed_at.map(wire_instant),
+        answer_option: matter.answer.as_ref().and_then(|answer| answer.option).map(position),
+        answer_text: matter.answer.as_ref().and_then(|answer| answer.text.clone()),
+        outcome: matter.outcome.clone(),
+    }
+}
+
+fn matter_sweep(sweep: &MatterSweep) -> wire::matter_sweep::MatterSweep {
+    wire::matter_sweep::MatterSweep {
+        at: wire_instant(sweep.at),
+        outcome: sweep.outcome.name().into(),
+        read: sweep.read as i64,
+        raised: sweep.raised as i64,
+    }
+}
+
+pub(super) fn matter_sweep_result(
+    run: &std::result::Result<MatterSweep, Skip>,
+) -> wire::matter_sweep_result::MatterSweepResult {
+    wire::matter_sweep_result::MatterSweepResult {
+        ran: run.is_ok(),
+        sweep: run.as_ref().ok().map(matter_sweep),
+        skipped: run.as_ref().err().map(|skip| skip.name().into()),
     }
 }
 

@@ -4,6 +4,7 @@ import type { Plugin } from "vite";
 import { answerFeatures, createFeatureState, type FakeFeatureState } from "./fake-features.ts";
 import { answerTasks, applyTaskWrite, createTaskData } from "./fake-tasks.ts";
 import { answerCalendars, createCalendarData } from "./fake-calendars.ts";
+import { answerMatters, createMatterData } from "./fake-matters.ts";
 import type {
   ApprovalAnswer,
   ApprovalChoice,
@@ -305,6 +306,7 @@ export const HARNESS_DEFAULTS: HarnessSettings = {
     maxRoundSeconds: 120,
     sources: { vault: true, noteTasks: true, calendar: true, mail: false },
   },
+  chiefOfStaff: { enabled: false, intervalMinutes: 60, maxOpen: 5, mail: false },
   attachments: {
     vision: true,
     video: false,
@@ -2167,6 +2169,7 @@ let todoistTokenSet = false;
 
 /** The Features page (ADR 0069); POST /__dev/backend/features-reset starts it again. */
 let featureState = createFeatureState();
+let matterData = createMatterData(new Date());
 
 const workAccountUsed = ({ mailAccounts: { on, added } }: FakeFeatureState): boolean =>
   on && added.some((account) => account.name === "work" && account.used);
@@ -2427,6 +2430,7 @@ export function fakeBackend(): Plugin {
         }
         if (method === "POST" && url === "/__dev/backend/features-reset") {
           featureState = createFeatureState();
+          matterData = createMatterData(new Date());
           store.secondMailAccount = undefined;
           store.speech = createStore().speech;
           store.harness = structuredClone(HARNESS_DEFAULTS);
@@ -2606,6 +2610,16 @@ export function fakeBackend(): Plugin {
         }
         if (url === "/rounds/run" && method === "POST" && !asleep) {
           sendJson(res, 200, { ran: false, round: null, skipped: "no-source" });
+          return;
+        }
+
+        if ((url === "/matters" || url.startsWith("/matters/")) && !asleep) {
+          void readBody(req).then((body) => {
+            const on = Boolean(store.harness.chiefOfStaff?.enabled);
+            const result = answerMatters(matterData, on, method, url, body ? JSON.parse(body) : undefined);
+            sendJson(res, result.status, result.body);
+            log({ method, path: url, status: result.status });
+          });
           return;
         }
 

@@ -6,7 +6,7 @@
 # first calendar address, see [calendar]), and GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN for the Gmail
 # Connector.
 # The client's settings page (the gear) stores values of [inference] enable_thinking, [place], [onboarding], [context],
-# [calendar], [mail_assist], [rounds], [approvals] and the Connectors' enabled over this file, in the database (ADR 0036).
+# [calendar], [mail_assist], [rounds], [approvals], [chief_of_staff] and the Connectors' enabled over this file, in the database (ADR 0036).
 
 [server]
 # No authentication, so loopback only. The phone reaches the server through a proxy on this machine.
@@ -196,6 +196,17 @@ document_tokens = 4000
 # Connector content. Every other change and every call that leaves the machine still asks.
 [approvals]
 auto_mode = false
+
+# The chief of staff (ADR 0102): while you are idle, the assistant looks in your Tasks, changed notes, calendar and, with
+# mail, the newest inbox mails for what is stuck on a decision of yours, and puts it under Decisions with options and a
+# recommendation. It changes nothing by itself. It looks every interval_minutes, keeps at most max_open decisions open,
+# and shares the quiet hours, idle_minutes and max_round_seconds of [rounds]. Off until you switch it on; mail sends a
+# fixed inbox query to Gmail in the background, so it has a switch of its own.
+[chief_of_staff]
+enabled = false
+interval_minutes = 60
+max_open = 5
+mail = false
 
 # The Gmail Connector (ADR 0021, ADR 0022), off by default. The backend runs the Connector program with the
 # credentials in its environment. Unset, command is the connector-gmail that cargo build puts next to the

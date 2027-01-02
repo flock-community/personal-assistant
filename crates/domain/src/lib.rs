@@ -12,6 +12,7 @@ pub mod delegation;
 pub mod egress;
 pub mod extraction;
 pub mod mail;
+pub mod matter;
 pub mod model;
 pub mod modes;
 pub mod notebook;
