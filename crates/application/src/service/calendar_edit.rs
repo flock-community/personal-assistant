@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use async_trait::async_trait;
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 
@@ -88,9 +87,8 @@ fn fields(zone: Tz, input: &EventInput) -> Result<EventFields, CalendarRefusal> 
     })
 }
 
-#[async_trait]
 impl Calendars for CalendarEditor {
-    async fn zone(&self) -> Tz {
+    fn zone(&self) -> Tz {
         self.settings.get().place.zone
     }
 
@@ -131,10 +129,10 @@ impl Calendars for CalendarEditor {
         Ok(calendar.clone())
     }
 
-    async fn events(&self, days: Option<(NaiveDate, NaiveDate)>) -> Result<Vec<ListedEvent>, StoreError> {
+    fn events(&self, days: Option<(NaiveDate, NaiveDate)>) -> Result<Vec<ListedEvent>, StoreError> {
         let (from, until) = match days {
             Some((from, until)) => {
-                let zone = self.zone().await;
+                let zone = self.zone();
                 (midnight(zone, from), midnight(zone, until))
             }
             None => {
@@ -146,16 +144,16 @@ impl Calendars for CalendarEditor {
         self.store.listed_between(from, until)
     }
 
-    async fn create_event(&self, input: &EventInput) -> Result<ListedEvent, CalendarRefusal> {
+    fn create_event(&self, input: &EventInput) -> Result<ListedEvent, CalendarRefusal> {
         self.writable(&input.calendar_id)?;
-        let fields = fields(self.zone().await, input)?;
+        let fields = fields(self.zone(), input)?;
         Ok(self.store.put_local_event(None, &input.calendar_id, &fields)?)
     }
 
-    async fn edit_event(&self, id: &str, input: &EventInput) -> Result<ListedEvent, CalendarRefusal> {
+    fn edit_event(&self, id: &str, input: &EventInput) -> Result<ListedEvent, CalendarRefusal> {
         self.local_event(id)?;
         self.writable(&input.calendar_id)?;
-        let fields = fields(self.zone().await, input)?;
+        let fields = fields(self.zone(), input)?;
         Ok(self.store.put_local_event(Some(id), &input.calendar_id, &fields)?)
     }
 
