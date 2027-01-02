@@ -5,6 +5,7 @@ export type OpenView =
   | { kind: "tasks" }
   | { kind: "calendar" }
   | { kind: "scheduled" }
+  | { kind: "agents" }
   | { kind: "decisions" }
   | { kind: "features"; shown?: string }
   | { kind: "settings"; view?: HarnessView; error?: string }

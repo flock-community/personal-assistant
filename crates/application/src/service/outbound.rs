@@ -5,6 +5,7 @@ use pa_domain::connector::{
     ApprovalChoice, ApprovalStatus, ConnectorTool, Disclosure, Link, LinkKind, ModelTool, PendingApproval,
     ToolCall, ToolExchange, ToolKind, wrap_connector_content,
 };
+use pa_domain::delegation::{AGENTS, HAND_OVER};
 use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{GMAIL, is_mail_account};
 use pa_domain::model::{ApprovalId, DisclosureId, MessageId, SessionId};
@@ -58,9 +59,10 @@ pub enum Assessment {
 
 /// The acts a button in the client may send through the port (ADR 0066), by Connector and tool, and the label a Mail
 /// Inbox Run puts on the mails it took, under the standing Approval the user gave a button (ADR 0075), Report spam and
-/// its undo (ADR 0078), and the Vault's own acts for Inform and its undo (ADR 0081), asked Once. "gmail" stands for
-/// every mail account: ask [`lists`].
-const BUTTON_ACTS: [(&str, &str); 8] = [
+/// its undo (ADR 0078), and the Vault's own acts for Inform and its undo (ADR 0081), asked Once, and a
+/// Delegation started in the Agents view (ADR 0103). "gmail" stands for every mail account: ask [`lists`].
+const BUTTON_ACTS: [(&str, &str); 9] = [
+    (AGENTS, HAND_OVER),
     ("gmail", "archive_message"),
     ("gmail", "unarchive_message"),
     ("gmail", "label_assistant"),
@@ -143,11 +145,14 @@ impl Offered {
         self.connector.enabled() && !button_only(self.connector.name(), &self.tool)
     }
 
+    /// The tool as the Connector describes it now: the agents and folders of a Delegation change while the backend runs.
     fn as_model_tool(&self) -> ModelTool {
+        let now = self.connector.tools().into_iter().find(|tool| tool.name == self.tool.name);
+        let tool = now.as_ref().unwrap_or(&self.tool);
         ModelTool {
-            name: model_name(self.connector.as_ref(), &self.tool),
-            description: self.tool.description.clone(),
-            parameters_schema: self.tool.parameters_schema.clone(),
+            name: model_name(self.connector.as_ref(), tool),
+            description: tool.description.clone(),
+            parameters_schema: tool.parameters_schema.clone(),
         }
     }
 }
@@ -341,7 +346,7 @@ impl OutboundPort {
             disclosed_at: self.clock.now(),
         })?;
         tracing::debug!(connector, tool, approval = %approval, "sending a button act");
-        let answered = match target.connector.act(tool, arguments).await {
+        let answered = match target.connector.act_in(None, tool, arguments).await {
             Some(acted) => acted,
             None => target
                 .connector
@@ -460,7 +465,7 @@ impl OutboundPort {
             disclosed_at: self.clock.now(),
         })?;
         tracing::debug!(session = %session_id, connector, tool, approval = %approval, "sending");
-        let answered = match target.connector.act(tool, &call.arguments).await {
+        let answered = match target.connector.act_in(Some(session_id), tool, &call.arguments).await {
             Some(acted) => acted,
             None => target
                 .connector

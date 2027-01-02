@@ -89,11 +89,11 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// ADR 0068, ADR 0092: the Whisper server, its install and the download of a chat model are the only programs the backend
+/// ADR 0068, ADR 0092: the Whisper server, its install the download of a chat model and the agents (ADR 0103) are the only programs the backend
 /// starts besides a Connector.
 #[test]
-fn the_only_places_that_start_a_process_are_the_connector_process_the_whisper_server_and_the_model_download()
-{
+fn the_only_places_that_start_a_process_are_the_connector_process_the_whisper_server_the_model_download_and_the_agents()
+ {
     let found = offenders(
         &PROCESS,
         &[
@@ -102,6 +102,8 @@ fn the_only_places_that_start_a_process_are_the_connector_process_the_whisper_se
             "crates/adapters/src/outbound/model_download.rs",
             "crates/adapters/src/outbound/model_download",
             "crates/adapters/src/outbound/program.rs",
+            // ADR 0103: the agents the user hands work to, and git for their branch.
+            "crates/feature-agents/src/work.rs",
             // The Things library spawns osascript; it is a local app on this machine, not a network call.
             "crates/things/src/lib.rs",
         ],
@@ -202,7 +204,7 @@ fn the_mail_service_calls_only_the_gmail_lookups_so_the_exemption_from_approval_
 /// ADR 0066, ADR 0075, ADR 0078: the Mail tab and the Mail Inbox Run write to the mailbox only through the OutboundPort's
 /// button act, which writes the Disclosure before the call, and the port sends a button act only for Gmail's
 /// archive_message, unarchive_message, label_assistant, report_spam and unreport_spam. The run's one call sits in one
-/// place and names only the label tool.
+/// place and names only the label tool. The Agents view is the one other caller (ADR 0103).
 #[test]
 fn the_mail_tabs_and_the_runs_only_writes_are_the_button_act_of_the_port_for_exactly_archive_unarchive_the_label_and_report_spam()
  {
@@ -217,6 +219,7 @@ fn the_mail_tabs_and_the_runs_only_writes_are_the_button_act_of_the_port_for_exa
     assert_eq!(
         callers,
         [
+            "crates/application/src/service/delegations.rs",
             "crates/application/src/service/mail_acts.rs",
             "crates/application/src/service/mail_inbox_run.rs",
             "crates/application/src/service/mail_run_inform.rs",
@@ -240,7 +243,9 @@ fn the_mail_tabs_and_the_runs_only_writes_are_the_button_act_of_the_port_for_exa
     let port = std::fs::read_to_string(root.join("crates/application/src/service/outbound.rs")).unwrap();
     let allowed = Regex::new(r"(?s)const BUTTON_ACTS: \[\(&str, &str\); (\d)\] =\s*\[(.*?)\];").unwrap();
     let found = allowed.captures(&port).expect("the port names its button acts in one list");
-    assert_eq!(&found[1], "8");
+    assert_eq!(&found[1], "9");
+    // The Agents view starts a Delegation the same way (ADR 0103).
+    assert!(found[2].contains("(AGENTS, HAND_OVER)"));
     let names: Vec<&str> = Regex::new(r#""([a-z_-]+)""#)
         .unwrap()
         .captures_iter(found.get(2).unwrap().as_str())

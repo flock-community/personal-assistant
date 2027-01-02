@@ -3,6 +3,7 @@
  * without React.
  */
 
+import { AGENTS, AGENT_REACH } from "./delegations";
 import type { ApprovalChoice, ApprovalDecision, ApprovalId, ApprovalRequest, Disclosure, MessageId, SessionId } from "../capture/port";
 
 export type ApprovalOutcome =
@@ -109,6 +110,7 @@ export function toolKindExplanation({ connector, kind }: Pick<ApprovalRequest, "
   if (connector === "calendar") {
     return "A change to your own calendar. The assistant read outside content in this turn, so it asks first.";
   }
+  if (connector === AGENTS) return AGENT_REACH;
   return kind === "LOOKUP"
     ? "A Lookup sends the arguments below to the Connector and reads an answer back."
     : "An Outward Act changes something outside this machine.";

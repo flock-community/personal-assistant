@@ -6,8 +6,8 @@ use pa_domain::model::{Fact, FactId, RelationId};
 use pa_domain::recall::fuse;
 
 use super::{
-    ConsolidationService, MailInboxRunService, NotebookService, Ports, ReplyService, RoundService, Syncs,
-    VaultService, kind,
+    ConsolidationService, Delegator, MailInboxRunService, NotebookService, Ports, ReplyService, RoundService,
+    Syncs, VaultService, kind,
 };
 use crate::port::inbound::{
     Consolidation, ERASE_EVERYTHING_CONFIRMATION, Erase, EverythingErasure, Notebook, SubjectErasure,
@@ -24,6 +24,7 @@ pub struct EraseService {
     sync: Arc<Syncs>,
     vault: Arc<VaultService>,
     mail_inbox_runs: Arc<MailInboxRunService>,
+    delegator: Arc<Delegator>,
     settings: LiveSettings,
 }
 
@@ -38,9 +39,21 @@ impl EraseService {
         sync: Arc<Syncs>,
         vault: Arc<VaultService>,
         mail_inbox_runs: Arc<MailInboxRunService>,
+        delegator: Arc<Delegator>,
         settings: LiveSettings,
     ) -> Self {
-        Self { ports, consolidation, notebook, replies, rounds, sync, vault, mail_inbox_runs, settings }
+        Self {
+            ports,
+            consolidation,
+            notebook,
+            replies,
+            rounds,
+            sync,
+            vault,
+            mail_inbox_runs,
+            delegator,
+            settings,
+        }
     }
 }
 
@@ -145,6 +158,8 @@ impl Erase for EraseService {
         if confirmation != ERASE_EVERYTHING_CONFIRMATION {
             return Ok(EverythingErasure::NotConfirmed);
         }
+        // An agent is stopped and its work goes to its branch in the user's folder, which an erase does not touch.
+        let _agents = self.delegator.hold().await?;
         let _sync = self.sync.hold().await;
         // A Mail Inbox Run ends after the mail in hand and no other starts; it waits on none of the later holds.
         let _inbox_run = self.mail_inbox_runs.hold().await;

@@ -8,3 +8,4 @@ One row per run of `make eval-matters`, through the product's sweep prompt, `fin
 | 2027-01-01 | 26768a0 | Qwen4-35B-A3B-MLX-4bit | 3 | 0 | 27 | 0 | 135 | 0 | - | - | 0 | 18.8 | pass |
 | 2027-01-01 | 8fe1fe3 | Qwen4-35B-A3B-MLX-4bit | 1 | 0 | 9 | 0 | 45 | 0 | 0 | 0 | 0 | 10.3 | pass |
 | 2027-01-02 | d869df1d | Qwen4-35B-A3B-MLX-4bit | 1 | 0 | 12 | 0 | 51 | 0 | 1 | 1 | 0 | 32.9 | pass |
+| 2027-01-02 | 12cf9c57 | Qwen4-35B-A3B-MLX-4bit | 1 | 0 | 12 | 0 | 51 | 0 | 2 | 0 | 0 | 12.6 | pass |

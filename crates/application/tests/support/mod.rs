@@ -5,9 +5,9 @@ use std::sync::Arc;
 use chrono::{DateTime, Duration, Utc};
 use pa_application::port::inbound::{SendMessages, SendOutcome, SessionView, Sessions};
 use pa_application::service::{
-    ApprovalService, AssistantService, AttachmentService, ConsolidationService, EraseService, ModeService,
-    ModelService, NotebookService, RelationService, ReplyService, Services, SessionService, SyncService,
-    TaskService, VaultService,
+    ApprovalService, AssistantService, AttachmentService, ConsolidationService, DelegationService,
+    EraseService, ModeService, ModelService, NotebookService, RelationService, ReplyService, Services,
+    SessionService, SyncService, TaskService, VaultService,
 };
 use pa_application::settings::Settings;
 use pa_application::testing::Fakes;
@@ -29,6 +29,7 @@ pub struct App {
     pub sessions: Arc<SessionService>,
     pub consolidation: ConsolidationService,
     pub erase: Arc<EraseService>,
+    pub delegations: Arc<DelegationService>,
     pub relations: Arc<RelationService>,
     pub tasks: Arc<TaskService>,
     pub approvals: Arc<ApprovalService>,
@@ -66,6 +67,7 @@ impl App {
             sessions: services.sessions,
             consolidation: services.consolidation,
             erase: services.erase,
+            delegations: services.delegations,
             relations: services.relations,
             tasks: services.tasks,
             approvals: services.approvals,

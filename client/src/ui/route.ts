@@ -13,6 +13,7 @@ export const ROUTED_VIEWS = [
   "tasks",
   "calendar",
   "scheduled",
+  "agents",
   "decisions",
   "settings",
   "features",

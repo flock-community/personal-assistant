@@ -2593,6 +2593,11 @@ export function fakeBackend(): Plugin {
         }
 
         // Rounds (ADR 0040): the fake has no Vault to read, so no Round runs and it has no brief.
+        // The fake has no agents to hand work to, so the menu has no Agents.
+        if (url === "/delegations" && method === "GET" && !asleep) {
+          sendJson(res, 200, { enabled: false, agents: [], folders: [], delegations: [] });
+          return;
+        }
         if (url === "/rounds" && method === "GET" && !asleep) {
           sendJson(res, 200, {
             enabled: Boolean(store.harness.rounds?.enabled),

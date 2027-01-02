@@ -8,6 +8,7 @@ pub mod calendar;
 pub mod connector;
 pub mod consolidation;
 pub mod context;
+pub mod delegation;
 pub mod egress;
 pub mod extraction;
 pub mod mail;

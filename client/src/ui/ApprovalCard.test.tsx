@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ApprovalRequest } from "../capture/port";
-import { ApprovalGroupCard } from "./ApprovalCard";
+import { ApprovalCard, ApprovalGroupCard } from "./ApprovalCard";
 import type { ApprovalCardState } from "./approvals";
 
 const write = (approvalId: string, tool: string, args: object, diff: string): ApprovalCardState => ({
@@ -46,5 +46,18 @@ describe("ApprovalGroupCard", () => {
     expect(html).toContain("Denied.");
     expect(html.match(/Deny this one/g)).toHaveLength(1);
     expect(html).toContain("Allow the other 1");
+  });
+});
+
+describe("ApprovalCard", () => {
+  it("shows the brief an agent gets with its own line breaks, and the exact arguments next to it", () => {
+    const asked = write("a1", "hand_over", { agent: "pi", folder: "/code/app", brief: "Add a dark theme.\nRun the tests." }, "");
+    const request = { ...asked.request, connector: "agents", diff: undefined };
+    const html = renderToStaticMarkup(<ApprovalCard card={{ ...asked, request }} onAnswer={async () => undefined} />);
+
+    expect(html).toContain("Add a dark theme.\nRun the tests.</pre>");
+    expect(html).toContain("/code/app");
+    expect(html).toContain("It runs with your rights");
+    expect(html).toContain("Exactly what is sent");
   });
 });

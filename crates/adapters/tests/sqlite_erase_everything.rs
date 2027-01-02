@@ -5,10 +5,11 @@ use chrono::{DateTime, Utc};
 use pa_adapters::outbound::persistence::SqliteStore;
 use pa_application::port::outbound::{
     ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore, CalendarStore,
-    DisclosureStore, ErasedData, EventChanges, EventWindow, ExtensionStore, FactStore, HarnessStore,
-    MailAssistStore, MailInboxRunStore, MatterStore, MatterSweep, PageSources, PersonalDataStore,
-    RelationStore, RemoteCalendar, RemoteEvent, RoundStore, SessionRepository, SessionStateStore,
-    SweepOutcome, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore, VaultSettingStore, WrittenPage,
+    DelegationStore, DisclosureStore, ErasedData, EventChanges, EventWindow, ExtensionStore, FactStore,
+    HarnessStore, MailAssistStore, MailInboxRunStore, MatterStore, MatterSweep, PageSources,
+    PersonalDataStore, RelationStore, RemoteCalendar, RemoteEvent, RoundStore, SessionRepository,
+    SessionStateStore, SweepOutcome, SyncStore, TaskStore, ThreadStore, ThreadSummaryStore,
+    VaultSettingStore, WrittenPage,
 };
 use pa_domain::attachment::{Attachment, AttachmentKind};
 use pa_domain::connector::{
@@ -16,6 +17,7 @@ use pa_domain::connector::{
     ToolKind,
 };
 use pa_domain::context::SessionState;
+use pa_domain::delegation::{Agent, Delegation, DelegationState, Step, StepKind};
 use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{
     InboxRowState, InboxRunMail, InboxRunOrigin, MailAssistEntry, MailAssistKind, MailAssistOrigin,
@@ -23,9 +25,9 @@ use pa_domain::mail::{
 };
 use pa_domain::matter::{ItemKind, Matter, MatterAnswer, MatterSource, MatterState, SeenItem};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, AttachmentId, DisclosureId, Fact, FactId, MatterId, Message, MessageId,
-    ProjectId, Provenance, RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread, ThreadId,
-    ThreadSummary, UserMessage,
+    ApprovalId, AssistantMessage, AttachmentId, DelegationId, DisclosureId, Fact, FactId, MatterId, Message,
+    MessageId, ProjectId, Provenance, RoundId, Session, SessionId, Subject, SubtaskId, TaskId, Thread,
+    ThreadId, ThreadSummary, UserMessage,
 };
 use pa_domain::round::{Round, RoundBrief, RoundOutcome, ScheduledTask, TaskRun};
 use pa_domain::tasks::{
@@ -595,6 +597,26 @@ fn fill(store: &SqliteStore) -> SessionId {
         },
     )
     .unwrap();
+    let delegation = DelegationId::mint();
+    let step = Step { at: at("2026-11-19T08:00:01Z"), kind: StepKind::Said, text: format!("Adds {TOKEN}") };
+    store.add_step(delegation, &step).unwrap();
+    store
+        .save_delegation(&Delegation {
+            id: delegation,
+            session_id: Some(session.clone()),
+            source: Some(TOKEN.into()),
+            agent: Some(Agent::Pi),
+            folder: Some(format!("/code/{TOKEN}")),
+            brief: format!("Add {TOKEN}"),
+            state: DelegationState::Finished,
+            branch: Some("assistant/1".into()),
+            changes: None,
+            result: Some(format!("Added {TOKEN}")),
+            created_at: at("2026-11-19T08:00:01Z"),
+            started_at: None,
+            ended_at: None,
+        })
+        .unwrap();
     session
 }
 
