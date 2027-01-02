@@ -14,6 +14,7 @@ use pa_domain::connector::{
 };
 use pa_domain::consolidation::ThreadSummaryPrompt;
 use pa_domain::context::{Context, SessionState};
+use pa_domain::delegation::{Agent, Delegation, Step, StepKind};
 use pa_domain::egress::BlockedCall;
 use pa_domain::extraction::{ExtractionPrompt, ExtractionReply};
 use pa_domain::mail::{
@@ -23,9 +24,9 @@ use pa_domain::mail::{
 };
 use pa_domain::matter::{DraftMatter, Matter, MatterAnswer, MatterPrompt, SeenItem};
 use pa_domain::model::{
-    ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
-    FactId, Message, MessageId, ProjectId, Relation, RelationId, ScheduledTaskId, Session, SessionId,
-    SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
+    ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DelegationId,
+    DisclosureId, Fact, FactId, Message, MessageId, ProjectId, Relation, RelationId, ScheduledTaskId,
+    Session, SessionId, SubtaskId, TaskId, Thread, ThreadId, ThreadSummary,
 };
 use pa_domain::notebook::PagePrompt;
 use pa_domain::recall::ChoicePrompt;
@@ -1192,6 +1193,16 @@ pub trait Connector: Send + Sync {
     async fn act(&self, _tool: &str, _arguments: &str) -> Option<Result<Acted, ConnectorError>> {
         None
     }
+
+    /// As `act`, for a Connector that answers in the Session later (ADR 0103). None: a button in the client sent it.
+    async fn act_in(
+        &self,
+        _session: Option<&SessionId>,
+        tool: &str,
+        arguments: &str,
+    ) -> Option<Result<Acted, ConnectorError>> {
+        self.act(tool, arguments).await
+    }
 }
 
 /// What a mail account the user added does now.
@@ -1240,6 +1251,83 @@ pub trait MailAccountSetup: Send + Sync {
 
     /// Stops the account at once, before anything of it is deleted. A name that is not there changes nothing.
     async fn remove(&self, name: &str) -> Result<(), StoreError>;
+}
+
+/// The Delegations (ADR 0103). Personal Data.
+pub trait DelegationStore: Send + Sync {
+    /// Stores it, in place of the one with its id.
+    fn save_delegation(&self, delegation: &Delegation) -> Result<(), StoreError>;
+
+    /// In the order they were created.
+    fn delegations(&self) -> Result<Vec<Delegation>, StoreError>;
+
+    /// Deletes it with its steps.
+    fn delete_delegation(&self, id: DelegationId) -> Result<(), StoreError>;
+
+    fn add_step(&self, id: DelegationId, step: &Step) -> Result<(), StoreError>;
+
+    /// In the order they were added.
+    fn steps(&self, id: DelegationId) -> Result<Vec<Step>, StoreError>;
+}
+
+/// Told of each step of an agent while it works.
+pub type OnStep<'a> = &'a (dyn Fn(StepKind, &str) + Send + Sync);
+
+/// What became of the files an agent changed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    /// The branch that holds them. None when nothing changed.
+    pub branch: Option<String>,
+    /// The same in one sentence for the user.
+    pub note: String,
+}
+
+/// The external agents on this machine, with the user's settings for them (ADR 0103). They reach the network on their
+/// own, outside the Egress Allowlist, so only a Delegation the user approved may start one.
+#[async_trait]
+pub trait Agents: Send + Sync {
+    /// The user's switch.
+    fn on(&self) -> bool;
+
+    /// The ones whose program is on this machine.
+    fn installed(&self) -> Vec<Agent>;
+
+    /// The folders the user listed, as full paths. An agent is started in no other.
+    fn folders(&self) -> Vec<String>;
+
+    /// Runs the agent on the Brief, in a working copy of the folder on a branch of its own, and returns what it answered,
+    /// or why it failed as a sentence for the user. Dropping the call stops the agent.
+    async fn work(&self, delegation: &Delegation, on_step: OnStep<'_>) -> Result<String, String>;
+
+    /// Puts what the agent changed on its branch and removes its working copy. After a restart the agent can still work,
+    /// when the backend was killed: it is stopped first.
+    async fn collect(&self, delegation: &Delegation) -> Changes;
+}
+
+/// A build or a demo without agents.
+pub struct NoAgents;
+
+#[async_trait]
+impl Agents for NoAgents {
+    fn on(&self) -> bool {
+        false
+    }
+
+    fn installed(&self) -> Vec<Agent> {
+        Vec::new()
+    }
+
+    fn folders(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    async fn work(&self, _: &Delegation, _: OnStep<'_>) -> Result<String, String> {
+        Err("There are no agents here.".into())
+    }
+
+    async fn collect(&self, _: &Delegation) -> Changes {
+        Changes::default()
+    }
 }
 
 /// The Connectors the user adds while the backend runs, such as MCP servers (ADR 0094). We did not write their tools, so

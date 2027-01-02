@@ -216,8 +216,16 @@ The edge of what the assistant can claim: everything its own code touches, on th
 _Avoid_: Trust boundary, perimeter
 
 **Delegated Capability**:
-Sending a bounded sub-task to a model outside the Custody Boundary, carrying only what that sub-task needs. Named so the architecture can leave room for it; the rule governing what may cross is not yet decided.
+Sending a bounded sub-task to a model outside the Custody Boundary, carrying only what that sub-task needs. What may cross is exactly what the user read and approved, each time. Its one form today is a Delegation.
 _Avoid_: Cloud fallback, remote inference, hybrid mode
+
+**Delegation**:
+Work the user hands to an external agent on their own computer, such as Pi or Claude Code: a Brief, one agent and one folder. It starts only after the user approved the Brief, and it ends with the agent's answer and, when files changed, a git branch for the user to look at. Another part of the assistant can propose one as a draft, which sends nothing. The agent runs with the user's rights, and what it sends itself is outside what the assistant can see (ADR 0103).
+_Avoid_: Background agent, job, sub-agent, Chore
+
+**Brief**:
+The text an agent gets in a Delegation: what to do, why, and how to tell that it is done. It is all the agent learns from the assistant. The Latest developments a Round writes are not a Brief.
+_Avoid_: Prompt, instruction, task (a Task is the user's)
 
 ### Connectors
 

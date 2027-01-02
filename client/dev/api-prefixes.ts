@@ -9,6 +9,7 @@ export const apiPrefixes = [
   "/blocked-calls",
   "/calendar",
   "/calendars",
+  "/delegations",
   "/disclosures",
   "/facts",
   "/features",

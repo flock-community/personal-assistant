@@ -7,6 +7,7 @@ Amended by ADR 0049: a Disclosure can belong to no Session.
 Amended by ADR 0065: in a tainted turn a task write asks for an Approval instead of being refused.
 Amended by ADR 0070: the task writes of one turn wait as one group, and the turn goes on once the user answered each.
 Amended by ADR 0085: a new Message leaves a waiting request open.
+Amended by ADR 0103: an external agent gets a Brief through the same port, after an Approval each time.
 
 ## Context
 

@@ -132,6 +132,8 @@ export function SessionsPanel({
   calendarOpen,
   onToggleScheduled,
   scheduledOpen = false,
+  onToggleAgents,
+  agentsOpen = false,
   onToggleDecisions,
   decisionsOpen = false,
   decisionsWaiting = 0,
@@ -183,6 +185,9 @@ export function SessionsPanel({
   /** Only while the Scheduled tasks Feature is on (ADR 0080): off, the menu has no row for it. */
   onToggleScheduled?: () => void;
   scheduledOpen?: boolean;
+  /** Only while the Agents Feature is on (ADR 0103). */
+  onToggleAgents?: () => void;
+  agentsOpen?: boolean;
   /** Only while the chief of staff is on (ADR 0102): off, the menu has no row for it. */
   onToggleDecisions?: () => void;
   decisionsOpen?: boolean;
@@ -360,6 +365,7 @@ export function SessionsPanel({
         {onToggleScheduled && (
           <NavRow icon="alarm" label="Scheduled tasks" current={scheduledOpen} go="scheduled" onClick={onToggleScheduled} />
         )}
+        {onToggleAgents && <NavRow icon="agents" label="Agents" current={agentsOpen} go="agents" onClick={onToggleAgents} />}
         <NavRow icon="notebook" label="Notebook" current={notebookOpen} keys={desktop ? { key: "N", shift: true } : undefined} go="notebook" onClick={onToggleNotebook} />
         <button type="button" aria-expanded={recordsShown} aria-controls={recordsId} onClick={toggleRecords} className="nav-row">
           <Icon name="records" />

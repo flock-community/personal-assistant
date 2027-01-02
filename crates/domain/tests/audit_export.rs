@@ -3,10 +3,11 @@ use std::collections::HashMap;
 use chrono::{DateTime, TimeZone, Utc};
 use pa_domain::audit::{AuditPage, AuditRecords, audit_export};
 use pa_domain::context::{Place, SessionState};
+use pa_domain::delegation::{Agent, Delegation, DelegationState, Step, StepKind};
 use pa_domain::mail::{MailAssistEntry, MailAssistKind, MailAssistOrigin, MailAssistRun, MailRunOutcome};
 use pa_domain::model::{
-    AssistantMessage, Fact, FactId, Message, MessageId, Mode, Provenance, Relation, RelationId, RoundId,
-    ScheduledTaskId, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
+    AssistantMessage, DelegationId, Fact, FactId, Message, MessageId, Mode, Provenance, Relation, RelationId,
+    RoundId, ScheduledTaskId, Session, SessionId, Subject, Thread, ThreadId, ThreadSummary, UserMessage,
 };
 use pa_domain::round::{GMAIL, RoundBrief, RoundOutcome, ScheduledTask, TaskFailure, TaskRun, Trigger};
 use regex::Regex;
@@ -148,6 +149,8 @@ fn render(records: &Records) -> Vec<AuditPage> {
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        delegations: &[],
+        delegation_steps: &HashMap::new(),
         matters: &[],
         place: &place(),
     })
@@ -329,6 +332,8 @@ fn a_thread_page_without_a_thread_summary_says_so() {
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        delegations: &[],
+        delegation_steps: &HashMap::new(),
         matters: &[],
         place: &place(),
     });
@@ -403,6 +408,8 @@ fn a_fact_about_a_relation_gets_its_own_subject_page_and_a_fact_without_a_thread
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        delegations: &[],
+        delegation_steps: &HashMap::new(),
         matters: &[],
         place: &place(),
     });
@@ -467,6 +474,8 @@ fn every_disclosure_renders_under_its_reply_and_on_a_disclosures_page_and_so_doe
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        delegations: &[],
+        delegation_steps: &HashMap::new(),
         matters: &[],
         place: &place(),
     });
@@ -519,6 +528,8 @@ fn a_disclosure_of_a_sync_has_no_session_and_no_reply_and_shows_on_the_disclosur
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        delegations: &[],
+        delegation_steps: &HashMap::new(),
         matters: &[],
         place: &place(),
     });
@@ -560,6 +571,8 @@ fn a_relations_subject_page_carries_its_name_and_a_link_fact_renders_on_the_page
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        delegations: &[],
+        delegation_steps: &HashMap::new(),
         matters: &[],
         place: &place(),
     });
@@ -604,6 +617,8 @@ fn a_relations_page_lists_the_mail_addresses_the_user_gave_it_also_without_facts
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        delegations: &[],
+        delegation_steps: &HashMap::new(),
         matters: &[],
         place: &place(),
     });
@@ -650,6 +665,8 @@ fn render_mail_assist(rows: &[MailAssistEntry], runs: &[MailAssistRun]) -> Vec<A
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        delegations: &[],
+        delegation_steps: &HashMap::new(),
         matters: &[],
         place: &place(),
     })
@@ -741,6 +758,8 @@ fn render_scheduled(briefs: &[RoundBrief], tasks: &[ScheduledTask], task_runs: &
         task_runs,
         matters: &[],
         place: &place(),
+        delegations: &[],
+        delegation_steps: &HashMap::new(),
     })
 }
 
@@ -869,6 +888,8 @@ fn render_sessions(
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        delegations: &[],
+        delegation_steps: &HashMap::new(),
         matters: &[],
         place: &place(),
     })
@@ -1015,6 +1036,8 @@ fn the_mail_inbox_runs_page_lists_each_run_with_its_summary_and_the_mails_it_too
         briefs: &[],
         tasks: &[],
         task_runs: &[],
+        delegations: &[],
+        delegation_steps: &HashMap::new(),
         matters: &[],
         place: &place(),
     });
@@ -1027,4 +1050,55 @@ fn the_mail_inbox_runs_page_lists_each_run_with_its_summary_and_the_mails_it_too
          - m2 · thread t-m2 · instructing · skipped 2026-09-16 08:06\n"
     );
     assert!(page(&pages, "Index").contains("## Mail inbox runs (1)\n\n- [[Mail inbox runs]]\n"));
+}
+
+#[test]
+fn work_handed_to_an_agent_is_exported_with_its_brief_and_its_answer() {
+    let work = Delegation {
+        id: DelegationId::mint(),
+        session_id: None,
+        source: None,
+        agent: Some(Agent::Pi),
+        folder: Some("/code/app".into()),
+        brief: "Add a dark theme.\nRun the tests.".into(),
+        state: DelegationState::Finished,
+        branch: Some("assistant/1".into()),
+        changes: Some("Its changes are on a branch.".into()),
+        result: Some("Done.".into()),
+        created_at: "2026-09-16T08:00:00Z".parse().unwrap(),
+        started_at: None,
+        ended_at: None,
+    };
+    let step = Step { at: work.created_at, kind: StepKind::Did, text: "Run make\ntest".into() };
+    let steps = HashMap::from([(work.id, vec![step])]);
+    let pages = audit_export(&AuditRecords {
+        sessions: &[],
+        facts: &[],
+        threads: &HashMap::new(),
+        summaries: &HashMap::new(),
+        session_states: &HashMap::new(),
+        disclosures: &[],
+        exchanges: &HashMap::new(),
+        relations: &HashMap::new(),
+        addresses: &[],
+        mail_assist: &[],
+        mail_runs: &[],
+        mail_failures: &[],
+        inbox_runs: &[],
+        inbox_mails: &[],
+        briefs: &[],
+        tasks: &[],
+        task_runs: &[],
+        matters: &[],
+        delegations: &[work],
+        delegation_steps: &steps,
+        place: &place(),
+    });
+    assert_eq!(
+        page(&pages, "Delegations"),
+        "# Delegations\n\n## 2026-09-16 08:00 · finished\n\nPi in /code/app\n\n\
+         > Add a dark theme.\n> Run the tests.\n\n> Its changes are on a branch.\n\n> Done.\n\nSteps:\n\n\
+         - 2026-09-16 08:00 did: Run make test\n"
+    );
+    assert!(page(&pages, "Index").contains("## Delegations (1)\n\n- [[Delegations]]"));
 }
