@@ -1449,6 +1449,7 @@ mod tests {
 
     fn calendar(events: &[(&str, &str, bool)]) -> Calendar {
         Calendar {
+            configured: true,
             events: events
                 .iter()
                 .map(|(title, start, all_day)| CalendarEvent {

@@ -1763,7 +1763,7 @@ async fn a_model_of_the_catalog_is_downloaded_once_and_its_progress_is_in_the_li
 async fn the_calendar_with_no_calendars_wired_is_empty_and_a_wrong_span_is_refused() {
     let api = api();
     let (status, empty) = api.call("GET", "/calendar", None).await;
-    assert_eq!((status, empty), (200, json!({ "events": [] })));
+    assert_eq!((status, empty), (200, json!({ "configured": true, "events": [] })));
 
     for query in [
         "from=2026-10-05",

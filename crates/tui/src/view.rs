@@ -592,6 +592,7 @@ mod tests {
         app.handle(Event::Sessions(Ok(vec![summary("s-1", "Pay rise")])));
         app.handle(Event::StreamUp);
         app.handle(Event::Calendar(Ok(Calendar {
+            configured: true,
             events: vec![CalendarEvent {
                 title: "Quarterly planning review".into(),
                 start: Stamp { value: "2026-10-26T09:30:00+01:00".into() },

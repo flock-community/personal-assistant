@@ -40,6 +40,7 @@ export function calendar(now: Date): Calendar {
     ...extra,
   });
   return {
+    configured: true,
     events: [
       event("e1", WORK, "Standup", at(0, 9, 30), at(0, 9, 45), { location: "Zoom" }),
       event("e2", PERSONAL, "Dentist", at(1, 14), at(1, 15), { notes: "Bring the insurance card." }),
@@ -95,7 +96,7 @@ export function answerCalendars(data: CalendarData, method: string, url: string,
     const events = data.events
       .filter((event) => event.start < instant(to) && (event.end > instant(from) || event.start >= instant(from)))
       .sort((a, b) => a.start.localeCompare(b.start));
-    return { status: 200, body: { events } satisfies Calendar };
+    return { status: 200, body: { configured: true, events } satisfies Calendar };
   }
 
   const eventRoute = /^\/calendar\/events(?:\/([^/]+))?$/.exec(path!);

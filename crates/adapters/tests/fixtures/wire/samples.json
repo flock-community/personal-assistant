@@ -1928,6 +1928,7 @@
   {
    "endpoint": "GetCalendar",
    "json": {
+    "configured": true,
     "events": [
      {
       "allDay": false,
@@ -1948,6 +1949,7 @@
   {
    "endpoint": "GetCalendar",
    "json": {
+    "configured": true,
     "events": []
    },
    "status": 200,

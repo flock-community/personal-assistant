@@ -817,8 +817,10 @@ type CalendarEvent {
 }
 
 /* The Events of every Calendar over the next calendar.days days, or over the days from up to, not including, to
-   (YYYY-MM-DD in place.zone, at most 42 days apart), soonest first. */
+   (YYYY-MM-DD in place.zone, at most 42 days apart), soonest first. configured is always true since ADR 0077: an installed pa-tui that is
+   older than the backend still reads it. */
 type Calendar {
+  configured: Boolean,
   events: CalendarEvent[]
 }
 
