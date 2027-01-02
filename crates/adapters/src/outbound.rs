@@ -1,3 +1,4 @@
+pub mod aigentic;
 pub mod calendar;
 pub mod connector;
 pub mod demo;

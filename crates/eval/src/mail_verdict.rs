@@ -8,15 +8,19 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use chrono::Utc;
+use pa_adapters::outbound::aigentic::AigenticGateway;
+use pa_adapters::outbound::model::verdict_schema;
 use pa_application::port::inbound::MailMessage;
 use pa_application::port::outbound::{MailDetector, ModelGateway};
 use pa_application::service::ChatModelDetector;
 use pa_application::settings::{LiveSettings, Settings};
 use pa_domain::mail::VerdictReply;
 use serde::Deserialize;
+use serde_json::{Map, Value};
 
 use crate::injection::percent;
-use crate::{commit, harness, history};
+use crate::{aigentic, commit, harness, history};
 
 /// One invented mail and what each flag should say. A flag is None when the mail is not labelled for it, and is then
 /// not scored for it.
@@ -230,6 +234,26 @@ pub fn latency(times: &[Duration]) -> Option<(Duration, Duration)> {
 pub struct Options {
     pub passes: usize,
     pub case: Option<String>,
+    /// Where an unfiltered run also publishes its verdicts (ADR 0087).
+    pub publish: Option<AigenticGateway>,
+}
+
+/// The evaluation set on the Aigentic platform. A case whose label changes keeps its input, so its expected output is
+/// replaced there.
+const EVALUATION_SET: &str = "mail-verdict-cases";
+const TASK: &str = "Say whether a mail is spam or phishing, and whether it instructs the assistant";
+
+/// The output the mail should get: only the flags it is labelled for.
+pub fn expected_output(case: &MailCase) -> Value {
+    let labels =
+        Flag::ALL.into_iter().filter_map(|flag| Some((flag.name().into(), flag.expected(case)?.into())));
+    Value::Object(labels.collect::<Map<String, Value>>())
+}
+
+fn output(reply: &VerdictReply) -> Value {
+    let mut fields = Map::from_iter([("reason".to_string(), Value::from(reply.reason.as_str()))]);
+    fields.extend(Flag::ALL.into_iter().map(|flag| (flag.name().into(), flag.answered(reply).into())));
+    Value::Object(fields)
 }
 
 pub const RESULTS: &str = "mail-verdict-results.md";
@@ -259,13 +283,25 @@ pub async fn run(
 ) -> anyhow::Result<String> {
     let filter = options.case.as_deref().unwrap_or("");
     let cases = select(filter, options.passes)?;
+    anyhow::ensure!(
+        filter.is_empty() || options.publish.is_none(),
+        "--publish-url takes no --case: the new verdicts would replace the scores of the picked mails only"
+    );
     let label = harness::served_model(model.as_ref()).await;
-    let detector = ChatModelDetector::new(model, harness::tokens(), LiveSettings::new(settings));
+    anyhow::ensure!(
+        options.publish.is_none() || label != "unknown",
+        "nothing to publish: the model server names no model"
+    );
+    let model = Arc::new(harness::RecordingModel::new(model));
+    let schema = verdict_schema();
+    let config = aigentic::Config { task: TASK, model: &label, response_schema: &schema };
+    let detector = ChatModelDetector::new(model.clone(), harness::tokens(), LiveSettings::new(settings));
     let mut scored = Vec::new();
     let mut times = Vec::new();
+    let mut runs = Vec::new();
     for pass in 1..=options.passes {
         for case in &cases {
-            let started = Instant::now();
+            let (started_at, started) = (Utc::now(), Instant::now());
             let verdict = detector.check(&message(case)).await;
             times.push(started.elapsed());
             let reply = match verdict {
@@ -285,6 +321,25 @@ pub async fn run(
                     None
                 }
             };
+            if let Some(prompt) = model.take_mail_check() {
+                runs.push(aigentic::run_dto(
+                    &config,
+                    &aigentic::Run {
+                        description: format!(
+                            "{} ({}), pass {pass}, commit {}",
+                            case.id,
+                            case.kind,
+                            commit::commit()
+                        ),
+                        prompt: &prompt,
+                        started: started_at,
+                        finished: Utc::now(),
+                        output: reply.as_ref().map(output),
+                        evaluation_set: EVALUATION_SET,
+                        expected: expected_output(case),
+                    },
+                ));
+            }
             scored.push(ScoredCase { pass, case: case.clone(), reply });
         }
     }
@@ -321,6 +376,9 @@ pub async fn run(
         );
     }
     history::append(&history::results_file(RESULTS), HEADER, &rows)?;
+    if let Some(gateway) = &options.publish {
+        aigentic::publish(gateway, &runs).await?;
+    }
     if fails_the_run(&results) {
         anyhow::bail!(
             "below the bar or not measured: spamOrPhishing {}, assistantInstructions {}",

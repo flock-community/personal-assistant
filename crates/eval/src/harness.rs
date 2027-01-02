@@ -74,7 +74,7 @@ impl Variant {
     }
 }
 
-/// Wraps the model: keeps each reply Context and the last failure. A capturing recorder fails every reply turn after
+/// Wraps the model: keeps each reply Context, each verdict prompt and the last failure. A capturing recorder fails every reply turn after
 /// keeping its Context, so the reply and its Extraction never run. Without embeddings, embedding fails as it does
 /// when the embedding model does not answer.
 pub struct RecordingModel {
@@ -82,6 +82,7 @@ pub struct RecordingModel {
     capture_only: bool,
     embeddings: bool,
     contexts: Mutex<Vec<Context>>,
+    mail_checks: Mutex<Vec<MailPrompt>>,
     failure: Mutex<Option<String>>,
 }
 
@@ -92,6 +93,7 @@ impl RecordingModel {
             capture_only: false,
             embeddings: true,
             contexts: Mutex::default(),
+            mail_checks: Mutex::default(),
             failure: Mutex::default(),
         }
     }
@@ -110,6 +112,11 @@ impl RecordingModel {
 
     pub fn last_context(&self) -> Option<Context> {
         self.contexts.lock().expect("contexts lock").last().cloned()
+    }
+
+    /// The verdict prompt sent since the last call, or None when none was.
+    pub fn take_mail_check(&self) -> Option<MailPrompt> {
+        self.mail_checks.lock().expect("mail checks lock").pop()
     }
 
     pub fn clear(&self) {
@@ -180,6 +187,7 @@ impl ModelGateway for RecordingModel {
     }
 
     async fn check_mail(&self, prompt: &MailPrompt) -> Result<VerdictReply, ModelError> {
+        self.mail_checks.lock().expect("mail checks lock").push(prompt.clone());
         self.inner.check_mail(prompt).await
     }
 

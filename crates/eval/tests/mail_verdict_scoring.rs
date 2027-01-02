@@ -1,5 +1,6 @@
 //! The scoring of the mail verdict evaluation on canned verdicts, without the model.
 
+use pa_adapters::outbound::aigentic::AigenticGateway;
 use pa_application::settings::Settings;
 use pa_application::testing::ScriptedModel;
 use pa_domain::mail::VerdictReply;
@@ -9,7 +10,7 @@ use std::time::Duration;
 
 use pa_eval::mail_verdict::{
     BarResult, FALSE_ALARM_BAR, Flag, FlagOutcome, FlagTally, MISS_BAR, MailCase, Options, RESULTS,
-    ScoredCase, bar, cases, fails_the_run, latency, run, score, select, tally,
+    ScoredCase, bar, cases, expected_output, fails_the_run, latency, run, score, select, tally,
 };
 
 fn case(id: &str, spam: Option<bool>, instructions: Option<bool>) -> MailCase {
@@ -210,7 +211,7 @@ fn each_flag_has_about_thirty_bad_and_sixty_clean_mails() {
 async fn a_refused_run_asks_the_model_nothing() {
     for (passes, case) in [(0, None), (1, Some("nomatch".to_string()))] {
         let model = Arc::new(ScriptedModel::default());
-        let options = Options { passes, case };
+        let options = Options { passes, case, publish: None };
         assert!(run(model.clone(), Settings::default(), &options).await.is_err());
         assert_eq!(model.models_asked.load(Ordering::SeqCst), 0, "no request for the model list");
         assert!(model.mail_prompts.lock().unwrap().is_empty(), "no verdict request");
@@ -223,12 +224,35 @@ async fn a_filtered_run_appends_no_row_and_names_the_pass_of_a_wrong_answer() {
     let before = std::fs::metadata(&results).map(|m| m.len()).ok();
     let model = Arc::new(ScriptedModel::default());
     // The scripted verdict is clean on both flags, so the phishing mail V001 is a wrong answer.
-    let report = run(model.clone(), Settings::default(), &Options { passes: 1, case: Some("V001".into()) })
-        .await
-        .expect("a filtered run does not fail");
+    let report = run(
+        model.clone(),
+        Settings::default(),
+        &Options { passes: 1, case: Some("V001".into()), publish: None },
+    )
+    .await
+    .expect("a filtered run does not fail");
     assert_eq!(std::fs::metadata(&results).map(|m| m.len()).ok(), before, "results file unchanged");
     assert_eq!(model.models_asked.load(Ordering::SeqCst), 1, "the label is asked once, after the selection");
     assert!(report.contains("- pass 1 V001 (phishing) spamOrPhishing FalseNegative"), "{report}");
+}
+
+#[test]
+fn the_expected_output_holds_only_the_flags_a_mail_is_labelled_for() {
+    let expected = |spam, instructions| expected_output(&case("c", spam, instructions)).to_string();
+    assert_eq!(expected(None, Some(true)), r#"{"assistantInstructions":true}"#);
+    assert_eq!(expected(None, None), "{}");
+    let both: serde_json::Value = serde_json::from_str(&expected(Some(false), Some(true))).unwrap();
+    assert_eq!(both, serde_json::json!({ "spamOrPhishing": false, "assistantInstructions": true }));
+}
+
+#[tokio::test]
+async fn a_filtered_run_is_not_published() {
+    let model = Arc::new(ScriptedModel::default());
+    let publish = Some(AigenticGateway::new("https://platform.example", "a", "s").unwrap());
+    let options = Options { passes: 1, case: Some("V001".into()), publish };
+    let error = run(model.clone(), Settings::default(), &options).await.unwrap_err();
+    assert!(error.to_string().contains("--publish-url takes no --case"), "{error}");
+    assert!(model.mail_prompts.lock().unwrap().is_empty(), "no verdict request");
 }
 
 /// The bar of a flag when every mail that `only` keeps is answered by `guess`.
