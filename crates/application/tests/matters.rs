@@ -619,7 +619,10 @@ async fn the_question_of_an_agent_is_answered_with_a_draft_that_goes_on_with_the
     let draft = desk.delegations().await.remove(0);
     assert_eq!((draft.state, draft.source.as_deref()), (DelegationState::Draft, Some("the chief of staff")));
     assert_eq!(draft.folder.as_deref(), Some(AGENT_FOLDER));
-    assert!(draft.brief.starts_with("Yes, the menu too.") && draft.brief.contains(&work.work_branch()));
+    assert!(
+        draft.brief.starts_with("Go on with earlier work: Add a dark theme\n\nYes, the menu too.")
+            && draft.brief.contains(&work.work_branch())
+    );
     assert_eq!(desk.fakes.agents.briefs.lock().unwrap().len(), 1, "only the user starts an agent");
 
     desk.services.matters.wake().await;

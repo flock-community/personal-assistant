@@ -41,6 +41,9 @@ pub struct Question {
     pub since: DateTime<Utc>,
 }
 
+/// How the Brief of more work starts.
+const GO_ON: &str = "Go on with earlier work: ";
+
 const DRAFT: &str = "Puts a draft in Agents. Nothing is sent until you hand it over there.";
 const MORE: &str = "Write below what it must do next. That becomes a draft in Agents, and nothing is sent until you hand it over there.";
 
@@ -172,9 +175,11 @@ pub fn again_brief(delegation: &Delegation, words: Option<&str>) -> String {
 /// A Brief that goes on with the work. A new run knows nothing of the one before it, so it holds what was asked, what the
 /// agent answered and where the changes are.
 pub fn more_brief(delegation: &Delegation, words: &str) -> String {
+    let subject = subject(delegation);
     let parts = [
+        // The first line names the work, so it names the work that it goes on with, once.
+        Some(format!("{GO_ON}{}", subject.strip_prefix(GO_ON).unwrap_or(&subject))),
         Some(words.to_string()),
-        Some("This goes on with earlier work.".into()),
         on_branch(delegation),
         Some(format!("What was asked then:\n{}", cut(&delegation.brief, MAX_EARLIER))),
         delegation.result.as_deref().map(|result| {
@@ -276,7 +281,12 @@ mod tests {
         for part in ["Yes, the menu too.", "assistant/1", "Run the tests.", "Menu too?"] {
             assert!(more.contains(part), "{more}");
         }
-        assert!(more.starts_with("Yes"), "the next question names it by this line");
+        assert!(
+            more.starts_with("Go on with earlier work: Add a dark theme.\n\nYes"),
+            "the next question names it by this line"
+        );
+        let next = more_brief(&Delegation { brief: more.clone(), ..done.clone() }, "No.");
+        assert!(next.starts_with("Go on with earlier work: Add a dark theme.\n\nNo."), "{next}");
         assert_eq!(again_brief(&Delegation { branch: None, ..done.clone() }, None), done.brief);
 
         (done.brief, done.result) = ("é".repeat(MAX_BRIEF), Some("é".repeat(MAX_BRIEF)));
