@@ -1,6 +1,7 @@
 # The chief of staff lists what waits for a decision, and only the user's answer acts
 
 Amends ADR 0040 for this Feature only: a background pass may propose, and still never acts.
+Amended by ADR 0105: an option can also write a message or plan an Event.
 
 ## Context
 

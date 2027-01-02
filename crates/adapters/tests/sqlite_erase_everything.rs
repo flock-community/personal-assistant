@@ -399,7 +399,7 @@ fn fill(store: &SqliteStore) -> SessionId {
                 state: MatterState::Answered,
                 opened_at: at("2026-09-25T06:05:00Z"),
                 closed_at: Some(at("2026-09-25T06:06:00Z")),
-                answer: Some(MatterAnswer { option: None, text: Some(TOKEN.into()) }),
+                answer: Some(MatterAnswer { option: None, text: Some(TOKEN.into()), message: None }),
                 outcome: Some(TOKEN.into()),
             },
             10,

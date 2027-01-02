@@ -873,7 +873,7 @@ export interface MatterSource {
 export interface MatterOption {
   label: string;
   consequence: string;
-  act: "NONE" | "CREATE_TASK" | "COMPLETE_TASK" | "POSTPONE_TASK";
+  act: "NONE" | "CREATE_TASK" | "COMPLETE_TASK" | "POSTPONE_TASK" | "WRITE_MESSAGE" | "PLAN_EVENT";
   days: number;
 }
 
@@ -896,6 +896,8 @@ export interface Matter {
   closedAt?: string | null;
   answerOption?: number | null;
   answerText?: string | null;
+  /** The message the answer kept. */
+  answerMessage?: string | null;
   /** What came of it, in the backend's words. */
   outcome?: string | null;
 }
@@ -915,10 +917,20 @@ export interface MatterList {
   last?: MatterSweep | null;
 }
 
-/** One of the two at least. `option` is a position in the options. */
+/** Days with the end exclusive, or wall times, as in `EventDraft`. */
+export interface MatterEvent {
+  start: string;
+  end: string;
+  allDay: boolean;
+}
+
+/** An option or a text at least. `option` is a position in the options; `message` and `event` are for an option that keeps
+ * a message or plans an event. */
 export interface MatterAnswer {
   option?: number;
   text?: string;
+  message?: string;
+  event?: MatterEvent;
 }
 
 export type MatterSweepResult = { ran: true; sweep: MatterSweep } | { ran: false; skipped: string };
@@ -1327,6 +1339,8 @@ export interface Transport {
   listMatters(): Promise<MatterList>;
   /** Rejects with "matter-closed", or "matter-refused", whose message says why; the decision then stays open. */
   answerMatter(id: string, answer: MatterAnswer): Promise<Matter>;
+  /** The message the model writes for an option, for the user to change. Stores nothing. Rejects as `answerMatter` does. */
+  writeMatterMessage(id: string, option: number, text?: string): Promise<string>;
   /** It needs no decision. */
   dismissMatter(id: string): Promise<Matter>;
   /** Puts a dismissed one back. */

@@ -40,6 +40,11 @@ pub fn feature(harness: Arc<dyn HarnessSettings>) -> HarnessFeature {
                 "An option you pick can change a Task. For a Linked Task that change goes to its Connector, as when \
                  you change it yourself.",
             ),
+            Reach::new(
+                "Your calendar and draft replies",
+                "An option you pick can put an event in a local calendar or save a draft reply. The model on this laptop \
+                 writes the message, from the decision or the whole mail. Nothing is sent.",
+            ),
         ],
         crosses: false,
         applies: Applies::Live,

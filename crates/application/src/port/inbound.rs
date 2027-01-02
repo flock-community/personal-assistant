@@ -1562,10 +1562,19 @@ pub enum MatterChange {
     Unknown,
     /// Only an open Matter is answered or dismissed, and only a dismissed one is put back.
     WrongState,
-    /// The answer names no option of the Matter and holds no text, or too much.
+    /// The answer names no option of the Matter and holds no text, or too much, or lacks the message or the day that
+    /// its option needs.
     Invalid,
     /// The act or the source refused, in words for the user. The Matter stays open.
     Refused(String),
+}
+
+/// When the Event of an option is: days or wall times, as in [`EventInput`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MatterEvent {
+    pub start: String,
+    pub end: String,
+    pub all_day: bool,
 }
 
 /// Decisions the user has to make, found by the assistant or asked by a `DecisionSource` (ADR 0102).
@@ -1573,8 +1582,22 @@ pub enum MatterChange {
 pub trait Matters: Send + Sync {
     async fn view(&self) -> Result<MattersView, StoreError>;
 
-    /// Stores the answer, does the act of the option, and hands it to where the work is.
-    async fn answer(&self, id: MatterId, answer: MatterAnswer) -> Result<MatterChange, StoreError>;
+    /// Stores the answer, does the act of the option, and hands it to where the work is. `event` is for an option that
+    /// plans an Event.
+    async fn answer(
+        &self,
+        id: MatterId,
+        answer: MatterAnswer,
+        event: Option<MatterEvent>,
+    ) -> Result<MatterChange, StoreError>;
+
+    /// The message the model writes for an option that keeps one, for the user to read and change. Stores nothing.
+    async fn message(
+        &self,
+        id: MatterId,
+        option: usize,
+        words: Option<&str>,
+    ) -> Result<Result<String, MatterChange>, StoreError>;
 
     /// Needs no decision: closed, and not raised again until one of its items changes.
     async fn dismiss(&self, id: MatterId) -> Result<MatterChange, StoreError>;

@@ -3,11 +3,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
+use pa_domain::mail::MailPrompt;
 use pa_domain::matter::{
-    CLOSED_KEPT, DraftMatter, Item, ItemKind, MAX_ANSWER, Matter, MatterAct, MatterAnswer, MatterOption,
-    MatterPrompt, MatterSource, MatterState, SeenItem, TOP_TASKS, accepted, candidates, candidates_again,
-    decided, decision_line, event_items, mail_items, matter_prompt, note_items, settled, source_key,
-    task_content, task_items, task_key, without_repeats,
+    CLOSED_KEPT, DraftMatter, Item, ItemKind, MAX_ANSWER, MAX_MESSAGE, Matter, MatterAct, MatterAnswer,
+    MatterOption, MatterPrompt, MatterSource, MatterState, SeenItem, TOP_TASKS, accepted, candidates,
+    candidates_again, decided, decision_line, event_items, mail_items, matter_prompt, message_prompt,
+    note_items, reply_request, settled, source_key, task_content, task_items, task_key, without_repeats,
 };
 use pa_domain::model::{MatterId, TaskId};
 use pa_domain::round::{Gate, Skip, gate, is_due};
@@ -15,22 +16,30 @@ use pa_domain::tasks::Task;
 use tokio::sync::{Mutex, watch};
 
 use super::round::Read;
-use crate::port::inbound::{MatterChange, Matters, MattersView, TaskCreation, TaskEdit, TaskError, Tasks};
+use crate::port::inbound::{
+    CalendarRefusal, Calendars, EventInput, MailAssist, MailAssistError, MailAssistUnavailable, MatterChange,
+    MatterEvent, Matters, MattersView, TaskCreation, TaskEdit, TaskError, Tasks,
+};
 use crate::port::outbound::{
     Clock, DecisionError, DecisionSource, MatterStore, MatterSweep, ModelGateway, OpenDecision, StoreError,
     SweepOutcome, Transactions, in_transaction,
 };
 use crate::service::background::until_turn;
-use crate::service::{MemoryWatch, Ports, ReplyService, RoundService, TaskService, kind};
+use crate::service::{
+    CalendarEditor, MailAssistService, MemoryWatch, Ports, ReplyService, RoundService, TaskService, kind,
+};
 use crate::settings::{LiveSettings, RoundSettings, RoundSources};
 
 /// How long what was seen of a note, an event or a mail is remembered.
 const SEEN_DAYS: i64 = 90;
+const NO_MESSAGE: &str = "The model wrote no message. Try again.";
 
 /// The chief of staff (ADR 0102). A sweep reads what a Round reads and the Tasks, and asks the model once which of it is
 /// stuck on a decision of the user. It writes only its own list. What an option does happens when the user picks it.
 pub struct MatterService {
     tasks: Arc<TaskService>,
+    mail: Arc<MailAssistService>,
+    calendars: Arc<CalendarEditor>,
     rounds: Arc<RoundService>,
     replies: Arc<ReplyService>,
     model: Arc<dyn ModelGateway>,
@@ -51,9 +60,12 @@ enum Asked {
 }
 
 impl MatterService {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         ports: &Ports,
         tasks: Arc<TaskService>,
+        mail: Arc<MailAssistService>,
+        calendars: Arc<CalendarEditor>,
         rounds: Arc<RoundService>,
         replies: Arc<ReplyService>,
         settings: LiveSettings,
@@ -61,6 +73,8 @@ impl MatterService {
     ) -> Self {
         Self {
             tasks,
+            mail,
+            calendars,
             rounds,
             turns: replies.turns(),
             replies,
@@ -324,6 +338,7 @@ impl MatterService {
         &self,
         matter: &Matter,
         answer: &MatterAnswer,
+        event: Option<MatterEvent>,
     ) -> Result<Result<String, String>, StoreError> {
         if let Some((id, key)) = matter.from_source() {
             let Some(source) = self.sources.iter().find(|source| source.id() == id) else {
@@ -335,27 +350,42 @@ impl MatterService {
                 Err(DecisionError::Failed(why)) => Err(why),
             });
         }
-        let today = self.today();
+        let line = decision_line(matter, answer, self.today());
         let option = answer.option.and_then(|index| matter.options.get(index));
-        let line = decision_line(matter, answer, today);
-        let act = option.map_or(MatterAct::None, |option| option.act);
-        if let (MatterAct::CreateTask, Some(option)) = (act, option) {
-            let created = self.tasks.create_task(None, &option.label, &line, None).await;
-            return created_task(created);
+        match (option, option.map_or(MatterAct::None, |option| option.act)) {
+            (Some(option), MatterAct::CreateTask) => {
+                created_task(self.tasks.create_task(None, &option.label, &line, None).await)
+            }
+            (Some(option), MatterAct::WriteMessage) => {
+                let message = answer.message.as_deref().unwrap_or_default();
+                self.keep_message(matter, option, message, &line).await
+            }
+            (Some(option), MatterAct::PlanEvent) => match event {
+                Some(event) => self.plan(matter, option, event, &line).await,
+                None => Ok(Err("Choose a day first.".into())),
+            },
+            (_, act) => self.change_task(matter, act, &line).await,
         }
+    }
+
+    /// Writes the line in the one Task the Matter is about, and completes or moves it when the act says so.
+    async fn change_task(
+        &self,
+        matter: &Matter,
+        act: MatterAct,
+        line: &str,
+    ) -> Result<Result<String, String>, StoreError> {
         let Some(id) = matter.task() else { return Ok(Ok("Recorded here. Nothing else changed.".into())) };
-        let Some(task) = self.tasks.all_tasks().await?.into_iter().find(|task| task.id == id) else {
-            return Ok(Err("The task is gone.".into()));
-        };
+        let Some(task) = self.task(id).await? else { return Ok(Err("The task is gone.".into())) };
         let due = match act {
-            MatterAct::PostponeTask(days) => Some(today + Duration::days(days)),
+            MatterAct::PostponeTask(days) => Some(self.today() + Duration::days(days)),
             _ => task.due,
         };
         // The line can hold what a mail or a note says, and a Sync would send it to the Connector of a Linked Task.
         let noted = task.link.is_none();
         let description = match task.description.trim() {
-            before if !noted || before.contains(&line) => before.to_string(),
-            "" => line,
+            before if !noted || before.contains(line) => before.to_string(),
+            "" => line.to_string(),
             before => format!("{before}\n\n{line}"),
         };
         match self.tasks.edit_task(id, &task.title, &description, due).await {
@@ -375,6 +405,100 @@ impl MatterService {
             _ if noted => "Noted in the task.".into(),
             _ => "Recorded here. The task is kept in another app, so it did not change.".into(),
         }))
+    }
+
+    async fn task(&self, id: TaskId) -> Result<Option<Task>, StoreError> {
+        Ok(self.tasks.all_tasks().await?.into_iter().find(|task| task.id == id))
+    }
+
+    /// Keeps the message where the user can send it from: as the draft reply of its mail, in the Task it is about, or in
+    /// a new Task. What can refuse comes last, so a second try does not do the first part twice.
+    async fn keep_message(
+        &self,
+        matter: &Matter,
+        option: &MatterOption,
+        message: &str,
+        line: &str,
+    ) -> Result<Result<String, String>, StoreError> {
+        if let Some(mail) = matter.mail() {
+            if let Err(why) = self.note(matter, line).await? {
+                return Ok(Err(why));
+            }
+            return match self.mail.create_draft(mail, message).await {
+                Ok(Some(_)) => Ok(Ok("Saved the reply as a draft with the mail. Nothing was sent.".into())),
+                Ok(None) => Ok(Err("The mail is gone.".into())),
+                Err(error) => mail_refused(error),
+            };
+        }
+        let text = format!("{message}\n\n{line}");
+        // A Linked Task would send the text to its Connector.
+        if let Some(id) = matter.task()
+            && self.task(id).await?.is_some_and(|task| task.link.is_none())
+        {
+            let noted = self.change_task(matter, MatterAct::None, &text).await?;
+            return Ok(noted.map(|_| "Put the message in the task. Nothing was sent.".into()));
+        }
+        let created = created_task(self.tasks.create_task(None, &option.label, &text, None).await)?;
+        Ok(created.map(|said| format!("{said} The message is in it. Nothing was sent.")))
+    }
+
+    async fn plan(
+        &self,
+        matter: &Matter,
+        option: &MatterOption,
+        event: MatterEvent,
+        line: &str,
+    ) -> Result<Result<String, String>, StoreError> {
+        let Some(calendar) = self
+            .calendars
+            .calendars()?
+            .into_iter()
+            .find(|calendar| calendar.link.is_none() && calendar.writable)
+        else {
+            return Ok(Err("There is no calendar here to put it in.".into()));
+        };
+        if let Err(why) = self.note(matter, line).await? {
+            return Ok(Err(why));
+        }
+        let day = event.start.replace('T', " ");
+        let input = EventInput {
+            calendar_id: calendar.id,
+            title: option.label.clone(),
+            start: event.start,
+            end: event.end,
+            all_day: event.all_day,
+            location: None,
+            notes: line.into(),
+        };
+        match self.calendars.create_event(&input) {
+            Ok(_) => Ok(Ok(format!("Put \"{}\" in {} on {day}.", option.label, calendar.name))),
+            Err(CalendarRefusal::Store(error)) => Err(error),
+            Err(_) => Ok(Err("This day or time cannot be used.".into())),
+        }
+    }
+
+    /// Notes the decision in its Task, if it is about one.
+    async fn note(&self, matter: &Matter, line: &str) -> Result<Result<(), String>, StoreError> {
+        Ok(self.change_task(matter, MatterAct::None, line).await?.map(drop))
+    }
+
+    /// A reply to the one mail, by the rules of the reading pane: not for a mail the check flags, and not over a draft the
+    /// user has.
+    async fn reply(&self, mail: &str, request: &str) -> Result<Result<String, String>, StoreError> {
+        let drafted = async {
+            if self.mail.stored(mail).await?.draft.is_some() {
+                return Err(MailAssistError::DraftExists);
+            }
+            if self.mail.verdict(mail).await?.is_some_and(|verdict| verdict.flags()) {
+                return Err(MailAssistError::Flagged);
+            }
+            self.mail.draft_revision(mail, None, Some(request)).await
+        };
+        match drafted.await {
+            Ok(Some(text)) => Ok(Ok(text)),
+            Ok(None) => Ok(Err("The mail is gone.".into())),
+            Err(error) => mail_refused(error),
+        }
     }
 
     /// After an answer the items count as shown as they are now, so the answer itself does not raise them again.
@@ -463,6 +587,27 @@ fn created_task(created: Result<TaskCreation, TaskError>) -> Result<Result<Strin
     }
 }
 
+/// A refusal of the mail in words for the user; only a failure of the store is an error.
+fn mail_refused(error: MailAssistError) -> Result<Result<String, String>, StoreError> {
+    Ok(Err(match error {
+        MailAssistError::Store(error) => return Err(error),
+        MailAssistError::DraftExists => "This mail has a draft reply already. Open the mail to change it.",
+        MailAssistError::DraftsFull => "There are too many draft replies. Discard one first.",
+        MailAssistError::Flagged => {
+            "The check flagged this mail, so no reply is written. Open the mail to see why."
+        }
+        MailAssistError::Unavailable(MailAssistUnavailable::Off) => {
+            "Help with mail is off. Switch it on under Features."
+        }
+        MailAssistError::Unavailable(MailAssistUnavailable::NoRoom) => "The mail is too long for the model.",
+        MailAssistError::Unavailable(MailAssistUnavailable::Mailbox) => {
+            "The mailbox did not answer. Try again."
+        }
+        MailAssistError::Unavailable(MailAssistUnavailable::Model) => NO_MESSAGE,
+    }
+    .into()))
+}
+
 /// A refusal of the Tasks in words for the user; only a failure of the store is an error.
 fn refused(error: TaskError) -> Result<Result<String, String>, StoreError> {
     match error {
@@ -486,24 +631,39 @@ impl Matters for MatterService {
         })
     }
 
-    async fn answer(&self, id: MatterId, answer: MatterAnswer) -> Result<MatterChange, StoreError> {
+    async fn answer(
+        &self,
+        id: MatterId,
+        answer: MatterAnswer,
+        event: Option<MatterEvent>,
+    ) -> Result<MatterChange, StoreError> {
         let _changing = self.changing.lock().await;
         let Some(mut matter) = self.find(id)? else { return Ok(MatterChange::Unknown) };
         if matter.state != MatterState::Open {
             return Ok(MatterChange::WrongState);
         }
-        let text = answer.text.as_deref().map(str::trim).filter(|text| !text.is_empty());
-        let answer = MatterAnswer { option: answer.option, text: text.map(String::from) };
+        let trimmed =
+            |text: Option<String>| text.map(|text| text.trim().to_string()).filter(|text| !text.is_empty());
+        let act = answer.option.and_then(|index| matter.options.get(index)).map(|option| option.act);
+        let writes = act == Some(MatterAct::WriteMessage);
+        let answer = MatterAnswer {
+            option: answer.option,
+            text: trimmed(answer.text),
+            message: trimmed(answer.message).filter(|_| writes),
+        };
         let valid = match (answer.option, &answer.text) {
             (None, None) => false,
             (Some(option), _) if option >= matter.options.len() => false,
             (_, Some(text)) => text.chars().count() <= MAX_ANSWER,
             _ => true,
-        };
+        } && match &answer.message {
+            Some(message) => message.chars().count() <= MAX_MESSAGE,
+            None => !writes,
+        } && (event.is_some() || act != Some(MatterAct::PlanEvent));
         if !valid {
             return Ok(MatterChange::Invalid);
         }
-        let outcome = match self.carry_out(&matter, &answer).await? {
+        let outcome = match self.carry_out(&matter, &answer, event).await? {
             Ok(outcome) => outcome,
             Err(why) => return Ok(MatterChange::Refused(why)),
         };
@@ -511,6 +671,36 @@ impl Matters for MatterService {
         let matter = self.close(matter, MatterState::Answered, &outcome)?;
         self.note_shown(&matter).await?;
         Ok(MatterChange::Changed(Box::new(matter)))
+    }
+
+    async fn message(
+        &self,
+        id: MatterId,
+        option: usize,
+        words: Option<&str>,
+    ) -> Result<Result<String, MatterChange>, StoreError> {
+        let Some(matter) = self.find(id)? else { return Ok(Err(MatterChange::Unknown)) };
+        if matter.state != MatterState::Open {
+            return Ok(Err(MatterChange::WrongState));
+        }
+        let words = words.map(str::trim).filter(|words| !words.is_empty());
+        let option = matter.options.get(option).filter(|option| option.act == MatterAct::WriteMessage);
+        let Some(option) = option.filter(|_| words.is_none_or(|words| words.chars().count() <= MAX_ANSWER))
+        else {
+            return Ok(Err(MatterChange::Invalid));
+        };
+        let written = match matter.mail() {
+            Some(mail) => self.reply(mail, &reply_request(option, words)).await?,
+            None => {
+                let MatterPrompt { instruction, input } = message_prompt(&matter, option, words);
+                let prompt = MailPrompt { instruction, mail: input };
+                self.model.draft_mail_reply(&prompt).await.map_err(|_| NO_MESSAGE.into())
+            }
+        };
+        Ok(written
+            .map(|text| text.trim().to_string())
+            .and_then(|text| if text.is_empty() { Err(NO_MESSAGE.into()) } else { Ok(text) })
+            .map_err(MatterChange::Refused))
     }
 
     async fn dismiss(&self, id: MatterId) -> Result<MatterChange, StoreError> {

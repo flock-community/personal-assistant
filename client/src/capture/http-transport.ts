@@ -781,7 +781,11 @@ export function httpTransport(): Transport {
     },
 
     async answerMatter(id: string, answer: MatterAnswer): Promise<Matter> {
-      return ok(() => api.answerMatter({ id, body: { option: answer.option, text: answer.text } }));
+      return ok(() => api.answerMatter({ id, body: { option: answer.option, text: answer.text, message: answer.message, event: answer.event } }));
+    },
+
+    async writeMatterMessage(id: string, option: number, text?: string): Promise<string> {
+      return (await ok(() => api.writeMatterMessage({ id, body: { option, text } }))).text;
     },
 
     async dismissMatter(id: string): Promise<Matter> {

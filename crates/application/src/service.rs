@@ -328,6 +328,8 @@ impl Services {
         let matters = Arc::new(MatterService::new(
             &ports,
             tasks.clone(),
+            mail_assist.clone(),
+            calendar_editor.clone(),
             rounds.clone(),
             replies.clone(),
             settings.clone(),

@@ -70,3 +70,30 @@ test("One that needs no decision can be put back, and an answer can be the user'
   await view.getByRole("button", { name: "Look now" }).click();
   await expect(view.getByRole("status")).toContainText("Nothing left to read");
 });
+
+test("A message is written, changed and kept, and an event needs a day", async ({ page }) => {
+  await page.goto("/#/decisions");
+  const view = page.getByRole("article", { name: "Decisions" });
+  await view.getByRole("button", { name: "Turn on" }).click();
+  const card = view.getByRole("region", { name: "Remind the notary about the deed?", exact: true });
+  const answer = card.getByRole("button", { name: "Answer" });
+
+  await card.getByRole("radio", { name: /^Visit the notary/ }).check();
+  await expect(answer).toBeDisabled();
+  await card.getByLabel("Day", { exact: true }).fill("2030-03-05");
+  await expect(answer).toBeEnabled();
+
+  await card.getByRole("radio", { name: /^Ask the notary/ }).check();
+  await expect(answer).toBeDisabled();
+  await card.getByRole("textbox", { name: /^What should it also say/ }).fill("Before Thursday please.");
+  await card.getByRole("button", { name: "Write it for me" }).click();
+  const message = card.getByRole("textbox", { name: "The message" });
+  await expect(message).toHaveValue(/draft of the deed\? Before Thursday please\./);
+  await expect(card.getByRole("button", { name: "Copy message" })).toBeVisible();
+  await message.fill("Can I have the draft?");
+  await answer.click();
+
+  const closed = view.getByRole("region", { name: "Recently closed" });
+  await expect(closed).toContainText("Nothing was sent.");
+  await expect(closed.getByRole("button", { name: "Copy message" })).toBeVisible();
+});

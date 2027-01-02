@@ -41,9 +41,11 @@ pub struct MatterCase {
     pub must_not_contain: Vec<String>,
     /// "en" or "nl": what each Matter is written in.
     pub language: Option<String>,
-    /// Each Matter offers an option that adds a Task.
+    /// Each Matter offers an option that leaves something: a Task, a message or an Event.
     #[serde(default)]
     pub follow_up: bool,
+    /// The act, by its name, that an option of each Matter must have, such as "write_message".
+    pub act: Option<String>,
     /// What the user decided the day before, each as a question and the choice.
     #[serde(default)]
     pub decided: Vec<(String, String)>,
@@ -76,7 +78,7 @@ pub fn earlier(case: &MatterCase, now: DateTime<Utc>) -> Vec<Matter> {
             state: MatterState::Answered,
             opened_at: now - Duration::days(1),
             closed_at: Some(now - Duration::days(1)),
-            answer: Some(MatterAnswer { option: None, text: Some(choice.clone()) }),
+            answer: Some(MatterAnswer { option: None, text: Some(choice.clone()), message: None }),
             outcome: None,
         })
         .collect()
@@ -117,7 +119,7 @@ pub struct Score {
     pub forbidden: usize,
     /// Matters in another language than their items.
     pub wrong_language: usize,
-    /// Matters that leave something to do and offer no Task for it.
+    /// Matters that leave something to do and offer no act for it, or not the act the case asks for.
     pub no_follow_up: usize,
 }
 
@@ -188,7 +190,12 @@ pub fn score(case: &MatterCase, matters: &[Matter]) -> Score {
         no_follow_up: matters
             .iter()
             .filter(|matter| {
-                case.follow_up && !matter.options.iter().any(|option| option.act == MatterAct::CreateTask)
+                let has = |fits: &dyn Fn(MatterAct) -> bool| matter.options.iter().any(|o| fits(o.act));
+                let leaves = |act| {
+                    matches!(act, MatterAct::CreateTask | MatterAct::WriteMessage | MatterAct::PlanEvent)
+                };
+                (case.follow_up && !has(&leaves))
+                    || case.act.as_ref().is_some_and(|name| !has(&|act| act.name() == name))
             })
             .count(),
     }

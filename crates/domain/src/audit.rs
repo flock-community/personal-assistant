@@ -719,6 +719,9 @@ fn matters_page(matters: &[Matter]) -> Option<AuditPage> {
                     answer.option.and_then(|index| matter.options.get(index)).map(|o| o.label.as_str());
                 let said: Vec<&str> = label.into_iter().chain(answer.text.as_deref()).collect();
                 let _ = writeln!(block, "- answer: {}", said.join(" · "));
+                if let Some(message) = &answer.message {
+                    let _ = writeln!(block, "- message:\n\n{}\n", quote(message));
+                }
             }
             if let Some(outcome) = &matter.outcome {
                 let _ = writeln!(block, "- outcome: {outcome}");

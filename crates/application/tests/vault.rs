@@ -702,7 +702,7 @@ fn kept_the_offer() -> Matter {
         state: MatterState::Answered,
         opened_at: at,
         closed_at: Some(at),
-        answer: Some(MatterAnswer { option: None, text: Some("Keep it as it is".into()) }),
+        answer: Some(MatterAnswer { option: None, text: Some("Keep it as it is".into()), message: None }),
         outcome: None,
     }
 }
