@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Matter, MatterOption } from "../capture/port";
-import { actText, answerText, dueText, grouped, lookedText, sourceHref, sweepText, toDecide } from "./matters";
+import { actText, answerText, dueText, eventAt, grouped, lookedText, sourceHref, sweepText, toDecide } from "./matters";
 
 const option = (act: MatterOption["act"], days = 0): MatterOption => ({ label: "Call", consequence: "", act, days });
 
@@ -43,9 +43,23 @@ describe("the decisions", () => {
     expect(actText(matter(), option("CREATE_TASK"))).toBe('Adds the task "Call".');
     expect(actText(matter(), option("COMPLETE_TASK"))).toBe("Marks the task as done.");
     expect(actText(matter(), option("POSTPONE_TASK", 7))).toBe("Moves the task's due day to 7 days from today.");
+    expect(actText(matter(), option("WRITE_MESSAGE"))).toBe("Keeps it in a task. You send it yourself.");
+    const mailed = matter({ sources: [{ kind: "MAIL", label: "Quote", target: "m1" }] });
+    expect(actText(mailed, option("WRITE_MESSAGE"))).toBe("Saves it as a draft reply with the mail. You send it yourself.");
+    expect(actText(matter(), option("PLAN_EVENT"))).toBe('Puts "Call" in your calendar.');
     expect(actText(matter(), undefined)).toBe("Records your answer.");
     const asked = matter({ sources: [{ kind: "SOURCE", label: "Pi" }] });
     expect(actText(asked, option("NONE"))).toBe("Passes your answer on to Pi.");
+  });
+
+  it("plan a whole day, an hour or the times given, and nothing that does not fit", () => {
+    expect(eventAt("", "09:00", "")).toBeUndefined();
+    expect(eventAt("2026-11-30", "", "")).toEqual({ start: "2026-11-30", end: "2026-12-01", allDay: true });
+    expect(eventAt("2026-11-30", "09:30", "")).toEqual({ start: "2026-11-30T09:30", end: "2026-11-30T10:30", allDay: false });
+    expect(eventAt("2026-11-30", "23:30", "")?.end).toBe("2026-12-01T00:30");
+    expect(eventAt("2026-11-30", "09:00", "11:00")?.end).toBe("2026-11-30T11:00");
+    expect(eventAt("2026-11-30", "11:00", "09:00")).toBeUndefined();
+    expect(eventAt("2026-11-30", "", "09:00")).toBeUndefined();
   });
 
   it("say how much a look read, and nothing of that when the model did not answer", () => {

@@ -35,6 +35,8 @@ struct OptionJson {
 struct AnswerJson {
     option: Option<usize>,
     text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
 }
 
 fn invalid(column: usize, name: &str) -> rusqlite::Error {
@@ -85,7 +87,7 @@ fn to_matter(row: &Row<'_>) -> rusqlite::Result<Matter> {
         answer: answer
             .map(|answer| serde_json::from_str::<AnswerJson>(&answer).map_err(|_| invalid(13, "answer")))
             .transpose()?
-            .map(|answer| MatterAnswer { option: answer.option, text: answer.text }),
+            .map(|answer| MatterAnswer { option: answer.option, text: answer.text, message: answer.message }),
         outcome: row.get(14)?,
     })
 }
@@ -124,7 +126,9 @@ impl MatterStore for SqliteStore {
             let answer = matter
                 .answer
                 .as_ref()
-                .map(|a| encode(&AnswerJson { option: a.option, text: a.text.clone() }))
+                .map(|a| {
+                    encode(&AnswerJson { option: a.option, text: a.text.clone(), message: a.message.clone() })
+                })
                 .transpose()?;
             c.execute(
                 &format!(

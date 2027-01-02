@@ -269,7 +269,10 @@ pub(super) fn round_format() -> Value {
 pub(super) fn matters_format() -> Value {
     let string = json!({ "type": "string" });
     let integer = json!({ "type": "integer" });
-    let act = json!({ "type": "string", "enum": ["none", "create_task", "complete_task", "postpone_task"] });
+    let act = json!({
+        "type": "string",
+        "enum": ["none", "write_message", "plan_event", "create_task", "complete_task", "postpone_task"],
+    });
     let option = object(&[
         ("label", string.clone()),
         ("consequence", string.clone()),

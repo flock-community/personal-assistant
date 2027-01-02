@@ -232,8 +232,21 @@ impl MailAssistService {
         Ok(self.store.find(mail_id, MailAssistKind::Triage)?.and_then(|row| parse_proposal(&row.body)))
     }
 
-    fn stored_verdict(&self, mail_id: &str) -> Result<Option<MailVerdict>, MailAssistError> {
+    pub(crate) fn stored_verdict(&self, mail_id: &str) -> Result<Option<MailVerdict>, MailAssistError> {
         Ok(self.store.find(mail_id, MailAssistKind::Verdict)?.and_then(|row| parse_verdict(&row.body)))
+    }
+
+    /// The check of a mail that the chief of staff made a question of (ADR 0105). It also runs while Mail assist is off,
+    /// and stores nothing then.
+    pub(crate) async fn vet(&self, mail_id: &str) -> Result<Option<MailVerdict>, MailAssistError> {
+        if let Some(stored) = self.stored_verdict(mail_id)? {
+            return Ok(Some(stored));
+        }
+        let Some(mail) = self.read(mail_id).await? else { return Ok(None) };
+        if self.switched_on().is_err() {
+            return Ok(Some(self.detector.check(&mail).await?));
+        }
+        self.write_verdict(&mail, MailAssistOrigin::User).await.map(Some)
     }
 
     async fn read(&self, mail_id: &str) -> Result<Option<MailMessage>, MailAssistError> {

@@ -179,6 +179,10 @@ export async function copyText(text: string, clipboard: Pick<Clipboard, "writeTe
 
 /** Copies the reply's text. Quiet until the reply is hovered or focused, except on a touch screen (app.css). */
 function CopyReply({ text }: { text: string }) {
+  return <CopyText text={text} what="reply" className="reply-copy" />;
+}
+
+export function CopyText({ text, what, className = "" }: { text: string; what: string; className?: string }) {
   const [outcome, setOutcome] = useState<"Copied" | "Couldn't copy">();
   const announce = useAnnounce();
   useEffect(() => {
@@ -187,7 +191,7 @@ function CopyReply({ text }: { text: string }) {
     return () => clearTimeout(timer);
   }, [outcome]);
   return (
-    <span className="reply-copy flex items-center" data-copied={outcome ? "" : undefined}>
+    <span className={`${className} flex items-center`} data-copied={outcome ? "" : undefined}>
       <button
         type="button"
         onClick={() => {
@@ -201,7 +205,7 @@ function CopyReply({ text }: { text: string }) {
         <Icon name="copy" className="h-3.5 w-3.5" />
         {/* The app's status region says the outcome; the label only shows it. */}
         <span>{outcome ?? "Copy"}</span>
-        <span className="sr-only"> reply</span>
+        <span className="sr-only"> {what}</span>
       </button>
     </span>
   );

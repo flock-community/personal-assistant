@@ -3113,6 +3113,55 @@ async fn a_matter_is_raised_answered_and_listed_as_closed() {
 }
 
 #[tokio::test]
+async fn a_message_is_written_and_an_event_planned_from_a_matter() {
+    let fakes = Fakes::new();
+    let option = |label: &str, act: &str| DraftOption {
+        label: label.into(),
+        act: act.into(),
+        ..DraftOption::default()
+    };
+    let draft = |title: &str, item| DraftMatter {
+        items: vec![item],
+        title: title.into(),
+        options: vec![option("Ask the notary", "write_message"), option("Visit the notary", "plan_event")],
+        ..DraftMatter::default()
+    };
+    fakes.model.matters_reply(Ok(vec![draft("Sign the deed?", 1), draft("See the deed first?", 2)]));
+    let api = api_on(fakes);
+    for title in ["Sign the deed", "See the deed"] {
+        api.call("POST", "/tasks", Some(json!({ "title": title, "description": "" }))).await;
+    }
+    api.call("POST", "/matters/sweep", None).await;
+    let (_, list) = api.call("GET", "/matters", None).await;
+    let path = |index: usize, end: &str| {
+        format!("/matters/{}/{end}", list["matters"][index]["id"].as_str().unwrap())
+    };
+    assert_eq!(list["matters"][0]["options"][0]["act"], "WRITE_MESSAGE");
+    assert_eq!(list["matters"][0]["options"][1]["act"], "PLAN_EVENT");
+
+    let (status, written) =
+        api.call("POST", &path(0, "message"), Some(json!({ "option": 0, "text": "Before Friday" }))).await;
+    assert_eq!(status, 200);
+    assert!(!written["text"].as_str().unwrap().is_empty());
+    for body in [json!({ "option": 1 }), json!({ "option": -1 }), json!({ "option": 9 })] {
+        assert_eq!(api.call("POST", &path(0, "message"), Some(body)).await.0, 400);
+    }
+    assert_eq!(api.call("POST", "/matters/nonsense/message", Some(json!({ "option": 0 }))).await.0, 404);
+
+    let (status, closed) =
+        api.call("POST", &path(0, "answer"), Some(json!({ "option": 0, "message": "Hi there" }))).await;
+    assert_eq!((status, closed["answerMessage"].as_str()), (200, Some("Hi there")));
+    assert_eq!(api.call("POST", &path(0, "message"), Some(json!({ "option": 0 }))).await.0, 409);
+
+    assert_eq!(api.call("POST", &path(1, "answer"), Some(json!({ "option": 1 }))).await.0, 400);
+    let event = |end: &str| json!({ "option": 1, "event": { "start": "2030-03-05T09:00", "end": end, "allDay": false } });
+    let (status, problem) = api.call("POST", &path(1, "answer"), Some(event("2030-03-05T08:00"))).await;
+    assert_eq!((status, problem["code"].as_str()), (409, Some("matter-refused")));
+    let (status, closed) = api.call("POST", &path(1, "answer"), Some(event("2030-03-05T10:00"))).await;
+    assert_eq!((status, closed["state"].as_str()), (200, Some("ANSWERED")), "{closed}");
+}
+
+#[tokio::test]
 async fn a_page_from_another_origin_cannot_start_a_round() {
     let api = trusting(&["http://localhost:[*]"]);
     let request = topcoat::router::request::Request::builder()

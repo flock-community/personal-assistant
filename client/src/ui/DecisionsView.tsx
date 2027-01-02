@@ -4,7 +4,8 @@ import { FeatureOff, TurnOnFeature, type OptionalFeature } from "./FeatureOff";
 import { LoadError, type FeatureOutcome } from "./FeaturesView";
 import { Icon } from "./Icon";
 import { LoadingRows } from "./LoadingRows";
-import { actText, answerText, dueText, grouped, sourceHref, sweepText, type MattersState } from "./matters";
+import { CopyText } from "./Transcript";
+import { actText, answerText, dueText, eventAt, grouped, mailOf, sourceHref, sweepText, type MattersState } from "./matters";
 
 const OFF = "The chief of staff is off";
 /** How many closed decisions show before Show all. */
@@ -180,11 +181,20 @@ function Decision({ matter, actions }: { matter: Matter; actions: MattersState }
   const field = useRef<HTMLTextAreaElement>(null);
   const [choice, setChoice] = useState<Choice>();
   const [text, setText] = useState("");
+  const [message, setMessage] = useState("");
+  const [writing, setWriting] = useState(false);
+  const [when, setWhen] = useState({ day: matter.due ?? "", from: "", until: "" });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string>();
   const due = matter.due ? dueText(matter.due, new Date()) : undefined;
   const option = typeof choice === "number" ? matter.options[choice] : undefined;
-  const ready = choice !== undefined && (choice !== "own" || text.trim() !== "");
+  const event = option?.act === "PLAN_EVENT" ? eventAt(when.day, when.from, when.until) : undefined;
+  const ready =
+    choice !== undefined &&
+    !writing &&
+    (choice !== "own" || text.trim() !== "") &&
+    (option?.act !== "WRITE_MESSAGE" || message.trim() !== "") &&
+    (option?.act !== "PLAN_EVENT" || event !== undefined);
 
   // Closed, the card leaves the list: nothing is set on it then.
   async function act(work: () => Promise<string | undefined>) {
@@ -201,13 +211,26 @@ function Decision({ matter, actions }: { matter: Matter; actions: MattersState }
       actions.answer(matter.id, {
         option: typeof choice === "number" ? choice : undefined,
         text: text.trim() || undefined,
+        message: option?.act === "WRITE_MESSAGE" ? message.trim() : undefined,
+        event,
       }),
     );
+
+  async function write() {
+    if (typeof choice !== "number") return;
+    setWriting(true);
+    setProblem(undefined);
+    const written = await actions.write(matter.id, choice, text.trim() || undefined);
+    setWriting(false);
+    if ("text" in written) setMessage(written.text);
+    else setProblem(written.problem);
+  }
 
   function onKeyDown(event: KeyboardEvent) {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
     if (ready) answer();
+    else if (option?.act === "WRITE_MESSAGE" && !writing) void write();
   }
 
   const radio = (value: Choice, label: string, body?: React.ReactNode) => (
@@ -216,9 +239,10 @@ function Decision({ matter, actions }: { matter: Matter; actions: MattersState }
         type="radio"
         name={`${id}-choice`}
         checked={choice === value}
-        disabled={busy}
+        disabled={busy || writing}
         onChange={() => {
           setChoice(value);
+          setMessage("");
           if (value === "own") requestAnimationFrame(() => field.current?.focus());
         }}
       />
@@ -259,7 +283,11 @@ function Decision({ matter, actions }: { matter: Matter; actions: MattersState }
       {choice !== undefined && (
         <div className="flex flex-col gap-2">
           <label htmlFor={`${id}-text`} className="text-sm text-muted">
-            {choice === "own" ? "Your answer" : "Add something, if you like"}
+            {choice === "own"
+              ? "Your answer"
+              : option?.act === "WRITE_MESSAGE"
+                ? "What should it also say? You can leave this empty"
+                : "Add something, if you like"}
           </label>
           <textarea
             id={`${id}-text`}
@@ -274,6 +302,45 @@ function Decision({ matter, actions }: { matter: Matter; actions: MattersState }
           />
         </div>
       )}
+      {option?.act === "WRITE_MESSAGE" && (
+        <div className="flex flex-col gap-2">
+          <label htmlFor={`${id}-message`} className="text-sm text-muted">
+            The message
+          </label>
+          <textarea
+            id={`${id}-message`}
+            rows={message ? 7 : 3}
+            maxLength={10_000}
+            value={message}
+            disabled={busy || writing}
+            placeholder={writing ? "Writing…" : "Let the assistant write it, or write it yourself"}
+            onChange={(change) => setMessage(change.target.value)}
+            className="hud-input w-full"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" disabled={busy || writing} onClick={() => void write()} className="hud-button">
+              {writing ? "Writing…" : message ? "Write it again" : "Write it for me"}
+            </button>
+            {message && !writing && <CopyText text={message} what="message" />}
+          </div>
+        </div>
+      )}
+      {option?.act === "PLAN_EVENT" && (
+        <fieldset disabled={busy} className="m-0 flex flex-wrap items-end gap-2 border-0 p-0">
+          <legend className="mb-2 p-0 text-sm text-muted">When? Without a time it takes the whole day</legend>
+          {(["day", "from", "until"] as const).map((part) => (
+            <label key={part} className="flex flex-col gap-1 text-sm text-muted">
+              {part[0]!.toUpperCase() + part.slice(1)}
+              <input
+                type={part === "day" ? "date" : "time"}
+                value={when[part]}
+                onChange={(change) => setWhen({ ...when, [part]: change.target.value })}
+                className="hud-input text-ink"
+              />
+            </label>
+          ))}
+        </fieldset>
+      )}
       {choice !== undefined && <p className="m-0 text-sm text-muted">{actText(matter, option)}</p>}
       {problem && (
         <p role="alert" className="m-0 text-sm break-words text-danger">
@@ -286,7 +353,7 @@ function Decision({ matter, actions }: { matter: Matter; actions: MattersState }
         </button>
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || writing}
           onClick={() => void act(() => actions.dismiss(matter.id))}
           className="hud-button hud-button-quiet"
         >
@@ -302,6 +369,7 @@ const STATES = { OPEN: "", ANSWERED: "Answered", DISMISSED: "No decision needed"
 function Closed({ matter, onReopen }: { matter: Matter; onReopen: () => Promise<string | undefined> }) {
   const [problem, setProblem] = useState<string>();
   const answer = answerText(matter);
+  const mail = matter.answerMessage ? mailOf(matter) : undefined;
   return (
     <li>
       <div className="min-w-0 flex-1">
@@ -317,6 +385,12 @@ function Closed({ matter, onReopen }: { matter: Matter; onReopen: () => Promise<
           </p>
         )}
       </div>
+      {mail && (
+        <a href={sourceHref(mail)} className="hud-button hud-button-quiet">
+          Open the mail
+        </a>
+      )}
+      {matter.answerMessage && <CopyText text={matter.answerMessage} what="message" />}
       {matter.state === "DISMISSED" && (
         <button
           type="button"

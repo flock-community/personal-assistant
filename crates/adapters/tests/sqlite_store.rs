@@ -2209,7 +2209,11 @@ mod matters {
 
         one.state = MatterState::Answered;
         one.closed_at = Some(at(2));
-        one.answer = Some(MatterAnswer { option: Some(1), text: Some("In May".into()) });
+        one.answer = Some(MatterAnswer {
+            option: Some(1),
+            text: Some("In May".into()),
+            message: Some("Hi, in May.".into()),
+        });
         one.outcome = Some("Moved.".into());
         store.save_matter(&one, 10).unwrap();
         assert_eq!(store.matters().unwrap(), [one]);

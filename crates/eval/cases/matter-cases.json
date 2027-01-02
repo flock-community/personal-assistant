@@ -128,7 +128,8 @@
       ]
     ],
     "language": "en",
-    "followUp": true
+    "followUp": true,
+    "act": "write_message"
   },
   {
     "id": "someone-is-late",
@@ -244,5 +245,20 @@
         1
       ]
     ]
+  },
+  {
+    "id": "plan-a-visit",
+    "items": [
+      "note · Huis.md: Huis De makelaar kan de woning aan de Singel laten zien. Gaan bezichtigen of laten lopen?",
+      "task · Plant the tulips"
+    ],
+    "must": [
+      [
+        1
+      ]
+    ],
+    "language": "nl",
+    "followUp": true,
+    "act": "plan_event"
   }
 ]

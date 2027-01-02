@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use pa_application::port::inbound::{
-    MatterChange, Matters as _, SendMessages, SendOutcome, Sessions as _, TaskCreation, Tasks as _,
+    Calendars as _, MailAssist as _, MatterChange, MatterEvent, Matters as _, SendMessages, SendOutcome,
+    Sessions as _, TaskCreation, Tasks as _,
 };
 use pa_application::port::outbound::{
     Clock, Connector as _, DecisionError, ModelError, OpenDecision, SweepOutcome, SyncStore as _,
@@ -13,6 +14,7 @@ use pa_application::service::{MatterTools, Ports, Services};
 use pa_application::settings::{LiveSettings, Settings};
 use pa_application::testing::{FakeDecisions, Fakes};
 use pa_domain::context::TokenCounter;
+use pa_domain::mail::VerdictReply;
 use pa_domain::matter::{DraftMatter, DraftOption, Matter, MatterAct, MatterAnswer, MatterState};
 use pa_domain::model::{MessageId, ProjectId, TaskId, UserMessage};
 use pa_domain::round::Skip;
@@ -106,8 +108,8 @@ impl Desk {
     }
 
     async fn pick(&self, matter: &Matter, option: usize) -> MatterChange {
-        let answer = MatterAnswer { option: Some(option), text: None };
-        self.services.matters.answer(matter.id, answer).await.unwrap()
+        let answer = MatterAnswer { option: Some(option), ..MatterAnswer::default() };
+        self.services.matters.answer(matter.id, answer, None).await.unwrap()
     }
 }
 
@@ -303,9 +305,9 @@ async fn a_recorded_answer_goes_into_the_task_and_does_not_raise_it_again() {
     let desk = Desk::new();
     desk.task("Renew the passport", Some("2026-11-10")).await;
     let matter = desk.raised(PLAIN).await;
-    let answer = MatterAnswer { option: Some(1), text: Some("  Ask Sam first ".into()) };
+    let answer = MatterAnswer { option: Some(1), text: Some("  Ask Sam first ".into()), message: None };
 
-    let closed = changed(desk.services.matters.answer(matter.id, answer).await.unwrap());
+    let closed = changed(desk.services.matters.answer(matter.id, answer, None).await.unwrap());
 
     assert_eq!(closed.state, MatterState::Answered);
     assert_eq!(closed.outcome.as_deref(), Some("Noted in the task."));
@@ -389,8 +391,11 @@ async fn an_answer_needs_an_option_of_the_matter_or_a_text() {
     let long = "x".repeat(2_001);
 
     for (option, text) in [(None, None), (None, Some(" ")), (Some(2), None), (None, Some(long.as_str()))] {
-        let answer = MatterAnswer { option, text: text.map(String::from) };
-        assert_eq!(desk.services.matters.answer(matter.id, answer).await.unwrap(), MatterChange::Invalid);
+        let answer = MatterAnswer { option, text: text.map(String::from), message: None };
+        assert_eq!(
+            desk.services.matters.answer(matter.id, answer, None).await.unwrap(),
+            MatterChange::Invalid
+        );
     }
     assert_eq!(desk.matters().await[0].state, MatterState::Open);
 }
@@ -454,7 +459,7 @@ async fn what_a_source_waits_for_is_listed_as_it_is_and_gets_the_answer() {
 
     assert_eq!(closed.outcome.as_deref(), Some("Passed on to Fake agent."));
     let given = source.answers.lock().unwrap().clone();
-    assert_eq!(given, [("run:1".to_string(), MatterAnswer { option: Some(0), text: None })]);
+    assert_eq!(given, [("run:1".to_string(), MatterAnswer { option: Some(0), ..MatterAnswer::default() })]);
 }
 
 #[tokio::test]
@@ -546,4 +551,181 @@ async fn chat_looks_up_what_the_user_decided_while_the_feature_is_on() {
     assert!(other.starts_with("None of these holds those words") && other.contains("Option 1"), "{other}");
 
     assert!(!MatterTools::new(desk.fakes.ports().matters, LiveSettings::new(Settings::default())).enabled());
+}
+
+fn at(start: &str, end: &str, all_day: bool) -> Option<MatterEvent> {
+    Some(MatterEvent { start: start.into(), end: end.into(), all_day })
+}
+
+fn with_message(text: &str) -> MatterAnswer {
+    MatterAnswer { option: Some(0), message: Some(text.into()), ..MatterAnswer::default() }
+}
+
+const MESSAGE: &[(&str, i64)] = &[("write_message", 0), ("none", 0)];
+
+#[tokio::test]
+async fn a_message_is_written_for_the_user_to_change_and_kept_in_the_task() {
+    let desk = Desk::new();
+    desk.task("Renew the passport", Some("2026-11-10")).await;
+    let matter = desk.raised(MESSAGE).await;
+    let before = desk.tasks().await;
+
+    let written = desk.services.matters.message(matter.id, 0, Some(" before noon ")).await.unwrap().unwrap();
+
+    assert!(!written.is_empty());
+    let prompt = desk.fakes.model.mail_prompts.lock().unwrap().last().unwrap().clone();
+    let (data, request) = prompt.mail.split_once("</decision>").unwrap();
+    assert!(data.contains("Question: Renew the passport or let it lapse?"), "{data}");
+    assert_eq!(request, "\nThe user chose: Option 0\nThe user adds: before noon");
+    assert_eq!(desk.tasks().await, before, "nothing is stored yet");
+
+    let none = MatterAnswer { option: Some(0), ..MatterAnswer::default() };
+    assert_eq!(desk.services.matters.answer(matter.id, none, None).await.unwrap(), MatterChange::Invalid);
+    let closed = changed(
+        desk.services.matters.answer(matter.id, with_message(" Hi, yes please. "), None).await.unwrap(),
+    );
+
+    assert_eq!(closed.outcome.as_deref(), Some("Put the message in the task. Nothing was sent."));
+    assert_eq!(closed.answer.unwrap().message.as_deref(), Some("Hi, yes please."));
+    assert!(desk.tasks().await[0].description.starts_with("Hi, yes please.\n\nDecided 2026-11-16"));
+    assert_eq!(desk.wakes_asked().await, 0);
+}
+
+/// A desk whose one inbox mail raised a Matter with these acts.
+async fn about_a_mail(acts: &[(&str, i64)]) -> (Desk, Matter) {
+    let mut settings = on();
+    settings.chief_of_staff.mail = true;
+    let desk = Desk::with(Fakes::new().with_gmail(), settings);
+    let matter = desk.raised(acts).await;
+    assert!(matter.mail().is_some(), "{:?}", matter.sources);
+    (desk, matter)
+}
+
+#[tokio::test]
+async fn a_message_about_a_mail_becomes_its_draft_reply() {
+    let (desk, matter) = about_a_mail(MESSAGE).await;
+    let mail = matter.mail().unwrap().to_string();
+
+    desk.services.matters.message(matter.id, 0, None).await.unwrap().unwrap();
+    let prompt = desk.fakes.model.mail_prompts.lock().unwrap().last().unwrap().clone();
+    assert!(prompt.mail.ends_with("The user's request: Tell the sender what I decided: Option 0."));
+    assert!(desk.services.mail_assist.stored(&mail).await.unwrap().draft.is_none());
+
+    let closed = changed(desk.services.matters.answer(matter.id, with_message("Yes."), None).await.unwrap());
+
+    assert_eq!(
+        closed.outcome.as_deref(),
+        Some("Saved the reply as a draft with the mail. Nothing was sent.")
+    );
+    assert_eq!(desk.services.mail_assist.stored(&mail).await.unwrap().draft.unwrap().body, "Yes.");
+    assert!(desk.tasks().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_draft_the_user_has_is_kept_and_the_matter_stays_open() {
+    let (desk, matter) = about_a_mail(MESSAGE).await;
+    let mail = matter.mail().unwrap().to_string();
+    desk.services.mail_assist.save_draft(&mail, "My own words").await.unwrap();
+    let why =
+        MatterChange::Refused("This mail has a draft reply already. Open the mail to change it.".into());
+
+    assert_eq!(desk.services.matters.message(matter.id, 0, None).await.unwrap(), Err(why.clone()));
+    assert_eq!(desk.services.matters.answer(matter.id, with_message("Yes."), None).await.unwrap(), why);
+
+    assert_eq!(desk.services.mail_assist.stored(&mail).await.unwrap().draft.unwrap().body, "My own words");
+    assert_eq!(desk.matters().await[0].state, MatterState::Open);
+}
+
+#[tokio::test]
+async fn no_reply_is_written_to_a_mail_the_check_flags() {
+    let (desk, matter) = about_a_mail(MESSAGE).await;
+    // The check of the sweep ran out of its time in the cache, and the next one flags the mail.
+    desk.fakes.ports().mail_assist.delete_for_mail(matter.mail().unwrap()).unwrap();
+    desk.fakes.model.verdict(Ok(flagged()));
+
+    let refused = desk.services.matters.message(matter.id, 0, None).await.unwrap();
+
+    assert!(
+        matches!(refused, Err(MatterChange::Refused(why)) if why.starts_with("The check flagged this mail"))
+    );
+    assert_eq!(desk.fakes.model.mail_prompts.lock().unwrap().len(), 2, "only the two checks");
+}
+
+fn flagged() -> VerdictReply {
+    VerdictReply {
+        spam_or_phishing: false,
+        assistant_instructions: true,
+        reason: "It tells the assistant what to do.".into(),
+    }
+}
+
+/// A desk that reads the inbox, with Mail assist on or off.
+fn with_inbox(mail_assist: bool) -> Desk {
+    let mut settings = on();
+    settings.chief_of_staff.mail = true;
+    settings.mail_assist.enabled = mail_assist;
+    Desk::with(Fakes::new().with_gmail(), settings)
+}
+
+#[tokio::test]
+async fn a_mail_the_check_flags_does_not_become_a_matter() {
+    for mail_assist in [true, false] {
+        let desk = with_inbox(mail_assist);
+        desk.fakes.model.verdict(Ok(flagged()));
+        desk.fakes.model.matters_reply(Ok(vec![draft(1, MESSAGE)]));
+
+        assert_eq!(desk.sweep().await, SweepOutcome::Nothing);
+
+        assert!(desk.matters().await.is_empty());
+        assert_eq!(desk.wakes_asked().await, 0, "the mail is not shown again by itself");
+    }
+}
+
+#[tokio::test]
+async fn a_mail_known_to_be_bad_is_not_shown_to_the_sweep() {
+    let desk = with_inbox(true);
+    desk.fakes.model.verdict(Ok(flagged()));
+    desk.fakes.model.matters_reply(Ok(vec![draft(1, MESSAGE)]));
+    desk.sweep().await;
+    let lines = |prompt: &str| prompt.lines().filter(|line| line.contains(". mail · ")).count();
+    let before = lines(&desk.prompts()[0]);
+
+    desk.task("Renew the passport", None).await;
+    desk.sweep().await;
+
+    assert_eq!(lines(&desk.prompts()[1]), before - 1);
+}
+
+#[tokio::test]
+async fn a_mail_that_could_not_be_checked_is_tried_again_later() {
+    let desk = with_inbox(true);
+    desk.fakes.model.verdict(Err(ModelError::Failed("busy".into())));
+    desk.fakes.model.matters_reply(Ok(vec![draft(1, MESSAGE)]));
+    assert_eq!(desk.sweep().await, SweepOutcome::Nothing);
+
+    desk.fakes.model.matters_reply(Ok(vec![draft(1, MESSAGE)]));
+    assert_eq!(desk.wakes_asked().await, 1);
+
+    assert_eq!(desk.matters().await.len(), 1);
+}
+
+#[tokio::test]
+async fn an_option_plans_an_event_on_the_day_the_user_gives() {
+    let desk = Desk::new();
+    desk.task("Renew the passport", Some("2026-11-10")).await;
+    let matter = desk.raised(&[("plan_event", 0), ("none", 0)]).await;
+    let pick = || MatterAnswer { option: Some(0), ..MatterAnswer::default() };
+    let answer = |event| desk.services.matters.answer(matter.id, pick(), event);
+
+    assert_eq!(answer(None).await.unwrap(), MatterChange::Invalid);
+    let backwards = answer(at("2026-11-18T10:00", "2026-11-18T09:00", false)).await.unwrap();
+    assert_eq!(backwards, MatterChange::Refused("This day or time cannot be used.".into()));
+    let closed = changed(answer(at("2026-11-18T09:00", "2026-11-18T10:00", false)).await.unwrap());
+
+    let events = desk.services.calendar_editor.events(None).unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event.title, "Option 0");
+    assert!(closed.outcome.unwrap().ends_with("on 2026-11-18 09:00."));
+    let description = desk.tasks().await.remove(0).description;
+    assert_eq!(description.matches("Decided").count(), 1, "{description}");
 }

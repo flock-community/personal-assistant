@@ -4,6 +4,7 @@ import {
   Unreachable,
   type Matter,
   type MatterAnswer,
+  type MatterEvent,
   type MatterList,
   type MatterOption,
   type MatterSource,
@@ -11,6 +12,7 @@ import {
   type MatterSweepResult,
   type Transport,
 } from "../capture/port";
+import { addDays } from "./calendar";
 import { mailHref, taskHref, viewHref } from "./route";
 
 /** The Feature that keeps the decisions (ADR 0102). */
@@ -63,9 +65,33 @@ export function actText(matter: Matter, option?: MatterOption): string {
       return "Marks the task as done.";
     case "POSTPONE_TASK":
       return `Moves the task's due day to ${option.days === 1 ? "tomorrow" : `${option.days} days from today`}.`;
+    case "WRITE_MESSAGE":
+      return `${mailOf(matter) ? "Saves it as a draft reply with the mail." : "Keeps it in a task."} You send it yourself.`;
+    case "PLAN_EVENT":
+      return `Puts "${option.label}" in your calendar.`;
     default:
       return "Records your answer.";
   }
+}
+
+/** The mail a message about it replies to: the only one it comes from. */
+export function mailOf(matter: Matter): MatterSource | undefined {
+  const mails = matter.sources.filter((source) => source.kind === "MAIL");
+  return mails.length === 1 ? mails[0] : undefined;
+}
+
+/**
+ * When the event is, or nothing while the fields do not fit together. Without a start time it takes the whole day, and
+ * without an end time an hour.
+ */
+export function eventAt(day: string, from: string, until: string): MatterEvent | undefined {
+  if (!day) return undefined;
+  if (!from) return until ? undefined : { start: day, end: addDays(day, 1), allDay: true };
+  const start = `${day}T${from}`;
+  if (until) return until > from ? { start, end: `${day}T${until}`, allDay: false } : undefined;
+  const hour = Number(from.slice(0, 2)) + 1;
+  const end = hour === 24 ? `${addDays(day, 1)}T00${from.slice(2)}` : `${day}T${String(hour).padStart(2, "0")}${from.slice(2)}`;
+  return { start, end, allDay: false };
 }
 
 /** What the user answered, for a closed decision. */
@@ -131,13 +157,15 @@ export interface MattersState {
   refresh: () => Promise<void>;
   /** Each says what went wrong, or nothing. */
   answer: (id: string, answer: MatterAnswer) => Promise<string | undefined>;
+  /** The message for an option, or why there is none. */
+  write: (id: string, option: number, text?: string) => Promise<{ text: string } | { problem: string }>;
   dismiss: (id: string) => Promise<string | undefined>;
   reopen: (id: string) => Promise<string | undefined>;
   /** Why it did not look, or nothing when it did: the list then holds what it came to. */
   look: () => Promise<string | undefined>;
 }
 
-type MattersTransport = Pick<Transport, "listMatters" | "answerMatter" | "dismissMatter" | "reopenMatter" | "sweepMatters">;
+type MattersTransport = Pick<Transport, "listMatters" | "answerMatter" | "writeMatterMessage" | "dismissMatter" | "reopenMatter" | "sweepMatters">;
 
 /** The decisions, read while the Feature is on: often while the view is open, else for the count in the menu. */
 export function useMatters(transport: MattersTransport, on: boolean, viewOpen: boolean): MattersState {
@@ -189,6 +217,13 @@ export function useMatters(transport: MattersTransport, on: boolean, viewOpen: b
     problem,
     refresh,
     answer: (id, answer) => change(() => transport.answerMatter(id, answer)),
+    write: async (id, option, text) => {
+      try {
+        return { text: await transport.writeMatterMessage(id, option, text) };
+      } catch (error) {
+        return { problem: problemOf(error) };
+      }
+    },
     dismiss: (id) => change(() => transport.dismissMatter(id)),
     reopen: (id) => change(() => transport.reopenMatter(id)),
     look: async () => {

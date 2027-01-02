@@ -1,4 +1,4 @@
-import type { Matter, MatterAnswer, MatterList, MatterOption, MatterSweep } from "../src/generated/model/index.ts";
+import type { Matter, MatterAnswer, MatterList, MatterMessageRequest, MatterOption, MatterSweep } from "../src/generated/model/index.ts";
 
 /** Throwaway decisions of the chief of staff for the fake backend (ADR 0102), kept in memory. An act only says what it
  * would do: the fake Tasks do not change. */
@@ -32,6 +32,7 @@ export function createMatterData(now: Date): MatterData {
     closedAt: undefined,
     answerOption: undefined,
     answerText: undefined,
+    answerMessage: undefined,
     outcome: undefined,
     ...extra,
   });
@@ -65,7 +66,8 @@ export function createMatterData(now: Date): MatterData {
         sources: [{ kind: "EVENT", label: "Sign at the notary", target: undefined }],
         waitingFor: "The notary",
         options: [
-          option("Call the notary", "You hear today where it stands.", "CREATE_TASK"),
+          option("Ask the notary for the draft", "You hear today where it stands.", "WRITE_MESSAGE"),
+          option("Visit the notary", "You see the draft before you sign.", "PLAN_EVENT"),
           option("Wait until Thursday", "The appointment still fits."),
         ],
         recommended: 0,
@@ -81,6 +83,8 @@ const OUTCOMES: Record<MatterOption["act"], string> = {
   CREATE_TASK: "Added the task.",
   COMPLETE_TASK: "Marked the task as done.",
   POSTPONE_TASK: "Moved the task.",
+  WRITE_MESSAGE: "Added the task. The message is in it. Nothing was sent.",
+  PLAN_EVENT: "Put it in your calendar.",
 };
 
 export function answerMatters(data: MatterData, on: boolean, method: string, url: string, body: unknown): { status: number; body: unknown } {
@@ -95,11 +99,15 @@ export function answerMatters(data: MatterData, on: boolean, method: string, url
     data.last = { at: new Date().toISOString(), outcome: "unchanged", read: 0, raised: 0 };
     return { status: 200, body: { ran: true, sweep: data.last, skipped: undefined } };
   }
-  const [, id, part] = /^\/matters\/([^/]+)\/(answer|dismiss|reopen)$/.exec(url) ?? [];
+  const [, id, part] = /^\/matters\/([^/]+)\/(answer|message|dismiss|reopen)$/.exec(url) ?? [];
   const matter = data.matters.find((each) => each.id === id);
   if (!matter) return { status: 404, body: { code: "matter-not-found", description: undefined } };
   if (matter.state !== (part === "reopen" ? "DISMISSED" : "OPEN"))
     return { status: 409, body: { code: "matter-closed", description: undefined } };
+  if (part === "message") {
+    const { text } = body as MatterMessageRequest;
+    return { status: 200, body: { text: `Hello,\n\nCould you send me the draft of the deed?${text ? ` ${text}` : ""}\n\nThank you` } };
+  }
   if (part === "reopen") Object.assign(matter, { state: "OPEN", closedAt: undefined, outcome: undefined });
   else if (part === "dismiss")
     Object.assign(matter, { state: "DISMISSED", closedAt: new Date().toISOString(), outcome: "No decision needed." });
@@ -114,6 +122,7 @@ export function answerMatters(data: MatterData, on: boolean, method: string, url
       closedAt: new Date().toISOString(),
       answerOption: answer.option,
       answerText: answer.text,
+      answerMessage: answer.message,
       outcome: OUTCOMES[act],
     });
   }

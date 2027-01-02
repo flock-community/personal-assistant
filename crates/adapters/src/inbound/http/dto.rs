@@ -1264,6 +1264,8 @@ pub(super) fn matter(matter: &Matter) -> wire::matter::Matter {
                     MatterAct::CreateTask => Act::CREATETASK,
                     MatterAct::CompleteTask => Act::COMPLETETASK,
                     MatterAct::PostponeTask(_) => Act::POSTPONETASK,
+                    MatterAct::WriteMessage => Act::WRITEMESSAGE,
+                    MatterAct::PlanEvent => Act::PLANEVENT,
                 },
                 days: option.act.days(),
             })
@@ -1281,6 +1283,7 @@ pub(super) fn matter(matter: &Matter) -> wire::matter::Matter {
         closed_at: matter.closed_at.map(wire_instant),
         answer_option: matter.answer.as_ref().and_then(|answer| answer.option).map(position),
         answer_text: matter.answer.as_ref().and_then(|answer| answer.text.clone()),
+        answer_message: matter.answer.as_ref().and_then(|answer| answer.message.clone()),
         outcome: matter.outcome.clone(),
     }
 }

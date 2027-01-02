@@ -19,6 +19,7 @@ use crate::vault::{VaultNote, text};
 use days::Ground;
 
 const INSTRUCTION: &str = include_str!("../prompts/matter-instruction.md");
+const MESSAGE_INSTRUCTION: &str = include_str!("../prompts/matter-message-instruction.md");
 const OPEN: &str = "<items>";
 const CLOSE: &str = "</items>";
 
@@ -34,6 +35,8 @@ pub const SOON_DAYS: i64 = 2;
 pub const CLOSED_KEPT: usize = 200;
 /// The longest answer in the user's own words.
 pub const MAX_ANSWER: usize = 2_000;
+/// The longest message of an option.
+pub const MAX_MESSAGE: usize = 10_000;
 const MAX_POSTPONE_DAYS: i64 = 90;
 const MAX_TITLE: usize = 140;
 const MAX_CONTEXT: usize = 600;
@@ -293,7 +296,8 @@ pub fn candidates_again(
     shown
 }
 
-/// What the program does when the user picks an option. Each one changes only the user's own Tasks.
+/// What the program does when the user picks an option. Each one changes only what the user keeps here: Tasks, a local
+/// draft, a Local Calendar. Nothing is sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MatterAct {
     /// Records the choice.
@@ -302,6 +306,10 @@ pub enum MatterAct {
     CompleteTask,
     /// Moves the due day to this many days after the day of the answer.
     PostponeTask(i64),
+    /// Keeps a message the user read and could change: as the draft reply of the one mail it is about, else in a Task.
+    WriteMessage,
+    /// Puts an Event in a Local Calendar, at the day and time the user gave.
+    PlanEvent,
 }
 
 impl MatterAct {
@@ -311,6 +319,8 @@ impl MatterAct {
             Self::CreateTask => "create_task",
             Self::CompleteTask => "complete_task",
             Self::PostponeTask(_) => "postpone_task",
+            Self::WriteMessage => "write_message",
+            Self::PlanEvent => "plan_event",
         }
     }
 
@@ -323,6 +333,8 @@ impl MatterAct {
         match name {
             "create_task" => Self::CreateTask,
             "complete_task" => Self::CompleteTask,
+            "write_message" => Self::WriteMessage,
+            "plan_event" => Self::PlanEvent,
             "postpone_task" if (1..=MAX_POSTPONE_DAYS).contains(&days) => Self::PostponeTask(days),
             _ => Self::None,
         }
@@ -365,10 +377,12 @@ impl MatterState {
 }
 
 /// The answer, kept with the question as it stood. `option` is the position of the one picked.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MatterAnswer {
     pub option: Option<usize>,
     pub text: Option<String>,
+    /// The message of a `WriteMessage`, as the user left it.
+    pub message: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -399,6 +413,15 @@ impl Matter {
         let mut tasks = self.sources.iter().filter(|source| source.kind == ItemKind::Task);
         match (tasks.next(), tasks.next()) {
             (Some(task), None) => task.target.as_deref()?.parse().ok().map(TaskId),
+            _ => None,
+        }
+    }
+
+    /// The id of the one mail it is about, or None. A message about it is a reply to that mail.
+    pub fn mail(&self) -> Option<&str> {
+        let mut mails = self.sources.iter().filter(|source| source.kind == ItemKind::Mail);
+        match (mails.next(), mails.next()) {
+            (Some(mail), None) => mail.target.as_deref(),
             _ => None,
         }
     }
@@ -612,6 +635,8 @@ pub fn accepted(
                 MatterAct::CompleteTask | MatterAct::PostponeTask(_) if !one_task => MatterAct::None,
                 // A Task with a day that nobody named would mislead later.
                 MatterAct::CreateTask if about_task || !ground.holds(&label) => MatterAct::None,
+                // Its label names the Task or the Event, so a wrong day in it would mislead too.
+                MatterAct::WriteMessage | MatterAct::PlanEvent if !ground.holds(&label) => MatterAct::None,
                 act => act,
             };
             let consequence = ground.keep(&text(&option.consequence, MAX_CONSEQUENCE));
@@ -624,6 +649,25 @@ pub fn accepted(
         matters.push(matter);
     }
     matters
+}
+
+/// The one model call that writes the message of an option. The Matter can hold what a mail or a note says, so it stands
+/// between markers, which its texts cannot close: `accepted` cleaned them. The choice and the words of the user come after.
+pub fn message_prompt(matter: &Matter, option: &MatterOption, words: Option<&str>) -> MatterPrompt {
+    let line = |name: &str, value: &str| format!("{name}: {value}");
+    let mut lines =
+        vec!["<decision>".into(), line("Question", &matter.title), line("About", &matter.context)];
+    lines.extend(matter.waiting_for.as_deref().map(|name| line("Waiting for", name)));
+    lines.push("</decision>".into());
+    lines.push(format!("The user chose: {}", option.label));
+    lines.extend(words.map(|words| format!("The user adds: {words}")));
+    MatterPrompt { instruction: MESSAGE_INSTRUCTION.trim_end().into(), input: lines.join("\n") }
+}
+
+/// What the user asks of a reply to the mail of a Matter.
+pub fn reply_request(option: &MatterOption, words: Option<&str>) -> String {
+    let chosen = format!("Tell the sender what I decided: {}.", option.label.trim_end_matches('.'));
+    words.map_or(chosen.clone(), |words| format!("{chosen} {words}"))
 }
 
 /// The line an answer leaves in the description of its Task, so the decision is where the work is.
@@ -786,7 +830,8 @@ mod tests {
             accepted(vec![draft(&[1], &["none", "none"])], &items, 1, now(), now().date_naive()).remove(0);
         earlier.state = MatterState::Answered;
         earlier.closed_at = Some(now());
-        earlier.answer = Some(MatterAnswer { option: Some(0), text: Some("Call them".into()) });
+        earlier.answer =
+            Some(MatterAnswer { option: Some(0), text: Some("Call them".into()), message: None });
         let known = decided(&[earlier], &items);
         let place = Place::new("Utrecht", "Europe/Amsterdam").unwrap();
 
@@ -830,6 +875,18 @@ mod tests {
         assert_eq!(known.len(), MAX_DECIDED);
         assert_eq!(known[0].sources[0].key, "note:hall");
         assert_eq!(known[1].closed_at, matters[18].closed_at);
+    }
+
+    #[test]
+    fn a_message_or_an_event_is_offered_for_any_item_but_not_with_a_day_nobody_named() {
+        let acts = |label: &str| -> Vec<MatterAct> {
+            let mut draft = draft(&[1], &["write_message", "plan_event"]);
+            draft.options.iter_mut().for_each(|option| option.label = format!("{label} {}", option.act));
+            let matters = accepted(vec![draft], &[task_item()], 1, now(), now().date_naive());
+            matters[0].options.iter().map(|option| option.act).collect()
+        };
+        assert_eq!(acts("Ask"), [MatterAct::WriteMessage, MatterAct::PlanEvent]);
+        assert_eq!(acts("On 3 March 2031"), [MatterAct::None, MatterAct::None]);
     }
 
     #[test]

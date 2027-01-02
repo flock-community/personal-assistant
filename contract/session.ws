@@ -1983,12 +1983,16 @@ type MatterSource {
   target: String?
 }
 
-/* What the program does when the user picks the option. NONE: it records the answer. */
+/* What the program does when the user picks the option. NONE: it records the answer. WRITE_MESSAGE: it keeps the message
+   of the answer, as a draft reply when the Matter is about one mail, else in a Task. PLAN_EVENT: it puts an Event with
+   the label as its title in a Local Calendar. Neither sends anything. */
 enum MatterAct {
   NONE,
   CREATE_TASK,
   COMPLETE_TASK,
-  POSTPONE_TASK
+  POSTPONE_TASK,
+  WRITE_MESSAGE,
+  PLAN_EVENT
 }
 
 /* days: how many days after today POSTPONE_TASK moves the due day to; 0 for any other act. */
@@ -2007,7 +2011,7 @@ enum MatterState {
 }
 
 /* waitingFor: who has to act, absent when it is the user. recommended: the position of an option. due: a day,
-   YYYY-MM-DD. answerOption, answerText and outcome are there once it is closed, as far as they apply. */
+   YYYY-MM-DD. answerOption, answerText, answerMessage and outcome are there once it is closed, as far as they apply. */
 type Matter {
   id: String,
   title: String,
@@ -2023,6 +2027,7 @@ type Matter {
   closedAt: Instant?,
   answerOption: Integer?,
   answerText: String?,
+  answerMessage: String?,
   outcome: String?
 }
 
@@ -2042,10 +2047,30 @@ type MatterList {
   last: MatterSweep?
 }
 
-/* option is a position in the options. One of the two is needed. */
+/* A start and an end as in EventInput: a day, YYYY-MM-DD, with the end exclusive, or a wall time, YYYY-MM-DDTHH:MM. */
+type MatterEvent {
+  start: String,
+  end: String,
+  allDay: Boolean
+}
+
+/* option is a position in the options. It or a text is needed. message: what a WRITE_MESSAGE keeps. event: when the Event
+   of a PLAN_EVENT is. */
 type MatterAnswer {
   option: Integer?,
+  text: String?,
+  message: String?,
+  event: MatterEvent?
+}
+
+/* text: what the user adds to the choice. */
+type MatterMessageRequest {
+  option: Integer,
   text: String?
+}
+
+type MatterMessage {
+  text: String
 }
 
 /* skipped says why no sweep ran: turn, memory or running. */
@@ -2059,10 +2084,20 @@ endpoint ListMatters GET /matters -> {
   200 -> MatterList
 }
 
-/* 400 invalid-fields: no option and no text, no such option, or a text over 2000 characters. 409 matter-closed: it is not
+/* 400 invalid-fields: no option and no text, no such option, a text over 2000 characters, a message over 10000, or no
+   message or event for an option that needs it. 409 matter-closed: it is not
    open any more. 409 matter-refused: the act could not be done; description says why, and it stays open. */
 endpoint AnswerMatter POST MatterAnswer /matters/{id: String}/answer -> {
   200 -> Matter
+  400 -> Problem
+  404 -> Problem
+  409 -> Problem
+}
+
+/* The model writes the message of a WRITE_MESSAGE option, for the user to read and change. Nothing is stored. 409
+   matter-refused: description says why there is none. */
+endpoint WriteMatterMessage POST MatterMessageRequest /matters/{id: String}/message -> {
+  200 -> MatterMessage
   400 -> Problem
   404 -> Problem
   409 -> Problem

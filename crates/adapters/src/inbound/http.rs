@@ -12,9 +12,9 @@ use pa_application::port::inbound::{
     AddressChange, AnswerOutcome, ApplyOutcome, CalendarRefusal, DelegationRefusal,
     ERASE_EVERYTHING_CONFIRMATION, EventInput, EverythingErasure, HarnessSave, InstallOutcome, Linked,
     MailAct, MailActOutcome, MailAssistError, MailAssistUnavailable, MailListRefused, MatterChange,
-    ProposedTask, Rename, RetryOutcome, RunRefusal, SendOutcome, SubjectErasure, SubtaskCreation, SyncChange,
-    SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError, UndoOutcome, Upload, UploadOutcome,
-    VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
+    MatterEvent, ProposedTask, Rename, RetryOutcome, RunRefusal, SendOutcome, SubjectErasure,
+    SubtaskCreation, SyncChange, SyncView, TaskAssignment, TaskCreation, TaskEdit, TaskError, UndoOutcome,
+    Upload, UploadOutcome, VaultChange, VaultRefusal, VoiceNote, VoiceNoteContent, VoiceNoteOutcome,
 };
 use pa_application::port::outbound::{DownloadRefusal, InstallRefusal, ModelSwitch, TranscriptionError};
 use pa_contract::Wire;
@@ -38,6 +38,7 @@ use pa_contract::model::mail_proposal_act::MailProposalAct;
 use pa_contract::model::mail_run_close::MailRunClose;
 use pa_contract::model::mail_run_report::MailRunReport;
 use pa_contract::model::mail_summary_text::MailSummaryText;
+use pa_contract::model::matter_message::MatterMessage;
 use pa_contract::model::position::Position;
 use pa_contract::model::relation_summary::RelationSummary;
 use pa_contract::model::send_messages_receipt::SendMessagesReceipt;
@@ -168,6 +169,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         delete_delegation::DeleteDelegation,
         list_matters::ListMatters,
         answer_matter::AnswerMatter,
+        write_matter_message::WriteMatterMessage,
         dismiss_matter::DismissMatter,
         reopen_matter::ReopenMatter,
         sweep_matters::SweepMatters,
@@ -2055,12 +2057,29 @@ async fn answer_matter(
     let Ok(option) = request.body.option.map(usize::try_from).transpose() else {
         return matter_problem(MatterChange::Invalid);
     };
-    let answer = MatterAnswer { option, text: request.body.text };
-    match inbound(cx).matters.answer(id, answer).await? {
+    let body = request.body;
+    let answer = MatterAnswer { option, text: body.text, message: body.message };
+    let event =
+        body.event.map(|event| MatterEvent { start: event.start, end: event.end, all_day: event.all_day });
+    match inbound(cx).matters.answer(id, answer, event).await? {
         MatterChange::Changed(matter) => {
             Ok(api::answer_matter::Response200::new(dto::matter(&matter)).into())
         }
         refused => matter_problem(refused),
+    }
+}
+
+async fn write_matter_message(
+    cx: &Cx,
+    request: api::write_matter_message::Request,
+) -> Result<api::write_matter_message::Response> {
+    let Some(id) = uuid(&request.path.id).map(MatterId) else { return matter_problem(MatterChange::Unknown) };
+    let Ok(option) = usize::try_from(request.body.option) else {
+        return matter_problem(MatterChange::Invalid);
+    };
+    match inbound(cx).matters.message(id, option, request.body.text.as_deref()).await? {
+        Ok(text) => Ok(api::write_matter_message::Response200::new(MatterMessage { text }).into()),
+        Err(refused) => matter_problem(refused),
     }
 }
 
