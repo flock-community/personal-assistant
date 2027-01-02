@@ -80,6 +80,7 @@ fn only_the_egress_module_the_model_gateway_the_calendar_adapter_the_web_search_
             "crates/adapters/src/outbound/connector/web_search.rs",
             "crates/extension-todoist/src/lib.rs",
             "crates/extension-jira/src/lib.rs",
+            "crates/extension-vikunja/src/lib.rs",
             "crates/feature-mcp/src",
             "crates/connector-gmail/src/http.rs",
             // ADR 0089: Gmail over IMAP; the Connector's own egress test pins where it goes and what it sends.
@@ -134,6 +135,7 @@ fn the_model_gateway_the_calendar_adapter_and_the_task_extensions_get_their_clie
         "crates/adapters/src/outbound/transcription/server.rs",
         "crates/extension-todoist/src/lib.rs",
         "crates/extension-jira/src/lib.rs",
+        "crates/extension-vikunja/src/lib.rs",
         "crates/feature-mcp/src/client.rs",
     ] {
         let source = std::fs::read_to_string(workspace().join(file)).unwrap();
@@ -378,6 +380,7 @@ fn only_the_sync_service_reads_from_a_task_extension() {
         "crates/extension-todoist/src",
         "crates/extension-things/src",
         "crates/extension-jira/src",
+        "crates/extension-vikunja/src",
         // The demo task manager is an Extension in Todoist's place (ADR 0073).
         "crates/adapters/src/outbound/demo/tasks.rs",
         "crates/app/src/extensions.rs",
