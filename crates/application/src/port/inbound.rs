@@ -7,7 +7,6 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
 use chrono_tz::Tz;
 use pa_domain::attachment::Attachment;
 use pa_domain::audit::AuditPage;
-use pa_domain::calendar::CalendarEvent;
 use pa_domain::connector::{ApprovalChoice, Disclosure, Link, PendingApproval, StandingApproval};
 use pa_domain::egress::BlockedCall;
 use pa_domain::mail::{
@@ -776,24 +775,6 @@ pub struct MailSender {
     pub unconfirmed: bool,
 }
 
-/// The coming events as a client lists them (ADR 0023), in `zone`. `events` is None while no read has worked yet.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Upcoming {
-    pub configured: bool,
-    pub zone: Tz,
-    pub events: Option<Vec<CalendarEvent>>,
-}
-
-/// The user's calendar as the clients show it (ADR 0023).
-#[async_trait]
-pub trait CalendarEvents: Send + Sync {
-    /// The events of the configured days from now, soonest first.
-    async fn upcoming(&self) -> Upcoming;
-
-    /// The events that overlap the days `from` up to, not including, `until` in the configured zone, soonest first.
-    async fn between(&self, from: NaiveDate, until: NaiveDate) -> Upcoming;
-}
-
 /// Why a change to a Calendar or an Event was not made (ADR 0077).
 #[derive(Debug, thiserror::Error)]
 pub enum CalendarRefusal {
@@ -828,10 +809,9 @@ pub struct EventInput {
 }
 
 /// The Calendars and their Events, as the Calendar tab changes them (ADR 0077).
-#[async_trait]
 pub trait Calendars: Send + Sync {
     /// The place's zone, in which the clients read the Events.
-    async fn zone(&self) -> Tz;
+    fn zone(&self) -> Tz;
 
     fn calendars(
         &self,
@@ -856,17 +836,15 @@ pub trait Calendars: Send + Sync {
 
     /// The Events of the days `from` up to, not including, `until` in the place's zone; None for the next
     /// `calendar.days` days.
-    async fn events(
+    fn events(
         &self,
         days: Option<(NaiveDate, NaiveDate)>,
     ) -> Result<Vec<crate::port::outbound::ListedEvent>, crate::port::outbound::StoreError>;
 
-    async fn create_event(
-        &self,
-        input: &EventInput,
-    ) -> Result<crate::port::outbound::ListedEvent, CalendarRefusal>;
+    fn create_event(&self, input: &EventInput)
+    -> Result<crate::port::outbound::ListedEvent, CalendarRefusal>;
 
-    async fn edit_event(
+    fn edit_event(
         &self,
         id: &str,
         input: &EventInput,

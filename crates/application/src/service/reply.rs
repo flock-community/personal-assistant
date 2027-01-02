@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use pa_domain::attachment::{AttachmentKind, Media, PDF, noted, shown};
 use pa_domain::calendar::calendar_block;
 use pa_domain::connector::{
-    ApprovalStatus, PendingApproval, ToolExchange, capped_connector_content, connector_text,
+    ApprovalStatus, PendingApproval, ToolCall, ToolExchange, capped_connector_content, connector_text,
 };
 use pa_domain::context::{
     Budget, Context, ContextAssembler, MatchingThreads, SessionState, TokenCounter, Turn,
@@ -27,7 +27,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::assistant::RENAME_TOOL;
 use super::calendar_tools::{CALENDAR_APPROVAL, CalendarTools};
 use super::matter_tools::decisions_block;
-use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress};
+use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress, ignored_note};
 use super::page_images::{PDFS_KEPT, PageImages, Pages};
 use super::tasks::TASKS_APPROVAL;
 use super::tool_choice::ToolChoice;
@@ -246,6 +246,16 @@ impl ReplyService {
         (self.core.outbound.clone(), self.core.tasks.clone())
     }
 
+    /// The answer of a task tool, as a conversation gives it to the model.
+    pub(super) async fn answer_about_tasks(&self, call: ToolCall) -> Result<ToolExchange, StoreError> {
+        self.core.answer_about_tasks(call).await
+    }
+
+    /// The exchange as a Session stores it.
+    pub(super) fn capped(&self, exchange: ToolExchange) -> ToolExchange {
+        self.core.capped(exchange)
+    }
+
     /// Drops the drawn pages of the user's PDFs. The caller holds the replies, so no turn draws them again meanwhile.
     pub fn forget_pages(&self) {
         self.core.pages.forget();
@@ -407,6 +417,20 @@ impl Core {
 
     fn cancels(&self, session_id: &SessionId) -> tokio::sync::watch::Receiver<u64> {
         self.cancels.lock().expect("cancels lock").entry(session_id.clone()).or_default().subscribe()
+    }
+
+    /// The exchange with its result cut to the budget of a Connector's result.
+    fn capped(&self, exchange: ToolExchange) -> ToolExchange {
+        let limit = self.budget().connector_result;
+        let result = capped_connector_content(&exchange.result, limit, self.tokens.as_ref());
+        ToolExchange { result, ..exchange }
+    }
+
+    /// The answer of a task tool. A listing of Linked Tasks is Connector content and as long as a real account is, so it
+    /// is capped.
+    async fn answer_about_tasks(&self, call: ToolCall) -> Result<ToolExchange, StoreError> {
+        let answered = self.tasks.answer(call).await?;
+        Ok(if answered.connector_content { self.capped(answered) } else { answered })
     }
 
     fn budget(&self) -> Budget {
@@ -855,17 +879,7 @@ impl Core {
                         answers: answers.clone(),
                         recalled: recalled.chosen.iter().map(|f| f.id).collect(),
                     };
-                    let stored: Vec<ToolExchange> = exchanges
-                        .into_iter()
-                        .map(|e| ToolExchange {
-                            result: capped_connector_content(
-                                &e.result,
-                                self.budget().connector_result,
-                                self.tokens.as_ref(),
-                            ),
-                            ..e
-                        })
-                        .collect();
+                    let stored: Vec<ToolExchange> = exchanges.into_iter().map(|e| self.capped(e)).collect();
                     in_transaction(ports.transactions.as_ref(), || {
                         ports.sessions.append_reply(session_id, &reply, &stored)?;
                         finish()
@@ -1004,13 +1018,7 @@ impl Core {
                         .into());
                     }
                     let tainted = turn.tainted || exchanges.iter().any(|e| e.connector_content);
-                    let note = if ignored_calls == 0 {
-                        String::new()
-                    } else {
-                        format!(
-                            "\nYou asked for {ignored_calls} more call(s) in the same message. Only this one was handled. Ask again for the rest."
-                        )
-                    };
+                    let note = ignored_note(ignored_calls);
                     let exchange = if over {
                         ToolExchange::told(call, CALL_LIMIT)
                     } else if call.name == RENAME_TOOL {
@@ -1037,18 +1045,7 @@ impl Core {
                     } else if self.calendars.offers(&call.name) {
                         self.calendars.answer(call).await?
                     } else if TaskService::offers(&call.name) {
-                        let answered = self.tasks.answer(call).await?;
-                        // A listing of Linked Tasks is Connector content and as long as a real account is.
-                        let result = if answered.connector_content {
-                            capped_connector_content(
-                                &answered.result,
-                                self.budget().connector_result,
-                                self.tokens.as_ref(),
-                            )
-                        } else {
-                            answered.result
-                        };
-                        ToolExchange { result, ..answered }
+                        self.answer_about_tasks(call).await?
                     } else {
                         match self.outbound.assess(&in_turn, &call)? {
                             Assessment::NeedsApproval(approval) => {

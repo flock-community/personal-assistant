@@ -19,8 +19,8 @@ Amends ADR 0064 and ADR 0080.
 A task has a setting for what it may change, kept in its scope: nothing (the default), ask before each change, or ask
 and merge safe sync conflicts itself. The built-in tasks have no such setting and change nothing.
 
-**A safe merge.** Before its model call, a run of a task with that setting looks at the notes with sync conflict copies,
-at most 20. Code merges each copy into its note; the model has no part in it. The result holds every line of the note in
+**A safe merge.** Before its model call, a run of a task with that setting looks at the notes with sync conflict copies
+and merges at most 20 of them. Code merges each copy into its note; the model has no part in it. The result holds every line of the note in
 its order, and every line only the copy holds, where the copy has it. Where both added lines in one place, those of the
 note come first. The run then moves the copy to `.trash/`. A merge is not safe, and the copy stays, when:
 
@@ -28,7 +28,8 @@ note come first. The run then moves the copy to `.trash/`. A merge is not safe, 
 - a line only the copy holds looks like a version of a line only the note holds;
 - a line only the copy holds is in the note at another place;
 - the copy adds the fence of a code block;
-- the note or the copy is longer than the read limit.
+- the note or the copy is longer than the read limit;
+- the note is empty and the copy is not.
 
 The setting is the standing Approval. Each merge is one `edit` with its paired `trash`, or one `trash` when the copy adds
 nothing, with the version checks of ADR 0064. It writes a Disclosure under the id of the task, with the old and the new

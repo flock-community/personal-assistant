@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use pa_application::feature::{FeatureRegistry, Features};
 use pa_application::port::inbound::{
-    Approvals, Assistant, Attachments, CalendarAddresses, CalendarEvents, CalendarRefusal, Calendars, Erase,
-    HarnessSettings, Mail, MailActs, MailAssist, MailInboxRuns, MailInforms, MailRunActs, Matters, Models,
-    Modes, Notebook, Relations, Rounds, Sessions, TaskSync, Tasks, Transcription, VaultSettings, VoiceNotes,
+    Approvals, Assistant, Attachments, CalendarAddresses, CalendarRefusal, Calendars, Erase, HarnessSettings,
+    Mail, MailActs, MailAssist, MailInboxRuns, MailInforms, MailRunActs, Matters, Models, Modes, Notebook,
+    Relations, Rounds, Sessions, TaskSync, Tasks, Transcription, VaultSettings, VoiceNotes,
 };
 
 pub use stream::ReplyStreamHub;
@@ -26,7 +26,6 @@ pub struct Inbound {
     pub tasks: Arc<dyn Tasks>,
     pub models: Arc<dyn Models>,
     pub notebook: Arc<dyn Notebook>,
-    pub calendar: Arc<dyn CalendarEvents>,
     /// The Calendars and their Events (ADR 0077). None are listed until the composition root gives them.
     pub calendars: Arc<dyn Calendars>,
     /// The calendars the user adds by address to the ICS Extension (ADR 0077).
@@ -68,7 +67,6 @@ impl Inbound {
             tasks: services.tasks.clone(),
             models: services.models.clone(),
             notebook: services.notebook.clone(),
-            calendar: services.calendar.clone(),
             calendars: services.calendar_editor.clone(),
             calendar_addresses: Arc::new(NoCalendars),
             voice_notes: services.voice_notes.clone(),

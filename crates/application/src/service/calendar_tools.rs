@@ -307,9 +307,9 @@ impl CalendarTools {
         }
         let arguments = serde_json::from_str::<Value>(&call.arguments).unwrap_or_default();
         let made = match call.name.as_str() {
-            CREATE_EVENT_TOOL => self.create(&arguments).await,
-            CHANGE_EVENT_TOOL => self.change(&arguments).await,
-            _ => self.delete(&arguments).await,
+            CREATE_EVENT_TOOL => self.create(&arguments),
+            CHANGE_EVENT_TOOL => self.change(&arguments),
+            _ => self.delete(&arguments),
         };
         let result = match made {
             Ok(result) => result,
@@ -329,7 +329,7 @@ impl CalendarTools {
             .collect())
     }
 
-    async fn create(&self, arguments: &Value) -> Result<String, Refused> {
+    fn create(&self, arguments: &Value) -> Result<String, Refused> {
         let own = self.own()?;
         let calendar = match given(arguments, "calendar").filter(|n| !n.is_empty()) {
             None => own.first().ok_or("the user lets you read no calendar of their own.")?,
@@ -342,72 +342,63 @@ impl CalendarTools {
         };
         let start = when(arguments, "start")?.ok_or("give the start.")?;
         let span = Span::new(start, when(arguments, "end")?, None)?;
-        let created = self
-            .calendars
-            .create_event(&EventInput {
-                calendar_id: calendar.id.clone(),
-                title: given(arguments, "title").unwrap_or_default().into(),
-                start: span.written(span.start),
-                end: span.written(span.end),
-                all_day: span.all_day,
-                location: given(arguments, "location").map(Into::into),
-                notes: given(arguments, "notes").unwrap_or_default().into(),
-            })
-            .await?;
-        Ok(format!("Created the event in {}: {}", calendar.name, told(&created, self.calendars.zone().await)))
+        let created = self.calendars.create_event(&EventInput {
+            calendar_id: calendar.id.clone(),
+            title: given(arguments, "title").unwrap_or_default().into(),
+            start: span.written(span.start),
+            end: span.written(span.end),
+            all_day: span.all_day,
+            location: given(arguments, "location").map(Into::into),
+            notes: given(arguments, "notes").unwrap_or_default().into(),
+        })?;
+        Ok(format!("Created the event in {}: {}", calendar.name, told(&created, self.calendars.zone())))
     }
 
-    async fn change(&self, arguments: &Value) -> Result<String, Refused> {
+    fn change(&self, arguments: &Value) -> Result<String, Refused> {
         if ["title", "start", "end", "location", "notes"].iter().all(|k| given(arguments, k).is_none()) {
             return Err("say what to change.".into());
         }
-        let event = self.named(arguments).await?;
-        let zone = self.calendars.zone().await;
+        let event = self.named(arguments)?;
+        let zone = self.calendars.zone();
         let now = Span::of(&event, zone);
         let start = when(arguments, "start")?.unwrap_or(now.starts());
         let length = (start.is_day() == now.all_day).then_some(now.end - now.start);
         let span = Span::new(start, when(arguments, "end")?, length)?;
         let title = given(arguments, "title").filter(|t| !t.is_empty()).unwrap_or(&event.event.title);
-        let changed = self
-            .calendars
-            .edit_event(
-                &event.id,
-                &EventInput {
-                    calendar_id: event.calendar_id.clone(),
-                    title: title.into(),
-                    start: span.written(span.start),
-                    end: span.written(span.end),
-                    all_day: span.all_day,
-                    location: given(arguments, "location")
-                        .or(event.event.location.as_deref())
-                        .map(Into::into),
-                    notes: given(arguments, "notes").unwrap_or(&event.notes).into(),
-                },
-            )
-            .await?;
+        let changed = self.calendars.edit_event(
+            &event.id,
+            &EventInput {
+                calendar_id: event.calendar_id.clone(),
+                title: title.into(),
+                start: span.written(span.start),
+                end: span.written(span.end),
+                all_day: span.all_day,
+                location: given(arguments, "location").or(event.event.location.as_deref()).map(Into::into),
+                notes: given(arguments, "notes").unwrap_or(&event.notes).into(),
+            },
+        )?;
         Ok(format!("Changed the event to: {}", told(&changed, zone)))
     }
 
-    async fn delete(&self, arguments: &Value) -> Result<String, Refused> {
-        let event = self.named(arguments).await?;
+    fn delete(&self, arguments: &Value) -> Result<String, Refused> {
+        let event = self.named(arguments)?;
         let deleted = self.calendars.delete_event(&event.id)?;
-        Ok(format!("Deleted the event: {}", told(&deleted, self.calendars.zone().await)))
+        Ok(format!("Deleted the event: {}", told(&deleted, self.calendars.zone())))
     }
 
     /// The one Local Event the arguments `event` and `on` name. Without `on` it is looked for from today on.
-    async fn named(&self, arguments: &Value) -> Result<ListedEvent, Refused> {
+    fn named(&self, arguments: &Value) -> Result<ListedEvent, Refused> {
         let title =
             given(arguments, "event").filter(|t| !t.is_empty()).ok_or("give the title of the event.")?;
         let on = when(arguments, "on")?;
-        let zone = self.calendars.zone().await;
+        let zone = self.calendars.zone();
         let from = on.map_or_else(|| self.clock.now().with_timezone(&zone).date_naive(), When::day);
         let days = if on.is_some() { Days::new(1) } else { LOOK_AHEAD };
         let until = from.checked_add_days(days).ok_or("that day is out of range.")?;
         let own = self.own()?;
         let (found, others): (Vec<ListedEvent>, Vec<ListedEvent>) = self
             .calendars
-            .events(Some((from, until)))
-            .await?
+            .events(Some((from, until)))?
             .into_iter()
             .filter(|e| is_titled(e, title))
             .partition(|e| own.iter().any(|c| c.id == e.calendar_id));

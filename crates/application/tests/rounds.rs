@@ -9,7 +9,7 @@ use pa_application::port::inbound::{
     TaskChange, TaskChanged, TaskSchedule,
 };
 use pa_application::port::outbound::{
-    BriefStore, Clock, Connector as _, MailAssistStore, ModelError, RoundStore, SessionRepository,
+    BriefStore, Clock, Connector as _, MailAssistStore, ModelError, RoundStore, SessionRepository, SyncStore,
 };
 use pa_application::service::{Ports, Services};
 use pa_application::settings::{RoundSources, Settings};
@@ -22,6 +22,7 @@ use pa_domain::round::{
     ASKS, BriefReply, GMAIL, MAX_ATTEMPTS, MAX_BRIEF_WORDS, MERGES, NOTE_TASKS_WATERMARK, OFF_THE_LIST,
     RoundBrief, RoundOutcome, ScheduledTask, Skip, TaskFailure, TaskRun, Trigger, VAULT_WATERMARK,
 };
+use pa_domain::tasks::{RemoteProject, RemoteTask};
 use pa_domain::vault::VaultChoice;
 
 const VAULT: &str = "/home/me/vault";
@@ -1155,4 +1156,100 @@ async fn a_merge_is_told_also_when_the_model_fails_after_it() {
 
     assert_eq!(round.runs()[0].outcome, RoundOutcome::Failed);
     assert!(round.posted()[0].starts_with("I merged 1 copy"));
+}
+
+/// A second conflict beside the one of [`conflicted`], in the note of a day in October.
+fn put_conflict(round: &Round, day: usize, note: &str, copy: &str) -> String {
+    let path = format!("Journal/2026-10-{day:02}.md");
+    let other = format!("Journal/2026-10-{day:02}.sync-conflict-20261114-201500-ABCDEFG.md");
+    round.fakes.vault.put(&path, note, "2026-11-14T21:00:00Z");
+    round.fakes.vault.put(&other, copy, "2026-11-14T21:15:00Z");
+    path
+}
+
+#[tokio::test]
+async fn conflicts_that_are_no_safe_merge_do_not_keep_a_safe_one_from_its_turn() {
+    let round = conflicted(&[ASKS, MERGES], "# Sat\n- Called the garage\n", "# Sat\n- Ran five km\n").await;
+    for day in 1..=25 {
+        put_conflict(&round, day, "- [ ] Call the notary\n", "- [x] Call the notary\n");
+    }
+    round.fakes.model.answer(Answer::Text("NOTHING".into()));
+
+    round.wake().await;
+
+    assert_eq!(round.fakes.vault.get(NOTE).as_deref(), Some("# Sat\n- Called the garage\n- Ran five km\n"));
+}
+
+#[tokio::test]
+async fn one_run_merges_twenty_notes_and_the_next_takes_the_rest() {
+    let round = conflicted(&[ASKS, MERGES], "same\n", "same\n").await;
+    let notes: Vec<String> = (1..=24).map(|day| put_conflict(&round, day, "one\n", "one\ntwo\n")).collect();
+    let left = || {
+        let merged = |note: &&String| round.fakes.vault.get(note).as_deref() == Some("one\ntwo\n");
+        notes.iter().filter(|note| !merged(note)).count() + usize::from(round.fakes.vault.get(COPY).is_some())
+    };
+    round.fakes.model.answer(Answer::Text("NOTHING".into()));
+    round.wake().await;
+    assert_eq!(left(), 5);
+
+    round.fakes.model.answer(Answer::Text("NOTHING".into()));
+    round.clock.advance(61);
+    round.wake().await;
+    assert_eq!(left(), 0);
+}
+
+#[tokio::test]
+async fn an_empty_note_keeps_its_copy_and_nothing_is_recorded_as_sent() {
+    let round = conflicted(&[ASKS, MERGES], "", "- Ran five km\n").await;
+    round.fakes.model.answer(Answer::Text("NOTHING".into()));
+
+    round.wake().await;
+
+    assert!(round.fakes.vault.get(COPY).is_some());
+    assert!(round.services.approvals.disclosures().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_model_of_a_task_is_told_that_only_the_first_of_two_calls_was_handled() {
+    let round = conflicted(&[ASKS], "same\n", "same\n").await;
+    round.fakes.model.answer(Answer::TwoCalls(
+        "create_task".into(),
+        r#"{"title":"Call Anna"}"#.into(),
+        r#"{"title":"Call Bob"}"#.into(),
+    ));
+    round.fakes.model.answer(Answer::Text("It waits.".into()));
+
+    round.wake().await;
+
+    assert!(round.fakes.model.last_told().contains("Only this one was handled"));
+    assert_eq!(round.services.approvals.pending().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_long_listing_of_linked_tasks_is_capped_for_the_model_of_a_task() {
+    let round = conflicted(&[ASKS], "same\n", "same\n").await;
+    let store = &round.fakes.store;
+    let project = RemoteProject { id: "p1".into(), name: "Shopping".into(), archived: false };
+    let project = store.put_linked_project("acme", "Acme", &project).unwrap();
+    for at in 0..500 {
+        let task = RemoteTask {
+            id: format!("t{at}"),
+            project_id: "p1".into(),
+            parent: None,
+            title: format!("Buy {at} bottles of milk"),
+            description: String::new(),
+            done: false,
+            due: None,
+            repeats: None,
+        };
+        store.put_linked_task("acme", project, &task).unwrap();
+    }
+    round.fakes.model.answer(Answer::Call("list_tasks".into(), "{}".into()));
+    round.fakes.model.answer(Answer::Text("A long list.".into()));
+
+    round.wake().await;
+
+    let told = round.fakes.model.last_told();
+    assert!(told.contains("Buy 0 bottles of milk"), "{told}");
+    assert!(estimate(&told) <= Settings::default().budget.connector_result);
 }

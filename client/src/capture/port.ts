@@ -515,10 +515,9 @@ export interface IcsCalendar {
   name: string;
 }
 
-/** The coming events, soonest first. `events` is absent while no read of the calendar has worked yet. */
+/** The coming events, soonest first. */
 export interface CalendarListing {
-  configured: boolean;
-  events?: CalendarEvent[];
+  events: CalendarEvent[];
 }
 
 /**

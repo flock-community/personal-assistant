@@ -102,6 +102,7 @@ impl RoundService {
                 model: ports.model.clone(),
                 outbound,
                 tasks: task_list,
+                replies: replies.clone(),
                 approvals: ports.approvals.clone(),
             },
             approvals: ports.approvals.clone(),
