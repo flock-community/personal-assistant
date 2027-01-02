@@ -124,9 +124,9 @@ impl VaultService {
         self.folder.whole(&vault, note).ok()
     }
 
-    /// The first `limit` notes that have sync conflict copies, each with its copies. Empty when no Vault is in use or it
-    /// could not be read. A note too long to merge is left out.
-    pub fn conflicts(&self, limit: usize) -> Vec<(String, Vec<String>)> {
+    /// The notes that have sync conflict copies, each with its copies. Empty when no Vault is in use or it could not be
+    /// read. A note too long to merge is left out.
+    pub fn conflicts(&self) -> Vec<(String, Vec<String>)> {
         let Some(vault) = self.in_use() else { return Vec::new() };
         let notes = self.folder.sync_conflicts(&vault).unwrap_or_else(|e| {
             tracing::warn!(error = %e, "could not look for sync conflicts");
@@ -138,7 +138,6 @@ impl VaultService {
                 let copies = self.folder.sync_conflict(&vault, &note.path).ok()?.conflicts;
                 Some((note.path, copies))
             })
-            .take(limit)
             .collect()
     }
 
