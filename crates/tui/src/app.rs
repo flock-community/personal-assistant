@@ -262,10 +262,8 @@ pub fn agenda_start(event: &CalendarEvent) -> String {
 
 pub fn agenda_notice(calendar: Option<&Calendar>) -> Option<&'static str> {
     match calendar {
-        Some(c) if !c.configured => Some("(not configured)"),
-        Some(Calendar { events: Some(events), .. }) if events.is_empty() => Some("(nothing planned)"),
-        Some(Calendar { events: Some(_), .. }) => None,
-        _ => Some("(not read yet)"),
+        None => Some("(not read yet)"),
+        Some(calendar) => calendar.events.is_empty().then_some("(nothing planned)"),
     }
 }
 
@@ -1154,7 +1152,6 @@ fn agenda_lines(calendar: &Calendar) -> Vec<Line<'static>> {
     calendar
         .events
         .iter()
-        .flatten()
         .map(|event| {
             Line::from(vec![
                 Span::styled(format!("{} ", agenda_start(event)), Style::new().fg(MUTED)),
@@ -1452,18 +1449,15 @@ mod tests {
 
     fn calendar(events: &[(&str, &str, bool)]) -> Calendar {
         Calendar {
-            configured: true,
-            events: Some(
-                events
-                    .iter()
-                    .map(|(title, start, all_day)| CalendarEvent {
-                        title: title.to_string(),
-                        start: Stamp { value: start.to_string() },
-                        all_day: *all_day,
-                        ..Default::default()
-                    })
-                    .collect(),
-            ),
+            events: events
+                .iter()
+                .map(|(title, start, all_day)| CalendarEvent {
+                    title: title.to_string(),
+                    start: Stamp { value: start.to_string() },
+                    all_day: *all_day,
+                    ..Default::default()
+                })
+                .collect(),
         }
     }
 
@@ -1471,10 +1465,6 @@ mod tests {
     fn the_agenda_lists_every_event_and_says_why_there_is_none() {
         let mut app = app();
         assert_eq!(type_line(&mut app, "/agenda"), vec![Effect::Agenda]);
-        app.handle(Event::Agenda(Ok(Calendar { configured: false, events: None })));
-        assert_eq!(last_text(&app), "(not configured)");
-        app.handle(Event::Agenda(Ok(Calendar { configured: true, events: None })));
-        assert_eq!(last_text(&app), "(not read yet)");
         app.handle(Event::Agenda(Ok(calendar(&[]))));
         assert_eq!(last_text(&app), "(nothing planned)");
         app.handle(Event::Agenda(Ok(calendar(&[

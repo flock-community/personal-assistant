@@ -23,7 +23,7 @@ export function agendaTitle(title: string): string {
 }
 
 export function agendaNotice(listing: CalendarListing | undefined): string | undefined {
-  if (!listing?.events) return "(not read yet)";
+  if (!listing) return "(not read yet)";
   if (listing.events.length === 0) return "(nothing planned)";
   return undefined;
 }

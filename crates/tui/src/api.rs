@@ -652,12 +652,10 @@ mod tests {
     }
 
     #[test]
-    fn a_calendar_reads_its_events_and_an_absent_list() {
-        let json = r#"{"configured": true, "events": [{"id": "e1", "calendarId": "personal", "title": "Dentist", "start": "2026-10-27T14:00:00+01:00", "end": "2026-10-27T15:00:00+01:00", "allDay": false, "location": null, "writable": true}]}"#;
+    fn a_calendar_reads_its_events() {
+        let json = r#"{"events": [{"id": "e1", "calendarId": "personal", "title": "Dentist", "start": "2026-10-27T14:00:00+01:00", "end": "2026-10-27T15:00:00+01:00", "allDay": false, "location": null, "writable": true}]}"#;
         let calendar: Calendar = serde_json::from_str(json).unwrap();
-        assert_eq!(calendar.events.unwrap()[0].start.value, "2026-10-27T14:00:00+01:00");
-        let calendar: Calendar = serde_json::from_str(r#"{"configured": false, "events": null}"#).unwrap();
-        assert!(!calendar.configured && calendar.events.is_none());
+        assert_eq!(calendar.events[0].start.value, "2026-10-27T14:00:00+01:00");
     }
 
     #[test]

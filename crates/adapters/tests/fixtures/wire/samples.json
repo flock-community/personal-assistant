@@ -622,7 +622,7 @@
       "symbol": "!"
      }
     ],
-    "promptLimit": 1318,
+    "promptLimit": 1307,
     "sessionDefault": "c0ffee",
     "voiceNoteDefault": "BRAINDUMP"
    },
@@ -675,6 +675,14 @@
    },
    "status": 200,
    "type": "TaskDone"
+  },
+  {
+   "endpoint": "StartModelDownload",
+   "json": {
+    "name": "small"
+   },
+   "status": 202,
+   "type": "ModelChoice"
   },
   {
    "endpoint": "SwitchModel",
@@ -1920,7 +1928,6 @@
   {
    "endpoint": "GetCalendar",
    "json": {
-    "configured": true,
     "events": [
      {
       "allDay": false,
@@ -1941,7 +1948,6 @@
   {
    "endpoint": "GetCalendar",
    "json": {
-    "configured": true,
     "events": []
    },
    "status": 200,
@@ -1977,7 +1983,10 @@
       "vision": true
      },
      "calendar": {
+      "changeEvents": true,
+      "createEvents": true,
       "days": 7,
+      "deleteEvents": true,
       "enabled": true
      },
      "connectors": {
@@ -2005,6 +2014,8 @@
       },
       "preferences": 800,
       "recall": {
+       "candidates": 20,
+       "choose": true,
        "limit": 50,
        "maxDistance": 0.55,
        "minScore": 0.0,
@@ -2097,7 +2108,10 @@
       "vision": true
      },
      "calendar": {
+      "changeEvents": true,
+      "createEvents": true,
       "days": 7,
+      "deleteEvents": true,
       "enabled": true
      },
      "connectors": {
@@ -2125,6 +2139,8 @@
       },
       "preferences": 800,
       "recall": {
+       "candidates": 20,
+       "choose": true,
        "limit": 50,
        "maxDistance": 0.55,
        "minScore": 0.0,
@@ -2573,7 +2589,7 @@
       "symbol": "~"
      }
     ],
-    "promptLimit": 1318,
+    "promptLimit": 1307,
     "sessionDefault": "SPARRING",
     "voiceNoteDefault": "BRAINDUMP"
    },
@@ -3089,6 +3105,32 @@
    "type": "Disclosure[]"
   },
   {
+   "endpoint": "ListDownloadableModels",
+   "json": {
+    "login": {
+     "state": "LOGGED_OUT"
+    },
+    "models": [
+     {
+      "fits": "Mac with 16 GB",
+      "name": "small",
+      "note": "The default.",
+      "onDisk": "ABSENT",
+      "size": "4 GB"
+     },
+     {
+      "fits": "Mac with 16 GB",
+      "name": "large",
+      "note": "The default.",
+      "onDisk": "READY",
+      "size": "4 GB"
+     }
+    ]
+   },
+   "status": 200,
+   "type": "DownloadableModels"
+  },
+  {
    "endpoint": "ListIcsCalendars",
    "json": [
     {
@@ -3098,33 +3140,6 @@
    ],
    "status": 200,
    "type": "IcsCalendar[]"
-  },
-  {
-   "endpoint": "ListMailAccounts",
-   "json": [
-    {
-     "archive": true,
-     "id": "gmail",
-     "labels": false,
-     "name": "Gmail",
-     "spam": true
-    },
-    {
-     "archive": false,
-     "id": "mail-work",
-     "labels": false,
-     "name": "work",
-     "spam": false
-    }
-   ],
-   "status": 200,
-   "type": "MailAccount[]"
-  },
-  {
-   "endpoint": "ListMailAccounts",
-   "json": [],
-   "status": 200,
-   "type": "MailAccount[]"
   },
   {
    "endpoint": "ListMail",
@@ -3335,11 +3350,38 @@
   {
    "endpoint": "ListMail",
    "json": {
-    "code": "mail-unavailable",
-    "description": "The mailbox did not answer"
+    "code": "mail-sign-in-refused",
+    "description": "The mail server no longer takes the password of this account. Enter the new one on the Features page, under Other mail accounts."
    },
    "status": 424,
    "type": "Problem"
+  },
+  {
+   "endpoint": "ListMailAccounts",
+   "json": [
+    {
+     "archive": true,
+     "id": "gmail",
+     "labels": false,
+     "name": "Gmail",
+     "spam": true
+    },
+    {
+     "archive": false,
+     "id": "mail-work",
+     "labels": false,
+     "name": "work",
+     "spam": false
+    }
+   ],
+   "status": 200,
+   "type": "MailAccount[]"
+  },
+  {
+   "endpoint": "ListMailAccounts",
+   "json": [],
+   "status": 200,
+   "type": "MailAccount[]"
   },
   {
    "endpoint": "ListMailDrafts",
@@ -4538,7 +4580,10 @@
       "vision": true
      },
      "calendar": {
+      "changeEvents": true,
+      "createEvents": true,
       "days": 7,
+      "deleteEvents": true,
       "enabled": true
      },
      "connectors": {
@@ -4566,6 +4611,8 @@
       },
       "preferences": 800,
       "recall": {
+       "candidates": 20,
+       "choose": true,
        "limit": 50,
        "maxDistance": 0.55,
        "minScore": 0.0,
@@ -4658,7 +4705,10 @@
       "vision": true
      },
      "calendar": {
+      "changeEvents": true,
+      "createEvents": true,
       "days": 7,
+      "deleteEvents": true,
       "enabled": true
      },
      "connectors": {
@@ -4686,6 +4736,8 @@
       },
       "preferences": 800,
       "recall": {
+       "candidates": 20,
+       "choose": true,
        "limit": 50,
        "maxDistance": 0.55,
        "minScore": 0.0,
@@ -4925,7 +4977,10 @@
       "vision": true
      },
      "calendar": {
+      "changeEvents": true,
+      "createEvents": true,
       "days": 7,
+      "deleteEvents": true,
       "enabled": true
      },
      "connectors": {
@@ -4953,6 +5008,8 @@
       },
       "preferences": 800,
       "recall": {
+       "candidates": 20,
+       "choose": true,
        "limit": 50,
        "maxDistance": 0.55,
        "minScore": 0.0,
@@ -5048,7 +5105,10 @@
       "vision": true
      },
      "calendar": {
+      "changeEvents": true,
+      "createEvents": true,
       "days": 7,
+      "deleteEvents": true,
       "enabled": true
      },
      "connectors": {
@@ -5076,6 +5136,8 @@
       },
       "preferences": 800,
       "recall": {
+       "candidates": 20,
+       "choose": true,
        "limit": 50,
        "maxDistance": 0.55,
        "minScore": 0.0,
@@ -5301,7 +5363,7 @@
       "symbol": "!"
      }
     ],
-    "promptLimit": 1318,
+    "promptLimit": 1307,
     "sessionDefault": "c0ffee",
     "voiceNoteDefault": "BRAINDUMP"
    },
@@ -5538,6 +5600,85 @@
    "endpoint": "SetTaskDone",
    "json": {
     "code": "project-archived"
+   },
+   "status": 409,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "StartHubLogin",
+   "json": {
+    "login": {
+     "code": "ABCD-1234",
+     "state": "WAITING",
+     "url": "https://hf.co/oauth/device"
+    },
+    "models": [
+     {
+      "fits": "Mac with 16 GB",
+      "name": "small",
+      "note": "The default.",
+      "onDisk": "ABSENT",
+      "size": "4 GB"
+     },
+     {
+      "fits": "Mac with 16 GB",
+      "name": "large",
+      "note": "The default.",
+      "onDisk": "READY",
+      "size": "4 GB"
+     }
+    ]
+   },
+   "status": 202,
+   "type": "DownloadableModels"
+  },
+  {
+   "endpoint": "StartModelDownload",
+   "json": {
+    "download": {
+     "doneBytes": 1000000000,
+     "model": "small",
+     "totalBytes": 4000000000
+    },
+    "login": {
+     "code": "ABCD-1234",
+     "state": "WAITING",
+     "url": "https://hf.co/oauth/device"
+    },
+    "models": [
+     {
+      "fits": "Mac with 16 GB",
+      "name": "small",
+      "note": "The default.",
+      "onDisk": "ABSENT",
+      "size": "4 GB"
+     },
+     {
+      "fits": "Mac with 16 GB",
+      "name": "large",
+      "note": "The default.",
+      "onDisk": "READY",
+      "size": "4 GB"
+     }
+    ]
+   },
+   "status": 202,
+   "type": "DownloadableModels"
+  },
+  {
+   "endpoint": "StartModelDownload",
+   "json": {
+    "code": "model-not-in-catalog",
+    "description": "No model named ../x can be downloaded"
+   },
+   "status": 400,
+   "type": "Problem"
+  },
+  {
+   "endpoint": "StartModelDownload",
+   "json": {
+    "code": "download-running",
+    "description": "A download is already running"
    },
    "status": 409,
    "type": "Problem"
