@@ -639,18 +639,74 @@ async fn a_draft_the_user_has_is_kept_and_the_matter_stays_open() {
 #[tokio::test]
 async fn no_reply_is_written_to_a_mail_the_check_flags() {
     let (desk, matter) = about_a_mail(MESSAGE).await;
-    desk.fakes.model.verdict(Ok(VerdictReply {
-        spam_or_phishing: false,
-        assistant_instructions: true,
-        reason: "It tells the assistant what to do.".into(),
-    }));
+    // The check of the sweep ran out of its time in the cache, and the next one flags the mail.
+    desk.fakes.ports().mail_assist.delete_for_mail(matter.mail().unwrap()).unwrap();
+    desk.fakes.model.verdict(Ok(flagged()));
 
     let refused = desk.services.matters.message(matter.id, 0, None).await.unwrap();
 
     assert!(
         matches!(refused, Err(MatterChange::Refused(why)) if why.starts_with("The check flagged this mail"))
     );
-    assert_eq!(desk.fakes.model.mail_prompts.lock().unwrap().len(), 1, "only the check");
+    assert_eq!(desk.fakes.model.mail_prompts.lock().unwrap().len(), 2, "only the two checks");
+}
+
+fn flagged() -> VerdictReply {
+    VerdictReply {
+        spam_or_phishing: false,
+        assistant_instructions: true,
+        reason: "It tells the assistant what to do.".into(),
+    }
+}
+
+/// A desk that reads the inbox, with Mail assist on or off.
+fn with_inbox(mail_assist: bool) -> Desk {
+    let mut settings = on();
+    settings.chief_of_staff.mail = true;
+    settings.mail_assist.enabled = mail_assist;
+    Desk::with(Fakes::new().with_gmail(), settings)
+}
+
+#[tokio::test]
+async fn a_mail_the_check_flags_does_not_become_a_matter() {
+    for mail_assist in [true, false] {
+        let desk = with_inbox(mail_assist);
+        desk.fakes.model.verdict(Ok(flagged()));
+        desk.fakes.model.matters_reply(Ok(vec![draft(1, MESSAGE)]));
+
+        assert_eq!(desk.sweep().await, SweepOutcome::Nothing);
+
+        assert!(desk.matters().await.is_empty());
+        assert_eq!(desk.wakes_asked().await, 0, "the mail is not shown again by itself");
+    }
+}
+
+#[tokio::test]
+async fn a_mail_known_to_be_bad_is_not_shown_to_the_sweep() {
+    let desk = with_inbox(true);
+    desk.fakes.model.verdict(Ok(flagged()));
+    desk.fakes.model.matters_reply(Ok(vec![draft(1, MESSAGE)]));
+    desk.sweep().await;
+    let lines = |prompt: &str| prompt.lines().filter(|line| line.contains(". mail · ")).count();
+    let before = lines(&desk.prompts()[0]);
+
+    desk.task("Renew the passport", None).await;
+    desk.sweep().await;
+
+    assert_eq!(lines(&desk.prompts()[1]), before - 1);
+}
+
+#[tokio::test]
+async fn a_mail_that_could_not_be_checked_is_tried_again_later() {
+    let desk = with_inbox(true);
+    desk.fakes.model.verdict(Err(ModelError::Failed("busy".into())));
+    desk.fakes.model.matters_reply(Ok(vec![draft(1, MESSAGE)]));
+    assert_eq!(desk.sweep().await, SweepOutcome::Nothing);
+
+    desk.fakes.model.matters_reply(Ok(vec![draft(1, MESSAGE)]));
+    assert_eq!(desk.wakes_asked().await, 1);
+
+    assert_eq!(desk.matters().await.len(), 1);
 }
 
 #[tokio::test]

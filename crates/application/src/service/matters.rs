@@ -202,7 +202,12 @@ impl MatterService {
         let Some(read) = self.rounds.read(&reads, now).await? else {
             return end(SweepOutcome::Yielded, 0, 0);
         };
-        let items = self.items(&tasks, read, now, manual)?;
+        let mut items = self.items(&tasks, read, now, manual)?;
+        for index in (0..items.len()).rev() {
+            if self.known_bad(&items[index].source)? {
+                items.remove(index);
+            }
+        }
         if items.is_empty() {
             return end(SweepOutcome::Unchanged, 0, 0);
         }
@@ -219,7 +224,6 @@ impl MatterService {
             Asked::Replied(drafts) => drafts,
             Asked::Ended(outcome) => return end(outcome, items.len(), 0),
         };
-        let _changing = self.changing.lock().await;
         let named = named_items(&drafts);
         // The model lists no more than there is room for, so with a full answer it may have left some out.
         let full = drafts.len() >= room;
@@ -231,6 +235,11 @@ impl MatterService {
         if drafted > 0 && matters.is_empty() {
             return end(SweepOutcome::Unusable, items.len(), 0);
         }
+        let filled = matters.len() == room;
+        let Some((matters, again)) = self.vetted(matters).await? else {
+            return end(SweepOutcome::Yielded, items.len(), 0);
+        };
+        let _changing = self.changing.lock().await;
         in_transaction(&*self.transactions, || {
             for matter in &matters {
                 self.store.save_matter(matter, CLOSED_KEPT)?;
@@ -239,8 +248,8 @@ impl MatterService {
             for (number, item) in (1..).zip(&items) {
                 let raised = matters.iter().any(|matter| matter.sources.contains(&item.source));
                 // Left out for room, or not judged at all: a later sweep shows it again.
-                let waits = !named.contains(&number) || (kept.contains(&number) && matters.len() == room);
-                if full && !raised && waits {
+                let waits = !named.contains(&number) || (kept.contains(&number) && filled);
+                if !raised && ((full && waits) || again.contains(&item.source.key)) {
                     continue;
                 }
                 if let Some(seen) = known.get(&item.source.key) {
@@ -251,6 +260,56 @@ impl MatterService {
         })?;
         let outcome = if matters.is_empty() { SweepOutcome::Nothing } else { SweepOutcome::Raised };
         end(outcome, items.len(), matters.len())
+    }
+
+    fn known_bad(&self, source: &MatterSource) -> Result<bool, StoreError> {
+        let Some(mail) = source.target.as_deref().filter(|_| source.kind == ItemKind::Mail) else {
+            return Ok(false);
+        };
+        match self.mail.stored_verdict(mail) {
+            Ok(verdict) => Ok(verdict.is_some_and(|verdict| verdict.flags())),
+            Err(MailAssistError::Store(error)) => Err(error),
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// The Matters whose mails pass the check, and the keys of the items to show again: what a dropped Matter held
+    /// besides the mail that failed, and a mail that could not be checked now. None when a turn started.
+    async fn vetted(
+        &self,
+        matters: Vec<Matter>,
+    ) -> Result<Option<(Vec<Matter>, HashSet<String>)>, StoreError> {
+        let mut turns = self.turns.clone();
+        let (mut passed, mut again) = (Vec::new(), HashSet::new());
+        for matter in matters {
+            let mut failed = HashSet::new();
+            let mut later = false;
+            for source in matter.sources.iter().filter(|source| source.kind == ItemKind::Mail) {
+                let Some(mail) = source.target.as_deref() else { continue };
+                let Some(checked) = until_turn(&mut turns, self.mail.vet(mail)).await else {
+                    return Ok(None);
+                };
+                match checked {
+                    Ok(Some(verdict)) if !verdict.flags() => {}
+                    Err(MailAssistError::Store(error)) => return Err(error),
+                    Err(MailAssistError::Unavailable(
+                        MailAssistUnavailable::Mailbox | MailAssistUnavailable::Model,
+                    )) => later = true,
+                    // Flagged, gone, or too long to check.
+                    _ => {
+                        failed.insert(source.key.clone());
+                    }
+                }
+            }
+            if failed.is_empty() && !later {
+                passed.push(matter);
+                continue;
+            }
+            tracing::info!(flagged = failed.len(), later, "a matter was dropped after the check of its mail");
+            let keys = matter.sources.into_iter().map(|source| source.key);
+            again.extend(keys.filter(|key| !failed.contains(key)));
+        }
+        Ok(Some((passed, again)))
     }
 
     fn seen(&self) -> Result<HashMap<String, SeenItem>, StoreError> {

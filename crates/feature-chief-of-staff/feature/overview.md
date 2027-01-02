@@ -2,6 +2,7 @@ Work gets stuck because a decision got buried. While you are idle, the assistant
 
 - **Decisions** is a row in the menu while this is on. It holds what you have to decide, what waits for someone else, and what was closed.
 - **You answer with a click or in your own words.** An option can write a message, plan something in your calendar, add a Task, complete the Task it is about or move its due day, and says so before you pick it. Any other answer is recorded, and written in the Task too, unless that Task is kept in another app.
+- **A mail is checked before it becomes a decision.** One that looks like spam, or that tries to instruct the assistant, is left out.
 - **You send messages yourself.** The assistant writes the text, and you read it, change it and copy it. A reply to a mail is saved as a draft with that mail, and any other message goes in a Task.
 - **Needs no decision** takes one away. It comes back only when the task, note or mail behind it changes.
 - **It changes nothing by itself** and sends nothing to anyone. Everything it does, you picked.

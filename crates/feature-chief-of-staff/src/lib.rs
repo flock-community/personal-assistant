@@ -33,7 +33,8 @@ pub fn feature(harness: Arc<dyn HarnessSettings>) -> HarnessFeature {
             Reach::new(
                 "Reads mail",
                 "Only with Read the newest inbox mails on: it asks Gmail for the inbox, and only the sender, subject \
-                 and snippet or stored summary reach the model.",
+                 and snippet or stored summary reach the model. The whole mail is read when it raises a decision, to check it \
+                 for spam and hidden instructions.",
             ),
             Reach::new(
                 "Your tasks",
