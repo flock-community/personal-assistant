@@ -17,6 +17,8 @@ mod mail_assist;
 mod mail_inbox_run;
 mod mail_run_acts;
 mod mail_run_inform;
+mod matter_tools;
+mod matters;
 mod memory;
 mod models;
 mod modes;
@@ -52,6 +54,8 @@ pub use mail_assist::{ChatModelDetector, MailAssistService};
 pub use mail_inbox_run::{MailInboxRunService, RunHold};
 pub use mail_run_acts::MailRunActService;
 pub use mail_run_inform::MailInformService;
+pub use matter_tools::MatterTools;
+pub use matters::MatterService;
 pub use memory::{Backlog, MemoryWatch};
 pub use models::ModelService;
 pub use modes::ModeService;
@@ -74,11 +78,11 @@ use pa_domain::context::TokenCounter;
 use crate::harness::Harness;
 use crate::port::outbound::{
     AddedConnectors, ApprovalStore, AssistantNameStore, AttachmentStore, BlockedCallLog, BriefStore,
-    Calendar, CalendarStore, Clock, Connector, DisclosureStore, DocumentReader, ExtensionStore, FactStore,
-    HarnessStore, MailAssistStore, MailInboxRunStore, ModeStore, ModelDownloads, ModelGateway,
-    NotebookFolder, PageSources, PersonalDataStore, RegisteredExtension, RelationStore, ReplyStreams,
-    RoundStore, SessionRepository, SessionStateStore, SpeechServer, SyncStore, TaskStore, ThreadStore,
-    ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
+    Calendar, CalendarStore, Clock, Connector, DecisionSource, DisclosureStore, DocumentReader,
+    ExtensionStore, FactStore, HarnessStore, MailAssistStore, MailInboxRunStore, MatterStore, ModeStore,
+    ModelDownloads, ModelGateway, NotebookFolder, PageSources, PersonalDataStore, RegisteredExtension,
+    RelationStore, ReplyStreams, RoundStore, SessionRepository, SessionStateStore, SpeechServer, SyncStore,
+    TaskStore, ThreadStore, ThreadSummaryStore, Transactions, Transcriber, VaultFolder, VaultSettingStore,
 };
 use crate::settings::{LiveSettings, Settings};
 
@@ -100,6 +104,9 @@ pub struct Ports {
     pub mail_inbox_runs: Arc<dyn MailInboxRunStore>,
     pub rounds: Arc<dyn RoundStore>,
     pub briefs: Arc<dyn BriefStore>,
+    pub matters: Arc<dyn MatterStore>,
+    /// The parts of the assistant that wait for decisions of the user (ADR 0102).
+    pub decision_sources: Vec<Arc<dyn DecisionSource>>,
     pub assistant_name: Arc<dyn AssistantNameStore>,
     /// The Modes as the user set them up (ADR 0043).
     pub modes: Arc<dyn ModeStore>,
@@ -179,6 +186,8 @@ pub struct Services {
     pub mail_run_acts: Arc<MailRunActService>,
     pub mail_informs: Arc<MailInformService>,
     pub rounds: Arc<RoundService>,
+    /// The chief of staff (ADR 0102).
+    pub matters: Arc<MatterService>,
     pub harness: Arc<HarnessService>,
     pub vault: Arc<VaultService>,
     pub attachments: Arc<AttachmentService>,
@@ -218,7 +227,10 @@ impl Services {
                 .switched(settings.clone()),
         );
         let mut connectors = ports.connectors.clone();
-        connectors.push(Arc::new(VaultTools::new(vault.clone())));
+        connectors.push(Arc::new(
+            VaultTools::new(vault.clone()).with_decisions(ports.matters.clone(), settings.clone()),
+        ));
+        connectors.push(Arc::new(MatterTools::new(ports.matters.clone(), settings.clone())));
         let outbound = Arc::new(
             OutboundPort::new(
                 &connectors,
@@ -313,6 +325,14 @@ impl Services {
             settings.clone(),
             memory.clone(),
         ));
+        let matters = Arc::new(MatterService::new(
+            &ports,
+            tasks.clone(),
+            rounds.clone(),
+            replies.clone(),
+            settings.clone(),
+            memory.clone(),
+        ));
         let on_facts_changed = Arc::downgrade(&notebook);
         replies.on_facts_changed(Arc::new(move || {
             if let Some(notebook) = on_facts_changed.upgrade() {
@@ -380,6 +400,7 @@ impl Services {
             mail_informs,
             mail_inbox_runs,
             rounds,
+            matters,
             harness,
             assistant,
             vault,

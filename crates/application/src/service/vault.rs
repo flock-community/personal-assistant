@@ -11,10 +11,11 @@ use pa_domain::vault::{
 use serde_json::Value;
 
 use super::mail_run_inform::{ADDS, MAKES, TRASHES, whole_line_matches};
+use super::matter_tools::decided_about_notes;
 use crate::port::inbound::{VaultChange, VaultRefusal, VaultSettings, VaultSource, VaultView};
 use crate::port::outbound::{
-    Acted, Connector, ConnectorError, ErasedVaultNotes, NOTE_CHANGED, NOTE_CUT, NoteTaskSource, StoreError,
-    VaultError, VaultFolder, VaultSettingStore, WholeNote, WrittenNote,
+    Acted, Connector, ConnectorError, ErasedVaultNotes, MatterStore, NOTE_CHANGED, NOTE_CUT, NoteTaskSource,
+    StoreError, VaultError, VaultFolder, VaultSettingStore, WholeNote, WrittenNote,
 };
 use crate::settings::LiveSettings;
 
@@ -364,11 +365,27 @@ impl VaultSettings for VaultService {
 /// model as marked data.
 pub struct VaultTools {
     vault: Arc<VaultService>,
+    /// Where the user's decisions about a note are (ADR 0102).
+    decisions: Option<(Arc<dyn MatterStore>, LiveSettings)>,
 }
 
 impl VaultTools {
     pub fn new(vault: Arc<VaultService>) -> Self {
-        Self { vault }
+        Self { vault, decisions: None }
+    }
+
+    /// Puts what the user decided about a note above what a Lookup reads of it.
+    pub fn with_decisions(self, store: Arc<dyn MatterStore>, settings: LiveSettings) -> Self {
+        Self { decisions: Some((store, settings)), ..self }
+    }
+
+    fn decided(&self, tool: &str, raw: &str, content: &str) -> String {
+        let (Some((store, settings)), "recent" | "search" | "read") = (&self.decisions, tool) else {
+            return String::new();
+        };
+        let path = arguments(raw).ok().and_then(|a| a["path"].as_str().map(String::from)).unwrap_or_default();
+        // The note is worth reading without them.
+        decided_about_notes(&**store, settings, &format!("{path}\n{content}")).unwrap_or_default()
     }
 }
 
@@ -591,7 +608,8 @@ impl Connector for VaultTools {
     }
 
     async fn call(&self, tool: &str, raw: &str) -> Result<String, ConnectorError> {
-        self.run(tool, raw).map(|acted| acted.content)
+        let content = self.run(tool, raw)?.content;
+        Ok(self.decided(tool, raw, &content) + &content)
     }
 
     async fn act(&self, tool: &str, raw: &str) -> Option<Result<Acted, ConnectorError>> {

@@ -70,7 +70,7 @@ const fn tokens(key: &'static str, min: f64) -> Spec {
 }
 
 /// In the order of `config.example.toml`.
-pub const SPECS: [Spec; 77] = [
+pub const SPECS: [Spec; 81] = [
     switch("inference.enable_thinking", Applies::Live),
     spec("place.location", Kind::Text, 1.0, 100.0, Applies::Live),
     spec("place.zone", Kind::Zone, 0.0, 0.0, Applies::AtRestart),
@@ -146,6 +146,10 @@ pub const SPECS: [Spec; 77] = [
     spec("transcription.model", Kind::Choice, 0.0, 0.0, Applies::Live),
     spec("transcription.idle_minutes", Kind::Count, 0.0, 1_440.0, Applies::Live),
     switch("approvals.auto_mode", Applies::Live),
+    switch("chief_of_staff.enabled", Applies::Live),
+    spec("chief_of_staff.interval_minutes", Kind::Count, 15.0, 1_440.0, Applies::Live),
+    spec("chief_of_staff.max_open", Kind::Count, 1.0, 20.0, Applies::Live),
+    switch("chief_of_staff.mail", Applies::Live),
     switch("connectors.gmail.enabled", Applies::AtRestart),
     switch("connectors.web_search.enabled", Applies::AtRestart),
 ];
@@ -272,6 +276,10 @@ impl Harness {
             "transcription.model" => Slot::SpeechModel(&mut s.transcription.model),
             "transcription.idle_minutes" => Slot::Small(&mut s.transcription.idle_minutes),
             "approvals.auto_mode" => Slot::Switch(&mut s.approvals.auto_mode),
+            "chief_of_staff.enabled" => Slot::Switch(&mut s.chief_of_staff.enabled),
+            "chief_of_staff.interval_minutes" => Slot::Small(&mut s.chief_of_staff.interval_minutes),
+            "chief_of_staff.max_open" => Slot::Small(&mut s.chief_of_staff.max_open),
+            "chief_of_staff.mail" => Slot::Switch(&mut s.chief_of_staff.mail),
             "connectors.gmail.enabled" => Slot::Switch(&mut self.connectors.gmail),
             "connectors.web_search.enabled" => Slot::Switch(&mut self.connectors.web_search),
             _ => return None,

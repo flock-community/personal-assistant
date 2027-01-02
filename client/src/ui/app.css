@@ -3752,7 +3752,129 @@ body {
     background: color-mix(in oklab, var(--color-accent) 3%, transparent);
   }
 
-  /* The Scheduled tasks view while its Feature is off: centred in the frame, with the glyph of its menu row. */
+  /* The decisions of the chief of staff (ADR 0102): one card each, the question large, the options as rows to pick. */
+  .decisions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--section-gap);
+  }
+
+  .decision,
+  .decisions-clear {
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+    padding: 1.25rem;
+    border: 1px solid var(--color-line-soft);
+    background: var(--color-surface);
+  }
+
+  .decisions-clear {
+    gap: 0.25rem;
+    border-style: dashed;
+  }
+
+  .decision-title {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 1.5rem;
+    line-height: 1.2;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .decision-context {
+    margin: 0;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+
+  .decision-sources {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    margin: 0;
+    padding: 0;
+    font-size: 0.8125rem;
+    color: var(--color-muted);
+    list-style: none;
+    overflow-wrap: anywhere;
+  }
+
+  .decision-sources a {
+    color: var(--color-link);
+  }
+
+  .decision-options {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .decision-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    min-height: 2.75rem;
+    padding: 0.75rem 0.875rem;
+    border: 1px solid var(--color-field-edge);
+    cursor: pointer;
+    transition:
+      border-color var(--dur-fast) var(--ease-out),
+      background-color var(--dur-fast) var(--ease-out);
+  }
+
+  .decision-option > input {
+    flex: none;
+    margin-top: 0.25rem;
+    accent-color: var(--color-accent);
+  }
+
+  .decision-option[data-picked] {
+    border-color: var(--color-accent);
+    background: color-mix(in oklab, var(--color-accent) 12%, transparent);
+  }
+
+  @media (hover: hover) {
+    .decision-option:hover {
+      border-color: var(--color-accent);
+    }
+  }
+
+  .decision-option-label {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .decision-recommended {
+    margin-left: 0.625rem;
+    font-size: 0.8125rem;
+    color: var(--color-accent);
+  }
+
+  .decision-consequence {
+    display: block;
+    margin-top: 0.125rem;
+    font-size: 0.875rem;
+    color: var(--color-muted);
+    overflow-wrap: anywhere;
+  }
+
+  .decisions-closed {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .decisions-closed > li {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.625rem 0;
+    border-top: 1px solid var(--color-line-soft);
+  }
+
+  /* The view of a Feature that is off: centred in the frame, with the glyph of its menu row. */
   .scheduled-off {
     display: flex;
     min-height: min(20rem, 45vh);

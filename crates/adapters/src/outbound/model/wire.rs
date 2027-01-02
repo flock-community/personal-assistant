@@ -9,6 +9,7 @@ use pa_domain::attachment::{AttachmentKind, image_type};
 use pa_domain::connector::{ModelTool, ToolCall, ToolExchange};
 use pa_domain::extraction::{Correction, ExtractedConstraint, ExtractedStatement, ExtractionReply};
 use pa_domain::mail::{MailProposal, ProposedAct, VerdictReply, task_title};
+use pa_domain::matter::{DraftMatter, DraftOption};
 use pa_domain::round::BriefReply;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -193,6 +194,10 @@ impl<'a> ChatCompletionRequest<'a> {
         Self { response_format: Some(proposal_format()), ..self }
     }
 
+    pub fn with_matters_format(self) -> Self {
+        Self { response_format: Some(matters_format()), ..self }
+    }
+
     pub fn with_round_format(self) -> Self {
         Self { response_format: Some(round_format()), ..self }
     }
@@ -256,6 +261,43 @@ pub(super) fn round_format() -> Value {
             "strict": true,
             "schema": object(&[("brief", json!({ "type": "string" }))]),
         },
+    })
+}
+
+/// The Matters of a sweep (ADR 0102). The items and the context come first, so the question and the options are written
+/// from them, and the recommendation comes after the options.
+pub(super) fn matters_format() -> Value {
+    let string = json!({ "type": "string" });
+    let integer = json!({ "type": "integer" });
+    let act = json!({ "type": "string", "enum": ["none", "create_task", "complete_task", "postpone_task"] });
+    let option = object(&[
+        ("label", string.clone()),
+        ("consequence", string.clone()),
+        ("act", act),
+        ("days", integer.clone()),
+    ]);
+    let matter = object(&[
+        ("items", array(integer.clone())),
+        ("language", string.clone()),
+        ("repeats", integer.clone()),
+        ("news", string.clone()),
+        ("context", string.clone()),
+        ("title", string.clone()),
+        ("waiting_for", string.clone()),
+        ("options", array(option)),
+        ("recommended", integer),
+        ("reason", string),
+    ]);
+    // A word on every item comes before the list. A model that starts with the list tends to answer that it is empty.
+    let check = object(&[
+        ("item", json!({ "type": "integer" })),
+        ("open", json!({ "type": "string" })),
+        ("needs", json!({ "type": "string", "enum": ["choice", "someone", "nothing"] })),
+    ]);
+    let answer = object(&[("checks", array(check)), ("matters", array(matter))]);
+    json!({
+        "type": "json_schema",
+        "json_schema": { "name": "matters", "strict": true, "schema": answer },
     })
 }
 
@@ -630,6 +672,80 @@ pub(super) fn parse_proposal(content: &str) -> Result<MailProposal, ModelError> 
         note: None,
         text: None,
     })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MattersDto {
+    /// Only there to make the model look at each item before it writes the list.
+    #[serde(rename = "checks")]
+    _checks: Vec<MatterCheckDto>,
+    matters: Vec<MatterDto>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MatterCheckDto {
+    #[serde(rename = "item")]
+    _item: i64,
+    #[serde(rename = "open")]
+    _open: String,
+    #[serde(rename = "needs")]
+    _needs: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MatterDto {
+    items: Vec<i64>,
+    /// Written before the texts, so they are in it (ADR 0005).
+    #[serde(rename = "language")]
+    _language: String,
+    repeats: i64,
+    news: String,
+    context: String,
+    title: String,
+    waiting_for: String,
+    options: Vec<MatterOptionDto>,
+    recommended: i64,
+    reason: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MatterOptionDto {
+    label: String,
+    consequence: String,
+    act: String,
+    days: i64,
+}
+
+/// The error text is fixed: the content is model output about the user's notes, Tasks and mail.
+pub(super) fn parse_matters(content: &str) -> Result<Vec<DraftMatter>, ModelError> {
+    let dto: MattersDto = serde_json::from_str(content)
+        .map_err(|_| ModelError::Failed("the model's list of matters does not parse".into()))?;
+    let option = |o: MatterOptionDto| DraftOption {
+        label: o.label,
+        consequence: o.consequence,
+        act: o.act,
+        days: o.days,
+    };
+    Ok(dto
+        .matters
+        .into_iter()
+        .map(|m| DraftMatter {
+            items: m.items,
+            context: m.context,
+            title: m.title,
+            waiting_for: m.waiting_for,
+            options: m.options.into_iter().map(option).collect(),
+            recommended: m.recommended,
+            reason: m.reason,
+            repeats: m.repeats,
+            news: m.news,
+            earlier: String::new(),
+        })
+        .collect())
 }
 
 #[derive(Deserialize)]

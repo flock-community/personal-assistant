@@ -26,6 +26,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::assistant::RENAME_TOOL;
 use super::calendar_tools::{CALENDAR_APPROVAL, CalendarTools};
+use super::matter_tools::decisions_block;
 use super::outbound::{Assessment, NOT_ON_OFFER, OutboundPort, TurnInProgress, ignored_note};
 use super::page_images::{PDFS_KEPT, PageImages, Pages};
 use super::tasks::TASKS_APPROVAL;
@@ -76,6 +77,8 @@ impl Drop for OwedReply {
 
 type Queued = (Job, Option<OwedReply>);
 
+/// The cap of the decisions that come with a Message.
+const DECISION_TOKENS: usize = 300;
 /// After this many calls in one turn a further call is not run: the model is told [`CALL_LIMIT`] instead. The tools
 /// stay on offer, because without them llama-server does not parse a call the model writes anyway and it reaches the
 /// user as text.
@@ -440,6 +443,10 @@ impl Core {
         if self.vault.in_use().is_none() {
             budget.vault = 0;
         }
+        // The decisions go in front of the notes.
+        if self.settings().chief_of_staff.enabled {
+            budget.vault += DECISION_TOKENS;
+        }
         budget
     }
 
@@ -763,6 +770,11 @@ impl Core {
         let now = ports.clock.now();
         let calendar = self.calendar_block(now).await;
         let vault = self.vault_block();
+        // Only the model reads these: they can hold what a mail says, and an Extraction would make Facts of it.
+        let decisions = self.decisions_block(batch);
+        let before_message =
+            [decisions.as_deref(), vault.as_deref()].into_iter().flatten().collect::<Vec<_>>();
+        let before_message = (!before_message.is_empty()).then(|| before_message.join("\n\n"));
         let developments = self.developments(&session, now)?;
         let mut context = self.assemble(
             &session,
@@ -774,7 +786,7 @@ impl Core {
             &recalled,
             now,
             calendar.as_deref(),
-            vault.as_deref(),
+            before_message.as_deref(),
             Reader::Model { developments: developments.as_ref().map(|brief| brief.text.as_str()) },
         )?;
         context.media = self.media_of(&context, &pages)?;
@@ -799,7 +811,9 @@ impl Core {
             streams.delta(session_id, &answers, piece, stats);
         };
         // Latest developments written from mail carry Connector content into the Context (ADR 0040).
+        // So can a decision, like what `decisions_search` returns (ADR 0102).
         let tainted = contains_connector_content(&context)
+            || decisions.is_some()
             || developments.as_ref().is_some_and(|brief| brief.from_mail);
         // Until the reply is stored, a failure voids what was streamed of it.
         let ended = async {
@@ -1095,7 +1109,16 @@ impl Core {
     /// use or it holds no notes.
     fn vault_block(&self) -> Option<String> {
         let notes = self.vault.recent(RECENT_IN_CONTEXT)?;
-        vault_block(&notes, self.settings().place.zone, self.budget().vault, self.tokens.as_ref())
+        let settings = self.settings();
+        vault_block(&notes, settings.place.zone, settings.budget.vault, self.tokens.as_ref())
+    }
+
+    /// The decisions that may be about `batch` (ADR 0102).
+    fn decisions_block(&self, batch: &[UserMessage]) -> Option<String> {
+        let asked = batch.iter().map(|m| m.text.as_str()).collect::<Vec<_>>().join(" ");
+        // The turn goes on without them.
+        decisions_block(&*self.ports.matters, &self.settings, &asked, DECISION_TOKENS, self.tokens.as_ref())
+            .unwrap_or_default()
     }
 
     /// Runs the Extraction of a stored reply on the conversation the reply had. Context Assembly is pure (ADR 0012),

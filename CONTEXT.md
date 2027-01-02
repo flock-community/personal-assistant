@@ -84,6 +84,14 @@ _Avoid_: Todo, Commitment, action item
 For one source, the point up to which a Round has read it. The next Round marks what came after as new.
 _Avoid_: Cursor, checkpoint, last sync
 
+**Matter**:
+One thing that is stuck on a decision of the user, on the list the chief of staff keeps while its Feature is on: a question, its context, two or three options, a recommendation with its reason, and the items it comes from. It is open, answered, dismissed (the user said it needs no decision) or settled (its Task is done, its event is over, or what asked took it back). A Matter with a "waiting for" needs someone else to act first. Each option has one act the program knows: record the answer, add a Task, complete the Task, or move its due day. The act happens only when the user answers. Another part of the assistant can put its own question on the list as a Decision source, and gets the answer. The user never sees the word: the client calls it a "decision".
+_Avoid_: Suggestion, Proposal (that is for a mail), to-do, issue
+
+**Sweep**:
+The background pass that finds Matters. It reads the open Tasks and what a Round reads, under the rules of a Round, and asks the model once, only about what is new since the last Sweep. It changes nothing but the list. The user starts one with "Look now", which also shows the model again what it saw before, except what the user answered or dismissed. It also reads what the user decided before, so it asks the same again only when something new came up, and then says what the user chose.
+_Avoid_: Scan, check, Round
+
 ### Recall and the Notebook
 
 Two surfaces over one store of Facts. Neither of them is called "memory".
@@ -296,7 +304,7 @@ Destroying a memory and everything derived from it, so that the user is right to
 _Avoid_: Delete, remove, forget
 
 **Erase Everything**:
-Erase applied to all Personal Data at once: every Session and Message with its Attachments, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail and the log of its background runs over the mail, the Latest developments, the Scheduled Tasks and their runs, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Modes, the Vault, the assistant's name and the Extensions' storage. What a Connector holds is not reached, so the next Sync brings the Linked Tasks back. The user confirms it by typing a word, in a control the model cannot reach.
+Erase applied to all Personal Data at once: every Session and Message with its Attachments, every Fact, Thread, Thread summary and Relation, every Project and Task, what the assistant stored about the user's mail and the log of its background runs over the mail, the Latest developments, the Scheduled Tasks and their runs, the Matters, the Disclosures and Blocked Calls, and the pages the assistant owns in the Notebook folder, so the assistant starts again as for a new user. What the user set up stays: the Connectors, the tools they always allow, the Harness Settings, the Modes, the Vault, the assistant's name and the Extensions' storage. What a Connector holds is not reached, so the next Sync brings the Linked Tasks back. The user confirms it by typing a word, in a control the model cannot reach.
 _Avoid_: Reset, factory reset, wipe, delete account
 
 **Suppress**:
@@ -321,7 +329,7 @@ The text the assistant reads from a document Attachment: a PDF, a Word document,
 _Avoid_: OCR, file content, extract
 
 **Audit Export**:
-The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. It also shows what the assistant works out on read and carries into a turn: the focus of each day and the whole session state. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else. It also lists what the assistant stored about the user's mail: summaries, verdicts and drafts, with who asked for each, the prefetch or the user (rows from before the run log show none), the log of the sweeper and prefetch runs, and the Latest developments that Rounds wrote. It lists each Scheduled Task with its prompt and scope, and its runs with the Session each posted in.
+The complete, provenance-bearing record of everything the assistant could recall, readable by Subject, pairing every Statement with the verbatim Message it was written from. It also shows what the assistant works out on read and carries into a turn: the focus of each day and the whole session state. Its job is proof, so its shape is fixed and it is the one surface that hides nothing — inferred Facts and suppressed Facts appear here and nowhere else. It also lists what the assistant stored about the user's mail: summaries, verdicts and drafts, with who asked for each, the prefetch or the user (rows from before the run log show none), the log of the sweeper and prefetch runs, and the Latest developments that Rounds wrote. It lists each Scheduled Task with its prompt and scope, and its runs with the Session each posted in, and each Matter with its answer.
 _Avoid_: Data dump, backup, memory export
 
 **Topic Digest**:

@@ -21,6 +21,7 @@ use pa_domain::mail::{
     MailAssistEntry, MailAssistFailure, MailAssistKind, MailAssistRun, MailFailureCause, MailPrompt,
     MailProposal, MailRunOutcome, MailVerdict, VerdictReply,
 };
+use pa_domain::matter::{DraftMatter, Matter, MatterAnswer, MatterPrompt, SeenItem};
 use pa_domain::model::{
     ApprovalId, AssistantMessage, AttachmentId, ClientGroupRef, ConnectorExchange, DisclosureId, Fact,
     FactId, Message, MessageId, ProjectId, Relation, RelationId, ScheduledTaskId, Session, SessionId,
@@ -545,6 +546,12 @@ pub trait ModelGateway: Send + Sync {
     /// The Latest developments of one Round, with no tools on offer; the engine enforces the reply schema (ADR 0040).
     async fn summarize_round(&self, prompt: &RoundPrompt) -> Result<BriefReply, ModelError>;
 
+    /// The Matters a sweep finds in its items, with no tools on offer; the engine enforces the reply schema (ADR 0102).
+    async fn find_matters(&self, prompt: &MatterPrompt) -> Result<Vec<DraftMatter>, ModelError> {
+        let _ = prompt;
+        Err(ModelError::Failed("this model gateway finds no matters".into()))
+    }
+
     /// The chat models the model server serves, and the one the calls use (ADR 0024).
     async fn models(&self) -> Result<ServedModels, ModelError>;
 
@@ -928,6 +935,128 @@ pub trait BriefStore: Send + Sync {
 
     /// Every kept brief, newest first.
     fn briefs(&self) -> Result<Vec<RoundBrief>, StoreError>;
+}
+
+/// How a sweep for Matters ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SweepOutcome {
+    /// It put something on the list.
+    Raised,
+    /// The model found nothing that needs a decision.
+    Nothing,
+    /// There was nothing new to read, so the model was not asked.
+    Unchanged,
+    /// The list is as long as the user lets it be, so the model was not asked.
+    Full,
+    /// A turn took the model. The next wake tries again.
+    Yielded,
+    Expired,
+    Failed,
+    /// The model wrote Matters, and none of them held up. The items are shown again.
+    Unusable,
+}
+
+impl SweepOutcome {
+    const ALL: [Self; 8] = [
+        Self::Raised,
+        Self::Nothing,
+        Self::Unchanged,
+        Self::Full,
+        Self::Yielded,
+        Self::Expired,
+        Self::Failed,
+        Self::Unusable,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Raised => "raised",
+            Self::Nothing => "nothing",
+            Self::Unchanged => "unchanged",
+            Self::Full => "full",
+            Self::Yielded => "yielded",
+            Self::Expired => "expired",
+            Self::Failed => "failed",
+            Self::Unusable => "unusable",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|outcome| outcome.name() == name)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MatterSweep {
+    pub at: DateTime<Utc>,
+    pub outcome: SweepOutcome,
+    /// How many items the model was shown.
+    pub read: usize,
+    /// How many Matters it put on the list.
+    pub raised: usize,
+}
+
+/// The Matters, what the sweeps saw, and the sweeps that ran (ADR 0102).
+pub trait MatterStore: Send + Sync {
+    /// Every Matter that is kept, oldest first.
+    fn matters(&self) -> Result<Vec<Matter>, StoreError>;
+
+    /// Stores the Matter, or its new state, and keeps only the newest `keep` of the closed ones.
+    fn save_matter(&self, matter: &Matter, keep: usize) -> Result<(), StoreError>;
+
+    fn seen_items(&self) -> Result<Vec<SeenItem>, StoreError>;
+
+    fn save_seen(&self, item: &SeenItem) -> Result<(), StoreError>;
+
+    fn forget_seen(&self, key: &str) -> Result<(), StoreError>;
+
+    /// Stores the sweep as the last one.
+    fn record_sweep(&self, sweep: &MatterSweep) -> Result<(), StoreError>;
+
+    fn last_sweep(&self) -> Result<Option<MatterSweep>, StoreError>;
+}
+
+/// A decision a part of the assistant, such as an agent that works for the user, waits for (ADR 0102). It is shown as it
+/// is: no model reads or rewrites it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenDecision {
+    /// Stable for one question: the same key is the same Matter, and a key the user answered is not asked again.
+    pub key: String,
+    pub title: String,
+    pub context: String,
+    /// Each with what follows from it. None: the user answers in their own words.
+    pub options: Vec<(String, String)>,
+    /// The position of the option the source recommends.
+    pub recommended: Option<usize>,
+    pub reason: String,
+    /// An address in the client, such as `#/agents/…`, where the work is.
+    pub link: Option<String>,
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum DecisionError {
+    /// It does not wait for this answer any more.
+    #[error("it is not waiting for an answer any more")]
+    Gone,
+    /// In words for the user.
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// A part of the assistant that waits for decisions and takes the answers back.
+#[async_trait]
+pub trait DecisionSource: Send + Sync {
+    /// Stable, without a colon.
+    fn id(&self) -> &str;
+
+    /// As the client names it.
+    fn name(&self) -> &str;
+
+    /// What it waits for now. One that is left out no longer waits. An error leaves its Matters as they are.
+    async fn open(&self) -> Result<Vec<OpenDecision>, DecisionError>;
+
+    /// The user's answer: the option picked, words of their own, or both.
+    async fn answer(&self, key: &str, answer: &MatterAnswer) -> Result<(), DecisionError>;
 }
 
 /// The open note tasks a Round reads (ADR 0040): unchecked `- [ ]` lines in Vault notes.

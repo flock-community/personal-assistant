@@ -70,12 +70,13 @@ pub fn registry(
             Vec::new(),
         )));
     }
-    features.extend::<[Arc<dyn Feature>; 5]>([
+    features.extend::<[Arc<dyn Feature>; 6]>([
         Arc::new(voice_notes::VoiceNotesFeature::new(services.transcription.clone(), harness.clone())),
         Arc::new(vault::VaultFeature::new(services.vault.clone(), harness.clone())),
         Arc::new(mail_assist::feature(harness.clone(), without_gmail)),
         Arc::new(mail_inbox_run::MailInboxRunFeature::new(harness.clone(), services.mail_inbox_runs.clone())),
-        Arc::new(rounds::RoundsFeature::new(harness, services.rounds.clone())),
+        Arc::new(rounds::RoundsFeature::new(harness.clone(), services.rounds.clone())),
+        Arc::new(pa_feature_chief_of_staff::feature(harness)),
     ]);
     FeatureRegistry::new(features)
 }

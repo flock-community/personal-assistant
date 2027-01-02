@@ -5,7 +5,7 @@ use super::failed;
 
 /// The versioned migrations, applied in order and never edited once merged (ADR 0016). They are the Flyway
 /// migrations the Kotlin backend applied, so a database it wrote opens here (see `adopt_flyway_history`).
-const MIGRATIONS: [(i64, &str, &str); 47] = [
+const MIGRATIONS: [(i64, &str, &str); 48] = [
     (1, "initial schema", include_str!("../../../migrations/V1__initial_schema.sql")),
     (2, "thread summaries", include_str!("../../../migrations/V2__thread_summaries.sql")),
     (
@@ -65,6 +65,7 @@ const MIGRATIONS: [(i64, &str, &str); 47] = [
     (45, "mail inbox run drafts", include_str!("../../../migrations/V45__mail_inbox_run_drafts.sql")),
     (46, "mail inbox run informs", include_str!("../../../migrations/V46__mail_inbox_run_informs.sql")),
     (47, "built in modes off", include_str!("../../../migrations/V47__built_in_modes_off.sql")),
+    (49, "matters", include_str!("../../../migrations/V49__matters.sql")),
 ];
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
@@ -121,7 +122,11 @@ fn adopt_flyway_history(connection: &Connection) -> Result<(), StoreError> {
 mod tests {
     use super::MIGRATIONS;
 
-    /// The list numbers 1, 2, 3, … with no gap or repeat, and each entry is the file `V{n}__{description}.sql`.
+    /// Taken by a branch that is not merged yet. A database that ran it keeps its number, so no other migration may take
+    /// it. The branch that adds one takes it out of this list.
+    const RESERVED: [i64; 1] = [48];
+
+    /// The list numbers 1, 2, 3, … with no repeat and no gap but [`RESERVED`], and each entry is the file `V{n}__{description}.sql`.
     #[test]
     fn migrations_are_numbered_in_order_and_match_their_files() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
@@ -135,8 +140,9 @@ mod tests {
             MIGRATIONS.len(),
             "every file in {dir} is listed in MIGRATIONS, and only those"
         );
-        for (index, ((version, description, sql), file)) in MIGRATIONS.iter().zip(&files).enumerate() {
-            assert_eq!(*version, index as i64 + 1, "migration versions count up by one from 1");
+        let numbers = (1..).filter(|number| !RESERVED.contains(number));
+        for (number, ((version, description, sql), file)) in numbers.zip(MIGRATIONS.iter().zip(&files)) {
+            assert_eq!(*version, number, "migration versions count up by one from 1");
             assert_eq!(*file, format!("V{version}__{}.sql", description.replace(' ', "_")));
             assert_eq!(
                 *sql,

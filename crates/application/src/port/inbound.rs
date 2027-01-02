@@ -13,9 +13,10 @@ use pa_domain::mail::{
     InboxRowClosed, InboxRowState, InboxRun, MailAssistFailure, MailFailureCause, MailProposal, MailVerdict,
     ProposedAct,
 };
+use pa_domain::matter::{Matter, MatterAnswer};
 use pa_domain::model::{
-    ApprovalId, AttachmentId, ClientGroupRef, DisclosureId, Fact, FactId, MessageId, ProjectId, Relation,
-    RelationId, ScheduledTaskId, Session, SessionId, SubtaskId, TaskId, UserMessage,
+    ApprovalId, AttachmentId, ClientGroupRef, DisclosureId, Fact, FactId, MatterId, MessageId, ProjectId,
+    Relation, RelationId, ScheduledTaskId, Session, SessionId, SubtaskId, TaskId, UserMessage,
 };
 use pa_domain::notebook::{PageKind, ReadingPage};
 use pa_domain::round::{Round, RoundBrief, ScheduledTask, Skip, TaskRun, Trigger};
@@ -24,7 +25,8 @@ use pa_domain::tasks::{ExtensionSettings, Fields, Kept, Project, RemoteProject, 
 use crate::harness::{Harness, InvalidSetting};
 use crate::port::outbound::{
     DownloadRefusal, DownloadableModels, ErasedData, ErasedVaultNotes, ExtensionDescription, InstallRefusal,
-    MemoryShortfall, ModelError, ModelSwitch, ServedModels, SpeechStatus, StoreError, TranscriptionError,
+    MatterSweep, MemoryShortfall, ModelError, ModelSwitch, ServedModels, SpeechStatus, StoreError,
+    TranscriptionError,
 };
 pub use crate::port::outbound::{MailAssistUnavailable, MailMessage, TaskAssignment};
 use crate::transcription::TranscriptionSettings;
@@ -1542,4 +1544,45 @@ pub trait TaskSync: Send + Sync {
     /// user's own in a linked Project stays, in no Project. The token, the kept projects and the interval stay.
     /// Connected while connected: the next Sync would bring the copy back.
     async fn remove_local(&self, extension: &str) -> Result<SyncChange, StoreError>;
+}
+
+/// The user's list of Matters (ADR 0102).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MattersView {
+    /// The switch of the Feature.
+    pub on: bool,
+    /// The open ones, the most pressing first, then the closed ones, the last closed first.
+    pub matters: Vec<Matter>,
+    pub last: Option<MatterSweep>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MatterChange {
+    Changed(Box<Matter>),
+    Unknown,
+    /// Only an open Matter is answered or dismissed, and only a dismissed one is put back.
+    WrongState,
+    /// The answer names no option of the Matter and holds no text, or too much.
+    Invalid,
+    /// The act or the source refused, in words for the user. The Matter stays open.
+    Refused(String),
+}
+
+/// Decisions the user has to make, found by the assistant or asked by a `DecisionSource` (ADR 0102).
+#[async_trait]
+pub trait Matters: Send + Sync {
+    async fn view(&self) -> Result<MattersView, StoreError>;
+
+    /// Stores the answer, does the act of the option, and hands it to where the work is.
+    async fn answer(&self, id: MatterId, answer: MatterAnswer) -> Result<MatterChange, StoreError>;
+
+    /// Needs no decision: closed, and not raised again until one of its items changes.
+    async fn dismiss(&self, id: MatterId) -> Result<MatterChange, StoreError>;
+
+    /// Puts a dismissed Matter back on the list.
+    async fn reopen(&self, id: MatterId) -> Result<MatterChange, StoreError>;
+
+    /// Looks for Matters now. It ignores the switch, the interval, the idle time and the quiet hours, and still gives
+    /// way to a turn.
+    async fn sweep(&self) -> Result<Result<MatterSweep, Skip>, StoreError>;
 }

@@ -183,6 +183,25 @@ impl Default for RoundSettings {
     }
 }
 
+/// The chief of staff (ADR 0102). Off until the user switches it on. It keeps the quiet hours, the idle time and the time
+/// limit of `RoundSettings`.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ChiefOfStaffSettings {
+    pub enabled: bool,
+    pub interval_minutes: u32,
+    /// How many decisions found by the assistant are open at once.
+    pub max_open: u32,
+    /// Reads the newest inbox mails, with the fixed query of a Round.
+    pub mail: bool,
+}
+
+impl Default for ChiefOfStaffSettings {
+    fn default() -> Self {
+        Self { enabled: false, interval_minutes: 60, max_open: 5, mail: false }
+    }
+}
+
 /// Auto mode (ADR 0086): a Project or Task the model creates in a turn with Connector content asks no Approval.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -223,6 +242,7 @@ pub struct Settings {
     /// Whether and how the backend transcribes a voice note (ADR 0068).
     pub transcription: TranscriptionSettings,
     pub approvals: ApprovalSettings,
+    pub chief_of_staff: ChiefOfStaffSettings,
 }
 
 impl Default for Settings {
@@ -302,6 +322,7 @@ impl Default for Settings {
             },
             transcription: TranscriptionSettings::default(),
             approvals: ApprovalSettings::default(),
+            chief_of_staff: ChiefOfStaffSettings::default(),
         }
     }
 }
