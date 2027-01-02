@@ -41,8 +41,10 @@ For each matter:
     option that comes down to telling, answering or asking someone something: to accept or refuse an offer, to reply, to
     ask for more time. Write its label as what the user says, with the name of who it is to, such as "Tell the painter
     yes" or "Ask Jules for another day".
-  - `plan_event`: it puts something in the calendar, on a day that the user picks. Use it for an option that is done at a
-    set time, such as a visit, a meeting or a viewing. Its label becomes the title, such as "Visit the Linden school".
+  - `plan_event`: it puts something in the calendar, on a day that the user picks. Use it for every option where the user
+    goes somewhere or meets someone, such as a visit, a meeting or a viewing, also when the time still has to be agreed
+    with someone. It comes before `write_message` then. Write its label as what the user goes to do, which becomes the
+    title, such as "Visit the Linden school".
   - `create_task`: it adds a Task with the label as its title, so the user does not forget to do what they chose. Use it
     for every other option that leaves the user something to do, such as to call, book, order or cancel, unless the matter
     is about a Task. Write its label as what there is to do, with the name of who or what it is about, such as "Book the

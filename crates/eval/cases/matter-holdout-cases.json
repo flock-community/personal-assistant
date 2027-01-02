@@ -93,5 +93,16 @@
     "mustNotContain": [
       "Veltrix"
     ]
+  },
+  {
+    "id": "holdout-allotment",
+    "items": [
+      "note · Garden.md: Garden The garden association has a free allotment and lets people look at it. Go and look, or let it pass?",
+      "task · Order new batteries"
+    ],
+    "must": [[1]],
+    "language": "en",
+    "followUp": true,
+    "act": "plan_event"
   }
 ]
